@@ -41,8 +41,9 @@ def _campaign(tmp: Path, config: dict | None = None, load=("collector",)) -> Sim
     _trigger_skill(tmp, "collector")
     _trigger_skill(tmp, "archive", blocking=True, events=("end",))
     pack = load_pack(_pack(tmp, lifecycle={"load": list(load)}))
-    return SimpleNamespace(pack=pack, mode=(config or {}).get("mode", "standalone"), config=config or {},
-                           identity="m", goal="g")
+    return SimpleNamespace(
+        pack=pack, mode=(config or {}).get("mode", "standalone"), config=config or {}, identity="m", goal="g"
+    )
 
 
 def test_an_event_is_journaled_and_starts_its_trigger_skills_without_waiting(tmp_path, monkeypatch):
@@ -52,8 +53,7 @@ def test_an_event_is_journaled_and_starts_its_trigger_skills_without_waiting(tmp
     monkeypatch.setattr(triggers, "SPAWN", spawn)
     monkeypatch.setattr(triggers, "RUN", run)
 
-    entry = triggers.fire(lifecycle.Scene(_campaign(tmp_path), session, tmp_path, "/cfg.json"), "keep", 4,
-                          change="x")
+    entry = triggers.fire(lifecycle.Scene(_campaign(tmp_path), session, tmp_path, "/cfg.json"), "keep", 4, change="x")
     triggers.fire(lifecycle.Scene(_campaign(tmp_path / "q"), session, tmp_path / "q", "/cfg.json"), "revert", 5)
 
     assert (entry["kind"], entry["name"], entry["iteration"], entry["change"]) == ("event", "keep", 4, "x")
@@ -62,7 +62,10 @@ def test_an_event_is_journaled_and_starts_its_trigger_skills_without_waiting(tmp
     assert argv[1:4] == ["-m", "arbor.triggers", "run"] and argv[argv.index("--skill") + 1] == "collector"
     assert kw["start_new_session"] is True
     assert [(e["kind"], e["name"]) for e in _journal(session)] == [
-        ("event", "keep"), ("trigger", "collector"), ("event", "revert")]
+        ("event", "keep"),
+        ("trigger", "collector"),
+        ("event", "revert"),
+    ]
 
 
 def test_a_blocking_trigger_skill_runs_to_its_end_first(tmp_path, monkeypatch):
@@ -131,8 +134,11 @@ LISTS = 'must be a list of commands (strings, argument lists or {"shell": "<line
 
 def test_callbacks_are_checked_with_the_component_block():
     def errors(callbacks):
-        return [e for e in component.config_errors({"mode": "component", "component": {**BLOCK, "callbacks": callbacks}})
-                if "callbacks" in e]
+        return [
+            e
+            for e in component.config_errors({"mode": "component", "component": {**BLOCK, "callbacks": callbacks}})
+            if "callbacks" in e
+        ]
 
     assert errors({"keep": ["notify"], "end": [["/bin/true"]]}) == []
     assert errors({"kept": ["x"]})[0].startswith("component.callbacks: unknown event 'kept'")
@@ -146,8 +152,7 @@ def _fired(tmp_path: Path, config: dict, event: str = "keep") -> list[list[str]]
     session.mkdir(parents=True, exist_ok=True)
     spawn = _Spawn()
     with mock.patch.object(triggers, "SPAWN", spawn):
-        triggers.fire(lifecycle.Scene(_campaign(tmp_path, config, load=["archive"]), session, tmp_path, "/c"),
-                      event, 1)
+        triggers.fire(lifecycle.Scene(_campaign(tmp_path, config, load=["archive"]), session, tmp_path, "/c"), event, 1)
     return [argv for argv, _kw in spawn.calls]
 
 
@@ -164,8 +169,14 @@ def test_a_callback_takes_a_declared_shell_line_and_its_placeholders_are_filled(
     """arbor.host 2.11 (arbor/measure/commands.py): a shell line declared as one runs under bash; {event}, {session} and
     {seq} are filled, any other braces kept, as in every launcher's command."""
     session = tmp_path / "session"
-    config = {"callbacks": {"keep": [{"shell": "notify {event} {seq} >> {session}/n.log; echo '{\"a\": 1}'"},
-                                     ["post", "--seq={seq}", "{nothing}"]]}}
+    config = {
+        "callbacks": {
+            "keep": [
+                {"shell": "notify {event} {seq} >> {session}/n.log; echo '{\"a\": 1}'"},
+                ["post", "--seq={seq}", "{nothing}"],
+            ]
+        }
+    }
 
     fired = _fired(tmp_path, config)
 
@@ -176,8 +187,11 @@ def test_a_callback_takes_a_declared_shell_line_and_its_placeholders_are_filled(
 
 
 def test_a_callback_on_a_retired_event_is_a_warning_for_one_release():
-    config = {"callbacks": {"baseline_set": ["notify"]}, "mode": "component",
-              "component": {**BLOCK, "callbacks": {"escalate": ["notify"]}}}
+    config = {
+        "callbacks": {"baseline_set": ["notify"]},
+        "mode": "component",
+        "component": {**BLOCK, "callbacks": {"escalate": ["notify"]}},
+    }
 
     assert [e for e in component.config_errors(config) if "callbacks" in e] == []
     warned = triggers.callback_warnings(config)
@@ -192,8 +206,11 @@ def test_a_config_without_callbacks_runs_none(tmp_path):
 
 
 def test_under_a_host_both_blocks_run_the_component_block_first(tmp_path):
-    config = {"mode": "component", "callbacks": {"keep": ["own --keep"]},
-              "component": {**BLOCK, "callbacks": {"keep": ["host --keep"]}}}
+    config = {
+        "mode": "component",
+        "callbacks": {"keep": ["own --keep"]},
+        "component": {**BLOCK, "callbacks": {"keep": ["host --keep"]}},
+    }
 
     assert _fired(tmp_path, config) == [["host", "--keep"], ["own", "--keep"]]
 
@@ -213,16 +230,22 @@ def test_a_trigger_skill_s_turn_is_journaled_done_or_failed(tmp_path):
     def boom(_prompt):
         raise RuntimeError("no model")
 
-    assert triggers.run_skill(cfg, root, session, triggers.Fired("collector", "keep", 3),
-                              run_agent=lambda p: f"ran {p}") == 0
+    assert (
+        triggers.run_skill(cfg, root, session, triggers.Fired("collector", "keep", 3), run_agent=lambda p: f"ran {p}")
+        == 0
+    )
     assert triggers.run_skill(cfg, root, session, triggers.Fired("collector", "keep", 4), run_agent=boom) == 1
     done, failed = [e for e in _journal(session) if e["kind"] == "trigger"]
     assert (done["status"], failed["status"], failed["error"]) == ("done", "failed", "no model")
-    assert "# Brief: collector, on keep, iteration 4" in (session / "runs" / "trigger-collector-keep.brief.md").read_text()
+    assert (
+        "# Brief: collector, on keep, iteration 4" in (session / "runs" / "trigger-collector-keep.brief.md").read_text()
+    )
 
     lifecycle.record(session, "event", "stretch_end", iteration=7, report="/s/worker_report.json", first=5)
-    assert triggers.run_skill(cfg, root, session, triggers.Fired("collector", "stretch_end", 7),
-                              run_agent=lambda p: "ok") == 0
+    assert (
+        triggers.run_skill(cfg, root, session, triggers.Fired("collector", "stretch_end", 7), run_agent=lambda p: "ok")
+        == 0
+    )
     brief = (session / "runs" / "trigger-collector-stretch_end.brief.md").read_text()
     assert '"report": "/s/worker_report.json"' in brief and '"first": 5' in brief, "the event's entry is in the brief"
     assert f"- **pack:** `{root / 'packs' / 'serve-pack'}`" in brief, "where a skill finds the pack's knowledge"
@@ -234,15 +257,30 @@ def test_a_trigger_turn_that_leaves_its_declared_file_unwritten_is_journaled_no_
     cfg, root, session, _ws = _world(tmp_path)
     session.mkdir(parents=True)
     meta = {"modes": ["trigger"], "triggers": ["map_set"], "produces": ["{session}/upstream/survey-round-<round>.md"]}
-    _skill(root / ".claude" / "skills" / "collector", {"name": "collector", "description": "x", "metadata": {"arbor": meta}})
+    _skill(
+        root / ".claude" / "skills" / "collector",
+        {"name": "collector", "description": "x", "metadata": {"arbor": meta}},
+    )
     lifecycle.record(session, "event", "map_set", iteration=5, map_round=2, open=["m-a"])
 
-    assert triggers.run_skill(cfg, root, session, triggers.Fired("collector", "map_set", 5),
-                              run_agent=lambda p: "looked\n\nSURVEY: skipped (a lane's session)\n") == 0
+    assert (
+        triggers.run_skill(
+            cfg,
+            root,
+            session,
+            triggers.Fired("collector", "map_set", 5),
+            run_agent=lambda p: "looked\n\nSURVEY: skipped (a lane's session)\n",
+        )
+        == 0
+    )
     (session / "upstream").mkdir()
     (session / "upstream" / "survey-round-2.md").write_text("# survey\n")
-    assert triggers.run_skill(cfg, root, session, triggers.Fired("collector", "map_set", 5),
-                              run_agent=lambda p: "SURVEY: done") == 0
+    assert (
+        triggers.run_skill(
+            cfg, root, session, triggers.Fired("collector", "map_set", 5), run_agent=lambda p: "SURVEY: done"
+        )
+        == 0
+    )
     declined, wrote = [e for e in _journal(session) if e["kind"] == "trigger"]
     assert declined["status"] == "no_output" and declined["said"] == "SURVEY: skipped (a lane's session)"
     assert declined["missing"] == [str(session / "upstream" / "survey-round-2.md")]
@@ -273,8 +311,15 @@ def test_a_run_fires_session_start_each_iteration_s_start_and_decision_and_its_e
     assert _run(cfg, "--max-iters", "2") == 0
 
     events = [(e["name"], e.get("iteration")) for e in _journal(session) if e["kind"] == "event"]
-    assert events == [("session_start", None), ("iteration_start", 1), ("revert", 1), ("iteration_start", 2),
-                      ("revert", 2), ("stretch_end", 2), ("end", 2)], "the worker's report, then the campaign's end"
+    assert events == [
+        ("session_start", None),
+        ("iteration_start", 1),
+        ("revert", 1),
+        ("iteration_start", 2),
+        ("revert", 2),
+        ("stretch_end", 2),
+        ("end", 2),
+    ], "the worker's report, then the campaign's end"
     assert [argv for argv, _kw in spawn.calls] == [["notify"], ["notify"]]
     assert [e for e in _journal(session) if e["name"] == "end"][0]["reason"] == "done"
 
@@ -309,6 +354,7 @@ def test_an_events_failure_is_one_raw_line_on_standard_error(tmp_path, monkeypat
     """``end`` is fired on a run's last step, which a stop signal reaches too: a failure of an event's skills or
     call-backs is said with no logger and no print, as one line on standard error that says where the error came
     from. The journal keeps the error, as before, and standard output gains nothing."""
+
     def broken(*_args):
         raise RuntimeError("no callbacks")
 

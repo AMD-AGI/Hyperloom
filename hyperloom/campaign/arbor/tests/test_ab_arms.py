@@ -25,15 +25,21 @@ def _fake_arms(monkeypatch, base_extra: dict | None = None, left: list[str] | No
 
     def enter(container, config, session_dir, label, commits):
         calls.append(("enter", label, commits))
-        had = {"trees": {PKG: "b" * 40 if label == "base" else "c" * 40}, "missing": [], "rebased": [],
-               "built_anew": [PKG] if label == "base" else [], "placed": []}
+        had = {
+            "trees": {PKG: "b" * 40 if label == "base" else "c" * 40},
+            "missing": [],
+            "rebased": [],
+            "built_anew": [PKG] if label == "base" else [],
+            "placed": [],
+        }
         return {**had, **(base_extra or {})} if label == "base" else had
 
     monkeypatch.setattr(arms, "base", lambda session_dir: {PKG: "b" * 40})
     monkeypatch.setattr(arms, "enter", enter)
     monkeypatch.setattr(arms, "leave", lambda container, config, session_dir, label: calls.append(("leave", label)))
-    monkeypatch.setattr(arms, "restore", lambda container, config, session_dir: calls.append(("restore",)) or
-                        list(left or []))
+    monkeypatch.setattr(
+        arms, "restore", lambda container, config, session_dir: calls.append(("restore",)) or list(left or [])
+    )
     return calls
 
 
@@ -91,8 +97,14 @@ def _pending(tmp_path, trigger: str):
     state.best_metric, state.baseline = 100.0, 80.0
     rounds.request(tmp_path, state, trigger, "by hand")
     campaign = SimpleNamespace(config={}, pack=SimpleNamespace(policy={}))
-    summary = {"verdict": "reading", "metric": "tput", "current_mean": 104.0, "node": "n", "out": "o",
-               "untold": ["pkg"]}
+    summary = {
+        "verdict": "reading",
+        "metric": "tput",
+        "current_mean": 104.0,
+        "node": "n",
+        "out": "o",
+        "untold": ["pkg"],
+    }
     return state, campaign, summary
 
 
@@ -118,8 +130,9 @@ def test_the_ab_s_time_counts_one_build_where_the_campaign_has_editable_packages
     monkeypatch.setattr(rounds, "_pair_minutes", lambda campaign: 40.0)
     monkeypatch.setattr(rounds, "form", lambda campaign=None, trigger=None: "ab")
     plain = SimpleNamespace(config={}, pack=SimpleNamespace(policy={}))
-    with_pkg = SimpleNamespace(config={"editable_packages": [{"name": "p", "path": PKG}]},
-                               pack=SimpleNamespace(policy={}))
+    with_pkg = SimpleNamespace(
+        config={"editable_packages": [{"name": "p", "path": PKG}]}, pack=SimpleNamespace(policy={})
+    )
     assert rounds.ab_minutes(plain, "target") == 120.0
     assert rounds.ab_minutes(with_pkg, "target") == 120.0 + rounds.BUILTIN_BUILD_MIN
 
@@ -131,8 +144,9 @@ def test_a_caller_that_names_both_arms_gives_each_its_packages(tmp_path, monkeyp
     cfg, ws, base, current, served = _ab_world(tmp_path, monkeypatch, {"base": 100.0, "current": 110.0})
     calls = _fake_arms(monkeypatch, base_extra={"rebased": [PKG]})
     named = {"base": {PKG: "k" * 40}, "current": {PKG: "n" * 40}}
-    summary, rc = ab.run(str(cfg), tmp_path / "ab", time.time() + 6 * 3600,
-                         ab.Asked(base=base, current=current, arms=named))
+    summary, rc = ab.run(
+        str(cfg), tmp_path / "ab", time.time() + 6 * 3600, ab.Asked(base=base, current=current, arms=named)
+    )
     assert (rc, summary["verdict"]) == (0, "confirmed") and "untold" not in summary
     entered = [c for c in calls if c[0] == "enter"]
     assert [c[1] for c in entered] == served and all(c[2] == named[c[1]] for c in entered)
@@ -155,6 +169,7 @@ def _fake_capture(monkeypatch) -> list[str]:
         (iter_dir / "server.log").write_text(f"started for {iter_dir.name}\n")
         seen.append(iter_dir.name)
         return eff
+
     monkeypatch.setattr(armcheck, "capture", capture)
     return seen
 
@@ -207,6 +222,7 @@ def test_a_record_that_cannot_be_made_stops_nothing(tmp_path, monkeypatch):
 
     def broken(*_a, **_k):
         raise RuntimeError("the container is gone")
+
     monkeypatch.setattr(armcheck, "capture", broken)
     summary, rc = ab.run(str(cfg), tmp_path / "ab", time.time() + 6 * 3600)
     assert (rc, summary["verdict"]) == (0, "confirmed"), "the record is evidence about a measurement, not part of it"

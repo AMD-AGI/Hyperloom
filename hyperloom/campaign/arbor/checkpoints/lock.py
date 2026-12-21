@@ -20,7 +20,7 @@ from arbor.checkpoints.layout import LOCK, Refused, _REPLACE
 def _flock(fd: int, exclusive: bool, wait: bool) -> bool:
     try:
         import fcntl
-    except ImportError:          # not a POSIX host: no lock, as before locks existed
+    except ImportError:  # not a POSIX host: no lock, as before locks existed
         return True
     flags = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | (0 if wait else fcntl.LOCK_NB)
     try:
@@ -28,7 +28,7 @@ def _flock(fd: int, exclusive: bool, wait: bool) -> bool:
         return True
     except BlockingIOError:
         return False
-    except OSError as exc:       # a filesystem without locks: say so, and go on unlocked
+    except OSError as exc:  # a filesystem without locks: say so, and go on unlocked
         print(f"[arbor] session lock not taken ({exc}); going on without it", file=sys.stderr, flush=True)
         return True
 
@@ -78,8 +78,12 @@ def hold_session(session_dir, held: dict | None = None, wait_s: float | None = N
             os.close(fd)
             return _holder(path)
         if not said:
-            print(f"[arbor] Another driver holds the session ({_holder(path)}): waiting up to "
-                  f"{(HOLD_WAIT_S if wait_s is None else wait_s):.0f} s for it to end", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] Another driver holds the session ({_holder(path)}): waiting up to "
+                f"{(HOLD_WAIT_S if wait_s is None else wait_s):.0f} s for it to end",
+                file=sys.stderr,
+                flush=True,
+            )
             said = True
         time.sleep(HOLD_POLL_S)
     if held is not None:
@@ -111,7 +115,7 @@ def driver_holding(session_dir) -> str | None:
     try:
         return None if _flock(fd, exclusive=True, wait=False) else _holder(path)
     finally:
-        os.close(fd)                 # closing lets go of a lock this test took
+        os.close(fd)  # closing lets go of a lock this test took
 
 
 @contextlib.contextmanager

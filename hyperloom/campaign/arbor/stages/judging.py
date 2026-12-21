@@ -38,6 +38,7 @@ def forge_driver_flags(spec: dict) -> list[str]:
     if spec.get("stage") not in FORGED_STAGES:
         return []
     from arbor import forge_adapters
+
     flags = forge_adapters.facts().FLAGS
     return [f for f in (spec.get("gate") or {}).get("require") or [] if f not in flags]
 
@@ -48,6 +49,7 @@ def forge_turn_measure(spec: dict) -> str | None:
     if spec.get("stage") not in FORGED_STAGES:
         return None
     from arbor import forge_adapters
+
     fills = forge_adapters.facts().fills
     gate = spec.get("gate") or {}
     m = gate.get("measure")
@@ -57,7 +59,7 @@ def forge_turn_measure(spec: dict) -> str | None:
 def _forge_is_the_adapter(campaign) -> bool:
     """Whether the campaign's forge reports through Arbor's KernelForge adapter (its command names ``{adapter}``, as
     the default does), whose flags and measures the two above know. A command of its own may fill others."""
-    block = ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("forge") or {})
+    block = (getattr(campaign, _CONFIG_ATTR, None) or {}).get("forge") or {}
     command = block.get("command") if isinstance(block, dict) else None
     return not command or "{adapter}" in str(command)
 
@@ -94,9 +96,14 @@ def _switch_missed(kind: Kind, row: dict | None) -> list[str]:
     sw = (row or {}).get("switches") or {}
     if sw.get("verdict") == _SWITCH_PASSED:
         return []
-    return [f"{kind.name} needs the harness to serve the switch on and pass: "
-            + ("no SWITCH: line was declared" if not sw
-               else f"its check was {sw.get('verdict')} ({'; '.join(sw.get('reasons') or [])})")]
+    return [
+        f"{kind.name} needs the harness to serve the switch on and pass: "
+        + (
+            "no SWITCH: line was declared"
+            if not sw
+            else f"its check was {sw.get('verdict')} ({'; '.join(sw.get('reasons') or [])})"
+        )
+    ]
 
 
 def judge(spec: dict, kind: Kind, measured: dict, row: dict | None, served: bool = True) -> tuple[str, list[str]]:
@@ -130,8 +137,13 @@ def _stop_reading(stop: dict | None, measured: dict) -> tuple[bool | None, str]:
 
 
 def _booked(row: dict | None, iid: str) -> bool:
-    return (bool(row) and row.get("decision") == _KEEP and row.get("booked") is True
-            and _intent(row) == _WIN and bool(directions.cited(directions._row_text(row), [iid])[0]))
+    return (
+        bool(row)
+        and row.get("decision") == _KEEP
+        and row.get("booked") is True
+        and _intent(row) == _WIN
+        and bool(directions.cited(directions._row_text(row), [iid])[0])
+    )
 
 
 def _references_passed(doc: dict, st: dict | None) -> set:
@@ -140,8 +152,13 @@ def _references_passed(doc: dict, st: dict | None) -> set:
     records = dict((st or {}).get("items") or {})
     for d in ((doc.get("parked") or {}).get("map") or {}).get("directions") or []:
         records.update(((d.get("lane_state") or {}).get("stages")) or {})
-    return {a.get("iteration") for rec in records.values() if isinstance(rec, dict) and rec.get("stage") == "S1"
-            for a in rec.get("attempts") or [] if isinstance(a, dict) and a.get("harness") == _PASS}
+    return {
+        a.get("iteration")
+        for rec in records.values()
+        if isinstance(rec, dict) and rec.get("stage") == "S1"
+        for a in rec.get("attempts") or []
+        if isinstance(a, dict) and a.get("harness") == _PASS
+    }
 
 
 def _reference_since(doc: dict, st: dict | None, spec: dict, lessons) -> float | None:
@@ -154,8 +171,9 @@ def _reference_since(doc: dict, st: dict | None, spec: dict, lessons) -> float |
     passed = _references_passed(doc, st)
     rows = [r for r in lessons or [] if isinstance(r, dict) and isinstance(r.get("iteration"), int)]
     kept = max((r["iteration"] for r in rows if str(r.get("decision") or "").upper() == _KEEP), default=0)
-    starts = [r["started"] for r in rows if r["iteration"] in passed and r["iteration"] > kept
-              and _num(r.get("started"))]
+    starts = [
+        r["started"] for r in rows if r["iteration"] in passed and r["iteration"] > kept and _num(r.get("started"))
+    ]
     return min(starts) if starts else None
 
 
@@ -168,7 +186,7 @@ def _own(root, it: int, p: Path) -> bool:
     through ``iter_N`` when that name is itself a link to another directory."""
     try:
         return p.resolve().is_relative_to(Path(root).resolve() / f"iter_{it}")
-    except (OSError, RuntimeError):     # a path that cannot be resolved (a loop of links) is held to its date
+    except (OSError, RuntimeError):  # a path that cannot be resolved (a loop of links) is held to its date
         return False
 
 

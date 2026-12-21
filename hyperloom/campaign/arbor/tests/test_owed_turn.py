@@ -11,8 +11,19 @@ from types import SimpleNamespace
 from arbor import outcome as oc
 from arbor.lifecycle import owed
 from arbor.policy import claude_loop
-from arbor.tests.test_iteration_exits import (INVALID, NOTHING, REVERT, Booked, Turn, after_a_clean_serve, rows, run,
-                                              state, stub, world)
+from arbor.tests.test_iteration_exits import (
+    INVALID,
+    NOTHING,
+    REVERT,
+    Booked,
+    Turn,
+    after_a_clean_serve,
+    rows,
+    run,
+    state,
+    stub,
+    world,
+)
 
 TIPS = {"skill": "tips", "why": "first", "unpaid": "refuse", "folders": ["/repo/.claude/skills/tips"]}
 USE = {"tool": "Skill", "input": {"skill": "tips"}}
@@ -33,6 +44,7 @@ def _call(hook, **input_data):
 
 
 # ── the hooks ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_main_agent_s_skill_and_read_calls_pay_and_a_sub_agent_s_do_not():
     owes = _owes(checked=True)
@@ -158,8 +170,7 @@ def test_a_read_inside_a_sub_agent_and_a_skill_the_turn_did_not_load_are_not_wai
     assert _call(before, agent_id="a1", **READS) == {} and not owes.reads
     owes.missing.add("tips")
     assert _call(before, **READS) == {} and owes.reads == {"tips"}, "the read is noted, not refused"
-    assert owes.refused() == [] and owes.record() == [{"skill": "tips", "why": "before_read",
-                                                       "state": owed.UNCHECKED}]
+    assert owes.refused() == [] and owes.record() == [{"skill": "tips", "why": "before_read", "state": owed.UNCHECKED}]
 
 
 def test_a_turn_nothing_can_see_says_unchecked_for_a_skill_owed_before_a_read():
@@ -168,6 +179,7 @@ def test_a_turn_nothing_can_see_says_unchecked_for_a_skill_owed_before_a_read():
 
 def test_the_gate_s_hook_is_there_only_for_a_skill_owed_before_a_read(monkeypatch):
     from arbor.tests.fake_agent import FakeSDK
+
     with_hooks = FakeSDK(monkeypatch).Options
     plain = claude_loop._owed_hooks(_owes(), with_hooks)
     assert sorted(plain) == ["PostToolUse", "Stop"]
@@ -188,8 +200,16 @@ def test_a_chapter_s_own_turn_owes_only_what_is_owed_before_a_read_and_refuses_n
 
     monkeypatch.setattr(owed, "owes", owes_)
     campaign = SimpleNamespace(config={})
-    state = SimpleNamespace(lessons=[{"iteration": 1, "decision": "REVERT", "verdict": "REVERT",
-                                      "skills_owed": [{"skill": "tips", "why": "first", "state": "unpaid"}]}])
+    state = SimpleNamespace(
+        lessons=[
+            {
+                "iteration": 1,
+                "decision": "REVERT",
+                "verdict": "REVERT",
+                "skills_owed": [{"skill": "tips", "why": "first", "state": "unpaid"}],
+            }
+        ]
+    )
     owes = claude_loop._turn_owes(_context(campaign, state, tmp_path, None), ["tips"], [], proposing=False)
     assert asked == {"outcomes": [], "turn": 0, "debt": {}}, "no turn of the round's count, and no debt of it"
     assert not owes.refuses
@@ -217,10 +237,12 @@ def test_an_iteration_s_turns_name_a_skill_once_by_its_last_turn():
     third = _owes(BEFORE, checked=True)
     assert claude_loop._owed_record([first, second, third]) == [
         {"skill": "census", "why": "before_read", "state": "unpaid"},
-        {"skill": "tips", "why": "before_read", "state": "used"}]
+        {"skill": "tips", "why": "before_read", "state": "used"},
+    ]
 
 
 # ── the outcome ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_an_unpaid_turn_is_the_agent_s_and_counts_as_its_faults_do():
     out = oc.classify(oc.Obs("propose", oc.SKILL_UNPAID, candidate=False))
@@ -229,6 +251,7 @@ def test_an_unpaid_turn_is_the_agent_s_and_counts_as_its_faults_do():
 
 
 # ── the iteration ───────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _second_turn_owes(monkeypatch, owes):
     """Iteration 1 owes nothing; iteration 2's proposing turn owes ``owes``, as the turn left it."""
@@ -248,6 +271,7 @@ def test_a_turn_that_left_an_owed_skill_unused_has_its_change_discarded_and_is_b
 def test_an_unpaid_turn_that_had_committed_by_itself_leaves_no_commit_of_its_own(tmp_path, monkeypatch):
     """Its change is not taken: what it committed by itself goes with what it left uncommitted."""
     from arbor.tests.test_iteration_exits import AGENTS_OWN, _git
+
     _second_turn_owes(monkeypatch, _owes(checked=True, holds=2))
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(commits=True))
     assert got == Booked(**dict(INVALID, verdict=NOTHING), intent="LEARN"), "the kept tree, x = 1"
@@ -291,8 +315,9 @@ def test_a_turn_nothing_could_check_is_judged_as_usual_and_its_row_says_unchecke
     assert "owed skills are not enforced in this run (this agent SDK has no hooks)" in capsys.readouterr().err
 
 
-def test_a_turn_that_read_the_code_past_its_refusals_without_the_skill_is_booked_as_any_unpaid_turn(tmp_path,
-                                                                                                    monkeypatch):
+def test_a_turn_that_read_the_code_past_its_refusals_without_the_skill_is_booked_as_any_unpaid_turn(
+    tmp_path, monkeypatch
+):
     _second_turn_owes(monkeypatch, _owes(BEFORE, checked=True, holds=2, reads={"tips"}, denials={"tips": 3}))
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn())
     assert got == Booked(**dict(INVALID, verdict=NOTHING), intent="LEARN")
@@ -300,8 +325,9 @@ def test_a_turn_that_read_the_code_past_its_refusals_without_the_skill_is_booked
     assert row["skills_owed"] == [{"skill": "tips", "why": "before_read", "state": "unpaid"}]
 
 
-def test_a_turn_that_used_the_skill_and_then_read_the_code_is_judged_as_usual_and_its_row_says_used(tmp_path,
-                                                                                                    monkeypatch):
+def test_a_turn_that_used_the_skill_and_then_read_the_code_is_judged_as_usual_and_its_row_says_used(
+    tmp_path, monkeypatch
+):
     _second_turn_owes(monkeypatch, _owes(BEFORE, checked=True, reads={"tips"}, calls=[USE]))
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn())
     assert got == Booked(**REVERT, intent="WIN")

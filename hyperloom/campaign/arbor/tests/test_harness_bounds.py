@@ -19,14 +19,21 @@ from arbor.tests.test_iteration_exits import CLEAN, Turn, rows, run, stub, world
 
 ROOT = Path(arbor.__file__).resolve().parent
 #: The modules an iteration runs through. A command without a bound in one of them can hang a run.
-HARNESS = ["driver.py", "component.py", "directions/revisit.py", "cli/repin.py",
-           "records/retraction.py", "launcher/integrate.py", *sorted(f"master/{p.name}" for p in (ROOT / "master").glob("*.py")),
-           # The loop is a package: its commands are held in every file of it, as the one module's were.
-           *sorted(f"policy/claude_loop/{p.name}" for p in (ROOT / "policy" / "claude_loop").glob("*.py")),
-           *sorted(f"execute/{p.name}" for p in (ROOT / "execute").glob("*.py")),
-           *sorted(f"measure/{p.name}" for p in (ROOT / "measure").glob("*.py")),
-           # component.py's code by subject lives in a folder beside it: its commands are held as the file's were.
-           *sorted(f"component_parts/{p.name}" for p in (ROOT / "component_parts").glob("*.py"))]
+HARNESS = [
+    "driver.py",
+    "component.py",
+    "directions/revisit.py",
+    "cli/repin.py",
+    "records/retraction.py",
+    "launcher/integrate.py",
+    *sorted(f"master/{p.name}" for p in (ROOT / "master").glob("*.py")),
+    # The loop is a package: its commands are held in every file of it, as the one module's were.
+    *sorted(f"policy/claude_loop/{p.name}" for p in (ROOT / "policy" / "claude_loop").glob("*.py")),
+    *sorted(f"execute/{p.name}" for p in (ROOT / "execute").glob("*.py")),
+    *sorted(f"measure/{p.name}" for p in (ROOT / "measure").glob("*.py")),
+    # component.py's code by subject lives in a folder beside it: its commands are held as the file's were.
+    *sorted(f"component_parts/{p.name}" for p in (ROOT / "component_parts").glob("*.py")),
+]
 
 
 def test_the_harness_list_holds_the_parts_of_component_mode():
@@ -51,10 +58,14 @@ def test_no_command_of_the_harness_runs_without_a_bound():
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if getattr(node.func.value, "id", None) != "subprocess" or node.func.attr not in (
-                    "run", "check_output", "check_call", "call"):
+                "run",
+                "check_output",
+                "check_call",
+                "call",
+            ):
                 continue
             keys = {k.arg for k in node.keywords}
-            if "timeout" not in keys and None not in keys:      # **kwargs: the caller's, which run_in bounds
+            if "timeout" not in keys and None not in keys:  # **kwargs: the caller's, which run_in bounds
                 unbounded.append(f"arbor/{rel}:{node.lineno}")
     assert unbounded == []
 
@@ -80,6 +91,7 @@ def test_a_git_that_hangs_is_a_git_that_failed(tmp_path, monkeypatch):
 def test_a_card_reading_that_hangs_is_no_reading(monkeypatch, capsys):
     def hangs(*a, **k):
         raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+
     monkeypatch.setattr(watch.subprocess, "run", hangs)
     assert watch.gpu_vram_used([0, 1]) == {}
     assert "rocm-smi did not answer" in capsys.readouterr().out
@@ -92,7 +104,7 @@ def test_an_iteration_starts_only_if_it_fits_the_time_budget(tmp_path, monkeypat
     if its estimate ends inside the budget. A run used to start one with a minute left and overrun by its length."""
     cfg, session, ws = world(tmp_path)
     config = json.loads(cfg.read_text())
-    config["time_budget_minutes"] = 10          # less than one estimated iteration (never under 15 minutes)
+    config["time_budget_minutes"] = 10  # less than one estimated iteration (never under 15 minutes)
     cfg.write_text(json.dumps(config))
     stub(monkeypatch, ws, session, [CLEAN, Turn(edit="x = 3"), Turn(edit="x = 4")])
 
@@ -106,8 +118,9 @@ def test_an_iteration_starts_only_if_it_fits_the_time_budget(tmp_path, monkeypat
     assert "does not fit the time budget" in record["detail"], "a run with work left says why it ended"
     # A dealer tells a worker that ended for its time from one that finished by these words (``done`` is both).
     from arbor.launcher import intake
+
     assert intake.out_of_time({"ended": record["reason"], "detail": record["detail"]})
-    config["time_budget_minutes"] = 0.0001      # spent before anything starts
+    config["time_budget_minutes"] = 0.0001  # spent before anything starts
     cfg.write_text(json.dumps(config))
     assert run(cfg, 9) == 0
     record = json.loads((session / "exit.json").read_text())
@@ -127,7 +140,7 @@ def test_a_dossier_s_own_iteration_is_no_estimate_of_the_next_one(tmp_path, monk
     assert run(cfg, 1) == 0
     doc = json.loads((session / "session.json").read_text())
     row = next(r for r in doc["lessons"] if r.get("iteration") == 1 and r.get("verdict"))
-    row["chapter"], row["wall_s"] = "map", 144 * 60.0          # iteration 1 was the dossier's own
+    row["chapter"], row["wall_s"] = "map", 144 * 60.0  # iteration 1 was the dossier's own
     (session / "session.json").write_text(json.dumps(doc))
     capsys.readouterr()
 
@@ -158,6 +171,7 @@ def test_the_next_iteration_s_kind_is_told_from_the_map(tmp_path, monkeypatch):
 
     def broken(campaign, st=None):
         raise ValueError("no pack")
+
     monkeypatch.setattr(lifecycle, "chapter_of", broken)
     assert master._next_kind(s, state) is None, "not told: the estimate is from every iteration, as it was"
 
@@ -174,15 +188,16 @@ def test_every_wait_for_a_server_leaves_a_line_in_the_session(tmp_path, monkeypa
     (session / "session.json").write_text(json.dumps({"iteration": 3}))
     config = {"session_root": str(session), "port": 8123}
     answers = iter([1, 1, 0])
-    monkeypatch.setattr(claude_loop.server, "_curl",
-                        lambda cfg, args, t, **k: SimpleNamespace(returncode=next(answers)))
+    monkeypatch.setattr(
+        claude_loop.server, "_curl", lambda cfg, args, t, **k: SimpleNamespace(returncode=next(answers))
+    )
     monkeypatch.setattr(claude_loop.server, "_server_alive", lambda cfg: True)
     monkeypatch.setattr(claude_loop.server, "WAIT_POLL_S", 0.01)
     monkeypatch.setattr(claude_loop.frameworks, "get", lambda cfg: SimpleNamespace(health_path="/health"))
     claude_loop._LAUNCHED.clear()
 
     claude_loop._starting("control")
-    claude_loop._LAUNCHED[8123] = claude_loop.time.monotonic() - 40.0     # the harness started it forty seconds ago
+    claude_loop._LAUNCHED[8123] = claude_loop.time.monotonic() - 40.0  # the harness started it forty seconds ago
     assert claude_loop._wait_healthy(config, timeout=5) is True
     # A server an agent's turn started: the harness's wait is known, its boot is not. One that never answers too.
     monkeypatch.setattr(claude_loop.server, "_curl", lambda cfg, args, t, **k: SimpleNamespace(returncode=1))
@@ -203,8 +218,7 @@ def test_every_wait_for_a_server_leaves_a_line_in_the_session(tmp_path, monkeypa
     claude_loop._starting("control")
     assert claude_loop._start_server(config) == 4242 and 8123 in claude_loop._LAUNCHED
     monkeypatch.setattr("arbor.execute.preflight.stop_server", lambda *a, **k: {"status": "stopped"}, raising=False)
-    monkeypatch.setattr("arbor.execute.preflight.stop_own_server", lambda *a, **k: {"status": "stopped"},
-                        raising=False)
+    monkeypatch.setattr("arbor.execute.preflight.stop_own_server", lambda *a, **k: {"status": "stopped"}, raising=False)
     try:
         claude_loop._stop_server(config, "", None)
     except Exception:  # noqa: BLE001 - the stop itself is not what this test is of
@@ -263,6 +277,7 @@ def _left(command: str, where=None) -> list[int]:
     runs these tests with the same commands, and at the same moment its processes were counted here as left, and
     ended by this file's cleanup."""
     import os
+
     where = os.path.realpath(where or os.getcwd())
     out = subprocess.run(["pgrep", "-x", "-f", command], capture_output=True, text=True, timeout=10).stdout
     mine = []
@@ -271,7 +286,7 @@ def _left(command: str, where=None) -> list[int]:
             if os.path.realpath(os.readlink(f"/proc/{pid}/cwd")) == where:
                 mine.append(pid)
         except OSError:
-            continue                 # it ended meanwhile, or it is not ours to read
+            continue  # it ended meanwhile, or it is not ours to read
     return mine
 
 
@@ -279,6 +294,7 @@ def _end(pids: list[int]) -> None:
     """A test's cleanup: its own processes, by PID, never by a name another suite's processes carry too."""
     import os
     import signal
+
     for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -306,8 +322,9 @@ def test_a_command_given_up_on_in_a_container_is_stopped_there(docker):
     with pytest.raises(workspace.CallTimeout) as err:
         workspace.run_in("box", command.split(), workdir=str(work), capture_output=True)
     said = str(err.value)
-    assert ("`sleep 31.4159` did not finish in 1.0 s (in box; what it had started in the container was stopped "
-            "(SIGTERM to ") in said
+    assert (
+        "`sleep 31.4159` did not finish in 1.0 s (in box; what it had started in the container was stopped (SIGTERM to "
+    ) in said
     assert _left(command, work) == [], "nothing of it is left to hold a lock"
 
 
@@ -342,8 +359,12 @@ def test_a_process_that_was_gone_before_its_signal_is_no_container_that_cannot_b
     try:
         # The stand-in for `kill`: the process ends by another's doing a moment before, and this signal fails.
         gone = 'kill() { command kill -KILL "$2" 2>/dev/null; sleep 0.3; return 1; }\n' + workspace._STOP_LEFT
-        r = subprocess.run(["sh", "-c", gone, "sh", "sleep 47.3311", str(work.resolve()), ""],
-                           capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["sh", "-c", gone, "sh", "sleep 47.3311", str(work.resolve()), ""],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         assert (r.returncode, r.stdout.strip(), r.stderr.strip()) == (0, "", ""), "read, and nothing still runs"
     finally:
         proc.kill()
@@ -357,17 +378,25 @@ def test_a_process_that_could_not_be_signalled_and_still_runs_is_said_as_that(do
     work.mkdir()
     proc = subprocess.Popen(["sleep", "48.2727"], cwd=work)
     try:
-        deaf = "kill() { return 1; }\n" + workspace._STOP_LEFT          # every signal fails; the process runs on
-        r = subprocess.run(["sh", "-c", deaf, "sh", "sleep 48.2727", str(work.resolve()), ""],
-                           capture_output=True, text=True, timeout=30)
+        deaf = "kill() { return 1; }\n" + workspace._STOP_LEFT  # every signal fails; the process runs on
+        r = subprocess.run(
+            ["sh", "-c", deaf, "sh", "sleep 48.2727", str(work.resolve()), ""],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         assert (r.returncode, r.stdout.split()) == (0, [f"left:{proc.pid}"])
         monkeypatch.setattr(workspace, "_STOP_LEFT", deaf)
         said = workspace.stopped_inside("box", ["sleep", "48.2727"], str(work.resolve()))
         assert f"could not be sent SIGTERM and still runs ({proc.pid})" in said and "is not released" in said
         assert "no process of it was found" not in said and proc.poll() is None
         monkeypatch.undo()
-        found = subprocess.run(["sh", "-c", workspace._STOP_LEFT, "sh", "sleep 48.2727", str(work.resolve()), ""],
-                               capture_output=True, text=True, timeout=30)
+        found = subprocess.run(
+            ["sh", "-c", workspace._STOP_LEFT, "sh", "sleep 48.2727", str(work.resolve()), ""],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         assert (found.returncode, found.stdout.split()) == (0, [str(proc.pid)]), "the script itself stops it"
     finally:
         proc.kill()
@@ -387,7 +416,9 @@ def test_a_shell_that_became_its_one_command_is_found(docker):
 
 
 #: A parent that starts a child, says its PID, and never asks for it: the child ends and stays, unreaped.
-LEAVES_A_ZOMBIE = "import os, time\npid = os.fork()\nif pid == 0:\n    os._exit(0)\nprint(pid, flush=True)\ntime.sleep(60)\n"
+LEAVES_A_ZOMBIE = (
+    "import os, time\npid = os.fork()\nif pid == 0:\n    os._exit(0)\nprint(pid, flush=True)\ntime.sleep(60)\n"
+)
 
 
 def test_a_process_that_ended_and_was_not_reaped_is_gone():
@@ -411,7 +442,7 @@ def test_a_process_that_ended_and_was_not_reaped_is_gone():
                 break
             time.sleep(0.1)
         assert state == "Z", "the child has ended and its parent has not asked for it"
-        os.kill(zombie, 0)                                       # it still answers: no error
+        os.kill(zombie, 0)  # it still answers: no error
         assert gone(zombie), "ended and unreaped: gone"
         assert not gone(parent.pid) and not gone(zombie, parent.pid), "one that runs is not"
     finally:
@@ -424,6 +455,7 @@ def test_a_command_with_no_directory_to_tell_it_by_is_not_stopped(docker):
     """With no working directory the same words could be another's, in the container or, where it shares the
     node's process table, on the node. Nothing is stopped, and the error says what may still run."""
     import os
+
     # A command of this test process's own: it runs where this process is, and another run of these tests from
     # the same directory would otherwise meet it there.
     command = f"sleep 45.{os.getpid()}"
@@ -431,7 +463,7 @@ def test_a_command_with_no_directory_to_tell_it_by_is_not_stopped(docker):
         with pytest.raises(workspace.CallTimeout) as err:
             workspace.run_in("box", command.split(), capture_output=True)
         assert "no working directory to tell it by" in str(err.value) and "may still run" in str(err.value)
-        assert len(_left(command)) == 1, "left as it was"               # started where this process is
+        assert len(_left(command)) == 1, "left as it was"  # started where this process is
     finally:
         _end(_left(command))
 
@@ -472,7 +504,7 @@ def test_a_command_that_ignores_its_stop_is_said_and_left(docker, monkeypatch):
         assert "was sent SIGTERM" in str(err.value) and "still runs" in str(err.value)
         assert "is not released" in str(err.value)
     finally:
-        subprocess.run(["pkill", "-KILL", "-f", str(script)], timeout=10)       # the script's path is this test's own
+        subprocess.run(["pkill", "-KILL", "-f", str(script)], timeout=10)  # the script's path is this test's own
         _end(_left("sleep 23.1415", docker))
 
 
@@ -488,6 +520,7 @@ def test_the_scan_of_the_process_table_runs_no_command_for_each_process(docker):
     empty = docker / "nobody-here"
     empty.mkdir()
     import time
+
     t0 = time.monotonic()
     assert "no process of it was found" in workspace.stopped_inside("box", ["sleep", "998.7"], str(empty))
     assert time.monotonic() - t0 < 10

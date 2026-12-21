@@ -70,6 +70,7 @@ def _iter_bench_output(it: _Iter, bench: _BenchRun, bench_agent_output: str) -> 
 
     # Read bench_output.json from disk (bench script writes it)
     from arbor.execute.bench import read_result
+
     bench_output_file = iter_dir / _BENCH_OUTPUT_FILE
     if bench_output_file.exists():
         try:
@@ -77,7 +78,7 @@ def _iter_bench_output(it: _Iter, bench: _BenchRun, bench_agent_output: str) -> 
         except Exception:  # a record that does not read is a failed bench
             _logger.debug("bench_output.json did not read", exc_info=True)
             bench_output = {"status": _STATUS_FAILED, "error": "invalid JSON in bench_output.json"}
-    elif _bench_failure(bench_agent_output) is not None:   # a verdict line, after any METRIC
+    elif _bench_failure(bench_agent_output) is not None:  # a verdict line, after any METRIC
         bench_output = {"status": _STATUS_FAILED, "error": _bench_failure(bench_agent_output)}
     elif reported_metric is not None and (host_bench or config.get("bench_metric_from_agent")):
         # The host's bench command, whose record the agent writes anyway, or a pack whose bench
@@ -88,16 +89,30 @@ def _iter_bench_output(it: _Iter, bench: _BenchRun, bench_agent_output: str) -> 
         # check the file carries (the pack's own failure guard, duration_seconds, the secondary
         # metric), so it is not booked. The usual cause is a session_mount that is not the
         # container's path of the session's parent directory.
-        mount = "" if comp else (f" (session_mount {session_mount!r} must be the container's path of "
-                                 f"{Path(campaign.session_root).parent})")
-        bench_output = {"status": _STATUS_FAILED, "error": (
-            f"no bench_output.json at {bench_output_file}; the bench was told to write "
-            f"{bench_output_path}{mount}. The agent reported METRIC {reported_metric}, which is not "
-            f"booked without the file")}
+        mount = (
+            ""
+            if comp
+            else (
+                f" (session_mount {session_mount!r} must be the container's path of "
+                f"{Path(campaign.session_root).parent})"
+            )
+        )
+        bench_output = {
+            "status": _STATUS_FAILED,
+            "error": (
+                f"no bench_output.json at {bench_output_file}; the bench was told to write "
+                f"{bench_output_path}{mount}. The agent reported METRIC {reported_metric}, which is not "
+                f"booked without the file"
+            ),
+        }
     else:
         bench_output = {"status": _STATUS_FAILED, "error": "bench_output.json not found and no metric reported"}
 
-    print(f"[arbor] Bench result: {json.dumps({k: v for k, v in bench_output.items() if k not in ('agg_json_path',)})[:300]}", file=sys.stderr, flush=True)
+    print(
+        f"[arbor] Bench result: {json.dumps({k: v for k, v in bench_output.items() if k not in ('agg_json_path',)})[:300]}",
+        file=sys.stderr,
+        flush=True,
+    )
     return bench_output
 
 
@@ -124,19 +139,27 @@ def _iter_divisor(it: _Iter, edited: _Edited, benched: _Benched) -> _Benched | d
         off = _scope.divisor(served, bench_output)
         if served is not None and not off and not _scope.reports_size(bench_output) and not _UNSIZED_SAID:
             _UNSIZED_SAID.append(True)
-            print(f"[arbor] the bench reports no tensor-parallel size, so its per-GPU figures are not checked "
-                  f"against the launch's TP {served}: a change of the launch's size is not followed by this bench "
-                  f"(said once)", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] the bench reports no tensor-parallel size, so its per-GPU figures are not checked "
+                f"against the launch's TP {served}: a change of the launch's size is not followed by this bench "
+                f"(said once)",
+                file=sys.stderr,
+                flush=True,
+            )
         if off:
             state.iteration_notes["divisor"] = {**off, "from": where}
             _scope.write(scope, iter_dir)
-            return _settle(_outcome(state, _AT_MEASURE, oc.BENCH_DIVISOR), at,
-                           _Said(change, _scope.divisor_said(off, where), claim_class))
+            return _settle(
+                _outcome(state, _AT_MEASURE, oc.BENCH_DIVISOR),
+                at,
+                _Said(change, _scope.divisor_said(off, where), claim_class),
+            )
     return replace(benched, scope=scope)
 
 
-def _iter_bench_checks(it: _Iter, edited: _Edited, bench: _BenchRun, served: _Served,
-                       bench_agent_output: str) -> _Benched | dict:
+def _iter_bench_checks(
+    it: _Iter, edited: _Edited, bench: _BenchRun, served: _Served, bench_agent_output: str
+) -> _Benched | dict:
     """Step 5 after the bench's turn, and Steps 5a to 5d: the bench's output read (``_iter_bench_output``), a
     per-GPU metric booked as the server's total, the KV trace collected, the server the bench measured read for the
     checks after it, and the bench's divisor held to the size the server ran at (``_iter_divisor``). What the bench
@@ -155,13 +178,20 @@ def _iter_bench_checks(it: _Iter, edited: _Edited, bench: _BenchRun, served: _Se
         mismatch = _per_gpu_mismatch(campaign.pack.objective, metric_key, bench_output, iter_dir)
         if mismatch:
             print(f"[arbor] {mismatch}", file=sys.stderr, flush=True)
-            return _settle(_outcome(state, _AT_MEASURE, oc.BENCH_FAILED, liveness=oc.UNASKED), at,
-                           _Said(change, mismatch, claim_class))
+            return _settle(
+                _outcome(state, _AT_MEASURE, oc.BENCH_FAILED, liveness=oc.UNASKED),
+                at,
+                _Said(change, mismatch, claim_class),
+            )
 
     # ── Step 5b: Collect KV trace if present ────────────────────────────────
     if component.server_on_host(config):
-        _collect_kv_trace(container, iter_dir, arbor_root, local=component.server_paths(
-            component.session_root(config))[0].parent / _KV_TRACE_FILE)
+        _collect_kv_trace(
+            container,
+            iter_dir,
+            arbor_root,
+            local=component.server_paths(component.session_root(config))[0].parent / _KV_TRACE_FILE,
+        )
     else:
         _collect_kv_trace(container, iter_dir, arbor_root)
 
@@ -171,8 +201,11 @@ def _iter_bench_checks(it: _Iter, edited: _Edited, bench: _BenchRun, served: _Se
         arm, relaunched, why = _after_bench(state, config, container, iter_dir, arm)
         if why:
             # Restarted as another arm, or gone and not back after the harness's own relaunch (not asked for a token).
-            out = (_outcome(state, _AT_MEASURE, oc.SERVER_LOST, liveness=oc.UNASKED) if relaunched
-                   else _outcome(state, _AT_MEASURE, oc.ARM_CHANGED))
+            out = (
+                _outcome(state, _AT_MEASURE, oc.SERVER_LOST, liveness=oc.UNASKED)
+                if relaunched
+                else _outcome(state, _AT_MEASURE, oc.ARM_CHANGED)
+            )
             return _settle(out, at, _Said(change, why, claim_class))
 
     # ── Step 5d: the bench divided by the GPUs the server ran on ────────────
@@ -185,14 +218,20 @@ def _iter_short_prompts(it: _Iter, correctness: dict) -> None:
     config, session_dir_p, iter_dir = it.config, it.session_dir_p, it.iter_dir
     # Component mode: the short-prompt probe on this server, recorded only; a KEEP
     # compares it with a second process of the tree (arbor/measure/short_prompts.py).
-    sp_cap = (component.phase_seconds(config, _SHORT_PROMPTS)
-              if component.keep_checks(config)["short_prompts"] else None)   # no check at a KEEP: no probe
+    sp_cap = (
+        component.phase_seconds(config, _SHORT_PROMPTS) if component.keep_checks(config)["short_prompts"] else None
+    )  # no check at a KEEP: no probe
     if correctness.get("passed") and sp_cap is not None and sp_cap > 0:
         from arbor.measure import short_prompts as _sp
+
         component.phase(_SHORT_PROMPTS, sp_cap)
         doc = _sp.probe_iteration(config, session_dir_p, iter_dir, sp_cap)
-        print(f"[arbor] Short prompts: {doc.get('answered', 0)} of {doc.get('prompts', 64)} answered"
-              + (f" ({doc['error']})" if doc.get("error") else ""), file=sys.stderr, flush=True)
+        print(
+            f"[arbor] Short prompts: {doc.get('answered', 0)} of {doc.get('prompts', 64)} answered"
+            + (f" ({doc['error']})" if doc.get("error") else ""),
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _iter_correctness(it: _Iter, edited: _Edited, benched: _Benched) -> dict:
@@ -213,19 +252,33 @@ def _iter_correctness(it: _Iter, edited: _Edited, benched: _Benched) -> dict:
     # Component mode bounds it like every other phase: the pack's bench_timeout alone
     # could let it run past the host's deadline. Cut off, it books nothing.
     cap = component.phase_seconds(config, _CORRECTNESS)
-    cut = component.bound_name(config, _CORRECTNESS)         # which bound a cap that cuts it is: a host's, or none
+    cut = component.bound_name(config, _CORRECTNESS)  # which bound a cap that cuts it is: a host's, or none
     if cap is not None and cap <= 0:
-        return _settle(_outcome(state, _AT_MEASURE, _cut_by(cut)), at,
-                       _Said(change, f"correctness phase not started: no time is left before {_bound_says(cut)}",
-                             claim_class))
+        return _settle(
+            _outcome(state, _AT_MEASURE, _cut_by(cut)),
+            at,
+            _Said(change, f"correctness phase not started: no time is left before {_bound_says(cut)}", claim_class),
+        )
     from arbor.execute.bench import correctness_seconds
-    component.phase(_CORRECTNESS, correctness_seconds(config, cap))   # the heartbeat's
+
+    component.phase(_CORRECTNESS, correctness_seconds(config, cap))  # the heartbeat's
     correctness = run_correctness(config, str(iter_dir), cap=cap)
     if correctness.get("capped"):
-        out = (_outcome(state, _AT_MEASURE, _cut_by(cut)) if cut
-               else _outcome(state, _AT_MEASURE, oc.EVAL_TIMEOUT, liveness=oc.UNASKED))
-        return _settle(out, at, _Said(change, f"correctness phase timed out after {correctness['capped']} s "
-                                              f"({_bound_says(cut) if cut else 'its cap'})", claim_class))
+        out = (
+            _outcome(state, _AT_MEASURE, _cut_by(cut))
+            if cut
+            else _outcome(state, _AT_MEASURE, oc.EVAL_TIMEOUT, liveness=oc.UNASKED)
+        )
+        return _settle(
+            out,
+            at,
+            _Said(
+                change,
+                f"correctness phase timed out after {correctness['capped']} s "
+                f"({_bound_says(cut) if cut else 'its cap'})",
+                claim_class,
+            ),
+        )
     print(f"[arbor] Correctness: {correctness.get('passed', False)}", file=sys.stderr, flush=True)
     _iter_short_prompts(it, correctness)
     if not relaunched:
@@ -234,8 +287,10 @@ def _iter_correctness(it: _Iter, edited: _Edited, benched: _Benched) -> dict:
         arm = _arm_check(state, config, iter_dir, prior=arm)
 
     return _finalize_iteration(
-        turn=context, proposed=_Proposed(change, claim_class),
+        turn=context,
+        proposed=_Proposed(change, claim_class),
         work=_Work(workspace, iter_dir, agent_output, iter_start_ts),
-        measured=_Measured(bench_output=bench_output, correctness=correctness, arm=arm, scope=scope,
-                           served_healthy=True),
+        measured=_Measured(
+            bench_output=bench_output, correctness=correctness, arm=arm, scope=scope, served_healthy=True
+        ),
     )

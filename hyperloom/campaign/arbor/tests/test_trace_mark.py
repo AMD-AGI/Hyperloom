@@ -54,7 +54,10 @@ def test_each_mark_of_an_iteration_is_recorded_with_no_process_started_and_nothi
 
     got = rows()
     assert [(row["event"], row["kind"], row["iteration"]) for row in got] == [
-        ("mark", "branch", 3), ("mark", "gate", 3), ("mark", "escalation", 4)]
+        ("mark", "branch", 3),
+        ("mark", "gate", 3),
+        ("mark", "escalation", 4),
+    ]
     assert (got[0]["tier"], got[0]["hypothesis"]) == ("config", "a wider batch")
     assert (got[1]["decision"], got[1]["tput"], got[2]["null_streak"]) == ("KEEP", 2.5, 2)
     said = capsys.readouterr()
@@ -64,19 +67,23 @@ def test_each_mark_of_an_iteration_is_recorded_with_no_process_started_and_nothi
 def test_a_mark_the_tracer_refuses_or_cannot_make_never_fails_the_caller(trace, tmp_path, caplog, capsys):
     _events, rows = trace
     with caplog.at_level(logging.DEBUG, logger=iterate.__name__):
-        iterate._trace_mark(ROOT, ["branch", "--tier", "no-such-tier"])      # the tracer's parser exits on it
-        iterate._trace_mark(tmp_path / "no-checkout", ["branch", "--iter", "1"])     # no tracer there to load
-    capsys.readouterr()      # the parser's own words on standard error
+        iterate._trace_mark(ROOT, ["branch", "--tier", "no-such-tier"])  # the tracer's parser exits on it
+        iterate._trace_mark(tmp_path / "no-checkout", ["branch", "--iter", "1"])  # no tracer there to load
+    capsys.readouterr()  # the parser's own words on standard error
 
     assert rows() == []
-    lost = [r.getMessage() for r in caplog.records
-            if r.levelno == logging.DEBUG and r.getMessage().startswith("the session tracer's mark was not recorded: ")]
+    lost = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.DEBUG and r.getMessage().startswith("the session tracer's mark was not recorded: ")
+    ]
     assert [said.split(": ", 1)[1].splitlines()[0] for said in lost] == ["SystemExit", "FileNotFoundError"]
     assert all("  File " in said for said in lost), "each with the frames the error passed through"
 
 
 def test_a_mark_that_fails_records_the_error_s_type_and_its_frames_and_none_of_its_words(
-        trace, monkeypatch, caplog, capsys):
+    trace, monkeypatch, caplog, capsys
+):
     """A mark is given what a turn wrote (a hypothesis, a change's description) before the tracer redacts it, and
     an error raised on it can quote it. So the record of a mark that failed holds the error's type and where it
     came from, never its words. Here the redaction itself fails, with the text it was given in its error's words."""
@@ -99,7 +106,8 @@ def test_a_mark_that_fails_records_the_error_s_type_and_its_frames_and_none_of_i
 
 
 def test_a_mark_that_waits_for_the_trace_file_s_lock_holds_the_caller_no_longer_than_its_bound(
-        trace, monkeypatch, caplog):
+    trace, monkeypatch, caplog
+):
     """The tracer writes under the file's lock. A mark that waits for it is left to end by itself, and its row
     carries the time the mark was made."""
     events, rows = trace
@@ -107,7 +115,7 @@ def test_a_mark_that_waits_for_the_trace_file_s_lock_holds_the_caller_no_longer_
     monkeypatch.setattr(iterate, "MARK_SECONDS", 0.3)
     lock, stamped = {"held": True}, []
 
-    def stamp() -> str:      # the tracer's clock: notes whether the lock was held when the mark's time was taken
+    def stamp() -> str:  # the tracer's clock: notes whether the lock was held when the mark's time was taken
         stamped.append(lock["held"])
         return "2026-01-01T00:00:00+00:00"
 
@@ -146,8 +154,9 @@ def test_a_driver_whose_mark_still_waits_for_the_lock_ends_all_the_same(trace):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])))
     with open(events, "a") as holder:
         fcntl.flock(holder.fileno(), fcntl.LOCK_EX)
-        ended = subprocess.run(      # raises when the driver has not ended in the time given, the lock still held
-            [sys.executable, "-c", DRIVER, str(ROOT)], cwd=ROOT, env=env, timeout=60, capture_output=True, text=True)
+        ended = subprocess.run(  # raises when the driver has not ended in the time given, the lock still held
+            [sys.executable, "-c", DRIVER, str(ROOT)], cwd=ROOT, env=env, timeout=60, capture_output=True, text=True
+        )
         assert ended.returncode == 0, ended.stderr
         assert rows() == [], "the lock was held to the driver's end, so its mark was not written"
         fcntl.flock(holder.fileno(), fcntl.LOCK_UN)

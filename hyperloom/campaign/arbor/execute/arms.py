@@ -95,6 +95,7 @@ def _exists(container: str, tree: str, sha: str) -> bool:
 def _name(label: str) -> str:
     """An arm's label as a directory's name."""
     import re
+
     return re.sub(r"[^A-Za-z0-9_.-]", "-", str(label))[:60] or "arm"
 
 
@@ -102,18 +103,25 @@ def _snapshot(container: str, tree: str, name: str) -> dict[str, str]:
     """Link ``tree``'s libraries under its git directory as the snapshot ``name``, replacing one of that name; the
     list, as ``builds.built`` gives it."""
     where = shlex.quote(f"{DIR}/{name}")
-    script = (f'd="$(git rev-parse --absolute-git-dir)/"{where}; rm -rf "$d.new"; mkdir -p "$d.new"; '
-              f"{builds._LIST} | while IFS= read -r -d '' f; do "
-              f'mkdir -p "$d.new/$(dirname "$f")"; ln "$f" "$d.new/$f" 2>/dev/null || cp -p "$f" "$d.new/$f"; '
-              f'{builds._STAT} "$f"; done; rm -rf "$d"; mv "$d.new" "$d"')
+    script = (
+        f'd="$(git rev-parse --absolute-git-dir)/"{where}; rm -rf "$d.new"; mkdir -p "$d.new"; '
+        f"{builds._LIST} | while IFS= read -r -d '' f; do "
+        f'mkdir -p "$d.new/$(dirname "$f")"; ln "$f" "$d.new/$f" 2>/dev/null || cp -p "$f" "$d.new/$f"; '
+        f'{builds._STAT} "$f"; done; rm -rf "$d"; mv "$d.new" "$d"'
+    )
     return builds._parse(builds._bash(container, tree, script))
 
 
 def _copies(container: str, tree: str, name: str) -> dict[str, str]:
     where = shlex.quote(f"{DIR}/{name}")
-    return builds._parse(builds._bash(
-        container, tree, f'd="$(git rev-parse --absolute-git-dir)/"{where}; [ -d "$d" ] || exit 0; cd "$d"; '
-                         f"find . -type f -print0 | sed -z 's|^\\./||' | xargs -0 -r {builds._STAT}"))
+    return builds._parse(
+        builds._bash(
+            container,
+            tree,
+            f'd="$(git rev-parse --absolute-git-dir)/"{where}; [ -d "$d" ] || exit 0; cd "$d"; '
+            f"find . -type f -print0 | sed -z 's|^\\./||' | xargs -0 -r {builds._STAT}",
+        )
+    )
 
 
 def _place(container: str, tree: str, name: str, listed: dict[str, str]) -> tuple[int, int]:
@@ -125,12 +133,15 @@ def _place(container: str, tree: str, name: str, listed: dict[str, str]) -> tupl
     back = [p for p in good if now.get(p) != listed[p]]
     remove = [p for p in now if p not in good]
     where = shlex.quote(f"{DIR}/{name}")
-    script = (f'd="$(git rev-parse --absolute-git-dir)/"{where}; '
-              "while IFS= read -r -d '' op && IFS= read -r -d '' f; do "
-              'if [ "$op" = back ]; then mkdir -p "$(dirname "$f")"; '
-              'ln -f "$d/$f" "$f" 2>/dev/null || cp -p "$d/$f" "$f"; else rm -f -- "$f"; fi; done')
-    builds._bash(container, tree, script,
-                 "".join(f"back\0{p}\0" for p in back) + "".join(f"remove\0{p}\0" for p in remove))
+    script = (
+        f'd="$(git rev-parse --absolute-git-dir)/"{where}; '
+        "while IFS= read -r -d '' op && IFS= read -r -d '' f; do "
+        'if [ "$op" = back ]; then mkdir -p "$(dirname "$f")"; '
+        'ln -f "$d/$f" "$f" 2>/dev/null || cp -p "$d/$f" "$f"; else rm -f -- "$f"; fi; done'
+    )
+    builds._bash(
+        container, tree, script, "".join(f"back\0{p}\0" for p in back) + "".join(f"remove\0{p}\0" for p in remove)
+    )
     return len(back), len(remove)
 
 
@@ -153,6 +164,7 @@ def begin(container: str, config: dict, session_dir) -> dict:
     if doc.get("start") and doc.get("container") == cid:
         return doc
     from arbor.execute.workspace import has_changes
+
     refs, commits = {}, {}
     for tree in trees:
         if has_changes(container, tree):
@@ -160,9 +172,14 @@ def begin(container: str, config: dict, session_dir) -> dict:
         commits[tree] = _git(container, tree, _REV_PARSE, _HEAD)
         refs[tree] = _git(container, tree, "symbolic-ref", "-q", "--short", _HEAD, check=False) or commits[tree]
     libs = _library_trees(config)
-    doc = {"container": cid, "ts": time.time(), "start": {"refs": refs, "commits": commits}, "arms": {},
-           "snaps": {START: {lib: _snapshot(container, lib, START) for lib in libs}},
-           "in_place": dict.fromkeys(libs, START)}
+    doc = {
+        "container": cid,
+        "ts": time.time(),
+        "start": {"refs": refs, "commits": commits},
+        "arms": {},
+        "snaps": {START: {lib: _snapshot(container, lib, START) for lib in libs}},
+        "in_place": dict.fromkeys(libs, START),
+    }
     _save(session_dir, doc)
     return doc
 
@@ -194,8 +211,11 @@ def enter(container: str, config: dict, session_dir, label: str, commits: dict[s
     # A tree set to its baseline, where the baselines are a later container's than the campaign's first: the commit
     # is there and is not the campaign's start, so the arm holds the package's earlier KEEPs without a sign of it.
     marks = base(session_dir)
-    moved = [t for t in at if t not in missing and (commits or {}).get(t) and marks.get(t) == at[t]
-             and _trees.rebased(session_dir)]
+    moved = [
+        t
+        for t in at
+        if t not in missing and (commits or {}).get(t) and marks.get(t) == at[t] and _trees.rebased(session_dir)
+    ]
     out = {"trees": at, "missing": missing, "rebased": moved, "built_anew": [], "placed": []}
     snap_of: dict[str, str] = {}
     for lib, feeds in _library_trees(config).items():
@@ -234,8 +254,10 @@ def leave(container: str, config: dict, session_dir, label: str) -> None:
         except Exception as exc:  # the arm is entered with what could be linked, and the log says what could not
             log.debug("leave: a library tree could not be linked for the arm", exc_info=True)
             doc["snaps"].get(name, {}).pop(lib, None)
-            print(f"[arbor] arms: {lib}'s libraries could not be linked for the arm {label} ({str(exc)[:160]}): "
-                  f"its next round builds them again")
+            print(
+                f"[arbor] arms: {lib}'s libraries could not be linked for the arm {label} ({str(exc)[:160]}): "
+                f"its next round builds them again"
+            )
     _save(session_dir, doc)
 
 

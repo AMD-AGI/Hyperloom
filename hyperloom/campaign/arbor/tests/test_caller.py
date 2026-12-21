@@ -25,24 +25,43 @@ def _proc(tmp_path: Path, chain: list[tuple[int, str, int]]) -> str:
 
 
 def test_the_processes_above_are_named_nearest_first_and_by_name_alone(tmp_path):
-    proc = _proc(tmp_path, [(40, "bash", 30), (30, "claude", 20), (20, "node (x) y", 10), (10, "sshd", 1),
-                            (1, "systemd", 0)])
-    assert caller.parents(40, proc=proc) == ["bash", "claude", "node (x) y", "sshd", "systemd"], \
+    proc = _proc(
+        tmp_path, [(40, "bash", 30), (30, "claude", 20), (20, "node (x) y", 10), (10, "sshd", 1), (1, "systemd", 0)]
+    )
+    assert caller.parents(40, proc=proc) == ["bash", "claude", "node (x) y", "sshd", "systemd"], (
         "a name with brackets and spaces is read whole, and the walk ends at the first process"
+    )
     assert caller.parents(40, limit=2, proc=proc) == ["bash", caller.CUT, "systemd"]
     long_ = [(100 - i, f"p{i}", 99 - i) for i in range(12)]
     long_[-1] = (long_[-1][0], "init", 0)
     assert caller.parents(100, proc=_proc(tmp_path / "long", long_)) == [
-        "p0", "p1", "p2", "p3", "p4", caller.CUT, "p9", "p10", "init"], \
-        "a long chain keeps what typed the command and what the session hangs from"
+        "p0",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        caller.CUT,
+        "p9",
+        "p10",
+        "init",
+    ], "a long chain keeps what typed the command and what the session hangs from"
     assert caller.parents(40, proc=str(tmp_path / "none")) is None, "no /proc: not said, not guessed"
-    assert caller.parents(30, proc=_proc(tmp_path / "cut", [(30, "claude", 20)])) == ["claude"], \
+    assert caller.parents(30, proc=_proc(tmp_path / "cut", [(30, "claude", 20)])) == ["claude"], (
         "a parent that cannot be read ends the list with what was read"
+    )
 
 
 def test_who_says_the_agent_the_job_and_what_the_caller_says_of_itself(monkeypatch):
-    for name in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CURSOR_AGENT", "CURSOR_TRACE_ID", "SLURM_JOB_ID",
-                 "PBS_JOBID", "LSB_JOBID", caller.NAMED_ENV):
+    for name in (
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CURSOR_AGENT",
+        "CURSOR_TRACE_ID",
+        "SLURM_JOB_ID",
+        "PBS_JOBID",
+        "LSB_JOBID",
+        caller.NAMED_ENV,
+    ):
         monkeypatch.delenv(name, raising=False)
     plain = caller.who()
     assert set(plain) == set(caller.FIELDS)
@@ -52,8 +71,14 @@ def test_who_says_the_agent_the_job_and_what_the_caller_says_of_itself(monkeypat
     monkeypatch.setenv("USER", "someone-the-environment-names")
     assert caller.who()["user"] == plain["user"], "the account's name for the user id, not the environment's"
 
-    said = caller.who({"CLAUDECODE": "1", "SLURM_JOB_ID": "4242", caller.NAMED_ENV: "  my agent's session " + "x" * 400,
-                       "ANTHROPIC_API_KEY": "not for any record"})
+    said = caller.who(
+        {
+            "CLAUDECODE": "1",
+            "SLURM_JOB_ID": "4242",
+            caller.NAMED_ENV: "  my agent's session " + "x" * 400,
+            "ANTHROPIC_API_KEY": "not for any record",
+        }
+    )
     assert (said["agent"], said["job"]) == ("claude-code", "4242")
     assert said["named"].startswith("my agent's session") and len(said["named"]) == caller.NAMED_MAX
     assert "not for any record" not in json.dumps(said), "no environment value but a job's id and `named`"
@@ -82,12 +107,13 @@ def test_every_record_says_who_ran_it_and_a_steering_command_s_leaves_the_copy_a
     sent = json.loads(Path(path).read_text())
     assert sent["schema"] == payload.RECORD_SCHEMA and sent["command"] == "send"
     assert sent["caller"]["named"] == "a person's agent" and sent["params"]["kind"] == "stop"
-    assert json.loads((session / payload.RECORD).read_text())["command"] == "run", \
+    assert json.loads((session / payload.RECORD).read_text())["command"] == "run", (
         "invocation.json stays the last starting command's"
+    )
     assert payload.steered(tmp_path / "no-session", _args(), "pause") is None, "no session: nothing to write in"
     assert not (tmp_path / "no-session").exists()
 
-    (session / payload.RECORDS_DIR / "0003-master.json").write_text("{}")   # a run's command took the next number
+    (session / payload.RECORDS_DIR / "0003-master.json").write_text("{}")  # a run's command took the next number
     assert Path(payload.steered(session, _args(), "pause")).name == "0004-pause.json", "a number is never shared"
 
 
@@ -117,15 +143,15 @@ def test_a_record_s_number_is_reserved_by_itself_whatever_the_command(tmp_path, 
     assert not errors
     numbers = sorted(int(p.name.split("-")[0]) for p in records.glob("*-*.json"))
     assert numbers == list(range(1, 13)), "twelve commands at once, of four names: twelve numbers"
-    assert sorted(p.name for p in records.glob(".[0-9]*")) == [f".{n:04d}" for n in range(1, 13)], \
+    assert sorted(p.name for p in records.glob(".[0-9]*")) == [f".{n:04d}" for n in range(1, 13)], (
         "each number's reservation stays beside its record: it is what holds the number"
+    )
 
-    (records / ".0013").write_text("")                               # a command that died after reserving
+    (records / ".0013").write_text("")  # a command that died after reserving
     assert Path(payload.steered(session, _args(), "send")).name == "0014-send.json", "its number stays unused"
 
 
-def test_a_steering_record_counts_its_own_payload_and_a_cancel_of_nothing_records_none(tmp_path, monkeypatch,
-                                                                                       capsys):
+def test_a_steering_record_counts_its_own_payload_and_a_cancel_of_nothing_records_none(tmp_path, monkeypatch, capsys):
     from arbor import checkpoints
 
     monkeypatch.setattr(payload, "INVOKED", None)
@@ -133,9 +159,16 @@ def test_a_steering_record_counts_its_own_payload_and_a_cancel_of_nothing_record
     session.mkdir()
     run = session / payload.RECORDS_DIR / "0001-run.json"
     run.parent.mkdir()
-    run.write_text(json.dumps({"schema": payload.RECORD_SCHEMA, "command": "run",
-                               "payload": {"path": "/p.json", "sha256": "x", "keys": ["session", "kind"]}}))
-    monkeypatch.setenv(payload.BY_ENV, str(run))                      # typed in the run's callback, or its agent
+    run.write_text(
+        json.dumps(
+            {
+                "schema": payload.RECORD_SCHEMA,
+                "command": "run",
+                "payload": {"path": "/p.json", "sha256": "x", "keys": ["session", "kind"]},
+            }
+        )
+    )
+    monkeypatch.setenv(payload.BY_ENV, str(run))  # typed in the run's callback, or its agent
 
     sent = json.loads(Path(payload.steered(session, _args(session=str(session), kind="note"), "send")).read_text())
     assert sent["by"]["command"] == "run", "what started it is still said"
@@ -225,11 +258,12 @@ def test_a_host_with_no_password_database_has_no_user_and_any_other_error_is_rai
 
     import pytest
 
-    monkeypatch.setitem(sys.modules, "pwd", None)           # as on a host that has no such module
+    monkeypatch.setitem(sys.modules, "pwd", None)  # as on a host that has no such module
 
     def none_of(kind):
         def raises():
             raise kind("no name")
+
         return raises
 
     for kind in (ImportError, KeyError, OSError):

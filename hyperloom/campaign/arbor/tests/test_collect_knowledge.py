@@ -20,14 +20,42 @@ from arbor.collect import knowledge
 
 LESSONS = [
     {"iteration": 0, "decision": "BASELINE", "metric": 100.0, "change": "baseline measurement"},
-    {"iteration": 1, "decision": "KEEP", "verdict": "KEEP", "intent": "WIN", "metric": 103.0,
-     "change": "tile 64 for the MoE", "booked": True, "findings": []},
-    {"iteration": 2, "decision": "REVERT", "verdict": "REVERT", "intent": "WIN", "metric": 99.0,
-     "change": "fuse the norm", "reason": "below the bar (0.97)"},
-    {"iteration": 3, "decision": "PROBE", "verdict": "KEEP", "intent": "LEARN", "metric": 0.0,
-     "change": "measure the indexer share", "findings": ["indexer is 4.6% of decode"]},
-    {"iteration": 4, "decision": "INVALID", "verdict": "NOT_MEASURED", "intent": "WIN",
-     "change": "fp8 o_proj", "reason": "server did not start"},
+    {
+        "iteration": 1,
+        "decision": "KEEP",
+        "verdict": "KEEP",
+        "intent": "WIN",
+        "metric": 103.0,
+        "change": "tile 64 for the MoE",
+        "booked": True,
+        "findings": [],
+    },
+    {
+        "iteration": 2,
+        "decision": "REVERT",
+        "verdict": "REVERT",
+        "intent": "WIN",
+        "metric": 99.0,
+        "change": "fuse the norm",
+        "reason": "below the bar (0.97)",
+    },
+    {
+        "iteration": 3,
+        "decision": "PROBE",
+        "verdict": "KEEP",
+        "intent": "LEARN",
+        "metric": 0.0,
+        "change": "measure the indexer share",
+        "findings": ["indexer is 4.6% of decode"],
+    },
+    {
+        "iteration": 4,
+        "decision": "INVALID",
+        "verdict": "NOT_MEASURED",
+        "intent": "WIN",
+        "change": "fp8 o_proj",
+        "reason": "server did not start",
+    },
 ]
 
 
@@ -35,14 +63,28 @@ LESSONS = [
 def campaign(tmp_path: Path) -> Path:
     s = tmp_path / "dsr1-c32-test"
     s.mkdir()
-    (s / "session.json").write_text(json.dumps({
-        "identity": "inference:agentx:mi355x:vllm:fp4:dsr1:c32:test", "pack_name": "agentx-dsr1-a",
-        "goal": "go fast", "iteration": 4, "metric_name": "p50_interactivity", "baseline": 100.0,
-        "best_metric": 103.0, "lessons": LESSONS}))
+    (s / "session.json").write_text(
+        json.dumps(
+            {
+                "identity": "inference:agentx:mi355x:vllm:fp4:dsr1:c32:test",
+                "pack_name": "agentx-dsr1-a",
+                "goal": "go fast",
+                "iteration": 4,
+                "metric_name": "p50_interactivity",
+                "baseline": 100.0,
+                "best_metric": 103.0,
+                "lessons": LESSONS,
+            }
+        )
+    )
     (s / "ledger.jsonl").write_text(
-        json.dumps({"id": "f1", "type": "ASSUMPTION", "claim": "MoE is memory bound"}) + "\n"
-        + json.dumps({"id": "f1", "type": "FACT", "claim": "MoE is memory bound", "evidence": "counters"}) + "\n"
-        + json.dumps({"id": "d1", "type": "DEAD_END", "claim": "fusing the norm", "revisit_if": "new AITER"}) + "\n")
+        json.dumps({"id": "f1", "type": "ASSUMPTION", "claim": "MoE is memory bound"})
+        + "\n"
+        + json.dumps({"id": "f1", "type": "FACT", "claim": "MoE is memory bound", "evidence": "counters"})
+        + "\n"
+        + json.dumps({"id": "d1", "type": "DEAD_END", "claim": "fusing the norm", "revisit_if": "new AITER"})
+        + "\n"
+    )
     (s / "landed.patch").write_text("diff --git a b\n")
     for i in (1, 2):
         (s / f"iter_{i}").mkdir()
@@ -52,17 +94,25 @@ def campaign(tmp_path: Path) -> Path:
     prof.mkdir(parents=True)
     (prof / "PROFILE.md").write_text("# DSR1 C32 decode\n\n## Candidates\n1. MoE: 23%\n\n## What this cannot say\nx\n")
     (prof / "kernel_summary.csv").write_text("kernel,ms\n")
-    (prof / "trace.json").write_text("{}")   # raw: never collected
+    (prof / "trace.json").write_text("{}")  # raw: never collected
     return s
 
 
 def test_outcome_kinds_and_why():
     rows = knowledge.outcomes(LESSONS)
     assert [(r["iteration"], r["kind"]) for r in rows] == [
-        (1, "keep"), (2, "revert"), (3, "probe"), (4, "not_measured")]
+        (1, "keep"),
+        (2, "revert"),
+        (3, "probe"),
+        (4, "not_measured"),
+    ]
     why = {r["kind"]: r["why"] for r in rows}
-    assert why == {"keep": "moved the bar", "revert": "below the bar (0.97)",
-                   "probe": "indexer is 4.6% of decode", "not_measured": "server did not start"}
+    assert why == {
+        "keep": "moved the bar",
+        "revert": "below the bar (0.97)",
+        "probe": "indexer is 4.6% of decode",
+        "not_measured": "server did not start",
+    }
 
 
 def test_knowledge_stage(campaign: Path, tmp_path: Path):
@@ -70,14 +120,27 @@ def test_knowledge_stage(campaign: Path, tmp_path: Path):
     dossier = tmp_path / "dossier"
     dossier.mkdir()
     (dossier / "README.md").write_text("# Dossier\n")
-    manifest = knowledge.stage(campaign, out, {"project": "deepseek-r1", "user": "u",
-                                               "campaign": campaign.name, "host": "h"}, knowledge.Given(dossier))
+    manifest = knowledge.stage(
+        campaign,
+        out,
+        {"project": "deepseek-r1", "user": "u", "campaign": campaign.name, "host": "h"},
+        knowledge.Given(dossier),
+    )
     paths = {f["path"] for f in manifest["files"]}
-    assert {"outcomes/OUTCOMES.md", "outcomes/outcomes.jsonl", "findings/FINDINGS.md",
-            "profiles/c32-decode/PROFILE.md", "profiles/c32-decode/kernel_summary.csv",
-            "dossier/README.md", "artifacts/session.json", "artifacts/landed.patch",
-            "artifacts/iter_1/patch.diff", "artifacts/iter_2/patch.diff",
-            "artifacts/iter_1/bench_output.json", "summary/SUMMARY.md"} <= paths
+    assert {
+        "outcomes/OUTCOMES.md",
+        "outcomes/outcomes.jsonl",
+        "findings/FINDINGS.md",
+        "profiles/c32-decode/PROFILE.md",
+        "profiles/c32-decode/kernel_summary.csv",
+        "dossier/README.md",
+        "artifacts/session.json",
+        "artifacts/landed.patch",
+        "artifacts/iter_1/patch.diff",
+        "artifacts/iter_2/patch.diff",
+        "artifacts/iter_1/bench_output.json",
+        "summary/SUMMARY.md",
+    } <= paths
     assert "profiles/c32-decode/trace.json" not in paths
     # Only the kept iteration's bench output.
     assert "artifacts/iter_2/bench_output.json" not in paths

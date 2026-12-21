@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-RECHECK_EVERY = 10   # intervals between pushes while the share is unreachable
+RECHECK_EVERY = 10  # intervals between pushes while the share is unreachable
 #: The folder of a session that the collectors write under, each in a folder of its kind.
 OUT = "collector"
 #: How a push that failed is said, before its error.
@@ -56,7 +56,7 @@ def _collector(name: str):
         return importlib.import_module(module)
     except ModuleNotFoundError as exc:
         if exc.name != module:
-            raise       # the collector is here and a module it imports is not: a fault, not a smaller copy
+            raise  # the collector is here and a module it imports is not: a fault, not a smaller copy
         raise NotInThisCopy(module) from None
 
 
@@ -78,10 +78,13 @@ def identify(args: argparse.Namespace) -> dict:
     names = _collector(PROJECT)
     project, source = names.resolve_project(
         args.project or os.environ.get("ARBOR_PROJECT") or config.get("project"),
-        [("config model_name", config.get("model_name")),
-         ("pack", state.get("pack_name") or config.get("pack")),
-         ("session", session.name),
-         ("identity", state.get("identity") or config.get("identity"))])
+        [
+            ("config model_name", config.get("model_name")),
+            ("pack", state.get("pack_name") or config.get("pack")),
+            ("session", session.name),
+            ("identity", state.get("identity") or config.get("identity")),
+        ],
+    )
     return {
         "project": names.component(project),
         "project_source": source,
@@ -96,8 +99,11 @@ def _share_to_push(command: str):
     try:
         return _collector(SHARE).Share()
     except NotInThisCopy as exc:
-        print(f"[collect] `{command}` cannot push from this copy of Arbor: it needs {exc}, which the copy does not "
-              "carry; what it staged stays where it is", file=sys.stderr)
+        print(
+            f"[collect] `{command}` cannot push from this copy of Arbor: it needs {exc}, which the copy does not "
+            "carry; what it staged stays where it is",
+            file=sys.stderr,
+        )
         return None
 
 
@@ -126,9 +132,14 @@ def cmd_project(args: argparse.Namespace) -> int:
 
 def _snapshot(args: argparse.Namespace, session: Path, config: dict) -> dict:
     """One snapshot of the campaign's live state, from what the command was told."""
-    return _collector(REALTIME).snapshot(session, Path(args.log) if args.log else None, config,
-                                         Path(args.results) if args.results else None,
-                                         Path(args.events) if args.events else None, args.slurm_job)
+    return _collector(REALTIME).snapshot(
+        session,
+        Path(args.log) if args.log else None,
+        config,
+        Path(args.results) if args.results else None,
+        Path(args.events) if args.events else None,
+        args.slurm_job,
+    )
 
 
 def _share_state(share, ident: dict, push: bool) -> dict:
@@ -144,12 +155,14 @@ def _share_state(share, ident: dict, push: bool) -> dict:
 
 def _push_snapshot(share, out: Path, remote: str, state: dict) -> None:
     """Push the snapshot and its meta; say when the share comes or goes, and note the push in ``state``."""
-    ok, err = share.push([(out / "status.json", remote + "/status.json"),
-                          (out / "meta.json", remote + "/meta.json")])
+    ok, err = share.push([(out / "status.json", remote + "/status.json"), (out / "meta.json", remote + "/meta.json")])
     if ok != state["share_ok"]:
         print(f"[collect] realtime push {'ok' if ok else _FAILED + err}", flush=True)
-    state.update(share_ok=ok, last_error=None if ok else err,
-                 pushed_at=_collector(REALTIME).now_iso() if ok else state["pushed_at"])
+    state.update(
+        share_ok=ok,
+        last_error=None if ok else err,
+        pushed_at=_collector(REALTIME).now_iso() if ok else state["pushed_at"],
+    )
 
 
 def cmd_realtime(args: argparse.Namespace) -> int:
@@ -165,22 +178,39 @@ def cmd_realtime(args: argparse.Namespace) -> int:
         # written, so a dashboard polling beside a running collector never
         # replaces the collector's status.json between its write and its push.
         snap = _snapshot(args, session, config)
-        snap["share"] = {**ident, "share_host": None, "destination": None,
-                         "share_ok": None, "pushed_at": None, "last_error": None}
+        snap["share"] = {
+            **ident,
+            "share_host": None,
+            "destination": None,
+            "share_ok": None,
+            "pushed_at": None,
+            "last_error": None,
+        }
         print(json.dumps(snap, default=str))
         return 0
     push = not args.no_push
     state = _share_state(share, ident, push)
-    print(f"[collect] realtime: {ident['project']}/{ident['user']}/{ident['campaign']} -> "
-          f"{out}{' and ' + share.host + ':' + remote if push else ''}")
+    print(
+        f"[collect] realtime: {ident['project']}/{ident['user']}/{ident['campaign']} -> "
+        f"{out}{' and ' + share.host + ':' + remote if push else ''}"
+    )
     n, rc = 0, 0
     while True:
         snap = _snapshot(args, session, config)
         snap = records.redact_doc(snap)[0]  # the log's tail goes to the share: no credential with it
-        snap["share"] = {**ident, "share_host": share.host if push else None,
-                         "destination": remote if push else None, **state}
-        meta = {**ident, "session_dir": str(session), "collector_version": realtime.COLLECTOR_VERSION,
-                "updated_at": snap["collected_at"], "pushed_at": state["pushed_at"]}
+        snap["share"] = {
+            **ident,
+            "share_host": share.host if push else None,
+            "destination": remote if push else None,
+            **state,
+        }
+        meta = {
+            **ident,
+            "session_dir": str(session),
+            "collector_version": realtime.COLLECTOR_VERSION,
+            "updated_at": snap["collected_at"],
+            "pushed_at": state["pushed_at"],
+        }
         realtime.write_json(out / "status.json", snap)
         realtime.write_json(out / "meta.json", meta)
         if push and (state["share_ok"] or n % RECHECK_EVERY == 0):
@@ -210,7 +240,7 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
     print(f"[collect] knowledge staged in {out}: {by_type}; skipped {len(manifest['skipped'])}")
     if args.no_push:
         return 0
-    share = _share_to_push(args.cmd)        # only a push needs the share: staging is what a campaign's own step asks
+    share = _share_to_push(args.cmd)  # only a push needs the share: staging is what a campaign's own step asks
     if share is None:
         return 1
     result = share.check(ident["user"])
@@ -241,8 +271,10 @@ def cmd_records(args: argparse.Namespace) -> int:
         print(f"[collect] refused: {e}", file=sys.stderr)
         return 2
     totals = manifest["totals"]
-    print(f"[collect] records staged in {out}: {totals['taken_files']} files, {totals['taken_bytes']:,} bytes; "
-          f"left {totals['left_files']} files, {totals['left_bytes']:,} bytes (manifest.json says which)")
+    print(
+        f"[collect] records staged in {out}: {totals['taken_files']} files, {totals['taken_bytes']:,} bytes; "
+        f"left {totals['left_files']} files, {totals['left_bytes']:,} bytes (manifest.json says which)"
+    )
     unknown = totals["by_class"].get(records.UNKNOWN, {}).get("left_files", 0)
     if unknown:
         print(f"[collect] {unknown} files are of no class the collector knows: left, and named in manifest.json")
@@ -300,12 +332,19 @@ def cmd_kb(args: argparse.Namespace) -> int:
         print(f"[collect kb] {skip}")
         return 0
     out = Path(args.out) if args.out else Path(session) / OUT / "kb"
-    sources = kb.Sources(pack_roots=[Path(p) for p in args.pack_root or []],
-                         campaign_logs=[Path(p) for p in args.campaign_log or []],
-                         validator_roots=[Path(p) for p in args.validator_root or []],
-                         transcript_roots=[_root_pair(v) for v in args.transcript_root or []])
-    summary = kb.run(Path(session), out, sources, dry_run=args.dry_run,
-                     stated={"bench": args.bench, "gpu": args.gpu, "precision": args.precision})
+    sources = kb.Sources(
+        pack_roots=[Path(p) for p in args.pack_root or []],
+        campaign_logs=[Path(p) for p in args.campaign_log or []],
+        validator_roots=[Path(p) for p in args.validator_root or []],
+        transcript_roots=[_root_pair(v) for v in args.transcript_root or []],
+    )
+    summary = kb.run(
+        Path(session),
+        out,
+        sources,
+        dry_run=args.dry_run,
+        stated={"bench": args.bench, "gpu": args.gpu, "precision": args.precision},
+    )
     print(json.dumps(summary, indent=1, ensure_ascii=False))
     for warning in summary.get("warnings") or []:
         print(f"[collect kb] WARNING: {warning}", file=sys.stderr)
@@ -333,58 +372,93 @@ def _args_realtime(r: argparse.ArgumentParser) -> None:
     r.add_argument("--log", help="the campaign's stdout log ([arbor] lines)")
     r.add_argument("--results", help="a directory of *baseline*.json records")
     r.add_argument("--events", help="an event log to tail")
-    r.add_argument("--slurm-job", help="the campaign's Slurm job name, when its driver runs in one: "
-                   "the job's state, not a local process, says whether it runs")
+    r.add_argument(
+        "--slurm-job",
+        help="the campaign's Slurm job name, when its driver runs in one: "
+        "the job's state, not a local process, says whether it runs",
+    )
     r.add_argument("--interval", type=float, default=60.0, help="seconds between snapshots (default 60)")
     r.add_argument("--once", action=_FLAG, help="one snapshot, then exit")
-    r.add_argument("--stdout", action=_FLAG,
-                   help="print one snapshot as JSON on stdout and exit, writing and pushing "
-                        "nothing (the dashboard's local mode)")
+    r.add_argument(
+        "--stdout",
+        action=_FLAG,
+        help="print one snapshot as JSON on stdout and exit, writing and pushing nothing (the dashboard's local mode)",
+    )
 
 
 def _args_knowledge(k: argparse.ArgumentParser) -> None:
     _naming(k)
     k.add_argument("--dossier", help="the dossier directory to share")
-    k.add_argument("--profiles", action=_REPEATABLE, help="a profile directory (repeatable; "
-                   "<session>/profiles/* are always included)")
+    k.add_argument(
+        "--profiles",
+        action=_REPEATABLE,
+        help="a profile directory (repeatable; <session>/profiles/* are always included)",
+    )
     k.add_argument("--types", help=f"comma-separated subset of {','.join(_collector(KNOWLEDGE).TYPES)}")
 
 
 def _args_records(rec: argparse.ArgumentParser) -> None:
     records = _collector(RECORDS)
     _naming(rec)
-    rec.add_argument("--log", action=_REPEATABLE, help="a log of the campaign outside its session (its stdout); "
-                                                     "its harness lines are taken (repeatable)")
-    rec.add_argument("--take", help="the classes to take, comma-separated: "
-                                    f"{', '.join(records.TAKE_NAMES)}, or all (default: records,metrics,evidence)")
-    rec.add_argument("--logs", choices=records.LOG_FORMS, default=records.REDUCED,
-                     help="with --take logs, a log's form: reduced (its start, its end and its error lines; the "
-                          "hook trace's calls, with each prompt, each result and each long string of an input as "
-                          "its size and hash) or whole (compressed; it can hold a prompt). Default: reduced")
+    rec.add_argument(
+        "--log",
+        action=_REPEATABLE,
+        help="a log of the campaign outside its session (its stdout); its harness lines are taken (repeatable)",
+    )
+    rec.add_argument(
+        "--take",
+        help="the classes to take, comma-separated: "
+        f"{', '.join(records.TAKE_NAMES)}, or all (default: records,metrics,evidence)",
+    )
+    rec.add_argument(
+        "--logs",
+        choices=records.LOG_FORMS,
+        default=records.REDUCED,
+        help="with --take logs, a log's form: reduced (its start, its end and its error lines; the "
+        "hook trace's calls, with each prompt, each result and each long string of an input as "
+        "its size and hash) or whole (compressed; it can hold a prompt). Default: reduced",
+    )
 
 
 def _args_kb(b: argparse.ArgumentParser) -> None:
     b.add_argument("--session", help="the session directory (default: ARBOR_SESSION, as a callback gets it)")
     b.add_argument("--out", help="where the export goes (default: <session>/collector/kb)")
     b.add_argument("--pack-root", action=_REPEATABLE, help="a directory holding the session's pack copy (repeatable)")
-    b.add_argument("--campaign-log", action=_REPEATABLE, help="the campaign's stdout log ([arbor] lines; repeatable, "
-                   "in order)")
+    b.add_argument(
+        "--campaign-log", action=_REPEATABLE, help="the campaign's stdout log ([arbor] lines; repeatable, in order)"
+    )
     b.add_argument("--dry-run", action=_FLAG, help="project and validate every record; publish nothing")
-    b.add_argument("--validator-root", action=_REPEATABLE,
-                   help="a directory holding validators the session pinned outside its pack's folder (repeatable): "
-                        "a file counts only with the pinned file's name and its sha256")
-    b.add_argument("--transcript-root", action=_REPEATABLE, metavar="DIR|FROM=TO",
-                   help="where to read a transcript the trace names on a disk this host cannot read: DIR, the one "
-                        "file of its name anywhere below DIR (an unpacked archive), its sub-agents' folder beside "
-                        "it; or FROM=TO, the same place under TO as under FROM; repeatable. The record says it "
-                        "(provenance.extra transcripts_mapped); nothing of the session is edited")
-    b.add_argument("--bench", help="the benchmark, for records whose identity string and config give none (a runner's "
-                   "own run name): stated by you, marked so in each record (provenance.extra identity_stated), and "
-                   "kept for good: check it with --dry-run first")
-    b.add_argument("--gpu", help="the GPU's short name (mi355x), for records whose config, identity string and bench "
-                   "summary give none; stated and marked as --bench is")
-    b.add_argument("--precision", help="the weights' precision (fp4, fp8, bf16), for records whose server_env and "
-                   "identity string give none; stated and marked as --bench is")
+    b.add_argument(
+        "--validator-root",
+        action=_REPEATABLE,
+        help="a directory holding validators the session pinned outside its pack's folder (repeatable): "
+        "a file counts only with the pinned file's name and its sha256",
+    )
+    b.add_argument(
+        "--transcript-root",
+        action=_REPEATABLE,
+        metavar="DIR|FROM=TO",
+        help="where to read a transcript the trace names on a disk this host cannot read: DIR, the one "
+        "file of its name anywhere below DIR (an unpacked archive), its sub-agents' folder beside "
+        "it; or FROM=TO, the same place under TO as under FROM; repeatable. The record says it "
+        "(provenance.extra transcripts_mapped); nothing of the session is edited",
+    )
+    b.add_argument(
+        "--bench",
+        help="the benchmark, for records whose identity string and config give none (a runner's "
+        "own run name): stated by you, marked so in each record (provenance.extra identity_stated), and "
+        "kept for good: check it with --dry-run first",
+    )
+    b.add_argument(
+        "--gpu",
+        help="the GPU's short name (mi355x), for records whose config, identity string and bench "
+        "summary give none; stated and marked as --bench is",
+    )
+    b.add_argument(
+        "--precision",
+        help="the weights' precision (fp4, fp8, bf16), for records whose server_env and "
+        "identity string give none; stated and marked as --bench is",
+    )
 
 
 class Command(NamedTuple):
@@ -399,37 +473,58 @@ class Command(NamedTuple):
 #: The commands, in the help's order. ``kb`` needs none of the other collectors: its package is imported in its run.
 #: ``knowledge`` needs the share only to push, and asks for it then.
 COMMANDS = {
-    "check": Command(help="can this host reach the share and upload to it",
-                     needs=(SHARE, PROJECT), arguments=_args_check, run=cmd_check),
-    "project": Command(help="the names a session would be filed under",
-                       needs=(PROJECT, SHARE), arguments=_naming, run=cmd_project),
-    "realtime": Command(help="snapshot a campaign's live state and push it",
-                        needs=(REALTIME, RECORDS, PROJECT, SHARE), arguments=_args_realtime, run=cmd_realtime),
-    "knowledge": Command(help="stage what a campaign learned and push it",
-                         needs=(KNOWLEDGE, PROJECT), arguments=_args_knowledge, run=cmd_knowledge),
-    "records": Command(help="stage how a campaign was started, run and steered, and push it",
-                       needs=(RECORDS, PROJECT, SHARE), arguments=_args_records, run=cmd_records),
-    "kb": Command(help="store the campaign's decisions in Hyperloom's Experience KB",
-                  needs=(), arguments=_args_kb, run=cmd_kb),
+    "check": Command(
+        help="can this host reach the share and upload to it",
+        needs=(SHARE, PROJECT),
+        arguments=_args_check,
+        run=cmd_check,
+    ),
+    "project": Command(
+        help="the names a session would be filed under", needs=(PROJECT, SHARE), arguments=_naming, run=cmd_project
+    ),
+    "realtime": Command(
+        help="snapshot a campaign's live state and push it",
+        needs=(REALTIME, RECORDS, PROJECT, SHARE),
+        arguments=_args_realtime,
+        run=cmd_realtime,
+    ),
+    "knowledge": Command(
+        help="stage what a campaign learned and push it",
+        needs=(KNOWLEDGE, PROJECT),
+        arguments=_args_knowledge,
+        run=cmd_knowledge,
+    ),
+    "records": Command(
+        help="stage how a campaign was started, run and steered, and push it",
+        needs=(RECORDS, PROJECT, SHARE),
+        arguments=_args_records,
+        run=cmd_records,
+    ),
+    "kb": Command(
+        help="store the campaign's decisions in Hyperloom's Experience KB", needs=(), arguments=_args_kb, run=cmd_kb
+    ),
 }
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    p = argparse.ArgumentParser(prog="python3 -m arbor.collect", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor.collect", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     asked = next((a for a in argv if not a.startswith("-")), None)
     try:
         for name, command in COMMANDS.items():
             sp = sub.add_parser(name, help=command.help)
-            if name == asked:       # the one command that will be read: its collectors, then its options
+            if name == asked:  # the one command that will be read: its collectors, then its options
                 for needed in command.needs:
                     _collector(needed)
                 command.arguments(sp)
     except NotInThisCopy as exc:
-        print(f"[collect] `{asked}` is not in this copy of Arbor: it needs {exc}, which the copy does not carry",
-              file=sys.stderr)
+        print(
+            f"[collect] `{asked}` is not in this copy of Arbor: it needs {exc}, which the copy does not carry",
+            file=sys.stderr,
+        )
         return 2
     args = p.parse_args(argv)
     try:

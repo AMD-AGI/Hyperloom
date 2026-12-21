@@ -29,8 +29,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-LOG_FILE = "server_end.log"     # iter_N/: the server log's tail once the bench is done
-CONTROL_LOG = "control/server.log"    # iter_N/: the kept tree's own server log, when a control served it
+LOG_FILE = "server_end.log"  # iter_N/: the server log's tail once the bench is done
+CONTROL_LOG = "control/server.log"  # iter_N/: the kept tree's own server log, when a control served it
 #: A NOT MEASURED row's causes that say a serve failed and no candidate is blamed for it (arbor/outcome.py), beside
 #: the refined ones (``bench_failed+answers``, ...).
 UNBLAMED = ("environment", "undetermined", "base_unstable")
@@ -84,17 +84,24 @@ def cited(agent_output: str) -> list[int]:
     for line in (agent_output or "").splitlines():
         body = line.strip().strip("*-_` ")
         if body.upper().startswith("FAILURE"):
-            out += [int(n) for n in _CITE.findall(body[len("FAILURE"):])]
+            out += [int(n) for n in _CITE.findall(body[len("FAILURE") :])]
     return list(dict.fromkeys(out))
 
 
 def _last_keep(lessons: list[dict], before: int) -> int:
-    return max((int(l.get("iteration") or 0) for l in lessons
-                if l.get("decision") == "KEEP" and int(l.get("iteration") or 0) < before), default=0)
+    return max(
+        (
+            int(l.get("iteration") or 0)
+            for l in lessons
+            if l.get("decision") == "KEEP" and int(l.get("iteration") or 0) < before
+        ),
+        default=0,
+    )
 
 
-def base_failure(session_dir: str | Path, lessons: list[dict], iteration: int, measurement: dict | None,
-                 lines: list[str] | None) -> str | None:
+def base_failure(
+    session_dir: str | Path, lessons: list[dict], iteration: int, measurement: dict | None, lines: list[str] | None
+) -> str | None:
     """Whether the kept tree shows the failure a candidate's server just showed (``lines``: the signal lines of its
     log): the evidence, ``iter-K: <line>``, or None.
 
@@ -110,8 +117,7 @@ def base_failure(session_dir: str | Path, lessons: list[dict], iteration: int, m
     for row in lessons:
         k = int(row.get("iteration") or 0)
         cause = str(row.get("cause") or "")
-        if not since < k < iteration or row.get("verdict") != "NOT_MEASURED" \
-                or not (cause in UNBLAMED or "+" in cause):
+        if not since < k < iteration or row.get("verdict") != "NOT_MEASURED" or not (cause in UNBLAMED or "+" in cause):
             continue
         for name in (CONTROL_LOG, LOG_FILE):
             hit = found(_read(session_dir / f"iter_{k}" / name), pats, 1)
@@ -161,8 +167,9 @@ def check(session_dir: str | Path, lessons: list[dict], iteration: int, agent_ou
             refused.append(f"iter-{k} was reverted as its own change's failure, not the kept tree's")
             continue
         evidence = found(_read(session_dir / f"iter_{k}" / LOG_FILE), pats)
-        evidence += [f"its row: {r.get('reason')}" for r in rows
-                     if re.search(REASONS, str(r.get("reason") or ""), re.I)][:1]
+        evidence += [
+            f"its row: {r.get('reason')}" for r in rows if re.search(REASONS, str(r.get("reason") or ""), re.I)
+        ][:1]
         evidence += _collapses(rows, bar, collapse)
         if evidence:
             return {"before": {"iteration": k, "evidence": evidence[:3]}, "own": own, "why": ""}

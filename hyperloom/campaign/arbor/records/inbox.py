@@ -54,7 +54,16 @@ _UTF8 = "utf-8"
 SCHEMA = "arbor.message/1"
 INBOX, DONE, BAD = "inbox", "done", "bad"
 STOP, PAUSE, CANCEL, NOTE, VERDICT, DEADLINE, REVIEW, CONFLICT, CLEAR = (
-    "stop", "pause", "cancel", "note", "verdict", "deadline", "review", "conflict", "clear")
+    "stop",
+    "pause",
+    "cancel",
+    "note",
+    "verdict",
+    "deadline",
+    "review",
+    "conflict",
+    "clear",
+)
 KINDS = (STOP, PAUSE, CANCEL, NOTE, VERDICT, DEADLINE, REVIEW, CONFLICT, CLEAR)
 APPLIED, REFUSED, EXPIRED, PENDING = "applied", "refused", "expired", "pending"
 STATUSES = {
@@ -71,49 +80,74 @@ EVENT = "message"
 
 #: Each kind: its body (key: (required, what)), what it does, and when it acts.
 EFFECTS: dict[str, dict] = {
-    STOP: {"body": {"reason": (False, _IN_WORDS)},
-           "effect": "end the run after the iteration in flight, as STOP does (it writes STOP)",
-           "acted_at": "each pass boundary, and while the start waits"},
-    PAUSE: {"body": {"reason": (False, _IN_WORDS)},
-            "effect": "pause after the iteration in flight, as `arbor pause` does: a checkpoint, exit 76 (it writes "
-                      "PAUSE)",
-            "acted_at": "each pass boundary"},
-    CANCEL: {"body": {"id": (True, "the stop or pause to withdraw")},
-             "effect": "withdraw a stop or pause still in the inbox",
-             "acted_at": "whenever the inbox is read"},
-    NOTE: {"body": {"text": (True, "what the agent reads")},
-           "effect": "a note in the agent's next prompt, applied once it is there",
-           "acted_at": "the next iteration's prompt; in a run whose config bounds a turn (`agent_turn_minutes`), "
-                       "the prompt of the iteration's next turn when the harness ends one at that bound"},
-    VERDICT: {"body": {"keep": (True, "the KEEP's number: its snapshot keeps/NNNN under a host, the session's Nth "
-                                      "KEEP in both modes"),
-                       "verdict": (True, _OR.join(VERDICTS)), "why": (False, _IN_WORDS)},
-              "effect": "the host's judgement of a KEEP, booked as a NOTE row the agent reads; booking only (an "
-                        "invalid verdict starts no retraction yet)",
-              "acted_at": "each pass boundary"},
-    DEADLINE: {"body": {"epoch": (True, "the new deadline, epoch seconds")},
-               "effect": "move a host's deadline, kept across a restart until the config's own deadline changes; one "
-                         "already passed ends the run `deadline`. A standalone run refuses it",
-               "acted_at": "each pass boundary, and while the start waits"},
-    REVIEW: {"body": {"decision": (True, _OR.join(REVIEW_DECISIONS)), "by": (False, "who"),
-                      "note": (False, _IN_WORDS)},
-             "effect": "approve or reject a new session at the review gate, as `arbor review` does",
-             "acted_at": "while the start waits for the review"},
-    CONFLICT: {"body": {"id": (True, "the conflict's id or key"), "choice": (True, _OR.join(CONFLICT_CHOICES)),
-                        "keep": (False, "the skill that stays (pick), or the merge's name"), "by": (False, "who"),
-                        "note": (False, _IN_WORDS)},
-               "effect": "decide a skill conflict, as `arbor conflicts` does",
-               "acted_at": "while the start waits for a decision"},
-    CLEAR: {"body": {"reason": (True, "what was put right, in words")},
-            "effect": "go on after a stop that waits for a person: the file ABORTED.md is set aside, the streak "
-                      "that ended the run starts again, and a NOTE row says who cleared which cause and why. It "
-                      "takes four stops: one whose cause is the agent's, one whose cause is the harness's, one "
-                      "whose cause is the node's on the node it was written on (a start on another node sets that "
-                      "one aside by itself), and one that names no cause (an ABORTED.md a person wrote). It "
-                      "refuses, naming the way back: a run nothing ended; a moved validator (`arbor repin`); an "
-                      "unreachable model (the same command goes on once it answers); a stuck server (set aside at "
-                      "a start once that server is gone)",
-            "acted_at": "the first pass boundary of a start: send it, then start the same command"},
+    STOP: {
+        "body": {"reason": (False, _IN_WORDS)},
+        "effect": "end the run after the iteration in flight, as STOP does (it writes STOP)",
+        "acted_at": "each pass boundary, and while the start waits",
+    },
+    PAUSE: {
+        "body": {"reason": (False, _IN_WORDS)},
+        "effect": "pause after the iteration in flight, as `arbor pause` does: a checkpoint, exit 76 (it writes PAUSE)",
+        "acted_at": "each pass boundary",
+    },
+    CANCEL: {
+        "body": {"id": (True, "the stop or pause to withdraw")},
+        "effect": "withdraw a stop or pause still in the inbox",
+        "acted_at": "whenever the inbox is read",
+    },
+    NOTE: {
+        "body": {"text": (True, "what the agent reads")},
+        "effect": "a note in the agent's next prompt, applied once it is there",
+        "acted_at": "the next iteration's prompt; in a run whose config bounds a turn (`agent_turn_minutes`), "
+        "the prompt of the iteration's next turn when the harness ends one at that bound",
+    },
+    VERDICT: {
+        "body": {
+            "keep": (
+                True,
+                "the KEEP's number: its snapshot keeps/NNNN under a host, the session's Nth KEEP in both modes",
+            ),
+            "verdict": (True, _OR.join(VERDICTS)),
+            "why": (False, _IN_WORDS),
+        },
+        "effect": "the host's judgement of a KEEP, booked as a NOTE row the agent reads; booking only (an "
+        "invalid verdict starts no retraction yet)",
+        "acted_at": "each pass boundary",
+    },
+    DEADLINE: {
+        "body": {"epoch": (True, "the new deadline, epoch seconds")},
+        "effect": "move a host's deadline, kept across a restart until the config's own deadline changes; one "
+        "already passed ends the run `deadline`. A standalone run refuses it",
+        "acted_at": "each pass boundary, and while the start waits",
+    },
+    REVIEW: {
+        "body": {"decision": (True, _OR.join(REVIEW_DECISIONS)), "by": (False, "who"), "note": (False, _IN_WORDS)},
+        "effect": "approve or reject a new session at the review gate, as `arbor review` does",
+        "acted_at": "while the start waits for the review",
+    },
+    CONFLICT: {
+        "body": {
+            "id": (True, "the conflict's id or key"),
+            "choice": (True, _OR.join(CONFLICT_CHOICES)),
+            "keep": (False, "the skill that stays (pick), or the merge's name"),
+            "by": (False, "who"),
+            "note": (False, _IN_WORDS),
+        },
+        "effect": "decide a skill conflict, as `arbor conflicts` does",
+        "acted_at": "while the start waits for a decision",
+    },
+    CLEAR: {
+        "body": {"reason": (True, "what was put right, in words")},
+        "effect": "go on after a stop that waits for a person: the file ABORTED.md is set aside, the streak "
+        "that ended the run starts again, and a NOTE row says who cleared which cause and why. It "
+        "takes four stops: one whose cause is the agent's, one whose cause is the harness's, one "
+        "whose cause is the node's on the node it was written on (a start on another node sets that "
+        "one aside by itself), and one that names no cause (an ABORTED.md a person wrote). It "
+        "refuses, naming the way back: a run nothing ended; a moved validator (`arbor repin`); an "
+        "unreachable model (the same command goes on once it answers); a stuck server (set aside at "
+        "a start once that server is gone)",
+        "acted_at": "the first pass boundary of a start: send it, then start the same command",
+    },
 }
 
 
@@ -157,12 +191,17 @@ def _body_errors(kind: str, body: dict) -> list[str]:
     """What is wrong with the body of a ``kind`` message (``EFFECTS``): a key it needs and lacks, the keys it does
     not take, then each value that is not what its key takes."""
     need = EFFECTS[kind]["body"]
-    out = [f"a {kind} message's body needs `{key}`" for key, (required, _what) in need.items()
-           if required and key not in body]
+    out = [
+        f"a {kind} message's body needs `{key}`"
+        for key, (required, _what) in need.items()
+        if required and key not in body
+    ]
     extra = sorted(set(body) - set(need))
     if extra:
-        out.append(f"a {kind} message's body takes {', '.join(f'`{k}`' for k in need) or 'nothing'}, not "
-                   + ", ".join(f"`{k}`" for k in extra))
+        out.append(
+            f"a {kind} message's body takes {', '.join(f'`{k}`' for k in need) or 'nothing'}, not "
+            + ", ".join(f"`{k}`" for k in extra)
+        )
     for key, value in body.items():
         check = _VALUE_CHECKS.get((kind, key)) or (_TEXT_CHECK if key in need else None)
         if check and not check[0](value):
@@ -173,6 +212,7 @@ def _body_errors(kind: str, body: dict) -> list[str]:
 def errors(msg) -> list[str]:
     """What is wrong with a message: its schema, then its kind's body (``EFFECTS``); [] when nothing is."""
     from arbor import interface
+
     if not isinstance(msg, dict):
         return ["a message is a JSON object"]
     out = interface.validate(msg, interface.schema(_KIND))
@@ -214,8 +254,7 @@ def send(session_dir, kind: str, body: dict | None = None, envelope: Envelope | 
     that is not a message."""
     envelope = envelope or Envelope()
     now = time.time() if envelope.now is None else envelope.now
-    msg = {"schema": SCHEMA, "id": envelope.msg_id or f"{kind}-{uuid.uuid4().hex[:12]}", "kind": kind,
-           "ts": iso(now)}
+    msg = {"schema": SCHEMA, "id": envelope.msg_id or f"{kind}-{uuid.uuid4().hex[:12]}", "kind": kind, "ts": iso(now)}
     if envelope.sender:
         msg["from"] = envelope.sender
     if envelope.expires:
@@ -243,9 +282,14 @@ def read(session_dir) -> tuple[list[dict], list[dict]]:
             continue
         wrong = errors(msg)
         if wrong:
-            bad.append({"_path": path, "id": str((msg or {}).get("id") or path.stem) if isinstance(msg, dict)
-                        else path.stem, "kind": (msg or {}).get("kind") if isinstance(msg, dict) else None,
-                        "why": "; ".join(wrong)[:500]})
+            bad.append(
+                {
+                    "_path": path,
+                    "id": str((msg or {}).get("id") or path.stem) if isinstance(msg, dict) else path.stem,
+                    "kind": (msg or {}).get("kind") if isinstance(msg, dict) else None,
+                    "why": "; ".join(wrong)[:500],
+                }
+            )
             continue
         good.append({**msg, "_path": path})
     good.sort(key=lambda m: (m.get("ts", ""), m["_path"].name))
@@ -286,6 +330,7 @@ def _journal(session_dir, msg: dict, status: str, why: str, fire) -> None:
     """An answer's ``message`` event: ``fire``, the session's events, else the journal alone. One that cannot be
     journaled is said on stderr."""
     from arbor import checkpoints, lifecycle
+
     fields = {"id": msg.get("id"), "message": msg.get("kind"), "status": status}
     if why:
         fields["why"] = why
@@ -299,8 +344,11 @@ def _journal(session_dir, msg: dict, status: str, why: str, fire) -> None:
     except Exception as exc:  # noqa: BLE001 - an answer is a notice
         # The event may start an agent's turn, whose error may hold a credential: the traceback is recorded hidden.
         log.debug("the answer could not be journaled:\n%s", checkpoints.redact(traceback.format_exc()))
-        print(f"[arbor] inbox: could not journal the answer to {msg.get('id')}: {checkpoints.redact(str(exc))}",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] inbox: could not journal the answer to {msg.get('id')}: {checkpoints.redact(str(exc))}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _answered_at(d: Path, msg: dict) -> Path:
@@ -311,9 +359,15 @@ def _answered_at(d: Path, msg: dict) -> Path:
     if msg.get("_bad"):
         return d / BAD / (Path(path).name if path else f"{_safe(msg.get('id'))}.json")
     names = _done_names(msg.get("id"))
-    name = next((n for n in names if (d / DONE / f"{n}.json").exists()
-                 and (_held(d / DONE / f"{n}.json") or {}).get("id") == msg.get("id")), None)
-    if name is not None:          # this id's answer is there: a duplicate's goes beside it
+    name = next(
+        (
+            n
+            for n in names
+            if (d / DONE / f"{n}.json").exists() and (_held(d / DONE / f"{n}.json") or {}).get("id") == msg.get("id")
+        ),
+        None,
+    )
+    if name is not None:  # this id's answer is there: a duplicate's goes beside it
         return d / DONE / f"{name}.duplicate-{int(time.time() * 1000)}.json"
     # The first free name; the cleaned id's own is held by another id.
     name = next((n for n in names if not (d / DONE / f"{n}.json").exists()), names[-1])
@@ -429,7 +483,7 @@ def process(session_dir, handlers: dict, fire=None, now: float | None = None) ->
             say(msg, *_handled(handler, msg))
     for msg in again:
         before = done(session_dir, msg["id"])
-        if before is not None:        # else the first copy waits (pending), and this one with it
+        if before is not None:  # else the first copy waits (pending), and this one with it
             say(msg, REFUSED, _duplicate(msg, before))
     return out
 
@@ -440,8 +494,12 @@ def notes(session_dir) -> list[dict]:
     one is answered (``process``)."""
     out, ids = [], set()
     for m in read(session_dir)[0]:
-        if m["kind"] == NOTE and m["id"] not in ids and done(session_dir, m["id"]) is None \
-                and not (m.get("expires") and (_epoch(m["expires"]) or 0) < time.time()):
+        if (
+            m["kind"] == NOTE
+            and m["id"] not in ids
+            and done(session_dir, m["id"]) is None
+            and not (m.get("expires") and (_epoch(m["expires"]) or 0) < time.time())
+        ):
             out.append(m)
             ids.add(m["id"])
     return out
@@ -451,8 +509,13 @@ def note_block(msgs: list[dict]) -> str:
     """The notes as the prompt's block; "" without any."""
     if not msgs:
         return ""
-    lines = ["## Notes from the host", "", "Messages for this iteration, oldest first. Read them before you choose a "
-             "change; they say what the host wants or has learned.", ""]
+    lines = [
+        "## Notes from the host",
+        "",
+        "Messages for this iteration, oldest first. Read them before you choose a "
+        "change; they say what the host wants or has learned.",
+        "",
+    ]
     for m in msgs:
         lines.append(f"- ({m.get('from') or 'the host'}, {m.get('ts')}) {m['body']['text'].strip()}")
     return "\n".join(lines) + "\n"
@@ -466,21 +529,35 @@ def delivered(session_dir, msgs: list[dict], fire=None) -> None:
 
 def contract() -> dict:
     """The inbox as the host contract lists it (arbor/interface.py)."""
-    return {"dir": f"{INBOX}/", "answered": f"{INBOX}/{DONE}/<id>.json", "not_messages": f"{INBOX}/{BAD}/",
-            "schema": SCHEMA, "write": "a temporary name, then a rename; `python3 -m arbor send` does both",
-            "kinds": {k: {"body": {key: ("required: " if req else "optional: ") + what
-                                   for key, (req, what) in v["body"].items()},
-                          "effect": v["effect"], "acted_at": v["acted_at"]} for k, v in EFFECTS.items()},
-            "answers": dict(STATUSES), "event": EVENT,
-            "values": {"verdict": list(VERDICTS), "decision": list(REVIEW_DECISIONS), "choice": list(CONFLICT_CHOICES)},
-            "delivery": "at least once, idempotent by id: a duplicate is refused, with no second effect"}
+    return {
+        "dir": f"{INBOX}/",
+        "answered": f"{INBOX}/{DONE}/<id>.json",
+        "not_messages": f"{INBOX}/{BAD}/",
+        "schema": SCHEMA,
+        "write": "a temporary name, then a rename; `python3 -m arbor send` does both",
+        "kinds": {
+            k: {
+                "body": {key: ("required: " if req else "optional: ") + what for key, (req, what) in v["body"].items()},
+                "effect": v["effect"],
+                "acted_at": v["acted_at"],
+            }
+            for k, v in EFFECTS.items()
+        },
+        "answers": dict(STATUSES),
+        "event": EVENT,
+        "values": {"verdict": list(VERDICTS), "decision": list(REVIEW_DECISIONS), "choice": list(CONFLICT_CHOICES)},
+        "delivery": "at least once, idempotent by id: a duplicate is refused, with no second effect",
+    }
 
 
 # ── arbor send ──────────────────────────────────────────────────────────────────
 
+
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python3 -m arbor send",
-                                description="Write a message into a session's inbox, atomically (arbor/records/inbox.py).")
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor send",
+        description="Write a message into a session's inbox, atomically (arbor/records/inbox.py).",
+    )
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--session", help="the session directory")
     where.add_argument("--config", help="the campaign config whose session it is")
@@ -502,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     session = args.session
     if session is None:
         from arbor.master import session_of
+
         try:
             session = session_of(args.config)
         except Exception as exc:  # a config that does not load names no session
@@ -514,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[arbor] send: not sent: {exc}", file=sys.stderr)
         return 2
     from arbor.cli import payload
+
     payload.steered(session, args, "send")
     print(json.dumps(msg))
     return 0

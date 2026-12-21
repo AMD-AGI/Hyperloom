@@ -40,9 +40,18 @@ _STORE_TRUE = "store_true"
 _JSON_FLAG = "--json"
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-ORDER = (schema.UNREADABLE, schema.UNRUNNABLE, schema.UNDECIDED, schema.RETIRED_T, schema.MODE, schema.UNSAFE,
-         schema.INCOMPLETE,
-         schema.UNKNOWN, schema.UNREAD, schema.STALE)
+ORDER = (
+    schema.UNREADABLE,
+    schema.UNRUNNABLE,
+    schema.UNDECIDED,
+    schema.RETIRED_T,
+    schema.MODE,
+    schema.UNSAFE,
+    schema.INCOMPLETE,
+    schema.UNKNOWN,
+    schema.UNREAD,
+    schema.STALE,
+)
 
 
 def resolve(name: str, root: Path = ROOT) -> Path:
@@ -53,8 +62,9 @@ def resolve(name: str, root: Path = ROOT) -> Path:
 
 def text(report: schema.Report, mode: str) -> str:
     stated = report.stated or f"no schema stated (read as {schema.NAME}/{report.read_as})"
-    out = [f"{report.pack}: {stated}; this Arbor reads {schema.ID}"
-           + (f"; extends {report.base}" if report.base else "")]
+    out = [
+        f"{report.pack}: {stated}; this Arbor reads {schema.ID}" + (f"; extends {report.base}" if report.base else "")
+    ]
     if not report.findings:
         return out[0] + ": nothing found\n"
     for finding in sorted(report.findings, key=lambda f: ORDER.index(f.type)):
@@ -71,15 +81,23 @@ def shown(pack_dir: Path, as_json: bool = False) -> str:
     found = schema.origins(pack_dir)
     if as_json:
         return json.dumps(found, indent=2, default=str) + "\n"
-    out = [f"# {found['pack']}" + (f", which extends {found['extends']}" if found["extends"] else
-                                   ": it extends nothing; this is its own pack.yaml")]
+    out = [
+        f"# {found['pack']}"
+        + (
+            f", which extends {found['extends']}"
+            if found["extends"]
+            else ": it extends nothing; this is its own pack.yaml"
+        )
+    ]
     if found["extends"]:
         mine = sorted(path for path, origin in found["keys"].items() if origin == found["pack"])
         edited = sorted(path for path, origin in found["keys"].items() if origin.endswith(f"edited by {found['pack']}"))
-        out += [f"# from {found['pack']}: {', '.join(mine) or 'no key'}",
-                f"# lists of the base's it edits: {', '.join(edited) or 'none'}",
-                f"# taken out of the base: {', '.join(found['removed']) or 'nothing'}",
-                f"# every other key is {found['extends']}'s"]
+        out += [
+            f"# from {found['pack']}: {', '.join(mine) or 'no key'}",
+            f"# lists of the base's it edits: {', '.join(edited) or 'none'}",
+            f"# taken out of the base: {', '.join(found['removed']) or 'nothing'}",
+            f"# every other key is {found['extends']}'s",
+        ]
     out.append(yaml.safe_dump(found["manifest"], sort_keys=False, width=110, allow_unicode=True).rstrip())
     out.append("# files")
     out += [f"#   {rel}   ({origin})" for rel, origin in found["files"].items()]
@@ -91,8 +109,7 @@ def table(markdown: bool = False) -> str:
     types themselves, with how many findings each has."""
     rows = [(name, kind.type, kind.says, *kind.answers(), *kind.today) for name, kind in schema.KINDS.items()]
     rows.sort(key=lambda r: (ORDER.index(r[1]), r[0]))
-    head = ("finding", "type", "what it is", "under a host", "standalone", "before, under a host",
-            "before, standalone")
+    head = ("finding", "type", "what it is", "under a host", "standalone", "before, under a host", "before, standalone")
     counts = {name: sum(kind.type == name for kind in schema.KINDS.values()) for name in ORDER}
     types = [(name, *schema.TYPES[name], counts[name]) for name in ORDER]
     types_head = ("type", "what it is", "under a host", "standalone", "findings")
@@ -100,11 +117,20 @@ def table(markdown: bool = False) -> str:
     def render(heading: tuple, body: list[tuple], code: int) -> str:
         if markdown:
             lines = ["| " + _CELL_GAP.join(heading) + " |", "| " + _CELL_GAP.join("---" for _ in heading) + " |"]
-            return "\n".join(lines + ["| " + _CELL_GAP.join(f"`{c}`" if i < code else str(c) for i, c in enumerate(r))
-                                      + " |" for r in body]) + "\n"
+            return (
+                "\n".join(
+                    lines
+                    + [
+                        "| " + _CELL_GAP.join(f"`{c}`" if i < code else str(c) for i, c in enumerate(r)) + " |"
+                        for r in body
+                    ]
+                )
+                + "\n"
+            )
         widths = [max(len(str(r[i])) for r in [heading, *body]) for i in range(len(heading))]
-        return "\n".join("  ".join(str(c).ljust(w) for c, w in zip(r, widths)).rstrip()
-                         for r in [heading, *body]) + "\n"
+        return (
+            "\n".join("  ".join(str(c).ljust(w) for c, w in zip(r, widths)).rstrip() for r in [heading, *body]) + "\n"
+        )
 
     return render(head, rows, 2) + "\n" + render(types_head, types, 1)
 
@@ -116,8 +142,12 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument(_PACKS_ARG, nargs="*", help=_PACK_HELP)
     c.add_argument("--all", action=_STORE_TRUE, help="every pack under packs/")
     c.add_argument(_JSON_FLAG, action=_STORE_TRUE, help="one JSON object per pack, in a list")
-    c.add_argument("--mode", choices=schema.MODES[::-1], default=schema.STANDALONE,
-                   help="the mode the answers and the exit code are for")
+    c.add_argument(
+        "--mode",
+        choices=schema.MODES[::-1],
+        default=schema.STANDALONE,
+        help="the mode the answers and the exit code are for",
+    )
     c.add_argument("--allow-pack-results", action=_STORE_TRUE, help="as `arbor run` takes it")
     t = sub.add_parser("table", help="every finding the check can make, by type")
     t.add_argument("--markdown", action=_STORE_TRUE)

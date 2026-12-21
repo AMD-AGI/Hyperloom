@@ -3,6 +3,7 @@
 """The iteration's prompt asks for the turn's pick only where the agent chose its item (the loop's side of the
 ``pick`` line, arbor/records/decisions.py): ``_work_named`` says when the harness named the work, and the template takes the
 lines at its placeholder."""
+
 from __future__ import annotations
 
 import asyncio
@@ -13,21 +14,23 @@ from arbor import interface
 from arbor.directions import revisit, subfloor
 from arbor.records import account, decisions, turn_metrics
 from arbor.policy import claude_loop
-from arbor.policy.claude_loop import (PICK_PLACEHOLDER, _build_agent_prompt, _not_asked, _pick_lines,
-                                      _work_named)
+from arbor.policy.claude_loop import PICK_PLACEHOLDER, _build_agent_prompt, _not_asked, _pick_lines, _work_named
 
 
 def _map(*statuses: str, scope: str | None = None) -> dict:
-    doc = {"phase": "active",
-           "directions": [{"id": f"m-{i}", "status": s, "rank": i} for i, s in enumerate(statuses, 1)]}
+    doc = {
+        "phase": "active",
+        "directions": [{"id": f"m-{i}", "status": s, "rank": i} for i, s in enumerate(statuses, 1)],
+    }
     if scope:
         doc["scope"] = scope
     return doc
 
 
 def _campaign(policy: dict | None = None):
-    return SimpleNamespace(config={"policy": policy or {}}, pack=SimpleNamespace(policy={}, objective={}),
-                           session_root=None)
+    return SimpleNamespace(
+        config={"policy": policy or {}}, pack=SimpleNamespace(policy={}, objective={}), session_root=None
+    )
 
 
 def _named(tmp_path, monkeypatch, doc, chapter_runs=(), policy=None):
@@ -90,7 +93,7 @@ def test_the_prompt_takes_the_lines_before_the_report_s_block_and_nothing_where_
     assert PICK_PLACEHOLDER not in plain and PICK_PLACEHOLDER not in asked
     assert decisions.asked_in(plain) == [] and decisions.asked_in(asked) == ["pick"]
     # The lines stand in the report section, before its block, and the block is as it was.
-    report = asked[asked.index("## Report"):]
+    report = asked[asked.index("## Report") :]
     assert report.index(decisions.PICK_FORM) < report.index("INTENT: FIX")
     assert asked.replace(_pick_lines(), "") == plain, "nothing else of the prompt moves"
 
@@ -101,8 +104,15 @@ def test_the_form_shows_the_gain_outside_quotes_and_a_gain_written_as_text_is_ke
     assert '"gain_pct": <' in form and '"gain_pct": "<' not in form
     assert decisions.asked_in(form) == ["pick"], "the form still asks: its `chose` has a place to fill"
     line = 'CHOICE: {"kind": "pick", "subject": "m-1", "chose": "x", "expects": {"metric": "tok_s", "gain_pct": %s}}'
-    for said, kept in (('"20"', 20), ('"+3.5 %"', 3.5), ('"-2"', -2), ('" 0 "', 0), ("4", 4), ("0.5", 0.5),
-                       ('"a few percent"', "a few percent")):
+    for said, kept in (
+        ('"20"', 20),
+        ('"+3.5 %"', 3.5),
+        ('"-2"', -2),
+        ('" 0 "', 0),
+        ("4", 4),
+        ("0.5", 0.5),
+        ('"a few percent"', "a few percent"),
+    ):
         got = decisions.parse(line % said)[0]["expects"]
         assert got == {"metric": "tok_s", "gain_pct": kept} and type(got["gain_pct"]) is type(kept), said
     probe = decisions.parse('CHOICE: {"kind": "pick", "chose": "x", "expects": {"shows": "the route"}}')[0]
@@ -131,14 +141,23 @@ def test_an_agent_turn_asked_for_no_pick_says_why_on_its_account_line(tmp_path, 
         return "done"
 
     monkeypatch.setattr(claude_loop.turn, "_run_claude_once", once)
-    asyncio.run(claude_loop._run_claude("do the work", str(tmp_path), [], label="agent",
-                                        asks=claude_loop._Asks(not_asked="lane")))
-    asyncio.run(claude_loop._run_claude("do the work\n" + _pick_lines(), str(tmp_path), [], label="agent",
-                                        asks=claude_loop._Asks(not_asked=None)))
+    asyncio.run(
+        claude_loop._run_claude(
+            "do the work", str(tmp_path), [], label="agent", asks=claude_loop._Asks(not_asked="lane")
+        )
+    )
+    asyncio.run(
+        claude_loop._run_claude(
+            "do the work\n" + _pick_lines(), str(tmp_path), [], label="agent", asks=claude_loop._Asks(not_asked=None)
+        )
+    )
     asyncio.run(claude_loop._run_claude("judge it", str(tmp_path), [], label="critic"))
     lines = account.read(tmp_path)
     assert [(r["turn"], r.get("asked"), r.get("not_asked")) for r in lines] == [
-        ("agent", None, "lane"), ("agent", ["pick"], None), ("critic", None, None)]
+        ("agent", None, "lane"),
+        ("agent", ["pick"], None),
+        ("critic", None, None),
+    ]
     assert all(interface.check_record("account", r) == [] for r in lines)
 
 
@@ -150,6 +169,7 @@ def _what_each_turn_is_asked(monkeypatch) -> dict:
     async def record(prompt, cwd, allowed_tools, label="agent", asks=claude_loop._ASKS_NOTHING):
         seen.setdefault(label, (asks.not_asked, decisions.asked_in(prompt)))
         return await inner(prompt, cwd, allowed_tools, label=label, asks=asks)
+
     monkeypatch.setattr(claude_loop.measure, "_run_claude", record)
     monkeypatch.setattr(claude_loop.propose, "_run_claude", record)
     monkeypatch.setattr(claude_loop.serve, "_run_claude", record)
@@ -190,8 +210,9 @@ def test_a_form_the_prompt_quotes_asks_for_no_pick_where_the_loop_named_the_work
     monkeypatch.setattr(claude_loop.turn, "_run_claude_once", once)
     quoted = "a note from the host quotes the form:\n" + _pick_lines()
     assert decisions.asked_in(quoted) == ["pick"], "the form is in the prompt"
-    asyncio.run(claude_loop._run_claude(quoted, str(tmp_path), [], label="agent",
-                                        asks=claude_loop._Asks(not_asked="lane")))
+    asyncio.run(
+        claude_loop._run_claude(quoted, str(tmp_path), [], label="agent", asks=claude_loop._Asks(not_asked="lane"))
+    )
     line = account.read(tmp_path)[-1]
     assert (line.get("asked"), line.get("not_asked")) == (None, "lane") and decisions.owes(line) == []
     long = account.Said("agent")
@@ -214,4 +235,3 @@ def test_a_whole_iteration_with_open_directions_to_choose_among_asks_its_agent_t
     assert run(cfg, 1) == 0
     assert seen["agent"] == (None, ["pick"]), "the agent chooses among the open directions: asked, and no reason"
     assert seen["server"] == (None, ["workaround"]) and seen["bench"] == (None, ["workaround"])
-

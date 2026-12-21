@@ -27,6 +27,7 @@ def snapshot_digests(container: str, paths: list[str]) -> dict[str, str]:
     ``protected: [validator/]`` correctly pins every file under that directory.
     """
     from arbor.execute.workspace import run_in  # the host too, for "@host"
+
     if not paths:
         return {}
 
@@ -38,11 +39,26 @@ def snapshot_digests(container: str, paths: list[str]) -> dict[str, str]:
         # import time, spontaneously and with no source change, so pinning one
         # turns an ordinary import into "validator integrity check failed" and
         # costs an iteration.
-        r = run_in(container, ["find", p,
-                               "-name", "__pycache__", "-prune", "-o",
-                               "-name", "*.pyc", "-prune", "-o",
-                               "-type", "f", "-print"],
-                   capture_output=True, text=True)
+        r = run_in(
+            container,
+            [
+                "find",
+                p,
+                "-name",
+                "__pycache__",
+                "-prune",
+                "-o",
+                "-name",
+                "*.pyc",
+                "-prune",
+                "-o",
+                "-type",
+                "f",
+                "-print",
+            ],
+            capture_output=True,
+            text=True,
+        )
         if r.returncode == 0 and r.stdout.strip():
             file_paths.extend(r.stdout.strip().splitlines())
         else:
@@ -73,9 +89,7 @@ class IntegrityResult:
     reason: str
 
 
-def verify_unchanged(
-    baseline: dict[str, str], current: dict[str, str]
-) -> IntegrityResult:
+def verify_unchanged(baseline: dict[str, str], current: dict[str, str]) -> IntegrityResult:
     """Every protected file's hash must match the campaign-start baseline."""
     changed = tuple(sorted(p for p, h in baseline.items() if current.get(p) != h))
     if changed:
@@ -110,11 +124,7 @@ def edit_scope_ok(
                 return True
         return False
 
-    offending = tuple(
-        f
-        for f in changed_files
-        if _under(f, protected) or not _under(f, allowed)
-    )
+    offending = tuple(f for f in changed_files if _under(f, protected) or not _under(f, allowed))
     if offending:
         return ScopeResult(
             False,

@@ -11,8 +11,7 @@ from arbor.tests.test_iterate import _one_debug_record
 
 
 def lesson(i, decision, change="c", metric=100.0, **kw):
-    return dict(iteration=i, decision=decision, change=change,
-                metric=metric, tier="config", ts=float(i), **kw)
+    return dict(iteration=i, decision=decision, change=change, metric=metric, tier="config", ts=float(i), **kw)
 
 
 def test_all_keeps_are_retained():
@@ -57,9 +56,11 @@ def test_summary_counts_every_iteration_in_the_row_vocabulary():
     vocabularies — the exact cost the intent split exists to remove.
     """
     lessons = [
-        lesson(0, "BASELINE"), lesson(1, "KEEP", claim_class="A"),
-        lesson(2, "REVERT"), lesson(3, "REVERT"), lesson(4, "PROBE",
-                                                        claim_class="PROBE"),
+        lesson(0, "BASELINE"),
+        lesson(1, "KEEP", claim_class="A"),
+        lesson(2, "REVERT"),
+        lesson(3, "REVERT"),
+        lesson(4, "PROBE", claim_class="PROBE"),
     ]
     doc = _render_history(lessons)
     header = doc.splitlines()[0]
@@ -74,21 +75,23 @@ def test_summary_counts_every_iteration_in_the_row_vocabulary():
 
 
 def test_probe_findings_are_visible():
-    lessons = [lesson(1, "PROBE", "wrote evaluator",
-                      claim_class="PROBE", findings=["dsa-row-cap"])]
+    lessons = [lesson(1, "PROBE", "wrote evaluator", claim_class="PROBE", findings=["dsa-row-cap"])]
     doc = _render_history(lessons)
     assert "LEARN → KEEP" in doc
     assert "dsa-row-cap" in doc
 
 
-@pytest.mark.parametrize("claim_class,decision,expected", [
-    ("B", "KEEP", "**WIN → KEEP**"),
-    ("A", "KEEP", "**FIX → KEEP**"),
-    ("A-CORRECTNESS", "KEEP", "**FIX-CORRECTNESS → KEEP**"),
-    ("PROBE", "PROBE", "**LEARN → KEEP**"),
-    ("A", "REVERT", "**FIX → REVERT**"),
-    ("B", "INVALID", "**WIN → NOT_MEASURED**"),
-])
+@pytest.mark.parametrize(
+    "claim_class,decision,expected",
+    [
+        ("B", "KEEP", "**WIN → KEEP**"),
+        ("A", "KEEP", "**FIX → KEEP**"),
+        ("A-CORRECTNESS", "KEEP", "**FIX-CORRECTNESS → KEEP**"),
+        ("PROBE", "PROBE", "**LEARN → KEEP**"),
+        ("A", "REVERT", "**FIX → REVERT**"),
+        ("B", "INVALID", "**WIN → NOT_MEASURED**"),
+    ],
+)
 def test_history_prints_intent_then_verdict(claim_class, decision, expected):
     """Both axes, always.
 
@@ -132,9 +135,17 @@ def test_a_ledger_that_does_not_read_leaves_the_drought_s_notice_without_its_lis
         raise RuntimeError("the ledger does not read")
 
     monkeypatch.setattr(ledger, "open_probes", broken)
-    state = SimpleNamespace(barren_stage=lambda: "notice", barren_streak=9, iteration=12, lessons=[],
-                            metric_name="tok_s", best_metric=1.0, secondary_name=None, best_secondary=None,
-                            learn_budget=lambda: 3)
+    state = SimpleNamespace(
+        barren_stage=lambda: "notice",
+        barren_streak=9,
+        iteration=12,
+        lessons=[],
+        metric_name="tok_s",
+        best_metric=1.0,
+        secondary_name=None,
+        best_secondary=None,
+        learn_budget=lambda: 3,
+    )
     with caplog.at_level(logging.DEBUG, logger="arbor"):
         text = render._render_barren(SimpleNamespace(session_root=tmp_path), state)
     assert text.startswith("## No booked advance in 9 iterations") and "open findings" not in text

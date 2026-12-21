@@ -56,12 +56,14 @@ def _curl_answers(monkeypatch, *answers):
         if isinstance(a, int):
             return SimpleNamespace(returncode=a, stdout="")
         return SimpleNamespace(returncode=0, stdout=a)
+
     monkeypatch.setattr(claude_loop.restarts, "_curl", curl)
     monkeypatch.setattr(claude_loop.server, "_curl", curl)
     return asked
 
 
 # ── does it still run ────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _in_container(monkeypatch, *codes):
     """``docker exec`` answering with these exits, in turn: the /proc check first, then each pgrep. An answer is an
@@ -75,6 +77,7 @@ def _in_container(monkeypatch, *codes):
             raise code
         code, out = code if isinstance(code, tuple) else (code, "")
         return SimpleNamespace(returncode=code, stdout=out)
+
     monkeypatch.setattr(workspace, "run_in", run_in)
     return asked
 
@@ -85,28 +88,32 @@ def test_a_server_arbor_did_not_start_in_the_container_cannot_be_told(monkeypatc
     assert claude_loop._container_server_alive(CONTAINER) is None and asked == []
 
 
-@pytest.mark.parametrize("codes,alive", [
-    ((0,), True),                     # the process the launch named is there
-    (((0, "4242 (python3) S 1 4242"),), True),
-    (((0, "4242 (python3) Z 1 4242"),) + (1,) * 20, False),   # a zombie (F4), and no server of any framework left
-    (((0, "4242 (python3) Z 1 4242"), 1, 0), True),           # a zombie, but a server runs under another PID
-    ((1, 1, 0), True),                # gone, but a framework's server runs under another PID (a launch that forks)
-    ((1,) * 20, False),               # gone, and no server of any framework is left
-    ((125, 0), None),                 # docker could not ask the container: nothing more is asked
-    ((1, 2), None),                   # pgrep failed: nothing can be said
-    ((RuntimeError("no docker"),), None),
-    ((1, OSError("broken pipe")), None),
-])
-def test_a_container_server_is_dead_only_when_its_pid_and_every_framework_s_server_are_gone(monkeypatch, codes,
-                                                                                              alive):
+@pytest.mark.parametrize(
+    "codes,alive",
+    [
+        ((0,), True),  # the process the launch named is there
+        (((0, "4242 (python3) S 1 4242"),), True),
+        (((0, "4242 (python3) Z 1 4242"),) + (1,) * 20, False),  # a zombie (F4), and no server of any framework left
+        (((0, "4242 (python3) Z 1 4242"), 1, 0), True),  # a zombie, but a server runs under another PID
+        ((1, 1, 0), True),  # gone, but a framework's server runs under another PID (a launch that forks)
+        ((1,) * 20, False),  # gone, and no server of any framework is left
+        ((125, 0), None),  # docker could not ask the container: nothing more is asked
+        ((1, 2), None),  # pgrep failed: nothing can be said
+        ((RuntimeError("no docker"),), None),
+        ((1, OSError("broken pipe")), None),
+    ],
+)
+def test_a_container_server_is_dead_only_when_its_pid_and_every_framework_s_server_are_gone(monkeypatch, codes, alive):
     monkeypatch.setattr(claude_loop.server, "_started", {("box", 8123): 4242})
     asked = _in_container(monkeypatch, *codes)
     assert claude_loop._container_server_alive(CONTAINER) is alive
     assert asked[0] == ["cat", "/proc/4242/stat"]
     if alive is False:
         patterns = [a[-1] for a in asked[1:]]
-        assert patterns == [*claude_loop.frameworks.union("stop_patterns"),
-                            *claude_loop.frameworks.union("post_grace_patterns")]
+        assert patterns == [
+            *claude_loop.frameworks.union("stop_patterns"),
+            *claude_loop.frameworks.union("post_grace_patterns"),
+        ]
 
 
 @pytest.mark.parametrize("state,alive", [("Z", False), ("S", True)])
@@ -117,15 +124,21 @@ def test_a_framework_process_left_as_a_zombie_is_not_a_running_server(monkeypatc
     one runs."""
     monkeypatch.setattr(claude_loop.server, "_started", {("box", 8123): 4242})
     before = len(claude_loop.frameworks.union("stop_patterns"))
-    asked = _in_container(monkeypatch, 1, *([1] * before), (0, "977\n"),
-                          (0, f"977 (VLLM::EngineCore) {state} 1 977 977"), *([1] * 10))
+    asked = _in_container(
+        monkeypatch, 1, *([1] * before), (0, "977\n"), (0, f"977 (VLLM::EngineCore) {state} 1 977 977"), *([1] * 10)
+    )
     assert claude_loop._container_server_alive(CONTAINER) is alive
     assert asked[before + 1] == ["pgrep", "-f", "VLLM::"] and asked[before + 2] == ["cat", "/proc/977/stat"]
 
 
 def test_a_host_server_is_read_by_the_process_in_its_pid_file(tmp_path, monkeypatch):
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path), "port": 8123}
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+        "port": 8123,
+    }
     assert component.server_on_host(config)
     pid_file = component.server_paths(component.session_root(config))[0]
     pid_file.parent.mkdir(parents=True, exist_ok=True)
@@ -134,13 +147,14 @@ def test_a_host_server_is_read_by_the_process_in_its_pid_file(tmp_path, monkeypa
     assert claude_loop._server_alive(config) is None
     pid_file.write_text(f"{os.getpid()} 1700000000\n")
     assert claude_loop._server_alive(config) is True
-    gone = subprocess.Popen(["true"])        # a pid that has exited and been reaped
+    gone = subprocess.Popen(["true"])  # a pid that has exited and been reaped
     gone.wait()
     pid_file.write_text(f"{gone.pid}\n")
     assert claude_loop._server_alive(config) is False
 
     def denied(pid, sig):
         raise PermissionError
+
     monkeypatch.setattr(claude_loop.os, "kill", denied)
     assert claude_loop._server_alive(config) is True, "another user's live process"
 
@@ -150,11 +164,16 @@ def test_a_host_server_that_died_and_was_not_reaped_is_dead(tmp_path, monkeypatc
     """A zombie still answers ``kill(pid, 0)``. On a host whose first process does not reap (a container whose first
     process is ``sleep infinity``), a server that died at its start stayed one, read as running, and was waited for
     its whole 240 s on a real card, where a dead server is seen within a few polls."""
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path), "port": 1}
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+        "port": 1,
+    }
     pid_file = component.server_paths(component.session_root(config))[0]
     pid_file.parent.mkdir(parents=True, exist_ok=True)
-    died = subprocess.Popen(["true"])                       # exits at once; not waited for: nothing reaps it
+    died = subprocess.Popen(["true"])  # exits at once; not waited for: nothing reaps it
     try:
         state = ""
         for _ in range(500):
@@ -163,19 +182,21 @@ def test_a_host_server_that_died_and_was_not_reaped_is_dead(tmp_path, monkeypatc
                 break
             subprocess.run(["sleep", "0.01"])
         assert state == "Z", "the stand-in is a zombie"
-        os.kill(died.pid, 0)                                # it still answers: what the check asked before
+        os.kill(died.pid, 0)  # it still answers: what the check asked before
         pid_file.write_text(f"{died.pid}\n")
         assert claude_loop._server_alive(config) is False
         # So the wait for its health ends after two polls, not at its cap.
         clock = Clock(monkeypatch)
-        monkeypatch.setattr(claude_loop.server, "_curl",
-                            lambda config, args, timeout, **kw: SimpleNamespace(returncode=7))
+        monkeypatch.setattr(
+            claude_loop.server, "_curl", lambda config, args, timeout, **kw: SimpleNamespace(returncode=7)
+        )
         assert claude_loop._poll_healthy(config, 240) is False
         assert clock.slept == [claude_loop.WAIT_POLL_S], "one wait between the two polls that found it dead"
         # The evidence of a lost server says the same of it (``_server_lost``'s ``alive``): not "its PID still runs".
         monkeypatch.setattr(claude_loop.control, "_one_token", lambda config: 0)
-        lost = claude_loop._server_lost(config, "@host", claude_loop._Results({"status": "failed", "error": "x"},
-                                                                              {"passed": True}, "tput"))
+        lost = claude_loop._server_lost(
+            config, "@host", claude_loop._Results({"status": "failed", "error": "x"}, {"passed": True}, "tput")
+        )
         assert lost and lost["alive"] is False, lost
     finally:
         died.wait()
@@ -186,11 +207,16 @@ def test_a_host_server_that_died_and_was_not_reaped_is_dead(tmp_path, monkeypatc
 def test_a_host_server_that_sleeps_is_alive(tmp_path):
     """A server waits most of its time (state S); only a zombie or a dead process (Z, X) is not running. The other
     live case of these tests is the test's own process, which is running (R) when it asks."""
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path), "port": 1}
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+        "port": 1,
+    }
     pid_file = component.server_paths(component.session_root(config))[0]
     pid_file.parent.mkdir(parents=True, exist_ok=True)
-    asleep = subprocess.Popen(["setsid", "sleep", "60"])          # as the launch: the leader of a group of its own
+    asleep = subprocess.Popen(["setsid", "sleep", "60"])  # as the launch: the leader of a group of its own
     try:
         state = ""
         for _ in range(500):
@@ -219,13 +245,20 @@ def test_a_host_server_whose_leader_died_with_a_member_still_running_is_still_ar
     import shlex
     import signal
     from arbor.execute import preflight
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path), "port": 1}
+
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+        "port": 1,
+    }
     pid_file = component.server_paths(component.session_root(config))[0]
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     # as the launch: a leader of its own group that writes its PID; here it starts a member deaf to SIGTERM and exits
-    leader = subprocess.Popen(["setsid", "bash", "-c", f"echo $$ > {shlex.quote(str(pid_file))}; "
-                                                       "(trap '' TERM; exec sleep 120) & exit 0"])
+    leader = subprocess.Popen(
+        ["setsid", "bash", "-c", f"echo $$ > {shlex.quote(str(pid_file))}; (trap '' TERM; exec sleep 120) & exit 0"]
+    )
     pgid = None
     try:
         state = ""
@@ -238,12 +271,14 @@ def test_a_host_server_whose_leader_died_with_a_member_still_running_is_still_ar
         assert state == "Z" and pgid == leader.pid, "the leader is a zombie, and its PID is its group's"
         assert claude_loop._server_alive(config) is False and preflight.group_alive(pgid), "dead leader, live member"
         assert preflight.stop_own_server(pid_file, timeout=1)["status"] == "running" and pid_file.exists()
-        ours = [f"{pgid} (the process group of the server in {pid_file.name}: its leader has exited, and a member "
-                "of the group still runs)"]
+        ours = [
+            f"{pgid} (the process group of the server in {pid_file.name}: its leader has exited, and a member "
+            "of the group still runs)"
+        ]
         assert claude_loop._own_server_processes(config, "@host") == ours
         stuck = claude_loop._stuck(config, "@host", "card 0 holds 20 GB")
         assert stuck and claude_loop.STUCK_MARK in stuck and ours[0] in stuck
-        leader.wait()                                       # a host that reaps its dead: the leader's PID is gone
+        leader.wait()  # a host that reaps its dead: the leader's PID is gone
         assert claude_loop._server_alive(config) is False
         assert claude_loop._own_server_processes(config, "@host") == ours, "the same on a host that reaps"
     finally:
@@ -270,13 +305,18 @@ def test_a_host_server_whose_name_holds_a_byte_that_is_no_text_is_still_read(tmp
     are one multi-call binary, a copy of ``sleep`` under another name is no ``sleep``: it says its usage and exits,
     a zombie whose name still holds the byte. The test then passed only while it asked before the copy had exited.
     So it also waits until the stand-in sleeps: one that exits is told by that line, not by a race."""
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path), "port": 1}
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+        "port": 1,
+    }
     pid_file = component.server_paths(component.session_root(config))[0]
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     named = os.fsencode(str(tmp_path)) + b"/srv\xff"
     with open(named, "wb") as script:
-        script.write(b"#!/bin/sh\nread _\n")              # its name in /proc is the file's; it waits on its input
+        script.write(b"#!/bin/sh\nread _\n")  # its name in /proc is the file's; it waits on its input
     os.chmod(named, 0o755)
     odd = subprocess.Popen([named], stdin=subprocess.PIPE)
     try:
@@ -303,6 +343,7 @@ def test_a_container_config_asks_the_container(monkeypatch):
 
 # ── healthy within a bound ───────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_server_is_healthy_at_the_first_answer_and_polled_on_its_grid(monkeypatch):
     clock = Clock(monkeypatch)
     asked = _curl_answers(monkeypatch, 7, subprocess.TimeoutExpired("curl", 5), 0)
@@ -315,7 +356,7 @@ def test_a_server_is_healthy_at_the_first_answer_and_polled_on_its_grid(monkeypa
 def test_a_server_that_exited_is_not_waited_out(monkeypatch, capsys):
     clock = Clock(monkeypatch)
     _curl_answers(monkeypatch, 7)
-    alive = iter([False, None, False, False])      # one unknown answer between resets the count
+    alive = iter([False, None, False, False])  # one unknown answer between resets the count
     monkeypatch.setattr(claude_loop.server, "_server_alive", lambda config: next(alive))
     monkeypatch.setattr(claude_loop.server, "_server_log_tail", lambda config, container: "OOM at load")
     assert claude_loop._poll_healthy(CONTAINER, 600) is False
@@ -333,6 +374,7 @@ def test_a_server_that_never_answers_is_not_healthy_at_the_bound(monkeypatch):
 
 
 # ── the cache, the counters ──────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_flush_is_asked_of_the_framework_s_endpoint_and_a_2xx_is_done(monkeypatch):
     Clock(monkeypatch)
@@ -398,6 +440,7 @@ def test_a_framework_without_the_counter_is_not_asked(monkeypatch):
 
 # ── the wait's line ──────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_each_wait_leaves_one_line_with_the_boot_when_the_harness_started_the_server(tmp_path, monkeypatch):
     clock = Clock(monkeypatch, now=500.0)
     config = {"docker_container": "@host", "session_root": str(tmp_path), "port": 8123}
@@ -407,10 +450,19 @@ def test_each_wait_leaves_one_line_with_the_boot_when_the_harness_started_the_se
     claude_loop._note_wait(config, began=470.0, timeout=600, healthy=True)
     claude_loop._note_wait(config, began=490.0, timeout=600, healthy=False)
     first, second = [json.loads(line) for line in (tmp_path / claude_loop.SERVER_STARTS).read_text().splitlines()]
-    assert first == {"ts": 500.0, "what": "the root", "iteration": 6, "healthy": True, "waited_s": 30.0,
-                     "boot_s": 60.0, "poll_s": claude_loop.WAIT_POLL_S, "bound_s": 600, "port": 8123}
+    assert first == {
+        "ts": 500.0,
+        "what": "the root",
+        "iteration": 6,
+        "healthy": True,
+        "waited_s": 30.0,
+        "boot_s": 60.0,
+        "poll_s": claude_loop.WAIT_POLL_S,
+        "bound_s": 600,
+        "port": 8123,
+    }
     assert (second["what"], second["boot_s"], second["waited_s"], second["healthy"]) == (None, None, 10.0, False)
-    assert claude_loop.server._LAUNCHED == {} and clock.now == 500.0      # the table this test put on the part
+    assert claude_loop.server._LAUNCHED == {} and clock.now == 500.0  # the table this test put on the part
 
 
 def test_a_wait_before_the_session_s_first_save_is_the_root_s_and_no_session_writes_nothing(tmp_path, monkeypatch):
@@ -418,7 +470,7 @@ def test_a_wait_before_the_session_s_first_save_is_the_root_s_and_no_session_wri
     config = {"docker_container": "@host", "session_root": str(tmp_path), "port": 8123}
     claude_loop._note_wait(config, began=990.0, timeout=60, healthy=True)
     assert json.loads((tmp_path / claude_loop.SERVER_STARTS).read_text())["iteration"] == 0
-    claude_loop._note_wait({"port": 8123}, began=990.0, timeout=60, healthy=True)          # no session: nothing
+    claude_loop._note_wait({"port": 8123}, began=990.0, timeout=60, healthy=True)  # no session: nothing
     claude_loop._note_wait({**config, "session_root": str(tmp_path / "gone")}, 990.0, 60, True)
     assert len((tmp_path / claude_loop.SERVER_STARTS).read_text().splitlines()) == 1
 
@@ -426,5 +478,6 @@ def test_a_wait_before_the_session_s_first_save_is_the_root_s_and_no_session_wri
 def test_a_wait_s_line_never_raises(tmp_path, monkeypatch):
     def broken(config):
         raise RuntimeError("no session root")
+
     monkeypatch.setattr(claude_loop.component, "session_root", broken)
     claude_loop._note_wait({"session_root": str(tmp_path)}, began=0.0, timeout=60, healthy=True)

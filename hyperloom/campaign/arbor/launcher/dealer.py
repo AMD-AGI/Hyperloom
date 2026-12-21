@@ -70,6 +70,7 @@ def run(argv: list[str] | None, args, spawn=None) -> int:
         pool = slots.plan(raw)
         session_dir = master.session_of(config_path)
         from arbor.pack.loader import load_campaign
+
         reserve = slots.reserve_s(raw, load_campaign(config_path, str(_find_arbor_root(Path(config_path)))))
     except (OSError, ValueError) as exc:
         print(f"[arbor] Run: --split workers: {exc}", file=sys.stderr)
@@ -77,17 +78,21 @@ def run(argv: list[str] | None, args, spawn=None) -> int:
     started = time.time()
     budget = raw.get("time_budget_minutes")
     if isinstance(budget, str) and budget.strip().lower() == component.NO_DEADLINE:
-        budget = None       # "none": no time budget, as the loader reads it (arbor/pack/loader.py)
-    deadline =started + 60 * float(budget) if budget else None
+        budget = None  # "none": no time budget, as the loader reads it (arbor/pack/loader.py)
+    deadline = started + 60 * float(budget) if budget else None
     rest = driver._without(list(argv or []), "--split")
-    for_worker = driver._without(driver._without(driver._without(rest, "--config"), "--review-gate", False),
-                                 "--no-review-gate", False)
+    for_worker = driver._without(
+        driver._without(driver._without(rest, "--config"), "--review-gate", False), "--no-review-gate", False
+    )
     rest += ["--started", repr(started), "--deal"]
     from arbor.cli import payload
-    payload.started_by(session_dir, args, "run")     # each command it starts names this run's record (``by``)
+
+    payload.started_by(session_dir, args, "run")  # each command it starts names this run's record (``by``)
     env = {**os.environ, "ARBOR_ROOT": str(_find_arbor_root(Path(config_path)))}
-    print(f"[arbor] Run: {len(pool)} worker slots: " + "; ".join(
-        f"{s.name} {s.container} cards {','.join(map(str, s.gpu_ids))} port {s.port}" for s in pool))
+    print(
+        f"[arbor] Run: {len(pool)} worker slots: "
+        + "; ".join(f"{s.name} {s.container} cards {','.join(map(str, s.gpu_ids))} port {s.port}" for s in pool)
+    )
     while True:
         (session_dir / roles.EXIT_FILE).unlink(missing_ok=True)
         rc = driver._call([sys.executable, "-m", "arbor", "master", *rest])
@@ -95,8 +100,12 @@ def run(argv: list[str] | None, args, spawn=None) -> int:
         if rc != 0 or driver._stopping or done.get("outcome") != roles.ORDERED:
             return rc
         order = roles.read_order(done["path"])
-        rc = Round(Of(config_path, raw, session_dir), order, Workers(pool, for_worker, env, spawn or _spawn),
-                   Timing(deadline, reserve)).run()
+        rc = Round(
+            Of(config_path, raw, session_dir),
+            order,
+            Workers(pool, for_worker, env, spawn or _spawn),
+            Timing(deadline, reserve),
+        ).run()
         if rc != 0 or driver._stopping:
             return rc
 
@@ -140,12 +149,12 @@ class Round:
         pool, worker_args, env, spawn = workers.pool, workers.worker_args, workers.env, workers.spawn
         deadline, reserve, clock, sleep = timing.deadline, timing.reserve, timing.clock, timing.sleep
         self.config_path, self.raw, self.session_dir, self.order = config_path, raw, Path(session_dir), order
-        self.clock, self.sleep = clock, sleep      # the round's own clock and wait: a test's moves on at once
+        self.clock, self.sleep = clock, sleep  # the round's own clock and wait: a test's moves on at once
         self.pool, self.deadline, self.worker_args, self.env, self.spawn = pool, deadline, worker_args, env, spawn
         self.n = order.get("round")
         self.reserve = slots.reserve_s(raw) if reserve is None else reserve
         self.reports: list[dict] = []
-        self.crashed: set[str] = set()      # the directions of an order whose worker exited without its report
+        self.crashed: set[str] = set()  # the directions of an order whose worker exited without its report
         self.additions: list[dict] = []
         self.running: dict[str, dict] = {}
 
@@ -163,16 +172,20 @@ class Round:
     def _measuring(self) -> integrate.Measuring:
         """How this round's additions are measured: to the round's deadline (a year from now where it has none),
         with the A/B's rounds the config's ``workers`` block names."""
-        return integrate.Measuring(self.deadline if self.deadline is not None else self.clock() + 365 * 86400,
-                                   rounds=slots.block(self.raw).get("ab_rounds"))
+        return integrate.Measuring(
+            self.deadline if self.deadline is not None else self.clock() + 365 * 86400,
+            rounds=slots.block(self.raw).get("ab_rounds"),
+        )
 
     def run(self) -> int:
         from arbor import driver
 
         base = slots.export_base(self.raw, integrate.where(self.session_dir, self.n) / "base")
-        slots.stop_master(self.raw)                  # its cards are the slots' until the integration
-        print(f"[arbor] Dealer: round {self.n}, base {base['commit'][:10]}, "
-              f"{len(self.order['map']['open'])} open directions: {', '.join(self.order['map']['open'])}")
+        slots.stop_master(self.raw)  # its cards are the slots' until the integration
+        print(
+            f"[arbor] Dealer: round {self.n}, base {base['commit'][:10]}, "
+            f"{len(self.order['map']['open'])} open directions: {', '.join(self.order['map']['open'])}"
+        )
         free, timed_out = list(self.pool), False
         previous = signal.signal(signal.SIGTERM, self._forward)
         try:
@@ -206,8 +219,7 @@ class Round:
                 self.start(slot, dealt, base)
             except Exception as exc:  # the slot sits the round out; its order goes back
                 _logger.debug("a slot could not start its order", exc_info=True)
-                print(f"[arbor] Dealer: {slot.name} could not start order {dealt['id']}: {exc}",
-                      file=sys.stderr)
+                print(f"[arbor] Dealer: {slot.name} could not start order {dealt['id']}: {exc}", file=sys.stderr)
                 self.reports.append(intake.unreported(dealt, f"not started: {exc}"))
 
     def _taken_back(self, free: list, timed_out: bool) -> bool:
@@ -223,15 +235,22 @@ class Round:
                     # Its time is the round's: a next worker would get the same end and stop at once, and
                     # after two such hand-backs the round would read as drained and close what it left.
                     timed_out = True
-                    print(f"[arbor] Dealer: round {self.n}: order {w['order']['id']}'s worker ended for "
-                          f"its time, which is the round's: nothing more is dealt in this round")
+                    print(
+                        f"[arbor] Dealer: round {self.n}: order {w['order']['id']}'s worker ended for "
+                        f"its time, which is the round's: nothing more is dealt in this round"
+                    )
         return timed_out
 
     def _integrated(self, timed_out: bool) -> int:
         """Close what the round left, integrate its additions and write its report; the dealer's exit code."""
         self.close_left(timed_out)
-        doc = integrate.run(self.config_path, self.session_dir, self.n,
-                            sorted(self.additions, key=lambda a: (a["rank"], a["order"])), self._measuring())
+        doc = integrate.run(
+            self.config_path,
+            self.session_dir,
+            self.n,
+            sorted(self.additions, key=lambda a: (a["rank"], a["order"])),
+            self._measuring(),
+        )
         if doc.get("restore_failed"):
             print("[arbor] Dealer: the integration could not put the master's tree back; stopping", file=sys.stderr)
             return 1
@@ -256,19 +275,42 @@ class Round:
             limits["time_budget_minutes"] = max(1.0, float(limits["time_budget_minutes"]) - self.reserve / 60)
             doc["time_budget_minutes"] = limits["time_budget_minutes"]
         cfg = slots.write_config(where, doc)
-        dealt.update(limits=limits, slot={"name": slot.name, "container": slot.container,
-                                          "gpu_ids": list(slot.gpu_ids), "port": slot.port, "base": at})
+        dealt.update(
+            limits=limits,
+            slot={
+                "name": slot.name,
+                "container": slot.container,
+                "gpu_ids": list(slot.gpu_ids),
+                "port": slot.port,
+                "base": at,
+            },
+        )
         path = where / roles.ORDER_FILE
         path.write_text(json.dumps(dealt, indent=2) + "\n", encoding="utf-8")
         log = open(where / "worker.log", "ab")
         try:
-            proc = self.spawn([sys.executable, "-m", "arbor", "worker", "--order", str(path), "--config", str(cfg),
-                               *self.worker_args], log, self.env)
+            proc = self.spawn(
+                [
+                    sys.executable,
+                    "-m",
+                    "arbor",
+                    "worker",
+                    "--order",
+                    str(path),
+                    "--config",
+                    str(cfg),
+                    *self.worker_args,
+                ],
+                log,
+                self.env,
+            )
         finally:
-            log.close()                 # the child holds its own descriptor
+            log.close()  # the child holds its own descriptor
         self.running[slot.name] = {"slot": slot, "order": dealt, "dir": where, "at": at, "proc": proc}
-        print(f"[arbor] Dealer: {slot.name} (cards {','.join(map(str, slot.gpu_ids))}) works "
-              f"{', '.join(dealt['map']['open'])} (order {dealt['id']})")
+        print(
+            f"[arbor] Dealer: {slot.name} (cards {','.join(map(str, slot.gpu_ids))}) works "
+            f"{', '.join(dealt['map']['open'])} (order {dealt['id']})"
+        )
 
     def finish(self, w: dict, rc: int) -> None:
         """A worker exited: its report folded into the master's map, its stretch booked, what it kept taken."""
@@ -283,18 +325,25 @@ class Round:
         try:
             add = slots.addition(slot, w["at"], self.raw, w["dir"] / "addition.patch", w["dir"] / "session")
             if add and add.get("left"):
-                print(f"[arbor] Dealer: {slot.name}: order {dealt['id']}'s workspace was left at "
-                      f"{add['left']['workspace'][:10]}, not at the tree it kept ({add['left']['kept'][:10]}): an "
-                      f"iteration was cut before it was judged. The addition is what it kept")
+                print(
+                    f"[arbor] Dealer: {slot.name}: order {dealt['id']}'s workspace was left at "
+                    f"{add['left']['workspace'][:10]}, not at the tree it kept ({add['left']['kept'][:10]}): an "
+                    f"iteration was cut before it was judged. The addition is what it kept"
+                )
         except Exception as exc:  # its KEEPs stay in its session; the master's tree goes on without
             _logger.debug("what a slot's order kept could not be taken", exc_info=True)
-            print(f"[arbor] Dealer: {slot.name}: what order {dealt['id']} kept could not be taken: {exc}",
-                  file=sys.stderr)
+            print(
+                f"[arbor] Dealer: {slot.name}: what order {dealt['id']} kept could not be taken: {exc}", file=sys.stderr
+            )
             add = None
         if add is not None:
             ranks = [d.get("rank") for d in dealt["map"]["directions"] if isinstance(d.get("rank"), int)]
-            add.update(order=dealt["id"], directions=list(dealt["map"]["open"]), rank=min(ranks or [999]),
-                       keeps=[str(k.get("change") or "")[:120] for k in report.get("keeps") or []])
+            add.update(
+                order=dealt["id"],
+                directions=list(dealt["map"]["open"]),
+                rank=min(ranks or [999]),
+                keeps=[str(k.get("change") or "")[:120] for k in report.get("keeps") or []],
+            )
             self.additions.append(add)
         try:
             slots.stop(slot)
@@ -302,9 +351,12 @@ class Round:
             _logger.debug("a slot's server did not stop cleanly", exc_info=True)
             print(f"[arbor] Dealer: {slot.name}: its server did not stop cleanly: {exc}", file=sys.stderr)
         self._book(report, dealt, add)
-        print(f"[arbor] Dealer: {slot.name} reported order {dealt['id']} ({report.get('ended')}): "
-              f"{report.get('summary', '')}" + (f"; closed {', '.join(folded['closed'])}" if folded["closed"] else "")
-              + ("; an addition for the integration" if add else ""))
+        print(
+            f"[arbor] Dealer: {slot.name} reported order {dealt['id']} ({report.get('ended')}): "
+            f"{report.get('summary', '')}"
+            + (f"; closed {', '.join(folded['closed'])}" if folded["closed"] else "")
+            + ("; an addition for the integration" if add else "")
+        )
 
     def _book(self, report: dict, dealt: dict, add: dict | None) -> None:
         """The worker's stretch in the master's session: a NOTE at an iteration of its own, citing its directions."""
@@ -313,10 +365,12 @@ class Round:
     def close_left(self, timed_out: bool) -> list[str]:
         """The directions the round leaves open in the master's map, closed ``killed`` saying why, unless the time is
         out (the master then ends the campaign)."""
-        return intake.close_left(self.session_dir, intake.Reported(self.order, self.reports, self.n), self.crashed,
-                                 timed_out)
+        return intake.close_left(
+            self.session_dir, intake.Reported(self.order, self.reports, self.n), self.crashed, timed_out
+        )
 
     def report(self, doc: dict, ended: str) -> dict:
         """The round's report, answering the master's order."""
-        return intake.round_report(self.session_dir, intake.Reported(self.order, self.reports, self.n),
-                                   self.additions, doc, ended)
+        return intake.round_report(
+            self.session_dir, intake.Reported(self.order, self.reports, self.n), self.additions, doc, ended
+        )

@@ -25,4 +25,5 @@ def changes(before: str, after: str) -> list[str]:
     old, new = LaunchConfig(server_args=before or ""), LaunchConfig(server_args=after or "")
     return _wp.weight_precision_changes(old, new) + [
         f"{pair}: read one way by vLLM and another by argparse (write --flag.key=value)"
-        for pair in _wp.ambiguous_words(old, new)]
+        for pair in _wp.ambiguous_words(old, new)
+    ]

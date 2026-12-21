@@ -111,22 +111,26 @@ RESULT_FILE = "result.json"
 #: KernelForge's state of a campaign, there too: the cases' times, and how it ended
 STATE_FILE = "run_state.json"
 
-PROGRAM, PROGRAM_NAME = "kernelforge", "KernelForge"    # what the lane probes for, and calls it
+PROGRAM, PROGRAM_NAME = "kernelforge", "KernelForge"  # what the lane probes for, and calls it
 EXPERIMENTS = "forge_experiments"
-MARK = "arbor_forge.json"          # in the experiments directory: which stages this result was reported for
+MARK = "arbor_forge.json"  # in the experiments directory: which stages this result was reported for
 BRANCH = "arbor-forge"
 SNR_LINE = re.compile(r"SNR:\s*([-\d.]+)\s*dB")
 BACKEND_LINE = re.compile(r"\*\*Backend\*\*\s*:\s*`?([A-Za-z0-9_+-]+)")
 BACKEND_ENV = "FORGE_KERNEL_BACKEND"
-KEPT_ONLY = ("correct", SNR_DB)               # what a report has only when KernelForge kept a kernel
-FLAGS = ("correct", "negative_control_fired", "improved")   # the flags of the report's own; others are the driver's
-MEASURES = (SNR_DB, "baseline_ms", "best_ms", "speedup", "saved_pct", "speedup_total")   # and numbers, with:
-CASE_MEASURES = ("case_ms.", "case_speedup.", "case_speedup_total.")                     # one per case
-CHECK_LINE = re.compile(r"^check:\s*([A-Za-z_][\w.-]*)\s+(True|False)\s*$", re.M)        # a driver's named check
-BYTECODE = ("__pycache__/", "*.py[cod]")        # what running the task's Python leaves in the workspace
-MISMATCH = re.compile(r"allclose.*False")       # `allclose: False`, `case_allclose: <case> False`
-IDENTITY = {"GIT_AUTHOR_NAME": "arbor forge", "GIT_AUTHOR_EMAIL": "forge@arbor.invalid",
-            "GIT_COMMITTER_NAME": "arbor forge", "GIT_COMMITTER_EMAIL": "forge@arbor.invalid"}
+KEPT_ONLY = ("correct", SNR_DB)  # what a report has only when KernelForge kept a kernel
+FLAGS = ("correct", "negative_control_fired", "improved")  # the flags of the report's own; others are the driver's
+MEASURES = (SNR_DB, "baseline_ms", "best_ms", "speedup", "saved_pct", "speedup_total")  # and numbers, with:
+CASE_MEASURES = ("case_ms.", "case_speedup.", "case_speedup_total.")  # one per case
+CHECK_LINE = re.compile(r"^check:\s*([A-Za-z_][\w.-]*)\s+(True|False)\s*$", re.M)  # a driver's named check
+BYTECODE = ("__pycache__/", "*.py[cod]")  # what running the task's Python leaves in the workspace
+MISMATCH = re.compile(r"allclose.*False")  # `allclose: False`, `case_allclose: <case> False`
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "arbor forge",
+    "GIT_AUTHOR_EMAIL": "forge@arbor.invalid",
+    "GIT_COMMITTER_NAME": "arbor forge",
+    "GIT_COMMITTER_EMAIL": "forge@arbor.invalid",
+}
 _child: list[subprocess.Popen] = []
 
 
@@ -148,14 +152,16 @@ def read(path: Path) -> dict:
 
 
 def git(ws: Path, *args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=ws, env={**os.environ, **IDENTITY}, capture_output=True, text=True,
-                          timeout=300)
+    done = subprocess.run(
+        ["git", *args], cwd=ws, env={**os.environ, **IDENTITY}, capture_output=True, text=True, timeout=300
+    )
     if check and done.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {(done.stderr or done.stdout).strip()[:300]}")
     return done.stdout.strip()
 
 
 # ── the task ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def kernel_of(task: Path) -> str:
     """The task's kernel file: ``*_kernel.py``, else the one Python file that is not the driver or the harness."""
@@ -200,7 +206,7 @@ def keep_turns_note(ws: Path) -> bool:
     reference stage's own. Anything else a turn changed in the workspace is still put back: the kernel is the
     forge's."""
     try:
-        if not (ws / PROGRAM_MD).is_file():        # a deleted file is no note: the put-back restores it
+        if not (ws / PROGRAM_MD).is_file():  # a deleted file is no note: the put-back restores it
             return False
         if not git(ws, _GIT_STATUS, _PORCELAIN, "--", PROGRAM_MD):
             return False
@@ -261,23 +267,36 @@ def renew_program(task: Path, ws: Path) -> bool:
     taken = task_as_taken(ws)
     if there is not None and (seen == digest or (seen is None and taken == new)):
         remember(ws, task_program_sha256=digest)
-        say("the workspace's program.md holds what a turn wrote there, and the task's is as it was last taken: "
-            "this attempt is given the workspace's")
+        say(
+            "the workspace's program.md holds what a turn wrote there, and the task's is as it was last taken: "
+            "this attempt is given the workspace's"
+        )
         return False
     try:
         if taken is not None and there is not None and there != taken:
-            say("the task's program.md and the workspace's have both changed since the last attempt: this attempt "
-                "is given the task's, and what a turn wrote into the workspace's stays in the workspace's log")
+            say(
+                "the task's program.md and the workspace's have both changed since the last attempt: this attempt "
+                "is given the task's, and what a turn wrote into the workspace's stays in the workspace's log"
+            )
         (ws / PROGRAM_MD).write_bytes(new)
         git(ws, _GIT_ADD, "--", PROGRAM_MD)
         if git(ws, _GIT_STATUS, _PORCELAIN, "--", PROGRAM_MD):
-            git(ws, _GIT_COMMIT, "-q", "-m", "forge task: program.md as the reference stage has it now", "--",
-                PROGRAM_MD)
+            git(
+                ws,
+                _GIT_COMMIT,
+                "-q",
+                "-m",
+                "forge task: program.md as the reference stage has it now",
+                "--",
+                PROGRAM_MD,
+            )
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         git(ws, "reset", "-q", "--", PROGRAM_MD, check=False)
         git(ws, _GIT_CHECKOUT, "-q", "--", PROGRAM_MD, check=False)
-        say(f"the task's program.md could not be put in the workspace ({str(exc)[:200]}): this attempt goes on with "
-            f"the earlier text, and the next one is given the task's again")
+        say(
+            f"the task's program.md could not be put in the workspace ({str(exc)[:200]}): this attempt goes on with "
+            f"the earlier text, and the next one is given the task's again"
+        )
         return False
     remember(ws, task_program_sha256=digest)
     return True
@@ -299,12 +318,14 @@ def keep_out(ws: Path) -> None:
             have += ("" if have.endswith("\n") or not have else "\n") + line + "\n"
     exclude.write_text(have, encoding=_UTF8)
     git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", EXPERIMENTS, "__pycache__", check=False)
-    if git(ws, "rev-parse", "--verify", "-q", "HEAD", check=False) and git(ws, "diff", "--cached", "--name-only",
-                                                                           check=False):
+    if git(ws, "rev-parse", "--verify", "-q", "HEAD", check=False) and git(
+        ws, "diff", "--cached", "--name-only", check=False
+    ):
         git(ws, _GIT_COMMIT, "-q", "-m", "forge task: KernelForge's files and bytecode are not the task's", check=False)
 
 
 # ── running KernelForge ──────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def descendants(pid: int) -> list[int]:
     """Every process below ``pid``, children before parents' later siblings: found by parent, since KernelForge's
@@ -357,8 +378,11 @@ def backend_of(ws: Path) -> str | None:
 
 #: What KernelForge does only when the call asks (``--profiling``, ``--kb-warmstart``, ``--experience-kb``), and the
 #: flag that turns each off. Off by default: each reaches outside the task (a profiler on the card, a knowledge base).
-OPTIONAL = (("kb_warmstart", "--no-kb-warmstart"), ("experience_kb", "--no-experience-kb"),
-            ("profiling", "--no-profiling"))
+OPTIONAL = (
+    ("kb_warmstart", "--no-kb-warmstart"),
+    ("experience_kb", "--no-experience-kb"),
+    ("profiling", "--no-profiling"),
+)
 
 
 #: KernelForge profiles only a call whose budget is OVER this many hours (its long-horizon rule is strictly greater).
@@ -382,7 +406,7 @@ def remember(ws: Path, **fields) -> None:
     try:
         memo_of(ws).write_text(json.dumps(doc) + "\n", encoding=_UTF8)
     except OSError:
-        pass                                        # without it a later campaign starts as it did before there was one
+        pass  # without it a later campaign starts as it did before there was one
 
 
 def _bar(value) -> float | None:
@@ -410,8 +434,11 @@ def threshold_from(ws: Path, item: dict) -> tuple[float | None, str]:
     if own is not None and (carried is None or own >= carried):
         return own, "the item's own gate"
     if carried is not None:
-        return carried, ("the rewrite's first SNR gate, in the pinned plan" if own is None else
-                         "the rewrite's first SNR gate, in the pinned plan, which is above the item's own")
+        return carried, (
+            "the rewrite's first SNR gate, in the pinned plan"
+            if own is None
+            else "the rewrite's first SNR gate, in the pinned plan, which is above the item's own"
+        )
     memo = read(memo_of(ws))
     if _bar(memo.get("snr_threshold")) is not None:
         return _bar(memo.get("snr_threshold")), "the rewrite's earlier gate, kept in the workspace's memo"
@@ -464,20 +491,36 @@ def forge_loop(ws: Path, kernel: str | None, item: dict, call: Call) -> int:
     seconds = max(_MINUTE_S, call.minutes * _MINUTE_S)
     hours = f"{max(1.0, seconds / 3600):.2f}"
     if "profiling" in call.on and float(hours) <= PROFILE_OVER_HOURS:
-        say(f"--profiling is given, and this call has {seconds / 60:.0f} min (--max-hours {hours}): KernelForge "
-            f"profiles only a call of more than {PROFILE_OVER_HOURS:g} hours, so this one runs static-only")
-    argv = [sys.executable, "-m", "kernelforge.cli", "forge-loop", "--workspace", str(ws),
-            "--result-json", str(ws / EXPERIMENTS / RESULT_FILE),
-            "--max-hours", hours, "--deadline-unix", f"{time.time() + seconds:.0f}",
-            "--session-timeout-sec", str(int(max(600.0, seconds - 1800.0))),
-            "--lanes", "1", *[flag for name, flag in OPTIONAL if name not in call.on]]
+        say(
+            f"--profiling is given, and this call has {seconds / 60:.0f} min (--max-hours {hours}): KernelForge "
+            f"profiles only a call of more than {PROFILE_OVER_HOURS:g} hours, so this one runs static-only"
+        )
+    argv = [
+        sys.executable,
+        "-m",
+        "kernelforge.cli",
+        "forge-loop",
+        "--workspace",
+        str(ws),
+        "--result-json",
+        str(ws / EXPERIMENTS / RESULT_FILE),
+        "--max-hours",
+        hours,
+        "--deadline-unix",
+        f"{time.time() + seconds:.0f}",
+        "--session-timeout-sec",
+        str(int(max(600.0, seconds - 1800.0))),
+        "--lanes",
+        "1",
+        *[flag for name, flag in OPTIONAL if name not in call.on],
+    ]
     argv += ["--resume"] if call.resume else _task_flags(ws, kernel, item)
-    (ws / ".stop").unlink(missing_ok=True)       # an earlier stop's request must not end this run at once
+    (ws / ".stop").unlink(missing_ok=True)  # an earlier stop's request must not end this run at once
     say("running: " + " ".join(argv[1:]))
     proc = subprocess.Popen(argv, cwd=ws, env={**os.environ, **IDENTITY})
     _child.append(proc)
     try:
-        end = time.time() + seconds + 300.0          # KernelForge's own deadline, and a margin for it to close
+        end = time.time() + seconds + 300.0  # KernelForge's own deadline, and a margin for it to close
         while proc.poll() is None and time.time() < end:
             time.sleep(1.0)
         if proc.poll() is None:
@@ -491,11 +534,13 @@ def forge_loop(ws: Path, kernel: str | None, item: dict, call: Call) -> int:
 
 # ── the report ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def negative_control(ws: Path, threshold: float) -> bool:
     """Whether the driver's negative control failed its check, as it must."""
     try:
-        done = subprocess.run([sys.executable, DRIVER, "--negative-control"], cwd=ws, capture_output=True,
-                              text=True, timeout=1800)
+        done = subprocess.run(
+            [sys.executable, DRIVER, "--negative-control"], cwd=ws, capture_output=True, text=True, timeout=1800
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     # Fired means the check itself said no: a mismatch line, or an SNR under the threshold. An exit code alone does
@@ -527,15 +572,21 @@ def driver_checks(ws: Path, commit: str, names: list[str]) -> tuple[dict[str, bo
         git(ws, _GIT_WORKTREE, "remove", "--force", str(tree), check=False)
         shutil.rmtree(tree, ignore_errors=True)
     if done is not None and done.returncode != 0:
-        return {}, (f"the task driver ended with status {done.returncode} on the kept kernel, so none of its checks "
-                    f"is read ({', '.join(f'`{n}`' for n in names)})")
+        return {}, (
+            f"the task driver ended with status {done.returncode} on the kept kernel, so none of its checks "
+            f"is read ({', '.join(f'`{n}`' for n in names)})"
+        )
     said: dict[str, bool] = {}
     for name, value in CHECK_LINE.findall(text):
         said[name] = said.get(name, True) and value == "True"
     found = {n: said[n] for n in names if n in said}
     missing = [n for n in names if n not in found]
-    return found, (f"the task driver printed no `check: <name> True|False` line for "
-                   f"{', '.join(f'`{n}`' for n in missing)} on the kept kernel" if missing else "")
+    return found, (
+        f"the task driver printed no `check: <name> True|False` line for "
+        f"{', '.join(f'`{n}`' for n in missing)} on the kept kernel"
+        if missing
+        else ""
+    )
 
 
 def origin_of(ws: Path) -> Path:
@@ -552,12 +603,14 @@ def keep_origin(ws: Path) -> None:
         return
     exp = ws / EXPERIMENTS
     cases = read(exp / STATE_FILE).get("baseline_case_times") or {}
-    doc = {"baseline_ms": read(exp / RESULT_FILE).get("baseline_ms"),
-           "case_ms": {k: v for k, v in cases.items() if isinstance(v, (int, float)) and v > 0}}
+    doc = {
+        "baseline_ms": read(exp / RESULT_FILE).get("baseline_ms"),
+        "case_ms": {k: v for k, v in cases.items() if isinstance(v, (int, float)) and v > 0},
+    }
     try:
         path.write_text(json.dumps(doc) + "\n", encoding=_UTF8)
     except OSError:
-        pass                                        # without it a later report has no totals, and says so by lacking them
+        pass  # without it a later report has no totals, and says so by lacking them
 
 
 def measured(ws: Path, item: dict) -> tuple[dict, list[str], str]:
@@ -606,8 +659,11 @@ def _cases(ws: Path, state: dict) -> dict:
     # kernel. Against the kernel the reference stage left, the totals: from the first campaign's own baseline, which
     # is this campaign's when it is the first.
     first = read(origin_of(ws)).get("case_ms") or before
-    totals = {case: first[case] / ms for case, ms in (after or before).items()
-              if isinstance(ms, (int, float)) and ms > 0 and isinstance(first.get(case), (int, float))}
+    totals = {
+        case: first[case] / ms
+        for case, ms in (after or before).items()
+        if isinstance(ms, (int, float)) and ms > 0 and isinstance(first.get(case), (int, float))
+    }
     if totals:
         out.update({f"case_speedup_total.{case}": round(v, _SPEEDUP_DIGITS) for case, v in totals.items()})
         out["speedup_total"] = round(sum(totals.values()) / len(totals), _SPEEDUP_DIGITS)
@@ -644,16 +700,24 @@ def _summary(out: dict, best: dict, state: dict, gate: dict, unread: str) -> str
     """The report's sentence: what was kept, and what the gate asks that the report does not hold."""
     if not best:
         ended = state.get("termination_reason")
-        summary = ("KernelForge kept no kernel" + (f" (it ended: {ended})" if ended else "")
-                   + ": nothing it tried was correct and faster than the baseline")
+        summary = (
+            "KernelForge kept no kernel"
+            + (f" (it ended: {ended})" if ended else "")
+            + ": nothing it tried was correct and faster than the baseline"
+        )
     else:
-        summary = (f"KernelForge kept iteration {best.get('iteration')} (commit {str(best.get('commit_hash'))[:10]} "
-                   f"on {BRANCH}): {out.get('baseline_ms')} ms to {out.get('best_ms')} ms, SNR {out.get('snr_db')} dB")
+        summary = (
+            f"KernelForge kept iteration {best.get('iteration')} (commit {str(best.get('commit_hash'))[:10]} "
+            f"on {BRANCH}): {out.get('baseline_ms')} ms to {out.get('best_ms')} ms, SNR {out.get('snr_db')} dB"
+        )
     want = gate.get("measure")
     if want and want not in out:
         # `correct` and `snr_db` are the kept kernel's: with none kept they have no value, which is not an unknown name.
-        summary += (f". The gate's measure `{want}` has no value: it is the kept kernel's" if want in KEPT_ONLY
-                    else f". The gate's measure `{want}` is not one this adapter fills: the stage's turn declares it")
+        summary += (
+            f". The gate's measure `{want}` has no value: it is the kept kernel's"
+            if want in KEPT_ONLY
+            else f". The gate's measure `{want}` is not one this adapter fills: the stage's turn declares it"
+        )
     if unread:
         summary += f". The gate requires flags the driver reports: {unread}"
     return summary
@@ -665,7 +729,7 @@ COST_KEYS = ("calls", "input_tokens", "output_tokens", "cache_creation_input_tok
 def cost(ws: Path) -> dict:
     """What the campaign in ``ws`` used of its model, as KernelForge's usage file says it; {} without one."""
     usage = read(ws / EXPERIMENTS / "llm_usage.json")
-    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)     # noqa: E731
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
     out = {k: usage[k] for k in COST_KEYS if number(usage.get(k))}
     if usage.get("cost_available") and number(usage.get("total_cost_usd")):
         out["usd"] = round(float(usage["total_cost_usd"]), _USD_DIGITS)
@@ -676,14 +740,19 @@ def cost(ws: Path) -> dict:
 
 def _arguments(argv: list[str] | None) -> tuple[argparse.Namespace, tuple]:
     """The call's arguments, and the names of what it switched on."""
-    p = argparse.ArgumentParser(description="Run KernelForge on one forge task and write the report Arbor reads.",
-                                allow_abbrev=False)
+    p = argparse.ArgumentParser(
+        description="Run KernelForge on one forge task and write the report Arbor reads.", allow_abbrev=False
+    )
     for name in ("task", "workspace", "item", "report"):
         p.add_argument(f"--{name}", required=True)
     p.add_argument("--minutes", type=float, default=120.0)
     for name, _off in OPTIONAL:
-        p.add_argument("--" + name.replace("_", "-"), action="store_true", dest=name,
-                       help="let KernelForge do this (off by default)")
+        p.add_argument(
+            "--" + name.replace("_", "-"),
+            action="store_true",
+            dest=name,
+            help="let KernelForge do this (off by default)",
+        )
     a = p.parse_args(argv)
     return a, tuple(name for name, _off in OPTIONAL if getattr(a, name))
 
@@ -692,7 +761,7 @@ def _begin(ws: Path, stage: str, mark: dict) -> tuple[str | None, bool, bool]:
     """How this call's campaign begins, from what the workspace holds: (the kernel's name where the workspace says
     it, whether a campaign that was cut is gone on with, whether it is a new attempt from the forge's own kernel)."""
     exp = ws / EXPERIMENTS
-    if mark:                                    # a new attempt of a stage: from the best kernel, a new campaign
+    if mark:  # a new attempt of a stage: from the best kernel, a new campaign
         aside = ws / f"{EXPERIMENTS}.attempt{len(list(ws.glob(EXPERIMENTS + '.attempt*'))) + 1}"
         keep_origin(ws)
         exp.rename(aside)
@@ -701,7 +770,7 @@ def _begin(ws: Path, stage: str, mark: dict) -> tuple[str | None, bool, bool]:
         git(ws, _GIT_CHECKOUT, "-q", "--", ".", check=False)
         say(f"a new attempt of {stage}: the finished campaign is in {aside.name}")
         return mark.get("kernel"), False, True
-    if (exp / STATE_FILE).is_file():            # a campaign that was cut: go on with it
+    if (exp / STATE_FILE).is_file():  # a campaign that was cut: go on with it
         git(ws, _GIT_CHECKOUT, "-q", "--", ".", check=False)
         return None, True, False
     # No campaign here, in a workspace that has finished one: a new attempt's call died after it set the
@@ -722,7 +791,7 @@ def _ready(task: Path, ws: Path, begun: tuple[str | None, bool, bool]) -> str | 
     kernel, resume, again = begun
     if not resume and kernel is None:
         return prepare(task, ws)
-    if (ws / _GIT_DIR).exists():                 # a workspace an earlier call made: the same rules for its git
+    if (ws / _GIT_DIR).exists():  # a workspace an earlier call made: the same rules for its git
         keep_out(ws)
         if again and renew_program(task, ws):
             say("the task's program.md has changed since the last campaign: this attempt is given it")
@@ -755,7 +824,7 @@ def _report(path: Path, ws: Path, item: dict, mark: dict, ran: bool) -> None:
     if used:
         doc["cost"] = used
     if not ran:
-        doc["read"] = True      # no campaign ran in this call: it read the result of one an earlier call ran
+        doc["read"] = True  # no campaign ran in this call: it read the result of one an earlier call ran
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding=_UTF8)
     mark["reported"] = sorted(set(mark.get("reported") or []) | {stage})
     (ws / EXPERIMENTS / MARK).write_text(json.dumps(mark) + "\n", encoding=_UTF8)

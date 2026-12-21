@@ -326,18 +326,25 @@ def declared_mismatch(declared) -> str | None:
     """A host's ``component.interface`` against this Arbor's contract: what to warn of at the start, or None when this
     Arbor serves it. The host names the contract it speaks: "2" (any 2.N) or "2.N" (2.N or later). Never a refusal."""
     import re
+
     text = str(declared).strip()
     found = re.fullmatch(r"(\d+)(?:\.(\d+))?", text)
     if found is None or isinstance(declared, bool):
-        return (f"component.interface {declared!r} is not a contract version: \"{VERSION[0]}\" or "
-                f"\"{VERSION[0]}.N\" (this Arbor speaks {ID})")
+        return (
+            f'component.interface {declared!r} is not a contract version: "{VERSION[0]}" or '
+            f'"{VERSION[0]}.N" (this Arbor speaks {ID})'
+        )
     major, minor = int(found.group(1)), found.group(2)
     if major != VERSION[0]:
-        return (f"the host speaks {NAME}/{text}, and this Arbor {ID}: another major version, whose ends, records "
-                f"and messages may not be the ones the host reads")
+        return (
+            f"the host speaks {NAME}/{text}, and this Arbor {ID}: another major version, whose ends, records "
+            f"and messages may not be the ones the host reads"
+        )
     if minor is not None and int(minor) > VERSION[1]:
-        return (f"the host speaks {NAME}/{text}, and this Arbor {ID}: what {major}.{VERSION[1] + 1} to {text} added "
-                f"is not in this Arbor")
+        return (
+            f"the host speaks {NAME}/{text}, and this Arbor {ID}: what {major}.{VERSION[1] + 1} to {text} added "
+            f"is not in this Arbor"
+        )
     return None
 
 
@@ -346,6 +353,7 @@ def _contract_head() -> dict:
     from arbor import component
     from arbor.records import inbox
     from arbor import version
+
     return {
         "interface": ID,
         "arbor": version.provenance(),
@@ -354,8 +362,11 @@ def _contract_head() -> dict:
         "pending": _pending(),
         "channels": dict(CHANNELS),
         "commands": list(version.COMMANDS),
-        "config": {"modes": list(component.MODES), "top_level": dict(LAUNCHER_KEYS),
-                   "component_keys": list(component.BLOCK_KEYS)},
+        "config": {
+            "modes": list(component.MODES),
+            "top_level": dict(LAUNCHER_KEYS),
+            "component_keys": list(component.BLOCK_KEYS),
+        },
         "callbacks": callbacks_protocol(),
         "messages": inbox.contract(),
         "queries": queries(),
@@ -377,15 +388,33 @@ def contract() -> dict:
     return {
         **_contract_head(),
         "journal": _journal_says(),
-        "events": [{"name": name, "when": when, "fires": name in fired,
-                    **({"fields": dict(lifecycle.EVENT_FIELDS[name])} if name in lifecycle.EVENT_FIELDS else {})}
-                   for name, when in lifecycle.EVENTS],
+        "events": [
+            {
+                "name": name,
+                "when": when,
+                "fires": name in fired,
+                **({"fields": dict(lifecycle.EVENT_FIELDS[name])} if name in lifecycle.EVENT_FIELDS else {}),
+            }
+            for name, when in lifecycle.EVENTS
+        ],
         "retired_events": dict(lifecycle.RETIRED_EVENTS),
         "launcher_commands": commands.contract(),
-        "records": ([{"file": f, "schema": s, "schema_file": f"docs/schema/host/{n}.schema.json", "written": w,
-                      "modes": m} for f, s, n, w, m in host_records]
-                    + [{"file": f, "schema": s, "schema_file": n and f"docs/schema/roles/{n}.schema.json",
-                        "written": w, "modes": list(component.MODES)} for f, s, n, w in other_records]),
+        "records": (
+            [
+                {"file": f, "schema": s, "schema_file": f"docs/schema/host/{n}.schema.json", "written": w, "modes": m}
+                for f, s, n, w, m in host_records
+            ]
+            + [
+                {
+                    "file": f,
+                    "schema": s,
+                    "schema_file": n and f"docs/schema/roles/{n}.schema.json",
+                    "written": w,
+                    "modes": list(component.MODES),
+                }
+                for f, s, n, w in other_records
+            ]
+        ),
         **_contract_tables(),
     }
 
@@ -415,12 +444,20 @@ def _md_head(doc: dict) -> list[str]:
     # The version's recorded fingerprint, not this tree's: a branch that changes the contract takes no number, and
     # a line of this page that every such branch changed would be one where any two of them meet.
     numbered = doc["interface"].rpartition("/")[2]
-    out = [f"## The contract: `{doc['interface']}`", "",
-           f"Fingerprint `{FINGERPRINTS.get(numbered, fingerprint(doc))}`. Changes merged since the last release "
-           f"are in `arbor/contract_pending/`, and `python3 -m arbor interface --json` names them "
-           f"(`pending`); the tables below include them. The per-part versions beside it (`version --json`): "
-           + ", ".join(f"{k} {v}" for k, v in doc["interfaces"].items()) + ".", "",
-           "### The channels", "", "| Channel | Today |", _TWO_COLUMNS]
+    out = [
+        f"## The contract: `{doc['interface']}`",
+        "",
+        f"Fingerprint `{FINGERPRINTS.get(numbered, fingerprint(doc))}`. Changes merged since the last release "
+        f"are in `arbor/contract_pending/`, and `python3 -m arbor interface --json` names them "
+        f"(`pending`); the tables below include them. The per-part versions beside it (`version --json`): "
+        + ", ".join(f"{k} {v}" for k, v in doc["interfaces"].items())
+        + ".",
+        "",
+        "### The channels",
+        "",
+        "| Channel | Today |",
+        _TWO_COLUMNS,
+    ]
     out += [f"| {k} | {_cell(v)} |" for k, v in doc["channels"].items()]
     return out
 
@@ -428,8 +465,20 @@ def _md_head(doc: dict) -> list[str]:
 def markdown(doc: dict | None = None) -> str:
     """The contract as the tables ``docs/interface.md`` carries below its marker."""
     doc = contract() if doc is None else doc
-    sections = (_md_head, _md_ends, _md_events, _md_records, _md_config, _md_commands,
-                _md_messages, _md_queries, _md_client, _md_lanes, _md_dealing, _md_attribution)
+    sections = (
+        _md_head,
+        _md_ends,
+        _md_events,
+        _md_records,
+        _md_config,
+        _md_commands,
+        _md_messages,
+        _md_queries,
+        _md_client,
+        _md_lanes,
+        _md_dealing,
+        _md_attribution,
+    )
     return "\n".join(line for section in sections for line in section(doc)) + "\n"
 
 
@@ -448,8 +497,10 @@ def write(root: Path = ROOT) -> list[Path]:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python3 -m arbor interface",
-                                description="Arbor's host interface: the contract a launcher or a host reads.")
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor interface",
+        description="Arbor's host interface: the contract a launcher or a host reads.",
+    )
     p.add_argument("--json", action=_STORE_TRUE, help="the contract as JSON")
     p.add_argument("--markdown", action=_STORE_TRUE, help="the tables docs/interface.md carries")
     p.add_argument("--guide", action=_STORE_TRUE, help="the contract as a guide for a person (docs/interface-guide.md)")
@@ -464,8 +515,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _answer(args)
     except NotInThisCopy as exc:
-        print(f"[interface] this copy of Arbor does not write the contract's pages: it does not carry {exc}",
-              file=sys.stderr)
+        print(
+            f"[interface] this copy of Arbor does not write the contract's pages: it does not carry {exc}",
+            file=sys.stderr,
+        )
         return 2
 
 

@@ -20,16 +20,26 @@ from arbor.frameworks.vllm import VLLM
 
 # ── the registry ────────────────────────────────────────────────────────────
 
+
 def test_names_sglang_first():
     assert frameworks.names() == ("sglang", "vllm")
 
 
-@pytest.mark.parametrize("arg,name", [
-    ({"framework": "vllm"}, "vllm"), ({"framework": "VLLM"}, "vllm"), ("vllm", "vllm"),
-    ({"framework": "sglang"}, "sglang"), ("SGLang", "sglang"),
-    # No framework is SGLang, the harness's first.
-    ({}, "sglang"), ({"framework": None}, "sglang"), ({"framework": ""}, "sglang"), (None, "sglang"),
-])
+@pytest.mark.parametrize(
+    "arg,name",
+    [
+        ({"framework": "vllm"}, "vllm"),
+        ({"framework": "VLLM"}, "vllm"),
+        ("vllm", "vllm"),
+        ({"framework": "sglang"}, "sglang"),
+        ("SGLang", "sglang"),
+        # No framework is SGLang, the harness's first.
+        ({}, "sglang"),
+        ({"framework": None}, "sglang"),
+        ({"framework": ""}, "sglang"),
+        (None, "sglang"),
+    ],
+)
 def test_get_by_config_or_name(arg, name):
     fw = frameworks.get(arg)
     assert isinstance(fw, FrameworkAdapter) and fw.name == name
@@ -45,46 +55,50 @@ def test_union_keeps_registry_order_and_each_item_once():
     assert frameworks.union("stop_patterns") == ("sglang.launch_server", "vllm serve")
     assert frameworks.union("post_grace_patterns") == ("VLLM::",)
     prefixes = frameworks.union("env_prefixes")
-    assert len(prefixes) == len(set(prefixes)) == 16          # the shared stack once
+    assert len(prefixes) == len(set(prefixes)) == 16  # the shared stack once
     assert prefixes[0] == "SGLANG_" and prefixes[-1] == "VLLM_"
     assert frameworks.union("log_patterns") == VLLM.log_patterns
 
 
 # ── vLLM ────────────────────────────────────────────────────────────────────
 
+
 def test_vllm_serves_both_names_with_the_configs_tp():
     cmd = VLLM().serve_cmd({"model_path": "/m", "model_name": "m", "port": 8006, "tp": 8}, "--a 1")
-    assert cmd == ("vllm serve /m --served-model-name m /m --host 0.0.0.0 --port 8006 "
-                   "--tensor-parallel-size 8 --a 1")
+    assert cmd == ("vllm serve /m --served-model-name m /m --host 0.0.0.0 --port 8006 --tensor-parallel-size 8 --a 1")
 
 
 def test_vllm_registers_a_name_equal_to_the_path_once():
-    assert "--served-model-name /m --host" in VLLM().serve_cmd(
-        {"model_path": "/m", "model_name": "/m"}, "")
+    assert "--served-model-name /m --host" in VLLM().serve_cmd({"model_path": "/m", "model_name": "/m"}, "")
 
 
 def test_vllm_launch():
     assert VLLM().launch_cmd({"model_path": "/m", "model_name": "m"}, {"VLLM_X": "1"}, "--a") == (
         "nohup env VLLM_X=1 vllm serve /m --served-model-name m /m --host 0.0.0.0 --port 8888 "
-        "--tensor-parallel-size 1 --a > /tmp/server.log 2>&1 & echo $!")
+        "--tensor-parallel-size 1 --a > /tmp/server.log 2>&1 & echo $!"
+    )
     assert VLLM().help_cmd() == "vllm serve --help"
 
 
 # ── SGLang ──────────────────────────────────────────────────────────────────
 
+
 def test_sglang_serves_one_name_and_takes_tp_from_the_flags():
-    cmd = SGLang().serve_cmd({"model_path": "/g", "model_name": "glm", "port": 30000, "tp": 8},
-                             "--tp 8")
-    assert cmd == ("python3 -m sglang.launch_server --model-path /g --served-model-name glm "
-                   "--host 0.0.0.0 --port 30000 --tp 8")
+    cmd = SGLang().serve_cmd({"model_path": "/g", "model_name": "glm", "port": 30000, "tp": 8}, "--tp 8")
+    assert cmd == (
+        "python3 -m sglang.launch_server --model-path /g --served-model-name glm --host 0.0.0.0 --port 30000 --tp 8"
+    )
 
 
 def test_sglang_launch():
-    cmd = SGLang().launch_cmd({"model_path": "/g", "model_name": "glm"},
-                              {"SGLANG_X": "a b", "_note": "x"}, "--enable-hierarchical-cache")
-    assert cmd == ("nohup env SGLANG_X='a b' python3 -m sglang.launch_server --model-path /g "
-                   "--served-model-name glm --host 0.0.0.0 --port 8888 "
-                   "--enable-hierarchical-cache > /tmp/server.log 2>&1 & echo $!")
+    cmd = SGLang().launch_cmd(
+        {"model_path": "/g", "model_name": "glm"}, {"SGLANG_X": "a b", "_note": "x"}, "--enable-hierarchical-cache"
+    )
+    assert cmd == (
+        "nohup env SGLANG_X='a b' python3 -m sglang.launch_server --model-path /g "
+        "--served-model-name glm --host 0.0.0.0 --port 8888 "
+        "--enable-hierarchical-cache > /tmp/server.log 2>&1 & echo $!"
+    )
     assert SGLang().help_cmd() == "python3 -m sglang.launch_server --help"
 
 
@@ -95,10 +109,14 @@ def test_sglang_is_never_sigkilled_and_has_no_post_grace_sweep():
 
 # ── what pgrep and pkill match ──────────────────────────────────────────────
 
-@pytest.mark.parametrize("fw,server", [
-    (VLLM, "/usr/bin/python3 /usr/local/bin/vllm serve /m --port 8006"),
-    (SGLang, "/usr/bin/python3 -m sglang.launch_server --model-path /g"),
-])
+
+@pytest.mark.parametrize(
+    "fw,server",
+    [
+        (VLLM, "/usr/bin/python3 /usr/local/bin/vllm serve /m --port 8006"),
+        (SGLang, "/usr/bin/python3 -m sglang.launch_server --model-path /g"),
+    ],
+)
 def test_patterns_match_the_server_and_not_pgrep_itself(fw, server):
     """pgrep and pkill take a regex: the bracket matches the server, not pgrep's own line."""
     assert re.search(fw.server_pattern, server)
@@ -113,6 +131,7 @@ def test_vllms_post_grace_pattern_matches_its_leftovers():
 
 # ── the base ────────────────────────────────────────────────────────────────
 
+
 def test_env_prefix_sorts_quotes_and_drops_notes():
     assert env_prefix({}) == ""
     assert env_prefix({"_note": "x"}) == ""
@@ -126,7 +145,7 @@ def test_device_env_selects_with_rocr_and_hip_is_the_identity_on_its_list():
     got = FrameworkAdapter().device_env(env, "4,5")
     assert got == {"ROCR_VISIBLE_DEVICES": "4,5", "HIP_VISIBLE_DEVICES": "0,1", "VLLM_X": "1"}
     assert FrameworkAdapter().device_env({}, " 3 ") == {"ROCR_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "0"}
-    assert env == {"HIP_VISIBLE_DEVICES": "0", "VLLM_X": "1"}     # the caller's is not changed
+    assert env == {"HIP_VISIBLE_DEVICES": "0", "VLLM_X": "1"}  # the caller's is not changed
     assert FrameworkAdapter().device_env(env, "") is env
 
 
@@ -155,4 +174,5 @@ def test_a_new_framework_writes_its_serve_command_and_help():
             return f"toy --port {config.get('port', 8888)} {server_flags}"
 
     assert Toy().launch_cmd({"port": 1}, {"A": "1"}, "--x") == (
-        "nohup env A=1 toy --port 1 --x > /tmp/server.log 2>&1 & echo $!")
+        "nohup env A=1 toy --port 1 --x > /tmp/server.log 2>&1 & echo $!"
+    )

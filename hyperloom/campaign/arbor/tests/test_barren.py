@@ -32,6 +32,7 @@ def _fresh(**kw) -> CampaignState:
 
 # ── the counter ─────────────────────────────────────────────────────────────
 
+
 def test_advance_resets_and_nothing_else_does():
     s = _fresh()
     s.record_revert(Recorded(iteration=1, metric=99.0, change="a", tier="kernel", reason="slow"))
@@ -54,8 +55,9 @@ def test_the_revert_learn_oscillation():
     s = _fresh()
     for i in range(1, 25, 2):
         s.record_revert(Recorded(iteration=i, metric=99.0, change=f"win {i}", tier="feature", reason="regressed"))
-        s.record_probe(Recorded(iteration=i + 1, change=f"learn {i}", tier="feature",
-                       findings=[f"f{i}a", f"f{i}b", f"f{i}c"]))
+        s.record_probe(
+            Recorded(iteration=i + 1, change=f"learn {i}", tier="feature", findings=[f"f{i}a", f"f{i}b", f"f{i}c"])
+        )
 
     assert s.null_streak <= 1, "the oscillation pins null_streak low"
     assert s.barren_streak == 24
@@ -73,8 +75,9 @@ def test_learn_that_closes_findings_still_counts_as_drought():
 def test_keep_that_booked_nothing_counts():
     """A FIX shipping NEUTRAL on evidence is not progress against the bar."""
     s = _fresh()
-    s.record_keep(Recorded(iteration=1, metric=99.5, change="neutral fix", tier="kernel",
-                  claim_class="A", advanced_metric=False))
+    s.record_keep(
+        Recorded(iteration=1, metric=99.5, change="neutral fix", tier="kernel", claim_class="A", advanced_metric=False)
+    )
     assert s.barren_streak == 1
 
 
@@ -87,8 +90,17 @@ def test_neutral_keep_that_sets_a_new_high_water_still_clears():
     s = _fresh()
     s.record_revert(Recorded(iteration=1, metric=99.0, change="a", tier="kernel", reason="slow"))
     assert s.barren_streak == 1
-    s.record_keep(Recorded(iteration=2, metric=100.4, change="neutral fix that happened to read high", tier="kernel",
-                  claim_class="A", advanced_metric=False, secondary=10.2))
+    s.record_keep(
+        Recorded(
+            iteration=2,
+            metric=100.4,
+            change="neutral fix that happened to read high",
+            tier="kernel",
+            claim_class="A",
+            advanced_metric=False,
+            secondary=10.2,
+        )
+    )
     assert s.best_metric == 100.4
     assert s.barren_streak == 0
 
@@ -112,8 +124,16 @@ def test_second_axis_alone_is_an_advance():
 def test_fix_correctness_is_exempt():
     s = _fresh()
     s.record_revert(Recorded(iteration=1, metric=99.0, change="a", tier="kernel", reason="slow"))
-    s.record_keep(Recorded(iteration=2, metric=98.0, change="guard that guarded nothing", tier="kernel",
-                  claim_class="A-CORRECTNESS", advanced_metric=False))
+    s.record_keep(
+        Recorded(
+            iteration=2,
+            metric=98.0,
+            change="guard that guarded nothing",
+            tier="kernel",
+            claim_class="A-CORRECTNESS",
+            advanced_metric=False,
+        )
+    )
     assert s.barren_streak == 1, "the correctness fix neither advanced nor cost"
 
 
@@ -126,6 +146,7 @@ def test_not_measured_freezes():
 
 
 # ── the wire to the LEARN knob ──────────────────────────────────────────────
+
 
 def test_drought_widens_the_learn_budget():
     s = _fresh()
@@ -158,13 +179,13 @@ def test_learn_never_clears_the_drought_it_was_granted_by():
 
 # ── stages ──────────────────────────────────────────────────────────────────
 
+
 def test_stages():
     s = _fresh()
     assert s.barren_stage() == "clear"
     for i in range(1, BARREN_ACT + 1):
         s.record_revert(Recorded(iteration=i, metric=99.0, change=f"c{i}", tier="kernel", reason="slow"))
-        expect = ("act" if i >= BARREN_ACT
-                  else "notice" if i >= BARREN_NOTICE else "clear")
+        expect = "act" if i >= BARREN_ACT else "notice" if i >= BARREN_NOTICE else "clear"
         assert s.barren_stage() == expect, f"at {i}"
 
 
@@ -179,10 +200,10 @@ def test_zero_threshold_disables_a_stage():
 
 # ── policy plumbing ─────────────────────────────────────────────────────────
 
+
 def test_policy_round_trips_through_session_json(tmp_path):
     p = tmp_path / "state.json"
-    s = _fresh(policy=Policy(barren_notice=5, barren_act=9,
-                             learn_budget_barren=7))
+    s = _fresh(policy=Policy(barren_notice=5, barren_act=9, learn_budget_barren=7))
     for i in range(1, 6):
         s.record_revert(Recorded(iteration=i, metric=99.0, change=f"c{i}", tier="kernel", reason="slow"))
     s.save(p)
@@ -198,11 +219,21 @@ def test_policy_round_trips_through_session_json(tmp_path):
 def test_old_session_json_loads_and_starts_counting(tmp_path):
     """No schema break: a pre-barren session resumes at 0 with defaults."""
     p = tmp_path / "state.json"
-    p.write_text(json.dumps({
-        "identity": "x", "goal": "g", "baseline": 100.0, "best_metric": 120.0,
-        "iteration": 40, "tier": "feature", "null_streak": 2,
-        "branches": [], "lessons": [],
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "identity": "x",
+                "goal": "g",
+                "baseline": 100.0,
+                "best_metric": 120.0,
+                "iteration": 40,
+                "tier": "feature",
+                "null_streak": 2,
+                "branches": [],
+                "lessons": [],
+            }
+        )
+    )
     s = CampaignState.load(p)
     assert s.barren_streak == 0
     assert isinstance(s.policy, Policy)

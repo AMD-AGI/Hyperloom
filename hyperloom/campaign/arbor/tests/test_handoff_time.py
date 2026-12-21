@@ -25,8 +25,11 @@ def test_the_key_is_one_a_host_may_write_and_takes_the_forms_a_deadline_takes(tm
     for good in (2_000_000_000, "2000000000", "2033-05-18T03:33:20Z", "2033-05-18T03:33:20+00:00"):
         assert component.config_errors({"mode": "component", "component": {**BLOCK, "handoff": good}}) == [], good
         assert component._handoff({"handoff": good}) == 2_000_000_000
-    for bad, said in (("soon", "neither epoch seconds nor ISO 8601"), ("2033-05-18T03:33:20", "has no timezone"),
-                      (True, "is not a time")):
+    for bad, said in (
+        ("soon", "neither epoch seconds nor ISO 8601"),
+        ("2033-05-18T03:33:20", "has no timezone"),
+        (True, "is not a time"),
+    ):
         errors = component.config_errors({"mode": "component", "component": {**BLOCK, "handoff": bad}})
         assert len(errors) == 1 and errors[0].startswith("component.handoff: hand-off time ") and said in errors[0]
         assert component._handoff({"handoff": bad}) is None
@@ -38,7 +41,7 @@ def test_a_hand_off_time_already_past_is_refused_and_one_after_the_deadline_is_n
     cfg, _, session, _ = _world(tmp_path, component={**BLOCK, "handoff": time.time() - 5})
     refused = component.refusals(json.loads(cfg.read_text()), env={}, session_dir=session)
     assert len(refused) == 1 and "is already past" in refused[0] and refused[0].startswith("component.handoff 20")
-    for later in (time.time() + HOUR, time.time() + 1000 * HOUR):       # the second is past the deadline: no error
+    for later in (time.time() + HOUR, time.time() + 1000 * HOUR):  # the second is past the deadline: no error
         cfg, _, session, _ = _world(tmp_path / str(int(later)), component={**BLOCK, "handoff": later})
         assert component.refusals(json.loads(cfg.read_text()), env={}, session_dir=session) == []
     # Rolling the old way stays refused under a host, and now says what a host does instead.
@@ -78,7 +81,7 @@ def test_the_earlier_bound_binds_and_a_hand_off_at_or_after_the_deadline_never_d
 
 
 def test_the_gate_holds_the_next_iteration_to_the_earlier_bound_and_names_which_stopped_it(tmp_path):
-    now, lessons = 10_000.0, _walls(20)                   # est 23 min
+    now, lessons = 10_000.0, _walls(20)  # est 23 min
     fits = now + 23 * 60 + component.DEADLINE_MARGIN_S
     far = now + 100 * HOUR
     # The hand-off time binding: the run hands off, and says so.
@@ -107,8 +110,11 @@ def test_the_gate_holds_the_next_iteration_to_the_earlier_bound_and_names_which_
 def test_a_phase_is_cut_at_the_hand_off_time_and_its_timeout_names_the_bound(tmp_path):
     session = tmp_path / "s"
     session.mkdir()
-    config = {"mode": "component", "session_root": str(session),
-              "component": {"host": "h", "seconds": 10 * HOUR, "handoff": 1000 + 2 * HOUR}}
+    config = {
+        "mode": "component",
+        "session_root": str(session),
+        "component": {"host": "h", "seconds": 10 * HOUR, "handoff": 1000 + 2 * HOUR},
+    }
     component.resolve_deadline(config, session, now=1000.0)
     margin = component.DEADLINE_MARGIN_S
     # Far from the hand-off: the phase's own cap.
@@ -141,7 +147,7 @@ def test_a_run_its_hand_off_time_stops_ends_handed_off_as_a_hand_over(tmp_path):
     run = component.Run(config, session, heartbeat_s=3600)
     run.start()
     try:
-        state = type("S", (), {"lessons": []})()          # nothing measured: an iteration is estimated at an hour
+        state = type("S", (), {"lessons": []})()  # nothing measured: an iteration is estimated at an hour
         assert run.may_start(state) is False and run.reason == "handed_off"
         code = run.finish(run.reason)
     finally:
@@ -166,11 +172,12 @@ def test_a_run_its_hand_off_time_stops_ends_handed_off_as_a_hand_over(tmp_path):
 def test_no_hand_off_time_is_no_bound(handoff):
     block = {**BLOCK} if handoff is None else {**BLOCK, "handoff": handoff}
     if handoff in (0, ""):
-        return                                            # 0 and "" are times or errors of their own, not "none"
+        return  # 0 and "" are times or errors of their own, not "none"
     assert component._handoff(block) is None
 
 
 # ── the master's places that read the host's time bound ─────────────────────────────────────
+
 
 def test_the_masters_waits_and_budgets_take_the_earlier_bound(tmp_path):
     session = tmp_path / "s"
@@ -179,7 +186,7 @@ def test_the_masters_waits_and_budgets_take_the_earlier_bound(tmp_path):
     component.resolve_deadline(config, session, now=1000.0)
     run = type("Run", (), {"deadline": 1000 + 10 * HOUR})()
     assert master_mod._bound(run, session) == (1000 + 2 * HOUR, "handoff")
-    run.deadline = 1000 + HOUR                       # a deadline message moved it before the hand-off time
+    run.deadline = 1000 + HOUR  # a deadline message moved it before the hand-off time
     assert master_mod._bound(run, session) == (1000 + HOUR, "deadline")
     assert master_mod._bound(run, tmp_path) == (1000 + HOUR, "deadline"), "no hand-off time: the deadline alone"
     assert master_mod._bound(None, tmp_path) == (None, None)
@@ -188,13 +195,14 @@ def test_the_masters_waits_and_budgets_take_the_earlier_bound(tmp_path):
 def test_a_review_the_hand_off_time_ends_is_handed_over_not_ended(tmp_path, monkeypatch, gate_on):
     """The deadline ends a campaign that still waits for its review; a job's hand-off time only hands the wait over:
     the host's next job starts the same command, which goes on waiting."""
-    cfg, _, session, _ = _world(tmp_path, component={**BLOCK, "handoff": time.time() + 60})   # within the margin
+    cfg, _, session, _ = _world(tmp_path, component={**BLOCK, "handoff": time.time() + 60})  # within the margin
     _human(monkeypatch, session, lambda s: None)
     assert _run(cfg) == interface.end_of("handed_off")["code"] == 75
     rec = _exit(session)
     assert (rec["reason"], rec["outcome"]) == ("handed_off", "handed_over")
     assert "awaiting review" in rec["detail"]
     from arbor.cli import review
+
     assert review.status(session) == review.PENDING, "nothing was decided: the next job finds it pending"
 
 
@@ -204,14 +212,14 @@ class _Reached(Exception):
 
 def test_a_root_accuracy_run_with_no_room_before_the_hand_off_is_left_to_the_next_job(tmp_path, monkeypatch, capsys):
     from arbor.measure import accuracy
+
     session = tmp_path / "s"
     session.mkdir()
     state_path = session / "session.json"
     state = type("State", (), {"policy": type("P", (), {"accuracy_gate": True})(), "iteration": 0})()
     monkeypatch.setattr(master_mod.CampaignState, "load", classmethod(lambda cls, path: state))
     due: list = []
-    monkeypatch.setattr(accuracy, "root_skip",
-                        lambda config, policy, iteration, left: due.append(left) or "")
+    monkeypatch.setattr(accuracy, "root_skip", lambda config, policy, iteration, left: due.append(left) or "")
     monkeypatch.setattr(accuracy, "measure_root", lambda *a, **k: pytest.fail("measured with no room for it"))
     campaign = type("C", (), {"config": {}})()
     now = time.time()
@@ -229,4 +237,3 @@ def test_a_root_accuracy_run_with_no_room_before_the_hand_off_is_left_to_the_nex
         monkeypatch.setattr(accuracy, "measure_root", lambda *a, **k: (_ for _ in ()).throw(_Reached()))
         with pytest.raises(_Reached):
             master_mod._root_accuracy(campaign, state_path, run)
-

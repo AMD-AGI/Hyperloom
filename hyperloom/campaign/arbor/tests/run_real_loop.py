@@ -44,7 +44,8 @@ def run_iteration(campaign, state, state_path, n, change_desc, change_cmd):
 
     subprocess.run(
         ["docker", "exec", container, "bash", "-c", change_cmd],
-        check=True, capture_output=True,
+        check=True,
+        capture_output=True,
     )
 
     sha = commit(container, workspace, f"iter-{n}: {change_desc}")
@@ -69,13 +70,13 @@ def run_iteration(campaign, state, state_path, n, change_desc, change_cmd):
     print(f"  Gate: {gate.decision} — {gate.reason}")
 
     if gate.decision == "KEEP":
-        state.record_keep(Recorded(iteration=n, metric=gate.metric_value,
-                          change=change_desc, tier=state.tier))
+        state.record_keep(Recorded(iteration=n, metric=gate.metric_value, change=change_desc, tier=state.tier))
         save_patch(container, workspace, str(iter_dir / "patch.diff"))
         print(f"  → KEEP  {gate.delta_pct:+.1f}%")
     else:
-        state.record_revert(Recorded(iteration=n, metric=gate.metric_value,
-                            change=change_desc, tier=state.tier, reason=gate.reason))
+        state.record_revert(
+            Recorded(iteration=n, metric=gate.metric_value, change=change_desc, tier=state.tier, reason=gate.reason)
+        )
         revert(container, workspace)
         print(f"  → REVERT  {gate.reason}")
 
@@ -90,6 +91,7 @@ def main():
 
     config_path = Path(args.config).resolve()
     from arbor.cli.iterate import _find_arbor_root
+
     arbor_root = _find_arbor_root(config_path)
     campaign = load_campaign(str(config_path), str(arbor_root))
     config = campaign.config
@@ -104,9 +106,7 @@ def main():
 
     validator_paths = campaign.pack.validator.get("protected", [])
     if workspace and validator_paths:
-        state.validator_digests = snapshot_digests(
-            container, [f"{workspace}/{p}" for p in validator_paths]
-        )
+        state.validator_digests = snapshot_digests(container, [f"{workspace}/{p}" for p in validator_paths])
 
     # Baseline (iter 0)
     print("=" * 50)
@@ -122,15 +122,9 @@ def main():
     print(f"  Baseline: {baseline} {state.metric_unit}")
 
     # 3 iterations with trivial changes
-    run_iteration(campaign, state, state_path, 1,
-        "trivial change 1",
-        f"echo '# iter 1' >> {workspace}/ARBOR_TEST.txt")
-    run_iteration(campaign, state, state_path, 2,
-        "trivial change 2",
-        f"echo '# iter 2' >> {workspace}/ARBOR_TEST.txt")
-    run_iteration(campaign, state, state_path, 3,
-        "trivial change 3",
-        f"echo '# iter 3' >> {workspace}/ARBOR_TEST.txt")
+    run_iteration(campaign, state, state_path, 1, "trivial change 1", f"echo '# iter 1' >> {workspace}/ARBOR_TEST.txt")
+    run_iteration(campaign, state, state_path, 2, "trivial change 2", f"echo '# iter 2' >> {workspace}/ARBOR_TEST.txt")
+    run_iteration(campaign, state, state_path, 3, "trivial change 3", f"echo '# iter 3' >> {workspace}/ARBOR_TEST.txt")
 
     # Summary
     final = CampaignState.load(str(state_path))

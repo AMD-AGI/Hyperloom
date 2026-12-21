@@ -12,15 +12,33 @@ from arbor import chapters, directions
 
 
 def _campaign(**config):
-    return SimpleNamespace(config=config, pack=SimpleNamespace(name="p", policy=None), session_root="/s",
-                           identity="c")
+    return SimpleNamespace(config=config, pack=SimpleNamespace(name="p", policy=None), session_root="/s", identity="c")
 
 
 def _map(n_open: int, n_closed: int = 0) -> list[dict]:
-    dirs = [{"id": f"m-open{i}", "kind": "increment", "title": f"open {i}", "rank": i + 1, "ceiling": "1 %",
-             "status": "open"} for i in range(n_open)]
-    dirs += [{"id": f"m-shut{i}", "kind": "increment", "title": f"shut {i}", "rank": n_open + i + 1,
-              "ceiling": "0.1 %", "status": "below_floor", "why": "under the gate"} for i in range(n_closed)]
+    dirs = [
+        {
+            "id": f"m-open{i}",
+            "kind": "increment",
+            "title": f"open {i}",
+            "rank": i + 1,
+            "ceiling": "1 %",
+            "status": "open",
+        }
+        for i in range(n_open)
+    ]
+    dirs += [
+        {
+            "id": f"m-shut{i}",
+            "kind": "increment",
+            "title": f"shut {i}",
+            "rank": n_open + i + 1,
+            "ceiling": "0.1 %",
+            "status": "below_floor",
+            "why": "under the gate",
+        }
+        for i in range(n_closed)
+    ]
     return dirs
 
 
@@ -59,8 +77,11 @@ def test_check_prints_the_note_and_keeps_its_exit_code(tmp_path, capsys):
 
 def test_the_rounds_that_write_part_11_name_the_length():
     campaign = _campaign(directions_length="medium")
-    updating = {"phase": "updating", "map_round": 2, "rounds": [{"closed": {"done": 3}, "keeps": 1,
-                                                                   "started": 1, "ended": 9}]}
+    updating = {
+        "phase": "updating",
+        "map_round": 2,
+        "rounds": [{"closed": {"done": 3}, "keeps": 1, "started": 1, "ended": 9}],
+    }
     fresh = {"phase": "fresh", "map_round": 2, "history": []}
     bootstrap = {"phase": "bootstrap"}
     for doc in (updating, fresh, bootstrap):
@@ -71,10 +92,12 @@ def test_the_rounds_that_write_part_11_name_the_length():
 
 def test_the_directions_brief_carries_the_length_and_its_reuse_key_resolves(tmp_path):
     campaign = _campaign()
-    run = chapters.Run("map.directions", "dossier:directions", ("{dossier}/11-directions.md",),
-                       ("identity", "directions_length"))
-    parts = chapters.Parts([tmp_path / "11-directions.md"], {"dossier": str(tmp_path)}, "program",
-                           chapters.settings(campaign, run))
+    run = chapters.Run(
+        "map.directions", "dossier:directions", ("{dossier}/11-directions.md",), ("identity", "directions_length")
+    )
+    parts = chapters.Parts(
+        [tmp_path / "11-directions.md"], {"dossier": str(tmp_path)}, "program", chapters.settings(campaign, run)
+    )
     path = chapters.brief(tmp_path, run, 3, parts)
     text = path.read_text()
     assert "## Settings\n- **Map length: long, 15 to 25 open directions**" in text

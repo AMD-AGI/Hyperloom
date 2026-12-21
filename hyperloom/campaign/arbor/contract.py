@@ -88,8 +88,12 @@ _NEWLINE = "\n"
 
 ROOT = Path(__file__).resolve().parent.parent
 PENDING = "arbor/contract_pending"
-INTERFACE, GUIDE, CLIENT, CHANGES = ("arbor/interface.py", "arbor/interface_guide.py", "arbor/host/__init__.py",
-                                     "arbor/interface_changes.json")
+INTERFACE, GUIDE, CLIENT, CHANGES = (
+    "arbor/interface.py",
+    "arbor/interface_guide.py",
+    "arbor/host/__init__.py",
+    "arbor/interface_changes.json",
+)
 #: Where the client was while it was one file: a branch that left its base before the client became a folder
 #: has it there.
 CLIENT_WAS = "arbor/host.py"
@@ -97,8 +101,15 @@ CLIENT_WAS = "arbor/host.py"
 NUMBERED = (INTERFACE, GUIDE, CLIENT, CHANGES)
 #: The pages written from the contract (``python3 -m arbor interface --write``, the change list's ``--write``), and
 #: the folder of the diagrams' figures. While a change is pending they are the last numbered contract's.
-PAGES = ("docs/interface.md", "docs/interface-guide.md", "docs/interface-guide.html", "docs/host-states.md",
-         "docs/host-states.html", "docs/contract-changes.md", "docs/host-states")
+PAGES = (
+    "docs/interface.md",
+    "docs/interface-guide.md",
+    "docs/interface-guide.html",
+    "docs/host-states.md",
+    "docs/host-states.html",
+    "docs/contract-changes.md",
+    "docs/host-states",
+)
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
 #: How a change names its own version before it has one. ``number`` writes the number over it.
 TOKEN = re.compile(r"@since\(([a-z0-9][a-z0-9-]*)\)")
@@ -118,6 +129,7 @@ WIDTH = paragraphs.WIDTH
 @dataclass(frozen=True)
 class Fragment:
     """One pending change: the file's content, by its parts."""
+
     slug: str
     intent: str
     author: str
@@ -127,8 +139,11 @@ class Fragment:
     def text(self) -> str:
         def wrapped(said: str) -> str:
             return textwrap.fill(" ".join(said.split()), WIDTH, break_long_words=False, break_on_hyphens=False)
-        return (f"intent: {self.intent}\nauthor: {self.author}\n\n## history\n\n{wrapped(self.history)}\n\n"
-                f"## guide\n\n{wrapped(self.guide)}\n")
+
+        return (
+            f"intent: {self.intent}\nauthor: {self.author}\n\n## history\n\n{wrapped(self.history)}\n\n"
+            f"## guide\n\n{wrapped(self.guide)}\n"
+        )
 
 
 def token(slug: str) -> str:
@@ -197,10 +212,12 @@ def _git(root: Path, *args: str) -> str | None:
 def ordered(root: Path = ROOT) -> list[Fragment]:
     """The pending changes in the order they will be numbered: as their files reached this branch along its first
     parents (on ``main``, the order of the merges), then by name for files git does not know."""
+
     def reached(frag: Fragment) -> tuple:
         said = _git(root, "log", "--first-parent", _ADDED_ONLY, "--format=%ct", "--", f"{PENDING}/{frag.slug}.md")
         times = [int(t) for t in (said or "").split() if t.isdigit()]
         return (0, min(times), frag.slug) if times else (1, 0, frag.slug)
+
     return sorted(pending(root), key=reached)
 
 
@@ -215,7 +232,7 @@ def tagged(root: Path = ROOT) -> dict[str, dict]:
         slug = next((line.partition(":")[2].strip() for line in said.splitlines() if line.startswith("change:")), "")
         commit = (_git(root, "rev-list", "-n", "1", name) or "").strip()
         if slug and commit:
-            out[slug] = {"version": name[len(TAGS):], "commit": commit, "tag": name}
+            out[slug] = {"version": name[len(TAGS) :], "commit": commit, "tag": name}
     return out
 
 
@@ -228,14 +245,19 @@ def _minor_of(name: str):
 def _arrived(root: Path, frag: Fragment) -> str:
     """The commit that brought ``frag``'s file to this branch along its first parents; "" for a fragment git has no
     commit for."""
-    return ((_git(root, "log", "--first-parent", _ADDED_ONLY, "--format=%H", "--",
-                  f"{PENDING}/{frag.slug}.md") or "").split() or [""])[0]
+    return (
+        (
+            _git(root, "log", "--first-parent", _ADDED_ONLY, "--format=%H", "--", f"{PENDING}/{frag.slug}.md") or ""
+        ).split()
+        or [""]
+    )[0]
 
 
 def _next_number(root: Path, major: int, minor: int) -> str:
     """The next version: one after the highest of ``minor`` and this major's tags here."""
-    taken = [m for m in (_minor_of(n) for n in (_git(root, _GIT_TAG, "-l", f"{TAGS}*") or "").split())
-             if m and m[0] == major]
+    taken = [
+        m for m in (_minor_of(n) for n in (_git(root, _GIT_TAG, "-l", f"{TAGS}*") or "").split()) if m and m[0] == major
+    ]
     return f"{major}.{max([minor] + [m[1] for m in taken]) + 1}"
 
 
@@ -250,8 +272,10 @@ def _make_tag(root: Path, frag: Fragment, name: str, commit: str) -> None:
     if _git(root, _GIT_TAG, "-a", name, "-m", f"change: {frag.slug}", "-m", _NEWLINE.join(body), commit) is not None:
         return
     if _git(root, "rev-parse", "-q", "--verify", f"refs/tags/{name}") is not None:
-        raise ValueError(f"the tag {name} exists here already and names no change: remove it, or give "
-                         f"it a message that starts `change: <name>`")
+        raise ValueError(
+            f"the tag {name} exists here already and names no change: remove it, or give "
+            f"it a message that starts `change: <name>`"
+        )
     raise ValueError(f"could not create the tag {name} (is a git identity set: user.name, user.email?)")
 
 
@@ -264,7 +288,9 @@ def tag(root: Path = ROOT, push: str | None = None, dry_run: bool = False) -> li
     root = Path(root)
     wrong = problems(root)
     if wrong:
-        raise ValueError("no tag given, the pending changes are not in order:" + "".join(f"{_NEWLINE}  {w}" for w in wrong))
+        raise ValueError(
+            "no tag given, the pending changes are not in order:" + "".join(f"{_NEWLINE}  {w}" for w in wrong)
+        )
     major, minor = _numbers((root / INTERFACE).read_text(encoding=_UTF8))[0]
     given: list[tuple[str, str, str]] = []
     for frag in ordered(root):
@@ -278,7 +304,7 @@ def tag(root: Path = ROOT, push: str | None = None, dry_run: bool = False) -> li
             name = TAGS + version
             if dry_run:
                 given.append((version, frag.slug, commit))
-                minor = int(version.split(".")[1])        # the next dry number follows this one
+                minor = int(version.split(".")[1])  # the next dry number follows this one
                 break
             _make_tag(root, frag, name, commit)
             if push and _git(root, "push", push, f"refs/tags/{name}") is None:
@@ -300,9 +326,14 @@ def _tree_files(root: Path) -> list[Path]:
         paths = [Path(root) / line for line in listed.splitlines() if line]
     else:
         paths = [p for tree in TREES for p in (Path(root) / tree).rglob("*") if p.is_file()]
-    return [p for p in paths if p.suffix in TEXT and p.is_file()
-            and p.relative_to(root).as_posix() not in EXAMPLES
-            and not p.relative_to(root).as_posix().startswith(PENDING + "/")]
+    return [
+        p
+        for p in paths
+        if p.suffix in TEXT
+        and p.is_file()
+        and p.relative_to(root).as_posix() not in EXAMPLES
+        and not p.relative_to(root).as_posix().startswith(PENDING + "/")
+    ]
 
 
 def tokens(root: Path = ROOT) -> dict[str, list[str]]:
@@ -325,8 +356,10 @@ def _numbers(source: str) -> tuple[tuple[int, int], dict[str, str]]:
     table = re.search(r"^FINGERPRINTS: dict\[str, str\] = \{\n(.*?)^\}$", source, re.M | re.S)
     if not version or not table:
         raise ValueError(f"{INTERFACE} holds no VERSION and FINGERPRINTS in the form `number` writes")
-    return ((int(version.group(1)), int(version.group(2))),
-            dict(re.findall(r'^\s*"([\d.]+)": "([0-9a-f]+)",?$', table.group(1), re.M)))
+    return (
+        (int(version.group(1)), int(version.group(2))),
+        dict(re.findall(r'^\s*"([\d.]+)": "([0-9a-f]+)",?$', table.group(1), re.M)),
+    )
 
 
 def release_commit(root: Path = ROOT) -> bool:
@@ -355,15 +388,19 @@ def _release_problems(root: Path) -> list[str]:
     different commits; a version after the first tagged one that has no tag."""
     out = []
     if files(root):
-        out.append(f"{len(files(root))} contract changes are pending ({', '.join(p.stem for p in files(root))}): a "
-                   f"release writes their numbers first, `git fetch --tags` and `python3 -m arbor.contract number`")
+        out.append(
+            f"{len(files(root))} contract changes are pending ({', '.join(p.stem for p in files(root))}): a "
+            f"release writes their numbers first, `git fetch --tags` and `python3 -m arbor.contract number`"
+        )
     by_version = {t["version"]: t for t in tagged(root).values()}
     if not by_version:
         return out
     try:
         versions = _numbers((root / INTERFACE).read_text(encoding=_UTF8))[1]
-        listed = {e.get("version"): str(e.get("commit") or "")
-                  for e in json.loads((root / CHANGES).read_text(encoding=_UTF8))["changes"]}
+        listed = {
+            e.get("version"): str(e.get("commit") or "")
+            for e in json.loads((root / CHANGES).read_text(encoding=_UTF8))["changes"]
+        }
     except (OSError, ValueError, KeyError):
         return out + [f"{INTERFACE} or {CHANGES} does not read: the release's version list cannot be held to the tags"]
 
@@ -374,12 +411,16 @@ def _release_problems(root: Path) -> list[str]:
     for version in sorted(versions, key=order):
         tag_ = by_version.get(version)
         if tag_ and listed.get(version) != tag_["commit"][:8]:
-            out.append(f"{version}: the change list names commit {listed.get(version) or 'none'} and its tag "
-                       f"{tag_['tag']} names {tag_['commit'][:8]}: the release's list is written from the tags "
-                       f"(`python3 -m arbor.contract number`), not by hand")
+            out.append(
+                f"{version}: the change list names commit {listed.get(version) or 'none'} and its tag "
+                f"{tag_['tag']} names {tag_['commit'][:8]}: the release's list is written from the tags "
+                f"(`python3 -m arbor.contract number`), not by hand"
+            )
         elif not tag_ and order(version) > order(first):
-            out.append(f"{version} has no tag {TAGS}{version}: every version after {first} gets its number in a tag "
-                       f"when its change reaches main")
+            out.append(
+                f"{version} has no tag {TAGS}{version}: every version after {first} gets its number in a tag "
+                f"when its change reaches main"
+            )
     return out
 
 
@@ -410,8 +451,10 @@ def _from_tags(root: Path, before, after) -> bool:
         return False
     by_version = {t["version"]: t for t in tagged(root).values()}
     try:
-        listed = {e.get("version"): str(e.get("commit") or "")
-                  for e in json.loads((Path(root) / CHANGES).read_text(encoding=_UTF8))["changes"]}
+        listed = {
+            e.get("version"): str(e.get("commit") or "")
+            for e in json.loads((Path(root) / CHANGES).read_text(encoding=_UTF8))["changes"]
+        }
     except (OSError, ValueError, KeyError):
         return False
     return all(v in by_version and listed.get(v) == by_version[v]["commit"][:8] for v in added)
@@ -422,6 +465,7 @@ class Against:
     """What ``problems`` holds a branch against: ``base``, a git ref; or ``base_file``, a copy of the base's
     ``arbor/interface.py``, for a tree with no git to ask. ``numbered``: the change is the numbering itself, which
     may write the numbered places."""
+
     base: str | None = None
     base_file: str | None = None
     numbered: bool = False
@@ -446,33 +490,48 @@ def _versions_ahead(root: Path) -> list[str]:
         return []
     out = []
     for frag in pending(root):
-        ahead = sorted({m for m in re.findall(r"(?<![\d.])%d\.(\d+)(?![\d.])" % latest[0],
-                                              " ".join((frag.intent, frag.history, frag.guide)))
-                        if int(m) > latest[1]}, key=int)
+        ahead = sorted(
+            {
+                m
+                for m in re.findall(
+                    r"(?<![\d.])%d\.(\d+)(?![\d.])" % latest[0], " ".join((frag.intent, frag.history, frag.guide))
+                )
+                if int(m) > latest[1]
+            },
+            key=int,
+        )
         if ahead:
-            out.append(f"{PENDING}/{frag.slug}.md names version {latest[0]}.{ahead[0]}, which does not exist yet: a "
-                       f"change's own version is written {token(frag.slug)}, and another pending change's by its "
-                       f"token")
+            out.append(
+                f"{PENDING}/{frag.slug}.md names version {latest[0]}.{ahead[0]}, which does not exist yet: a "
+                f"change's own version is written {token(frag.slug)}, and another pending change's by its "
+                f"token"
+            )
     return out
 
 
 def _stray_tokens(root: Path) -> list[str]:
     """A line for each token that names no pending change."""
-    named = {path.stem for path in files(root)}             # a fragment that does not read is said once, above
-    return [f"{token(slug)} names no pending change ({', '.join(where[:3])}): a change's own version is "
-            f"written {token('<its file name>')}, and a numbered version by its number"
-            for slug, where in tokens(root).items() if slug not in named]
+    named = {path.stem for path in files(root)}  # a fragment that does not read is said once, above
+    return [
+        f"{token(slug)} names no pending change ({', '.join(where[:3])}): a change's own version is "
+        f"written {token('<its file name>')}, and a numbered version by its number"
+        for slug, where in tokens(root).items()
+        if slug not in named
+    ]
 
 
 def _unsaid_here() -> list[str]:
     """In this tree, with nothing pending: a line when the contract's fingerprint is not its version's."""
     from arbor import interface
+
     current = "%d.%d" % interface.VERSION
     if interface.FINGERPRINTS.get(current) == interface.fingerprint():
         return []
-    return [f"the host contract changed (its fingerprint is {interface.fingerprint()}, version {current}'s "
-            f"is {interface.FINGERPRINTS.get(current)}) and no fragment says so: add one with "
-            f"`python3 -m arbor.contract new <name> --intent ...`. A branch takes no number"]
+    return [
+        f"the host contract changed (its fingerprint is {interface.fingerprint()}, version {current}'s "
+        f"is {interface.FINGERPRINTS.get(current)}) and no fragment says so: add one with "
+        f"`python3 -m arbor.contract new <name> --intent ...`. A branch takes no number"
+    ]
 
 
 def _unsaid_on_branch(root: Path, base: str, fork: str) -> list[str]:
@@ -484,13 +543,16 @@ def _unsaid_on_branch(root: Path, base: str, fork: str) -> list[str]:
     was_print = _fingerprint_at(root, fork)
     if root == ROOT:
         from arbor import interface
+
         now_print = interface.fingerprint()
     else:
         now_print = _run(root, "-c", _PRINT_FINGERPRINT).splitlines()[-1]
     if was_print and was_print != now_print:
-        return [f"the host contract changed on this branch (its fingerprint was {was_print} where the "
-                f"branch left {base}, and is {now_print}) and the branch adds no fragment: say the "
-                f"change in one, `python3 -m arbor.contract new <name> --intent ...`"]
+        return [
+            f"the host contract changed on this branch (its fingerprint was {was_print} where the "
+            f"branch left {base}, and is {now_print}) and the branch adds no fragment: say the "
+            f"change in one, `python3 -m arbor.contract new <name> --intent ...`"
+        ]
     return []
 
 
@@ -500,10 +562,12 @@ def _pages_written(root: Path, base: str) -> list[str]:
     moved = (_git(root, _DIFF, _NAME_ONLY, fork, _HEAD, "--", *PAGES) or "").split()
     if not moved:
         return []
-    return [f"this branch changes the contract and wrote its pages again ({', '.join(moved[:4])}"
-            f"{', ...' if len(moved) > 4 else ''}): the pages are the last numbered contract's, and "
-            f"the numbering writes them. Put them back: `git checkout {fork[:12]} -- "
-            f"{' '.join(PAGES)}`"]
+    return [
+        f"this branch changes the contract and wrote its pages again ({', '.join(moved[:4])}"
+        f"{', ...' if len(moved) > 4 else ''}): the pages are the last numbered contract's, and "
+        f"the numbering writes them. Put them back: `git checkout {fork[:12]} -- "
+        f"{' '.join(PAGES)}`"
+    ]
 
 
 def _against_base(root: Path, against: Against, known: set[str]) -> list[str]:
@@ -518,7 +582,7 @@ def _against_base(root: Path, against: Against, known: set[str]) -> list[str]:
         fork = (_git(root, _MERGE_BASE, base, _HEAD) or "").strip() or base
         was = _git(root, _SHOW, f"{fork}:{INTERFACE}")
     out: list[str] = []
-    same = None             # whether the numbers are the base's; None where the base's file does not read
+    same = None  # whether the numbers are the base's; None where the base's file does not read
     if was is not None:
         try:
             before, after = _numbers(was), _numbers((root / INTERFACE).read_text(encoding=_UTF8))
@@ -526,10 +590,12 @@ def _against_base(root: Path, against: Against, known: set[str]) -> list[str]:
             return [str(e)]
         same = after == before
         if not same and not (not against.base_file and _from_tags(root, before, after)):
-            out.append(f"this branch changed the contract's version or its fingerprints ({before[0][0]}."
-                       f"{before[0][1]} on {base}): a branch takes no number. Put {', '.join(NUMBERED)} back as "
-                       f"{base} has them and say the change in a fragment (`python3 -m arbor.contract convert "
-                       f"--base {base} --slug <name>` does both for a branch written the old way)")
+            out.append(
+                f"this branch changed the contract's version or its fingerprints ({before[0][0]}."
+                f"{before[0][1]} on {base}): a branch takes no number. Put {', '.join(NUMBERED)} back as "
+                f"{base} has them and say the change in a fragment (`python3 -m arbor.contract convert "
+                f"--base {base} --slug <name>` does both for a branch written the old way)"
+            )
     if against.base_file:
         return out
     if same:
@@ -539,8 +605,9 @@ def _against_base(root: Path, against: Against, known: set[str]) -> list[str]:
     return out
 
 
-def problems(root: Path = ROOT, against: Against | None = None, release: bool = False,
-             at_release: bool = False) -> list[str]:
+def problems(
+    root: Path = ROOT, against: Against | None = None, release: bool = False, at_release: bool = False
+) -> list[str]:
     """What is wrong: a fragment that does not read; a token that names no pending change; a contract whose
     shapes changed with no fragment to say so; ``against`` a base (a git ref, or a copy of the base's
     ``arbor/interface.py`` for a tree with no git to ask), a numbered place this branch changed, unless the change
@@ -568,17 +635,21 @@ def new(slug: str, intent: str, author: str, root: Path = ROOT) -> Path:
     if path.exists():
         raise ValueError(f"{path.relative_to(root)} exists: another name, or edit that one")
     path.parent.mkdir(parents=True, exist_ok=True)
-    frame = Fragment(slug, intent.strip(), author.strip(),
-                     "What this version is, as the contract's own description says a version: what was wrong or "
-                     "missing, what changes, what a reader meets, and what does not change. Name this version as "
-                     f"{token(slug)} wherever a number would stand.",
-                     "What a consumer does about it, in two or three sentences: a new key to read, a value to "
-                     "expect, or nothing.")
+    frame = Fragment(
+        slug,
+        intent.strip(),
+        author.strip(),
+        "What this version is, as the contract's own description says a version: what was wrong or "
+        "missing, what changes, what a reader meets, and what does not change. Name this version as "
+        f"{token(slug)} wherever a number would stand.",
+        "What a consumer does about it, in two or three sentences: a new key to read, a value to expect, or nothing.",
+    )
     path.write_text(frame.text(), encoding=_UTF8, newline="\n")
     return path
 
 
 # ── the numbering ──────────────────────────────────────────────────────────
+
 
 def _sub_once(text: str, pattern: str, repl: str, what: str) -> str:
     out, n = re.subn(pattern, repl, text, count=1, flags=re.M)
@@ -590,8 +661,7 @@ def _sub_once(text: str, pattern: str, repl: str, what: str) -> str:
 def _literal(text: str, indent: str, first: str) -> str:
     """A long text as the adjacent string literals of one dictionary value, wrapped to the line."""
     lines = textwrap.wrap(text, WIDTH - len(indent) - 4, break_long_words=False, break_on_hyphens=False)
-    parts = [json.dumps(line + (" " if i < len(lines) - 1 else ""), ensure_ascii=False)
-             for i, line in enumerate(lines)]
+    parts = [json.dumps(line + (" " if i < len(lines) - 1 else ""), ensure_ascii=False) for i, line in enumerate(lines)]
     return first + parts[0] + "".join("\n" + indent + part for part in parts[1:]) + ","
 
 
@@ -602,8 +672,9 @@ def _in_numbers(text: str, numbers: dict[str, str]) -> str:
     return text
 
 
-def write_number(root: Path, frag: Fragment, version: str, commit: str = "",
-                 numbers: dict[str, str] | None = None) -> None:
+def write_number(
+    root: Path, frag: Fragment, version: str, commit: str = "", numbers: dict[str, str] | None = None
+) -> None:
     """Everything of one change's numbering but the fingerprint: its tokens, the history, the guide, the change
     list, ``VERSION`` and ``SPEAKS``; and the fragment is removed. ``numbers``: the version of every change this
     numbering writes, by its name. A change may say an EARLIER pending change's version by that one's token, and
@@ -624,14 +695,25 @@ def write_number(root: Path, frag: Fragment, version: str, commit: str = "",
     paragraphs.write(root, version, said["history"])
 
     path = root / INTERFACE
-    text = _sub_once(path.read_text(encoding=_UTF8), r"^VERSION: tuple\[int, int\] = \(\d+, \d+\)$",
-                     f"VERSION: tuple[int, int] = ({major}, {minor})", "VERSION")
+    text = _sub_once(
+        path.read_text(encoding=_UTF8),
+        r"^VERSION: tuple\[int, int\] = \(\d+, \d+\)$",
+        f"VERSION: tuple[int, int] = ({major}, {minor})",
+        "VERSION",
+    )
     path.write_text(text, encoding=_UTF8, newline="\n")
 
     path = root / CLIENT
-    path.write_text(_sub_once(path.read_text(encoding=_UTF8), r"^SPEAKS: tuple\[int, int\] = \(\d+, \d+\)$",
-                              f"SPEAKS: tuple[int, int] = ({major}, {minor})", "SPEAKS"),
-                    encoding=_UTF8, newline="\n")
+    path.write_text(
+        _sub_once(
+            path.read_text(encoding=_UTF8),
+            r"^SPEAKS: tuple\[int, int\] = \(\d+, \d+\)$",
+            f"SPEAKS: tuple[int, int] = ({major}, {minor})",
+            "SPEAKS",
+        ),
+        encoding=_UTF8,
+        newline="\n",
+    )
 
     path = root / GUIDE
     text = path.read_text(encoding=_UTF8)
@@ -639,14 +721,16 @@ def write_number(root: Path, frag: Fragment, version: str, commit: str = "",
     if not found:
         raise ValueError(f"{GUIDE}: HISTORY is not in the form `number` knows")
     entry = _literal(said["guide"], " " * 12, f'    "{version}": ')
-    path.write_text(text[:found.end() - 1] + entry + "\n}" + text[found.end():], encoding=_UTF8, newline="\n")
+    path.write_text(text[: found.end() - 1] + entry + "\n}" + text[found.end() :], encoding=_UTF8, newline="\n")
 
     path = root / CHANGES
     doc = json.loads(path.read_text(encoding=_UTF8))
     doc["changes"].append({"version": version, "intent": said["intent"], "commit": commit[:8], "author": frag.author})
     keys = ("version", _INTENT, "commit", "author")
-    body = ",\n".join("  " + json.dumps({k: e.get(k, "") for k in keys}, ensure_ascii=False)
-                      for e in sorted(doc["changes"], key=lambda e: [int(n) for n in str(e["version"]).split(".")]))
+    body = ",\n".join(
+        "  " + json.dumps({k: e.get(k, "") for k in keys}, ensure_ascii=False)
+        for e in sorted(doc["changes"], key=lambda e: [int(n) for n in str(e["version"]).split(".")])
+    )
     path.write_text('{"changes": [\n' + body + "\n]}\n", encoding=_UTF8, newline="\n")
     (root / PENDING / f"{frag.slug}.md").unlink()
 
@@ -677,8 +761,11 @@ def write_fingerprint(root: Path, version: str) -> str:
     found = re.search(r"^FINGERPRINTS: dict\[str, str\] = \{\n.*?^\}$", text, re.M | re.S)
     if not found or not re.fullmatch(r"[0-9a-f]{16}", print_):
         raise ValueError(f"{INTERFACE}: FINGERPRINTS is not in the form `number` knows")
-    path.write_text(text[:found.end() - 1] + f'    "{version}": "{print_}",\n' + "}" + text[found.end():],
-                    encoding=_UTF8, newline="\n")
+    path.write_text(
+        text[: found.end() - 1] + f'    "{version}": "{print_}",\n' + "}" + text[found.end() :],
+        encoding=_UTF8,
+        newline="\n",
+    )
     return print_
 
 
@@ -691,12 +778,15 @@ def number(root: Path = ROOT, dry_run: bool = False, untagged: bool = False) -> 
     root = Path(root)
     wrong = problems(root)
     if wrong:
-        raise ValueError("not numbered, the pending changes are not in order:" + "".join(f"{_NEWLINE}  {w}" for w in wrong))
+        raise ValueError(
+            "not numbered, the pending changes are not in order:" + "".join(f"{_NEWLINE}  {w}" for w in wrong)
+        )
     major, minor = _numbers((root / INTERFACE).read_text(encoding=_UTF8))[0]
     have = tagged(root)
     todo: list[tuple[tuple[int, int], Fragment, str]] = []
-    highest = max([minor] + [int(t["version"].split(".")[1]) for t in have.values()
-                             if t["version"].split(".")[0] == str(major)])
+    highest = max(
+        [minor] + [int(t["version"].split(".")[1]) for t in have.values() if t["version"].split(".")[0] == str(major)]
+    )
     for frag in ordered(root):
         given = have.get(frag.slug)
         if given:
@@ -705,21 +795,25 @@ def number(root: Path = ROOT, dry_run: bool = False, untagged: bool = False) -> 
             highest += 1
             todo.append(((major, highest), frag, ""))
         else:
-            raise ValueError(f"{frag.slug} has no tag {TAGS}{major}.N: its number is given when it reaches main "
-                             f"(`python3 -m arbor.contract tag`, the workflow's). Fetch the tags, or give it the "
-                             f"next number here with --untagged")
+            raise ValueError(
+                f"{frag.slug} has no tag {TAGS}{major}.N: its number is given when it reaches main "
+                f"(`python3 -m arbor.contract tag`, the workflow's). Fetch the tags, or give it the "
+                f"next number here with --untagged"
+            )
     todo.sort(key=lambda item: item[0])
     for at, frag, _commit in todo:
         if at[0] != major or at[1] <= minor:
-            raise ValueError(f"{frag.slug}: its tag says {at[0]}.{at[1]}, and the contract is already at "
-                             f"{major}.{minor}")
+            raise ValueError(
+                f"{frag.slug}: its tag says {at[0]}.{at[1]}, and the contract is already at {major}.{minor}"
+            )
     out = [(f"{at[0]}.{at[1]}", frag.slug) for at, frag, _commit in todo]
     numbers = {slug: version for version, slug in out}
     # Before anything is written: no history module may grow past what a host's gate allows a module. Counted in
     # the words that are written, each numbered change's token replaced: a number is shorter than a token, so a
     # paragraph counted with another change's token in it can count a line more than it takes.
-    over = paragraphs.over(root, [(numbers[frag.slug], _in_numbers(frag.history, numbers))
-                                  for _at, frag, _commit in todo])
+    over = paragraphs.over(
+        root, [(numbers[frag.slug], _in_numbers(frag.history, numbers)) for _at, frag, _commit in todo]
+    )
     if over:
         raise ValueError(f"not numbered, and nothing is written: {over}")
     if dry_run or not todo:
@@ -734,20 +828,22 @@ def number(root: Path = ROOT, dry_run: bool = False, untagged: bool = False) -> 
 
 # ── a branch written the old way ───────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _OldWay:
     """What a branch written the old way holds of its one version, read against the commit where it left its
     base."""
+
     fork: str
-    was: dict                           # the numbered places, as the base has them
+    was: dict  # the numbered places, as the base has them
     base_version: tuple
-    head_text: str                      # the contract's module on the branch
-    version: str                        # the version the branch added
-    paragraph: re.Match | None          # its paragraph in the contract's own description, when it wrote one
+    head_text: str  # the contract's module on the branch
+    version: str  # the version the branch added
+    paragraph: re.Match | None  # its paragraph in the contract's own description, when it wrote one
     guide_text: str
-    line: re.Match                      # its guide line (HISTORY)
-    entry: dict                         # its entry of the change list
-    history: str | None = None          # the history module that holds the paragraph; None: the description itself
+    line: re.Match  # its guide line (HISTORY)
+    entry: dict  # its entry of the change list
+    history: str | None = None  # the history module that holds the paragraph; None: the description itself
 
 
 def _as_a_number(version: str) -> str:
@@ -782,15 +878,19 @@ def _old_way(root: Path, base: str) -> _OldWay:
     head_text = (root / INTERFACE).read_text(encoding=_UTF8)
     added = [v for v in _numbers(head_text)[1] if v not in base_prints]
     if len(added) != 1:
-        raise ValueError(f"this branch adds {len(added)} versions to FINGERPRINTS since it left {base} "
-                         f"({', '.join(added) or 'none'}): `convert` takes a branch with exactly one. A stack is "
-                         f"converted one branch at a time, the lowest first, each against the one below it")
+        raise ValueError(
+            f"this branch adds {len(added)} versions to FINGERPRINTS since it left {base} "
+            f"({', '.join(added) or 'none'}): `convert` takes a branch with exactly one. A stack is "
+            f"converted one branch at a time, the lowest first, each against the one below it"
+        )
     version = added[0]
     paragraph, history = _own_paragraph(root, version, head_text)
     guide_text = (root / GUIDE).read_text(encoding=_UTF8)
     line = re.search(rf'^    "{re.escape(version)}": (.*?),\n(?=    "|\}})', guide_text, re.M | re.S)
-    entry = next((e for e in json.loads((root / CHANGES).read_text(encoding=_UTF8))["changes"]
-                  if e.get("version") == version), None)
+    entry = next(
+        (e for e in json.loads((root / CHANGES).read_text(encoding=_UTF8))["changes"] if e.get("version") == version),
+        None,
+    )
     if not line or not entry:
         raise ValueError(f"{version}: its guide line (HISTORY) or its change-list entry is not on this branch")
     return _OldWay(fork, was, base_version, head_text, version, paragraph, guide_text, line, entry, history)
@@ -800,14 +900,19 @@ def _fragment_of(old: _OldWay, slug: str) -> Fragment:
     """The fragment for the branch's version: its intention and author from the change list, its history from its
     paragraph, its guide line, and the token wherever the number stood. ValueError when it does not read."""
     import ast
+
     guide = ast.literal_eval("(" + old.line.group(1) + ")")
     name = token(slug)
     # A branch that wrote no paragraph in the contract's own description (nothing held it to one) says the version
     # in its guide line alone: that is then the history too, for its author to make longer.
     history = " ".join((old.paragraph.group(1) if old.paragraph else guide).split())
-    frag = Fragment(slug, str(old.entry.get("intent") or "").replace(old.version, name),
-                    str(old.entry.get("author") or ""), history.replace(old.version, name),
-                    guide.replace(old.version, name))
+    frag = Fragment(
+        slug,
+        str(old.entry.get("intent") or "").replace(old.version, name),
+        str(old.entry.get("author") or ""),
+        history.replace(old.version, name),
+        guide.replace(old.version, name),
+    )
     parse(frag.text(), slug)
     return frag
 
@@ -819,8 +924,9 @@ def _token_in_own_lines(root: Path, old: _OldWay, name: str) -> None:
     for row in diff.splitlines():
         if row.startswith("+++ b/"):
             current = row[6:]
-        elif row.startswith("+") and not row.startswith("+++") and current and re.search(
-                _as_a_number(old.version), row):
+        elif (
+            row.startswith("+") and not row.startswith("+++") and current and re.search(_as_a_number(old.version), row)
+        ):
             touched.setdefault(current, []).append(row[1:])
     for rel, rows in touched.items():
         path = root / rel
@@ -838,8 +944,12 @@ def _numbered_back(root: Path, old: _OldWay, frag: Fragment) -> None:
     version, name = old.version, token(frag.slug)
     in_description = old.paragraph and not old.history
     text = old.head_text.replace(old.paragraph.group(0) + "\n\n", "", 1) if in_description else old.head_text
-    text = _sub_once(text, r"^VERSION: tuple\[int, int\] = \(\d+, \d+\)$",
-                     f"VERSION: tuple[int, int] = ({old.base_version[0]}, {old.base_version[1]})", "VERSION")
+    text = _sub_once(
+        text,
+        r"^VERSION: tuple\[int, int\] = \(\d+, \d+\)$",
+        f"VERSION: tuple[int, int] = ({old.base_version[0]}, {old.base_version[1]})",
+        "VERSION",
+    )
     text = _sub_once(text, rf'^    "{re.escape(version)}": "[0-9a-f]+",\n', "", "the branch's fingerprint")
     text = re.sub(_as_a_number(version), name, text)
     (root / INTERFACE).write_text(text, encoding=_UTF8, newline="\n")
@@ -847,8 +957,12 @@ def _numbered_back(root: Path, old: _OldWay, frag: Fragment) -> None:
     (root / CHANGES).write_text(old.was[CHANGES], encoding=_UTF8, newline="\n")
     # The branch's own client: one file in a checkout that left its base before the client became a folder.
     own = root / CLIENT if (root / CLIENT).is_file() else root / CLIENT_WAS
-    client = _sub_once(own.read_text(encoding=_UTF8), r"^SPEAKS: tuple\[int, int\] = \(\d+, \d+\)$",
-                       f"SPEAKS: tuple[int, int] = ({old.base_version[0]}, {old.base_version[1]})", "SPEAKS")
+    client = _sub_once(
+        own.read_text(encoding=_UTF8),
+        r"^SPEAKS: tuple\[int, int\] = \(\d+, \d+\)$",
+        f"SPEAKS: tuple[int, int] = ({old.base_version[0]}, {old.base_version[1]})",
+        "SPEAKS",
+    )
     own.write_text(client, encoding=_UTF8, newline="\n")
     path = root / PENDING / f"{frag.slug}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -903,25 +1017,36 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("--intent", required=True, help="why the contract changes, in a sentence")
     n.add_argument("--author", required=True, help="who, by a handle")
     sub.add_parser("list", help="the pending changes, each with the number its tag gave it")
-    t = sub.add_parser(_TAG_COMMAND, help="the workflow's: give each pending change that has no tag its number, in a tag")
+    t = sub.add_parser(
+        _TAG_COMMAND, help="the workflow's: give each pending change that has no tag its number, in a tag"
+    )
     t.add_argument("--push", metavar="REMOTE", help="push each tag as it is made")
     t.add_argument("--dry-run", action=_STORE_TRUE, help="say the tags and make none")
     c = sub.add_parser("check", help="what is wrong with the pending changes, if anything")
     c.add_argument("--base", help="a git ref: also hold that this branch took no number over it")
     c.add_argument("--base-file", help="a copy of the base's arbor/interface.py, where there is no git to ask")
     c.add_argument("--numbered", action=_STORE_TRUE, help="with --base: the change is the numbering itself")
-    c.add_argument("--release", action=_STORE_TRUE, help="hold a release's rule: nothing pending, and the "
-                                                          "version list is the tags'")
-    c.add_argument("--at-release", action=_STORE_TRUE, help="hold it when this commit is a release's own "
-                                                             "(arbor/version.py reads a plain version)")
+    c.add_argument(
+        "--release",
+        action=_STORE_TRUE,
+        help="hold a release's rule: nothing pending, and the version list is the tags'",
+    )
+    c.add_argument(
+        "--at-release",
+        action=_STORE_TRUE,
+        help="hold it when this commit is a release's own (arbor/version.py reads a plain version)",
+    )
     m = sub.add_parser("number", help="at a release: write each pending change's number into the files")
     m.add_argument("--untagged", action=_STORE_TRUE, help="give a change with no tag the next number here")
     m.add_argument("--dry-run", action=_STORE_TRUE, help="say the numbers and write nothing")
     v = sub.add_parser("convert", help="turn a branch that took a number the old way into one with a fragment")
     v.add_argument("--base", required=True)
     v.add_argument("--slug", required=True)
-    v.add_argument("--root", help="the checkout to convert, when it is not this one: a branch written the old way "
-                                  "does not hold this command until it has merged main, and is converted first")
+    v.add_argument(
+        "--root",
+        help="the checkout to convert, when it is not this one: a branch written the old way "
+        "does not hold this command until it has merged main, and is converted first",
+    )
     return p
 
 
@@ -974,14 +1099,22 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     if wrote:
         print(f"{token(frag.slug)} now stands in: {', '.join(wrote)}")
     if any("/tests/" in rel for rel in wrote):
-        print("a test among them may hold the number as a number: `contract.names_version(value)` is true "
-              "for a numbered version and for a pending change's token")
+        print(
+            "a test among them may hold the number as a number: `contract.names_version(value)` is true "
+            "for a numbered version and for a pending change's token"
+        )
     return 0
 
 
 #: Each command of the tool, by the name the parser gives it.
-_COMMANDS = {"new": _cmd_new, "list": _cmd_list, _TAG_COMMAND: _cmd_tag, "check": _cmd_check,
-             "number": _cmd_number, "convert": _cmd_convert}
+_COMMANDS = {
+    "new": _cmd_new,
+    "list": _cmd_list,
+    _TAG_COMMAND: _cmd_tag,
+    "check": _cmd_check,
+    "number": _cmd_number,
+    "convert": _cmd_convert,
+}
 
 
 def main(argv: list[str] | None = None) -> int:

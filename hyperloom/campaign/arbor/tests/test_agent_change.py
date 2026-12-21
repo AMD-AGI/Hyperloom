@@ -58,6 +58,7 @@ def _commit(ws: Path, files: dict, config: dict | None = None) -> None:
 
 # ── what of the served tree a commit changed ─────────────────────────────────────────────────────────────────────
 
+
 def test_a_served_file_is_a_served_change_and_scratch_is_not(tmp_path):
     ws = _repo(tmp_path)
     _commit(ws, {"eval/probe.py": "p\n", "arbor/eval/n.md": "n\n", "run.log": "l\n"})
@@ -70,11 +71,14 @@ def test_a_served_file_is_a_served_change_and_scratch_is_not(tmp_path):
     assert claude_loop._served_change(HOST, str(ws), {"scratch_paths": ["mine/"]}, []) is None, "the config's too"
 
 
-@pytest.mark.parametrize("after,said", [
-    ({"server_flags": "--tp 4", "server_env": {"A": "1"}}, "the live server_flags"),
-    ({"server_flags": "--tp 8", "server_env": {"A": "2"}}, "the live server_env"),
-    ({"server_flags": "--tp 8", "server_env": {"A": "1"}, "note": "the harness's own key"}, None),
-])
+@pytest.mark.parametrize(
+    "after,said",
+    [
+        ({"server_flags": "--tp 4", "server_env": {"A": "1"}}, "the live server_flags"),
+        ({"server_flags": "--tp 8", "server_env": {"A": "2"}}, "the live server_env"),
+        ({"server_flags": "--tp 8", "server_env": {"A": "1"}, "note": "the harness's own key"}, None),
+    ],
+)
 def test_the_live_flags_and_env_in_the_config_are_a_served_change_and_nothing_else_there_is(tmp_path, after, said):
     ws = _repo(tmp_path)
     _commit(ws, {}, config=after)
@@ -87,12 +91,15 @@ def test_what_cannot_be_read_counts_as_a_change(tmp_path):
     assert got.startswith("unknown ("), "no HEAD~1: the reading fails"
     bare = _repo(tmp_path / "b", config=None)
     _commit(bare, {}, config={"server_flags": ""})
-    assert claude_loop._served_change(HOST, str(bare), {}, []) == \
-        "unknown (arbor/config.json is not committed on both sides)"
+    assert (
+        claude_loop._served_change(HOST, str(bare), {}, [])
+        == "unknown (arbor/config.json is not committed on both sides)"
+    )
     assert claude_loop._served_change(HOST, str(ws), {}, ["b", "a"]) == "the editable tree(s) a, b"
 
 
 # ── the weights' precision ───────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_weight_precision_flag_the_commit_adds_is_named(tmp_path):
     ws = _repo(tmp_path)
@@ -118,6 +125,7 @@ def test_a_config_new_or_not_an_object_on_either_side_says_nothing(tmp_path):
 
 # ── the switch check's own steps ─────────────────────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def s4(tmp_path, monkeypatch):
     """The switch module's readings as the test gives them; what it saved and remembered is recorded."""
@@ -140,9 +148,14 @@ def s4(tmp_path, monkeypatch):
     def run(found, refusals=()):
         monkeypatch.setattr(sw, "landed", lambda *a, **k: (dict(found), list(refusals)))
         state = CampaignState()
-        got = claude_loop._check_switches(claude_loop._Pass(state, {}, HOST, tmp_path, 4),
-                                          claude_loop._Work(str(tmp_path), iter_dir, "out"), "diff", ({}, {}))
+        got = claude_loop._check_switches(
+            claude_loop._Pass(state, {}, HOST, tmp_path, 4),
+            claude_loop._Work(str(tmp_path), iter_dir, "out"),
+            "diff",
+            ({}, {}),
+        )
         return got, state
+
     return run, seen, iter_dir
 
 
@@ -194,8 +207,9 @@ def test_a_switch_declared_on_by_default_is_said(s4, monkeypatch, capsys):
 def test_a_switch_serve_held_up_by_a_stuck_server_is_not_the_change_s(s4, monkeypatch):
     run, seen, iter_dir = s4
     seen["rec"] = {"switches": {"HL_X": "1"}, "verdict": "fail", "served": False, "reasons": ["did not come up"]}
-    monkeypatch.setattr(claude_loop.restarts, "_lease_held_after_stop",
-                        lambda config, container, gpu_ids: "card 3: 40 GB")
+    monkeypatch.setattr(
+        claude_loop.restarts, "_lease_held_after_stop", lambda config, container, gpu_ids: "card 3: 40 GB"
+    )
     monkeypatch.setattr(claude_loop.restarts, "_stuck", lambda config, container, held: "our server did not stop")
     got, state = run({"HL_X": "1"})
     assert got == ("", (oc.SERVER_STUCK, "our server did not stop"))
@@ -221,8 +235,9 @@ def test_the_served_check_lists_the_jit_caches_of_the_live_env_with_the_switches
     assert seen["files"] == {"/c/triton/k.so", "/c/on/g.bin"}, "the listing's lines, the blank ones left out"
     roots = sw.jit_roots({"TRITON_CACHE_DIR": "/c/triton", "AITER_JIT_DIR": "/c/on", "HL_X": "1"})
     assert roots[:2] == ["/c/triton", "/c/on"], "the live env's roots, and a switch's value over them"
-    assert asked == [(HOST, ["bash", "-c", sw.jit_command(roots)],
-                      {"capture_output": True, "text": True, "timeout": 300})]
+    assert asked == [
+        (HOST, ["bash", "-c", sw.jit_command(roots)], {"capture_output": True, "text": True, "timeout": 300})
+    ]
 
 
 # ── the host's bench, detached ───────────────────────────────────────────────────────────────────────────────────
@@ -234,8 +249,12 @@ def test_a_detached_host_bench_is_one_script_the_agent_starts_and_reads_after(tm
     it = tmp_path / "iter_2"
     it.mkdir()
     out = str(it / "bench_output.json")
-    text = claude_loop._host_bench_steps(CMD, claude_loop._BenchPlace(8006, it, out),
-                                         claude_loop._BenchMetric("tput", 1), claude_loop._HostRun(detached=True))
+    text = claude_loop._host_bench_steps(
+        CMD,
+        claude_loop._BenchPlace(8006, it, out),
+        claude_loop._BenchMetric("tput", 1),
+        claude_loop._HostRun(detached=True),
+    )
     script = (it / "bench_run.sh").read_text()
     assert f"client --port 8006 --out {it / 'host_bench'}" in script and script.startswith("#!/usr/bin/env bash\n")
     assert text.startswith("1. Start the bench detached, once") and "setsid nohup bash" in text
@@ -247,11 +266,17 @@ def test_a_detached_host_bench_is_one_script_the_agent_starts_and_reads_after(tm
 def test_detached_replays_each_get_their_directory_and_are_read_once_the_script_ends(tmp_path):
     it = tmp_path / "iter_3"
     it.mkdir()
-    text = claude_loop._host_bench_steps(CMD, claude_loop._BenchPlace(8006, it, str(it / "b.json")),
-                                         claude_loop._BenchMetric("tput", 2), claude_loop._HostRun(detached=True))
+    text = claude_loop._host_bench_steps(
+        CMD,
+        claude_loop._BenchPlace(8006, it, str(it / "b.json")),
+        claude_loop._BenchMetric("tput", 2),
+        claude_loop._HostRun(detached=True),
+    )
     script = (it / "bench_run.sh").read_text()
     assert [line.split()[-1] for line in script.splitlines() if line.startswith("client")] == [
-        str(it / "host_bench" / "run1"), str(it / "host_bench" / "run2")]
+        str(it / "host_bench" / "run1"),
+        str(it / "host_bench" / "run2"),
+    ]
     assert all((it / "host_bench" / f"run{i}").is_dir() for i in (1, 2))
     assert "The script runs the host's bench command 2 times, one replay after another." in text
     assert "When the script\n   has ended (step 2), for each replay i, read its `tput`" in text
@@ -259,11 +284,17 @@ def test_detached_replays_each_get_their_directory_and_are_read_once_the_script_
 
 
 def test_a_first_metric_the_client_gives_as_a_latency_is_said_how_to_read(tmp_path):
-    text = claude_loop._host_bench_steps(CMD, claude_loop._BenchPlace(8006, tmp_path / "i", str(tmp_path / "b.json")),
-                                         claude_loop._BenchMetric("p90_interactivity", 1))
+    text = claude_loop._host_bench_steps(
+        CMD,
+        claude_loop._BenchPlace(8006, tmp_path / "i", str(tmp_path / "b.json")),
+        claude_loop._BenchMetric("p90_interactivity", 1),
+    )
     assert "or 1000 / the p90 time per output token (TPOT) in ms when it reports that instead" in text
-    plain = claude_loop._host_bench_steps(CMD, claude_loop._BenchPlace(8006, tmp_path / "j", str(tmp_path / "c.json")),
-                                          claude_loop._BenchMetric("tput", 1))
+    plain = claude_loop._host_bench_steps(
+        CMD,
+        claude_loop._BenchPlace(8006, tmp_path / "j", str(tmp_path / "c.json")),
+        claude_loop._BenchMetric("tput", 1),
+    )
     assert "when it reports that instead" not in plain and "1. Run the host's bench command:" in plain
 
 
@@ -300,8 +331,9 @@ def test_no_trace_an_empty_one_or_a_failed_copy_leaves_nothing_to_analyze(tmp_pa
     (tmp_path / "empty.jsonl").write_text("")
     claude_loop._collect_kv_trace("", it, str(tmp_path), local=tmp_path / "empty.jsonl")
     asked = []
-    monkeypatch.setattr(claude_loop.subprocess, "run",
-                        lambda argv, **kw: asked.append(argv) or SimpleNamespace(returncode=1, stdout=""))
+    monkeypatch.setattr(
+        claude_loop.subprocess, "run", lambda argv, **kw: asked.append(argv) or SimpleNamespace(returncode=1, stdout="")
+    )
     claude_loop._collect_kv_trace("box", tmp_path / "iter_2", str(tmp_path))
     assert asked == [["docker", "cp", "box:/tmp/kv_trace.jsonl", str(tmp_path / "iter_2" / "kv_trace.jsonl")]]
     assert capsys.readouterr().err == "", "nothing copied, nothing said"
@@ -324,8 +356,14 @@ def test_without_the_kept_run_s_records_the_raw_reading_decides_and_says_why(tmp
     st = CampaignState()
     st.request_ref = {"readings": {"p50_interactivity": 38.0}}
     out = claude_loop._matched_readings(st, tmp_path, tmp_path / "iter_2", OK, MEAS)
-    assert out == {"p50_interactivity": {"used": False, "why": "the kept tree's run left no per-request records",
-                                         "raw": 40.0, "raw_kept": 38.0}}
+    assert out == {
+        "p50_interactivity": {
+            "used": False,
+            "why": "the kept tree's run left no per-request records",
+            "raw": 40.0,
+            "raw_kept": 38.0,
+        }
+    }
 
 
 def test_records_that_cannot_be_read_leave_the_raw_reading_to_decide(tmp_path, monkeypatch):
@@ -337,5 +375,9 @@ def test_records_that_cannot_be_read_leave_the_raw_reading_to_decide(tmp_path, m
 
     monkeypatch.setattr(matched, "read", unreadable)
     out = claude_loop._matched_readings(st, tmp_path, tmp_path / "iter_2", OK, MEAS)
-    assert out["p50_interactivity"] == {"used": False, "why": "per-request records unreadable: line 3 is not JSON",
-                                        "raw": 40.0, "raw_kept": None}
+    assert out["p50_interactivity"] == {
+        "used": False,
+        "why": "per-request records unreadable: line 3 is not JSON",
+        "raw": 40.0,
+        "raw_kept": None,
+    }

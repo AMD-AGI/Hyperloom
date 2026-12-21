@@ -25,6 +25,7 @@ Agent lines::
     MEMORY: {"id": "m-x", "mib_per_gpu": 256, "basis": "a buffer replicated on every rank, sharded"}
     SUBFLOOR: {"id": "m-x", "speed_pct": 0.3, "ships": "the patch that shards it"}
 """
+
 from __future__ import annotations
 
 import json
@@ -47,6 +48,7 @@ _CLOSING = ("killed", "below_floor")
 
 def _policy(name: str, campaign=None, state=None, default: float = 0.0) -> float:
     from arbor import directions
+
     return directions.policy_value(name, campaign, state, float, default)
 
 
@@ -83,7 +85,7 @@ def parse(output: str) -> tuple[dict, dict, list[str]]:
     text = output or ""
     for m in _HEAD.finditer(text):
         word = m.group(1).upper()
-        rest = text[m.end():]
+        rest = text[m.end() :]
         start = _JSON_START.match(rest).end()
         try:
             raw, _ = dec.raw_decode(rest[start:])
@@ -165,18 +167,24 @@ def check_close(e: dict, mem: dict, sub: dict, campaign, state=None) -> str | No
         return None
     m = mem.get(did)
     if counts_memory(campaign, state) and m is None:
-        return (f"{did}: a {status} close needs a MEMORY line for it: the GPU memory per GPU the idea "
-                f"frees or costs, and how it was found. Memory freed goes to the KV cache")
+        return (
+            f"{did}: a {status} close needs a MEMORY line for it: the GPU memory per GPU the idea "
+            f"frees or costs, and how it was found. Memory freed goes to the KV cache"
+        )
     if status != "below_floor":
         return None
     est = (sub[did]["speed_pct"] if did in sub else 0.0) + (mem_pct(m["mib_per_gpu"], campaign, state) if m else 0.0)
     floor = floor_pct(campaign)
     if counts_memory(campaign, state) and est >= floor:
-        return (f"{did}: speed plus memory comes to {est:.2f} %, at or above the {floor:.2f} % bar: "
-                f"it is a candidate, not below the floor. Serve it")
+        return (
+            f"{did}: speed plus memory comes to {est:.2f} %, at or above the {floor:.2f} % bar: "
+            f"it is a candidate, not below the floor. Serve it"
+        )
     if bundle_pct(campaign, state) > 0 and did not in sub:
-        return (f"{did}: a below_floor close needs a SUBFLOOR line for it (speed_pct, and what ships), "
-                f"so the idea joins the bundle instead of ending here")
+        return (
+            f"{did}: a below_floor close needs a SUBFLOOR line for it (speed_pct, and what ships), "
+            f"so the idea joins the bundle instead of ending here"
+        )
     return None
 
 
@@ -206,12 +214,20 @@ def record(where: Where, output: str, iteration: int, closed: list[str] = ()) ->
             continue
         m = mem.get(did, {"mib_per_gpu": 0.0, "basis": ""})
         mp = mem_pct(m["mib_per_gpu"], campaign, state)
-        doc["entries"].append({
-            "id": did, "status": _OPEN, "iteration": iteration, "ts": time.time(),
-            "speed_pct": sub[did]["speed_pct"], "mib_per_gpu": m["mib_per_gpu"], "mem_pct": mp,
-            "estimate_pct": round(sub[did]["speed_pct"] + mp, _PCT_DECIMALS), "ships": sub[did]["ships"],
-            "basis": m["basis"],
-        })
+        doc["entries"].append(
+            {
+                "id": did,
+                "status": _OPEN,
+                "iteration": iteration,
+                "ts": time.time(),
+                "speed_pct": sub[did]["speed_pct"],
+                "mib_per_gpu": m["mib_per_gpu"],
+                "mem_pct": mp,
+                "estimate_pct": round(sub[did]["speed_pct"] + mp, _PCT_DECIMALS),
+                "ships": sub[did]["ships"],
+                "basis": m["basis"],
+            }
+        )
         events.append({"iteration": iteration, "ok": True, "id": did, "note": "joined the sub-floor bundle"})
     save(root, doc)
     return events
@@ -245,14 +261,30 @@ def join(root, campaign, state, measured: Measured, iteration: int) -> bool:
     doc = load(root)
     if any(e.get("id") == did and e.get("status") == _OPEN for e in doc["entries"]):
         return False
-    doc["entries"].append({
-        "id": did, "status": _OPEN, "iteration": iteration, "ts": time.time(),
-        "speed_pct": round(float(speed_pct), _PCT_DECIMALS), "mib_per_gpu": 0.0, "mem_pct": 0.0,
-        "estimate_pct": round(float(speed_pct), _PCT_DECIMALS), "ships": ships, "basis": basis, "measured": True,
-        **({"iterations": [int(i) for i in iterations], "readings": [round(float(r), _PCT_DECIMALS) for r in readings]}
-           if iterations and readings and len(iterations) == len(readings) else {}),
-        **({} if band_pct is None else {"band_pct": float(band_pct)}),
-    })
+    doc["entries"].append(
+        {
+            "id": did,
+            "status": _OPEN,
+            "iteration": iteration,
+            "ts": time.time(),
+            "speed_pct": round(float(speed_pct), _PCT_DECIMALS),
+            "mib_per_gpu": 0.0,
+            "mem_pct": 0.0,
+            "estimate_pct": round(float(speed_pct), _PCT_DECIMALS),
+            "ships": ships,
+            "basis": basis,
+            "measured": True,
+            **(
+                {
+                    "iterations": [int(i) for i in iterations],
+                    "readings": [round(float(r), _PCT_DECIMALS) for r in readings],
+                }
+                if iterations and readings and len(iterations) == len(readings)
+                else {}
+            ),
+            **({} if band_pct is None else {"band_pct": float(band_pct)}),
+        }
+    )
     save(root, doc)
     return True
 
@@ -271,29 +303,42 @@ def second_sample(root, of: int, kept: bool, mean_pct, iteration: int) -> tuple[
         if e.get("status") != _OPEN or not e.get("measured") or of not in marks:
             continue
         if kept:
-            e.update(status="kept", kept_at=iteration,
-                     why=f"iteration {of}'s second sample (iteration {iteration}) kept the change: it is in the "
-                         f"kept tree, and not the bundle's to serve")
+            e.update(
+                status="kept",
+                kept_at=iteration,
+                why=f"iteration {of}'s second sample (iteration {iteration}) kept the change: it is in the "
+                f"kept tree, and not the bundle's to serve",
+            )
         elif isinstance(mean_pct, (int, float)) and not isinstance(mean_pct, bool):
             readings = list(e.get("readings") or [])
             readings[marks.index(of)] = round(float(mean_pct), _PCT_DECIMALS)
             speed = round(sum(readings) / len(readings), _PCT_DECIMALS)
             band = e.get("band_pct")
-            e.update(readings=readings, speed_pct=speed, estimate_pct=round(speed + (e.get("mem_pct") or 0.0), _PCT_DECIMALS),
-                     basis=f"{e.get('basis') or ''}; iteration {of} with its second sample: {mean_pct:+.2f} %")
+            e.update(
+                readings=readings,
+                speed_pct=speed,
+                estimate_pct=round(speed + (e.get("mem_pct") or 0.0), _PCT_DECIMALS),
+                basis=f"{e.get('basis') or ''}; iteration {of} with its second sample: {mean_pct:+.2f} %",
+            )
             if not all(r > 0 for r in readings):
-                e.update(status="out", why=f"with iteration {of}'s second sample its reading is {mean_pct:+.2f} %: "
-                                           f"not above the kept tree's")
+                e.update(
+                    status="out",
+                    why=f"with iteration {of}'s second sample its reading is {mean_pct:+.2f} %: "
+                    f"not above the kept tree's",
+                )
             elif not isinstance(band, (int, float)) or speed <= band:
-                e.update(status="out", why=f"with iteration {of}'s second sample its mean reading is "
-                                           f"{speed:+.2f} %, inside the noise band: not a gain the campaign "
-                                           f"measured")
+                e.update(
+                    status="out",
+                    why=f"with iteration {of}'s second sample its mean reading is "
+                    f"{speed:+.2f} %, inside the noise band: not a gain the campaign "
+                    f"measured",
+                )
         else:
             return None, None
         save(root, doc)
-        said = (f"{e['id']} in the sub-floor bundle is {e['status']}"
-                + (f": {e['why']}" if e.get("why") else f" at {e['speed_pct']:+.2f} % with iteration {of}'s "
-                                                        f"second sample"))
+        said = f"{e['id']} in the sub-floor bundle is {e['status']}" + (
+            f": {e['why']}" if e.get("why") else f" at {e['speed_pct']:+.2f} % with iteration {of}'s second sample"
+        )
         return e["id"], said
     return None, None
 
@@ -339,29 +384,47 @@ def block(root, campaign, state=None) -> str:
     lines = ["## SUB-FLOOR IDEAS AND MEMORY", ""]
     if counts_memory(campaign, state):
         per = _policy("mem_gain_pct_per_gib", campaign, state)
-        lines.append(f"- Every direction you close `killed` or `below_floor` needs a `MEMORY:` line for it: "
-                     f"`MEMORY: {{\"id\": \"m-x\", \"mib_per_gpu\": N, \"basis\": \"how found\"}}` (memory "
-                     f"freed per GPU, negative if it costs). Freed memory goes to the KV cache and is priced at "
-                     f"{per:g} % per GiB per GPU. A below_floor idea whose speed plus memory clears the "
-                     f"{floor_pct(campaign):g} % bar is a candidate: serve it.")
+        lines.append(
+            f"- Every direction you close `killed` or `below_floor` needs a `MEMORY:` line for it: "
+            f'`MEMORY: {{"id": "m-x", "mib_per_gpu": N, "basis": "how found"}}` (memory '
+            f"freed per GPU, negative if it costs). Freed memory goes to the KV cache and is priced at "
+            f"{per:g} % per GiB per GPU. A below_floor idea whose speed plus memory clears the "
+            f"{floor_pct(campaign):g} % bar is a candidate: serve it."
+        )
     pct = bundle_pct(campaign, state)
     if pct > 0:
-        lines.append(f"- A `below_floor` close needs a `SUBFLOOR:` line: `SUBFLOOR: {{\"id\": \"m-x\", "
-                     f"\"speed_pct\": 0.3, \"ships\": \"the patch or knob\"}}`. Ideas join one bundle; at "
-                     f"{pct:g} % of open estimates it is served together as one change.")
+        lines.append(
+            f'- A `below_floor` close needs a `SUBFLOOR:` line: `SUBFLOOR: {{"id": "m-x", '
+            f'"speed_pct": 0.3, "ships": "the patch or knob"}}`. Ideas join one bundle; at '
+            f"{pct:g} % of open estimates it is served together as one change."
+        )
         entries = open_entries(campaign.session_root)
         if entries:
-            lines += ["", f"Open bundle: {total(campaign.session_root):.2f} % of {pct:g} %", "",
-                      "| id | from it | speed % | MiB/GPU | est % | ships |", "|---|---|---|---|---|---|"]
+            lines += [
+                "",
+                f"Open bundle: {total(campaign.session_root):.2f} % of {pct:g} %",
+                "",
+                "| id | from it | speed % | MiB/GPU | est % | ships |",
+                "|---|---|---|---|---|---|",
+            ]
             # A measured entry is the harness's reading of a kernel the lane served: the same kernel filed again
             # under another id, by an estimate, would be added up twice.
-            lines += [f"| {e['id']} | {e['iteration']} | {e['speed_pct']:g}{' (measured)' if e.get('measured') else ''}"
-                      f" | {e['mib_per_gpu']:g} | {e['estimate_pct']:g} | {e['ships']} |" for e in entries]
+            lines += [
+                f"| {e['id']} | {e['iteration']} | {e['speed_pct']:g}{' (measured)' if e.get('measured') else ''}"
+                f" | {e['mib_per_gpu']:g} | {e['estimate_pct']:g} | {e['ships']} |"
+                for e in entries
+            ]
             if any(e.get("measured") for e in entries):
-                lines += ["", "An entry marked measured is a kernel the lane served, read by the harness. Do not "
-                              "file the same kernel again under another id: it would be counted twice."]
+                lines += [
+                    "",
+                    "An entry marked measured is a kernel the lane served, read by the harness. Do not "
+                    "file the same kernel again under another id: it would be counted twice.",
+                ]
         if due(campaign.session_root, campaign, state):
-            lines += ["", "**BUNDLE DUE.** This iteration serves the open entries together as one class-B "
-                          "change, and names the ones it carries with `SUBFLOOR_SERVED: [\"m-x\", ...]` (leave "
-                          "one out only with the reason). A PROBE is held to the bar as a change."]
+            lines += [
+                "",
+                "**BUNDLE DUE.** This iteration serves the open entries together as one class-B "
+                'change, and names the ones it carries with `SUBFLOOR_SERVED: ["m-x", ...]` (leave '
+                "one out only with the reason). A PROBE is held to the bar as a change.",
+            ]
     return "\n".join(lines) + "\n"

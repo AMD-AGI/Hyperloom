@@ -103,8 +103,7 @@ def _aborted_detail(session_dir: Path) -> str:
         text = (session_dir / _ABORTED_FILE).read_text()
     except OSError:
         return ""
-    body = " ".join(l.strip() for l in text.splitlines()
-                    if l.strip() and not l.startswith(("#", "Cause: ", "Node: ")))
+    body = " ".join(l.strip() for l in text.splitlines() if l.strip() and not l.startswith(("#", "Cause: ", "Node: ")))
     return body[:500]
 
 
@@ -120,8 +119,10 @@ def _best_text(state: CampaignState, unit: str) -> str:
     scale = rebase_scale(state.lessons)[0]
     if state.best_metric is None or abs(scale - 1.0) < 1e-9:
         return f"best={state.best_metric} {unit}"
-    return (f"best={state.best_metric * scale:.5f} {unit} on the first node's scale "
-            f"({state.best_metric} on this node, x{scale:.4f})")
+    return (
+        f"best={state.best_metric * scale:.5f} {unit} on the first node's scale "
+        f"({state.best_metric} on this node, x{scale:.4f})"
+    )
 
 
 def _bound(comp, session_dir) -> tuple[float | None, str | None]:

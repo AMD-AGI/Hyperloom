@@ -20,7 +20,7 @@ from arbor.execute import outside
 from arbor.execute.workspace import HOST, commit, save_landed_patch
 from arbor.tests.test_component_mode import _commit, _git, _keep, _keep_world, _rev, _snap
 
-MODULE = b"\x7fELF" + bytes(range(256)) * 8          # binary, as a JIT module is
+MODULE = b"\x7fELF" + bytes(range(256)) * 8  # binary, as a JIT module is
 REBUILT = b"\x7fELF" + bytes(range(255, -1, -1)) * 8  # the same module, built again
 
 
@@ -43,11 +43,13 @@ def _tree(tmp_path: Path) -> tuple[Path, Path]:
     _git(ws, "add", "-A")
     _git(ws, "commit", "-q", "-m", "template")
     jit = _install(tmp_path)
-    links = {"arbor/aiter_jit/module_there.so": jit / "module_there.so",
-             "arbor/aiter_jit/module_gone.so": jit / "module_gone.so",
-             "arbor/aiter_meta/csrc": jit.parent / "csrc",
-             "arbor/inside.py": "../serve.py",                 # stays in the tree
-             "arbor/eval/probe.so": jit / "module_there.so"}  # scratch, never served
+    links = {
+        "arbor/aiter_jit/module_there.so": jit / "module_there.so",
+        "arbor/aiter_jit/module_gone.so": jit / "module_gone.so",
+        "arbor/aiter_meta/csrc": jit.parent / "csrc",
+        "arbor/inside.py": "../serve.py",  # stays in the tree
+        "arbor/eval/probe.so": jit / "module_there.so",
+    }  # scratch, never served
     for rel, target in links.items():
         p = ws / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -65,13 +67,11 @@ def _jit_builds(ws: Path, rel: str) -> None:
 
 
 def _status(ws: Path) -> str:
-    return subprocess.run(["git", "status", "--porcelain"], cwd=ws, check=True,
-                          capture_output=True, text=True).stdout
+    return subprocess.run(["git", "status", "--porcelain"], cwd=ws, check=True, capture_output=True, text=True).stdout
 
 
 def _mode(ws: Path, rel: str) -> str:
-    out = subprocess.run(["git", "ls-tree", "HEAD", rel], cwd=ws, check=True,
-                         capture_output=True, text=True).stdout
+    out = subprocess.run(["git", "ls-tree", "HEAD", rel], cwd=ws, check=True, capture_output=True, text=True).stdout
     return out.split()[0] if out else ""
 
 
@@ -79,17 +79,22 @@ def test_the_record_lists_only_links_that_leave_the_served_tree(tmp_path):
     ws, jit = _tree(tmp_path)
     doc = outside.record(HOST, str(ws), None, tmp_path / "outside.json")
     by = {e["path"]: e for e in doc["entries"]}
-    assert set(by) == {"arbor/aiter_jit/module_there.so", "arbor/aiter_jit/module_gone.so",
-                       "arbor/aiter_meta/csrc"}          # not the in-tree link, not scratch
-    there, gone, src = (by["arbor/aiter_jit/module_there.so"],
-                        by["arbor/aiter_jit/module_gone.so"], by["arbor/aiter_meta/csrc"])
+    assert set(by) == {
+        "arbor/aiter_jit/module_there.so",
+        "arbor/aiter_jit/module_gone.so",
+        "arbor/aiter_meta/csrc",
+    }  # not the in-tree link, not scratch
+    there, gone, src = (
+        by["arbor/aiter_jit/module_there.so"],
+        by["arbor/aiter_jit/module_gone.so"],
+        by["arbor/aiter_meta/csrc"],
+    )
     assert there["kind"] == "module" and there["present"] and there["served_by"] == "target"
     assert there["sha256"] == hashlib.sha256(MODULE).hexdigest() and there["size"] == len(MODULE)
     assert gone["kind"] == "module" and not gone["present"] and gone["in_tree"] == "link"
     assert gone["sha256"] is None and gone["target"] == str(jit / "module_gone.so")
     assert src["kind"] == "dir" and src["sha256"] is None
-    assert doc["head"] == _rev(ws) and doc["counts"] == {
-        "links": 3, "modules": 2, "rebuilt_in_tree": 0, "missing": 1}
+    assert doc["head"] == _rev(ws) and doc["counts"] == {"links": 3, "modules": 2, "rebuilt_in_tree": 0, "missing": 1}
     assert json.loads((tmp_path / "outside.json").read_text()) == doc
     assert not list(tmp_path.glob(".outside.json.tmp"))
 
@@ -97,12 +102,12 @@ def test_the_record_lists_only_links_that_leave_the_served_tree(tmp_path):
 def test_a_module_rebuilt_over_its_link_never_enters_a_commit_or_a_patch(tmp_path):
     ws, _ = _tree(tmp_path)
     assert outside.prepare(HOST, str(ws)) == ["arbor/aiter_jit/module_gone.so"]
-    assert outside.prepare(HOST, str(ws)) == []           # once
-    _jit_builds(ws, "arbor/aiter_jit/module_gone.so")     # the server's first call
+    assert outside.prepare(HOST, str(ws)) == []  # once
+    _jit_builds(ws, "arbor/aiter_jit/module_gone.so")  # the server's first call
     assert (ws / "arbor/aiter_jit/module_gone.so").read_bytes() == REBUILT
     assert _status(ws) == ""
     (ws / "serve.py").write_text("x = 2\n")
-    commit(HOST, str(ws), "iter-2: an edit")               # Arbor's own `git add -A`
+    commit(HOST, str(ws), "iter-2: an edit")  # Arbor's own `git add -A`
     assert _mode(ws, "arbor/aiter_jit/module_gone.so") == "120000"
     root = _rev(ws, "HEAD~2")
     patch = tmp_path / "landed.patch"
@@ -130,8 +135,9 @@ def test_a_module_already_rebuilt_in_the_tree_is_marked_too(tmp_path):
 def test_a_link_whose_target_is_there_is_left_alone(tmp_path):
     ws, _ = _tree(tmp_path)
     outside.prepare(HOST, str(ws))
-    flags = subprocess.run(["git", "ls-files", "-v", "arbor/aiter_jit/module_there.so"], cwd=ws,
-                           check=True, capture_output=True, text=True).stdout
+    flags = subprocess.run(
+        ["git", "ls-files", "-v", "arbor/aiter_jit/module_there.so"], cwd=ws, check=True, capture_output=True, text=True
+    ).stdout
     assert flags.startswith("H ")
 
 
@@ -140,14 +146,14 @@ def test_check_tells_same_rebuilt_and_missing(tmp_path, capsys):
     rec = tmp_path / "outside.json"
     outside.record(HOST, str(ws), None, rec)
     args = ["check", "--container", HOST, "--workspace", str(ws), "--record", str(rec)]
-    assert outside.main(args) == 1                       # module_gone: neither there nor built
+    assert outside.main(args) == 1  # module_gone: neither there nor built
     outside.prepare(HOST, str(ws))
     _jit_builds(ws, "arbor/aiter_jit/module_gone.so")
     res = outside.check(HOST, str(ws), json.loads(rec.read_text()))
     assert sorted(res["same"]) == ["arbor/aiter_jit/module_there.so", "arbor/aiter_meta/csrc"]
     assert res["rebuilt"] == ["arbor/aiter_jit/module_gone.so"]
     assert res["missing"] == [] and outside.main(args) == 0
-    (jit / "module_there.so").unlink()                   # another image, without it
+    (jit / "module_there.so").unlink()  # another image, without it
     capsys.readouterr()
     assert outside.main(args) == 1
     assert "  missing: arbor/aiter_jit/module_there.so" in capsys.readouterr().out

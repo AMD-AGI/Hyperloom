@@ -55,6 +55,7 @@ def _epoch(text) -> float | None:
 
 # ── liveness ──────────────────────────────────────────────────────────────────
 
+
 def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -88,6 +89,7 @@ def heartbeat(session, now: float | None = None, *, alive: bool | None = None) -
 
 # ── results ───────────────────────────────────────────────────────────────────
 
+
 def _sha256(path: Path) -> str:
     found = hashlib.sha256()
     with path.open("rb") as f:
@@ -110,8 +112,10 @@ def _chain_problems(k: dict, before: dict | None, root, outbox: str) -> list[str
     if before is not None and "commit" in before and "parent" in k:
         noted = k.get("parent") == k.get("root") and bool(k.get("notes"))
         if k.get("parent") != before.get("commit") and not noted:
-            problems.append(f"parent {str(k.get('parent'))[:12]} is not {before['number']:04d}'s commit "
-                            f"{str(before.get('commit'))[:12]}")
+            problems.append(
+                f"parent {str(k.get('parent'))[:12]} is not {before['number']:04d}'s commit "
+                f"{str(before.get('commit'))[:12]}"
+            )
     if before is None and k.get("previous") is None and "parent" in k and k.get("parent") != k.get("root"):
         problems.append("the first snapshot's parent is not its root")
     if "root" in k and k.get("root") != root:
@@ -165,8 +169,13 @@ def keeps(session, since: int = 0, *, outbox: str = OUTBOX) -> list[dict]:
         where = base / f"{number:04d}"
         doc = _read_json(where / KEEP_FILE)
         if doc is None:
-            chain.append({"number": number, "dir": str(where),
-                          "problems": [f"{where.name}/{KEEP_FILE} is missing or cannot be read"]})
+            chain.append(
+                {
+                    "number": number,
+                    "dir": str(where),
+                    "problems": [f"{where.name}/{KEEP_FILE} is missing or cannot be read"],
+                }
+            )
             break
         chain.append({**doc, "dir": str(where)})
         previous = doc.get("previous")
@@ -184,6 +193,7 @@ def keeps(session, since: int = 0, *, outbox: str = OUTBOX) -> list[dict]:
 
 
 # ── the end ───────────────────────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class ExitInfo:
@@ -227,11 +237,23 @@ class ExitInfo:
         return row.get("host") if row else None
 
     def as_dict(self) -> dict:
-        return {"end": self.end, "code": self.code, "outcome": self.outcome, "resumable": self.resumable,
-                "reason": self.reason, "detail": self.detail, "reasons": list(self.reasons), "record": self.record,
-                "campaign_ended": self.campaign_ended, "cause": self.cause, "by": self.by,
-                "another_node": self.another_node, "clearable": self.clearable, "handoff": self.handoff,
-                "intake": self.intake}
+        return {
+            "end": self.end,
+            "code": self.code,
+            "outcome": self.outcome,
+            "resumable": self.resumable,
+            "reason": self.reason,
+            "detail": self.detail,
+            "reasons": list(self.reasons),
+            "record": self.record,
+            "campaign_ended": self.campaign_ended,
+            "cause": self.cause,
+            "by": self.by,
+            "another_node": self.another_node,
+            "clearable": self.clearable,
+            "handoff": self.handoff,
+            "intake": self.intake,
+        }
 
 
 #: The records that say how a command ended: what ``found`` takes stock of at a launch.
@@ -267,8 +289,9 @@ def _stale(session: Path, name: str, written: float | None, since: float | None,
     return since is not None and written is not None and _before(written, since)
 
 
-def _fresh(session: Path, names: tuple[str, ...], since: float | None,
-           found: dict | None = None) -> tuple[dict | None, str | None]:
+def _fresh(
+    session: Path, names: tuple[str, ...], since: float | None, found: dict | None = None
+) -> tuple[dict | None, str | None]:
     """The first of ``names`` the session has, unless it is an earlier command's (``_stale``)."""
     for name in names:
         doc = _read_json(session / name)
@@ -280,8 +303,7 @@ def _fresh(session: Path, names: tuple[str, ...], since: float | None,
     return None, None
 
 
-def end(session, code: int | None = None, *, since: float | None = None,
-        found: dict | None = None) -> ExitInfo | None:
+def end(session, code: int | None = None, *, since: float | None = None, found: dict | None = None) -> ExitInfo | None:
     """How the session's last command ended: its exit record, read with ``code``, the code the process exited with,
     when the caller saw it. A record an earlier command left is not read as its: ``found``, the records the session
     held at its launch (``Run`` takes them), tells them by content; else ``since``, when it started, by the clock.
@@ -294,18 +316,32 @@ def end(session, code: int | None = None, *, since: float | None = None,
     refused, refused_name = _fresh(session, (REFUSED_RECORD, REFUSED_ALIAS), since, found)
     if code == EXIT_CODES["refused"] or (code is None and refused is not None and rec is None):
         reasons = tuple(str(r) for r in (refused or {}).get("reasons") or [])
-        return ExitInfo(_REFUSED, EXIT_CODES["refused"] if code is None else code, _REFUSED, False,
-                        detail="; ".join(reasons) or "the start was refused (its stderr says why)", reasons=reasons,
-                        record=refused_name)
+        return ExitInfo(
+            _REFUSED,
+            EXIT_CODES["refused"] if code is None else code,
+            _REFUSED,
+            False,
+            detail="; ".join(reasons) or "the start was refused (its stderr says why)",
+            reasons=reasons,
+            record=refused_name,
+        )
     if rec is not None:
         reason = rec.get("reason")
-        return ExitInfo(str(reason), rec.get("code") if code is None else code, rec.get("outcome"),
-                        rec.get("resumable"), reason=reason, detail=str(rec.get("detail") or ""), record=rec_name,
-                        cause=str(rec.get("cause") or ""), by=str(rec.get("by") or ""),
-                        another_node=rec.get("another_node") is True,
-                        clearable=rec["clearable"] if isinstance(rec.get("clearable"), bool) else None,
-                        handoff=rec["handoff"] if isinstance(rec.get("handoff"), str) else None,
-                        intake=rec["intake"] if isinstance(rec.get("intake"), dict) else None)
+        return ExitInfo(
+            str(reason),
+            rec.get("code") if code is None else code,
+            rec.get("outcome"),
+            rec.get("resumable"),
+            reason=reason,
+            detail=str(rec.get("detail") or ""),
+            record=rec_name,
+            cause=str(rec.get("cause") or ""),
+            by=str(rec.get("by") or ""),
+            another_node=rec.get("another_node") is True,
+            clearable=rec["clearable"] if isinstance(rec.get("clearable"), bool) else None,
+            handoff=rec["handoff"] if isinstance(rec.get("handoff"), str) else None,
+            intake=rec["intake"] if isinstance(rec.get("intake"), dict) else None,
+        )
     if code is None:
         return None
     name, outcome, resumable = BY_CODE.get(code, CRASH)
@@ -334,8 +370,14 @@ class RoleExit:
         return ROLE_NEXT.get((self.side, self.outcome))
 
     def as_dict(self) -> dict:
-        return {"side": self.side, "outcome": self.outcome, "path": self.path, "reason": self.reason,
-                "detail": self.detail, "next": self.next}
+        return {
+            "side": self.side,
+            "outcome": self.outcome,
+            "path": self.path,
+            "reason": self.reason,
+            "detail": self.detail,
+            "next": self.next,
+        }
 
 
 def role_exit(session, *, since: float | None = None, found: dict | None = None) -> RoleExit | None:
@@ -354,6 +396,7 @@ def role_exit(session, *, since: float | None = None, found: dict | None = None)
 
     def text(key: str) -> str | None:
         return doc[key] if isinstance(doc.get(key), str) else None
+
     return RoleExit(text("side"), text("outcome"), text("path"), text("reason"), text("detail") or "")
 
 
@@ -381,9 +424,16 @@ class Review:
         return self.status == REVIEW_STATUSES[0]
 
     def as_dict(self) -> dict:
-        return {"status": self.status, "pending": self.pending, "document": self.document,
-                "requested_at": self.requested_at, "decided_at": self.decided_at, "by": self.by, "note": self.note,
-                "changed": list(self.changed)}
+        return {
+            "status": self.status,
+            "pending": self.pending,
+            "document": self.document,
+            "requested_at": self.requested_at,
+            "decided_at": self.decided_at,
+            "by": self.by,
+            "note": self.note,
+            "changed": list(self.changed),
+        }
 
 
 def review(session) -> Review | None:
@@ -396,11 +446,18 @@ def review(session) -> Review | None:
 
     def text(key: str) -> str | None:
         return doc[key] if isinstance(doc.get(key), str) else None
+
     changed = doc.get("changed")
     document = session / REVIEW_DOC
-    return Review(text("status"), str(document) if document.is_file() else None, text("requested_at_iso"),
-                  text("decided_at_iso"), text("by"), text("note") or "",
-                  tuple(c for c in changed if isinstance(c, str)) if isinstance(changed, list) else ())
+    return Review(
+        text("status"),
+        str(document) if document.is_file() else None,
+        text("requested_at_iso"),
+        text("decided_at_iso"),
+        text("by"),
+        text("note") or "",
+        tuple(c for c in changed if isinstance(c, str)) if isinstance(changed, list) else (),
+    )
 
 
 @dataclass(frozen=True)
@@ -426,9 +483,17 @@ class Checkpoint:
     file: str | None = None
 
     def as_dict(self) -> dict:
-        return {"iteration": self.iteration, "id": self.id, "at": self.at, "session_format": self.session_format,
-                "has_tree": self.has_tree, "tree_error": self.tree_error, "reason": self.reason,
-                "current": self.current, "file": self.file}
+        return {
+            "iteration": self.iteration,
+            "id": self.id,
+            "at": self.at,
+            "session_format": self.session_format,
+            "has_tree": self.has_tree,
+            "tree_error": self.tree_error,
+            "reason": self.reason,
+            "current": self.current,
+            "file": self.file,
+        }
 
 
 def _whole(value) -> int | None:
@@ -456,8 +521,17 @@ def checkpoint(session) -> Checkpoint | None:
 
     def text(key: str) -> str | None:
         return doc[key] if isinstance(doc.get(key), str) else None
+
     iteration = _whole(doc.get("iteration"))
     state = _read_json(session / STATE) or {}
-    return Checkpoint(iteration, text("id"), text("at"), _whole(doc.get("session_format")),
-                      isinstance(doc.get("tree"), dict), text("tree_error"), text("reason"),
-                      iteration is not None and iteration == _whole(state.get("iteration")), str(file))
+    return Checkpoint(
+        iteration,
+        text("id"),
+        text("at"),
+        _whole(doc.get("session_format")),
+        isinstance(doc.get("tree"), dict),
+        text("tree_error"),
+        text("reason"),
+        iteration is not None and iteration == _whole(state.get("iteration")),
+        str(file),
+    )

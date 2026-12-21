@@ -42,10 +42,12 @@ from arbor.directions.booking import _counts, reconcile
 
 # ── a lane's map ──────────────────────────────────────────────────────────────
 
+
 def verdict_row(lessons, iteration: int) -> dict | None:
     """The gate's row for ``iteration`` (the last one, annotations aside), or None."""
-    rows = [x for x in lessons or [] if x.get("iteration") == iteration
-            and str(x.get("decision") or "") not in ANNOTATIONS]
+    rows = [
+        x for x in lessons or [] if x.get("iteration") == iteration and str(x.get("decision") or "") not in ANNOTATIONS
+    ]
     return rows[-1] if rows else None
 
 
@@ -76,6 +78,7 @@ def check_evidence(root, lessons, close: dict, upto: int, need_keep: bool = Fals
             why.append(f"iteration {it} has no verdict in session.json")
     if ev.get("ledger"):
         from arbor.knowledge import ledger
+
         known = {f.id for f in ledger.load(ledger.ledger_path(root))}
         missing = [x for x in ev["ledger"] if x not in known]
         if missing:
@@ -83,8 +86,9 @@ def check_evidence(root, lessons, close: dict, upto: int, need_keep: bool = Fals
     for a in ev.get("artifacts") or []:
         if not artifact_path(root, a).exists():
             why.append(f"artifact {a} does not exist")
-    if need_keep and not any(row and row.get("decision") == _KEEP and cited(_row_text(row), [item_id])[0]
-                             for row in rows.values()):
+    if need_keep and not any(
+        row and row.get("decision") == _KEEP and cited(_row_text(row), [item_id])[0] for row in rows.values()
+    ):
         why.append(f"done needs a KEEP among the cited iterations whose DONE line cites {item_id}")
     return why
 
@@ -99,15 +103,22 @@ def _propose_line(doc: dict, e: dict, iteration: int) -> dict:
     """A lane's DIRECTION line for an id that is no item of the lane: a proposal for the next round's map, when the
     line gives its kind and title. The event."""
     if not ("kind" in e and e.get("title")):
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": f"{e['id']} is not an item of this lane (to propose a direction "
-                         "for the next round, give kind and title)"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": f"{e['id']} is not an item of this lane (to propose a direction "
+            "for the next round, give kind and title)",
+        }
     props = [x for x in doc.get("proposals") or [] if x.get("id") != e["id"]]
-    props.append({**{k: e[k] for k in ("id", _KIND, _TITLE, _RANK, _CEILING, _WHY)
-                     + LANE_KEYS if k in e}, "iteration": iteration})
+    props.append(
+        {
+            **{k: e[k] for k in ("id", _KIND, _TITLE, _RANK, _CEILING, _WHY) + LANE_KEYS if k in e},
+            "iteration": iteration,
+        }
+    )
     doc["proposals"] = props[-20:]
-    return {"iteration": iteration, "ok": True, "id": e["id"],
-            "note": "proposed for the next round's map"}
+    return {"iteration": iteration, "ok": True, "id": e["id"], "note": "proposed for the next round's map"}
 
 
 def _lane_status_line(doc: dict, cur: dict, e: dict, iteration: int) -> dict | None:
@@ -115,30 +126,54 @@ def _lane_status_line(doc: dict, cur: dict, e: dict, iteration: int) -> dict | N
     verdict. The event; None for a line that asks nothing (an item that is not closed, said open)."""
     if e["status"] == OPEN:
         if cur.get("status") in CLOSED:
-            return {"iteration": iteration, "ok": False, "id": e["id"],
-                    "error": f"nothing reopens inside a run: {e['id']} is {cur['status']}; "
-                             "propose it for the next round instead"}
+            return {
+                "iteration": iteration,
+                "ok": False,
+                "id": e["id"],
+                "error": f"nothing reopens inside a run: {e['id']} is {cur['status']}; "
+                "propose it for the next round instead",
+            }
         return None
-    err = ("already closed" if cur.get("status") in CLOSED
-           else "a stage item closes with STAGE:, which the harness gates" if cur.get("stage")
-           else 'a lane closes on evidence: add "evidence": {"iterations": [N], "ledger": [...], '
-                '"artifacts": [...]}' if not e.get("evidence") else None)
+    err = (
+        "already closed"
+        if cur.get("status") in CLOSED
+        else "a stage item closes with STAGE:, which the harness gates"
+        if cur.get("stage")
+        else 'a lane closes on evidence: add "evidence": {"iterations": [N], "ledger": [...], "artifacts": [...]}'
+        if not e.get("evidence")
+        else None
+    )
     if err:
         return {"iteration": iteration, "ok": False, "id": e["id"], "error": f"{e['id']}: {err}"}
     doc["pending_closes"] = (doc.get("pending_closes") or []) + [
-        {"id": e["id"], "status": e["status"], "why": e.get("why", ""), "evidence": e["evidence"],
-         "iteration": iteration}]
-    return {"iteration": iteration, "ok": True, "id": e["id"],
-            "note": f"{e['status']}, checked once iteration {iteration} has its verdict"}
+        {
+            "id": e["id"],
+            "status": e["status"],
+            "why": e.get("why", ""),
+            "evidence": e["evidence"],
+            "iteration": iteration,
+        }
+    ]
+    return {
+        "iteration": iteration,
+        "ok": True,
+        "id": e["id"],
+        "note": f"{e['status']}, checked once iteration {iteration} has its verdict",
+    }
 
 
 def _lane_lines(doc: dict, p: Parsed, iteration: int) -> list[dict]:
     """A lane's agent lines: closes wait for their iteration's verdict, additions are proposals. The events."""
     events = []
     if p.new_map is not None:
-        events.append({"iteration": iteration, "ok": False,
-                       "error": "DIRECTIONS: a lane's map is the coordinator's; close its items (STAGE:, "
-                                "DIRECTION:) and propose new directions with DIRECTION (kind and title)"})
+        events.append(
+            {
+                "iteration": iteration,
+                "ok": False,
+                "error": "DIRECTIONS: a lane's map is the coordinator's; close its items (STAGE:, "
+                "DIRECTION:) and propose new directions with DIRECTION (kind and title)",
+            }
+        )
     by_id = {d["id"]: d for d in doc["directions"]}
     for e in p.closes:
         cur = by_id.get(e["id"])
@@ -160,12 +195,17 @@ def _settle_closes(root: Path, doc: dict, state) -> list[dict]:
         if verdict_row(state.lessons, it) is None and it > state.iteration:
             waiting.append(c)
             continue
-        why = (["already closed"] if cur is None or cur.get("status") in CLOSED else
-               check_evidence(root, state.lessons, c, it,
-                              need_keep=c["status"] == "done" and cur.get("kind") == _INCREMENT))
+        why = (
+            ["already closed"]
+            if cur is None or cur.get("status") in CLOSED
+            else check_evidence(
+                root, state.lessons, c, it, need_keep=c["status"] == "done" and cur.get("kind") == _INCREMENT
+            )
+        )
         if why:
-            events.append({"iteration": it, "ok": False, "id": c["id"],
-                           "error": f"{c['id']} not closed: " + "; ".join(why)})
+            events.append(
+                {"iteration": it, "ok": False, "id": c["id"], "error": f"{c['id']} not closed: " + "; ".join(why)}
+            )
             continue
         close_item(doc, c["id"], Close(c["status"], c["why"], c["evidence"]), it)
         events.append({"iteration": it, "ok": True, "id": c["id"], "status": c["status"]})
@@ -181,14 +221,14 @@ def _advance_lane(campaign, state, root: Path, doc: dict) -> str | None:
             (root / _STOP_FILE).write_text(f"{LANE_STOP_PREFIX} {(doc.get('stop') or {}).get('reason', 'closed')}\n")
         return _STOP
     from arbor import stages
+
     served = (getattr(campaign.pack, "workload", None) or {}).get("kind") != "document"
     events = _settle_closes(root, doc, state) + stages.settle(root, doc, state, served, campaign)
     if events:
         doc["events"] = ((doc.get("events") or []) + events)[-30:]
         for ev in events:
             what = ev.get("note") or ev.get("status") or ev.get("error")
-            print(f"[arbor] lane: {'OK' if ev.get('ok') else 'REJECTED'} {ev.get('id', '')} {what}",
-                  file=sys.stderr)
+            print(f"[arbor] lane: {'OK' if ev.get('ok') else 'REJECTED'} {ev.get('id', '')} {what}", file=sys.stderr)
     reconcile(doc, state.lessons, knob(_WORKED_FLAG_KNOB, campaign, state))
     if exhausted(doc):
         if _HAND_BACK[0]:
@@ -206,16 +246,27 @@ def _lane_close(state, root: Path, doc: dict) -> str:
     lane = doc.get("lane") or {}
     began = doc.get("round_started_ts")
     now = time.time()
-    record = {"lane": lane, "iteration": state.iteration, "ts": now,
-              "started": doc.get("round_started"), "wall_s": round(now - began, 1) if began else None,
-              "iteration_wall_s": doc.get("round_wall_s"), "counts": counts,
-              "keeps": sorted({k for d in items for k in d.get("keeps") or []}),
-              "items": [{k: d.get(k) for k in ("id", "stage", "status", _WHY, _EVIDENCE, "closed_at",
-                                                "worked", "keeps", "wall_s")} for d in items],
-              "proposals": doc.get("proposals") or []}
+    record = {
+        "lane": lane,
+        "iteration": state.iteration,
+        "ts": now,
+        "started": doc.get("round_started"),
+        "wall_s": round(now - began, 1) if began else None,
+        "iteration_wall_s": doc.get("round_wall_s"),
+        "counts": counts,
+        "keeps": sorted({k for d in items for k in d.get("keeps") or []}),
+        "items": [
+            {k: d.get(k) for k in ("id", "stage", "status", _WHY, _EVIDENCE, "closed_at", "worked", "keeps", "wall_s")}
+            for d in items
+        ],
+        "proposals": doc.get("proposals") or [],
+    }
     (root / LANE_FILE).write_text(json.dumps(record, indent=1) + "\n")
-    reason = (f"every item of {lane.get('direction') or 'the lane'} has its verdict ("
-              + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in sorted(counts.items())) + ")")
+    reason = (
+        f"every item of {lane.get('direction') or 'the lane'} has its verdict ("
+        + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in sorted(counts.items()))
+        + ")"
+    )
     doc.update(phase=_PHASE_CLOSED, stop={"reason": reason, "iteration": state.iteration, "ts": now})
     save(root, doc)
     (root / _STOP_FILE).write_text(f"{LANE_STOP_PREFIX} {reason}\n")

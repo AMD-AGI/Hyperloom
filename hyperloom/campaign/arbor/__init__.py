@@ -71,7 +71,7 @@ def _read_settings() -> None:
             continue
         key, _, value = line.partition("=")
         key = key.strip()
-        key = key[len("export "):].strip() if key.startswith("export ") else key
+        key = key[len("export ") :].strip() if key.startswith("export ") else key
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]

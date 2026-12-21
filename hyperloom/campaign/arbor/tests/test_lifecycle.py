@@ -28,6 +28,7 @@ class _SdkPlugins:
     skills: object = None
     plugins: list | None = None
 
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -72,13 +73,22 @@ def _pack(tmp: Path, **sections) -> Path:
 
 def _root_with_skills(tmp: Path) -> None:
     _flat(tmp, "profiler", _use_skill("map.measure", "iterate"))
-    _flat(tmp, "hardware", {"description": "facts"})                    # no metadata: use, in every chapter
+    _flat(tmp, "hardware", {"description": "facts"})  # no metadata: use, in every chapter
     _flat(tmp, "kernels", _use_skill("iterate"))
-    _flat(tmp, "collector", {"description": "collects",
-                             "metadata": {"arbor": {"modes": ["trigger"], "triggers": ["keep", "end"]}}})
-    _family(tmp, "dossier", {"discover": _run_skill("map.discover"),
-                             "measure": _run_skill("map.measure", after=["dossier:discover"]),
-                             "read": _use_skill("iterate")})
+    _flat(
+        tmp,
+        "collector",
+        {"description": "collects", "metadata": {"arbor": {"modes": ["trigger"], "triggers": ["keep", "end"]}}},
+    )
+    _family(
+        tmp,
+        "dossier",
+        {
+            "discover": _run_skill("map.discover"),
+            "measure": _run_skill("map.measure", after=["dossier:discover"]),
+            "read": _use_skill("iterate"),
+        },
+    )
 
 
 def _campaign(tmp: Path, workload: str = "serving", **sections) -> SimpleNamespace:
@@ -120,28 +130,39 @@ def test_a_pack_loads_skills_and_each_one_s_metadata_places_it(tmp_path: Path) -
 
 
 def test_run_skills_follow_after_and_before_with_ties_in_load_order_and_a_cycle_is_refused(tmp_path: Path) -> None:
-    _family(tmp_path, "f", {"x": _run_skill("map.discover", after=["f:z"]),
-                            "y": _run_skill("map.discover"),
-                            "z": _run_skill("map.discover", before=["f:y"]),
-                            "w": _run_skill("map.discover")})
+    _family(
+        tmp_path,
+        "f",
+        {
+            "x": _run_skill("map.discover", after=["f:z"]),
+            "y": _run_skill("map.discover"),
+            "z": _run_skill("map.discover", before=["f:y"]),
+            "w": _run_skill("map.discover"),
+        },
+    )
     _family(tmp_path, "c", {"p": _run_skill("iterate", after=["c:q"]), "q": _run_skill("iterate", after=["c:p"])})
     found = skillcheck.find(tmp_path)
 
     plan, problems = lifecycle.place(["f:x", "f:y", "f:w", "f:z"], found)
     assert plan.runs("map.discover") == ("f:w", "f:z", "f:x", "f:y") and problems == []
-    assert lifecycle.place(["f:y", "f:x"], found)[0].runs("map.discover") == ("f:y", "f:x"), \
+    assert lifecycle.place(["f:y", "f:x"], found)[0].runs("map.discover") == ("f:y", "f:x"), (
         "an order on a skill not loaded is no order"
+    )
 
     _plan, problems = lifecycle.place(["c:p", "c:q"], found)
-    assert problems == ["lifecycle: iterate's run skills c:p, c:q must each come before another of them "
-                        "(after and before make a cycle)"]
+    assert problems == [
+        "lifecycle: iterate's run skills c:p, c:q must each come before another of them (after and before make a cycle)"
+    ]
 
 
 def test_a_pack_s_load_list_is_refused_with_every_reason(tmp_path: Path) -> None:
     _root_with_skills(tmp_path)
     _family(tmp_path, "arbor-dev", {"integrate": _develop()})
-    _flat(tmp_path, "badrun", {"description": "runs", "disable-model-invocation": True,
-                               "metadata": {"arbor": {"modes": ["run"]}}})
+    _flat(
+        tmp_path,
+        "badrun",
+        {"description": "runs", "disable-model-invocation": True, "metadata": {"arbor": {"modes": ["run"]}}},
+    )
     load = ["dossier:discover", "nonesuch", "absent:thing", "arbor-dev:integrate", "badrun"]
 
     errors = validate_pack(load_pack(_pack(tmp_path, lifecycle={"load": load})))
@@ -156,21 +177,30 @@ def test_a_pack_s_load_list_is_refused_with_every_reason(tmp_path: Path) -> None
 
 def test_v0_9_2_s_keys_its_chapter_shape_and_an_on_key_are_refused(tmp_path: Path) -> None:
     pack_dir = _make_pack(tmp_path)
-    manifest = yaml.safe_dump({**MINIMAL_PACK_YAML, "plugins": ["dossier"],
-                               "lifecycle": {"map.discover": {"run": ["dossier:discover"]}}})
+    manifest = yaml.safe_dump(
+        {**MINIMAL_PACK_YAML, "plugins": ["dossier"], "lifecycle": {"map.discover": {"run": ["dossier:discover"]}}}
+    )
     (pack_dir / "pack.yaml").write_text(f"{manifest}on:\n  keep: [x]\ntriggers:\n  keep: [x]\n")
 
     errors = validate_pack(load_pack(pack_dir))
 
     assert errors == [
-        ("pack.yaml has an `on:` key, which YAML reads as true; a trigger skill names its events in its own metadata "
-         "(metadata.arbor.triggers)"),
-        ("plugins: is gone: load a family's skills by name in lifecycle.load (dossier:discover); Arbor finds their "
-         "family under .claude/skills/"),
-        ("triggers: is gone: a trigger skill names its events in its metadata (metadata.arbor.triggers); load it in "
-         "lifecycle.load"),
-        ("lifecycle: chapters with run and use lists are gone; list the skills to load, lifecycle: {load: [skill, "
-         "...]}, and each skill's metadata places it"),
+        (
+            "pack.yaml has an `on:` key, which YAML reads as true; a trigger skill names its events in its own metadata "
+            "(metadata.arbor.triggers)"
+        ),
+        (
+            "plugins: is gone: load a family's skills by name in lifecycle.load (dossier:discover); Arbor finds their "
+            "family under .claude/skills/"
+        ),
+        (
+            "triggers: is gone: a trigger skill names its events in its metadata (metadata.arbor.triggers); load it in "
+            "lifecycle.load"
+        ),
+        (
+            "lifecycle: chapters with run and use lists are gone; list the skills to load, lifecycle: {load: [skill, "
+            "...]}, and each skill's metadata places it"
+        ),
     ]
     assert lifecycle.errors({"load": "profiler"}) == ["lifecycle: load must be a list of skill names: 'profiler'"]
     assert lifecycle.errors({"load": ["a", "b", "a"]}) == ["lifecycle: load lists a twice"]
@@ -186,8 +216,11 @@ def test_the_checker_finds_each_skill_s_and_family_s_problems(tmp_path: Path) ->
     _skill(flat / "long", {"name": "long", "description": "x"}, "line\n" * (skillcheck.SKILL_LINES + 1))
     bad = {"modes": ["run", "on"], "chapter": "mapping", "triggers": ["kept"], "gpu": "yes", "color": 1}
     _skill(flat / "odd", {"name": "odd", "description": "x", "metadata": {"arbor": bad}})
-    _flat(tmp_path, "nochapter", {"description": "x", "disable-model-invocation": True,
-                                  "metadata": {"arbor": {"modes": ["run"]}}})
+    _flat(
+        tmp_path,
+        "nochapter",
+        {"description": "x", "disable-model-invocation": True, "metadata": {"arbor": {"modes": ["run"]}}},
+    )
     _flat(tmp_path, "typed", {"description": "x", "metadata": {"arbor": {"type": "tool", "chapters": ["mapping"]}}})
     _flat(tmp_path, "misplaced", {"description": "x", "metadata": {"arbor": {"chapter": "iterate"}}})
     (flat / "broken").mkdir()
@@ -235,10 +268,14 @@ def test_a_development_skill_lives_alone_in_a_family_and_declares_nothing_of_a_c
 
     assert errors == [
         ".claude/skills/mixed: mixes development and runtime skills; a family's skills are all one type",
-        ("flat: a development skill belongs in a family, which a campaign never loads; a flat one loads "
-         "with the project's skills"),
-        ("oldmode:both: metadata.arbor.modes: unknown mode 'develop' (modes: run, trigger, use); a skill for "
-         "developing Arbor declares type: development"),
+        (
+            "flat: a development skill belongs in a family, which a campaign never loads; a flat one loads "
+            "with the project's skills"
+        ),
+        (
+            "oldmode:both: metadata.arbor.modes: unknown mode 'develop' (modes: run, trigger, use); a skill for "
+            "developing Arbor declares type: development"
+        ),
         "placed:guide: metadata.arbor.produces: a development skill takes no part in a campaign",
         "placed:guide: metadata.arbor.chapter: a development skill takes no part in a campaign",
     ]
@@ -252,7 +289,8 @@ def test_a_pack_cannot_load_a_development_skill_and_the_sdk_never_gets_its_famil
     campaign = _campaign(tmp_path, lifecycle={"load": ["dossier:discover", "arbor-dev:integrate"]})
 
     assert validate_pack(campaign.pack) == [
-        "skill arbor-dev:integrate is for developing Arbor, not for a campaign (its type is development)"]
+        "skill arbor-dev:integrate is for developing Arbor, not for a campaign (its type is development)"
+    ]
     assert lifecycle.plugin_paths(campaign, tmp_path, tmp_path / "s") == [str(tmp_path / "s/skills/plugins/dossier")]
 
 
@@ -274,15 +312,18 @@ def test_a_launcher_skill_lives_in_a_family_of_its_type_and_no_campaign_loads_it
 
     assert errors == [
         ".claude/skills/both: mixes development and launcher skills; a family's skills are all one type",
-        ("flat: a launcher skill belongs in a family, which a campaign never loads; a flat one loads with the "
-         "project's skills"),
+        (
+            "flat: a launcher skill belongs in a family, which a campaign never loads; a flat one loads with the "
+            "project's skills"
+        ),
         "placed:guide: metadata.arbor.triggers: a launcher skill takes no part in a campaign",
     ]
     assert skillcheck.launcher_families(tmp_path) == {"both", "launcher", "placed"}
     assert skillcheck.outside_families(tmp_path) == {"both", "launcher", "placed"}
     assert skillcheck.find(tmp_path)["launcher:guide"].modes == ()
     assert validate_pack(campaign.pack) == [
-        "skill launcher:guide is for launching or hosting Arbor, not for a campaign (its type is launcher)"]
+        "skill launcher:guide is for launching or hosting Arbor, not for a campaign (its type is launcher)"
+    ]
     assert lifecycle.plugin_paths(campaign, tmp_path, tmp_path / "s") == [str(tmp_path / "s/skills/plugins/dossier")]
 
 
@@ -362,7 +403,7 @@ def test_the_sdk_gets_the_pack_s_families_as_local_plugins(capsys) -> None:
 
 
 def test_a_pack_gives_its_skills_one_way_and_maps_when_it_loads_a_skill_that_runs_in_a_map_chapter(
-    tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     for root in (tmp_path, tmp_path / "x", tmp_path / "y"):
         _root_with_skills(root)
@@ -373,5 +414,6 @@ def test_a_pack_gives_its_skills_one_way_and_maps_when_it_loads_a_skill_that_run
         "metadata), not both"
     ]
     assert directions.enabled(_campaign(tmp_path / "y", lifecycle={"load": LOAD})) is True
-    assert directions.enabled(_campaign(tmp_path / "x", lifecycle={"load": ["kernels", "profiler"]})) is False, \
+    assert directions.enabled(_campaign(tmp_path / "x", lifecycle={"load": ["kernels", "profiler"]})) is False, (
         "use skills, even in a map chapter, do not make a campaign map"
+    )

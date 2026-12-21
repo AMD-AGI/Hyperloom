@@ -49,6 +49,7 @@ POLL_S = 60.0
 
 def _container_id(container: str) -> str:
     from arbor.execute import trees
+
     return trees._container_id(container)
 
 
@@ -73,8 +74,12 @@ def note_base(session_dir, container: str | None) -> bool:
         if listing is None:
             return False
         part = Path(session_dir) / f".{FILE}.tmp"
-        part.write_text(json.dumps({"container": cid, "ts": time.time(),
-                                    "procs": sorted([pid, start] for pid, start in listing)}, indent=1) + "\n")
+        part.write_text(
+            json.dumps(
+                {"container": cid, "ts": time.time(), "procs": sorted([pid, start] for pid, start in listing)}, indent=1
+            )
+            + "\n"
+        )
         part.replace(Path(session_dir) / FILE)
         return True
     except Exception:  # without a base nothing is taken for the campaign's
@@ -113,8 +118,7 @@ def own(session_dir, container: str | None) -> dict[int, tuple[int, str]] | None
     return {pid: v for pid, v in new.items() if pid not in spared}
 
 
-def _stop(session_dir, container: str, found: dict[int, tuple[int, str]], grace: float = 30.0,
-          clock=None) -> list[int]:
+def _stop(session_dir, container: str, found: dict[int, tuple[int, str]], grace: float = 30.0, clock=None) -> list[int]:
     """SIGTERM to ``found``'s roots, then to what is left after ``grace`` seconds; never SIGKILL. The pids still
     running. ``clock``: what has ``time()`` and ``sleep()``, the time module unless given (a test's moves on at
     once)."""
@@ -142,6 +146,7 @@ def others(config: dict) -> dict[int, int]:
     when the campaign leases no cards by number, or when the cards cannot be read."""
     from arbor import component
     from arbor.execute import watch
+
     leased = set(component.gpu_list(config.get("gpu_ids")) or [])
     if not leased:
         return {}
@@ -181,8 +186,10 @@ def before(config: dict, session_dir, container: str | None, grace: float = 30.0
                 out["left"] = _said(found, alive)
         held = others(config)
         if alive and held:
-            out["shared"] = (f"{len(alive)} of the campaign's own processes did not stop before the bench "
-                             f"({'; '.join(out['left'][:4])}), and {_cards(held)}: the bench does not start")
+            out["shared"] = (
+                f"{len(alive)} of the campaign's own processes did not stop before the bench "
+                f"({'; '.join(out['left'][:4])}), and {_cards(held)}: the bench does not start"
+            )
         elif held:
             out["note"] = {"when": "before", "cards": {str(card): gb for card, gb in held.items()}}
         return out
@@ -202,10 +209,14 @@ def during(config: dict, session_dir, container: str | None, at_start: dict | No
             return {}
         held = others(config)
         if found and held:
-            return {"shared": (f"{len(found)} of the campaign's own processes ran during the bench "
-                               f"({'; '.join(_said(found, found)[:4])}), and {_cards(held)}: the reading is not "
-                               f"booked"),
-                    "own": _said(found, found)}
+            return {
+                "shared": (
+                    f"{len(found)} of the campaign's own processes ran during the bench "
+                    f"({'; '.join(_said(found, found)[:4])}), and {_cards(held)}: the reading is not "
+                    f"booked"
+                ),
+                "own": _said(found, found),
+            }
         known = set(((at_start or {}).get("cards") or {}))
         fresh = {str(card): gb for card, gb in held.items() if str(card) not in known}
         return {"note": {"when": "during", "cards": fresh}} if fresh else {}

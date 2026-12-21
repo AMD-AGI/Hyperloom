@@ -26,6 +26,7 @@ def bench(v, status="ok"):
 
 # ── Class B: the throughput bar ─────────────────────────────────────────────
 
+
 def test_class_b_above_the_noise_band_but_short_of_the_bar_reverts():
     """+1.5% against a 3% bar is a real upward reading, and still a REVERT.
 
@@ -85,6 +86,7 @@ def test_unknown_class_falls_back_to_b():
 
 # ── Class A: neutral is a keep ──────────────────────────────────────────────
 
+
 def test_class_a_neutral_keeps():
     g = run_gate(OBJ, Reading(bench(99.7), OK_CORRECTNESS, True), Kept(100.0), Claim(claim_class="A"))
     assert g.decision == "KEEP"
@@ -118,6 +120,7 @@ def test_class_a_that_also_wins_is_still_a_keep():
 
 
 # ── PROBE ───────────────────────────────────────────────────────────────────
+
 
 def test_readonly_probe_skips_bench_and_correctness():
     g = run_gate(OBJ, Reading({"status": "skipped"}, {"passed": False}, True), Kept(100.0), Claim(claim_class="PROBE"))
@@ -156,10 +159,12 @@ def test_non_probe_cannot_skip_the_bench():
 
 # ── Existing guarantees still hold for every class ──────────────────────────
 
+
 @pytest.mark.parametrize("cls", ["A", "B", "PROBE"])
 def test_correctness_failure_reverts_every_class(cls):
-    g = run_gate(OBJ, Reading(bench(110.0), {"passed": False, "error": "mismatch"}, True), Kept(100.0),
-                 Claim(claim_class=cls))
+    g = run_gate(
+        OBJ, Reading(bench(110.0), {"passed": False, "error": "mismatch"}, True), Kept(100.0), Claim(claim_class=cls)
+    )
     assert g.decision == "REVERT"
 
 
@@ -179,10 +184,19 @@ def test_noise_band_is_configurable():
 
 # ── a reading close under the bar settles nothing ────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("value,inside,no_gain", [
-    (102.9, True, False), (101.5, True, False), (101.1, True, False),       # within two bands under the 3 % bar
-    (100.4, False, True), (99.2, False, True),                              # further under it; no harm shown either
-    (97.9, False, False), (90.0, False, False)])                            # more than two bands below the kept tree's
+
+@pytest.mark.parametrize(
+    "value,inside,no_gain",
+    [
+        (102.9, True, False),
+        (101.5, True, False),
+        (101.1, True, False),  # within two bands under the 3 % bar
+        (100.4, False, True),
+        (99.2, False, True),  # further under it; no harm shown either
+        (97.9, False, False),
+        (90.0, False, False),
+    ],
+)  # more than two bands below the kept tree's
 def test_a_win_reverted_within_twice_the_noise_band_of_its_bar_is_inconclusive(value, inside, no_gain):
     """Against 100, a 3 % bar and a 1 % band: every one of these is a REVERT. From +1 % up, one more sample could
     reach the bar, so the idea does not close. Under that it closes; down to two bands below the kept tree's reading
@@ -202,29 +216,40 @@ def test_a_win_reverted_within_twice_the_noise_band_of_its_bar_is_inconclusive(v
 
 def test_what_is_never_inconclusive():
     win = dict(claim_class="B")
-    assert run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).inconclusive, "the case the rest vary"
-    assert run_gate(OBJ, Reading(bench(104.0), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).inconclusive is None, "a KEEP"
+    assert run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).inconclusive, (
+        "the case the rest vary"
+    )
+    assert run_gate(OBJ, Reading(bench(104.0), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).inconclusive is None, (
+        "a KEEP"
+    )
     second = run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(final=True, **win))
     assert second.inconclusive is None and "no gain at this bar" not in second.reason, "a second sample decides"
     off = {**OBJ, "measurement": {**OBJ["measurement"], "inconclusive_bands": 0}}
-    assert run_gate(off, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).inconclusive is None, "turned off"
+    assert run_gate(off, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).inconclusive is None, (
+        "turned off"
+    )
     wide = {**OBJ, "measurement": {**OBJ["measurement"], "inconclusive_bands": 4}}
     assert run_gate(OBJ, Reading(bench(99.5), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).inconclusive is None
-    assert run_gate(wide, Reading(bench(99.5), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).inconclusive["bands"] == 4.0
-    wrong = run_gate(OBJ, Reading(bench(101.5), {"passed": False, "error": "expected 4, got 5"}, True), Kept(100.0),
-                     Claim(**win))
+    assert (
+        run_gate(wide, Reading(bench(99.5), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).inconclusive["bands"]
+        == 4.0
+    )
+    wrong = run_gate(
+        OBJ, Reading(bench(101.5), {"passed": False, "error": "expected 4, got 5"}, True), Kept(100.0), Claim(**win)
+    )
     assert wrong.verdict == "REVERT" and wrong.inconclusive is None, "wrong answers are evidence"
     two = {**OBJ, "measurement": {**OBJ["measurement"], "secondary_metric": "ttft", "secondary_direction": "min"}}
-    slow = run_gate(two, Reading({**bench(101.5), "ttft": 1.05}, OK_CORRECTNESS, True), Kept(100.0, secondary_best=1.0),
-                    Claim(**win))
+    slow = run_gate(
+        two,
+        Reading({**bench(101.5), "ttft": 1.05}, OK_CORRECTNESS, True),
+        Kept(100.0, secondary_best=1.0),
+        Claim(**win),
+    )
     assert slow.verdict == "REVERT" and slow.inconclusive is None, "the second axis regressed five bands"
 
 
 # ── faster, and under the bar ────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_claim_reverted_on_a_reading_above_the_kept_tree_s_says_so():
     """What collects such changes (a kernel lane's booked stage) reads it from the row: the reason's words were the
@@ -232,25 +257,32 @@ def test_a_claim_reverted_on_a_reading_above_the_kept_tree_s_says_so():
     win = dict(claim_class="B")
     r = run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(**win))
     assert r.verdict == "REVERT" and r.under_bar == {"delta_pct": 1.5, "bar_pct": 3.0, "band_pct": 1.0}
-    assert run_gate(OBJ, Reading(bench(100.4), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).under_bar["delta_pct"] == 0.4, (
-        "inside the band too: it read above, and the band is on the row for whoever weighs it")
-    assert run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(final=True, **win)).under_bar, "a second sample too"
+    assert (
+        run_gate(OBJ, Reading(bench(100.4), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar["delta_pct"]
+        == 0.4
+    ), "inside the band too: it read above, and the band is on the row for whoever weighs it"
+    assert run_gate(
+        OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(final=True, **win)
+    ).under_bar, "a second sample too"
     # Not a faster change under the bar: one that read below, a KEEP, wrong answers, and an intent with no bar.
     assert run_gate(OBJ, Reading(bench(99.2), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar is None
     assert run_gate(OBJ, Reading(bench(104.0), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar is None
-    wrong = run_gate(OBJ, Reading(bench(101.5), {"passed": False, "error": "expected 4, got 5"}, True), Kept(100.0),
-                     Claim(**win))
+    wrong = run_gate(
+        OBJ, Reading(bench(101.5), {"passed": False, "error": "expected 4, got 5"}, True), Kept(100.0), Claim(**win)
+    )
     assert wrong.verdict == "REVERT" and wrong.under_bar is None
-    assert run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(claim_class="A")).under_bar is None
+    assert (
+        run_gate(OBJ, Reading(bench(101.5), OK_CORRECTNESS, True), Kept(100.0), Claim(claim_class="A")).under_bar
+        is None
+    )
 
 
 def test_a_reading_at_the_kept_tree_s_is_not_above_it():
     """The edge of ``under_bar``: above the kept tree's, by any amount. At it, or below, the row says nothing."""
     win = dict(claim_class="B")
     assert run_gate(OBJ, Reading(bench(100.0), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar is None
-    assert run_gate(OBJ, Reading(bench(100.05), OK_CORRECTNESS, True), Kept(100.0),
-                    Claim(**win)).under_bar["delta_pct"] == 0.05
+    assert (
+        run_gate(OBJ, Reading(bench(100.05), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar["delta_pct"]
+        == 0.05
+    )
     assert run_gate(OBJ, Reading(bench(99.95), OK_CORRECTNESS, True), Kept(100.0), Claim(**win)).under_bar is None

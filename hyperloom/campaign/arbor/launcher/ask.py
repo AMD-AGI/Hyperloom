@@ -87,18 +87,20 @@ class Gate:
     def __init__(self, say, out, *, typed=None, full: bool = False, who: str | None = None):
         self.say, self.out, self.typed, self.full = say, out, typed, full
         self.who = _who() if who is None else who
-        self.shown = False            # the review was printed
+        self.shown = False  # the review was printed
         self.sent: str | None = None  # the id of a decision sent and not yet answered
-        self.settled = False          # the review's end was said
-        self.conflicts = False        # the conflict's command was named
+        self.settled = False  # the review's end was said
+        self.conflicts = False  # the conflict's command was named
 
     def poll(self, run) -> None:
         beat = run.heartbeat() or {}
         phase = beat.get("phase")
         if phase == "conflicts" and not self.conflicts:
             self.conflicts = True
-            self.say("the start waits for a skill conflict to be decided: "
-                     f"python3 -m arbor conflicts --session {run.session} show")
+            self.say(
+                "the start waits for a skill conflict to be decided: "
+                f"python3 -m arbor conflicts --session {run.session} show"
+            )
         if phase == "review" or (self.shown and not self.settled):
             self._review(run)
 
@@ -121,9 +123,12 @@ class Gate:
         """A review that is no longer pending: how it was settled, said once, when this gate had shown it."""
         if self.shown and not self.settled:
             self.settled = True
-            self.say(f"the review is {review.status}" + (f" by {review.by}" if review.by else "")
-                     + (f" ({review.note})" if review.note else "")
-                     + (f"; edited during the review: {', '.join(review.changed)}" if review.changed else ""))
+            self.say(
+                f"the review is {review.status}"
+                + (f" by {review.by}" if review.by else "")
+                + (f" ({review.note})" if review.note else "")
+                + (f"; edited during the review: {', '.join(review.changed)}" if review.changed else "")
+            )
 
     def _answered(self, run) -> None:
         """Arbor's answer to the decision this gate sent, once it is final; one that did not apply is said, and the
@@ -133,8 +138,10 @@ class Gate:
             return
         self.sent = None
         if answer.get("status") != "applied":
-            self.say(f"the decision was {answer.get('status')}: {answer.get('why') or 'no reason given'}. "
-                     "The review is still pending: `approve [note]` or `reject [note]`")
+            self.say(
+                f"the decision was {answer.get('status')}: {answer.get('why') or 'no reason given'}. "
+                "The review is still pending: `approve [note]` or `reject [note]`"
+            )
 
     def _decide(self, run) -> None:
         """A line a person typed, sent as the review's decision."""
@@ -166,5 +173,7 @@ class Gate:
             self.say(f"the review document is not there to show ({run.session / host.REVIEW_DOC})")
         if self.typed is not None:
             self.say("to decide: type `approve [note]` or `reject [note]` here")
-        self.say(f"to decide from another shell: python3 -m arbor review --session {run.session} approve|reject "
-                 "--note \"...\"  (or send a `review` message)")
+        self.say(
+            f"to decide from another shell: python3 -m arbor review --session {run.session} approve|reject "
+            '--note "..."  (or send a `review` message)'
+        )

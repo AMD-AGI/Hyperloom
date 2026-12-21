@@ -18,16 +18,17 @@ BASE = "--tensor-parallel-size 1 --max-num-seqs 64 --kv-cache-dtype auto"
 def test_a_weight_quantization_added_is_a_change():
     # BF16 weights served as FP8 per channel.
     assert precision.changes(BASE, BASE + " --quantization fp8_per_channel") == [
-        "--quantization: (not set) -> fp8_per_channel"]
+        "--quantization: (not set) -> fp8_per_channel"
+    ]
     assert precision.changes(BASE, BASE + " -q=mxfp4") == ["--quantization: (not set) -> mxfp4"]
 
 
 def test_removing_changing_or_reconfiguring_weight_precision_is_a_change():
     quantized = BASE + " --quantization fp8"
-    assert precision.changes(quantized, BASE)                                   # de-quantized
-    assert precision.changes(quantized, BASE + " --quantization mxfp8")        # another format
+    assert precision.changes(quantized, BASE)  # de-quantized
+    assert precision.changes(quantized, BASE + " --quantization mxfp8")  # another format
     assert precision.changes(BASE, BASE + " --quantization-config '{\"a\": 1}'")
-    assert precision.changes(BASE, BASE + " --online_quant_config '{\"global_quant_config\": \"ptpc_fp8\"}'")
+    assert precision.changes(BASE, BASE + ' --online_quant_config \'{"global_quant_config": "ptpc_fp8"}\'')
     assert precision.changes(BASE, BASE + " --dtype float16")
     assert precision.changes(BASE + " --model-path /models/a-bf16", BASE + " --model-path /models/a-fp8")
 
@@ -36,7 +37,7 @@ def test_intermediates_and_unchanged_weight_flags_are_not():
     assert precision.changes(BASE, BASE.replace("--kv-cache-dtype auto", "--kv-cache-dtype fp8")) == []
     assert precision.changes(BASE, BASE + " --enable-aiter-allreduce-fusion --attention-backend aiter") == []
     quantized = "--quantization fp8 " + BASE
-    assert precision.changes(quantized, BASE + " --quantization=fp8 --max-num-seqs 128") == []   # same weights
+    assert precision.changes(quantized, BASE + " --quantization=fp8 --max-num-seqs 128") == []  # same weights
 
 
 def test_the_harness_reads_the_last_commit_of_arbor_config(tmp_path):
@@ -61,12 +62,18 @@ def test_the_spellings_a_parser_reads_as_a_listed_flag():
     assert precision.changes(BASE, BASE + " -qfp8_per_channel") == ["--quantization: (not set) -> fp8_per_channel"]
     assert precision.changes(BASE, BASE + " --dty float16") == ["--dtype: (not set) -> float16"]
     assert precision.changes(BASE, BASE + " --quantization_config '{\"a\": 1}'") == [
-        "--quantization-config: (not set) -> {\"a\":1}"]
+        '--quantization-config: (not set) -> {"a":1}'
+    ]
     assert precision.changes(BASE, BASE + " --quantization-config.linear fp8_per_channel") == [
-        "--quantization-config: (not set) -> .linear fp8_per_channel"]
+        "--quantization-config: (not set) -> .linear fp8_per_channel"
+    ]
     # A prefix several listed flags share counts for each of them: the cautious reading.
     assert {c.split(":")[0] for c in precision.changes(BASE, BASE + " --quant fp8")} == {
-        "--quantization", "--quantization-config", "--quantization-param-path", "--quantize-and-serve"}
+        "--quantization",
+        "--quantization-config",
+        "--quantization-param-path",
+        "--quantize-and-serve",
+    }
 
 
 def test_one_setting_under_two_spellings_is_one_setting():
@@ -81,25 +88,30 @@ def test_the_flags_toolbox_added_and_the_overrides():
         assert precision.changes(BASE, f"{BASE} {flag}"), flag
     # An override that touches only the context length is not a precision change; one that names a dtype is.
     assert precision.changes(BASE, BASE + " --hf-overrides '{\"max_position_embeddings\": 65536}'") == []
-    assert precision.changes(BASE, BASE + " --hf-overrides '{\"torch_dtype\": \"float16\"}'") == [
-        "--hf-overrides (compression_config, dtype, quantization_config, torch_dtype): (not set) -> torch_dtype=\"float16\""]
-    assert precision.changes(BASE, BASE + " --json-model-override-args '{\"text_config\": {\"quantization_config\": {}}}'")
+    assert precision.changes(BASE, BASE + ' --hf-overrides \'{"torch_dtype": "float16"}\'') == [
+        '--hf-overrides (compression_config, dtype, quantization_config, torch_dtype): (not set) -> torch_dtype="float16"'
+    ]
+    assert precision.changes(
+        BASE, BASE + ' --json-model-override-args \'{"text_config": {"quantization_config": {}}}\''
+    )
     assert precision.changes(BASE, BASE + " --hf-overrides.torch_dtype float16")
     assert precision.changes(BASE, BASE + " --hf-overrides.rope_scaling.factor 2") == []
 
 
 def test_what_the_copy_of_toolbox_adds():
     """Arbor reads launches with Hyperloom toolbox's module; a few of its cases."""
-    assert precision.changes(BASE, BASE + " --mode speed") == []                         # an option, not a prefix
-    assert precision.changes(BASE, BASE + " --load-format safetensors") == []            # speed only
+    assert precision.changes(BASE, BASE + " --mode speed") == []  # an option, not a prefix
+    assert precision.changes(BASE, BASE + " --load-format safetensors") == []  # speed only
     assert precision.changes(BASE, BASE + " --load-format flash_rl") == ["--load-format: (not set) -> flash_rl"]
     assert precision.changes(BASE, BASE + " --hf-overrides '{\"compression_config\": {}}'")
     assert precision.changes(BASE, BASE + " --hf-overrides.x -qfp8") == [
-        "--hf-overrides.x -qfp8: read one way by vLLM and another by argparse (write --flag.key=value)"]
+        "--hf-overrides.x -qfp8: read one way by vLLM and another by argparse (write --flag.key=value)"
+    ]
 
 
 def test_the_copy_is_unedited():
     from pathlib import Path
+
     text = (Path(precision.__file__).parent / "weight_precision.py").read_text()
     assert text.startswith("# Copied from AMD-AGI/Hyperloom ") and "scripts/sync_weight_precision.py" in text
     # The header names the module by its path below Hyperloom's package, whose folder has had more than one name.

@@ -27,7 +27,7 @@ from arbor.tests.test_kb import NEEDS_COPY
 T0 = 1_794_000_000.0
 PACK = "agentx-test-c8"
 DIGEST = "sha256:" + "a" * 64
-FLAGS = "--max-model-len 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":2}'"
+FLAGS = '--max-model-len 4096 --speculative-config \'{"method":"mtp","num_speculative_tokens":2}\''
 
 
 def _iso(seconds: float) -> str:
@@ -44,26 +44,68 @@ def _lessons() -> list[dict]:
     scope = {"image": DIGEST, "concurrency": 8, "isl": None, "osl": None}
     return [
         {"iteration": 0, "decision": "BASELINE", "metric": 100.0, "change": "baseline measurement", "ts": T0 + 10},
-        {"iteration": 1, "decision": "KEEP", "verdict": "KEEP", "metric": 110.0, "secondary": 20.0, "booked": True,
-         "frontier": False, "change": "[A1] m-dir step 1 (WIN) — raise max-num-seqs", "tier": "config",
-         "claim_class": "B", "ts": T0 + 1000, "started": T0 + 100, "wall_s": 900.0, "scope": scope},
-        {"iteration": 2, "decision": "REVERT", "verdict": "REVERT", "metric": 0.0,
-         "change": "iteration 2 (agent error: claude exited 1)", "tier": "config", "claim_class": "A",
-         "ts": T0 + 2000, "started": T0 + 1100, "scope": scope},
-        {"iteration": 2, "decision": "ESCALATE", "change": "forced escalation to framework", "tier": "framework",
-         "ts": T0 + 2001},
-        {"iteration": 3, "decision": "KEEP", "verdict": "KEEP", "metric": 120.0, "change": "m-dir step 2",
-         "tier": "framework", "intent": "WIN", "ts": T0 + 4000, "started": T0 + 3100, "scope": scope},
+        {
+            "iteration": 1,
+            "decision": "KEEP",
+            "verdict": "KEEP",
+            "metric": 110.0,
+            "secondary": 20.0,
+            "booked": True,
+            "frontier": False,
+            "change": "[A1] m-dir step 1 (WIN) — raise max-num-seqs",
+            "tier": "config",
+            "claim_class": "B",
+            "ts": T0 + 1000,
+            "started": T0 + 100,
+            "wall_s": 900.0,
+            "scope": scope,
+        },
+        {
+            "iteration": 2,
+            "decision": "REVERT",
+            "verdict": "REVERT",
+            "metric": 0.0,
+            "change": "iteration 2 (agent error: claude exited 1)",
+            "tier": "config",
+            "claim_class": "A",
+            "ts": T0 + 2000,
+            "started": T0 + 1100,
+            "scope": scope,
+        },
+        {
+            "iteration": 2,
+            "decision": "ESCALATE",
+            "change": "forced escalation to framework",
+            "tier": "framework",
+            "ts": T0 + 2001,
+        },
+        {
+            "iteration": 3,
+            "decision": "KEEP",
+            "verdict": "KEEP",
+            "metric": 120.0,
+            "change": "m-dir step 2",
+            "tier": "framework",
+            "intent": "WIN",
+            "ts": T0 + 4000,
+            "started": T0 + 3100,
+            "scope": scope,
+        },
     ]
 
 
 def _trace() -> list[dict]:
     worker = f"# {PACK} — iteration\n- Best: 110.0\n"
     rows = []
-    for sid, t, prompt in (("w1", T0 + 120, f"# {PACK} — iteration\n- Best: 100.0\n"), ("w2", T0 + 1200, worker),
-                           ("c1", T0 + 800, "# Arbor Critic\nreview")):
-        rows += [{"ts": _iso(t), "event": "user_prompt", "claude_session_id": sid, "prompt": prompt},
-                 {"ts": _iso(t + 50), "event": "turn_end", "claude_session_id": sid}]
+    for sid, t, prompt in (
+        ("w1", T0 + 120, f"# {PACK} — iteration\n- Best: 100.0\n"),
+        ("w2", T0 + 1200, worker),
+        ("c1", T0 + 800, "# Arbor Critic\nreview"),
+    ):
+        rows += [
+            {"ts": _iso(t), "event": "user_prompt", "claude_session_id": sid, "prompt": prompt},
+            {"ts": _iso(t + 50), "event": "turn_end", "claude_session_id": sid},
+        ]
     return rows
 
 
@@ -77,28 +119,63 @@ def session(tmp_path: Path) -> Path:
     bench.write_text("#!/bin/sh\necho bench\n")
     digests = {f"/arbor/packs/{PACK}/validator/bench.sh": hashlib.sha256(bench.read_bytes()).hexdigest()}
     (root / "reports" / "trace").mkdir(parents=True)
-    (root / "session.json").write_text(json.dumps({
-        "identity": "inference:agentx:mi355x:vllm:fp4:testmodel:c8:tp1:tput", "pack_name": PACK,
-        "metric_name": "total_throughput_per_gpu", "metric_unit": "tok/s/GPU", "metric_direction": "max",
-        "baseline": 100.0, "baseline_secondary": 18.0, "workload_kind": "serving", "start_epoch": T0,
-        "validator_digests": digests, "lessons": _lessons(), "best_metric": 120.0}))
-    (root / "reports" / "trace" / "meta.json").write_text(json.dumps({"config": {
-        "model_name": "org/TestModel", "framework": "vllm", "tp": 1, "concurrency": 8, "gpu_ids": "0",
-        "server_flags": FLAGS, "server_env": {"PRECISION": "fp4", "DURATION": "600"}}}))
+    (root / "session.json").write_text(
+        json.dumps(
+            {
+                "identity": "inference:agentx:mi355x:vllm:fp4:testmodel:c8:tp1:tput",
+                "pack_name": PACK,
+                "metric_name": "total_throughput_per_gpu",
+                "metric_unit": "tok/s/GPU",
+                "metric_direction": "max",
+                "baseline": 100.0,
+                "baseline_secondary": 18.0,
+                "workload_kind": "serving",
+                "start_epoch": T0,
+                "validator_digests": digests,
+                "lessons": _lessons(),
+                "best_metric": 120.0,
+            }
+        )
+    )
+    (root / "reports" / "trace" / "meta.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "model_name": "org/TestModel",
+                    "framework": "vllm",
+                    "tp": 1,
+                    "concurrency": 8,
+                    "gpu_ids": "0",
+                    "server_flags": FLAGS,
+                    "server_env": {"PRECISION": "fp4", "DURATION": "600"},
+                }
+            }
+        )
+    )
     _jsonl(root / "reports" / "trace" / "events.jsonl", _trace())
-    _jsonl(root / "ledger.jsonl", [
-        {"id": "h1", "type": "ASSUMPTION", "claim": "more seqs help", "iteration": 1, "ts": T0 + 500},
-        {"id": "f1", "type": "FACT", "claim": "seqs capped at 64", "evidence": "eval/eval_seqs.json", "iteration": 1,
-         "ts": T0 + 900},
-    ])
+    _jsonl(
+        root / "ledger.jsonl",
+        [
+            {"id": "h1", "type": "ASSUMPTION", "claim": "more seqs help", "iteration": 1, "ts": T0 + 500},
+            {
+                "id": "f1",
+                "type": "FACT",
+                "claim": "seqs capped at 64",
+                "evidence": "eval/eval_seqs.json",
+                "iteration": 1,
+                "ts": T0 + 900,
+            },
+        ],
+    )
     _jsonl(root / "lifecycle.jsonl", [{"at": _iso(T0 + 3000), "kind": "event", "name": "end"}])
     (root / "directions.json").write_text(json.dumps({"directions": [{"id": "m-dir"}]}))
     it1 = root / "iter_1"
     it1.mkdir()
     (it1 / "patch.diff").write_text("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n")
     (it1 / "bench_output.json").write_text(json.dumps({"total_throughput_per_gpu": 110.0, "output_throughput": 9.0}))
-    (it1 / "agg_test.json").write_text(json.dumps({"hw": "mi355x", "dataset": {"hf_dataset_name": "org/traces"},
-                                                   "scenario_type": "agentic-coding"}))
+    (it1 / "agg_test.json").write_text(
+        json.dumps({"hw": "mi355x", "dataset": {"hf_dataset_name": "org/traces"}, "scenario_type": "agentic-coding"})
+    )
     (root / "iter_2").mkdir()
     (root / "iter_2" / "patch.diff").write_text("reverted change\n")
     return root
@@ -150,8 +227,10 @@ def test_agent_error_placeholder_and_annotations(session, tmp_path):
 
 
 def test_a_record_carries_its_iterations_knowledge_searches_and_the_campaigns_plan(session, tmp_path):
-    searches = [{"ts": iso(T0 + 120), "iteration": 1, "verb": "find", "query": "fp8 gemm", "hits": ["kf@abc:a.md#L1-9"]},
-                {"ts": iso(T0 + 1200), "iteration": 2, "verb": "get", "query": "kf@abc:b.md#L4-6"}]
+    searches = [
+        {"ts": iso(T0 + 120), "iteration": 1, "verb": "find", "query": "fp8 gemm", "hits": ["kf@abc:a.md#L1-9"]},
+        {"ts": iso(T0 + 1200), "iteration": 2, "verb": "get", "query": "kf@abc:b.md#L4-6"},
+    ]
     (session / "knowledge").mkdir()
     (session / "knowledge" / "queries.jsonl").write_text("".join(json.dumps(q) + "\n" for q in searches))
     files._queries_by_iteration.cache_clear()
@@ -169,8 +248,10 @@ def test_a_record_carries_its_iterations_knowledge_searches_and_the_campaigns_pl
 
 def test_campaign_log_takes_precedence(session, tmp_path):
     log = tmp_path / "campaign.log"
-    log.write_text("[arbor] === Iteration 2 ===\n[arbor] tier=config best=111.5 null_streak=0\n"
-                   "[arbor] Critic: APPROVE — fine\n[arbor] Gate: REVERT (A) — slower\n")
+    log.write_text(
+        "[arbor] === Iteration 2 ===\n[arbor] tier=config best=111.5 null_streak=0\n"
+        "[arbor] Critic: APPROVE — fine\n[arbor] Gate: REVERT (A) — slower\n"
+    )
     assert read_campaign_logs([log])[2].best == 111.5
     u = _units(session, tmp_path, campaign_logs=[log])["iter_2"]
     assert u["baseline"]["best_before"] == 111.5
@@ -181,8 +262,9 @@ def test_campaign_log_takes_precedence(session, tmp_path):
 def test_resume_leaves_final_records_unchanged(session, tmp_path):
     before = _units(session, tmp_path)
     data = json.loads((session / "session.json").read_text())
-    data["lessons"].append({"iteration": 4, "decision": "REVERT", "metric": 115.0, "change": "x",
-                            "ts": T0 + 6000, "started": T0 + 5000})
+    data["lessons"].append(
+        {"iteration": 4, "decision": "REVERT", "metric": 115.0, "change": "x", "ts": T0 + 6000, "started": T0 + 5000}
+    )
     (session / "session.json").write_text(json.dumps(data))
     with (session / "lifecycle.jsonl").open("a") as out:
         out.write(json.dumps({"at": _iso(T0 + 7000), "kind": "event", "name": "end"}) + "\n")
@@ -217,10 +299,13 @@ def test_cli_as_an_end_callback_waits_for_the_campaign_s_end(session, tmp_path, 
 
 
 def test_objective_table():
-    assert objective_of({"metric_name": "output_throughput", "metric_unit": "tok/s/chip"}) == \
-        "output_throughput_per_gpu@v1"
-    assert objective_of({"metric_name": "total_throughput", "metric_unit": "tok/s/GPU"}) == \
-        "total_throughput_per_gpu@v1"
+    assert (
+        objective_of({"metric_name": "output_throughput", "metric_unit": "tok/s/chip"})
+        == "output_throughput_per_gpu@v1"
+    )
+    assert (
+        objective_of({"metric_name": "total_throughput", "metric_unit": "tok/s/GPU"}) == "total_throughput_per_gpu@v1"
+    )
     assert objective_of({"metric_name": "total_throughput", "metric_unit": "tok/s"}) is None
     assert objective_of({"metric_name": "score", "metric_unit": SCORE_UNIT}) == "score_vs_target@v1"
     # another pack's metric named score, without the target-score unit, is not this objective
@@ -228,7 +313,7 @@ def test_objective_table():
     assert objective_of({"metric_name": "score"}) is None
 
 
-SCORE_UNIT = "min(total/1000, intvty_p90/200); sqrt of the product once both >= 1"     # a made-up target
+SCORE_UNIT = "min(total/1000, intvty_p90/200); sqrt of the product once both >= 1"  # a made-up target
 
 
 def _as_score_campaign(session: Path) -> None:
@@ -243,9 +328,21 @@ def _as_score_campaign(session: Path) -> None:
     events = session / "reports" / "trace" / "events.jsonl"  # the worker prompts' "- Best:" lines, as ratios too
     text = events.read_text().replace("- Best: 100.0", "- Best: 1.0")
     events.write_text(text.replace("- Best: 110.0", "- Best: 1.1"))
-    (session / "iter_1" / "bench_output.json").write_text(json.dumps({
-        "total_throughput_per_gpu": 1100.0, "output_throughput": 20.0, "intvty_p50": 260.0, "intvty_p90": 240.0,
-        "r_t": 1.1, "r_i": 1.2, "score_T": 1000.0, "score_I": 200.0, "score": 1.1}))
+    (session / "iter_1" / "bench_output.json").write_text(
+        json.dumps(
+            {
+                "total_throughput_per_gpu": 1100.0,
+                "output_throughput": 20.0,
+                "intvty_p50": 260.0,
+                "intvty_p90": 240.0,
+                "r_t": 1.1,
+                "r_i": 1.2,
+                "score_T": 1000.0,
+                "score_I": 200.0,
+                "score": 1.1,
+            }
+        )
+    )
 
 
 def test_a_score_campaign_reads_its_score_terms_and_targets(session, tmp_path):
@@ -262,8 +359,10 @@ def test_a_score_campaign_reads_its_score_terms_and_targets(session, tmp_path):
     # an iteration that measured nothing has no ratios; its targets are the ones session.json metric_unit states
     extra2 = units["iter_2"]["provenance"]["extra"]
     assert extra2["score_r_t"] is None and units["iter_2"]["outcome"]["score"] is None
-    assert (extra2["score_target_total_throughput_per_gpu"], extra2["score_target_p90_interactivity"]) == \
-        (1000.0, 200.0)
+    assert (extra2["score_target_total_throughput_per_gpu"], extra2["score_target_p90_interactivity"]) == (
+        1000.0,
+        200.0,
+    )
 
 
 def test_another_objective_carries_no_score_terms(session, tmp_path):
@@ -353,15 +452,23 @@ def _with_transcript(session: Path, tmp_path: Path, text: str) -> Path:
 
 def test_a_file_with_a_credential_is_left_out_and_the_record_says_why(session, tmp_path):
     usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 900}
-    _with_transcript(session, tmp_path, json.dumps({"message": {"model": "m1", "usage": usage}}) + "\n"
-                     + json.dumps({"tool_result": f"ANTHROPIC_API_KEY={FAKE_KEY}"}) + "\n")
+    _with_transcript(
+        session,
+        tmp_path,
+        json.dumps({"message": {"model": "m1", "usage": usage}})
+        + "\n"
+        + json.dumps({"tool_result": f"ANTHROPIC_API_KEY={FAKE_KEY}"})
+        + "\n",
+    )
     summary = kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]))
     manifest = json.loads((tmp_path / "out" / "files" / "iter_1" / "arbor-iteration.json").read_text())
     left = [o for o in manifest["omitted"] if o["path"] == "claude/w1.jsonl"]
     assert left and left[0]["why"] == "credential-shaped values" and "line 2" in left[0]["found"][0]
     assert FAKE_KEY not in json.dumps(manifest) and FAKE_KEY not in json.dumps(summary)
-    assert all("w1.jsonl" not in p for p in json.loads((tmp_path / "out" / "arbor-kb-export.json").read_text())
-               ["units"][0]["raw_logs"])
+    assert all(
+        "w1.jsonl" not in p
+        for p in json.loads((tmp_path / "out" / "arbor-kb-export.json").read_text())["units"][0]["raw_logs"]
+    )
     assert any("claude/w1.jsonl left out" in w for w in summary["warnings"])
 
 
@@ -376,8 +483,9 @@ def test_usage_is_four_counts_not_one_sum(session, tmp_path):
 
 def test_rows_with_a_credential_keep_the_record_out(session, tmp_path):
     with (session / "ledger.jsonl").open("a") as out:
-        out.write(json.dumps({"id": "f9", "type": "FACT", "claim": f"key {FAKE_KEY}", "iteration": 1,
-                              "ts": T0 + 950}) + "\n")
+        out.write(
+            json.dumps({"id": "f9", "type": "FACT", "claim": f"key {FAKE_KEY}", "iteration": 1, "ts": T0 + 950}) + "\n"
+        )
     u = _units(session, tmp_path)["iter_1"]
     assert u["excluded"].startswith("the iteration's own rows") and FAKE_KEY not in u["excluded"]
 
@@ -386,15 +494,17 @@ def test_a_host_bench_and_keeps_are_stored_and_other_runs_keep_their_requests(se
     host = session / "iter_1" / "host_bench" / "run1"
     (host / "client" / "aiperf_artifacts").mkdir(parents=True)
     (host / "report.json").write_text('{"ok": true}\n')
-    request = {"metadata": {"benchmark_phase": "profiling", "request_start_ns": 5, "was_cancelled": False,
-                            "worker_id": "w"},
-               "metrics": {"time_to_first_token": {"value": 1.5, "unit": "ms"}, "http_req_total": {"value": 2}}}
+    request = {
+        "metadata": {"benchmark_phase": "profiling", "request_start_ns": 5, "was_cancelled": False, "worker_id": "w"},
+        "metrics": {"time_to_first_token": {"value": 1.5, "unit": "ms"}, "http_req_total": {"value": 2}},
+    }
     (host / "client" / "aiperf_artifacts" / "profile_export.jsonl").write_text(json.dumps(request) + "\n")
     (session / "keeps" / "0001").mkdir(parents=True)
     (session / "keeps" / "0001" / "keep.json").write_text(json.dumps({"number": 1, "iteration": 1}))
     (session / "iter_2" / "agentic_run" / "aiperf_artifacts").mkdir(parents=True)
     (session / "iter_2" / "agentic_run" / "aiperf_artifacts" / "profile_export.jsonl").write_text(
-        json.dumps(request) + "\n")
+        json.dumps(request) + "\n"
+    )
     export(session, tmp_path / "out", Sources([tmp_path / "packs"]))
     files = tmp_path / "out" / "files"
     m1 = {f["path"]: f for f in json.loads((files / "iter_1" / "arbor-iteration.json").read_text())["files"]}
@@ -404,8 +514,10 @@ def test_a_host_bench_and_keeps_are_stored_and_other_runs_keep_their_requests(se
     slim = m2["iter_2/agentic_run/aiperf_artifacts/profile_export.jsonl"]
     assert slim["reduced"] == "overseer-requests.v1" and slim["original_bytes"] > slim["bytes"]
     row = json.loads((files / "iter_2/agentic_run/aiperf_artifacts/profile_export.jsonl").read_text())
-    assert row == {"metadata": {"benchmark_phase": "profiling", "request_start_ns": 5, "was_cancelled": False},
-                   "metrics": {"time_to_first_token": {"value": 1.5}}}
+    assert row == {
+        "metadata": {"benchmark_phase": "profiling", "request_start_ns": 5, "was_cancelled": False},
+        "metrics": {"time_to_first_token": {"value": 1.5}},
+    }
 
 
 def test_a_bar_replay_that_disagrees_with_arbor_fails_loudly(session, tmp_path, monkeypatch, capsys):
@@ -413,8 +525,10 @@ def test_a_bar_replay_that_disagrees_with_arbor_fails_loudly(session, tmp_path, 
     data["best_metric"] = 999.0
     (session / "session.json").write_text(json.dumps(data))
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"),
-                 "--pack-root", str(tmp_path / "packs")]) == 1
+    assert (
+        main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root", str(tmp_path / "packs")])
+        == 1
+    )
     assert "disagrees with session.json best_metric 999.0" in capsys.readouterr().err
 
 
@@ -426,8 +540,12 @@ def test_an_end_journaled_in_whole_seconds_covers_a_row_written_in_the_same_seco
     last["ts"] = T0 + 4000.7
     (session / "session.json").write_text(json.dumps(data))
     with (session / "lifecycle.jsonl").open("a") as out:
-        out.write(json.dumps({"at": "2026-11-11T00:00:00Z", "kind": "event", "name": "end"}).replace(
-            "2026-11-11T00:00:00Z", _iso(T0 + 4000).split(".")[0].split("+")[0] + "Z") + "\n")
+        out.write(
+            json.dumps({"at": "2026-11-11T00:00:00Z", "kind": "event", "name": "end"}).replace(
+                "2026-11-11T00:00:00Z", _iso(T0 + 4000).split(".")[0].split("+")[0] + "Z"
+            )
+            + "\n"
+        )
     units = _units(session, tmp_path)
     assert units["iter_3"]["excluded"] is None
 
@@ -446,8 +564,7 @@ def test_without_trace_meta_the_config_comes_from_the_invocation(session, tmp_pa
     assert (ident["model"], ident["framework"], ident["conc"], ident["tp"]) == ("org/TestModel", "vllm", 8.0, 1.0)
 
 
-def test_the_summary_is_kept_beside_the_export_since_a_callback_s_output_goes_nowhere(session, tmp_path,
-                                                                                     monkeypatch):
+def test_the_summary_is_kept_beside_the_export_since_a_callback_s_output_goes_nowhere(session, tmp_path, monkeypatch):
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
     summary = kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]))
     kept = json.loads((tmp_path / "out" / kb.SUMMARY).read_text())
@@ -487,7 +604,9 @@ def _as_p90_campaign(session: Path, metric: str = "p90_interactivity") -> None:
     doc = json.loads((session / "session.json").read_text())
     doc.update(metric_name=metric, metric_unit="tok/s/user")
     (session / "session.json").write_text(json.dumps(doc))
-    (session / "iter_1" / "bench_output.json").write_text(json.dumps({metric: 110.0, "total_throughput_per_gpu": 900.0}))
+    (session / "iter_1" / "bench_output.json").write_text(
+        json.dumps({metric: 110.0, "total_throughput_per_gpu": 900.0})
+    )
 
 
 @pytest.mark.parametrize("metric", ["p90_interactivity", "intvty_p90"])
@@ -499,14 +618,17 @@ def test_a_p90_interactivity_campaign_is_the_p90_objective_and_reads_it(session,
 
 
 def test_every_other_objective_row_reads_as_before():
-    table = {("output_throughput", "tok/s/chip"): "output_throughput_per_gpu@v1",
-             ("output_throughput", "tok/s/GPU"): "output_throughput_per_gpu@v1",
-             ("total_throughput_per_gpu", None): "total_throughput_per_gpu@v1",
-             ("total_throughput", "tok/s/GPU"): "total_throughput_per_gpu@v1",
-             ("p50_interactivity", None): "p50_interactivity@v1",
-             ("mean_interactivity", None): "mean_interactivity@v1",
-             ("score", SCORE_UNIT): "score_vs_target@v1",
-             ("intvty_p50", None): None, ("p99_interactivity", None): None}
+    table = {
+        ("output_throughput", "tok/s/chip"): "output_throughput_per_gpu@v1",
+        ("output_throughput", "tok/s/GPU"): "output_throughput_per_gpu@v1",
+        ("total_throughput_per_gpu", None): "total_throughput_per_gpu@v1",
+        ("total_throughput", "tok/s/GPU"): "total_throughput_per_gpu@v1",
+        ("p50_interactivity", None): "p50_interactivity@v1",
+        ("mean_interactivity", None): "mean_interactivity@v1",
+        ("score", SCORE_UNIT): "score_vs_target@v1",
+        ("intvty_p50", None): None,
+        ("p99_interactivity", None): None,
+    }
     assert {k: objective_of({"metric_name": k[0], "metric_unit": k[1]}) for k in table} == table
 
 
@@ -574,8 +696,22 @@ def test_a_validator_pinned_inside_the_pack_must_still_be_the_pack_copy_s_own(se
 def test_the_manual_command_takes_validator_roots(session, tmp_path, monkeypatch, capsys):
     root = _pinned_outside(session, tmp_path)
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root",
-                 str(tmp_path / "packs"), "--validator-root", str(root)]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--validator-root",
+                str(root),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["checks"]["pack"] == "linked"
 
 
@@ -584,11 +720,29 @@ def test_the_manual_commands_three_lists_each_reach_the_export_as_themselves(ses
     pack is linked only through the first and the last, and the bar is the log's only through the second."""
     root = _pinned_outside(session, tmp_path)
     log = tmp_path / "campaign.log"
-    log.write_text("[arbor] === Iteration 2 ===\n[arbor] tier=config best=111.5 null_streak=0\n"
-                   "[arbor] Critic: APPROVE — fine\n[arbor] Gate: REVERT (A) — slower\n")
+    log.write_text(
+        "[arbor] === Iteration 2 ===\n[arbor] tier=config best=111.5 null_streak=0\n"
+        "[arbor] Critic: APPROVE — fine\n[arbor] Gate: REVERT (A) — slower\n"
+    )
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root",
-                 str(tmp_path / "packs"), "--campaign-log", str(log), "--validator-root", str(root)]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--campaign-log",
+                str(log),
+                "--validator-root",
+                str(root),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["checks"]["pack"] == "linked"
     document = json.loads((tmp_path / "out" / kb.DOCUMENT).read_text())
     [second] = [u for u in document["units"] if u["unit_id"].endswith("iter_2")]
@@ -653,11 +807,11 @@ def _restate(session: Path, identity: str, config: dict | None = None, hw: str |
     (session / "iter_1" / "agg_test.json").write_text(json.dumps({**agg, **({"hw": hw} if hw else {})}))
 
 
-ARBOR_FORMS = {   # identity string -> (bench, gpu), as main reads them; the config has no gpu_type
+ARBOR_FORMS = {  # identity string -> (bench, gpu), as main reads them; the config has no gpu_type
     "inference:agentx:mi355x:vllm:fp4:testmodel:c8:tp1:tput": ("agentx", "mi355x"),
     "inference:agentx:mi355x:vllm:fp4:testmodel": ("agentx", "mi355x"),
     "plan:8k1k:mi350x:vllm:bf16:testmodel:c8:tp1": ("8k1k", "mi350x"),
-    "site:1k1k:mi300x:vllm:fp8:testmodel": ("1k1k", "mi300x"),            # another first word, the framework 4th
+    "site:1k1k:mi300x:vllm:fp8:testmodel": ("1k1k", "mi300x"),  # another first word, the framework 4th
 }
 
 
@@ -669,10 +823,20 @@ def test_an_arbor_identity_reads_as_it_always_did(session, tmp_path, name):
     _restate(session, name, {"bench_script": "/arbor/packs/p/validator/bench_quick.sh"}, hw="mi325x")
     u = _units(session, tmp_path / "restated")["iter_1"]
     bench, gpu = ARBOR_FORMS[name]
-    assert u["identity"] == {"gpu": gpu, "num_gpus": 1.0, "image": DIGEST, "model": "org/TestModel",
-                             "precision": "fp4", "tp": 1.0, "framework": "vllm", "bench": bench, "conc": 8.0}
+    assert u["identity"] == {
+        "gpu": gpu,
+        "num_gpus": 1.0,
+        "image": DIGEST,
+        "model": "org/TestModel",
+        "precision": "fp4",
+        "tp": 1.0,
+        "framework": "vllm",
+        "bench": bench,
+        "conc": 8.0,
+    }
     assert u["run_id"] == f"{name}@{int(T0)}" and sorted(u["provenance"]["extra"]) == sorted(
-        before["provenance"]["extra"]), "no key is added: absent, not null"
+        before["provenance"]["extra"]
+    ), "no key is added: absent, not null"
 
 
 def test_an_identity_without_its_kind_reads_by_its_two_anchors(session, tmp_path):
@@ -684,14 +848,17 @@ def test_an_identity_without_its_kind_reads_by_its_two_anchors(session, tmp_path
     assert u["run_id"] == f"agentx:mi355x:vllm:fp4:testmodel:c8:tp1:tput@{int(T0)}", "the run id is not rewritten"
 
 
-@pytest.mark.parametrize("name", [
-    "abtool:testmodel:c8_point:run-0001",          # a runner's own run name: by position bench = the model
-    "tool:testmodel:vllm:run-0001",                  # the framework third, and no c<concurrency>: not the form
-    "agentx:mi355x:vllm:fp4:testmodel:c16:tp1",      # c16 is not the config's concurrency (8)
-    "agentx:mi355x:VLLM:fp4:testmodel:c8:tp1",       # the framework compared exactly
-    "agentx:mi355x:vllm:c8",                         # c<N> as the fourth field does not count
-    "tool:testmodel:vllm:run-0001:c8",               # a tool's name, the framework third, c<N> right after: not read
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "abtool:testmodel:c8_point:run-0001",  # a runner's own run name: by position bench = the model
+        "tool:testmodel:vllm:run-0001",  # the framework third, and no c<concurrency>: not the form
+        "agentx:mi355x:vllm:fp4:testmodel:c16:tp1",  # c16 is not the config's concurrency (8)
+        "agentx:mi355x:VLLM:fp4:testmodel:c8:tp1",  # the framework compared exactly
+        "agentx:mi355x:vllm:c8",  # c<N> as the fourth field does not count
+        "tool:testmodel:vllm:run-0001:c8",  # a tool's name, the framework third, c<N> right after: not read
+    ],
+)
 def test_a_string_of_no_known_form_gives_no_field(session, tmp_path, name):
     _restate(session, name)
     u = _units(session, tmp_path)["iter_1"]
@@ -711,8 +878,9 @@ def test_a_stated_gpu_is_stored_as_every_other_source_of_it_is_and_a_blank_one_i
     """--gpu ' MI355X ' is stored mi355x, as a config's gpu_type MI355X is; a stated bench is stripped, and one of
     spaces is no value (a record is never replaced: a spelling stays)."""
     _restate(session, "abtool:testmodel:c8_point:run-0001", hw=None)
-    doc = export(session, tmp_path / "out", Sources([tmp_path / "packs"]),
-                 stated={"bench": " agentx ", "gpu": " MI355X "})
+    doc = export(
+        session, tmp_path / "out", Sources([tmp_path / "packs"]), stated={"bench": " agentx ", "gpu": " MI355X "}
+    )
     u = {x["unit_id"].split("/")[-1]: x for x in doc["units"]}["iter_1"]
     assert (u["identity"]["bench"], u["identity"]["gpu"]) == ("agentx", "mi355x")
     doc = export(session, tmp_path / "out2", Sources([tmp_path / "packs"]), stated={"bench": " ", "gpu": "mi355x"})
@@ -728,13 +896,15 @@ def test_a_stated_value_never_replaces_one_a_source_holds(session, tmp_path):
 
 
 def test_the_summary_shows_the_stated_values_and_a_missing_bench_with_the_script_s_name_as_a_hint(session, tmp_path):
-    _restate(session, "abtool:testmodel:c8_point:run-0001",
-             {"bench_script": "/arbor/packs/agentx/validator/bench_agentx.sh"})
+    _restate(
+        session, "abtool:testmodel:c8_point:run-0001", {"bench_script": "/arbor/packs/agentx/validator/bench_agentx.sh"}
+    )
     said = kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]), dry_run=True)
     assert "--bench" in said["bench_missing"] and "suggests `agentx`" in said["bench_missing"]
     assert "stated" not in said
-    said = kb.run(session, tmp_path / "out2", kb.Sources([tmp_path / "packs"]), dry_run=True,
-                  stated={"bench": "agentx"})
+    said = kb.run(
+        session, tmp_path / "out2", kb.Sources([tmp_path / "packs"]), dry_run=True, stated={"bench": "agentx"}
+    )
     assert said["stated"] == {"bench": {"value": "agentx", "records": 3}} and "bench_missing" not in said
 
 
@@ -758,8 +928,24 @@ def test_a_record_without_bench_or_gpu_is_not_collected_and_the_mapping_says_why
 def test_the_manual_command_takes_bench_and_gpu_and_the_export_marks_them(session, tmp_path, monkeypatch, capsys):
     _restate(session, "abtool:testmodel:c8_point:run-0001", hw=None)
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root",
-                 str(tmp_path / "packs"), "--bench", "agentx", "--gpu", "mi355x"]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--bench",
+                "agentx",
+                "--gpu",
+                "mi355x",
+            ]
+        )
+        == 0
+    )
     summary = json.loads(capsys.readouterr().out)
     assert summary["stated"]["gpu"] == {"value": "mi355x", "records": 3}
     doc = json.loads((tmp_path / "out" / "arbor-kb-export.json").read_text())
@@ -770,8 +956,9 @@ def test_the_manual_command_takes_bench_and_gpu_and_the_export_marks_them(sessio
 @NEEDS_COPY
 def test_a_record_with_a_bench_and_no_gpu_is_not_collected_and_the_mapping_says_why(session, tmp_path):
     _restate(session, "abtool:testmodel:c8_point:run-0001", hw=None)
-    summary = kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]), dry_run=True,
-                     stated={"bench": "agentx"})
+    summary = kb.run(
+        session, tmp_path / "out", kb.Sources([tmp_path / "packs"]), dry_run=True, stated={"bench": "agentx"}
+    )
     assert summary["collect"]["status"] == "dry_run", summary["collect"]
     receipt = json.loads((tmp_path / "out" / kb.RECEIPT).read_text())
     assert receipt["counts"]["collected"] == 0
@@ -784,13 +971,15 @@ def test_an_uploader_states_a_precision_no_source_holds_and_never_one_a_source_h
     """server_env has no PRECISION and the string is of no known form: --precision fills it, marked; with PRECISION
     in server_env (the fixture's fp4) a stated one is not taken."""
     _restate(session, "abtool:testmodel:c8_point:run-0001", {"server_env": {"DURATION": "600"}})
-    doc = export(session, tmp_path / "out", Sources([tmp_path / "packs"]),
-                 stated={"bench": "agentx", "precision": " fp8 "})
+    doc = export(
+        session, tmp_path / "out", Sources([tmp_path / "packs"]), stated={"bench": "agentx", "precision": " fp8 "}
+    )
     u = {x["unit_id"].split("/")[-1]: x for x in doc["units"]}["iter_1"]
     assert u["identity"]["precision"] == "fp8" and u["provenance"]["extra"]["identity_stated"] == "bench,precision"
     _restate(session, "abtool:testmodel:c8_point:run-0001", {"server_env": {"PRECISION": "fp4"}})
-    doc = export(session, tmp_path / "out2", Sources([tmp_path / "packs"]),
-                 stated={"bench": "agentx", "precision": "fp8"})
+    doc = export(
+        session, tmp_path / "out2", Sources([tmp_path / "packs"]), stated={"bench": "agentx", "precision": "fp8"}
+    )
     u = {x["unit_id"].split("/")[-1]: x for x in doc["units"]}["iter_1"]
     assert u["identity"]["precision"] == "fp4" and u["provenance"]["extra"]["identity_stated"] == "bench"
 
@@ -798,8 +987,26 @@ def test_an_uploader_states_a_precision_no_source_holds_and_never_one_a_source_h
 def test_the_manual_command_takes_precision(session, tmp_path, monkeypatch, capsys):
     _restate(session, "abtool:testmodel:c8_point:run-0001", {"server_env": {"DURATION": "600"}}, hw=None)
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root", str(tmp_path / "packs"),
-                 "--bench", "agentx", "--gpu", "mi355x", "--precision", "fp8"]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--bench",
+                "agentx",
+                "--gpu",
+                "mi355x",
+                "--precision",
+                "fp8",
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["stated"]["precision"] == {"value": "fp8", "records": 3}
 
 
@@ -809,12 +1016,22 @@ def test_a_session_with_no_precision_anywhere_is_collected_once_all_three_are_st
     and the mapping's reason names precision among what may be stated; with precision stated too, the final records
     are."""
     _restate(session, "serve:agentx:mi355x:sglang:fp4:testmodel:c8", {"server_env": {"DURATION": "600"}}, hw=None)
-    kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]), dry_run=True,
-           stated={"bench": "agentx", "gpu": "mi355x"})
+    kb.run(
+        session,
+        tmp_path / "out",
+        kb.Sources([tmp_path / "packs"]),
+        dry_run=True,
+        stated={"bench": "agentx", "gpu": "mi355x"},
+    )
     receipt = json.loads((tmp_path / "out" / kb.RECEIPT).read_text())
     assert receipt["counts"]["collected"] == 0 and "--precision" in json.dumps(receipt["skipped"])
-    kb.run(session, tmp_path / "out2", kb.Sources([tmp_path / "packs"]), dry_run=True,
-           stated={"bench": "agentx", "gpu": "mi355x", "precision": "fp4"})
+    kb.run(
+        session,
+        tmp_path / "out2",
+        kb.Sources([tmp_path / "packs"]),
+        dry_run=True,
+        stated={"bench": "agentx", "gpu": "mi355x", "precision": "fp4"},
+    )
     receipt = json.loads((tmp_path / "out2" / kb.RECEIPT).read_text())
     assert receipt["counts"]["collected"] == 2 and receipt["counts"]["errors"] == 0, receipt.get("skipped")
 
@@ -823,9 +1040,19 @@ def test_a_session_with_no_precision_anywhere_is_collected_once_all_three_are_st
 def _rows(response_id: str, model: str, usage: dict, blocks: int) -> list[dict]:
     """One assistant response as Claude Code writes it: a row per content block, each with the response's id, model
     and usage (made-up values)."""
-    return [{"type": "assistant", "message": {"id": response_id, "model": model, "role": "assistant", "usage": usage,
-                                               "content": [{"type": "text", "text": f"block {i}"}]}}
-            for i in range(blocks)]
+    return [
+        {
+            "type": "assistant",
+            "message": {
+                "id": response_id,
+                "model": model,
+                "role": "assistant",
+                "usage": usage,
+                "content": [{"type": "text", "text": f"block {i}"}],
+            },
+        }
+        for i in range(blocks)
+    ]
 
 
 def test_a_response_written_as_several_rows_counts_its_usage_once(session, tmp_path):
@@ -843,7 +1070,12 @@ def test_a_response_counts_once_over_all_the_iteration_s_files_with_the_largest_
     block: output 8 where the response wrote 10,347), and a sub-agent's file may repeat it with such a count: the
     largest value of each count is the response's (made-up values)."""
     small = {"input_tokens": 3, "output_tokens": 8, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 40}
-    whole = {"input_tokens": 3, "output_tokens": 10_347, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 40}
+    whole = {
+        "input_tokens": 3,
+        "output_tokens": 10_347,
+        "cache_creation_input_tokens": 5,
+        "cache_read_input_tokens": 40,
+    }
     other = {"input_tokens": 1, "output_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     rows = [{**r, "requestId": "req_1"} for r in _rows("msg_a", "m1", small, 1) + _rows("msg_a", "m1", whole, 2)]
     rows += [{**r, "requestId": rid} for rid in ("req_2", "req_3") for r in _rows("msg_b", "m1", other, 1)]
@@ -893,8 +1125,10 @@ def test_a_transcript_the_kb_client_s_screen_refuses_is_left_out_and_the_record_
     Arbor's own screen runs the client's test first and leaves that file out instead, as it does for its own
     findings."""
     help_text = "  --hf-token [HF_TOKEN]   The token to use as HTTP " + "bearer" + " authorization for remote files."
-    help_line = {"type": "user",
-                 "message": {"role": "user", "content": [{"type": "tool_result", "content": help_text}]}}
+    help_line = {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "tool_result", "content": help_text}]},
+    }
     _with_transcript(session, tmp_path, json.dumps(help_line) + "\n")
     summary = kb.run(session, tmp_path / "out", kb.Sources([tmp_path / "packs"]), dry_run=True)
     receipt = json.loads((tmp_path / "out" / kb.RECEIPT).read_text())
@@ -910,8 +1144,9 @@ def _named_elsewhere(session: Path, tmp_path: Path) -> Path:
     elsewhere = Path("/nonexistent-node-disk/runs/r1/.claude/projects/p")
     meta_path = session / "reports" / "trace" / "meta.json"
     meta = json.loads(meta_path.read_text())
-    meta["claude_sessions"] = [{"session_id": "w1", "transcript_path": str(elsewhere / "w1.jsonl"),
-                                "first_seen": _iso(T0 + 120)}]
+    meta["claude_sessions"] = [
+        {"session_id": "w1", "transcript_path": str(elsewhere / "w1.jsonl"), "first_seen": _iso(T0 + 120)}
+    ]
     meta_path.write_text(json.dumps(meta))
     archive = tmp_path / "archive" / "projects" / "p"
     (archive / "w1" / "subagents").mkdir(parents=True)
@@ -938,16 +1173,34 @@ def test_a_transcript_root_reads_a_transcript_named_on_another_disk_and_the_reco
 def test_without_a_transcript_root_such_a_transcript_is_not_read_and_no_key_is_written(session, tmp_path):
     _named_elsewhere(session, tmp_path)
     u = _units(session, tmp_path)["iter_1"]
-    assert "transcripts_mapped" not in u["provenance"]["extra"] and u["provenance"]["extra"]["claude_usage_input"] is None
+    assert (
+        "transcripts_mapped" not in u["provenance"]["extra"] and u["provenance"]["extra"]["claude_usage_input"] is None
+    )
 
 
 def test_the_manual_command_takes_a_transcript_root(session, tmp_path, monkeypatch, capsys):
     archive = _named_elsewhere(session, tmp_path)
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root", str(tmp_path / "packs"),
-                 "--transcript-root", f"/nonexistent-node-disk/runs/r1/.claude/projects={archive}"]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--transcript-root",
+                f"/nonexistent-node-disk/runs/r1/.claude/projects={archive}",
+            ]
+        )
+        == 0
+    )
     doc = json.loads((tmp_path / "out" / "arbor-kb-export.json").read_text())
-    assert {u["unit_id"].split("/")[-1]: u for u in doc["units"]}["iter_1"]["provenance"]["extra"]["transcripts_mapped"] == 2.0
+    assert {u["unit_id"].split("/")[-1]: u for u in doc["units"]}["iter_1"]["provenance"]["extra"][
+        "transcripts_mapped"
+    ] == 2.0
 
 
 def test_a_bench_output_that_names_it_total_throughput_gives_total_throughput_per_gpu(session, tmp_path):
@@ -981,13 +1234,16 @@ def test_a_transcript_root_without_from_finds_the_named_file_by_its_name_anywher
     moved.parent.mkdir(parents=True)
     (archive / "p").rename(moved)
     (tmp_path / "unpacked" / "not-named.jsonl").write_text("{}\n")
-    doc = export(session, tmp_path / "out",
-                 Sources([tmp_path / "packs"], transcript_roots=[(None, tmp_path / "unpacked")]))
+    doc = export(
+        session, tmp_path / "out", Sources([tmp_path / "packs"], transcript_roots=[(None, tmp_path / "unpacked")])
+    )
     u = {x["unit_id"].split("/")[-1]: x for x in doc["units"]}["iter_1"]
     assert u["provenance"]["extra"]["transcripts_mapped"] == 2.0 and u["provenance"]["extra"]["agent_model"] == "m1"
     manifest = json.loads((tmp_path / "out" / "files" / "iter_1" / "arbor-iteration.json").read_text())
-    assert sorted(f["path"] for f in manifest["files"] if f.get("mapped")) == ["claude/w1.jsonl",
-                                                                              "claude/w1/subagents/a1.jsonl"]
+    assert sorted(f["path"] for f in manifest["files"] if f.get("mapped")) == [
+        "claude/w1.jsonl",
+        "claude/w1/subagents/a1.jsonl",
+    ]
     assert all("not-named" not in f["path"] for f in manifest["files"])
 
 
@@ -997,23 +1253,43 @@ def test_two_files_of_the_named_name_below_a_root_are_no_tie_and_neither_is_take
     (archive / "q" / "w1.jsonl").write_text((archive / "p" / "w1.jsonl").read_text())
     doc = export(session, tmp_path / "out", Sources([tmp_path / "packs"], transcript_roots=[(None, archive)]))
     u = {x["unit_id"].split("/")[-1]: x for x in doc["units"]}["iter_1"]
-    assert "transcripts_mapped" not in u["provenance"]["extra"] and u["provenance"]["extra"]["claude_usage_input"] is None
+    assert (
+        "transcripts_mapped" not in u["provenance"]["extra"] and u["provenance"]["extra"]["claude_usage_input"] is None
+    )
 
 
 def test_the_manual_command_takes_a_transcript_root_without_from(session, tmp_path, monkeypatch, capsys):
     archive = _named_elsewhere(session, tmp_path)
     monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
-    assert main(["kb", "--session", str(session), "--out", str(tmp_path / "out"), "--pack-root", str(tmp_path / "packs"),
-                 "--transcript-root", str(archive)]) == 0
+    assert (
+        main(
+            [
+                "kb",
+                "--session",
+                str(session),
+                "--out",
+                str(tmp_path / "out"),
+                "--pack-root",
+                str(tmp_path / "packs"),
+                "--transcript-root",
+                str(archive),
+            ]
+        )
+        == 0
+    )
     doc = json.loads((tmp_path / "out" / "arbor-kb-export.json").read_text())
-    assert {u["unit_id"].split("/")[-1]: u for u in doc["units"]}["iter_1"]["provenance"]["extra"]["transcripts_mapped"] == 2.0
+    assert {u["unit_id"].split("/")[-1]: u for u in doc["units"]}["iter_1"]["provenance"]["extra"][
+        "transcripts_mapped"
+    ] == 2.0
 
 
 def test_the_bench_hash_is_the_pinned_digest_of_the_script_the_config_names(session, tmp_path):
     """A pack's bench need not be named bench.sh: the config's bench_script names the one the campaign ran."""
     doc = json.loads((session / "session.json").read_text())
-    doc["validator_digests"] = {"/arbor/packs/p/validator/bench_agentx.sh": "1" * 64,
-                                "/arbor/packs/p/validator/correctness.sh": "2" * 64}
+    doc["validator_digests"] = {
+        "/arbor/packs/p/validator/bench_agentx.sh": "1" * 64,
+        "/arbor/packs/p/validator/correctness.sh": "2" * 64,
+    }
     (session / "session.json").write_text(json.dumps(doc))
     meta_path = session / "reports" / "trace" / "meta.json"
     meta = json.loads(meta_path.read_text())
@@ -1033,8 +1309,10 @@ def test_a_root_given_to_a_second_export_into_the_same_out_links_the_transcripts
     --out. One made without the root (no transcript linked) must not hide the ones a root now finds."""
     archive = _named_elsewhere(session, tmp_path)
     first = export(session, tmp_path / "out", Sources([tmp_path / "packs"]))
-    assert "transcripts_mapped" not in {u["unit_id"].split("/")[-1]: u for u in first["units"]}["iter_1"][
-        "provenance"]["extra"]
+    assert (
+        "transcripts_mapped"
+        not in {u["unit_id"].split("/")[-1]: u for u in first["units"]}["iter_1"]["provenance"]["extra"]
+    )
     again = export(session, tmp_path / "out", Sources([tmp_path / "packs"], transcript_roots=[(None, archive)]))
     u = {x["unit_id"].split("/")[-1]: x for x in again["units"]}["iter_1"]
     assert u["provenance"]["extra"]["transcripts_mapped"] == 2.0 and u["provenance"]["extra"]["agent_model"] == "m1"
@@ -1047,4 +1325,6 @@ def test_a_later_export_that_finds_fewer_transcripts_keeps_the_final_list(sessio
     export(session, tmp_path / "out", Sources([tmp_path / "packs"], transcript_roots=[(None, archive)]))
     later = export(session, tmp_path / "out", Sources([tmp_path / "packs"]))
     u = {x["unit_id"].split("/")[-1]: x for x in later["units"]}["iter_1"]
-    assert u["provenance"]["extra"]["transcripts_mapped"] == 2.0 and u["provenance"]["extra"]["claude_usage_input"] == 8.0
+    assert (
+        u["provenance"]["extra"]["transcripts_mapped"] == 2.0 and u["provenance"]["extra"]["claude_usage_input"] == 8.0
+    )

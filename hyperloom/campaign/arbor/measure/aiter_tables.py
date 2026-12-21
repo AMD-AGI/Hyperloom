@@ -113,13 +113,22 @@ def problems(container: str, server_env: dict, workdir: str | None = None, bases
     that lacks a column of AITER's shipped table for its variable, or cannot be read. ``[]`` when nothing is wrong,
     or nothing can be checked (no override, or no AITER to compare with). ``bases``: each git tree's baseline commit
     (``trees.baselines``), what its tables are compared with."""
-    asked = {var: (SHIPPED[var], [p for p in str(value).split(":") if p.strip()])
-             for var, value in (server_env or {}).items() if var in SHIPPED and str(value).strip()}
+    asked = {
+        var: (SHIPPED[var], [p for p in str(value).split(":") if p.strip()])
+        for var, value in (server_env or {}).items()
+        if var in SHIPPED and str(value).strip()
+    }
     if not asked:
         return []
     try:
-        r = run_in(container, ["python3", "-c", _PROBE, json.dumps(asked), json.dumps(bases or {})], workdir=workdir,
-                   capture_output=True, text=True, timeout=120)
+        r = run_in(
+            container,
+            ["python3", "-c", _PROBE, json.dumps(asked), json.dumps(bases or {})],
+            workdir=workdir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         found = json.loads((r.stdout or "").strip().splitlines()[-1])
     except Exception:  # tables that cannot be read are not said to be wrong
         log.debug("the tuned tables could not be read in the container", exc_info=True)
@@ -146,6 +155,7 @@ def compare(shipped: dict, tables: dict, stock=()) -> list[str]:
                 continue
             missing = [c for c in want if c and c not in have and c not in FILLED]
             if missing:
-                out.append(f"{var}: {path} lacks AITER's columns {', '.join(missing)} "
-                           f"(the shipped {SHIPPED[var]} has them)")
+                out.append(
+                    f"{var}: {path} lacks AITER's columns {', '.join(missing)} (the shipped {SHIPPED[var]} has them)"
+                )
     return out

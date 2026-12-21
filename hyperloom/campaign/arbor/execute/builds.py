@@ -88,8 +88,14 @@ _STAT = "stat --printf='%s %.9Y %i %n\\0'"
 
 def _bash(container: str, tree: str, script: str, data: str | None = None) -> str:
     extra = {"input": data} if data is not None else {}
-    r = run_in(container, ["bash", "-c", f"set -e; cd {shlex.quote(tree)}; {script}"], capture_output=True, text=True,
-               timeout=900, **extra)
+    r = run_in(
+        container,
+        ["bash", "-c", f"set -e; cd {shlex.quote(tree)}; {script}"],
+        capture_output=True,
+        text=True,
+        timeout=900,
+        **extra,
+    )
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout or "").strip()[-300:] or f"exit {r.returncode}")
     return r.stdout
@@ -117,17 +123,24 @@ def built(container: str, tree: str) -> dict[str, str]:
 
 def _kept_copies(container: str, tree: str) -> dict[str, str]:
     """The kept point's libraries as their links are now, by the same paths."""
-    return _parse(_bash(container, tree,
-                        f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; [ -d "$d" ] || exit 0; cd "$d"; '
-                        f"find . -type f -print0 | sed -z 's|^\\./||' | xargs -0 -r {_STAT}"))
+    return _parse(
+        _bash(
+            container,
+            tree,
+            f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; [ -d "$d" ] || exit 0; cd "$d"; '
+            f"find . -type f -print0 | sed -z 's|^\\./||' | xargs -0 -r {_STAT}",
+        )
+    )
 
 
 def _link(container: str, tree: str) -> dict[str, str]:
     """Link the tree's libraries into its git directory, replacing the links of the kept point before; the list."""
-    script = (f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; rm -rf "$d.new"; mkdir -p "$d.new"; '
-              f"{_LIST} | while IFS= read -r -d '' f; do "
-              f'mkdir -p "$d.new/$(dirname "$f")"; ln "$f" "$d.new/$f" 2>/dev/null || cp -p "$f" "$d.new/$f"; '
-              f'{_STAT} "$f"; done; rm -rf "$d"; mv "$d.new" "$d"')
+    script = (
+        f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; rm -rf "$d.new"; mkdir -p "$d.new"; '
+        f"{_LIST} | while IFS= read -r -d '' f; do "
+        f'mkdir -p "$d.new/$(dirname "$f")"; ln "$f" "$d.new/$f" 2>/dev/null || cp -p "$f" "$d.new/$f"; '
+        f'{_STAT} "$f"; done; rm -rf "$d"; mv "$d.new" "$d"'
+    )
     return _parse(_bash(container, tree, script))
 
 
@@ -207,8 +220,10 @@ def _differing(container: str, tree: str, was: dict[str, str]) -> dict[str, list
     changes nothing: ``note`` acts on what it finds, or at a KEEP does not."""
     now, copies = built(container, tree), _kept_copies(container, tree)
     differ = [p for p, stat in was.items() if now.get(p) != stat]
-    return {"back": sorted(p for p in differ if _same_bytes(copies.get(p), was[p])),
-            "refused": sorted(p for p in differ if p in now and not _same_bytes(copies.get(p), was[p]))}
+    return {
+        "back": sorted(p for p in differ if _same_bytes(copies.get(p), was[p])),
+        "refused": sorted(p for p in differ if p in now and not _same_bytes(copies.get(p), was[p])),
+    }
 
 
 def _at_keep(found: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -217,8 +232,7 @@ def _at_keep(found: dict[str, list[str]]) -> dict[str, list[str]]:
     return {"back": [], "refused": [], "kept": sorted(found["back"] + found["refused"])}
 
 
-def _note_tree(container: str, tree: str, was: dict[str, str], same: Same | None,
-               refused: dict[str, str]) -> _Noted:
+def _note_tree(container: str, tree: str, was: dict[str, str], same: Same | None, refused: dict[str, str]) -> _Noted:
     """One tree of ``note``: what is to go back does, and the tree is linked and listed. ``same`` is the kept
     point's ask where the tree's sources did not change since its list (``was``) was made; None for any other
     tree, whose list takes what stands. A library that was rewritten where it stood is not taken: the list keeps
@@ -238,15 +252,27 @@ def _said_as_kept(tree: str, did: dict[str, list[str]], iteration: int) -> str:
     """The log's line for a tree whose sources did not change and whose libraries did, at the kept point of
     ``iteration`` (0: a start): what went back, what was refused, what a KEEP kept (``_note_tree``'s ``said``)."""
     back, refused, kept = did["back"], did["refused"], did.get("kept", [])
-    said = [f"{len(back)} put back as the kept point had {'it' if len(back) == 1 else 'them'}" if back else "",
-            (f"{len(refused)} rewritten in place and left as {'it is' if len(refused) == 1 else 'they are'} (no "
-             f"link holds the kept one, so the kept point's list keeps its own entry)") if refused else "",
-            (f"{len(kept)} kept as {'it is' if len(kept) == 1 else 'they are'} with this KEEP, which was "
-             f"measured on the libraries as they stand") if kept else ""]
-    return (f"[arbor] builds: {tree}'s sources are the kept point's still "
-            f"({f'iteration {iteration}' if iteration else 'the start'}), and what they were built into was built "
-            f"again or removed with no change to them: {'; '.join(s for s in said if s)} "
-            f"({_names(back + refused + kept)})")
+    said = [
+        f"{len(back)} put back as the kept point had {'it' if len(back) == 1 else 'them'}" if back else "",
+        (
+            f"{len(refused)} rewritten in place and left as {'it is' if len(refused) == 1 else 'they are'} (no "
+            f"link holds the kept one, so the kept point's list keeps its own entry)"
+        )
+        if refused
+        else "",
+        (
+            f"{len(kept)} kept as {'it is' if len(kept) == 1 else 'they are'} with this KEEP, which was "
+            f"measured on the libraries as they stand"
+        )
+        if kept
+        else "",
+    ]
+    return (
+        f"[arbor] builds: {tree}'s sources are the kept point's still "
+        f"({f'iteration {iteration}' if iteration else 'the start'}), and what they were built into was built "
+        f"again or removed with no change to them: {'; '.join(s for s in said if s)} "
+        f"({_names(back + refused + kept)})"
+    )
 
 
 def _filled(record: dict) -> dict:
@@ -262,14 +288,16 @@ def _said_so_far(doc: dict, put: dict[str, dict], held: dict[str, dict], same: S
 
     The record is read as it is found: an entry that is not in the shape this module writes (a file edited by
     hand) is passed over, not raised on, since ``note`` never raises."""
-    was = {k: v for k, v in doc["put_back"].items() if str(k).isdigit()} if isinstance(
-        doc.get("put_back"), dict) else {}
+    was = (
+        {k: v for k, v in doc["put_back"].items() if str(k).isdigit()} if isinstance(doc.get("put_back"), dict) else {}
+    )
     if put:
         iteration = str(same.iteration if same else 0)
         before = was.get(iteration) if isinstance(was.get(iteration), dict) else {}
         was[iteration] = {**before, **{tree: _with_kept(before.get(tree), did) for tree, did in put.items()}}
-    return _filled({"put_back": dict(sorted(was.items(), key=lambda kv: int(kv[0]))[-TAKEN_KEEP:]),
-                    "refused": _filled(held)})
+    return _filled(
+        {"put_back": dict(sorted(was.items(), key=lambda kv: int(kv[0]))[-TAKEN_KEEP:]), "refused": _filled(held)}
+    )
 
 
 def _with_kept(before: dict | None, did: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -292,12 +320,12 @@ def _kept_elsewhere(other: dict) -> dict[str, dict]:
     does not have them. Its record takes these entries and its first note says them (``note``)."""
     found: dict[str, dict] = {}
     was = other.get("put_back")
-    for iteration, trees in (was.items() if isinstance(was, dict) else ()):
+    for iteration, trees in was.items() if isinstance(was, dict) else ():
         kept = {}
-        for tree, did in (trees.items() if isinstance(trees, dict) else ()):
+        for tree, did in trees.items() if isinstance(trees, dict) else ():
             listed = did.get("kept") if isinstance(did, dict) else None
             names = [p for p in listed if isinstance(p, str)] if isinstance(listed, list) else []
-            if names:                                   # an entry that names no library says nothing: not carried
+            if names:  # an entry that names no library says nothing: not carried
                 kept[tree] = {"back": [], "refused": [], "kept": names}
         if kept and str(iteration).isdigit():
             found[str(iteration)] = kept
@@ -307,14 +335,17 @@ def _kept_elsewhere(other: dict) -> dict[str, dict]:
 def _said_elsewhere(iteration: str, trees: dict[str, dict]) -> str:
     """The log's line, in a new container, for a KEEP that kept libraries built again in another one."""
     named = "; ".join(f"{tree}: {_names(did['kept'])}" for tree, did in trees.items())
-    return (f"[arbor] builds: iteration {iteration}'s KEEP was measured, in another container, on libraries that "
-            f"were built again with no change to their sources ({named}). They are not in this container, whose "
-            f"libraries are the image's or are built from the kept sources: what that KEEP measured may not be "
-            f"what the kept tree gives here")
+    return (
+        f"[arbor] builds: iteration {iteration}'s KEEP was measured, in another container, on libraries that "
+        f"were built again with no change to their sources ({named}). They are not in this container, whose "
+        f"libraries are the image's or are built from the kept sources: what that KEEP measured may not be "
+        f"what the kept tree gives here"
+    )
 
 
-def note(container: str, config: dict, session_dir: str | Path, only: list[str] | None = None,
-         same: Same | None = None) -> dict[str, dict]:
+def note(
+    container: str, config: dict, session_dir: str | Path, only: list[str] | None = None, same: Same | None = None
+) -> dict[str, dict]:
     """Record each tree's libraries as the kept point's, with what its sources are now, and link them (``only``:
     these trees, the others' records kept). ``same``: a kept point's ask, for the trees whose sources did not
     change since their list was made (``_unchanged``): a library the list had goes back first, one that cannot
@@ -325,24 +356,27 @@ def note(container: str, config: dict, session_dir: str | Path, only: list[str] 
     if not container or not trees:
         return {}
     doc = _mine(container, session_dir)
-    other = {} if doc else load(session_dir)           # another container's record, where this one has none yet
+    other = {} if doc else load(session_dir)  # another container's record, where this one has none yet
     if other.get("trees"):
         # A list made in another container: its links are in that container's trees. Here the libraries are the
         # image's, under whatever sources a launcher laid down, and nothing says they were built from them.
-        print("[arbor] builds: this is another container than the one the kept point's libraries were listed in: "
-              "the ones here are taken as they are, and were not built from the kept sources by anything Arbor saw")
+        print(
+            "[arbor] builds: this is another container than the one the kept point's libraries were listed in: "
+            "the ones here are taken as they are, and were not built from the kept sources by anything Arbor saw"
+        )
     # What a KEEP kept there crosses: this container's record takes it, and it is said once here, at the hand-over.
     carried = _kept_elsewhere(other)
     for iteration, kept_there in carried.items():
         print(_said_elsewhere(iteration, kept_there))
     ids = {t: _source_id(container, t) for t in _trees.paths(config)}
     lists, sources = dict(doc.get("trees") or {}), dict(doc.get("sources") or {})
-    unchanged = _unchanged(config, sources, ids) if same else set()         # by the ids as they were recorded
+    unchanged = _unchanged(config, sources, ids) if same else set()  # by the ids as they were recorded
     held, put = dict(doc.get("refused") or {}), {}
     for tree in trees:
         try:
-            noted = _note_tree(container, tree, lists.get(tree, {}), same if tree in unchanged else None,
-                               held.get(tree, {}))
+            noted = _note_tree(
+                container, tree, lists.get(tree, {}), same if tree in unchanged else None, held.get(tree, {})
+            )
             lists[tree], sources[tree], held[tree] = noted.listed, ids[tree], noted.refused
             if any(noted.said.values()):
                 put[tree] = noted.said
@@ -352,19 +386,31 @@ def note(container: str, config: dict, session_dir: str | Path, only: list[str] 
             lists.pop(tree, None)
             sources.pop(tree, None)
             held.pop(tree, None)
-            print(f"[arbor] builds: could not list what {tree} was built into ({str(exc)[:160]}): a restore of it "
-                  f"sets its sources back only")
-    _save(session_dir, {"container": _trees._container_id(container), "trees": lists, "taken": doc.get("taken") or {},
-                        "sources": _filled(sources),
-                        **_said_so_far(doc or {"put_back": carried}, put, held, same), "ts": time.time()})
+            print(
+                f"[arbor] builds: could not list what {tree} was built into ({str(exc)[:160]}): a restore of it "
+                f"sets its sources back only"
+            )
+    _save(
+        session_dir,
+        {
+            "container": _trees._container_id(container),
+            "trees": lists,
+            "taken": doc.get("taken") or {},
+            "sources": _filled(sources),
+            **_said_so_far(doc or {"put_back": carried}, put, held, same),
+            "ts": time.time(),
+        },
+    )
     return lists
 
 
 def _act(container: str, tree: str, back: list[str], remove: list[str]) -> None:
-    script = (f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; '
-              "while IFS= read -r -d '' op && IFS= read -r -d '' f; do "
-              'if [ "$op" = back ]; then mkdir -p "$(dirname "$f")"; '
-              'ln -f "$d/$f" "$f" 2>/dev/null || cp -p "$d/$f" "$f"; else rm -f -- "$f"; fi; done')
+    script = (
+        f'd="$(git rev-parse --absolute-git-dir)/{KEPT_DIR}"; '
+        "while IFS= read -r -d '' op && IFS= read -r -d '' f; do "
+        'if [ "$op" = back ]; then mkdir -p "$(dirname "$f")"; '
+        'ln -f "$d/$f" "$f" 2>/dev/null || cp -p "$d/$f" "$f"; else rm -f -- "$f"; fi; done'
+    )
     data = "".join(f"back\0{p}\0" for p in back) + "".join(f"remove\0{p}\0" for p in remove)
     _bash(container, tree, script, data)
 
@@ -398,15 +444,23 @@ def _said(tree: str, found: tuple[list[str], list[str], list[str]], others: list
     built into it (``others``)."""
     back, rewritten, new = found
     touched, why = change.touched, change.why
-    said = [f"{len(back)} put back as the kept point had {'it' if len(back) == 1 else 'them'}" if back else "",
-            f"{len(new)} built since removed" if new else "",
-            (f"{len(rewritten)} rewritten in place and removed (the kept one could not be put back; it is "
-             f"built again when next needed)") if rewritten else ""]
+    said = [
+        f"{len(back)} put back as the kept point had {'it' if len(back) == 1 else 'them'}" if back else "",
+        f"{len(new)} built since removed" if new else "",
+        (
+            f"{len(rewritten)} rewritten in place and removed (the kept one could not be put back; it is "
+            f"built again when next needed)"
+        )
+        if rewritten
+        else "",
+    ]
     names = _names(back + new + rewritten)
-    what = (f"{tree}'s sources went back{f' ({why})' if why else ''}, and its libraries with them"
-            if tree in touched or not others else
-            f"the sources of {', '.join(others)} went back{f' ({why})' if why else ''}, and the libraries "
-            f"built from them in {tree} with them")
+    what = (
+        f"{tree}'s sources went back{f' ({why})' if why else ''}, and its libraries with them"
+        if tree in touched or not others
+        else f"the sources of {', '.join(others)} went back{f' ({why})' if why else ''}, and the libraries "
+        f"built from them in {tree} with them"
+    )
     return f"[arbor] builds: {what}: {'; '.join(s for s in said if s)} ({names})"
 
 
@@ -420,8 +474,10 @@ def _note_taken(container: str, session_dir: str | Path, done: dict[str, dict], 
     # has the package build all that the server loads.
     after = _mine(container, session_dir).get("trees") or {}
     for n in iterations:
-        taken[str(n)] = {tree: sorted({*d["back"], *d["rewritten"], *d["removed"], *(after.get(tree) or {})})
-                         for tree, d in done.items()}
+        taken[str(n)] = {
+            tree: sorted({*d["back"], *d["rewritten"], *d["removed"], *(after.get(tree) or {})})
+            for tree, d in done.items()
+        }
     doc["taken"] = dict(sorted(taken.items(), key=lambda kv: int(kv[0]))[-TAKEN_KEEP:])
     _save(session_dir, doc)
 
@@ -453,8 +509,10 @@ def sweep(container: str, config: dict, session_dir: str | Path, change: TakenBa
             print(_said(tree, found, whose.get(tree) or [], change))
         except Exception as exc:  # the sources are back either way, and the log says what is not
             _logger.debug("sweep: a tree's libraries could not be put back", exc_info=True)
-            print(f"[arbor] builds: WARNING: {tree}'s sources went back and its libraries could not be "
-                  f"({str(exc)[:200]}): the server may load one built from the change that was taken back")
+            print(
+                f"[arbor] builds: WARNING: {tree}'s sources went back and its libraries could not be "
+                f"({str(exc)[:200]}): the server may load one built from the change that was taken back"
+            )
     # A tree the change did not touch has the sources its list was made from: a library built again there
     # meanwhile goes back, and is not taken as the kept point's. One the harness's own commit moved since has
     # not, and is listed as it stands; one that was just restored has, and is as the kept point had it already.
@@ -515,18 +573,23 @@ def inside_repository(container: str, config: dict) -> list[str]:
                 continue
             prefix = _trees._git(container, tree, "rev-parse", "--show-prefix", check=False, timeout=NOTE_CALL_S)
             if not prefix.strip():
-                continue                # the repository's root, or not a repository yet
+                continue  # the repository's root, or not a repository yet
             top = _trees._git(container, tree, "rev-parse", "--show-toplevel", check=False, timeout=NOTE_CALL_S)
             name = package.get("name") or tree
-            said.append(f"{name} ({tree}) is a directory inside the git repository {top or 'above it'}: a commit and "
-                        f"a revert there take the whole repository, while uncommitted files are put back and built "
-                        f"libraries are listed for {tree} alone"
-                        + ("" if package.get(SOURCES) else f", and with no `{SOURCES}` named the never-built check "
-                                                           f"does not count a change to what its libraries are "
-                                                           f"built from")
-                        + ". Name the repository's root as the package's path"
-                        + ("" if package.get(SOURCES) else f", with `{SOURCES}` for the files its libraries are "
-                                                           f"built from"))
+            said.append(
+                f"{name} ({tree}) is a directory inside the git repository {top or 'above it'}: a commit and "
+                f"a revert there take the whole repository, while uncommitted files are put back and built "
+                f"libraries are listed for {tree} alone"
+                + (
+                    ""
+                    if package.get(SOURCES)
+                    else f", and with no `{SOURCES}` named the never-built check "
+                    f"does not count a change to what its libraries are "
+                    f"built from"
+                )
+                + ". Name the repository's root as the package's path"
+                + ("" if package.get(SOURCES) else f", with `{SOURCES}` for the files its libraries are built from")
+            )
     except Exception:  # a start is not held back by a note that could not be made
         _logger.debug("inside_repository: the note could not be made", exc_info=True)
         return said
@@ -549,8 +612,11 @@ def sources_elsewhere(container: str, config: dict) -> list[str]:
     try:
         packages = _trees.editable(config or {})
         tracked = set(_trees.paths(config or {}))
-        fed = {library_tree(config, str(p["path"]).rstrip("/")) for p in packages
-               if library_tree(config, str(p["path"]).rstrip("/")) != str(p["path"]).rstrip("/")}
+        fed = {
+            library_tree(config, str(p["path"]).rstrip("/"))
+            for p in packages
+            if library_tree(config, str(p["path"]).rstrip("/")) != str(p["path"]).rstrip("/")
+        }
         for package in packages:
             tree = str(package["path"]).rstrip("/")
             if tree not in tracked or tree in fed:
@@ -562,10 +628,12 @@ def sources_elsewhere(container: str, config: dict) -> list[str]:
             sources = [f for f in files if f.endswith(SOURCE_SUFFIXES)]
             if len(sources) < len(libraries):
                 name = package.get("name") or tree
-                said.append(f"{name} holds {len(libraries)} built libraries and {len(sources)} source files of the "
-                            f"kind they are built from ({tree}): their sources are somewhere Arbor does not track, "
-                            f"so a change there is neither kept nor taken back. If they are in another directory of "
-                            f"the install, add it to editable_packages with `{LIBRARIES}: \"{name}\"`")
+                said.append(
+                    f"{name} holds {len(libraries)} built libraries and {len(sources)} source files of the "
+                    f"kind they are built from ({tree}): their sources are somewhere Arbor does not track, "
+                    f"so a change there is neither kept nor taken back. If they are in another directory of "
+                    f'the install, add it to editable_packages with `{LIBRARIES}: "{name}"`'
+                )
     except Exception:  # a start is not held back by a guess that could not be made
         _logger.debug("sources_elsewhere: the guess could not be made", exc_info=True)
         return said
@@ -586,8 +654,11 @@ def prompt_rule(config: dict | None) -> str:
     """What the proposing turn is told where an editable package names its sources: a change to them is built in
     the same turn. ``""`` when no package names any, or under a host."""
     try:
-        named = [(p.get("name") or p.get("path"), source_patterns(p)) for p in _trees.editable(config or {})
-                 if str(p.get("path", "")).rstrip("/") in _trees.paths(config or {})]
+        named = [
+            (p.get("name") or p.get("path"), source_patterns(p))
+            for p in _trees.editable(config or {})
+            if str(p.get("path", "")).rstrip("/") in _trees.paths(config or {})
+        ]
     except Exception:  # a prompt is not held back by a config that does not read
         _logger.debug("prompt_rule: the config's packages could not be read", exc_info=True)
         return ""
@@ -595,13 +666,15 @@ def prompt_rule(config: dict | None) -> str:
     if not named:
         return ""
     which = "; ".join(f"`{name}` ({', '.join(f'`{pat}`' for pat in patterns[:6])})" for name, patterns in named)
-    return (f"**Build what you change.** These packages are compiled, and their libraries are built from: {which}. "
-            "A change to one of those files is built in this turn, and your DONE line says what was built: run "
-            "the package's own build, or remove the package's built libraries so that it builds what the server "
-            "loads at its next start. Remove all of them, not the one your change feeds: a library built alone "
-            "may not load beside ones built before it (the server then fails at its first call, and the iteration "
-            "is booked against your change). A change that is not built is served on the old binaries: the "
-            "harness sees that no library differs, and the iteration is not measured.\n")
+    return (
+        f"**Build what you change.** These packages are compiled, and their libraries are built from: {which}. "
+        "A change to one of those files is built in this turn, and your DONE line says what was built: run "
+        "the package's own build, or remove the package's built libraries so that it builds what the server "
+        "loads at its next start. Remove all of them, not the one your change feeds: a library built alone "
+        "may not load beside ones built before it (the server then fails at its first call, and the iteration "
+        "is booked against your change). A change that is not built is served on the old binaries: the "
+        "harness sees that no library differs, and the iteration is not measured.\n"
+    )
 
 
 def _package_errors(package: dict, known: set[str]) -> list[str]:
@@ -611,14 +684,18 @@ def _package_errors(package: dict, known: set[str]) -> list[str]:
     if SOURCES in package:
         value = package[SOURCES]
         if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
-            errors.append(f"editable_packages: {name}: `{SOURCES}` is a list of path patterns (the files its "
-                          f"libraries are built from, such as [\"csrc/*\"]), not {value!r}")
+            errors.append(
+                f"editable_packages: {name}: `{SOURCES}` is a list of path patterns (the files its "
+                f'libraries are built from, such as ["csrc/*"]), not {value!r}'
+            )
     if LIBRARIES in package:
         value = package[LIBRARIES]
         own = {str(package.get("name")), str(package.get("path") or "").rstrip("/")}
         if not isinstance(value, str) or value.strip().rstrip("/") not in known - own:
-            errors.append(f"editable_packages: {name}: `{LIBRARIES}` names another editable package (its name or "
-                          f"path), the one whose tree this package's libraries are built into, not {value!r}")
+            errors.append(
+                f"editable_packages: {name}: `{LIBRARIES}` names another editable package (its name or "
+                f"path), the one whose tree this package's libraries are built into, not {value!r}"
+            )
     return errors
 
 
@@ -630,7 +707,8 @@ def config_errors(config: dict | None) -> list[str]:
     packages = (config or {}).get("editable_packages")
     packages = [x for x in packages if isinstance(x, dict)] if isinstance(packages, list) else []
     known = {str(x.get("name")) for x in packages if x.get("name")} | {
-        str(x.get("path")).rstrip("/") for x in packages if x.get("path")}
+        str(x.get("path")).rstrip("/") for x in packages if x.get("path")
+    }
     for package in packages:
         errors.extend(_package_errors(package, known))
     return errors
@@ -650,6 +728,7 @@ def unbuilt(container: str, config: dict, session_dir: str | Path, kept_trees: d
     A tree with no library at the kept point and none now is left out. Never raises: a tree that cannot be read is
     left out."""
     from fnmatch import fnmatch
+
     out: list[dict] = []
     try:
         lists = _mine(container, session_dir).get("trees") or {}
@@ -658,21 +737,30 @@ def unbuilt(container: str, config: dict, session_dir: str | Path, kept_trees: d
         return out
     for package in _trees.editable(config):
         tree = str(package["path"]).rstrip("/")
-        into = library_tree(config, tree)          # where this package's libraries are: its own tree, or another's
+        into = library_tree(config, tree)  # where this package's libraries are: its own tree, or another's
         sha, was = committed.get(tree), kept_trees.get(tree)
         if tree not in _trees.paths(config) or not sha or not was or into not in lists:
             continue
         try:
             changed = _trees._git(container, tree, "diff", "--name-only", was, sha).splitlines()
             patterns = source_patterns(package)
-            hit = [f for f in changed if (any(fnmatch(f, pat) for pat in patterns) if patterns
-                                          else f.endswith(SOURCE_SUFFIXES))]
+            hit = [
+                f
+                for f in changed
+                if (any(fnmatch(f, pat) for pat in patterns) if patterns else f.endswith(SOURCE_SUFFIXES))
+            ]
             # A package with no library at the kept point and none now has nothing the server could have loaded
             # in the change's place: there is nothing to compare, and it is not checked.
             now = built(container, into)
             if hit and (lists[into] or now) and now == lists[into]:
-                out.append({"tree": tree, "files": hit[:20], "named": bool(patterns),
-                            **({"libraries": into} if into != tree else {})})
+                out.append(
+                    {
+                        "tree": tree,
+                        "files": hit[:20],
+                        "named": bool(patterns),
+                        **({"libraries": into} if into != tree else {}),
+                    }
+                )
         except Exception:  # what cannot be read is not said
             _logger.debug("unbuilt: a tree's changed sources could not be read", exc_info=True)
             continue
@@ -711,10 +799,14 @@ def again(container: str, config: dict, session_dir: str | Path, iteration: int)
         try:
             _act(container, tree, [], list(paths))
             done[tree] = list(paths)
-            print(f"[arbor] builds: iteration {iteration}'s change is in {tree} again: {len(paths)} of the kept "
-                  f"point's libraries removed, to be built from it ({_names(list(paths))})")
+            print(
+                f"[arbor] builds: iteration {iteration}'s change is in {tree} again: {len(paths)} of the kept "
+                f"point's libraries removed, to be built from it ({_names(list(paths))})"
+            )
         except Exception as exc:  # the revisit goes on, and the log says what was not removed
             _logger.debug("again: the kept point's libraries could not be removed", exc_info=True)
-            print(f"[arbor] builds: WARNING: could not remove the kept point's libraries in {tree} "
-                  f"({str(exc)[:200]}): the change may be measured on them")
+            print(
+                f"[arbor] builds: WARNING: could not remove the kept point's libraries in {tree} "
+                f"({str(exc)[:200]}): the change may be measured on them"
+            )
     return done

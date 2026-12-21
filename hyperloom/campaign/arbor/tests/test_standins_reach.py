@@ -91,6 +91,7 @@ def _from(node: ast.ImportFrom, rel: str) -> str:
 
 # ---- the scopes of a file: what runs at a call, and what a function looks up outside itself --------------------
 
+
 @dataclasses.dataclass
 class Scope:
     """One scope of a file: the names it loads and binds itself, those it declares global or nonlocal, every node
@@ -163,7 +164,7 @@ def _enter(scope: Scope, node: ast.AST) -> list[ast.AST]:
 def _free(scope: Scope) -> set[str]:
     """The names a scope looks up outside itself: its own, and those the scopes nested in it pass up."""
     passed = set().union(*(_free(inner) for inner in scope.inner))
-    if scope.kind == CLASS:                 # a class's own names are not seen from the functions inside it
+    if scope.kind == CLASS:  # a class's own names are not seen from the functions inside it
         return (scope.loaded - scope.bound) | passed
     return ((scope.loaded | passed) - (scope.bound - scope.declared)) | scope.declared
 
@@ -187,6 +188,7 @@ def _nodes(scope: Scope) -> Iterator[ast.AST]:
 
 
 # ---- one tree's text -------------------------------------------------------------------------------------------
+
 
 @dataclasses.dataclass
 class Reading:
@@ -239,8 +241,9 @@ def _bound(tree: ast.AST, rel: str, modules: dict[str, str]) -> dict[str, str]:
 
 
 def read(root: Path) -> Reading:
-    files = sorted(p.relative_to(root).as_posix() for top in TOPS if (root / top).is_dir()
-                   for p in (root / top).rglob("*.py"))
+    files = sorted(
+        p.relative_to(root).as_posix() for top in TOPS if (root / top).is_dir() for p in (root / top).rglob("*.py")
+    )
     modules = {}
     for rel in files:
         if rel.startswith(PACKAGE + SEP) and not _is_test(rel):
@@ -250,13 +253,14 @@ def read(root: Path) -> Reading:
         try:
             trees[rel] = ast.parse((root / rel).read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
-            continue          # a fixture that is not Python on purpose: nothing to read
+            continue  # a fixture that is not Python on purpose: nothing to read
     reading = Reading(modules, trees)
     reading.bound = {rel: _bound(tree, rel, modules) for rel, tree in trees.items()}
     return reading
 
 
 # ---- what the tests replace ------------------------------------------------------------------------------------
+
 
 def _loop_names(loop: ast.AST) -> dict[str, list[str]]:
     """The names a ``for`` binds to texts it writes out: ``for name in ("a", "b")``, and each place of
@@ -355,6 +359,7 @@ def unjudged(reading: Reading) -> dict[str, int]:
 
 # ---- who reads a name, at a call -------------------------------------------------------------------------------
 
+
 def own_loads(reading: Reading, rel: str) -> set[str]:
     """Every name some function of a file looks up in the file's globals."""
     return set().union(*(_free(fn) for fn in _called(reading.scope(rel))))
@@ -438,12 +443,15 @@ def unreached(reading: Reading) -> list[str]:
         if own not in loads:
             loads[own] = own_loads(reading, own)
         if name not in loads[own] and not {(module, name), (UNNAMED, name)} & through:
-            out.append(f"{module}.{name}: replaced in {sorted(set(tests))}; no function of {own} loads it and no "
-                       f"function reads it through the module")
+            out.append(
+                f"{module}.{name}: replaced in {sorted(set(tests))}; no function of {own} loads it and no "
+                f"function reads it through the module"
+            )
     return out
 
 
 # ---- a part's global the entry binds too -----------------------------------------------------------------------
+
 
 def _held_by(entry: ast.Module) -> set[str]:
     """The names a package's entry binds at its top level."""
@@ -476,6 +484,7 @@ def parts_globals(reading: Reading) -> list[str]:
 
 # ---- the tree as it stands -------------------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def tree() -> Reading:
     return read(ROOT)
@@ -487,20 +496,26 @@ def test_the_reading_finds_the_suite_s_stand_ins(tree):
 
 def test_every_stand_in_of_the_suite_can_reach_a_reader(tree):
     lost = unreached(tree)
-    assert not lost, ("a test replaces a name where nothing looks it up, so the real thing runs. Set the stand-in "
-                      "on the module whose function reads the name:\n  " + "\n  ".join(lost))
+    assert not lost, (
+        "a test replaces a name where nothing looks it up, so the real thing runs. Set the stand-in "
+        "on the module whose function reads the name:\n  " + "\n  ".join(lost)
+    )
 
 
 def test_the_stand_ins_nothing_here_can_judge_do_not_grow(tree):
     more = {rel: n for rel, n in unjudged(tree).items() if n > UNJUDGED.get(rel, 0)}
-    assert not more, ("a test replaces a name on a module by something that is not a text, so nothing here can say "
-                      f"whether it reaches a reader. Name it by a text, or count it in UNJUDGED: {more}")
+    assert not more, (
+        "a test replaces a name on a module by something that is not a text, so nothing here can say "
+        f"whether it reaches a reader. Name it by a text, or count it in UNJUDGED: {more}"
+    )
 
 
 def test_no_part_declares_a_global_its_entry_binds_too(tree):
     apart = parts_globals(tree)
-    assert not apart, ("a part rebinds its own global, and the entry's name of the same spelling does not follow "
-                       "it. Read the name through the part, or keep it in one module:\n  " + "\n  ".join(apart))
+    assert not apart, (
+        "a part rebinds its own global, and the entry's name of the same spelling does not follow "
+        "it. Read the name through the part, or keep it in one module:\n  " + "\n  ".join(apart)
+    )
 
 
 # ---- the reading itself, on made trees -------------------------------------------------------------------------
@@ -550,37 +565,54 @@ def test_a_name_the_entry_only_gives_back_is_told(tmp_path):
     assert len(lost) == 1 and lost[0].startswith("arbor.x.helper: replaced in ['arbor/tests/test_x.py']")
 
 
-@pytest.mark.parametrize("line", [
-    SETATTR,
-    "monkeypatch.setattr('arbor.x.helper', lambda: 2)",
-    "monkeypatch.delattr(x, 'helper')",
-    "setattr(x, 'helper', lambda: 2)",
-    "mock.patch('arbor.x.helper', lambda: 2).start()",
-    "mock.patch.object(x, 'helper', lambda: 2).start()",
-    "x.helper = lambda: 2",
-    "for name in ('helper',): monkeypatch.setattr(x, name, lambda: 2)",
-    "for name, value in (('helper', 2),): monkeypatch.setattr(x, name, lambda: value)",
-])
+@pytest.mark.parametrize(
+    "line",
+    [
+        SETATTR,
+        "monkeypatch.setattr('arbor.x.helper', lambda: 2)",
+        "monkeypatch.delattr(x, 'helper')",
+        "setattr(x, 'helper', lambda: 2)",
+        "mock.patch('arbor.x.helper', lambda: 2).start()",
+        "mock.patch.object(x, 'helper', lambda: 2).start()",
+        "x.helper = lambda: 2",
+        "for name in ('helper',): monkeypatch.setattr(x, name, lambda: 2)",
+        "for name, value in (('helper', 2),): monkeypatch.setattr(x, name, lambda: value)",
+    ],
+)
 def test_each_way_a_test_replaces_a_name_is_read(tmp_path, line):
     assert list(standins(_split(tmp_path, line))) == [("arbor.x", "helper")]
 
 
 def test_an_imported_name_whose_readers_all_moved_is_told(tmp_path):
-    reading = _split(tmp_path, "monkeypatch.setattr(x, 'now', lambda: 0)", {
-        "arbor/clock.py": "def now():\n    return 1\n",
-        X_ENTRY: "from arbor.clock import now\nfrom .part import run\n",
-        X_PART: "from arbor.clock import now\n\ndef run():\n    return now()\n"})
+    reading = _split(
+        tmp_path,
+        "monkeypatch.setattr(x, 'now', lambda: 0)",
+        {
+            "arbor/clock.py": "def now():\n    return 1\n",
+            X_ENTRY: "from arbor.clock import now\nfrom .part import run\n",
+            X_PART: "from arbor.clock import now\n\ndef run():\n    return now()\n",
+        },
+    )
     assert _told(reading) == ["arbor.x.now"]
 
 
-@pytest.mark.parametrize("more", [
-    {X_ENTRY: GIVES_BACK + "\nCOPY = helper\n"},
-    {ELSEWHERE: "from arbor import x\n\nCOPY = x.helper\n\ndef go():\n    return COPY()\n"},
-    {ELSEWHERE: "from arbor import x\n\ndef go(call=x.helper):\n    return call()\n"},
-    {ELSEWHERE: "from arbor import x\n\nclass Lane:\n    call = staticmethod(x.helper)\n"},
-    {X_ENTRY: GIVES_BACK + "\ndef both(helper):\n    return helper()\n"},
-], ids=["the entry's own copy at its import", "another file's copy at its import", "a parameter's default",
-        "a class's own line", "a function whose parameter has the word"])
+@pytest.mark.parametrize(
+    "more",
+    [
+        {X_ENTRY: GIVES_BACK + "\nCOPY = helper\n"},
+        {ELSEWHERE: "from arbor import x\n\nCOPY = x.helper\n\ndef go():\n    return COPY()\n"},
+        {ELSEWHERE: "from arbor import x\n\ndef go(call=x.helper):\n    return call()\n"},
+        {ELSEWHERE: "from arbor import x\n\nclass Lane:\n    call = staticmethod(x.helper)\n"},
+        {X_ENTRY: GIVES_BACK + "\ndef both(helper):\n    return helper()\n"},
+    ],
+    ids=[
+        "the entry's own copy at its import",
+        "another file's copy at its import",
+        "a parameter's default",
+        "a class's own line",
+        "a function whose parameter has the word",
+    ],
+)
 def test_a_copy_made_at_the_import_is_no_reader(tmp_path, more):
     assert _told(_split(tmp_path, more=more)) == ["arbor.x.helper"]
 
@@ -588,36 +620,60 @@ def test_a_copy_made_at_the_import_is_no_reader(tmp_path, more):
 IN_THE_ENTRY = GIVES_BACK + "\ndef both():\n    return {body}\n"
 
 
-@pytest.mark.parametrize("more", [
-    {X_ENTRY: IN_THE_ENTRY.format(body="helper()")},
-    {X_ENTRY: IN_THE_ENTRY.format(body="[helper for helper in (1, 2)], helper()")},
-    {X_ENTRY: IN_THE_ENTRY.format(body="(lambda helper: helper), helper()")},
-    {X_ENTRY: GIVES_BACK + "\nclass Lane:\n    def go(self):\n        return helper()\n"},
-    {ELSEWHERE: "from arbor import x\n\ndef go():\n    return x.helper()\n"},
-    {ELSEWHERE: "import arbor.x\n\ndef go():\n    return arbor.x.helper()\n"},
-    {ELSEWHERE: "from arbor import x\n\ndef go():\n    return getattr(x, 'helper')()\n"},
-    {ELSEWHERE: "def go():\n    from arbor.x import helper\n    return helper()\n"},
-    {X_PART: "def helper():\n    return 1\n\ndef run():\n    from . import helper as h\n    return h()\n"},
-    {"scripts/tool.py": "from arbor import x as lane\n\ndef go():\n    return lane.helper()\n"},
-    {ELSEWHERE: "import sys\n\ndef go():\n    return sys.modules['arbor.x'].helper()\n"},
-    {ELSEWHERE: "import importlib\n\ndef go():\n    return importlib.import_module('arbor.x').helper()\n"},
-    {ELSEWHERE: "import importlib\n\ndef _lane():\n    return importlib.import_module('arbor.x')\n\n"
-                "def go():\n    return _lane().helper()\n"},
-    {ELSEWHERE: "import importlib\n\ndef go():\n    lane = importlib.import_module('arbor.x')\n"
-                "    return lane.helper()\n"},
-], ids=["the entry's own function", "beside a comprehension's word", "beside a lambda's parameter",
-        "a method of the entry's class", "through the module", "through the dotted module", "getattr on the module",
-        "an import inside a function", "a relative import inside the part's function", "a script outside arbor",
-        "through sys.modules", "through what the importer gives", "through a function that returns the module",
-        "through a name assigned from the importer"])
+@pytest.mark.parametrize(
+    "more",
+    [
+        {X_ENTRY: IN_THE_ENTRY.format(body="helper()")},
+        {X_ENTRY: IN_THE_ENTRY.format(body="[helper for helper in (1, 2)], helper()")},
+        {X_ENTRY: IN_THE_ENTRY.format(body="(lambda helper: helper), helper()")},
+        {X_ENTRY: GIVES_BACK + "\nclass Lane:\n    def go(self):\n        return helper()\n"},
+        {ELSEWHERE: "from arbor import x\n\ndef go():\n    return x.helper()\n"},
+        {ELSEWHERE: "import arbor.x\n\ndef go():\n    return arbor.x.helper()\n"},
+        {ELSEWHERE: "from arbor import x\n\ndef go():\n    return getattr(x, 'helper')()\n"},
+        {ELSEWHERE: "def go():\n    from arbor.x import helper\n    return helper()\n"},
+        {X_PART: "def helper():\n    return 1\n\ndef run():\n    from . import helper as h\n    return h()\n"},
+        {"scripts/tool.py": "from arbor import x as lane\n\ndef go():\n    return lane.helper()\n"},
+        {ELSEWHERE: "import sys\n\ndef go():\n    return sys.modules['arbor.x'].helper()\n"},
+        {ELSEWHERE: "import importlib\n\ndef go():\n    return importlib.import_module('arbor.x').helper()\n"},
+        {
+            ELSEWHERE: "import importlib\n\ndef _lane():\n    return importlib.import_module('arbor.x')\n\n"
+            "def go():\n    return _lane().helper()\n"
+        },
+        {
+            ELSEWHERE: "import importlib\n\ndef go():\n    lane = importlib.import_module('arbor.x')\n"
+            "    return lane.helper()\n"
+        },
+    ],
+    ids=[
+        "the entry's own function",
+        "beside a comprehension's word",
+        "beside a lambda's parameter",
+        "a method of the entry's class",
+        "through the module",
+        "through the dotted module",
+        "getattr on the module",
+        "an import inside a function",
+        "a relative import inside the part's function",
+        "a script outside arbor",
+        "through sys.modules",
+        "through what the importer gives",
+        "through a function that returns the module",
+        "through a name assigned from the importer",
+    ],
+)
 def test_a_stand_in_with_a_reader_is_not_told(tmp_path, more):
     assert unreached(_split(tmp_path, more=more)) == []
 
 
 def test_a_name_replaced_on_a_test_s_own_helper_is_not_judged(tmp_path):
     knobs = "import arbor.tests.knobs as knobs\n\ndef test_it(monkeypatch):\n"
-    reading = _split(tmp_path, more={"arbor/tests/knobs.py": "FLAG = False\n",
-                                     X_TEST: knobs + "    monkeypatch.setattr(knobs, 'FLAG', True)\n"})
+    reading = _split(
+        tmp_path,
+        more={
+            "arbor/tests/knobs.py": "FLAG = False\n",
+            X_TEST: knobs + "    monkeypatch.setattr(knobs, 'FLAG', True)\n",
+        },
+    )
     assert standins(reading) == {} and unreached(reading) == [] and unjudged(reading) == {}
 
 
@@ -626,11 +682,15 @@ def test_a_module_replaced_as_a_whole_is_not_judged(tmp_path):
     assert standins(_split(tmp_path, more={X_TEST: whole})) == {}
 
 
-@pytest.mark.parametrize("line", [
-    "monkeypatch.setattr(x, 'hel' + 'per', lambda: 2)",
-    "for name in sorted(vars(x)): monkeypatch.setattr(x, name, lambda: 2)",
-    "for name in ('helper', 2): monkeypatch.setattr(x, name, lambda: 2)",
-], ids=["a built text", "a loop over what is not written out", "a loop over more than texts"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "monkeypatch.setattr(x, 'hel' + 'per', lambda: 2)",
+        "for name in sorted(vars(x)): monkeypatch.setattr(x, name, lambda: 2)",
+        "for name in ('helper', 2): monkeypatch.setattr(x, name, lambda: 2)",
+    ],
+    ids=["a built text", "a loop over what is not written out", "a loop over more than texts"],
+)
 def test_a_stand_in_whose_name_cannot_be_read_is_counted(tmp_path, line):
     reading = _split(tmp_path, line)
     assert standins(reading) == {} and unjudged(reading) == {X_TEST: 1}

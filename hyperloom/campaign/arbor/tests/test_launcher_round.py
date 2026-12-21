@@ -26,7 +26,13 @@ class FakeRun:
 
     def __init__(self, world, order: str, session: Path, polls: int, code: int, report: bool):
         self.world, self.order, self.session, self.polls, self.code, self.report = (
-            world, order, session, polls, code, report)
+            world,
+            order,
+            session,
+            polls,
+            code,
+            report,
+        )
         self.terminated = False
 
     def running(self) -> bool:
@@ -56,29 +62,36 @@ class FakeRun:
 class World:
     """The client, faked: two slots, a master's order of ``directions``, one direction an order."""
 
-    def __init__(self, monkeypatch, tmp_path: Path, directions=("d1", "d2"), worker_s: float | None = 7200.0,
-                 slots=("w1", "w2"), floor_s: float | None = None):
-        self.floor_s = floor_s                   # the round's floor, as a check since arbor.host 2.78 says it
+    def __init__(
+        self,
+        monkeypatch,
+        tmp_path: Path,
+        directions=("d1", "d2"),
+        worker_s: float | None = 7200.0,
+        slots=("w1", "w2"),
+        floor_s: float | None = None,
+    ):
+        self.floor_s = floor_s  # the round's floor, as a check since arbor.host 2.78 says it
         self.session = tmp_path / "session"
         (self.session / DIR).mkdir(parents=True)
         self.order = self.session / "work_order.json"
         self.order.write_text(json.dumps({"id": "master-1", "round": 1}))
         self.directions, self.worker_s, self.names = list(directions), worker_s, list(slots)
-        self.prepared: list = []                 # (slot, order, deadline)
-        self.launched: list = []                 # (config, args, command)
+        self.prepared: list = []  # (slot, order, deadline)
+        self.launched: list = []  # (config, args, command)
         self.ended: list = []
         self.terminated: list = []
         self.taken: list = []
-        self.refuse_prepare: set = set()         # slots `prepare` refuses
-        self.fail_start: set = set()             # orders whose command does not start
-        self.polls: dict = {}                    # order -> how many looks its worker runs for
-        self.silent: set = set()                 # orders whose worker leaves no report
-        self.codes: dict = {}                    # order -> its command's exit code
-        self.kept: set = set()                   # orders with an addition
-        self.alive: dict = {}                    # order -> how many times `addition` finds its worker alive
-        self.dealt: dict = {}                    # direction -> how many times it was dealt
-        self.envs: list = []                     # (what was asked or started, the env it was given)
-        self.reasons: dict = {}                  # order -> the reason its exit record gives (default: reported)
+        self.refuse_prepare: set = set()  # slots `prepare` refuses
+        self.fail_start: set = set()  # orders whose command does not start
+        self.polls: dict = {}  # order -> how many looks its worker runs for
+        self.silent: set = set()  # orders whose worker leaves no report
+        self.codes: dict = {}  # order -> its command's exit code
+        self.kept: set = set()  # orders with an addition
+        self.alive: dict = {}  # order -> how many times `addition` finds its worker alive
+        self.dealt: dict = {}  # direction -> how many times it was dealt
+        self.envs: list = []  # (what was asked or started, the env it was given)
+        self.reasons: dict = {}  # order -> the reason its exit record gives (default: reported)
         self.now = [1_000_000.0]
         self.said: list = []
         for name in ("slots", "deal", "check", "launch", "end"):
@@ -105,9 +118,14 @@ class World:
             where = self.session / "workers" / oid
             where.mkdir(parents=True, exist_ok=True)
             self.prepared.append((slot, oid, deadline))
-            return {"order": oid, "slot": slot, "config": str(where / "config.json"),
-                    "order_file": str(where / "work_order.json"), "session": str(where / "session"),
-                    "log": str(where / "worker.log")}
+            return {
+                "order": oid,
+                "slot": slot,
+                "config": str(where / "config.json"),
+                "order_file": str(where / "work_order.json"),
+                "session": str(where / "session"),
+                "log": str(where / "worker.log"),
+            }
         assert verb == "addition"
         if self.alive.get(order_id, 0) > 0:
             self.alive[order_id] -= 1
@@ -125,7 +143,7 @@ class World:
         free = [d for d in self.directions if d not in held and d not in settled]
         if not free:
             return {"order": None, "directions": [], "free": 0, "held": list(held)}
-        self.dealt[free[0]] = self.dealt.get(free[0], 0) + 1         # an order's id is its own, each time
+        self.dealt[free[0]] = self.dealt.get(free[0], 0) + 1  # an order's id is its own, each time
         oid = f"o-{free[0]}" + (f".{self.dealt[free[0]]}" if self.dealt[free[0]] > 1 else "")
         Path(out).write_text(json.dumps({"id": oid, "map": {"open": [free[0]]}}))
         return {"order": str(out), "id": oid, "directions": [free[0]], "free": len(free) - 1}
@@ -136,8 +154,7 @@ class World:
         self.launched.append((config, list(args), command))
         if oid in self.fail_start:
             raise host.HostError("the command did not start")
-        return FakeRun(self, oid, Path(session), self.polls.get(oid, 1), self.codes.get(oid, 0),
-                       oid not in self.silent)
+        return FakeRun(self, oid, Path(session), self.polls.get(oid, 1), self.codes.get(oid, 0), oid not in self.silent)
 
     def end(self, session, code=None, **kw):
         if not (Path(session) / "worker_report.json").exists():
@@ -148,8 +165,13 @@ class World:
 
     def round(self, **kw):
         launched = dealt.Launched(["--cooldown", "0"], say=self.said.append, env={"ARBOR_ROOT": "/the/checkout"}, **kw)
-        return dealt.Round("config.json", self.session, self.order, launched, dealt.Means(
-            clock=lambda: self.now[0], sleep=lambda s: self.now.__setitem__(0, self.now[0] + s)))
+        return dealt.Round(
+            "config.json",
+            self.session,
+            self.order,
+            launched,
+            dealt.Means(clock=lambda: self.now[0], sleep=lambda s: self.now.__setitem__(0, self.now[0] + s)),
+        )
 
     def delivered(self) -> dict:
         return json.loads(dealt.where(self.session, 1).read_text())
@@ -163,20 +185,31 @@ def test_a_round_deals_each_slot_an_order_and_writes_what_each_worker_delivered(
 
     assert how == dealt.DRAINED and out == str(dealt.where(world.session, 1))
     assert [(slot, order) for slot, order, _ in world.prepared] == [("w1", "o-d1"), ("w2", "o-d2")]
-    assert world.launched[0] == (str(world.session / "workers" / "o-d1" / "config.json"),
-                                 ["--order", str(world.session / "workers" / "o-d1" / "work_order.json"),
-                                  "--cooldown", "0"], "worker")
+    assert world.launched[0] == (
+        str(world.session / "workers" / "o-d1" / "config.json"),
+        ["--order", str(world.session / "workers" / "o-d1" / "work_order.json"), "--cooldown", "0"],
+        "worker",
+    )
     doc = world.delivered()
     assert (doc["schema"], doc["round"], doc["ended"]) == ("arbor.deliveries/3", 1, "drained")
     assert set(doc) == {"schema", "round", "ts", "ended", "orders"}
     from arbor import interface
+
     assert interface.check_record("deliveries", doc) == [], interface.check_record("deliveries", doc)
     assert dealt.SCHEMA == interface.ROLE_SCHEMAS["deliveries"]
     assert doc["orders"] == [
-        {"order": "o-d2", "exit": {"reason": "reported", "code": 0},
-         "report": "workers/o-d2/session/worker_report.json", "addition": None},
-        {"order": "o-d1", "exit": {"reason": "reported", "code": 0},
-         "report": "workers/o-d1/session/worker_report.json", "addition": "workers/o-d1/addition.json"},
+        {
+            "order": "o-d2",
+            "exit": {"reason": "reported", "code": 0},
+            "report": "workers/o-d2/session/worker_report.json",
+            "addition": None,
+        },
+        {
+            "order": "o-d1",
+            "exit": {"reason": "reported", "code": 0},
+            "report": "workers/o-d1/session/worker_report.json",
+            "addition": "workers/o-d1/addition.json",
+        },
     ], "in the order the workers ended, with paths relative to the session"
     assert world.taken == ["o-d2", "o-d1"], "each worker's addition is taken when it ends"
     record = json.loads((world.session / DIR / "round-1.json").read_text())
@@ -197,15 +230,19 @@ def test_a_slot_is_dealt_again_when_its_worker_ends(monkeypatch, tmp_path):
     assert [o["order"] for o in world.delivered()["orders"]] == ["o-d2", "o-d3", "o-d1"]
 
 
-@pytest.mark.parametrize("worker_s, until, bound, how", [
-    (7200.0, None, 1_000_000.0 + 7200, None),
-    (7200.0, 1_000_000.0 + 3600, 1_000_000.0 + 3000, None),         # the hand-off time less the reserve is sooner
-    (None, None, None, None),                                        # no deadline: bounded by its order alone
-    (0.0, None, 1_000_000.0, "deadline"),                           # nothing left but the reserve: no order is dealt
-    (7200.0, 1_000_000.0 + 600, 1_000_000.0, "handoff"),
-])
-def test_the_workers_bound_is_the_campaign_s_time_or_the_hand_off_time_less_the_reserve(monkeypatch, tmp_path,
-                                                                                       worker_s, until, bound, how):
+@pytest.mark.parametrize(
+    "worker_s, until, bound, how",
+    [
+        (7200.0, None, 1_000_000.0 + 7200, None),
+        (7200.0, 1_000_000.0 + 3600, 1_000_000.0 + 3000, None),  # the hand-off time less the reserve is sooner
+        (None, None, None, None),  # no deadline: bounded by its order alone
+        (0.0, None, 1_000_000.0, "deadline"),  # nothing left but the reserve: no order is dealt
+        (7200.0, 1_000_000.0 + 600, 1_000_000.0, "handoff"),
+    ],
+)
+def test_the_workers_bound_is_the_campaign_s_time_or_the_hand_off_time_less_the_reserve(
+    monkeypatch, tmp_path, worker_s, until, bound, how
+):
     world = World(monkeypatch, tmp_path, worker_s=worker_s)
     out, ended = world.round(until=until).run()
     if how is None:
@@ -215,6 +252,7 @@ def test_the_workers_bound_is_the_campaign_s_time_or_the_hand_off_time_less_the_
         assert ended == how and world.prepared == [] and world.delivered()["orders"] == []
         assert world.delivered()["ended"] == how, "the master leaves what is open open"
         from arbor import interface
+
         assert interface.check_record("deliveries", world.delivered()) == []
 
 
@@ -231,8 +269,7 @@ def test_a_worker_that_did_not_start_is_delivered_with_no_code_and_its_slot_sits
     world.fail_start = {"o-d1"}
     out, how = world.round().run()
     orders = {o["order"]: o for o in world.delivered()["orders"]}
-    assert orders["o-d1"] == {"order": "o-d1", "exit": {"reason": None, "code": None}, "report": None,
-                              "addition": None}
+    assert orders["o-d1"] == {"order": "o-d1", "exit": {"reason": None, "code": None}, "report": None, "addition": None}
     assert "o-d1" in world.taken, "taken (null), so the slot can be made ready again in a later round"
     # Nothing of d1 was tried: it goes to the other slot, which then works d2 too. w1 sits the round out.
     assert [(slot, order) for slot, order, _ in world.prepared] == [("w1", "o-d1"), ("w2", "o-d1.2"), ("w2", "o-d2")]
@@ -244,8 +281,9 @@ def test_a_worker_that_left_no_report_is_delivered_as_it_ended(monkeypatch, tmp_
     world = World(monkeypatch, tmp_path, directions=("d1",), slots=("w1",))
     world.silent, world.codes = {"o-d1"}, {"o-d1": -9}
     out, how = world.round().run()
-    assert world.delivered()["orders"] == [{"order": "o-d1", "exit": {"reason": None, "code": -9}, "report": None,
-                                            "addition": None}], "the launcher interprets nothing"
+    assert world.delivered()["orders"] == [
+        {"order": "o-d1", "exit": {"reason": None, "code": -9}, "report": None, "addition": None}
+    ], "the launcher interprets nothing"
     assert [order for _, order, _ in world.prepared] == ["o-d1"], "and its direction is not dealt again this round"
     assert how == dealt.DRAINED and world.now[0] < 1_000_000.0 + 600, "the round ends; it does not spin to its bound"
 
@@ -285,8 +323,8 @@ def test_a_launch_after_a_kill_takes_the_delivery_of_a_worker_an_earlier_launch_
     world.polls = {"o-d1": 50, "o-d2": 50}
     stopping: list = []
     first = world.round(stopping=stopping, tick=lambda: stopping.append(9))
-    assert first.run() == (None, dealt.STOPPED)                    # the first launch was killed mid-round
-    for oid in ("o-d1",):                                          # one of its workers finished meanwhile
+    assert first.run() == (None, dealt.STOPPED)  # the first launch was killed mid-round
+    for oid in ("o-d1",):  # one of its workers finished meanwhile
         mine = world.session / "workers" / oid / "session"
         mine.mkdir(parents=True, exist_ok=True)
         (mine / "worker_report.json").write_text(json.dumps({"order": oid}))
@@ -296,8 +334,12 @@ def test_a_launch_after_a_kill_takes_the_delivery_of_a_worker_an_earlier_launch_
     out, how = world.round().run()
 
     orders = {o["order"]: o for o in world.delivered()["orders"]}
-    assert orders["o-d1"] == {"order": "o-d1", "exit": {"reason": "reported", "code": None},
-                              "report": "workers/o-d1/session/worker_report.json", "addition": None}
+    assert orders["o-d1"] == {
+        "order": "o-d1",
+        "exit": {"reason": "reported", "code": None},
+        "report": "workers/o-d1/session/worker_report.json",
+        "addition": None,
+    }
     assert orders["o-d2"]["exit"] == {"reason": None, "code": None} and orders["o-d2"]["report"] is None
     assert how == dealt.DRAINED and set(world.taken) >= {"o-d1", "o-d2"}
     assert sum("was started by an earlier launch" in line for line in world.said) == 2
@@ -333,6 +375,7 @@ def test_a_dropped_round_is_dealt_again_and_its_old_orders_are_not_delivered(mon
     assert (marked["round"], marked["by"]) == (1, "someone"), "the order's own folder says a person dropped it"
     from arbor import interface
     from arbor.launcher import intake
+
     assert interface.check_record("dropped", marked) == [] and marked["order"] == "o-d1"
     assert intake.dropped(world.session, "o-d1", 1) == marked, "as the master reads it"
     assert not (world.session / "workers" / "o-d1.2" / "dropped.json").exists()
@@ -379,8 +422,8 @@ def test_no_order_is_dealt_with_less_than_a_worker_iteration_before_the_bound(mo
     says it (`bounds.workers.floor_s`), and the launcher deals no order in the last iteration's length before the
     bound: its worker would end at once, having tried nothing. The workers' deadline stays the bound."""
     directions = ("d1", "d2", "d3", "d4")
-    polls = {"o-d1": 541, "o-d2": 1, "o-d3": 545, "o-d4": 1}        # a look is 10 s: d1 ends 5410 s into the round
-    world = World(monkeypatch, tmp_path, directions=directions, floor_s=600.0 + 1800.0)   # the reserve is 600 s
+    polls = {"o-d1": 541, "o-d2": 1, "o-d3": 545, "o-d4": 1}  # a look is 10 s: d1 ends 5410 s into the round
+    world = World(monkeypatch, tmp_path, directions=directions, floor_s=600.0 + 1800.0)  # the reserve is 600 s
     world.polls = dict(polls)
 
     out, how = world.round().run()

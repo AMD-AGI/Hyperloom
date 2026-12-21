@@ -26,6 +26,7 @@ def _git(repo: Path, *args: str) -> str:
 
 # ── the turn's bound ─────────────────────────────────────────────────────────────────────────────────────────────
 
+
 async def _sleeps(seconds: float, says: str = "done") -> str:
     await asyncio.sleep(seconds)
     return says
@@ -74,6 +75,7 @@ def test_a_host_s_bound_is_named_for_the_row_and_the_classifier():
 
 # ── where it writes, what it waited ──────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_turn_writes_in_its_session_and_the_workspace_it_edits():
     assert claude_loop._turn_dirs(Path("/s/sess"), "/ws") == ["/s/sess", "/ws"]
     assert claude_loop._turn_dirs("/s/sess", "") == ["/s/sess"]
@@ -81,7 +83,7 @@ def test_a_turn_writes_in_its_session_and_the_workspace_it_edits():
 
 def test_the_waits_for_a_model_out_of_reach_add_up_on_the_iteration_s_row(monkeypatch):
     monkeypatch.setattr(claude_loop.turn, "_WAIT_NOTES", None)
-    claude_loop._model_waited(30)                           # no iteration named: nowhere to add it
+    claude_loop._model_waited(30)  # no iteration named: nowhere to add it
     notes: dict = {}
     claude_loop._waits_into(notes)
     claude_loop._model_waited(0)
@@ -101,21 +103,26 @@ def test_why_a_turn_raised_is_the_model_out_of_reach_only_after_a_failed_start(m
 
 # ── the DONE line ────────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("output,change", [
-    ("thinking...\nDONE: raise the batch to 64", "raise the batch to 64"),
-    ("**DONE: raise the batch to 64**", "raise the batch to 64"),
-    ("- **DONE:** raise the batch", "raise the batch"),
-    ("DONE: first\nmore words\nDONE: last", "last"),
-    ("done: lower case is a DONE line too", "lower case is a DONE line too"),
-    ("DONE:", None),
-    ("no done line here", None),
-    ("", None),
-])
+
+@pytest.mark.parametrize(
+    "output,change",
+    [
+        ("thinking...\nDONE: raise the batch to 64", "raise the batch to 64"),
+        ("**DONE: raise the batch to 64**", "raise the batch to 64"),
+        ("- **DONE:** raise the batch", "raise the batch"),
+        ("DONE: first\nmore words\nDONE: last", "last"),
+        ("done: lower case is a DONE line too", "lower case is a DONE line too"),
+        ("DONE:", None),
+        ("no done line here", None),
+        ("", None),
+    ],
+)
 def test_the_change_is_the_last_done_line_without_its_decoration(output, change):
     assert claude_loop._extract_change(output) == change
 
 
 # ── what a turn owes ─────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _context(campaign, state, arbor_root, map_doc) -> claude_loop._Turn:
     """The proposing turn's context as ``_turn_owes`` takes it. Of the pass it reads the state alone: the config,
@@ -130,28 +137,36 @@ def test_a_turn_with_no_skills_owes_nothing():
 def test_a_family_s_owed_skill_is_read_from_the_plugin_built_for_the_session(monkeypatch):
     from arbor import skillcheck
     from arbor.lifecycle import owed
+
     seen = {}
 
     def owes(names, found, so_far, config=None):
         seen.update(names=names, turn=so_far.turn, carried=so_far.debt, lane=so_far.lane)
-        return [{"skill": "kernels:tile", "why": "w", "folders": ["/repo/kernels/tile"]},
-                {"skill": "hardware", "why": "w"}]
+        return [
+            {"skill": "kernels:tile", "why": "w", "folders": ["/repo/kernels/tile"]},
+            {"skill": "hardware", "why": "w"},
+        ]
 
     monkeypatch.setattr(skillcheck, "find", lambda root: {})
     monkeypatch.setattr(owed, "owes", owes)
     campaign = SimpleNamespace(config={})
     state = SimpleNamespace(lessons=[])
-    got = claude_loop._turn_owes(_context(campaign, state, "/arbor", {"scope": "lane",
-                                                                      "lane": {"kind": "kernel-plan"}}),
-                                 ["kernels:tile", "hardware"], ["/build/kernels", "/build/other"])
+    got = claude_loop._turn_owes(
+        _context(campaign, state, "/arbor", {"scope": "lane", "lane": {"kind": "kernel-plan"}}),
+        ["kernels:tile", "hardware"],
+        ["/build/kernels", "/build/other"],
+    )
     assert got.refuses is True and seen["lane"] is True
     assert got.entries[0]["folders"] == ["/repo/kernels/tile", str(Path("/build/kernels") / "skills" / "tile")]
     assert "folders" not in got.entries[1]
     chapter = claude_loop._turn_owes(_context(campaign, state, "/arbor", {}), ["hardware"], [], proposing=False)
     assert chapter.refuses is False and seen["turn"] == 0 and seen["carried"] == {}, "a chapter's own turn"
-    forged = claude_loop._turn_owes(_context(campaign, state, "/arbor", {"scope": "lane",
-                                                                         "lane": {"kind": "kernel-plan"}}),
-                                    ["hardware"], [], forged=True)
+    forged = claude_loop._turn_owes(
+        _context(campaign, state, "/arbor", {"scope": "lane", "lane": {"kind": "kernel-plan"}}),
+        ["hardware"],
+        [],
+        forged=True,
+    )
     assert forged is not None and seen["lane"] is False, "a stage the forge did writes no kernel"
 
 
@@ -185,6 +200,7 @@ def test_skills_not_enforced_are_said_once_a_run(monkeypatch, capsys):
 
 # ── an agent that committed by itself ────────────────────────────────────────────────────────────────────────────
 
+
 def _repo(path: Path) -> Path:
     path.mkdir(parents=True)
     _git(path, "init", "-q")
@@ -209,7 +225,7 @@ def test_an_agent_s_own_commits_are_folded_back_with_its_change_staged(tmp_path,
     assert _git(ws, "rev-parse", "HEAD") == start[str(ws)], "back where the turn started"
     assert sorted(_git(ws, "diff", "--cached", "--name-only").splitlines()) == ["new.py", "serve.py"]
     assert claude_loop._fold_agent_commits(HOST, start) == [], "nothing committed since: nothing folded"
-    (tmp_path / "plain").mkdir()                    # a directory git cannot read: said, and nothing folded
+    (tmp_path / "plain").mkdir()  # a directory git cannot read: said, and nothing folded
     assert claude_loop._fold_agent_commits(HOST, {str(tmp_path / "plain"): "0" * 40}) == []
     assert "its commits could not be folded back" in capsys.readouterr().err
 

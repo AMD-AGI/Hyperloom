@@ -79,6 +79,7 @@ def _write_latest(out: Path, name: str | None) -> None:
 class _CopyTo:
     """Where a snapshot's table copies go, and how a line about one is said: the folder being built, what says a
     line, the label each line starts with, and the container the files are read in (``HOST``: this host)."""
+
     dest: Path
     say: object = log
     label: str = ""
@@ -151,8 +152,11 @@ def _size_there(container: str, path: Path) -> int | None:
     """The bytes of the regular file ``path`` in the container (symlinks followed); None when it is not one there,
     or the container does not answer."""
     from arbor.execute.workspace import CallTimeout, run_in
+
     try:
-        r = run_in(container, ["stat", "-L", "-c", "%F|%s", str(path)], capture_output=True, text=True, timeout=_TWO_MINUTES_S)
+        r = run_in(
+            container, ["stat", "-L", "-c", "%F|%s", str(path)], capture_output=True, text=True, timeout=_TWO_MINUTES_S
+        )
     except (OSError, subprocess.TimeoutExpired, CallTimeout):
         return None
     kind, _, size = r.stdout.strip().rpartition("|")
@@ -181,25 +185,30 @@ def _copy_table(var: str, path: Path, prefix: str, to: _CopyTo) -> dict | None:
     entry = {"path": str(path), "file": None, "sha256": None, "bytes": size}
     if size > TABLE_MAX_BYTES:
         entry["skipped"] = f"over {TABLE_MAX_BYTES // _MIB} MiB: not copied"
-        say(f"{label}{var}={path} is {size} bytes, over {TABLE_MAX_BYTES // _MIB} MiB: "
-            "listed in keep.json, not copied")
+        say(f"{label}{var}={path} is {size} bytes, over {TABLE_MAX_BYTES // _MIB} MiB: listed in keep.json, not copied")
         return entry
     rel = f"{prefix}{path.name}"
     (dest / rel).parent.mkdir(parents=True, exist_ok=True)
     digest, n = hashlib.sha256(), 0
     if there:
         try:
-            r = subprocess.run(["docker", "cp", "-L", f"{container}:{path}", str(dest / rel)],
-                               capture_output=True, text=True, timeout=600)
+            r = subprocess.run(
+                ["docker", "cp", "-L", f"{container}:{path}", str(dest / rel)],
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
             why = "" if r.returncode == 0 else (r.stderr.strip().splitlines() or ["docker cp failed"])[-1]
         except (OSError, subprocess.TimeoutExpired) as exc:
             why = str(exc)
         if why or not (dest / rel).is_file():
-            shutil.rmtree(dest / rel, ignore_errors=True)       # a directory, if the path became one
-            (dest / rel).unlink(missing_ok=True)                # a half-written copy is not the table
+            shutil.rmtree(dest / rel, ignore_errors=True)  # a directory, if the path became one
+            (dest / rel).unlink(missing_ok=True)  # a half-written copy is not the table
             entry["skipped"] = f"not copied out of the container {container}: {why or 'no file came out'}"[:300]
-            say(f"{label}{var}={path} was not copied out of the container {container} ({why or 'no file came out'}): "
-                "listed in keep.json, not copied")
+            say(
+                f"{label}{var}={path} was not copied out of the container {container} ({why or 'no file came out'}): "
+                "listed in keep.json, not copied"
+            )
             return entry
         with open(dest / rel, "rb") as src:
             for chunk in iter(lambda: src.read(_MIB), b""):
@@ -222,6 +231,7 @@ _ITER_SUBJECT = re.compile(r"iter-(\d+): ")
 class _Cut:
     """What a KEEP's snapshot is cut from: where the served tree is, the commits it is cut between, the snapshot
     before it, what was noted on the way, and the snapshot's time."""
+
     container: str
     workspace: str
     root: str
@@ -243,16 +253,18 @@ def carried_changes(cut: _Cut, iteration: int, lessons, spec) -> list[dict]:
     Each is named with its own verdict from session.json, for the host to see.
     """
     from arbor.execute.workspace import git
+
     container, workspace = cut.container, cut.workspace
-    subjects = [line.split("\t", 1) for line in git(
-        container, workspace, "log", "--format=%H%x09%s", f"{cut.parent}..{cut.commit}").splitlines()
-        if "\t" in line]
-    reverted = {s[len('Revert "'):-1] for _, s in subjects
-                if s.startswith('Revert "') and s.endswith('"')}
+    subjects = [
+        line.split("\t", 1)
+        for line in git(container, workspace, "log", "--format=%H%x09%s", f"{cut.parent}..{cut.commit}").splitlines()
+        if "\t" in line
+    ]
+    reverted = {s[len('Revert "') : -1] for _, s in subjects if s.startswith('Revert "') and s.endswith('"')}
     rows = {}
     for row in lessons or []:
         if isinstance(row, dict) and isinstance(row.get("iteration"), int):
-            rows[row["iteration"]] = row          # the last row of each iteration
+            rows[row["iteration"]] = row  # the last row of each iteration
     out = []
     for sha, subject in reversed(subjects):
         m = _ITER_SUBJECT.match(subject)
@@ -260,16 +272,23 @@ def carried_changes(cut: _Cut, iteration: int, lessons, spec) -> list[dict]:
             continue
         # Two calls: the served pathspec excludes arbor/config.json, and an exclusion wins
         # over any path named beside it.
-        served = "".join(git(container, workspace, "diff-tree", "--no-commit-id", "--name-only",
-                             "-r", sha, "--", *paths).strip()
-                         for paths in (spec, ["arbor/config.json"]))
+        served = "".join(
+            git(container, workspace, "diff-tree", "--no-commit-id", "--name-only", "-r", sha, "--", *paths).strip()
+            for paths in (spec, ["arbor/config.json"])
+        )
         if not served:
-            continue                              # a probe's eval/ or ledger files only
+            continue  # a probe's eval/ or ledger files only
         n = int(m.group(1))
         row = rows.get(n, {})
-        out.append({"iteration": n, "change": subject[m.end():], "commit": sha,
-                    "verdict": row.get("verdict") or row.get("decision") or "unknown",
-                    "reason": str(row.get("reason") or "")[:300]})
+        out.append(
+            {
+                "iteration": n,
+                "change": subject[m.end() :],
+                "commit": sha,
+                "verdict": row.get("verdict") or row.get("decision") or "unknown",
+                "reason": str(row.get("reason") or "")[:300],
+            }
+        )
     return out
 
 
@@ -281,6 +300,7 @@ class Keep:
     ``retracts`` (``{iteration, keep, finding}``) makes it a retraction's snapshot (arbor/records/retraction.py): the
     tree with an earlier KEEP's change reverted, which no gate measured. It goes into keep.json, and the
     iteration's own check records stay out: they are of the iteration's candidate, not of this tree."""
+
     number: int
     iteration: int
     metric: object
@@ -299,15 +319,17 @@ def _recorded_before(out: Path, number: int, label: str) -> tuple[int | None, di
     for d in unrecorded:
         aside = out / f".{d.name}.unrecorded.{os.getpid()}.{next(_tmp_ids)}"
         os.rename(d, aside)
-        log(f"{label}{d.name} was never recorded in session.json (the run stopped between the "
-            f"snapshot and the record): moved aside to {aside.name}")
+        log(
+            f"{label}{d.name} was never recorded in session.json (the run stopped between the "
+            f"snapshot and the record): moved aside to {aside.name}"
+        )
     previous, prev = None, None
     for n, d in reversed(_snapshots(out)):
         doc = _read_json(d / KEEP_FILE)
         if doc and isinstance(doc.get("commit"), str) and doc["commit"]:
             previous, prev = n, doc
             break
-    if unrecorded:   # LATEST named one of them: name the newest recorded one until ours is done
+    if unrecorded:  # LATEST named one of them: name the newest recorded one until ours is done
         _write_latest(out, keep_name(previous) if previous is not None else None)
     return previous, prev
 
@@ -317,6 +339,7 @@ def _parent_of(container: str, workspace: str, root: str, before: tuple, label: 
     its number and its keep.json), else ``root``; ``root`` too, with a note, when that commit is not in the
     workspace's repository."""
     from arbor.execute.workspace import git
+
     previous, prev = before
     parent, notes = root, []
     if prev is not None:
@@ -324,8 +347,10 @@ def _parent_of(container: str, workspace: str, root: str, before: tuple, label: 
         try:
             git(container, workspace, "cat-file", "-e", f"{parent}^{{commit}}")
         except RuntimeError:
-            notes.append(f"KEEP {keep_name(previous)}'s commit {parent} is not in the workspace's "
-                         f"repository: change.patch is against root")
+            notes.append(
+                f"KEEP {keep_name(previous)}'s commit {parent} is not in the workspace's "
+                f"repository: change.patch is against root"
+            )
             log(label + notes[-1])
             parent = root
     return parent, notes
@@ -350,6 +375,7 @@ def _checks_of(session_dir, iteration: int, tmp: Path) -> dict:
     sp = Path(session_dir) / f"iter_{iteration}" / "short_prompts_check.json"
     if sp.is_file():
         from arbor.measure.short_prompts import brief
+
         rec = json.loads(sp.read_text())
         out["short_prompts"] = brief(rec)
         if rec.get("verdict") in ("floor", "ok"):
@@ -357,10 +383,12 @@ def _checks_of(session_dir, iteration: int, tmp: Path) -> dict:
     acc = _read_json(Path(session_dir) / f"iter_{iteration}" / "accuracy" / "accuracy.json")
     if acc:
         from arbor.measure.accuracy import brief as accuracy_brief
+
         out["accuracy"] = accuracy_brief(acc)
     sw = _read_json(Path(session_dir) / f"iter_{iteration}" / "switches" / "switches.json")
     if sw:
         from arbor.measure.switches import brief as switches_brief
+
         out["switches"] = switches_brief(sw)
     return out
 
@@ -373,6 +401,7 @@ def _write_patches(tmp: Path, cut: _Cut, config) -> tuple[list, list]:
     - ``left_out``: a file over ``workspace.OVERSIZE_BYTES`` stays out of both patches and
       is named in keep.json, with its size (a GPU core dump, for example)."""
     from arbor.execute.workspace import _write_diff, landed_pathspec, oversize, without
+
     container, workspace = cut.container, cut.workspace
     spec = landed_pathspec(getattr(config, _CONFIG_ATTR, config))
     left_out = oversize(container, workspace, cut.root, cut.commit, spec)
@@ -393,10 +422,23 @@ def _keep_doc(tmp: Path, cut: _Cut, keep: Keep, served: tuple, session_dir) -> d
     tables, outside = _copy_tables(env, cut.workspace, _CopyTo(tmp, label=label, container=cut.container))
     lessons = (_read_json(Path(session_dir) / _SESSION_FILE) or {}).get("lessons")
     carries = carried_changes(cut, keep.iteration, lessons, spec)
-    doc = {"schema": KEEP_SCHEMA, "number": keep.number, "previous": cut.previous, "iteration": keep.iteration,
-           "metric": keep.metric, "change": keep.change, "intent": keep.intent, "root": cut.root,
-           "parent": cut.parent, "commit": cut.commit, "carries": carries, "ts": cut.ts, "tables": tables,
-           "tables_outside_workspace": outside, "arbor": provenance()}
+    doc = {
+        "schema": KEEP_SCHEMA,
+        "number": keep.number,
+        "previous": cut.previous,
+        "iteration": keep.iteration,
+        "metric": keep.metric,
+        "change": keep.change,
+        "intent": keep.intent,
+        "root": cut.root,
+        "parent": cut.parent,
+        "commit": cut.commit,
+        "carries": carries,
+        "ts": cut.ts,
+        "tables": tables,
+        "tables_outside_workspace": outside,
+        "arbor": provenance(),
+    }
     if keep.retracts is not None:
         doc["retracts"] = dict(keep.retracts)
     return doc
@@ -407,17 +449,24 @@ def _say_snapshot(label: str, doc: dict, workspace: str, where: Path) -> None:
     patches, and where it is."""
     carries, previous = doc["carries"], doc["previous"]
     if carries:
-        log(f"{label}carries {len(carries)} earlier change(s) no gate judged on its own: "
-            + "; ".join(f"iteration {c['iteration']} ({c['verdict']}): {c['change']}"[:200]
-                        for c in carries))
+        log(
+            f"{label}carries {len(carries)} earlier change(s) no gate judged on its own: "
+            + "; ".join(f"iteration {c['iteration']} ({c['verdict']}): {c['change']}"[:200] for c in carries)
+        )
     for var, path in doc["tables_outside_workspace"].items():
-        log(f"{label}{var}={path} is outside the workspace ({workspace}): copied into tables/, "
-            "but a host that loads only the worktree does not find it")
+        log(
+            f"{label}{var}={path} is outside the workspace ({workspace}): copied into tables/, "
+            "but a host that loads only the worktree does not find it"
+        )
     for f in doc.get("left_out") or []:
-        log(f"{label}{f['path']} ({f['bytes']} bytes) is too large for a patch: left out of both, "
-            "named in keep.json's left_out")
-    log(f"{label}{where} (previous {keep_name(previous) if previous is not None else 'none'}, "
-        f"parent {doc['parent'][:12]}, commit {doc['commit'][:12]}, {len(doc['tables'])} table(s))")
+        log(
+            f"{label}{f['path']} ({f['bytes']} bytes) is too large for a patch: left out of both, "
+            "named in keep.json's left_out"
+        )
+    log(
+        f"{label}{where} (previous {keep_name(previous) if previous is not None else 'none'}, "
+        f"parent {doc['parent'][:12]}, commit {doc['commit'][:12]}, {len(doc['tables'])} table(s))"
+    )
 
 
 def snapshot_keep(config, session_dir, keep: Keep, *, container: str, workspace: str) -> dict:
@@ -435,13 +484,16 @@ def snapshot_keep(config, session_dir, keep: Keep, *, container: str, workspace:
     What a retraction's snapshot is, ``Keep`` says.
     """
     from arbor.execute.workspace import base_commit, git, read_workspace_config
+
     ts = iso(time.time() if keep.now is None else keep.now)
     out = outbox(config, session_dir)
     out.mkdir(parents=True, exist_ok=True)
     name = keep_name(keep.number)
     label = f"KEEP {name}: "
     previous, prev = _recorded_before(out, keep.number, label)
-    root = base_commit(container, workspace, getattr(config, _CONFIG_ATTR, config))   # component.root, else the first commit
+    root = base_commit(
+        container, workspace, getattr(config, _CONFIG_ATTR, config)
+    )  # component.root, else the first commit
     commit = git(container, workspace, "rev-parse", "HEAD")
     parent, notes = _parent_of(container, workspace, root, (previous, prev), label)
     cut = _Cut(container, workspace, root, parent, commit, previous, tuple(notes), ts)
@@ -454,11 +506,12 @@ def snapshot_keep(config, session_dir, keep: Keep, *, container: str, workspace:
         # Read in this frame, as it was: the live config is what the server's and the bench's agents edit.
         live = read_workspace_config(container, workspace)
         env = strip_masks(live.get("server_env") if isinstance(live.get("server_env"), dict) else {})
-        (tmp / "config.json").write_text(json.dumps(
-            {"server_flags": live.get("server_flags", ""), "server_env": env}, indent=2) + "\n")
+        (tmp / "config.json").write_text(
+            json.dumps({"server_flags": live.get("server_flags", ""), "server_env": env}, indent=2) + "\n"
+        )
         doc = _keep_doc(tmp, cut, keep, (env, spec), session_dir)
         doc.update(_links_of(session_dir, commit, tmp))
-        if keep.retracts is None:     # a retraction's tree is not the one the iteration's checks checked
+        if keep.retracts is None:  # a retraction's tree is not the one the iteration's checks checked
             doc.update(_checks_of(session_dir, keep.iteration, tmp))
         if left_out:
             doc["left_out"] = left_out

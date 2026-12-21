@@ -13,6 +13,7 @@ JSON report.
 
 The module contract and a worked example are in SKILL.md, section 5.
 """
+
 import argparse
 import importlib
 import importlib.util
@@ -62,28 +63,56 @@ or graph capture was invalid; 2 usage error."""
 # Per-dtype defaults: (rtol, atol) for allclose; dB for SNR. Override with --rtol/--atol/--snr-db.
 TOL = {"float32": (1e-4, 1e-5), "float16": (FP16_TOL, FP16_TOL), "bfloat16": (1e-2, 1e-2)}  # bf16, fp16: AITER's tests
 SNR_DB = {"float8_e4m3fn": 25.0, "float8_e4m3fnuz": 25.0, "float8_e5m2": 20.0, "float8_e5m2fnuz": 20.0}
-DTYPES = {"bf16": "bfloat16", "fp16": "float16", "f16": "float16", "fp32": "float32", "f32": "float32",
-          "fp8": "float8_e4m3fn", "e4m3": "float8_e4m3fn", "e5m2": "float8_e5m2",
-          "e4m3fnuz": "float8_e4m3fnuz", "e5m2fnuz": "float8_e5m2fnuz",
-          "fp4x2": "float4_e2m1fn_x2", "e8m0": "float8_e8m0fnu",
-          "i8": "int8", "u8": "uint8", "i16": "int16", "i32": "int32", "i64": "int64", "bool": "bool"}
+DTYPES = {
+    "bf16": "bfloat16",
+    "fp16": "float16",
+    "f16": "float16",
+    "fp32": "float32",
+    "f32": "float32",
+    "fp8": "float8_e4m3fn",
+    "e4m3": "float8_e4m3fn",
+    "e5m2": "float8_e5m2",
+    "e4m3fnuz": "float8_e4m3fnuz",
+    "e5m2fnuz": "float8_e5m2fnuz",
+    "fp4x2": "float4_e2m1fn_x2",
+    "e8m0": "float8_e8m0fnu",
+    "i8": "int8",
+    "u8": "uint8",
+    "i16": "int16",
+    "i32": "int32",
+    "i64": "int64",
+    "bool": "bool",
+}
 torch = None  # imported in main(), so --help works without a GPU or torch
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="kbench.py", description=__doc__.split("\n\n")[0], epilog=EXAMPLE,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="kbench.py",
+        description=__doc__.split("\n\n")[0],
+        epilog=EXAMPLE,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("module", help="Python file or importable module that defines the callables")
     p.add_argument("--ref", default=REF, help="reference: NAME in MODULE, or FILE.py:NAME / pkg.mod:NAME")
     p.add_argument("--cand", default=CAND, help="candidate, same forms (default: cand)")
-    p.add_argument("--inputs", default="make_inputs",
-                   help="optional builder in MODULE: make_inputs(case, gen, device) -> list of tensors")
-    p.add_argument("--spec", help='cases as JSON or @file.json: {"cases": [{"name": "d8", "inputs": '
-                                  '[{"shape": [8, 7168], "dtype": "bf16"}], "kwargs": {}}]}')
+    p.add_argument(
+        "--inputs",
+        default="make_inputs",
+        help="optional builder in MODULE: make_inputs(case, gen, device) -> list of tensors",
+    )
+    p.add_argument(
+        "--spec",
+        help='cases as JSON or @file.json: {"cases": [{"name": "d8", "inputs": '
+        '[{"shape": [8, 7168], "dtype": "bf16"}], "kwargs": {}}]}',
+    )
     p.add_argument("--case", action="append", default=[], help="shorthand, repeatable: NAME=8x7168:bf16,7168:bf16")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--metric", choices=[METRIC_AUTO, "allclose", METRIC_SNR, METRIC_EXACT],
-                   help="default auto: allclose for bf16/fp16/fp32, snr for fp8, exact bits otherwise")
+    p.add_argument(
+        "--metric",
+        choices=[METRIC_AUTO, "allclose", METRIC_SNR, METRIC_EXACT],
+        help="default auto: allclose for bf16/fp16/fp32, snr for fp8, exact bits otherwise",
+    )
     p.add_argument("--rtol", type=float)
     p.add_argument("--atol", type=float)
     p.add_argument("--snr-db", type=float, help="SNR threshold; required with --metric snr on non-fp8 outputs")
@@ -92,14 +121,23 @@ def parse_args(argv):
     p.add_argument("--replays", type=int, default=50, help="timed graph replays per block (N)")
     p.add_argument("--calls-per-graph", type=int, default=CALLS_PER_GRAPH, help="calls captured in one graph (K)")
     p.add_argument("--rotate", type=int, default=1, help="input copies cycled in the graph, to read past caches")
-    p.add_argument("--also", action="append", default=[], metavar="NAME",
-                   help="one more arm beside the candidate, repeatable (same forms as --cand): the vendor library, "
-                        "an earlier version. Checked against the reference and timed in the same rounds; it does "
-                        "not decide the exit status")
-    p.add_argument("--rounds", type=int, default=2,
-                   help="timed rounds; each times every side once, in an order that turns round (default 2). "
-                        "The spread of a side's round medians is the run's noise: use 6 or more for a number "
-                        "a gate reads")
+    p.add_argument(
+        "--also",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="one more arm beside the candidate, repeatable (same forms as --cand): the vendor library, "
+        "an earlier version. Checked against the reference and timed in the same rounds; it does "
+        "not decide the exit status",
+    )
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=2,
+        help="timed rounds; each times every side once, in an order that turns round (default 2). "
+        "The spread of a side's round medians is the run's noise: use 6 or more for a number "
+        "a gate reads",
+    )
     p.add_argument("--ref-only", action=STORE_TRUE, help="S1: time the reference alone")
     p.add_argument("--time-anyway", action=STORE_TRUE, help="time even when correctness fails")
     p.add_argument("--no-time", action=STORE_TRUE, help="correctness only")
@@ -166,8 +204,13 @@ def make_tensor(d, gen, dev):
     if init == "arange":
         x = torch.arange(math.prod(shape)).reshape(shape)
     elif packed or not dt.is_floating_point:
-        lo, hi = {"e8m0": (124, 131), "fp4x2": (0, BYTE_VALUES), "uint8": (0, BYTE_VALUES), "int8": (-128, 128),
-                  "bool": (0, 2)}.get(name if packed else str(dt)[6:], (0, 100))
+        lo, hi = {
+            "e8m0": (124, 131),
+            "fp4x2": (0, BYTE_VALUES),
+            "uint8": (0, BYTE_VALUES),
+            "int8": (-128, 128),
+            "bool": (0, 2),
+        }.get(name if packed else str(dt)[6:], (0, 100))
         x = torch.randint(int(d.get("low", lo)), int(d.get("high", hi)), shape, generator=gen)
     elif init in ("zeros", "ones"):
         x = getattr(torch, init)(shape)
@@ -195,6 +238,7 @@ def metric_for(t, args, case, spec):
 
     def pick(k, default):
         return next((v for v in (getattr(args, k), case.get(k), spec.get(k)) if v is not None), default)
+
     m = pick("metric", METRIC_AUTO)
     if m == METRIC_AUTO:
         m = METRIC_SNR if name in SNR_DB else "allclose" if name in TOL else METRIC_EXACT
@@ -202,8 +246,13 @@ def metric_for(t, args, case, spec):
     snr = pick("snr_db", SNR_DB.get(name))
     if m == METRIC_SNR and snr is None:
         die(f"--metric snr on a {name} output needs --snr-db (the plan's §4 precision)")
-    return {"metric": m, "rtol": pick("rtol", rtol), "atol": pick("atol", atol), "snr_db": snr,
-            "max_mismatch": args.max_mismatch}
+    return {
+        "metric": m,
+        "rtol": pick("rtol", rtol),
+        "atol": pick("atol", atol),
+        "snr_db": snr,
+        "max_mismatch": args.max_mismatch,
+    }
 
 
 def compare(r, c, m):
@@ -222,13 +271,17 @@ def compare(r, c, m):
     err = torch.where(ok, cf, 0) - torch.where(ok, rf, 0)
     sig, noise = float(torch.where(ok, rf, 0).pow(2).sum()), float(err.pow(2).sum())
     snr = math.inf if noise == 0 else (DB_PER_BEL * math.log10(sig / noise) if sig > 0 else -math.inf)
-    res.update(snr_db=round(snr, 2) if math.isfinite(snr) else str(snr),
-               max_abs_err=float(err.abs().max()) if err.numel() else 0.0, nonfinite_mismatches=nf_bad)
+    res.update(
+        snr_db=round(snr, 2) if math.isfinite(snr) else str(snr),
+        max_abs_err=float(err.abs().max()) if err.numel() else 0.0,
+        nonfinite_mismatches=nf_bad,
+    )
     if m["metric"] == METRIC_SNR:
         return dict(res, threshold_db=m["snr_db"], passed=nf_bad == 0 and snr >= m["snr_db"])
     bad = int((err.abs() > m["atol"] + m["rtol"] * rf.abs()).sum())
-    return dict(res, rtol=m["rtol"], atol=m["atol"], mismatches=bad,
-                passed=nf_bad == 0 and bad <= m["max_mismatch"] * n)
+    return dict(
+        res, rtol=m["rtol"], atol=m["atol"], mismatches=bad, passed=nf_bad == 0 and bad <= m["max_mismatch"] * n
+    )
 
 
 def negative_controls(r, c, m):
@@ -254,8 +307,13 @@ def negative_controls(r, c, m):
 
 def stats(us):
     s = sorted(us)
-    return {"n": len(s), "min": round(s[0], ROUND_DIGITS), "median": round(statistics.median(s), ROUND_DIGITS),
-            "p90": round(s[int(0.9 * (len(s) - 1))], ROUND_DIGITS), "worst": round(s[-1], ROUND_DIGITS)}
+    return {
+        "n": len(s),
+        "min": round(s[0], ROUND_DIGITS),
+        "median": round(statistics.median(s), ROUND_DIGITS),
+        "p90": round(s[int(0.9 * (len(s) - 1))], ROUND_DIGITS),
+        "worst": round(s[-1], ROUND_DIGITS),
+    }
 
 
 def capture(fn, sets, kwargs, calls):
@@ -341,9 +399,13 @@ def against_ref(ref, side):
     ratio = ref["graph_us"]["median"] / side["graph_us"]["median"]
     floor = max(ref["spread_pct"], side["spread_pct"])
     gain = PERCENT * (ratio - 1)
-    return {"speedup_median": round(ratio, ROUND_DIGITS), "gain_pct": round(gain, 2), "floor_pct": floor,
-            "resolved": abs(gain) > floor,
-            "rounds": [round(r / c, ROUND_DIGITS) for r, c in zip(ref["round_medians_us"], side["round_medians_us"])]}
+    return {
+        "speedup_median": round(ratio, ROUND_DIGITS),
+        "gain_pct": round(gain, 2),
+        "floor_pct": floor,
+        "resolved": abs(gain) > floor,
+        "rounds": [round(r / c, ROUND_DIGITS) for r, c in zip(ref["round_medians_us"], side["round_medians_us"])],
+    }
 
 
 def _warm(fn, sets, kwargs, warmup):
@@ -388,8 +450,9 @@ def time_case(fns, checked, args):
         streams.append(_warm(fn, sets, kwargs, args.warmup))  # each side's stream is held at least as long as before
         try:
             if not guard(fn, side, checked):
-                raise RuntimeError("replay did not recompute the output: kernel not captured "
-                                   "(launched on another stream?)")
+                raise RuntimeError(
+                    "replay did not recompute the output: kernel not captured (launched on another stream?)"
+                )
             graphs[side], outs = capture(fn, sets, kwargs, calls)
             alive[side] = (sets, outs)
         except Exception as e:  # report and fail; never time an invalid graph
@@ -421,10 +484,13 @@ def _candidate_check(cand, checked):
     if len(got) != len(truth):
         outs = [{"passed": False, "why": f"{len(got)} outputs, reference has {len(truth)}"}]
     else:
-        outs = [dict(compare(r, c, m), negative_control=negative_controls(r, c, m))
-                for r, c, m in zip(truth, got, checked.metrics)]
-    ok = all(o["passed"] and o.get("negative_control", {}).get("shift") and o["negative_control"]["noise"]
-             for o in outs)
+        outs = [
+            dict(compare(r, c, m), negative_control=negative_controls(r, c, m))
+            for r, c, m in zip(truth, got, checked.metrics)
+        ]
+    ok = all(
+        o["passed"] and o.get("negative_control", {}).get("shift") and o["negative_control"]["noise"] for o in outs
+    )
     return outs, ok
 
 
@@ -437,7 +503,8 @@ def _arms_check(also, checked, time_anyway):
     for name, fn in (also or {}).items():
         got = [o.clone() for o in as_list(fn(*[a.clone() for a in checked.inputs], **checked.kwargs))]
         right = len(got) == len(truth) and all(
-            compare(r, c, m)["passed"] for r, c, m in zip(truth, got, checked.metrics))
+            compare(r, c, m)["passed"] for r, c, m in zip(truth, got, checked.metrics)
+        )
         said[name] = {"passed": bool(right)}
         if right or time_anyway:
             arms[name] = fn
@@ -459,7 +526,7 @@ def run_case(case, spec, args, arms):
     kwargs = case.get("kwargs", {})
     inputs = _inputs(case, builder, gen, dev)
     rec = {"name": case.get("name"), "inputs": [[list(t.shape), str(t.dtype)[6:]] for t in inputs]}
-    footprint = sum(t.numel() * t.element_size() for t in inputs) / 2 ** 20
+    footprint = sum(t.numel() * t.element_size() for t in inputs) / 2**20
     rec["input_mib"] = round(footprint, 2)
     truth = {"ref": [o.clone() for o in as_list(ref(*[a.clone() for a in inputs], **kwargs))]}
     if not truth["ref"]:
@@ -481,8 +548,10 @@ def run_case(case, spec, args, arms):
         fns.update(timed_arms)
         rec["timing"] = time_case(fns, checked, args)
         if footprint * args.rotate < 256:
-            rec["timing"]["note"] = ("inputs fit in the 256 MiB Infinity Cache: replays read warm; "
-                                     "use --rotate if the served path reads them cold")
+            rec["timing"]["note"] = (
+                "inputs fit in the 256 MiB Infinity Cache: replays read warm; "
+                "use --rotate if the served path reads them cold"
+            )
         ok = ok and rec["timing"]["valid"]
     else:
         rec["timing"] = "skipped: correctness failed (gate correctness before timing)"
@@ -496,9 +565,11 @@ def summary(rec):
         for i, o in enumerate(rec["correct"]["outputs"]):
             nc = o.get("negative_control", {})
             snr = f" snr={o['snr_db']}dB" if "snr_db" in o else ""
-            line += (f"\n  out{i} {o.get('dtype')} {o.get('metric')} pass={o['passed']} "
-                     f"mismatches={o.get('mismatches', '-')}{snr} "
-                     f"neg(shift={nc.get('shift')}, noise={nc.get('noise')}) {o.get('why', nc.get('why', ''))}")
+            line += (
+                f"\n  out{i} {o.get('dtype')} {o.get('metric')} pass={o['passed']} "
+                f"mismatches={o.get('mismatches', '-')}{snr} "
+                f"neg(shift={nc.get('shift')}, noise={nc.get('noise')}) {o.get('why', nc.get('why', ''))}"
+            )
     t = rec["timing"]
     if isinstance(t, str):
         return line + "\n  timing " + t
@@ -508,13 +579,18 @@ def summary(rec):
     for side in [k for k, v in t.items() if isinstance(v, dict) and "graph_valid" in v]:
         s = t[side]
         g = s.get("graph_us")
-        line += (f"\n  {side}: graph median {g['median']} us (min {g['min']}, worst {g['worst']}, "
-                 f"drift {s['drift_pct']}%, spread over {t.get('rounds', 2)} rounds {s['spread_pct']}%)"
-                 if g else f"\n  {side}: graph INVALID {s.get('why')}")
+        line += (
+            f"\n  {side}: graph median {g['median']} us (min {g['min']}, worst {g['worst']}, "
+            f"drift {s['drift_pct']}%, spread over {t.get('rounds', 2)} rounds {s['spread_pct']}%)"
+            if g
+            else f"\n  {side}: graph INVALID {s.get('why')}"
+        )
         line += f" | eager median {s['eager_us']['median']} us"
     for side, v in (t.get("vs_ref") or {}).items():
-        line += (f"\n  ref/{side} (graph median) {v['speedup_median']}x: {v['gain_pct']:+}% against a floor of "
-                 f"{v['floor_pct']}%, " + ("resolved" if v["resolved"] else "NOT resolved by this run"))
+        line += (
+            f"\n  ref/{side} (graph median) {v['speedup_median']}x: {v['gain_pct']:+}% against a floor of "
+            f"{v['floor_pct']}%, " + ("resolved" if v["resolved"] else "NOT resolved by this run")
+        )
     return line + (f"\n  note: {t['note']}" if "note" in t else "")
 
 
@@ -522,6 +598,7 @@ def main(argv=None):
     global torch
     args = parse_args(sys.argv[1:] if argv is None else argv)
     import torch as _torch
+
     torch = _torch
     cases, spec = load_cases(args)
     mod = load_module(args.module)
@@ -534,10 +611,19 @@ def main(argv=None):
             die(f"--also {name}: the arm's name {label!r} is taken; give it another name")
         also[label] = resolve(mod, name)
     builder = getattr(mod, args.inputs, None)
-    report = {"tool": "kbench", "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "argv": sys.argv,
-              "seed": args.seed, "torch": torch.__version__, "hip": getattr(torch.version, "hip", None),
-              "env": {k: v for k, v in os.environ.items()
-                      if k.startswith(("AITER_", "FLYDSL_", "TRITON_", "HIP_", "ROCR_", "VLLM_ROCM_"))}}
+    report = {
+        "tool": "kbench",
+        "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "argv": sys.argv,
+        "seed": args.seed,
+        "torch": torch.__version__,
+        "hip": getattr(torch.version, "hip", None),
+        "env": {
+            k: v
+            for k, v in os.environ.items()
+            if k.startswith(("AITER_", "FLYDSL_", "TRITON_", "HIP_", "ROCR_", "VLLM_ROCM_"))
+        },
+    }
     if args.device.startswith(GPU) and torch.cuda.is_available():
         p = torch.cuda.get_device_properties(torch.device(args.device))
         report["device"] = {"name": p.name, "arch": getattr(p, "gcnArchName", None), "cus": p.multi_processor_count}

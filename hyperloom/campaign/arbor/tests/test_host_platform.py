@@ -14,8 +14,17 @@ import pytest
 from arbor.measure import host_platform as platform
 
 
-def _sysfs(tmp_path, *, smt="1", governor="performance", boost="1", sockets=2, nodes=2,
-           cpu="AMD EPYC 9655 96-Core Processor", kernel="5.15.0-70-generic"):
+def _sysfs(
+    tmp_path,
+    *,
+    smt="1",
+    governor="performance",
+    boost="1",
+    sockets=2,
+    nodes=2,
+    cpu="AMD EPYC 9655 96-Core Processor",
+    kernel="5.15.0-70-generic",
+):
     """A fake /sys and /proc tree. Any argument set to None leaves that file absent."""
     cpu_root = tmp_path / "sys/devices/system/cpu"
     (cpu_root / "cpu0/cpufreq").mkdir(parents=True)
@@ -129,7 +138,7 @@ def test_the_probe_never_raises(tmp_path) -> None:
     """It runs where version.provenance() does, a SIGTERM handler included."""
     bad = tmp_path / "cpuinfo-is-a-directory"
     (bad / "sys/devices/system/cpu/cpu0").mkdir(parents=True)
-    (bad / "proc/cpuinfo").mkdir(parents=True)          # a read() here raises IsADirectoryError
+    (bad / "proc/cpuinfo").mkdir(parents=True)  # a read() here raises IsADirectoryError
     r = platform.probe(root=bad)
     assert r["status"] in ("ok", "unavailable", "error")
 
@@ -154,9 +163,21 @@ def test_the_checkpoint_fingerprint_carries_the_host(monkeypatch) -> None:
     over the two lets an empty fingerprint pass on any machine whose sysfs the suite cannot see.
     """
     from arbor import checkpoints
-    reading = {"status": "ok", "host": "n", "cpu": "EPYC", "smt": "on", "sockets": 2,
-               "numa_nodes": 8, "nps": "NPS4", "governor": "performance", "boost": "on",
-               "kernel": "5.15.0", "amdgpu_driver": "6.16.13", "amdgpu_host_count": 8}
+
+    reading = {
+        "status": "ok",
+        "host": "n",
+        "cpu": "EPYC",
+        "smt": "on",
+        "sockets": 2,
+        "numa_nodes": 8,
+        "nps": "NPS4",
+        "governor": "performance",
+        "boost": "on",
+        "kernel": "5.15.0",
+        "amdgpu_driver": "6.16.13",
+        "amdgpu_host_count": 8,
+    }
     monkeypatch.setattr(platform, "current", lambda: reading)
     assert checkpoints._platform_fingerprint() == {k: v for k, v in reading.items() if k != "status"}
 
@@ -164,6 +185,7 @@ def test_the_checkpoint_fingerprint_carries_the_host(monkeypatch) -> None:
 def test_a_checkpoint_taken_where_the_host_is_unreadable_claims_no_field(monkeypatch) -> None:
     """The fingerprint of a machine without host sysfs is its status alone, never a half-filled one."""
     from arbor import checkpoints
+
     monkeypatch.setattr(platform, "current", lambda: {"status": "unavailable", "reason": "no host CPU sysfs"})
     assert checkpoints._platform_fingerprint() == {"status": "unavailable"}
 
@@ -184,22 +206,35 @@ def test_a_record_without_a_role_carries_no_role_key(tmp_path) -> None:
     probed = platform.probe(root=_sysfs(tmp_path / "sys-root"))
     assert "role" not in platform.record(tmp_path / "s", probed=probed)
 
+
 # ── the cards: recorded always, asserted only where the config declared them ────────
+
 
 def _smi(cap=1400, level="AMDSMI_DEV_PERF_LEVEL_AUTO", part="SPX", mem="NPS1", gpus=(0, 1)):
     """A fake amd-smi: the two calls probe_gpus makes, in the shape ROCm 7.2 prints."""
+
     def run(args, **_kw):
         class R:
             pass
+
         r = R()
         if "static" in args:
-            r.stdout = json.dumps({"gpu_data": [
-                {"gpu": g, "limit": {"ppt0": {"socket_power_limit": {"value": cap, "unit": "W"}}},
-                 "partition": {"accelerator_partition": part, "memory_partition": mem, "partition_id": 0}}
-                for g in gpus]})
+            r.stdout = json.dumps(
+                {
+                    "gpu_data": [
+                        {
+                            "gpu": g,
+                            "limit": {"ppt0": {"socket_power_limit": {"value": cap, "unit": "W"}}},
+                            "partition": {"accelerator_partition": part, "memory_partition": mem, "partition_id": 0},
+                        }
+                        for g in gpus
+                    ]
+                }
+            )
         else:
             r.stdout = json.dumps({"gpu_data": [{"gpu": g, "perf_level": level} for g in gpus]})
         return r
+
     return run
 
 
@@ -207,8 +242,12 @@ def test_the_cards_are_read_for_the_campaign_only() -> None:
     """A campaign on one card of eight must not record, or assert on, the other seven."""
     g = platform.probe_gpus({0}, run=_smi(gpus=(0, 1, 2, 3)))
     assert list(g["cards"]) == ["0"]
-    assert g["cards"]["0"] == {"power_cap_w": 1400.0, "perf_level": "auto",
-                               "accelerator_partition": "SPX", "memory_partition": "NPS1"}
+    assert g["cards"]["0"] == {
+        "power_cap_w": 1400.0,
+        "perf_level": "auto",
+        "accelerator_partition": "SPX",
+        "memory_partition": "NPS1",
+    }
 
 
 def test_the_perf_level_reads_the_same_whichever_spelling_amd_smi_uses() -> None:
@@ -233,15 +272,19 @@ def test_a_cap_that_did_not_take_is_named_per_card() -> None:
 
 def test_a_declaration_the_cards_match_is_silent() -> None:
     g = platform.probe_gpus(None, run=_smi(cap=900, level="manual", part="CPX"))
-    assert platform.declared_problems(
-        g, {"gpu_power_cap_w": 900, "gpu_perf_level": "manual", "compute_partition": "cpx"}) == []
+    assert (
+        platform.declared_problems(g, {"gpu_power_cap_w": 900, "gpu_perf_level": "manual", "compute_partition": "cpx"})
+        == []
+    )
 
 
 def test_a_declared_value_that_could_not_be_read_is_a_mismatch_not_a_pass() -> None:
     """An assertion nobody verified is not a satisfied one: silently skipping the check leaves the
     session's numbers carrying a cap no one held them to."""
+
     def no_smi(*_a, **_k):
         raise FileNotFoundError("amd-smi")
+
     g = platform.probe_gpus(None, run=no_smi)
     assert g["status"] == "unavailable"
     probs = platform.declared_problems(g, {"gpu_power_cap_w": 900})
@@ -254,9 +297,13 @@ def test_the_cards_are_nested_so_their_nps_is_never_the_hosts(tmp_path) -> None:
     """The card reports memory_partition NPS1 while this host's NUMA is NPS4. Flattening the two
     into one `nps` would invite a comparison that means nothing."""
     probed = platform.probe(root=_sysfs(tmp_path / "sys-root", sockets=2, nodes=8))
-    doc = platform.record(tmp_path / "session", probed=probed, config={"gpu_ids": "0"},
-                          gpus=platform.probe_gpus({0}, run=_smi(mem="NPS1")))
-    assert doc["nps"] == "NPS4"                                   # the host's NUMA
+    doc = platform.record(
+        tmp_path / "session",
+        probed=probed,
+        config={"gpu_ids": "0"},
+        gpus=platform.probe_gpus({0}, run=_smi(mem="NPS1")),
+    )
+    assert doc["nps"] == "NPS4"  # the host's NUMA
     assert doc["gpu"]["cards"]["0"]["memory_partition"] == "NPS1"  # the card's own
     assert doc["declared"] == {} and doc["declared_problems"] == []
 
@@ -266,7 +313,7 @@ def test_gpu_ids_are_read_however_the_config_spells_them() -> None:
     assert platform.gpu_ids_of({"gpu_ids": [0, 1]}) == {0, 1}
     assert platform.gpu_ids_of({"gpu_ids": ""}) is None
     assert platform.gpu_ids_of({}) is None
-    assert platform.gpu_ids_of({"gpu_ids": "all"}) is None        # unreadable is unmappable
+    assert platform.gpu_ids_of({"gpu_ids": "all"}) is None  # unreadable is unmappable
 
 
 # Measured on an MI355X node (amd-smi 26.2.2 / ROCm 7.2.4): 1400 W PPT0, perf level auto, SPX.
@@ -328,6 +375,7 @@ def test_a_lease_that_cannot_be_mapped_reports_unavailable_not_every_card(monkey
     """Falling back to every card reads another lease's cards, and a reading of the wrong cards is
     worse than none. With a cap declared it is then a mismatch, by the same rule."""
     from arbor.execute import watch
+
     monkeypatch.setattr(watch, "physical_gpu_ids", lambda raw, env=None: None)
     gpus = platform.gpus_for({"gpu_ids": "0,1"})
     assert gpus["status"] == "unavailable" and "could not be mapped" in gpus["reason"]
@@ -361,7 +409,7 @@ def test_a_cap_that_is_not_a_number_is_refused_rather_than_thrown() -> None:
     gpus = {"status": "ok", "cards": {"0": {"power_cap_w": 1400.0}}}
     # 10**400 is an int too large for a float: it reaches the check as OverflowError, which is
     # the third exception the guard names and the one nothing held.
-    for bad in ("900W", "nine hundred", "nan", "inf", "-inf", 10 ** 400):
+    for bad in ("900W", "nine hundred", "nan", "inf", "-inf", 10**400):
         said = platform.declared_problems(gpus, {"gpu_power_cap_w": bad})
         assert said == [f"gpu_power_cap_w is {bad!r}, which is not a number of watts"], bad
     # one Arbor can read is compared, however it is written
@@ -371,12 +419,13 @@ def test_a_cap_that_is_not_a_number_is_refused_rather_than_thrown() -> None:
 def test_an_unreadable_lease_is_unavailable_whatever_amd_smi_would_say(monkeypatch) -> None:
     """Held against `probe_gpus`, not against this machine having no amd-smi: without the stub the
     assertion passes even with the rule off, which is no test at all."""
-    monkeypatch.setattr(platform, "probe_gpus",
-                        lambda ids=None, **kw: {"status": "ok", "cards": {"0": {"power_cap_w": 1400.0}}})
+    monkeypatch.setattr(
+        platform, "probe_gpus", lambda ids=None, **kw: {"status": "ok", "cards": {"0": {"power_cap_w": 1400.0}}}
+    )
     platform._CACHED_GPUS.clear()
     try:
         assert platform.gpus_for({"gpu_ids": "all"})["status"] == "unavailable"
-        assert platform.gpus_for({})["status"] == "ok"          # no lease still reads every card
+        assert platform.gpus_for({})["status"] == "ok"  # no lease still reads every card
     finally:
         platform._CACHED_GPUS.clear()
 
@@ -388,26 +437,35 @@ def test_an_unreadable_lease_is_unavailable_whatever_amd_smi_would_say(monkeypat
 # `unavailable`, not end the start before it has a session. No amd-smi release seen so far prints
 # these shapes.
 
+
 def _smi_rows(rows):
     def run(args, **_kw):
         class R:
             stdout = json.dumps({"gpu_data": rows}) if "static" in args else json.dumps({"gpu_data": []})
+
         return R()
+
     return run
 
 
 _LIMIT = {"ppt0": {"socket_power_limit": {"value": 1400}}}
 
 
-@pytest.mark.parametrize("label,rows,cards,partition", [
-    # A field in another shape costs that field, not the whole reading: the cap is still there.
-    ("partition is a string", [{"gpu": 0, "limit": _LIMIT, "partition": "N/A"}], ["0"], None),
-    ("partition is missing", [{"gpu": 0, "limit": _LIMIT}], ["0"], None),
-    ("card numbers of mixed types", [{"gpu": 0, "limit": _LIMIT, "partition": {}},
-                                     {"gpu": "1", "limit": _LIMIT, "partition": {}}], ["0", "1"], None),
-    ("a sane node", [{"gpu": 0, "limit": _LIMIT,
-                      "partition": {"accelerator_partition": "SPX"}}], ["0"], "SPX"),
-])
+@pytest.mark.parametrize(
+    "label,rows,cards,partition",
+    [
+        # A field in another shape costs that field, not the whole reading: the cap is still there.
+        ("partition is a string", [{"gpu": 0, "limit": _LIMIT, "partition": "N/A"}], ["0"], None),
+        ("partition is missing", [{"gpu": 0, "limit": _LIMIT}], ["0"], None),
+        (
+            "card numbers of mixed types",
+            [{"gpu": 0, "limit": _LIMIT, "partition": {}}, {"gpu": "1", "limit": _LIMIT, "partition": {}}],
+            ["0", "1"],
+            None,
+        ),
+        ("a sane node", [{"gpu": 0, "limit": _LIMIT, "partition": {"accelerator_partition": "SPX"}}], ["0"], "SPX"),
+    ],
+)
 def test_a_field_in_another_shape_costs_that_field_not_the_reading(label, rows, cards, partition) -> None:
     out = platform.probe_gpus(None, run=_smi_rows(rows))
     assert out["status"] == "ok", f"{label}: {out.get('reason')}"
@@ -429,8 +487,10 @@ def test_a_shape_nothing_foresaw_is_unavailable_rather_than_a_crash(monkeypatch)
 def test_the_log_line_survives_any_shape_the_probe_let_through() -> None:
     """`gpu_summary` builds a set of the cards' readings. A field printed as an object made that
     set unhashable, so the line that reports the cards raised instead of reporting them."""
-    odd = {"status": "ok", "cards": {"0": {"power_cap_w": 1400.0, "perf_level": "auto",
-                                           "accelerator_partition": {"x": 1}}}}
+    odd = {
+        "status": "ok",
+        "cards": {"0": {"power_cap_w": 1400.0, "perf_level": "auto", "accelerator_partition": {"x": 1}}},
+    }
     assert platform.gpu_summary(odd) == "cards: 1 x ?, power cap 1400 W, perf level auto"
     bare = {"status": "ok", "cards": {"0": {}}}
     assert "cards: 1" in platform.gpu_summary(bare)
@@ -442,9 +502,11 @@ def test_the_log_line_survives_any_shape_the_probe_let_through() -> None:
 # `start_refusals`, or `config=` off the start's `record`, left every touched test green. Both
 # tests here go through `master.start_refusals`, so the wiring is held by something.
 
+
 def _campaign_with(tmp_path, **config):
     from arbor.pack import load_campaign
     from arbor.tests.test_pack import _make_campaign
+
     raw = _make_campaign(tmp_path)
     cfg = json.loads(Path(raw).read_text())
     cfg.update(config)
@@ -454,9 +516,22 @@ def _campaign_with(tmp_path, **config):
 
 def test_a_start_refuses_cards_that_are_not_at_the_declared_cap(tmp_path, monkeypatch) -> None:
     from arbor import master
-    monkeypatch.setattr(platform, "probe_gpus", lambda ids=None, **kw: {
-        "status": "ok", "cards": {"0": {"power_cap_w": 1400.0, "perf_level": "auto",
-                                        "accelerator_partition": "SPX", "memory_partition": "NPS1"}}})
+
+    monkeypatch.setattr(
+        platform,
+        "probe_gpus",
+        lambda ids=None, **kw: {
+            "status": "ok",
+            "cards": {
+                "0": {
+                    "power_cap_w": 1400.0,
+                    "perf_level": "auto",
+                    "accelerator_partition": "SPX",
+                    "memory_partition": "NPS1",
+                }
+            },
+        },
+    )
     platform._CACHED_GPUS.clear()
     try:
         campaign = _campaign_with(tmp_path, gpu_power_cap_w=900)
@@ -470,8 +545,10 @@ def test_a_start_that_declares_nothing_is_refused_nothing(tmp_path, monkeypatch)
     """The promise this feature is built on: a campaign that asks for no judgement of the cards
     gets the start it had, whatever amd-smi says -- including a shape the probe cannot read."""
     from arbor import master
-    monkeypatch.setattr(platform, "probe_gpus",
-                        lambda ids=None, **kw: {"status": "unavailable", "reason": "a shape this does not read"})
+
+    monkeypatch.setattr(
+        platform, "probe_gpus", lambda ids=None, **kw: {"status": "unavailable", "reason": "a shape this does not read"}
+    )
     platform._CACHED_GPUS.clear()
     try:
         quiet = tmp_path / "declares-nothing"
@@ -489,11 +566,14 @@ def test_a_start_that_declares_nothing_is_refused_nothing(tmp_path, monkeypatch)
 
 # ── the lease, and the cards it names that amd-smi did not ─────────────────────────
 
+
 def test_a_leased_card_amd_smi_prints_as_text_is_still_the_leased_card() -> None:
     """Matching the lease as PRINTED dropped a card amd-smi named "1" from a lease of 0,1, and a
     declared cap was then judged on the other cards alone -- a pass on a card nobody read."""
-    rows = [{"gpu": 0, "limit": _LIMIT, "partition": {}},
-            {"gpu": "1", "limit": {"ppt0": {"socket_power_limit": {"value": 900}}}, "partition": {}}]
+    rows = [
+        {"gpu": 0, "limit": _LIMIT, "partition": {}},
+        {"gpu": "1", "limit": {"ppt0": {"socket_power_limit": {"value": 900}}}, "partition": {}},
+    ]
     out = platform.probe_gpus({0, 1}, run=_smi_rows(rows))
     assert sorted(out["cards"]) == ["0", "1"]
     said = platform.declared_problems(out, {"gpu_power_cap_w": 1400})
@@ -517,16 +597,24 @@ def test_a_lease_whose_cards_are_all_there_says_nothing_about_missing() -> None:
     assert platform.declared_problems(out, {"gpu_power_cap_w": 1400}) == []
 
 
-@pytest.mark.parametrize("payload", [
-    {"gpu_data": None}, {"gpu_data": 7}, {"gpu_data": [{"gpu": [0], "limit": {}}]},
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"gpu_data": None},
+        {"gpu_data": 7},
+        {"gpu_data": [{"gpu": [0], "limit": {}}]},
+    ],
+)
 def test_an_answer_that_is_not_rows_ends_no_start(payload) -> None:
     """These raised out of `_smi`, which sits outside the per-card guard, so they ended a start
     that declared nothing."""
+
     def run(_args, **_kw):
         class R:
             stdout = json.dumps(payload)
+
         return R()
+
     out = platform.probe_gpus(None, run=run)
     assert out["status"] == "unavailable" and out["reason"]
 
@@ -549,20 +637,31 @@ def test_a_card_amd_smi_did_not_name_with_a_number_is_still_reported() -> None:
 
 def _two_shapes(static_gpus, level_gpus, cap=1400, level="AMDSMI_DEV_PERF_LEVEL_AUTO"):
     """A fake amd-smi whose two calls number the same cards differently, or print a row for none."""
+
     def run(args, **_kw):
         class R:
             pass
+
         r = R()
         if "static" in args:
-            r.stdout = json.dumps({"gpu_data": [
-                {**({} if g is None else {"gpu": g}),
-                 "limit": {"ppt0": {"socket_power_limit": {"value": cap, "unit": "W"}}},
-                 "partition": {"accelerator_partition": "SPX", "memory_partition": "NPS1"}}
-                for g in static_gpus]})
+            r.stdout = json.dumps(
+                {
+                    "gpu_data": [
+                        {
+                            **({} if g is None else {"gpu": g}),
+                            "limit": {"ppt0": {"socket_power_limit": {"value": cap, "unit": "W"}}},
+                            "partition": {"accelerator_partition": "SPX", "memory_partition": "NPS1"},
+                        }
+                        for g in static_gpus
+                    ]
+                }
+            )
         else:
-            r.stdout = json.dumps({"gpu_data": [{**({} if g is None else {"gpu": g}),
-                                                 "perf_level": level} for g in level_gpus]})
+            r.stdout = json.dumps(
+                {"gpu_data": [{**({} if g is None else {"gpu": g}), "perf_level": level} for g in level_gpus]}
+            )
         return r
+
     return run
 
 
@@ -583,7 +682,7 @@ def test_a_row_amd_smi_printed_that_cannot_be_read_is_counted_and_refuses_a_decl
     read while a card of the node stood outside the check."""
     g = platform.probe_gpus(None, run=_two_shapes(static_gpus=(0, [1]), level_gpus=(0, [1]), cap=900))
     assert g["status"] == "ok" and list(g["cards"]) == ["0"]
-    assert g["unread"] == 2                       # the one bad row of each of the two calls
+    assert g["unread"] == 2  # the one bad row of each of the two calls
     problems = platform.declared_problems(g, {"gpu_power_cap_w": 900})
     assert len(problems) == 1 and "could not read" in problems[0]
     assert "never held to it" in problems[0]
@@ -631,15 +730,23 @@ def test_a_card_numbered_true_is_not_card_one() -> None:
 
 def test_a_row_with_no_card_number_at_all_costs_only_itself() -> None:
     """Named apart from the rest: dropping it through the call's own guard lost every other card."""
+
     def run(args, **_kw):
         class R:
             pass
+
         r = R()
-        rows = [{"gpu": 0, "limit": {"ppt0": {"socket_power_limit": {"value": 900, "unit": "W"}}},
-                 "partition": {"accelerator_partition": "SPX", "memory_partition": "NPS1"}},
-                {"limit": {"ppt0": {"socket_power_limit": {"value": 900, "unit": "W"}}}}]
+        rows = [
+            {
+                "gpu": 0,
+                "limit": {"ppt0": {"socket_power_limit": {"value": 900, "unit": "W"}}},
+                "partition": {"accelerator_partition": "SPX", "memory_partition": "NPS1"},
+            },
+            {"limit": {"ppt0": {"socket_power_limit": {"value": 900, "unit": "W"}}}},
+        ]
         r.stdout = json.dumps({"gpu_data": rows if "static" in args else [{"gpu": 0, "perf_level": "auto"}]})
         return r
+
     g = platform.probe_gpus(None, run=run)
     assert g["status"] == "ok" and list(g["cards"]) == ["0"]
     assert g["cards"]["0"]["power_cap_w"] == 900.0 and g["unread"] == 1
@@ -666,6 +773,6 @@ def test_one_call_printing_a_card_twice_leaves_that_card_no_reading() -> None:
 def test_a_card_listed_three_times_in_one_call_has_no_reading_either() -> None:
     """Held by its own test: with only the first duplicate dropped, the third row became the card's."""
     g = platform.probe_gpus(None, run=_two_shapes(static_gpus=(0, 1, 1, 1), level_gpus=(0, 1), cap=900))
-    assert g["unread"] == 2                                  # the second and third rows for card 1
-    assert g["cards"]["1"]["power_cap_w"] is None            # no reading from the call that repeated it
+    assert g["unread"] == 2  # the second and third rows for card 1
+    assert g["cards"]["1"]["power_cap_w"] is None  # no reading from the call that repeated it
     assert g["cards"]["0"]["power_cap_w"] == 900.0

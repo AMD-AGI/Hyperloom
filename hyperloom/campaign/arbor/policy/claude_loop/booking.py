@@ -39,19 +39,25 @@ def _streak_stop(state, by: str | None, reason: str) -> str:
     The iterations it names are the ones that counted: a deliberate stop from outside (a host's deadline, its
     hand-off time) is not measured either, and holds the count where it was, so it is not one of them."""
     n = state.invalid_streak
-    rows = [row for row in state.lessons or () if isinstance(row, dict) and row.get("decision") == _INVALID
-            and row.get("cause") not in oc.OUTSIDE_STOPS][-n:]
+    rows = [
+        row
+        for row in state.lessons or ()
+        if isinstance(row, dict) and row.get("decision") == _INVALID and row.get("cause") not in oc.OUTSIDE_STOPS
+    ][-n:]
     which = "each" if len(rows) == n and all(row.get("by") == by for row in rows) else "the last"
     between = _between(state, rows)
     if by == oc.AGENT:
-        return (f"{n} iterations in a row had no measurement, {which} on the agent's side (its turn could not run, "
-                f"left undone what it owed, or its own doing took the measurement away): the run stops until that "
-                f"is put right.{between} Last: {reason}")
+        return (
+            f"{n} iterations in a row had no measurement, {which} on the agent's side (its turn could not run, "
+            f"left undone what it owed, or its own doing took the measurement away): the run stops until that "
+            f"is put right.{between} Last: {reason}"
+        )
     if by == oc.ENVIRONMENT:
-        return (f"{n} iterations in a row had no measurement, {which} because of the node: the run stops on this "
-                f"node.{between} Last: {reason}")
-    return (f"{n} consecutive not-measured iterations — the harness is broken, not the campaign.{between} "
-            f"Last: {reason}")
+        return (
+            f"{n} iterations in a row had no measurement, {which} because of the node: the run stops on this "
+            f"node.{between} Last: {reason}"
+        )
+    return f"{n} consecutive not-measured iterations — the harness is broken, not the campaign.{between} Last: {reason}"
 
 
 def _between(state, rows: list[dict]) -> str:
@@ -62,26 +68,38 @@ def _between(state, rows: list[dict]) -> str:
     if len(its) < 2:
         return ""
     mine = set(its)
-    others = sorted({row["iteration"] for row in state.lessons or () if isinstance(row, dict)
-                     and isinstance(row.get("iteration"), int) and min(its) < row["iteration"] < max(its)
-                     and row["iteration"] not in mine
-                     and row.get("decision") in (_KEEP, _REVERT, _PROBE)})
+    others = sorted(
+        {
+            row["iteration"]
+            for row in state.lessons or ()
+            if isinstance(row, dict)
+            and isinstance(row.get("iteration"), int)
+            and min(its) < row["iteration"] < max(its)
+            and row["iteration"] not in mine
+            and row.get("decision") in (_KEEP, _REVERT, _PROBE)
+        }
+    )
     if not others:
         return ""
     name = oc.PHASES[min(max(int(state.invalid_streak_step or 0), 0), len(oc.PHASES) - 1)]
-    return (f" They are iterations {', '.join(map(str, its))}: of the {len(others)} between them "
-            f"({', '.join(map(str, others))}) none got as far as the {name} step, the furthest step that failed "
-            f"among them, so none says that step works, and the count went on.")
+    return (
+        f" They are iterations {', '.join(map(str, its))}: of the {len(others)} between them "
+        f"({', '.join(map(str, others))}) none got as far as the {name} step, the furthest step that failed "
+        f"among them, so none says that step works, and the count went on."
+    )
 
 
 def _moved_stop(moved: dict[str, tuple[str, str]]) -> str:
     """ABORTED.md's message for pinned validators that moved, each with its pinned digest and the one it has now. Its
     first words are the mark ``arbor repin`` and the next start know it by (arbor/cli/repin.py)."""
     from arbor.cli import repin
+
     files = "; ".join(f"{path}: pinned {old[:12]}, now {new[:12]}" for path, (old, new) in sorted(moved.items()))
-    return (f"{repin.ABORT_MARKS[0]}, so no iteration can be measured until it is restored or pinned again "
-            f"({files}). Restore it and start the same command again; or, when its new content is the one to judge "
-            f"by, pin it with `python3 -m arbor repin --session <session> --reason \"<why>\"`, then start again.")
+    return (
+        f"{repin.ABORT_MARKS[0]}, so no iteration can be measured until it is restored or pinned again "
+        f"({files}). Restore it and start the same command again; or, when its new content is the one to judge "
+        f'by, pin it with `python3 -m arbor repin --session <session> --reason "<why>"`, then start again.'
+    )
 
 
 def _outcome(state, phase: str, symptom: str, **evidence) -> "oc.Outcome":
@@ -92,11 +110,11 @@ def _outcome(state, phase: str, symptom: str, **evidence) -> "oc.Outcome":
     if symptom in oc.SERVING and "clean_ever" not in evidence:
         evidence = {**state.node_evidence(), **evidence}
     out = oc.classify(oc.Obs(phase, symptom, **evidence))
-    if out == oc.NEEDS_CONTROL:      # a programming error: the site did not gather the node's evidence
+    if out == oc.NEEDS_CONTROL:  # a programming error: the site did not gather the node's evidence
         raise RuntimeError(f"{symptom} in {phase} needs a control, and none was run")
     state.iteration_notes["cause"], state.iteration_notes["by"] = out.cause, out.by
     state.node_note(clean=out.clean, fault=out.fault)
-    state._step = oc.step(out)        # how far it got: what the unmeasured streak reads when the row is recorded
+    state._step = oc.step(out)  # how far it got: what the unmeasured streak reads when the row is recorded
     return out
 
 
@@ -110,17 +128,21 @@ def _control_says(reason: str, state) -> str:
     """The row's reason, with what the control found, or the kept tree's own failure."""
     same = state.iteration_notes.get("base_unstable")
     if same:
-        return (f"{reason} [the kept tree shows this failure too ({same}), so this change is not what failed: a "
-                f"FIX-STABILITY change is the way out]")
+        return (
+            f"{reason} [the kept tree shows this failure too ({same}), so this change is not what failed: a "
+            f"FIX-STABILITY change is the way out]"
+        )
     control = state.iteration_notes.get("control")
     if not control:
         return reason
-    if control.get("stuck"):              # the stop's own message, for the row and for ABORTED.md
+    if control.get("stuck"):  # the stop's own message, for the row and for ABORTED.md
         return control["detail"]
-    said = {"pass": "the kept tree served on this node when asked again (the control), so the change is what failed",
-            "fail": "the kept tree did not serve on this node either (the control), so the node is what failed, not "
-                    "this change",
-            "unavailable": "whether the change or the node failed is not known: no control could be run"}
+    said = {
+        "pass": "the kept tree served on this node when asked again (the control), so the change is what failed",
+        "fail": "the kept tree did not serve on this node either (the control), so the node is what failed, not "
+        "this change",
+        "unavailable": "whether the change or the node failed is not known: no control could be run",
+    }
     return f"{reason} [{said[control['result']]}: {control['detail']}]"
 
 
@@ -132,17 +154,25 @@ def _settle(out, at: _Pass, said: _Said, undo: str | None = None) -> dict:
     state, session_dir_p, iteration = at.state, at.session_dir_p, at.iteration
     change, reason, claim_class, findings = said.change, said.reason, said.claim_class, said.findings
     verdict = oc.booked(out)
-    nothing = out.verdict == oc.NO_CANDIDATE      # the row's word; the counters take it as ``verdict``
+    nothing = out.verdict == oc.NO_CANDIDATE  # the row's word; the counters take it as ``verdict``
     reason = _control_says(reason, state)
     # The row, made once for either booking: a REVERT's also says its metric.
-    recorded = Recorded(iteration=iteration, change=change, tier=state.tier, reason=reason, claim_class=claim_class,
-                        findings=findings, no_candidate=nothing)
+    recorded = Recorded(
+        iteration=iteration,
+        change=change,
+        tier=state.tier,
+        reason=reason,
+        claim_class=claim_class,
+        findings=findings,
+        no_candidate=nothing,
+    )
     if verdict == oc.NOT_MEASURED:
-        return _not_measured(state, session_dir_p, recorded, hold=out.streak == oc.HOLD,
-                             stop=(said.stop or reason) if out.stop else None)
+        return _not_measured(
+            state, session_dir_p, recorded, hold=out.streak == oc.HOLD, stop=(said.stop or reason) if out.stop else None
+        )
     if verdict != oc.REVERT:
         raise RuntimeError(f"an iteration that ended before the gate cannot be booked {verdict} ({out.cause})")
-    restored = _control_restored(state)           # read before the row takes the notes
+    restored = _control_restored(state)  # read before the row takes the notes
     state.record_revert(replace(recorded, metric=0.0))
     state.save(session_dir_p / _SESSION_FILE)
     if undo is not None and not restored:
@@ -164,10 +194,14 @@ def _not_measured(state, session_dir_p: Path, said: Recorded, hold: bool = False
     iteration, change, reason, findings = said.iteration, said.change, said.reason, said.findings
     claim_class = "B" if said.claim_class is None else said.claim_class
     no_candidate = said.no_candidate
-    cause, by = state.iteration_notes.get("cause"), state.iteration_notes.get("by")   # the row takes them next
+    cause, by = state.iteration_notes.get("cause"), state.iteration_notes.get("by")  # the row takes them next
     # One opening for both: the collector counts the lines that start "[arbor] NOT MEASURED".
-    print(f"[arbor] NOT MEASURED{' (no candidate)' if no_candidate else ''} — {reason}. Counters unchanged; the kept "
-          f"tree is restored.", file=sys.stderr, flush=True)
+    print(
+        f"[arbor] NOT MEASURED{' (no candidate)' if no_candidate else ''} — {reason}. Counters unchanged; the kept "
+        f"tree is restored.",
+        file=sys.stderr,
+        flush=True,
+    )
     streak, step = state.invalid_streak, state.invalid_streak_step
     state.record_invalid(said)
     if hold:
@@ -181,8 +215,15 @@ def _not_measured(state, session_dir_p: Path, said: Recorded, hold: bool = False
         msg = _streak_stop(state, by, reason)
         print(f"[arbor] ABORT: {msg}", file=sys.stderr, flush=True)
         _write_aborted(session_dir_p, msg, cause, by, node)
-    return {"iteration": iteration, "decision": _INVALID, "metric": None, "change": change,
-            "claim_class": claim_class, "findings": findings or [], "reason": reason}
+    return {
+        "iteration": iteration,
+        "decision": _INVALID,
+        "metric": None,
+        "change": change,
+        "claim_class": claim_class,
+        "findings": findings or [],
+        "reason": reason,
+    }
 
 
 def _open_leads(campaign, finding_ids: list[str], note: dict) -> list[str]:
@@ -191,6 +232,7 @@ def _open_leads(campaign, finding_ids: list[str], note: dict) -> list[str]:
     from dataclasses import replace
 
     from arbor.knowledge import ledger as _ledger
+
     if not finding_ids or not campaign.session_root:
         return []
     lpath = _ledger.ledger_path(campaign.session_root)
@@ -202,19 +244,30 @@ def _open_leads(campaign, finding_ids: list[str], note: dict) -> list[str]:
         f = now.get(fid)
         if f is None or f.type != _DEAD_END:
             continue
-        _ledger.append(lpath, replace(
-            f, type="UNKNOWN", status="open", ts=time.time(),
-            claim=(f"Tried once: {note['delta_pct']:+.2f}% against {against}. One sample this close under the bar "
-                   f"settles nothing, and a second decides at the revisit. As recorded: {f.claim}")))
+        _ledger.append(
+            lpath,
+            replace(
+                f,
+                type="UNKNOWN",
+                status="open",
+                ts=time.time(),
+                claim=(
+                    f"Tried once: {note['delta_pct']:+.2f}% against {against}. One sample this close under the bar "
+                    f"settles nothing, and a second decides at the revisit. As recorded: {f.claim}"
+                ),
+            ),
+        )
         done.append(fid)
     if done:
-        print(f"[arbor] Ledger: {', '.join(done)} filed as open, not a dead end: one sample close under the bar",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] Ledger: {', '.join(done)} filed as open, not a dead end: one sample close under the bar",
+            file=sys.stderr,
+            flush=True,
+        )
     return done
 
 
-def _persist_findings(campaign, agent_output: str, iteration: int,
-                      scope: dict | None = None) -> list[str]:
+def _persist_findings(campaign, agent_output: str, iteration: int, scope: dict | None = None) -> list[str]:
     """Write the agent's LEDGER records and return their ids.
 
     Stamps each record with the iteration and, when it declares ``config_keys``,
@@ -238,13 +291,13 @@ def _persist_findings(campaign, agent_output: str, iteration: int,
             f.scope = scope
         _ledger.append(lpath, f)
         ids.append(f.id)
-    print(f"[arbor] Ledger: +{len(ids)} record(s) — {', '.join(ids)}",
-          file=sys.stderr, flush=True)
+    print(f"[arbor] Ledger: +{len(ids)} record(s) — {', '.join(ids)}", file=sys.stderr, flush=True)
     return ids
 
 
-def _synthesize_dead_end(campaign, rejected: _Rejected, scope: dict | None = None,
-                         bundle: dict | None = None) -> list[str]:
+def _synthesize_dead_end(
+    campaign, rejected: _Rejected, scope: dict | None = None, bundle: dict | None = None
+) -> list[str]:
     """Write the DEAD_END a rejected iteration owes but did not record (``rejected``: the iteration, its change,
     the reason it was reverted, the gate's result and the class it claimed).
 
@@ -306,8 +359,11 @@ def _synthesize_dead_end(campaign, rejected: _Rejected, scope: dict | None = Non
         scope=scope,
     )
     _ledger.append(_ledger.ledger_path(campaign.session_root), f)
-    print(f"[arbor] Ledger: synthesized DEAD_END {f.id} — a REVERT with no "
-          f"agent record ({axes})", file=sys.stderr, flush=True)
+    print(
+        f"[arbor] Ledger: synthesized DEAD_END {f.id} — a REVERT with no agent record ({axes})",
+        file=sys.stderr,
+        flush=True,
+    )
     return [f.id]
 
 
@@ -316,6 +372,7 @@ def _safe_revert(container: str, workspace: str, config: dict | None = None) -> 
     (arbor/execute/trees.py), found by the commit's subject."""
     from arbor.execute import trees as _trees
     from arbor.execute.workspace import git, revert as _revert
+
     try:
         subject = git(container, workspace, "log", "-1", "--format=%s")
     except RuntimeError:

@@ -33,32 +33,34 @@ SCHEMA = "arbor.check/1"
 FIELDS: dict[str, str] = {
     "ok": "true when nothing refuses the start (exit 0)",
     "refused": "what refuses the start (exit 2), each as a start would write it in refused.json. Where `runs_under` "
-               "is `launcher` (@since(check-as-launched)) it is what refuses the start the launcher makes: the same "
-               "campaign as a host's config, with the launcher as its host and the config's own `component` block "
-               "kept. So `python3 -m arbor check` and `python3 -m arbor run` give one answer for one config: what "
-               "the launcher's start refuses is refused here (a config with no time budget, a policy that runs in "
-               "one process only, a `component` block a host's config may not hold), and what only a run in one "
-               "process refuses is not",
+    "is `launcher` (@since(check-as-launched)) it is what refuses the start the launcher makes: the same "
+    "campaign as a host's config, with the launcher as its host and the config's own `component` block "
+    "kept. So `python3 -m arbor check` and `python3 -m arbor run` give one answer for one config: what "
+    "the launcher's start refuses is refused here (a config with no time budget, a policy that runs in "
+    "one process only, a `component` block a host's config may not hold), and what only a run in one "
+    "process refuses is not",
     "warnings": "what a start would say, and go on",
     "waits": "what a start would wait for before anything runs: `review` (a new session's review gate), `conflicts` "
-             "(skill conflicts a person decides)",
+    "(skill conflicts a person decides)",
     "held_by": "the driver that holds the session now (`host pid driver`), or null: a start waits a minute for it to "
-               "end, then exits 73",
-    "config": "the config, resolved", "session": "its session directory", "mode": "standalone or component",
+    "end, then exits 73",
+    "config": "the config, resolved",
+    "session": "its session directory",
+    "mode": "standalone or component",
     "runs_under": "how `python3 -m arbor run` would run this config, by the config and the environment: `launcher` "
-                  "(Arbor's default launcher, which `arbor run` starts on a campaign's own config, in the default "
-                  "split and with `--split workers`; `python3 -m arbor launch --config C --check`, with the split, "
-                  "checks the start as the launcher makes it), `process` (the command itself, with no launcher: "
-                  "`ARBOR_STANDALONE=1`, `ARBOR_ROLL=1`, `--split processes`; and with `--exit-at-handover`, which "
-                  "a check does not take), or `host` (a config in component mode); null when the config does not "
-                  "read",
+    "(Arbor's default launcher, which `arbor run` starts on a campaign's own config, in the default "
+    "split and with `--split workers`; `python3 -m arbor launch --config C --check`, with the split, "
+    "checks the start as the launcher makes it), `process` (the command itself, with no launcher: "
+    "`ARBOR_STANDALONE=1`, `ARBOR_ROLL=1`, `--split processes`; and with `--exit-at-handover`, which "
+    "a check does not take), or `host` (a config in component mode); null when the config does not "
+    "read",
     "makeup": "what the campaign is made of (arbor/lifecycle/makeup.py, the contract's `queries.check.makeup`): the pack, its "
-              "skills and where each takes part, the dossier, the map, the profiler, the knowledge skills, the gates, "
-              "and what a serving campaign `lacks`; null when the config does not load",
+    "skills and where each takes part, the dossier, the map, the profiler, the knowledge skills, the gates, "
+    "and what a serving campaign `lacks`; null when the config does not load",
     "plan": "what the campaign does before its first iteration (arbor/cli/plan.py, the contract's `queries.check.plan`): "
-            "the turns in order with what each writes and whether it needs a GPU, what is served and profiled, the "
-            "limits, and what cannot be known yet; what a new session's REVIEW.md shows a person. Null when the "
-            "config does not load, or the plan cannot be computed",
+    "the turns in order with what each writes and whether it needs a GPU, what is served and profiled, the "
+    "limits, and what cannot be known yet; what a new session's REVIEW.md shows a person. Null when the "
+    "config does not load, or the plan cannot be computed",
 }
 #: The flags of ``arbor run`` a check takes, as a start reads them (the contract's ``queries.check.takes``).
 TAKES: dict[str, str] = {
@@ -68,9 +70,9 @@ TAKES: dict[str, str] = {
     "--opt-objective": "TEXT: the metric to optimize in place of the pack's",
     "--skill-conflicts": "pause or merge: what a start does with two skills that write the same thing",
     "--split": "loop, processes or workers: how the run is split (also `ARBOR_SPLIT`). With `workers` the master "
-               "deals its map to workers in slots: the plan's limits gain `workers`, a config whose `workers` "
-               "block is missing or does not plan is refused, and a campaign whose time is under the "
-               "integration's reserve is warned about",
+    "deals its map to workers in slots: the plan's limits gain `workers`, a config whose `workers` "
+    "block is missing or does not plan is refused, and a campaign whose time is under the "
+    "integration's reserve is warned about",
 }
 
 
@@ -103,13 +105,15 @@ def check(config_path, flags: Flags | None = None) -> dict:
     flags = flags or Flags()
     if flags.opt_objective:
         import arbor
-        arbor.set_by_this_run(objective.ENV, flags.opt_objective)     # as `arbor run --opt-objective` sets it
+
+        arbor.set_by_this_run(objective.ENV, flags.opt_objective)  # as `arbor run --opt-objective` sets it
     config_path = str(Path(config_path).resolve())
     out = _blank(config_path)
     split = str(flags.split or os.environ.get(launcher_prepare.SPLIT_ENV) or "loop").strip()
     deals = split == WORKERS
-    runs = out["runs_under"] = launcher_prepare.runs_under(config_path,
-                                                         {**os.environ, launcher_prepare.SPLIT_ENV: split})
+    runs = out["runs_under"] = launcher_prepare.runs_under(
+        config_path, {**os.environ, launcher_prepare.SPLIT_ENV: split}
+    )
     try:
         arbor_root = str(_find_arbor_root(Path(config_path)))
         campaign = load_campaign(config_path, arbor_root)
@@ -117,10 +121,14 @@ def check(config_path, flags: Flags | None = None) -> dict:
         out["refused"] = [component.unloadable_reason(config_path, exc)]
         return out
     session = Path(campaign.session_root)
-    out.update(session=str(session), mode=component.mode_of(campaign.config),
-               makeup=makeup.of(campaign, arbor_root, flags.review_gate))
+    out.update(
+        session=str(session),
+        mode=component.mode_of(campaign.config),
+        makeup=makeup.of(campaign, arbor_root, flags.review_gate),
+    )
     try:
         from arbor.cli import plan
+
         out["plan"] = plan.of(campaign, arbor_root, session, plan.How(flags.review_gate, runs, deals))
     except Exception:  # a plan that cannot be computed is null; what refuses the start is said below
         log.debug("the plan could not be computed", exc_info=True)
@@ -135,8 +143,10 @@ def check(config_path, flags: Flags | None = None) -> dict:
     _add_waits(out, judged, arbor_root, flags.review_gate, flags.skill_conflicts)
     holder = checkpoints.driver_holding(session)
     if holder is not None:
-        warnings.append(f"a driver holds this session ({holder}): a start now waits {checkpoints.HOLD_WAIT_S:.0f} s "
-                        f"for it to end, then exits 73")
+        warnings.append(
+            f"a driver holds this session ({holder}): a start now waits {checkpoints.HOLD_WAIT_S:.0f} s "
+            f"for it to end, then exits 73"
+        )
     out.update(ok=not refused, held_by=holder)
     return out
 
@@ -146,10 +156,22 @@ def _blank(config_path: str) -> dict:
     from arbor import interface
     from arbor.version import provenance
 
-    return {"schema": SCHEMA, "ok": False, "config": config_path, "session": None, "mode": None, "refused": [],
-            "warnings": [], "waits": [], "held_by": None, "makeup": None, "plan": None, "runs_under": None,
-            "interface": interface.ID,
-            "arbor": provenance()}
+    return {
+        "schema": SCHEMA,
+        "ok": False,
+        "config": config_path,
+        "session": None,
+        "mode": None,
+        "refused": [],
+        "warnings": [],
+        "waits": [],
+        "held_by": None,
+        "makeup": None,
+        "plan": None,
+        "runs_under": None,
+        "interface": interface.ID,
+        "arbor": provenance(),
+    }
 
 
 class _Refused(Exception):
@@ -177,6 +199,7 @@ def _judged(campaign, session, runs):
     # A policy other than the loop runs in the one process only: the command refuses it before the launcher
     # starts (arbor/driver.py).
     from arbor import policy as policies
+
     wrong = policies.refusal(campaign.config, launched=True)
     return judged, ([says.format(why=wrong)] if wrong else [])
 
@@ -198,6 +221,7 @@ def _start_says(judged, session, allow_results: bool, deals: bool, under: list[s
     # warns of them too. The lane's own state is in the plan (``bounds.kernel_lane``).
     try:
         from arbor import stretch
+
         lane_warns = stretch.says(judged, session, True if deals else None)[1]
     except Exception:  # a check is not refused for a lane's words
         log.debug("the kernel lane's words could not be read", exc_info=True)
@@ -241,10 +265,14 @@ def _launched(campaign, session):
     from arbor.launcher import prepare
 
     doc = json.loads(Path(campaign.config_path).read_text(encoding="utf-8"))
-    taken = prepare.taken_over(Path(session))       # a session the launcher took over keeps the deadline it was given
+    taken = prepare.taken_over(Path(session))  # a session the launcher took over keeps the deadline it was given
     derived, _seconds = prepare.component_config(doc, deadline=taken["deadline"] if taken else None)
-    return dataclasses.replace(campaign, config=derived, mode=component.mode_of(derived),
-                               config_path=str(Path(session) / prepare.DIR / prepare.CONFIG))
+    return dataclasses.replace(
+        campaign,
+        config=derived,
+        mode=component.mode_of(derived),
+        config_path=str(Path(session) / prepare.DIR / prepare.CONFIG),
+    )
 
 
 def _package_notes(campaign) -> list[str]:
@@ -279,8 +307,10 @@ def _dealing(campaign, session) -> tuple[list[str], list[str]]:
 
     config = campaign.config
     if not slots.enabled(config):
-        return [f"--split {WORKERS}: the config has no `{slots.KEY}` block, which says where the workers' slots are "
-                f"(their containers, cards and ports)"], []
+        return [
+            f"--split {WORKERS}: the config has no `{slots.KEY}` block, which says where the workers' slots are "
+            f"(their containers, cards and ports)"
+        ], []
     try:
         pool = slots.plan(config)
     except (ValueError, TypeError) as exc:
@@ -289,59 +319,102 @@ def _dealing(campaign, session) -> tuple[list[str], list[str]]:
     kept, warnings = slots.round_floor(config, campaign, session), []
     reserve, ab = kept["reserve_s"] / _MINUTE_S, kept["ab_s"] / _MINUTE_S
     if kept["reserve_from"] == slots.STATED and kept["reserve_s"] < len(pool) * kept["ab_s"]:
-        warnings.append(f"`{slots.KEY}.reserve_minutes` is {reserve:g} minutes, under one A/B of {ab:g} minutes for "
-                        f"each of the {len(pool)} slots: an addition whose A/B does not fit before the campaign's "
-                        f"end is not measured, and nothing unmeasured is kept")
+        warnings.append(
+            f"`{slots.KEY}.reserve_minutes` is {reserve:g} minutes, under one A/B of {ab:g} minutes for "
+            f"each of the {len(pool)} slots: an addition whose A/B does not fit before the campaign's "
+            f"end is not measured, and nothing unmeasured is kept"
+        )
     left = plan.time_left_s(campaign, session)
-    changes = (f". `{slots.KEY}.reserve_minutes` or a longer time budget changes it"
-               if kept["reserve_from"] == slots.STATED else ", and so does a longer time budget")
+    changes = (
+        f". `{slots.KEY}.reserve_minutes` or a longer time budget changes it"
+        if kept["reserve_from"] == slots.STATED
+        else ", and so does a longer time budget"
+    )
     if left is not None and left < kept["reserve_s"]:
-        warnings.append(f"the campaign has {left / _MINUTE_S:.0f} minutes left and its integration's reserve is "
-                        f"{reserve:g}: "
-                        f"the master deals no round, and the run ends `done` at once with nothing tried"
-                        + slots.reserve_says(kept) + changes)
+        warnings.append(
+            f"the campaign has {left / _MINUTE_S:.0f} minutes left and its integration's reserve is "
+            f"{reserve:g}: "
+            f"the master deals no round, and the run ends `done` at once with nothing tried"
+            + slots.reserve_says(kept)
+            + changes
+        )
     elif left is not None and left < kept["floor_s"]:
         # Over the reserve and under the floor: a session whose workers have run, with too little left for one more.
-        warnings.append(f"the campaign has {left / _MINUTE_S:.0f} minutes left, under the {kept['floor_s'] / _MINUTE_S:.0f} a "
-                        f"round starts with: its integration's reserve is {reserve:g}, and one iteration of this "
-                        f"session's workers takes {kept['iteration_s'] / _MINUTE_S:.0f} (measured). The master deals no "
-                        f"round, and the run ends `done` at once" + slots.reserve_says(kept) + changes)
+        warnings.append(
+            f"the campaign has {left / _MINUTE_S:.0f} minutes left, under the {kept['floor_s'] / _MINUTE_S:.0f} a "
+            f"round starts with: its integration's reserve is {reserve:g}, and one iteration of this "
+            f"session's workers takes {kept['iteration_s'] / _MINUTE_S:.0f} (measured). The master deals no "
+            f"round, and the run ends `done` at once" + slots.reserve_says(kept) + changes
+        )
     return refused, warnings
 
 
 def parser() -> argparse.ArgumentParser:
     from arbor.pack.loader import PACK_RESULTS_FLAG
-    p = argparse.ArgumentParser(prog="python3 -m arbor check",
-                                description="What a start of a config would meet, without starting it: one JSON "
-                                            "object; exit 0, or 2 when the start would be refused.")
+
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor check",
+        description="What a start of a config would meet, without starting it: one JSON "
+        "object; exit 0, or 2 when the start would be refused.",
+    )
     from arbor.lifecycle import conflicts
+
     p.add_argument("--config", required=True, help="the campaign config a start would run")
-    p.add_argument(PACK_RESULTS_FLAG, dest="allow_pack_results", action="store_true",
-                   help="as `arbor run` takes it: a pack's results/ directory is kept, not refused")
+    p.add_argument(
+        PACK_RESULTS_FLAG,
+        dest="allow_pack_results",
+        action="store_true",
+        help="as `arbor run` takes it: a pack's results/ directory is kept, not refused",
+    )
     gate = p.add_mutually_exclusive_group()
-    gate.add_argument("--review-gate", dest="review_gate", action="store_true", default=None,
-                      help="as `arbor run` takes it: a new session waits for a person's review (the default)")
-    gate.add_argument("--no-review-gate", dest="review_gate", action="store_false",
-                      help="as `arbor run` takes it: a new session starts without the review")
-    p.add_argument("--opt-objective", default=None, metavar="TEXT",
-                   help="as `arbor run` takes it: the metric to optimize in place of the pack's")
-    p.add_argument("--skill-conflicts", choices=conflicts.POLICIES, default=None,
-                   help="as `arbor run` takes it: pause for a person, or merge with an agent")
+    gate.add_argument(
+        "--review-gate",
+        dest="review_gate",
+        action="store_true",
+        default=None,
+        help="as `arbor run` takes it: a new session waits for a person's review (the default)",
+    )
+    gate.add_argument(
+        "--no-review-gate",
+        dest="review_gate",
+        action="store_false",
+        help="as `arbor run` takes it: a new session starts without the review",
+    )
+    p.add_argument(
+        "--opt-objective",
+        default=None,
+        metavar="TEXT",
+        help="as `arbor run` takes it: the metric to optimize in place of the pack's",
+    )
+    p.add_argument(
+        "--skill-conflicts",
+        choices=conflicts.POLICIES,
+        default=None,
+        help="as `arbor run` takes it: pause for a person, or merge with an agent",
+    )
     from arbor import driver
-    p.add_argument("--split", choices=driver.SPLITS, default=None,
-                   help=f"as `arbor run` takes it (also {driver.SPLIT_ENV}): with `workers` the plan's limits gain "
-                        "the workers, their reserve and a worker's time")
+
+    p.add_argument(
+        "--split",
+        choices=driver.SPLITS,
+        default=None,
+        help=f"as `arbor run` takes it (also {driver.SPLIT_ENV}): with `workers` the plan's limits gain "
+        "the workers, their reserve and a worker's time",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    doc = check(args.config, Flags(args.allow_pack_results, args.review_gate, args.skill_conflicts,
-                                   args.opt_objective, args.split))
+    doc = check(
+        args.config,
+        Flags(args.allow_pack_results, args.review_gate, args.skill_conflicts, args.opt_objective, args.split),
+    )
     for reason in doc["refused"]:
         print(f"[arbor] check: a start would be refused: {reason}", file=sys.stderr, flush=True)
-    if doc["makeup"] and sys.stderr.isatty():           # for a person at a terminal; a host reads the object
+    if doc["makeup"] and sys.stderr.isatty():  # for a person at a terminal; a host reads the object
         from arbor.lifecycle import makeup
+
         print(makeup.table(doc["makeup"], doc["arbor"]), file=sys.stderr, flush=True)
     print(json.dumps(doc))
     return 0 if doc["ok"] else 2

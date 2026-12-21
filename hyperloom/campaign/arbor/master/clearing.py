@@ -31,6 +31,7 @@ def _print_makeup(campaign, arbor_root, review_gate) -> dict | None:
     start: None when it could not be read."""
     from arbor.lifecycle import makeup
     from arbor.version import provenance
+
     try:
         block = makeup.of(campaign, arbor_root, review_gate)
         for line in makeup.table(block, provenance()).splitlines():
@@ -50,6 +51,7 @@ def _group_umask(session_dir) -> bool:
     (``ledger.jsonl``, ``lifecycle.jsonl``, the trace) and replaces its files, and a file written 644 refuses it.
     Every child (the agents, the server, the bench) inherits the umask. True when it was changed."""
     import stat
+
     try:
         mode = os.stat(session_dir).st_mode
     except OSError:
@@ -59,8 +61,10 @@ def _group_umask(session_dir) -> bool:
     old = os.umask(0)
     os.umask(old & ~_GROUP_WRITE)
     if old & _GROUP_WRITE:
-        print(f"[arbor] The session directory is a group's (setgid, group-writable): umask {old:03o} -> "
-              f"{old & ~_GROUP_WRITE:03o}, so another account of the group can continue the run")
+        print(
+            f"[arbor] The session directory is a group's (setgid, group-writable): umask {old:03o} -> "
+            f"{old & ~_GROUP_WRITE:03o}, so another account of the group can continue the run"
+        )
     return bool(old & _GROUP_WRITE)
 
 
@@ -87,21 +91,27 @@ def _book_unfinished(campaign, session_dir: Path, state_path: Path) -> int | Non
     except (OSError, ValueError):
         stuck = {}
     why = stuck.get("why") if isinstance(stuck, dict) else None
-    reason = (f"the run was stuck before iteration {n}'s verdict ({why}); the phase watchdog ended it, and the session "
-              f"was started again" if why else
-              f"the run stopped before iteration {n}'s verdict (no SIGTERM: a kill, a crash or a lost node), and "
-              f"the session was started again")
+    reason = (
+        f"the run was stuck before iteration {n}'s verdict ({why}); the phase watchdog ended it, and the session "
+        f"was started again"
+        if why
+        else f"the run stopped before iteration {n}'s verdict (no SIGTERM: a kill, a crash or a lost node), and "
+        f"the session was started again"
+    )
     try:
         at = calendar.timegm(time.strptime(started.get("at", ""), "%Y-%m-%dT%H:%M:%SZ"))
     except (TypeError, ValueError):
         at = 0.0
     # A death no handler saw, found at this start (arbor/outcome.py): nothing about the change, and it counts.
-    result = book_without_verdict(campaign, session_dir, state_path,
-                                  Unfinished(n, outcome.INTERRUPTED, reason, started_at=at))
+    result = book_without_verdict(
+        campaign, session_dir, state_path, Unfinished(n, outcome.INTERRUPTED, reason, started_at=at)
+    )
     if result is None:
         return None
-    print(f"[arbor] Iteration {n} never got its verdict: booked NOT MEASURED ({str(result['change'])[:120]})"
-          + (f": stuck, {why}" if why else ""))
+    print(
+        f"[arbor] Iteration {n} never got its verdict: booked NOT MEASURED ({str(result['change'])[:120]})"
+        + (f": stuck, {why}" if why else "")
+    )
     return n
 
 
@@ -193,12 +203,12 @@ def _forge_runs(cfg: dict, session_dir) -> bool:
     directory. A pid file another node wrote names no process here, or by accident another's: the command is what
     says it is the forge. On another node the stop is then cleared by the cards alone."""
     from arbor import forge
+
     container = cfg.get("docker_container") or forge.ws.HOST
     mark = shlex.quote(forge.seen(cfg, session_dir, forge.where(session_dir)))
     for pid in sorted(forge.where(session_dir).glob("*/forge.pid")):
         file = shlex.quote(forge.seen(cfg, session_dir, pid))
-        check = (f'p=$(cat {file}) && kill -0 "$p" 2>/dev/null && '
-                 f'tr "\\0" " " < "/proc/$p/cmdline" | grep -qF -- {mark}')
+        check = f'p=$(cat {file}) && kill -0 "$p" 2>/dev/null && tr "\\0" " " < "/proc/$p/cmdline" | grep -qF -- {mark}'
         if forge.quiet(container, [_BASH, "-c", check]) == 0:
             return True
     return False
@@ -221,13 +231,14 @@ def recover_tree(campaign, session_dir: Path, state_path: Path) -> None:
         recover_orphaned_commit(container, workspace, state.iteration)
         # A retraction the last run began and did not book is finished first: read before it, its revert reads as a
         # tree to adopt (arbor/records/retraction.py ``repair``).
-        retraction.repair(retraction.Run(state, campaign, container=container, workspace=workspace,
-                                         session_dir=session_dir),
-                          save=lambda: state.save(state_path))
+        retraction.repair(
+            retraction.Run(state, campaign, container=container, workspace=workspace, session_dir=session_dir),
+            save=lambda: state.save(state_path),
+        )
         moved = _kept.refresh(container, cfg, session_dir, state.iteration + 1)
         if moved:
             print(f"[arbor] kept tree: {moved['line']}")
-    except Exception as exc:   # the next pass's start tries again
+    except Exception as exc:  # the next pass's start tries again
         _logger.debug("the kept tree was not recovered at the start", exc_info=True)
         print(f"[arbor] WARNING: the kept tree was not recovered at the start: {exc}")
 
@@ -256,12 +267,12 @@ def _change_in_log(cfg: dict, n: int) -> str:
     # Killed between the commit and its claim: the workspace's log names the change.
     try:
         from arbor.execute.workspace import git
+
         log = git(cfg["docker_container"], cfg["workspace_root"], "log", "-30", "--format=%s")
     except Exception:  # a workspace that cannot be read books nothing
         _logger.debug("the workspace's log was not read for an unfinished iteration", exc_info=True)
         log = ""
-    return next((line.split(":", 1)[1].strip() for line in log.splitlines()
-                 if line.startswith(f"iter-{n}:")), "")
+    return next((line.split(":", 1)[1].strip() for line in log.splitlines() if line.startswith(f"iter-{n}:")), "")
 
 
 def _tree_after_booking(cfg: dict, session_dir: Path, n: int, result: dict) -> None:
@@ -307,8 +318,13 @@ def book_without_verdict(campaign, session_dir: Path, state_path: Path, it: Unfi
     intent = str((claim or {}).get("claim_class") or "B") if isinstance(claim, dict) else "B"
     out = claude_loop._outcome(state, "measure" if change else "propose", it.symptom, candidate=bool(change))
     at = claude_loop._Pass(state, campaign.config, campaign.config.get("docker_container", ""), Path(session_dir), n)
-    result = claude_loop._settle(out, at, claude_loop._Said(change[:200] or f"iteration {n} (no change was committed)",
-                                                            it.reason, intent if change else "PROBE"))
+    result = claude_loop._settle(
+        out,
+        at,
+        claude_loop._Said(
+            change[:200] or f"iteration {n} (no change was committed)", it.reason, intent if change else "PROBE"
+        ),
+    )
     _tree_after_booking(campaign.config, session_dir, n, result)
     return result
 
@@ -318,6 +334,7 @@ def _agent_model_line(config: dict) -> str | None:
     which the turns read), else that variable, else the CLI's default. Said once, and recorded on every lesson row
     (arbor/policy/prompts.py); before, which model ran was only in the transcripts."""
     from arbor.policy import prompts
+
     pinned = str(config.get("agent_model") or "").strip()
     if pinned:
         os.environ[prompts.MODEL_ENV] = pinned
@@ -326,6 +343,7 @@ def _agent_model_line(config: dict) -> str | None:
         pinned = os.environ[prompts.MODEL_ENV].strip()
         print(f"[arbor] Agent model: {pinned} ({prompts.MODEL_ENV}, for every turn)")
     else:
-        print("[arbor] Agent model: not pinned (the CLI's default); each lesson row records the models its turns "
-              "ran on")
+        print(
+            "[arbor] Agent model: not pinned (the CLI's default); each lesson row records the models its turns ran on"
+        )
     return pinned or None

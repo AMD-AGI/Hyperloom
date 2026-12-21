@@ -48,4 +48,5 @@ RECORD_SCHEMA = "arbor.launcher/1"
 def main(argv: list[str] | None = None) -> int:
     """``python3 -m arbor launch``."""
     from arbor.launcher.run import main as _main
+
     return _main(argv)

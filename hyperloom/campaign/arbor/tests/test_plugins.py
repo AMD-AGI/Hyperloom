@@ -21,7 +21,7 @@ from arbor.pack import load_campaign
 from arbor.tests.test_component_mode import _fake_iterations, _run, _world
 from arbor.tests.test_review_gate import _human
 
-LISTENER = '''
+LISTENER = """
 from arbor.plugins import Plugin
 
 PLUGIN = Plugin("{name}", version="0.3")
@@ -32,7 +32,7 @@ SEEN = []
 @PLUGIN.listen("end")
 def note(event):
     SEEN.append((event["name"], event.get("iteration"), event["session"], dict(PLUGIN.options)))
-'''
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +52,7 @@ def modules(tmp_path, monkeypatch):
 
     def write(name: str, source: str) -> str:
         path = home / Path(*name.split("."))
-        if source is None:                  # a package: the directory and its __init__
+        if source is None:  # a package: the directory and its __init__
             path.mkdir(parents=True)
             return name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,6 +72,7 @@ def _journal(session: Path) -> list[dict]:
 
 # ── the config's key ────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_config_names_modules_or_modules_with_options():
     found, wrong = plugins.entries({"plugins": ["a.b", {"module": "c", "options": {"q": 1}}]})
     assert (found, wrong) == ([("a.b", {}), ("c", {"q": 1})], [])
@@ -82,26 +83,32 @@ def test_the_keys_first_name_is_refused_and_never_read_as_no_plugins():
     """The key had another name before any release. Read as an unknown key, a config that still says it would run
     its campaign without the code it names: a start and a check refuse it, with or without `plugins` beside it."""
     first = plugins.OLD_KEY
-    assert plugins.entries({first: ["a.b"]}) == ([], [f"`{first}` is `plugins` now: rename the key (the campaign "
-                                                      f"would run without what it names)"])
-    assert plugins.refusals({first: ["a.b"]}) and plugins.refusals({}) == []    # the two are not one cached answer
+    assert plugins.entries({first: ["a.b"]}) == (
+        [],
+        [f"`{first}` is `plugins` now: rename the key (the campaign would run without what it names)"],
+    )
+    assert plugins.refusals({first: ["a.b"]}) and plugins.refusals({}) == []  # the two are not one cached answer
     found, wrong = plugins.entries({first: ["a.b"], "plugins": ["c"]})
     assert found == [("c", {})] and len(wrong) == 1
 
 
-@pytest.mark.parametrize("value, says", [
-    ("a.b", "must be a list"),
-    ([3], "`plugins[0]` must be a module path"),
-    ([{"options": {}}], "`plugins[0]` must be a module path"),
-    ([{"module": "a", "options": []}], "`plugins[0]` must be a module path"),
-    ([{"module": "a", "points": ["keep"]}], "keys Arbor does not read: points"),
-])
+@pytest.mark.parametrize(
+    "value, says",
+    [
+        ("a.b", "must be a list"),
+        ([3], "`plugins[0]` must be a module path"),
+        ([{"options": {}}], "`plugins[0]` must be a module path"),
+        ([{"module": "a", "options": []}], "`plugins[0]` must be a module path"),
+        ([{"module": "a", "points": ["keep"]}], "keys Arbor does not read: points"),
+    ],
+)
 def test_a_malformed_key_is_said_and_nothing_is_imported(value, says):
     loaded = plugins.load({"plugins": value})
     assert loaded.plugins == [] and len(loaded.refused) == 1 and says in loaded.refused[0]
 
 
 # ── loading ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_plugin_loads_with_its_options_its_uses_and_a_hash_of_its_file(modules):
     modules("ext_one", LISTENER.format(name="one"))
@@ -131,19 +138,27 @@ def test_the_hash_moves_with_the_file_and_covers_a_package(modules, tmp_path):
     assert again.sha256 != first.sha256
 
 
-@pytest.mark.parametrize("source, says", [
-    (None, "cannot be imported: ModuleNotFoundError"),
-    ("raise RuntimeError('no')\n", "cannot be imported: RuntimeError: no"),
-    ("PLUGIN = 3\n", "holds no `PLUGIN`"),
-    ("from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.listen('no_such_event')\ndef f(e): ...\n",
-     "names the point `no_such_event`, which this Arbor does not have"),
-    ("from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.hold('keep')\ndef f(e): ...\n",
-     "would hold at `keep`, which is a listen point"),
-    ("from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.replace('keep', key='k')\ndef f(e): ...\n",
-     "would replace at `keep`, which is a listen point"),
-    ("from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\nPLUGIN.listen('keep')(3)\n",
-     "cannot be called"),
-])
+@pytest.mark.parametrize(
+    "source, says",
+    [
+        (None, "cannot be imported: ModuleNotFoundError"),
+        ("raise RuntimeError('no')\n", "cannot be imported: RuntimeError: no"),
+        ("PLUGIN = 3\n", "holds no `PLUGIN`"),
+        (
+            "from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.listen('no_such_event')\ndef f(e): ...\n",
+            "names the point `no_such_event`, which this Arbor does not have",
+        ),
+        (
+            "from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.hold('keep')\ndef f(e): ...\n",
+            "would hold at `keep`, which is a listen point",
+        ),
+        (
+            "from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\n@PLUGIN.replace('keep', key='k')\ndef f(e): ...\n",
+            "would replace at `keep`, which is a listen point",
+        ),
+        ("from arbor.plugins import Plugin\nPLUGIN = Plugin('x')\nPLUGIN.listen('keep')(3)\n", "cannot be called"),
+    ],
+)
 def test_a_plugin_that_does_not_load_is_refused_in_words(modules, source, says):
     if source is not None:
         modules("ext_bad", source)
@@ -164,7 +179,7 @@ def test_two_plugins_of_one_name_are_refused_and_the_first_stays(modules):
     assert len(loaded.refused) == 1 and "share the name `same`" in loaded.refused[0]
 
 
-REPLACER = '''
+REPLACER = """
 from arbor.plugins import Plugin
 
 PLUGIN = Plugin("{name}")
@@ -172,12 +187,15 @@ PLUGIN = Plugin("{name}")
 
 @PLUGIN.replace("{point}"{key})
 def step(*args): return "{name}"
-'''
+"""
 
 
 def test_a_replace_point_is_taken_once_and_a_keyed_one_once_a_key(modules):
     """No such point is declared yet: the rule is held on a table of the test's own."""
-    table = {"measure": plugins.Point("measure", plugins.REPLACE), "worker": plugins.Point("worker", plugins.REPLACE, True)}
+    table = {
+        "measure": plugins.Point("measure", plugins.REPLACE),
+        "worker": plugins.Point("worker", plugins.REPLACE, True),
+    }
     modules("m_one", REPLACER.format(name="m1", point="measure", key=""))
     modules("m_two", REPLACER.format(name="m2", point="measure", key=""))
     modules("w_forge", REPLACER.format(name="w1", point="worker", key=', key="forge"'))
@@ -186,8 +204,7 @@ def test_a_replace_point_is_taken_once_and_a_keyed_one_once_a_key(modules):
     modules("w_nokey", REPLACER.format(name="w4", point="worker", key=""))
     modules("m_key", REPLACER.format(name="m3", point="measure", key=', key="x"'))
 
-    loaded = plugins.load({"plugins": ["m_one", "m_two", "w_forge", "w_swap", "w_forge2", "w_nokey", "m_key"]},
-                        table)
+    loaded = plugins.load({"plugins": ["m_one", "m_two", "w_forge", "w_swap", "w_forge2", "w_nokey", "m_key"]}, table)
 
     assert [a.plugin.name for a in loaded.plugins] == ["m1", "w1", "w2"]
     said = "\n".join(loaded.refused)
@@ -199,6 +216,7 @@ def test_a_replace_point_is_taken_once_and_a_keyed_one_once_a_key(modules):
 
 
 # ── listening ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_every_lifecycle_event_is_a_listen_point_and_the_version_lists_them():
     assert list(plugins.POINTS) == list(lifecycle.EVENT_NAMES)
@@ -223,13 +241,18 @@ def test_a_listener_is_told_of_its_events_in_the_configs_order_and_journaled(mod
     assert sys.modules["ext_second"].SEEN == [("keep", 4, str(session), {})]
     told = [e for e in _journal(session) if e["kind"] == plugins.JOURNAL_KIND]
     assert [(e["name"], e["point"], e["grade"], e["status"], e["seq_of"], e["iteration"]) for e in told] == [
-        ("first", "keep", "listen", "told", entry["seq"], 4), ("second", "keep", "listen", "told", entry["seq"], 4)]
+        ("first", "keep", "listen", "told", entry["seq"], 4),
+        ("second", "keep", "listen", "told", entry["seq"], 4),
+    ]
     assert all(interface.check_record("event", e) == [] for e in _journal(session))
 
 
 def test_a_listener_that_raises_is_journaled_and_the_next_is_told(modules, tmp_path):
-    modules("ext_breaks", "from arbor.plugins import Plugin\nPLUGIN = Plugin('breaks')\n"
-                          "@PLUGIN.listen('keep')\ndef f(event): raise ValueError('boom')\n")
+    modules(
+        "ext_breaks",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('breaks')\n"
+        "@PLUGIN.listen('keep')\ndef f(event): raise ValueError('boom')\n",
+    )
     modules("ext_after", LISTENER.format(name="after"))
     session = tmp_path / "session"
     session.mkdir()
@@ -243,8 +266,10 @@ def test_a_listener_that_raises_is_journaled_and_the_next_is_told(modules, tmp_p
     assert told["after"]["status"] == "told" and "error" not in told["after"]
 
 
-EXITS = ("import sys\nfrom arbor.plugins import Plugin\nPLUGIN = Plugin('exits')\n"
-         "@PLUGIN.listen('keep')\ndef f(event): sys.exit(3)\n")
+EXITS = (
+    "import sys\nfrom arbor.plugins import Plugin\nPLUGIN = Plugin('exits')\n"
+    "@PLUGIN.listen('keep')\ndef f(event): sys.exit(3)\n"
+)
 
 
 def test_a_listener_that_exits_is_journaled_and_the_next_is_told(modules, tmp_path):
@@ -265,10 +290,13 @@ def test_a_listener_that_exits_is_journaled_and_the_next_is_told(modules, tmp_pa
 
 
 def test_a_whole_run_goes_on_past_a_listener_that_exits_at_every_event(modules, tmp_path, monkeypatch):
-    modules("ext_exits", "import sys\nfrom arbor import lifecycle\nfrom arbor.plugins import Plugin\n"
-                         "PLUGIN = Plugin('exits')\n"
-                         "def f(event): sys.exit(3)\n"
-                         "for name in lifecycle.EVENT_NAMES: PLUGIN.listen(name)(f)\n")
+    modules(
+        "ext_exits",
+        "import sys\nfrom arbor import lifecycle\nfrom arbor.plugins import Plugin\n"
+        "PLUGIN = Plugin('exits')\n"
+        "def f(event): sys.exit(3)\n"
+        "for name in lifecycle.EVENT_NAMES: PLUGIN.listen(name)(f)\n",
+    )
     ran: list = []
     _fake_iterations(monkeypatch, ran)
     cfg, _root, session, _ = _world(tmp_path, plugins=["ext_exits"])
@@ -290,10 +318,16 @@ def test_a_module_that_exits_when_imported_is_refused_and_the_check_still_answer
 
 
 def test_a_listener_cannot_change_what_the_next_one_or_the_journal_gets(modules, tmp_path):
-    modules("ext_edits", "from arbor.plugins import Plugin\nPLUGIN = Plugin('edits')\n"
-                         "@PLUGIN.listen('keep')\ndef f(event):\n    event['metric']['value'] = 0\n    event['name'] = 'x'\n")
-    modules("ext_reads", "from arbor.plugins import Plugin\nPLUGIN = Plugin('reads')\nSEEN = []\n"
-                         "@PLUGIN.listen('keep')\ndef f(event): SEEN.append((event['name'], event['metric']['value']))\n")
+    modules(
+        "ext_edits",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('edits')\n"
+        "@PLUGIN.listen('keep')\ndef f(event):\n    event['metric']['value'] = 0\n    event['name'] = 'x'\n",
+    )
+    modules(
+        "ext_reads",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('reads')\nSEEN = []\n"
+        "@PLUGIN.listen('keep')\ndef f(event): SEEN.append((event['name'], event['metric']['value']))\n",
+    )
     session = tmp_path / "session"
     session.mkdir()
     campaign = SimpleNamespace(pack=None, config={"plugins": ["ext_edits", "ext_reads"]})
@@ -322,7 +356,7 @@ def test_the_listeners_are_those_of_the_config_the_process_started_with(modules,
     assert [e["name"] for e in _journal(session) if e["kind"] == plugins.JOURNAL_KIND] == ["first"]
 
 
-EVERY_EVENT = '''
+EVERY_EVENT = """
 from arbor import lifecycle
 from arbor.plugins import Plugin
 
@@ -336,7 +370,7 @@ def note(event):
 
 for _name in lifecycle.EVENT_NAMES:
     PLUGIN.listen(_name)(note)
-'''
+"""
 
 
 @pytest.mark.parametrize("reviewed, told", [(["ext_b"], {"b"}), (None, set())])
@@ -358,6 +392,7 @@ def test_a_review_that_changes_the_plugins_changes_who_is_told(modules, tmp_path
             config["plugins"] = reviewed
         cfg.write_text(json.dumps(config))
         assert review.approve(s, by="tester") == []
+
     _human(monkeypatch, session, decide)
     _fake_iterations(monkeypatch, [])
 
@@ -386,8 +421,11 @@ def test_a_rejection_is_heard_by_the_campaign_as_it_started(modules, tmp_path, m
 
 def test_a_keyboard_interrupt_in_a_listener_passes(modules, tmp_path):
     """The one thing a listener raises that is not kept from the session: a person's own stop."""
-    modules("ext_stop", "from arbor.plugins import Plugin\nPLUGIN = Plugin('stop')\n"
-                        "@PLUGIN.listen('keep')\ndef f(event): raise KeyboardInterrupt\n")
+    modules(
+        "ext_stop",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('stop')\n"
+        "@PLUGIN.listen('keep')\ndef f(event): raise KeyboardInterrupt\n",
+    )
     session = tmp_path / "session"
     session.mkdir()
 
@@ -398,13 +436,17 @@ def test_a_keyboard_interrupt_in_a_listener_passes(modules, tmp_path):
 def test_an_exit_from_the_telling_itself_stops_no_event(tmp_path, monkeypatch):
     """``fire`` holds the telling as it holds a skill's start: an exit raised there, outside any listener, is
     journaled as the event's error and the entry is still returned."""
+
     def exits(*_a, **_k):
         raise SystemExit(4)
+
     monkeypatch.setattr(plugins, "tell", exits)
     session = tmp_path / "session"
     session.mkdir()
 
-    entry = triggers.fire(lifecycle.Scene(SimpleNamespace(pack=None, config={}), session, tmp_path, "/cfg.json"), "keep", 1)
+    entry = triggers.fire(
+        lifecycle.Scene(SimpleNamespace(pack=None, config={}), session, tmp_path, "/cfg.json"), "keep", 1
+    )
 
     assert entry["name"] == "keep"
     assert [e["kind"] for e in _journal(session)] == ["event", "event_error"]
@@ -420,6 +462,7 @@ def test_a_campaign_without_plugins_journals_nothing_new(tmp_path):
 
 
 # ── the start, the check and the make-up ────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_start_is_refused_for_a_plugin_that_does_not_load_and_the_check_says_it(modules, tmp_path):
     cfg, root, session, _ = _world(tmp_path, plugins=["ext_missing"])
@@ -451,15 +494,22 @@ def test_the_makeup_lists_a_campaigns_plugins_and_the_table_has_a_row_each(modul
 
 def test_the_tables_row_counts_the_points_past_the_first_few():
     """Found on a node: a plugin that listened at every event printed a row of some 400 characters."""
-    record = {"name": "all", "version": "1", "module": "m", "sha256": "ab" * 32,
-              "points": [{"point": name, "grade": "listen", "key": None} for name in lifecycle.EVENT_NAMES]
-              + [{"point": "keep", "grade": "listen", "key": None}, {"point": "worker", "grade": "replace", "key": "forge"}]}
+    record = {
+        "name": "all",
+        "version": "1",
+        "module": "m",
+        "sha256": "ab" * 32,
+        "points": [{"point": name, "grade": "listen", "key": None} for name in lifecycle.EVENT_NAMES]
+        + [{"point": "keep", "grade": "listen", "key": None}, {"point": "worker", "grade": "replace", "key": "forge"}],
+    }
 
     says = makeup._plugin_says(record)
 
-    first = ", ".join(lifecycle.EVENT_NAMES[:makeup.ROW_POINTS])
-    assert says == (f"all 1 (m, abababababab): listens at {first} and "
-                    f"{len(lifecycle.EVENT_NAMES) - makeup.ROW_POINTS} more; replaces at worker (forge)")
+    first = ", ".join(lifecycle.EVENT_NAMES[: makeup.ROW_POINTS])
+    assert says == (
+        f"all 1 (m, abababababab): listens at {first} and "
+        f"{len(lifecycle.EVENT_NAMES) - makeup.ROW_POINTS} more; replaces at worker (forge)"
+    )
 
 
 def test_a_campaign_without_plugins_has_an_empty_list_and_no_row(tmp_path):
@@ -498,8 +548,11 @@ def test_what_is_said_of_a_plugin_s_error_holds_no_credential(modules, tmp_path)
     """A plugin that calls a service can raise with an address or a header in its words. The journal's entry of a
     listener that failed, and the refusal of a plugin that cannot be imported, hold them redacted."""
     key = "made-up-key-" + "k3y" * 6
-    modules("ext_leaks", "from arbor.plugins import Plugin\nPLUGIN = Plugin('leaks')\n"
-                         f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('401 with x-api-key: {key}')\n")
+    modules(
+        "ext_leaks",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('leaks')\n"
+        f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('401 with x-api-key: {key}')\n",
+    )
     modules("ext_cannot", f"raise RuntimeError('no service at https://host/v1?api_key={key}')\n")
     session = tmp_path / "session"
     session.mkdir()
@@ -519,8 +572,11 @@ def test_a_credential_across_the_cut_of_a_plugin_s_error_is_taken_out_whole(modu
     """The words are redacted first and cut after: a credential that begins before the limit and ends after it
     leaves nothing of itself, where a cut made first would keep its head as plain text."""
     key = "made-up-key-" + "k3y" * 6
-    modules("ext_long", "from arbor.plugins import Plugin\nPLUGIN = Plugin('long')\n"
-                        f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('w' * 285 + ' x-api-key: {key}')\n")
+    modules(
+        "ext_long",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('long')\n"
+        f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('w' * 285 + ' x-api-key: {key}')\n",
+    )
     modules("ext_long_import", f"raise RuntimeError('w' * 185 + ' api_key={key}')\n")
     session = tmp_path / "session"
     session.mkdir()
@@ -556,8 +612,11 @@ def test_a_plugin_s_failure_is_recorded_once_at_debug_level_through_the_redactio
     import logging
 
     key = "made-up-key-" + "k3y" * 6
-    modules("ext_breaks2", "from arbor.plugins import Plugin\nPLUGIN = Plugin('breaks2')\n"
-                           f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('boom with x-api-key: {key}')\n")
+    modules(
+        "ext_breaks2",
+        "from arbor.plugins import Plugin\nPLUGIN = Plugin('breaks2')\n"
+        f"@PLUGIN.listen('keep')\ndef f(event): raise ValueError('boom with x-api-key: {key}')\n",
+    )
     modules("ext_no_import", f"raise RuntimeError('cannot start at https://host/v1?api_key={key}')\n")
     session = tmp_path / "session"
     session.mkdir()

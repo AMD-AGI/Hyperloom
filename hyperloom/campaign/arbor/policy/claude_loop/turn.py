@@ -40,6 +40,7 @@ _logger = logging.getLogger("arbor.policy.claude_loop")
 
 # ── SDK wrappers ────────────────────────────────────────────────────────────
 
+
 def _log_block(prefix: str, block) -> None:
     if hasattr(block, "text") and block.text:
         print(f"[{prefix}] {block.text[:600]}", file=sys.stderr, flush=True)
@@ -105,16 +106,22 @@ def _report_agent_tmp_health() -> str | None:
         st = os.statvfs(folder)
         free_inodes = st.f_favail
         free_gb = st.f_bavail * st.f_frsize / 1e9
-        print(f"[arbor] /tmp OK (listable={listable} free={free_gb:.0f}GB "
-              f"inodes={free_inodes} agent-dir-exists={probe.exists()} folder={folder})",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] /tmp OK (listable={listable} free={free_gb:.0f}GB "
+            f"inodes={free_inodes} agent-dir-exists={probe.exists()} folder={folder})",
+            file=sys.stderr,
+            flush=True,
+        )
         return None
     except OSError as e:
-        print(f"[arbor] /tmp UNHEALTHY: {e.__class__.__name__} errno="
-              f"{getattr(e, 'errno', '?')} {e} — the agent will almost "
-              f"certainly fail to start. ENOENT here means the per-job bind "
-              f"mount lost its source, not that the disk is full.",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] /tmp UNHEALTHY: {e.__class__.__name__} errno="
+            f"{getattr(e, 'errno', '?')} {e} — the agent will almost "
+            f"certainly fail to start. ENOENT here means the per-job bind "
+            f"mount lost its source, not that the disk is full.",
+            file=sys.stderr,
+            flush=True,
+        )
         return f"{e.__class__.__name__} errno={getattr(e, 'errno', '?')}: {e}"
     except Exception as e:  # never break the loop from a health probe
         _logger.debug("the probe of the agent's temporary folder did not run", exc_info=True)
@@ -152,18 +159,22 @@ def _knowledge_denials(skills: list[str] | None) -> list[str]:
         return []
     try:
         from arbor.knowledge import cache, search
+
         ctx = search.Context.from_env()
         return cache.denials(ctx.sources, ctx.config)
     except Exception as e:  # noqa: BLE001 - a deny rule is a guard, not a precondition
         _logger.debug("the knowledge cache's deny rules were not read: %s", checkpoints.redact(traceback.format_exc()))
-        print(f"[arbor] knowledge: no Read deny rules for this turn ({type(e).__name__}: {str(e)[:200]})",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] knowledge: no Read deny rules for this turn ({type(e).__name__}: {str(e)[:200]})",
+            file=sys.stderr,
+            flush=True,
+        )
         return []
 
 
-def _skill_options(options_cls, skills: list[str] | None,
-                   allowed_tools: list[str],
-                   plugins: list[str] | None = None) -> tuple[dict, list[str]]:
+def _skill_options(
+    options_cls, skills: list[str] | None, allowed_tools: list[str], plugins: list[str] | None = None
+) -> tuple[dict, list[str]]:
     """SDK options for a turn's skills (arbor.lifecycle.turn_skills), and the tools to allow.
 
     None leaves the options as they were before packs listed skills. A list
@@ -180,22 +191,31 @@ def _skill_options(options_cls, skills: list[str] | None,
         return {}, allowed_tools
     params = inspect.signature(options_cls).parameters
     if "setting_sources" not in params:
-        print(f"[arbor] this claude_agent_sdk cannot load project skills; "
-              f"the pack's skills {skills} are unavailable", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] this claude_agent_sdk cannot load project skills; the pack's skills {skills} are unavailable",
+            file=sys.stderr,
+            flush=True,
+        )
         return {}, allowed_tools
     opts = {"setting_sources": ["project"]}
     if "skills" in params:
-        opts["skills"] = list(skills)   # the SDK allows the Skill tool itself
+        opts["skills"] = list(skills)  # the SDK allows the Skill tool itself
     elif skills:
-        print(f"[arbor] this claude_agent_sdk has no `skills` option; allowing the "
-              f"Skill tool, so every project skill is invocable, not only {skills}",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] this claude_agent_sdk has no `skills` option; allowing the "
+            f"Skill tool, so every project skill is invocable, not only {skills}",
+            file=sys.stderr,
+            flush=True,
+        )
         allowed_tools = [*allowed_tools, "Skill"]
     if plugins and "plugins" in params:
         opts["plugins"] = [{"type": "local", "path": path} for path in plugins]
     elif plugins:
-        print(f"[arbor] this claude_agent_sdk has no `plugins` option; the skill families "
-              f"{plugins} are unavailable", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] this claude_agent_sdk has no `plugins` option; the skill families {plugins} are unavailable",
+            file=sys.stderr,
+            flush=True,
+        )
     return opts, allowed_tools
 
 
@@ -205,13 +225,30 @@ def _skill_options(options_cls, skills: list[str] | None,
 # run. Connection-level and server-side (5xx, overloaded) errors, and a rate limit (429), which
 # heals by waiting as they do. Any other 4xx (a model the CLI does not support) does not, and is not
 # retried; a 401 or 403 has a rule of its own, below.
-CONNECT_ERRORS = ("couldn't connect", "could not connect", "err_proxy", "econnrefused",
-                  "econnreset", "etimedout", "enotfound", "eai_again", "socket hang up",
-                  "connection error", "connect timeout", "network error", "fetch failed",
-                  "api error: 429", "api error: 500", "api error: 502", "api error: 503", "api error: 504",
-                  "api error: 529", "overloaded")
+CONNECT_ERRORS = (
+    "couldn't connect",
+    "could not connect",
+    "err_proxy",
+    "econnrefused",
+    "econnreset",
+    "etimedout",
+    "enotfound",
+    "eai_again",
+    "socket hang up",
+    "connection error",
+    "connect timeout",
+    "network error",
+    "fetch failed",
+    "api error: 429",
+    "api error: 500",
+    "api error: 502",
+    "api error: 503",
+    "api error: 504",
+    "api error: 529",
+    "overloaded",
+)
 CONNECT_WAIT_ENV = "ARBOR_AGENT_CONNECT_WAIT_S"
-CONNECT_WAIT_S = 900.0          # in all, per turn; a component phase's cap still bounds it
+CONNECT_WAIT_S = 900.0  # in all, per turn; a component phase's cap still bounds it
 CONNECT_BACKOFF_S = (30.0, 60.0, 120.0, 240.0, 300.0)
 # A model that answers and refuses the agent before the turn's first word: a 401 or a 403. A wrong key
 # does not heal by waiting, and a gateway's network rule does, but over hours (three starts refused
@@ -221,7 +258,7 @@ CONNECT_BACKOFF_S = (30.0, 60.0, 120.0, 240.0, 300.0)
 # the same command continues once the model answers.
 REFUSED_ERRORS = ("api error: 401", "api error: 403")
 REFUSED_WAIT_ENV = "ARBOR_AGENT_REFUSED_WAIT_S"
-REFUSED_WAIT_S = _TWO_MINUTES_S          # in all, per turn: 30, 60, 30
+REFUSED_WAIT_S = _TWO_MINUTES_S  # in all, per turn: 30, 60, 30
 CONNECT, REFUSED = "connect", "refused"
 # The model name on the assistant message the CLI writes for a failed API call.
 SYNTHETIC_MODEL = "<synthetic>"
@@ -240,6 +277,7 @@ def _new_turn_models() -> list[str]:
 def _note_model(model: str) -> None:
     if model not in _TURN_MODELS:
         _TURN_MODELS.append(model)
+
 
 # The last agent start's connection failure, or None once a turn has reached its model. When the
 # not-measured streak ends the run, it says whether the model could be reached (_write_aborted).
@@ -344,8 +382,9 @@ def _turn_dirs(session_dir, workspace: str) -> list[str]:
     return [str(session_dir)] + ([str(workspace)] if workspace else [])
 
 
-async def _run_claude(prompt: str, cwd: str, allowed_tools: list[str], label: str = _AGENT,
-                      asks: _Asks = _ASKS_NOTHING) -> str:
+async def _run_claude(
+    prompt: str, cwd: str, allowed_tools: list[str], label: str = _AGENT, asks: _Asks = _ASKS_NOTHING
+) -> str:
     """One agent turn (``_run_claude_starts``), metered: what it spent over all its starts is written to the
     session's metrics when it ends, however it ends (arbor/records/turn_metrics.py). The meter reads the turn's messages
     and changes nothing of the turn. ``asks``: what the turn asks beside its prompt (``_Asks``); a keyword that is
@@ -363,8 +402,9 @@ async def _run_claude(prompt: str, cwd: str, allowed_tools: list[str], label: st
         _turn_metrics.end(meter, token)
 
 
-async def _run_claude_starts(prompt: str, cwd: str, allowed_tools: list[str], label: str = _AGENT,
-                             asks: _Asks = _ASKS_NOTHING) -> str:
+async def _run_claude_starts(
+    prompt: str, cwd: str, allowed_tools: list[str], label: str = _AGENT, asks: _Asks = _ASKS_NOTHING
+) -> str:
     """One agent turn. A start that cannot reach the model is retried with backoff, up to
     ``ARBOR_AGENT_CONNECT_WAIT_S`` (900 s) in all, before the error reaches the caller; one the model refuses (a
     401, a 403) up to ``ARBOR_AGENT_REFUSED_WAIT_S`` (120 s). Each has its own bound within the turn, and what was
@@ -385,7 +425,7 @@ async def _run_claude_starts(prompt: str, cwd: str, allowed_tools: list[str], la
     # The search's log names the turn a call was made from (arbor/knowledge/search.py): the turn's shell reads this.
     os.environ["ARBOR_KNOWLEDGE_TURN"] = label
     reach = _REACH.get()
-    if reach is not None:      # the turn's own bound does not count until the turn has reached its model
+    if reach is not None:  # the turn's own bound does not count until the turn has reached its model
         reach.waits()
     budgets = {CONNECT: _connect_wait_budget(), REFUSED: _refused_wait_budget()}
     waited, tries, attempt = {CONNECT: 0.0, REFUSED: 0.0}, {CONNECT: 0, REFUSED: 0}, 0
@@ -405,9 +445,13 @@ async def _run_claude_starts(prompt: str, cwd: str, allowed_tools: list[str], la
             budget = budgets[kind]
             wait = min(CONNECT_BACKOFF_S[min(tries[kind], len(CONNECT_BACKOFF_S)) - 1], budget - waited[kind])
             what = "its model refused the agent" if kind == REFUSED else "the agent could not reach its model"
-            print(f"[arbor] {label}: {what} ({str(e)[:200]}); "
-                  f"starting it again in {wait:.0f} s (attempt {attempt + 1}, "
-                  f"{waited[kind] / _MINUTE_WHOLE_S:.1f} of {budget / _MINUTE_WHOLE_S:.0f} min waited)", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] {label}: {what} ({str(e)[:200]}); "
+                f"starting it again in {wait:.0f} s (attempt {attempt + 1}, "
+                f"{waited[kind] / _MINUTE_WHOLE_S:.1f} of {budget / _MINUTE_WHOLE_S:.0f} min waited)",
+                file=sys.stderr,
+                flush=True,
+            )
             began, slept = time.monotonic(), False
             try:
                 await asyncio.sleep(wait)
@@ -440,6 +484,7 @@ async def _set_up_turn(options_cls, cwd: str, allowed_tools: list[str], label: s
     # Every process the turn starts carries the turn's tag, so what it leaves running is stopped when it ends
     # (arbor/execute/turns.py). An SDK without `env` runs the turn untagged, as before.
     from arbor.execute import turns
+
     tag = turns.new_tag(label)
     tagged = "env" in getattr(options_cls, _DATACLASS_FIELDS, {})
     # Standalone, what the turn starts inside the container through `docker exec` carries no tag: the container's
@@ -448,6 +493,7 @@ async def _set_up_turn(options_cls, cwd: str, allowed_tools: list[str], label: s
     before = await asyncio.to_thread(turns.container_procs, box) if box else None
     # The agents' model, when the config pins one (`agent_model`, arbor/policy/prompts.py); else the CLI's default.
     from arbor.policy import prompts as _prompts
+
     pinned = _prompts.agent_model()
     pin = pinned if pinned and "model" in getattr(options_cls, _DATACLASS_FIELDS, {}) else None
     # A turn that owes skills (arbor/lifecycle/owed.py): its Skill and Read calls are recorded, and its end is held while one
@@ -472,19 +518,24 @@ def _note_message_model(message, reads: _Reads, stream: _Stream) -> None:
     """Tell the turn's meter of a message of its stream and, where a model wrote the message, the turn's reach;
     note that model's name for the iteration's row, and say once a name when it is not the pinned model."""
     from arbor.policy import prompts as _prompts
+
     label, pinned, meter, reach, warned = reads.label, reads.pinned, reads.meter, reads.reach, stream.warned
     if meter is not None:
         meter.saw(message)
     used = getattr(message, "model", None)
-    if (reach is not None and used is not None and used != SYNTHETIC_MODEL
-            and not getattr(message, "is_error", False)):      # the CLI's error result is not a model's word
-        reach.reached()      # a model wrote this message: from here the turn's own bound counts
+    if (
+        reach is not None and used is not None and used != SYNTHETIC_MODEL and not getattr(message, "is_error", False)
+    ):  # the CLI's error result is not a model's word
+        reach.reached()  # a model wrote this message: from here the turn's own bound counts
     if isinstance(used, str) and used and used != SYNTHETIC_MODEL:
         _note_model(used)
         if not _prompts.model_matches(pinned, used) and used not in warned:
             warned.add(used)
-            print(f"[arbor] WARNING: the {label} turn ran on {used}, not the pinned agent_model {pinned}",
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] WARNING: the {label} turn ran on {used}, not the pinned agent_model {pinned}",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 def _note_loaded_skills(message, reads: _Reads) -> None:
@@ -498,20 +549,22 @@ def _note_loaded_skills(message, reads: _Reads) -> None:
         # rest from the model and the Skill tool refuses them, so the
         # agent can use only the listed ones that were found.
         loaded = (getattr(message, "data", None) or {}).get("skills") or []
-        names = {s if isinstance(s, str) else (s.get("name") if isinstance(s, dict) else None)
-                 for s in loaded} - {None}
+        names = {s if isinstance(s, str) else (s.get("name") if isinstance(s, dict) else None) for s in loaded} - {None}
         enabled = [s for s in skills if s in names]
         missing = [s for s in skills if s not in names]
-        print(f"[arbor] {label} skills: {enabled} (of {len(names)} discovered)"
-              + (f"; MISSING {missing}" if missing else ""),
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] {label} skills: {enabled} (of {len(names)} discovered)"
+            + (f"; MISSING {missing}" if missing else ""),
+            file=sys.stderr,
+            flush=True,
+        )
         if owed is not None:
             # A skill the turn did not load cannot be used, so the turn is not held for it: one the CLI did
             # not find, and one owed that is not among the turn's skills at all.
             owed.missing.update(missing)
             owed.missing.update(e["skill"] for e in owed.entries if e["skill"] not in enabled)
     elif owed is not None and not skills and getattr(message, "subtype", None) == "init":
-        owed.missing.update(e["skill"] for e in owed.entries)   # a turn with no skills can use none
+        owed.missing.update(e["skill"] for e in owed.entries)  # a turn with no skills can use none
 
 
 def _note_cli_error(message, stream: _Stream) -> None:
@@ -588,19 +641,26 @@ async def _stop_what_turn_left(setup: _SetUp, label: str) -> None:
     """Stop what a turn started and left running, as it ends: on this host by the turn's tag, and in the container
     what is new since the turn's start. Each says what it stopped."""
     from arbor.execute import turns
+
     tag, tagged, box, before = setup.tag, setup.tagged, setup.box, setup.before
     if tagged:
         stopped, running = await asyncio.to_thread(turns.end_turn, tag, label)
         if stopped:
-            print(f"[arbor] {label}: stopped {len(stopped)} process(es) the turn left running: {stopped[:8]}"
-                  + (f"; still running after SIGTERM: {running[:8]}" if running else ""),
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] {label}: stopped {len(stopped)} process(es) the turn left running: {stopped[:8]}"
+                + (f"; still running after SIGTERM: {running[:8]}" if running else ""),
+                file=sys.stderr,
+                flush=True,
+            )
     if before is not None:
         stopped, running = await asyncio.to_thread(turns.end_container_turn, before, box, label)
         if stopped:
-            print(f"[arbor] {label}: stopped {len(stopped)} process(es) the turn left running in {box}: "
-                  f"{stopped[:8]}" + (f"; still running after SIGTERM: {running[:8]}" if running else ""),
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] {label}: stopped {len(stopped)} process(es) the turn left running in {box}: "
+                f"{stopped[:8]}" + (f"; still running after SIGTERM: {running[:8]}" if running else ""),
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 def _turn_output(stream: _Stream, label: str) -> str:
@@ -617,9 +677,12 @@ def _turn_output(stream: _Stream, label: str) -> str:
     if not text_parts and not_agents:
         # An empty output is read as a turn that said nothing. If text was in the stream and none of it was
         # counted, say so: a client that sent the agent's words in another kind of message would look the same.
-        print(f"[arbor] {label}: the turn's output is empty: {not_agents} text block(s) came in messages that "
-              f"carry no model (a user's, which the CLI writes), and none in an assistant's",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] {label}: the turn's output is empty: {not_agents} text block(s) came in messages that "
+            f"carry no model (a user's, which the CLI writes), and none in an assistant's",
+            file=sys.stderr,
+            flush=True,
+        )
 
     # NEWLINE, not "". Separate text blocks are separate chunks and a block does
     # not reliably end in one. Gluing them runs the last line of one block into
@@ -631,14 +694,15 @@ def _turn_output(stream: _Stream, label: str) -> str:
 
 async def _run_claude_once(prompt: str, cwd: str, allowed_tools: list[str], label: str, asks: _Asks) -> str:
     owed = asks.owed
-    meter = _turn_metrics.current()      # the turn's account (arbor/records/turn_metrics.py); None for a bare start
-    reach = _REACH.get()                 # the proposing turn's, under the config's bound on one turn; else None
+    meter = _turn_metrics.current()  # the turn's account (arbor/records/turn_metrics.py); None for a bare start
+    reach = _REACH.get()  # the proposing turn's, under the config's bound on one turn; else None
     if meter is not None:
         meter.start()
     if component.other_agent_backend():
         if owed is not None:
             owed.unchecked_why = "this agent backend has no Skill tool and no hooks"
         from arbor.policy.openai_backend import run
+
         return await asyncio.to_thread(run, prompt, cwd, allowed_tools, label)
 
     from claude_agent_sdk import ClaudeAgentOptions, query
@@ -667,8 +731,9 @@ HARNESS_HEAD = "# Harness failure"
 _ABORTED_HEADS = {oc.AGENT: "# The agent's turns", oc.ENVIRONMENT: "# The node"}
 
 
-def _write_aborted(session_dir_p: Path, msg: str, cause: str | None = None, by: str | None = None,
-                   node: str | None = None) -> None:
+def _write_aborted(
+    session_dir_p: Path, msg: str, cause: str | None = None, by: str | None = None, node: str | None = None
+) -> None:
     """ABORTED.md, which ends the run: a broken harness, or, when the last agent start could
     not reach its model, component.UNREACHABLE_HEAD, on which a component run exits 3 so the
     host resumes it once the model answers again (a gateway outage, for one). ``cause`` and
@@ -679,9 +744,11 @@ def _write_aborted(session_dir_p: Path, msg: str, cause: str | None = None, by: 
     said = f"{component.cause_line(cause, by, node)}\n\n" if cause and by else ""
     if _unreachable:
         refused = any(m in _unreachable.lower() for m in REFUSED_ERRORS)
-        text = (f"{component.UNREACHABLE_HEAD}\n\n{said}"
-                f"{'The model refused the agent' if refused else 'The model could not be reached'}: "
-                f"{_unreachable}\n{msg}\n")
+        text = (
+            f"{component.UNREACHABLE_HEAD}\n\n{said}"
+            f"{'The model refused the agent' if refused else 'The model could not be reached'}: "
+            f"{_unreachable}\n{msg}\n"
+        )
     else:
         text = f"{_ABORTED_HEADS.get(by, HARNESS_HEAD)}\n\n{said}{msg}\n"
     (session_dir_p / "ABORTED.md").write_text(text)

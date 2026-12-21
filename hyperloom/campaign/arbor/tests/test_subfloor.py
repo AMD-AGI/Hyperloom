@@ -14,10 +14,12 @@ from arbor.tests.test_directions import _campaign, _state
 from arbor.tests.test_iteration_exits import FINDING, Turn, _identity, rows, run, stub, world  # noqa: F401
 
 POLICY = {"count_memory": 1, "mem_gain_pct_per_gib": 1.2, "subfloor_bundle_pct": 1.5}
-MAP = ('DIRECTIONS: [{"id": "m-a", "kind": "increment", "title": "A"}, '
-       '{"id": "m-b", "kind": "increment", "title": "B"}, '
-       '{"id": "m-c", "kind": "increment", "title": "C"}, '
-       '{"id": "m-r", "kind": "rewrite", "title": "R"}]')
+MAP = (
+    'DIRECTIONS: [{"id": "m-a", "kind": "increment", "title": "A"}, '
+    '{"id": "m-b", "kind": "increment", "title": "B"}, '
+    '{"id": "m-c", "kind": "increment", "title": "C"}, '
+    '{"id": "m-r", "kind": "rewrite", "title": "R"}]'
+)
 
 
 def _active(tmp_path, policy=POLICY):
@@ -46,31 +48,46 @@ def test_a_close_without_memory_is_refused(tmp_path):
     c, s = _active(tmp_path)
     ev = d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "killed", "why": "wrong"}', 2)
     assert _status(tmp_path, "m-a") == "open" and any("MEMORY" in e.get("error", "") for e in ev)
-    d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "killed", "why": "wrong"}\n'
-                             'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "no buffers change"}', 3)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "killed", "why": "wrong"}\n'
+        'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "no buffers change"}',
+        3,
+    )
     assert _status(tmp_path, "m-a") == "killed"
 
 
 def test_memory_that_clears_the_bar_makes_a_candidate_not_a_closure(tmp_path):
     c, s = _active(tmp_path)
-    ev = d.apply_output(d.Run(c, s, tmp_path),
-                        'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "0.25 % speed"}\n'
-                                  'MEMORY: {"id": "m-a", "mib_per_gpu": 512, "basis": "a buffer, sharded"}\n'
-                                  'SUBFLOOR: {"id": "m-a", "speed_pct": 0.25, "ships": "shard it"}', 2)
+    ev = d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "0.25 % speed"}\n'
+        'MEMORY: {"id": "m-a", "mib_per_gpu": 512, "basis": "a buffer, sharded"}\n'
+        'SUBFLOOR: {"id": "m-a", "speed_pct": 0.25, "ships": "shard it"}',
+        2,
+    )
     assert _status(tmp_path, "m-a") == "open"
     assert any("candidate" in e.get("error", "") for e in ev)
 
 
 def test_below_floor_ideas_join_the_bundle_until_it_is_due_then_a_served_change_takes_them(tmp_path):
     c, s = _active(tmp_path, policy={**POLICY, "subfloor_bundle_pct": 1.2})
-    ev = d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
-                                  'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "none"}', 2)
+    ev = d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
+        'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "none"}',
+        2,
+    )
     assert _status(tmp_path, "m-a") == "open" and any("SUBFLOOR" in e.get("error", "") for e in ev)
 
     for it, (did, pct) in enumerate((("m-a", 0.4), ("m-b", 0.35), ("m-c", 0.3)), start=3):
-        d.apply_output(d.Run(c, s, tmp_path), f'DIRECTION: {{"id": "{did}", "status": "below_floor", "why": "small"}}\n'
-                                 f'MEMORY: {{"id": "{did}", "mib_per_gpu": 64, "basis": "a buffer"}}\n'
-                                 f'SUBFLOOR: {{"id": "{did}", "speed_pct": {pct}, "ships": "knob {did}"}}', it)
+        d.apply_output(
+            d.Run(c, s, tmp_path),
+            f'DIRECTION: {{"id": "{did}", "status": "below_floor", "why": "small"}}\n'
+            f'MEMORY: {{"id": "{did}", "mib_per_gpu": 64, "basis": "a buffer"}}\n'
+            f'SUBFLOOR: {{"id": "{did}", "speed_pct": {pct}, "ships": "knob {did}"}}',
+            it,
+        )
         assert _status(tmp_path, did) == "below_floor"
         assert sf.due(tmp_path, c, s) == (did == "m-c")
     assert sf.total(tmp_path) == 1.275
@@ -83,8 +100,15 @@ def test_below_floor_ideas_join_the_bundle_until_it_is_due_then_a_served_change_
 
 
 def test_only_a_subfloor_served_line_marks_entries(tmp_path):
-    sf.save(tmp_path, {"entries": [{"id": "m-a", "status": "open", "estimate_pct": 1},
-                                   {"id": "m-ab", "status": "open", "estimate_pct": 1}]})
+    sf.save(
+        tmp_path,
+        {
+            "entries": [
+                {"id": "m-a", "status": "open", "estimate_pct": 1},
+                {"id": "m-ab", "status": "open", "estimate_pct": 1},
+            ]
+        },
+    )
     assert sf.mark_served(tmp_path, "this serves m-a and m-ab", 4) == []
     assert sf.mark_served(tmp_path, '**SUBFLOOR_SERVED:** ["m-ab"]', 4) == ["m-ab"]
     assert [e["id"] for e in sf.open_entries(tmp_path)] == ["m-a"]
@@ -103,17 +127,27 @@ def test_knobs_that_only_the_session_s_policy_holds_reach_the_close_s_check_and_
     c, s = _active(tmp_path, policy={})
     s.policy = Policy.from_raw({**POLICY, "subfloor_bundle_pct": 1.2})
 
-    ev = d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
-                                               'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "none"}', 2)
+    ev = d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
+        'MEMORY: {"id": "m-a", "mib_per_gpu": 0, "basis": "none"}',
+        2,
+    )
     assert _status(tmp_path, "m-a") == "open" and any("SUBFLOOR" in e.get("error", "") for e in ev), (
-        "the close's check read the session's policy")
+        "the close's check read the session's policy"
+    )
 
-    d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
-                                          'MEMORY: {"id": "m-a", "mib_per_gpu": 64, "basis": "a buffer"}\n'
-                                          'SUBFLOOR: {"id": "m-a", "speed_pct": 0.4, "ships": "knob m-a"}', 3)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "below_floor", "why": "small"}\n'
+        'MEMORY: {"id": "m-a", "mib_per_gpu": 64, "basis": "a buffer"}\n'
+        'SUBFLOOR: {"id": "m-a", "speed_pct": 0.4, "ships": "knob m-a"}',
+        3,
+    )
     assert _status(tmp_path, "m-a") == "below_floor"
     assert [(e["id"], e["iteration"]) for e in sf.open_entries(tmp_path)] == [("m-a", 3)], (
-        "the record read the session's policy")
+        "the record read the session's policy"
+    )
 
 
 def test_an_entry_a_served_line_leaves_out_does_not_hold_the_bundle_due(tmp_path):
@@ -134,8 +168,12 @@ def test_a_direction_added_already_closed_below_floor_needs_its_lines_and_joins_
     ev = d.apply_output(d.Run(c, s, tmp_path), add, 2)
     assert "m-n" not in {x["id"] for x in d.load(tmp_path)[0]["directions"]}
     assert any("MEMORY" in e.get("error", "") for e in ev)
-    d.apply_output(d.Run(c, s, tmp_path), f'{add}\nMEMORY: {{"id": "m-n", "mib_per_gpu": 0, "basis": "none"}}\n'
-                             'SUBFLOOR: {"id": "m-n", "speed_pct": 0.2, "ships": "knob n"}', 3)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        f'{add}\nMEMORY: {{"id": "m-n", "mib_per_gpu": 0, "basis": "none"}}\n'
+        'SUBFLOOR: {"id": "m-n", "speed_pct": 0.2, "ships": "knob n"}',
+        3,
+    )
     assert [e["id"] for e in sf.open_entries(tmp_path)] == ["m-n"]
 
 
@@ -149,14 +187,35 @@ def test_only_upper_case_lines_with_finite_numbers_are_read_and_the_bar_defaults
 def test_a_due_bundle_is_in_the_agent_s_prompt_holds_its_probe_to_the_bar_and_is_marked_served(tmp_path, monkeypatch):
     """Through the driver: the loop's three hooks, the prompt block, the PROBE's demotion and the served mark."""
     import json
+
     cfg, session, ws = world(tmp_path)
     cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "policy": {"subfloor_bundle_pct": 1.0}}))
     session.mkdir(parents=True)
-    sf.save(session, {"entries": [
-        {"id": "m-a", "status": "open", "iteration": 0, "speed_pct": 0.6, "mib_per_gpu": 0, "estimate_pct": 0.6,
-         "ships": "knob a"},
-        {"id": "m-b", "status": "open", "iteration": 0, "speed_pct": 0.5, "mib_per_gpu": 0, "estimate_pct": 0.5,
-         "ships": "knob b"}]})
+    sf.save(
+        session,
+        {
+            "entries": [
+                {
+                    "id": "m-a",
+                    "status": "open",
+                    "iteration": 0,
+                    "speed_pct": 0.6,
+                    "mib_per_gpu": 0,
+                    "estimate_pct": 0.6,
+                    "ships": "knob a",
+                },
+                {
+                    "id": "m-b",
+                    "status": "open",
+                    "iteration": 0,
+                    "speed_pct": 0.5,
+                    "mib_per_gpu": 0,
+                    "estimate_pct": 0.5,
+                    "ships": "knob b",
+                },
+            ]
+        },
+    )
     # A LEARN that serves the bundle, at +0.5 %: inside the noise band a PROBE's finding stands, a change is no KEEP.
     says = f'{FINDING}\nSUBFLOOR_SERVED: ["m-a", "m-b"]\nINTENT: LEARN'
     stub(monkeypatch, ws, session, [Turn(edit="x = 2", says=says, bench={"tput": 100.5}, bench_out="METRIC: 100.5")])
@@ -167,6 +226,7 @@ def test_a_due_bundle_is_in_the_agent_s_prompt_holds_its_probe_to_the_bar_and_is
         if label == "agent":
             prompts.append(prompt)
         return await fake(prompt, cwd, allowed_tools, label=label, asks=asks)
+
     monkeypatch.setattr(claude_loop.measure, "_run_claude", spy)
     monkeypatch.setattr(claude_loop.propose, "_run_claude", spy)
     monkeypatch.setattr(claude_loop.serve, "_run_claude", spy)

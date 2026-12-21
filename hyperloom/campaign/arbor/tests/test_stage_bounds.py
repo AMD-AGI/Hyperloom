@@ -14,8 +14,9 @@ from arbor import stages
 SPEC = {"gate": {"measure": "region_us", "reference": 100.0, "tolerance_pct": 25}}
 
 
-@pytest.mark.parametrize("value,verdict", [(100.0, "pass"), (125.0, "pass"), (75.0, "pass"),
-                                           (126.0, "fail"), (74.0, "fail")])
+@pytest.mark.parametrize(
+    "value,verdict", [(100.0, "pass"), (125.0, "pass"), (75.0, "pass"), (126.0, "fail"), (74.0, "fail")]
+)
 def test_a_reference_reading_passes_up_to_its_tolerance_edge_included(value, verdict):
     got, why = stages.judge(SPEC, stages.KINDS["S1"], {"region_us": value}, None)
     assert got == verdict, why

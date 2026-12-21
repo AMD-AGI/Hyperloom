@@ -55,6 +55,7 @@ def _declare(lane, it, measured=GOOD, result="pass", knowledge=None):
 
 # ── seeding ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_lane_owes_nothing_unless_it_is_seeded_to(tmp_path):
     cfg = tmp_path / "campaign.json"
     cfg.write_text(json.dumps({"session_root": str(tmp_path / "session")}))
@@ -80,6 +81,7 @@ def test_the_configs_knowledge_block_seeds_it_too(tmp_path):
 
 
 # ── before a design is built ────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_reference_stage_owes_no_lookup(lane):
     _pass_s1(lane)
@@ -144,8 +146,8 @@ def test_a_search_that_found_nothing_is_said_so(lane):
 
 def test_a_refused_call_and_one_before_the_lane_do_not_pay(lane):
     _pass_s1(lane)
-    _call(lane[0], 0, hits=[CITE])                    # before the lane's first iteration
-    _call(lane[0], 2, hits=[CITE], refused=True)      # past the budget
+    _call(lane[0], 0, hits=[CITE])  # before the lane's first iteration
+    _call(lane[0], 2, hits=[CITE], refused=True)  # past the budget
 
     assert _declare(lane, 2, knowledge=[CITE])["harness"] == "refused"
 
@@ -168,6 +170,7 @@ def test_once_paid_a_later_declaration_on_the_item_owes_nothing(lane):
 
 # ── after two fails ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_after_two_fails_every_declaration_owes_a_search_made_since_the_last(lane):
     root = lane[0]
     _pass_s1(lane)
@@ -176,7 +179,7 @@ def test_after_two_fails_every_declaration_owes_a_search_made_since_the_last(lan
     assert _declare(lane, 2, low, knowledge=[CITE])["harness"] == "fail"
     assert _declare(lane, 3, low)["harness"] == "fail"
 
-    stale = _declare(lane, 4, knowledge=[CITE])           # the search of iteration 2, from before the fails
+    stale = _declare(lane, 4, knowledge=[CITE])  # the search of iteration 2, from before the fails
     assert stale["harness"] == "refused" and "has failed 2 times" in stale["why"][0]
     assert "no call since iteration 4" in stale["why"][0]
 
@@ -185,6 +188,7 @@ def test_after_two_fails_every_declaration_owes_a_search_made_since_the_last(lan
 
 
 # ── what the agent is told ──────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_program_says_a_lookup_is_owed_and_how_to_pay(lane):
     root, c, s = lane

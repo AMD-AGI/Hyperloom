@@ -16,16 +16,17 @@ from arbor.tests.test_kept import _git, _identity, _iteration, _world  # noqa: F
 
 
 def _rows(session, *rows):
-    (session / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": n, "decision": d, "change": f"c{n}"} for n, d in rows]}))
+    (session / "session.json").write_text(
+        json.dumps({"lessons": [{"iteration": n, "decision": d, "change": f"c{n}"} for n, d in rows]})
+    )
 
 
 def test_an_iteration_its_own_revert_undid_is_not_undone_again(tmp_path):
     config, ws, session = _world(tmp_path)
     kept.ensure(HOST, config, session)
     _iteration(ws, 3, "x", {"x.py": "x\n"})
-    _git(ws, "revert", "--no-edit", "HEAD")                    # its revert ran: iter-3 is gone from the tree
-    _iteration(ws, 4, "y", {"y.py": "y\n"})                    # a crash after iteration 4's commit, before its row
+    _git(ws, "revert", "--no-edit", "HEAD")  # its revert ran: iter-3 is gone from the tree
+    _iteration(ws, 4, "y", {"y.py": "y\n"})  # a crash after iteration 4's commit, before its row
     _rows(session, (3, "REVERT"))
 
     doc = kept.refresh(HOST, config, session, 5)
@@ -39,7 +40,7 @@ def test_what_a_restore_already_set_back_is_not_undone_again(tmp_path):
     config, ws, session = _world(tmp_path)
     kept.ensure(HOST, config, session)
     _iteration(ws, 3, "x", {"x.py": "x\n"})
-    kept.after_pass(HOST, config, session, 3, {"decision": "REVERT"})      # the restore's own commit
+    kept.after_pass(HOST, config, session, 3, {"decision": "REVERT"})  # the restore's own commit
     assert _git(ws, "log", "-1", "--format=%s").startswith("Restore the kept tree of ")
     _iteration(ws, 4, "y", {"y.py": "y\n"})
     _rows(session, (3, "REVERT"))

@@ -39,8 +39,13 @@ _logger = logging.getLogger("arbor.component")
 #: How long the next iteration is taken to be: with nothing measured, a default; else a quantile of the last
 #: iterations of its kind times a factor, never under a floor. An overrun loses the iteration; an early stop only
 #: idles. A rolling chain's settings start from these (arbor/cluster/handoff.py).
-ESTIMATOR = {"est_default_min": _HOUR_MIN, "est_floor_min": _QUARTER_HOUR_MIN, "est_window": 8,
-             "est_quantile": 0.75, "est_factor": 1.15}
+ESTIMATOR = {
+    "est_default_min": _HOUR_MIN,
+    "est_floor_min": _QUARTER_HOUR_MIN,
+    "est_window": 8,
+    "est_quantile": 0.75,
+    "est_factor": 1.15,
+}
 
 
 def nearest_rank(xs: list[float], q: float) -> float:
@@ -80,9 +85,13 @@ def forge_row(row: dict) -> bool:
     whatever its length; nor is one that took under ``FORGE_SAMPLE_S``, the rule for a row written before the
     forge could say so."""
     note = row.get("forge")
-    if not isinstance(note, dict) or note.get("status") not in ("done", "failed", "timeout", "stuck") \
-            or note.get("pinned") is not None or note.get("read") is True:
-        return False        # it read a result: a pinned one, or its command says it ran no campaign (``read``)
+    if (
+        not isinstance(note, dict)
+        or note.get("status") not in ("done", "failed", "timeout", "stuck")
+        or note.get("pinned") is not None
+        or note.get("read") is True
+    ):
+        return False  # it read a result: a pinned one, or its command says it ran no campaign (``read``)
     seconds = note.get("seconds")
     return not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds >= FORGE_SAMPLE_S
 
@@ -95,9 +104,15 @@ def kind_of(row: dict) -> str:
 def iteration_walls(lessons, kind: str | None = None) -> list[float]:
     """Iteration wall times in seconds, oldest first: each gate row's ``wall_s`` (arbor/state.py). ``kind``: only
     the iterations of that kind (``kind_of``); every one without."""
-    rows = [l for l in lessons or [] if isinstance(l, dict)
-            and isinstance(l.get("wall_s"), (int, float)) and not isinstance(l.get("wall_s"), bool)
-            and l["wall_s"] > 0 and (kind is None or kind_of(l) == kind)]
+    rows = [
+        l
+        for l in lessons or []
+        if isinstance(l, dict)
+        and isinstance(l.get("wall_s"), (int, float))
+        and not isinstance(l.get("wall_s"), bool)
+        and l["wall_s"] > 0
+        and (kind is None or kind_of(l) == kind)
+    ]
     rows.sort(key=lambda l: l.get("ts") or 0)
     return [float(l["wall_s"]) for l in rows]
 
@@ -110,6 +125,7 @@ def forge_first_s(lessons, config: dict | None = None) -> float:
     turn = estimate(lessons, ITERATION_KIND)[0]
     try:
         from arbor import forge
+
         return _MINUTE_S_FLOAT * float(forge.settings(config or {})["minutes"]) + turn
     except Exception:  # without the forge's settings, the default bound
         _logger.debug("the forge's settings could not be read for an estimate", exc_info=True)
@@ -127,7 +143,7 @@ def estimate(lessons, kind: str | None = None, config: dict | None = None) -> tu
     An iteration that carries a forge is a kind too: with none measured, the forge's bound and one ordinary
     iteration (``forge_first_s``; ``config``: the campaign's, for the bound it states)."""
     cfg = _estimator()
-    xs = iteration_walls(lessons, kind)[-cfg["est_window"]:]
+    xs = iteration_walls(lessons, kind)[-cfg["est_window"] :]
     if not xs:
         if kind == FORGE_KIND:
             return forge_first_s(lessons, config), FORGE_BASIS
@@ -153,6 +169,7 @@ def forge_least_s(lessons, config: dict | None = None) -> float:
         return 0.0
     try:
         from arbor import forge
+
         least = float(forge.least_seconds(config))
     except Exception:  # a least that cannot be read holds nothing back
         _logger.debug("the forge's least time could not be read", exc_info=True)
@@ -170,6 +187,7 @@ def next_kind(campaign, state, session_dir, arbor_root) -> str | None:
     chapter's skills run in turns of their own."""
     try:
         from arbor import chapters, directions, lifecycle
+
         doc = directions.load(session_dir)[0]
         if doc and doc.get("pending"):
             return ITERATION_KIND
@@ -178,11 +196,13 @@ def next_kind(campaign, state, session_dir, arbor_root) -> str | None:
         if own:
             return CHAPTER_KIND
         from arbor import stages
+
         item, agent_does = stages.forge_item(campaign, state, doc)
         if not item and not agent_does and doc and not directions.is_lane(doc):
             # The campaign's own map: a stretch that starts with the next iteration is not on the map yet, and its
             # turn may be a forge's. Asked as an ordinary iteration, a wave was started with 55 minutes left.
             from arbor import stretch
+
             ahead = stretch.next_forge(campaign, state, session_dir, doc, int(getattr(state, _ITERATION, 0)) + 1)
             return FORGE_KIND if ahead else ITERATION_KIND
         if not item or agent_does:
@@ -192,6 +212,7 @@ def next_kind(campaign, state, session_dir, arbor_root) -> str | None:
         if stages.forge_pinned(session_dir, item["id"]):
             return ITERATION_KIND
         from arbor import forge
+
         reads = getattr(forge, "reads", None)
         config = getattr(campaign, _CONFIG_ATTR, None) or {}
         return ITERATION_KIND if reads and reads(config, session_dir, item) else FORGE_KIND
@@ -211,6 +232,7 @@ def map_counts(session_dir) -> dict | None:
     whole map was waiting."""
     try:
         from arbor import directions, stretch
+
         doc, err = directions.load(session_dir)
     except Exception as exc:  # noqa: BLE001 - an exit record must not fail on the map
         # No logger: SIGTERM's handler writes an exit record too (``exit_record``), and this runs inside it.
@@ -221,11 +243,14 @@ def map_counts(session_dir) -> dict | None:
     doc = stretch.campaign_map(doc)
     dirs = doc.get("directions") or []
     waiting = doc.get("pending") if isinstance(doc.get("pending"), dict) else {}
-    return {"open": sum(1 for d in dirs if d.get("status") == directions.OPEN),
-            "pending": len(waiting.get("directions") or []),
-            "closed": sum(1 for d in dirs if d.get("status") in directions.CLOSED),
-            "exhausted": directions.exhausted(doc),
-            "round": doc.get("map_round"), "phase": doc.get("phase")}
+    return {
+        "open": sum(1 for d in dirs if d.get("status") == directions.OPEN),
+        "pending": len(waiting.get("directions") or []),
+        "closed": sum(1 for d in dirs if d.get("status") in directions.CLOSED),
+        "exhausted": directions.exhausted(doc),
+        "round": doc.get("map_round"),
+        "phase": doc.get("phase"),
+    }
 
 
 @dataclass(frozen=True)
@@ -239,14 +264,16 @@ class NextStart:
     one's kind measured the estimate is the default hour, a guess: it then refuses no start while time is left, as
     a standalone run's budget refuses none, and the bound still cuts the iteration's phases. Under a host that
     gates, the hour must fit, as it always had to: an iteration cut at the deadline lands nothing there."""
+
     handoff: float | None = None
     kind: str | None = None
     guess_starts: bool = False
     config: dict | None = None
 
 
-def gate(session_dir, lessons, deadline: float | None, now: float | None = None,
-         start: NextStart | None = None) -> tuple[bool, str | None, str]:
+def gate(
+    session_dir, lessons, deadline: float | None, now: float | None = None, start: NextStart | None = None
+) -> tuple[bool, str | None, str]:
     """Whether the next iteration may start: (ok, exit reason or None, the log line). ``start``: what is known
     of that start beyond the deadline (``NextStart``).
 
@@ -263,21 +290,29 @@ def gate(session_dir, lessons, deadline: float | None, now: float | None = None,
     est, basis = estimate(lessons, start.kind, start.config)
     end_by = bound - DEADLINE_MARGIN_S
     what = "the hand-off time" if name == HANDOFF else DEADLINE
-    line = (f"next iteration est {est / _MINUTE_S:.0f} min ({basis}) would end {iso(now + est)}; "
-            f"iterations end by {iso(end_by)} ({what} {iso(bound)} less {DEADLINE_MARGIN_S} s)")
+    line = (
+        f"next iteration est {est / _MINUTE_S:.0f} min ({basis}) would end {iso(now + est)}; "
+        f"iterations end by {iso(end_by)} ({what} {iso(bound)} less {DEADLINE_MARGIN_S} s)"
+    )
     if now + est <= end_by:
         return True, None, line
     if start.guess_starts and basis == "default" and now < end_by:
-        return True, None, line + ("; the estimate is a guess (no iteration of its kind is measured yet) and the "
-                                   "campaign owns its KEEPs: it starts, bounded by " + what)
+        return (
+            True,
+            None,
+            line
+            + (
+                "; the estimate is a guess (no iteration of its kind is measured yet) and the "
+                "campaign owns its KEEPs: it starts, bounded by " + what
+            ),
+        )
     if name == HANDOFF:
         return False, HANDED_OFF, line
     m = map_counts(session_dir)
     return False, ("map_exhausted" if m and m.get("exhausted") else _DEADLINE_REASON), line
 
 
-def last_that_fits(lessons, deadline: float | None, now: float | None = None,
-                   kind: str | None = None) -> dict | None:
+def last_that_fits(lessons, deadline: float | None, now: float | None = None, kind: str | None = None) -> dict | None:
     """The ``deadline_near`` event's fields when the iteration about to start is the last that fits ``deadline``: by
     the estimate (``gate``'s) it ends by the deadline less the margin, and a second one after it would not. None
     otherwise, and without a deadline."""

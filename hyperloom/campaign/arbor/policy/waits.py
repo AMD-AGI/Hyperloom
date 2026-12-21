@@ -61,13 +61,15 @@ _HEAD = "#!/bin/bash\n# Written by Arbor (arbor/policy/waits.py). Run it with on
 #: Whether the process whose PID a file holds still runs. One that has ended and was not reaped yet (a zombie: its
 #: parent has not asked for it) still answers `kill -0`, for as long as that parent lives. A wait that took it for
 #: running went to its bound over a server that had died in its first seconds.
-_RUNS = ("runs() {\n"
-         "  local p state\n"
-         "  p=$(cat \"$1\" 2>/dev/null)\n"
-         "  [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null || return 1\n"
-         "  state=$(sed 's/.*) //' \"/proc/$p/stat\" 2>/dev/null | cut -c1)\n"
-         "  [ \"$state\" != Z ]\n"
-         "}\n")
+_RUNS = (
+    "runs() {\n"
+    "  local p state\n"
+    '  p=$(cat "$1" 2>/dev/null)\n'
+    '  [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1\n'
+    "  state=$(sed 's/.*) //' \"/proc/$p/stat\" 2>/dev/null | cut -c1)\n"
+    '  [ "$state" != Z ]\n'
+    "}\n"
+)
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,9 @@ class Pace:
 NO_PROCESS, SERVER_PACE = Process(), Pace()
 
 
-def server_script(port, *, process: Process = NO_PROCESS, pace: Pace = SERVER_PACE,
-                  health_path: str = "/health") -> str:
+def server_script(
+    port, *, process: Process = NO_PROCESS, pace: Pace = SERVER_PACE, health_path: str = "/health"
+) -> str:
     """The script that waits for a server on ``port``. ``process``: how it knows the server's process
     (``Process``). ``pace``: its bound and how often it looks (``Pace``). ``health_path``: the framework's.
     Every look has a time limit of its own (``LOOK_S``, ``EXEC_S``), and the process is gone after
@@ -113,34 +116,34 @@ def server_script(port, *, process: Process = NO_PROCESS, pace: Pace = SERVER_PA
         pid = shlex.quote(str(pid_file))
         alive = f"runs {pid}"
     elif container and pattern:
-        alive = (f"timeout {EXEC_S} docker exec {shlex.quote(container)} pgrep -f {shlex.quote(pattern)} "
-                 f">/dev/null 2>&1")
+        alive = f"timeout {EXEC_S} docker exec {shlex.quote(container)} pgrep -f {shlex.quote(pattern)} >/dev/null 2>&1"
     elif pattern:
         alive = f"pgrep -f {shlex.quote(pattern)} >/dev/null 2>&1"
     else:
         alive = ""
-    gone = (f"  if [ $(( $(date +%s) - start )) -ge {int(grace_s)} ]; then\n"
-            f"    {alive}; rc=$?\n"
-            f"    if [ $rc -eq 1 ]; then gone=$((gone + 1)); else gone=0; fi\n"
-            f"    if [ $gone -ge {GONE_LOOKS} ]; then echo {EXITED}; break; fi\n"
-            f"  fi\n"
-            if alive else "")
-    return (_HEAD
-            + f"# One word: {HEALTHY} (the health endpoint answers), {EXITED} (the server's process is gone), or\n"
-              f"# {TIMEOUT}; then {DONE}.\n"
-            + (_RUNS if pid_file is not None else "")
-            + f"start=$(date +%s); gone=0\n"
-              f"while true; do\n"
-              f"  if {health}; then echo {HEALTHY}; break; fi\n"
-            + gone
-            + f"  if [ $(( $(date +%s) - start )) -ge {int(bound_s or SERVER_BOUND_S)} ]; then echo {TIMEOUT}; break; fi\n"
-              f"  sleep {every_s:g}\n"
-              f"done\n"
-              f"echo {DONE}\n")
+    gone = (
+        f"  if [ $(( $(date +%s) - start )) -ge {int(grace_s)} ]; then\n"
+        f"    {alive}; rc=$?\n"
+        f"    if [ $rc -eq 1 ]; then gone=$((gone + 1)); else gone=0; fi\n"
+        f"    if [ $gone -ge {GONE_LOOKS} ]; then echo {EXITED}; break; fi\n"
+        f"  fi\n"
+        if alive
+        else ""
+    )
+    return (
+        _HEAD + f"# One word: {HEALTHY} (the health endpoint answers), {EXITED} (the server's process is gone), or\n"
+        f"# {TIMEOUT}; then {DONE}.\n" + (_RUNS if pid_file is not None else "") + f"start=$(date +%s); gone=0\n"
+        f"while true; do\n"
+        f"  if {health}; then echo {HEALTHY}; break; fi\n"
+        + gone
+        + f"  if [ $(( $(date +%s) - start )) -ge {int(bound_s or SERVER_BOUND_S)} ]; then echo {TIMEOUT}; break; fi\n"
+        f"  sleep {every_s:g}\n"
+        f"done\n"
+        f"echo {DONE}\n"
+    )
 
 
-def bench_script(output=None, pid_file=None, *, bound_s: float | None = None,
-                 every_s: float = BENCH_EVERY_S) -> str:
+def bench_script(output=None, pid_file=None, *, bound_s: float | None = None, every_s: float = BENCH_EVERY_S) -> str:
     """The script that waits for a bench. ``output``: the file the bench writes when it is through (None for a
     bench whose result the turn reads itself: the wait is then for the process alone). ``pid_file``: the file the
     detached bench wrote its PID to."""
@@ -151,21 +154,22 @@ def bench_script(output=None, pid_file=None, *, bound_s: float | None = None,
         pid = shlex.quote(str(pid_file))
         # Two looks, as for a server: a bench that ended between this pass's look at its output and its look at
         # the process has written its file, and the next pass says so.
-        lines.append(f"  if [ -s {pid} ]; then\n"
-                     f"    if runs {pid}; then gone=0; else gone=$((gone + 1)); fi\n"
-                     f"    if [ $gone -ge {GONE_LOOKS} ]; then echo {ENDED}; break; fi\n"
-                     f"  fi\n")
-    return (_HEAD
-            + f"# One word: {WRITTEN} (the bench's output file is there), {ENDED} (the bench's process is gone), or\n"
-              f"# {TIMEOUT}; then {DONE}.\n"
-            + (_RUNS if pid_file is not None else "")
-            + "start=$(date +%s); gone=0\n"
-              "while true; do\n"
-            + "".join(lines)
-            + f"  if [ $(( $(date +%s) - start )) -ge {int(bound_s or BENCH_BOUND_S)} ]; then echo {TIMEOUT}; break; fi\n"
-              f"  sleep {every_s:g}\n"
-              f"done\n"
-              f"echo {DONE}\n")
+        lines.append(
+            f"  if [ -s {pid} ]; then\n"
+            f"    if runs {pid}; then gone=0; else gone=$((gone + 1)); fi\n"
+            f"    if [ $gone -ge {GONE_LOOKS} ]; then echo {ENDED}; break; fi\n"
+            f"  fi\n"
+        )
+    return (
+        _HEAD + f"# One word: {WRITTEN} (the bench's output file is there), {ENDED} (the bench's process is gone), or\n"
+        f"# {TIMEOUT}; then {DONE}.\n" + (_RUNS if pid_file is not None else "") + "start=$(date +%s); gone=0\n"
+        "while true; do\n"
+        + "".join(lines)
+        + f"  if [ $(( $(date +%s) - start )) -ge {int(bound_s or BENCH_BOUND_S)} ]; then echo {TIMEOUT}; break; fi\n"
+        f"  sleep {every_s:g}\n"
+        f"done\n"
+        f"echo {DONE}\n"
+    )
 
 
 def write(directory, name: str, text: str) -> Path:
@@ -183,13 +187,15 @@ def says(path, words: str, what: str, once: str = "start it once") -> str:
     """The prompt's lines for a wait: how the turn runs the script at ``path``. ``words``: what its one word can
     be, in the prompt's words; ``what``: what is waited for ("startup", "the bench"); ``once``: how often the turn
     starts it (a server turn that starts the server again waits again)."""
-    return (f"Wait for {what} with ONE **Bash** call that runs the harness's wait script **in the background**\n"
-            f"   (`run_in_background: true`):\n"
-            f"   ```bash\n"
-            f"   bash {shlex.quote(str(path))}\n"
-            f"   ```\n"
-            f"   You are told when it ends: read its output then. It is one word, {words}, and then `{DONE}`.\n"
-            f"   Wait this way and no other, and {once}. The Monitor tool refuses a command like this in a\n"
-            f"   headless turn (\"This command requires approval\", and no one is there to approve), a Bash call\n"
-            f"   in the foreground is cut after ten minutes, and a wait of your own decides by itself what the\n"
-            f"   harness has already decided.")
+    return (
+        f"Wait for {what} with ONE **Bash** call that runs the harness's wait script **in the background**\n"
+        f"   (`run_in_background: true`):\n"
+        f"   ```bash\n"
+        f"   bash {shlex.quote(str(path))}\n"
+        f"   ```\n"
+        f"   You are told when it ends: read its output then. It is one word, {words}, and then `{DONE}`.\n"
+        f"   Wait this way and no other, and {once}. The Monitor tool refuses a command like this in a\n"
+        f'   headless turn ("This command requires approval", and no one is there to approve), a Bash call\n'
+        f"   in the foreground is cut after ten minutes, and a wait of your own decides by itself what the\n"
+        f"   harness has already decided."
+    )

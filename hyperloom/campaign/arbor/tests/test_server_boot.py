@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """Standalone, every server Arbor starts itself waits the config's ``server_boot_s`` for health (600 s without one)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -60,17 +61,23 @@ def test_the_standalone_control_waits_the_config_s_server_boot_s(tmp_path: Path,
     monkeypatch.setattr(claude_loop.control, "_server_log_tail", lambda *a, **k: "")
     monkeypatch.setattr(claude_loop.control, "_asked", lambda config: [])
     config = {"docker_container": "c", "workspace_root": "/ws", "server_boot_s": BOOT}
-    result, _, _ = claude_loop._control(claude_loop._Pass(CampaignState(), config, "c", tmp_path, 3),
-                                        claude_loop._Proposed("a change", "B"), load=False)
+    result, _, _ = claude_loop._control(
+        claude_loop._Pass(CampaignState(), config, "c", tmp_path, 3), claude_loop._Proposed("a change", "B"), load=False
+    )
     assert result == "pass"
     assert waits["healthy"] == [BOOT] and ("server", BOOT) in waits["phases"]
 
 
 def test_the_standalone_root_baseline_waits_the_config_s_server_boot_s(tmp_path: Path, waits):
     from types import SimpleNamespace
+
     waits["up"] = False
-    config = {"session_root": str(tmp_path), "docker_container": "@host", "bench_script": "/bench.sh",
-              "server_boot_s": BOOT}
+    config = {
+        "session_root": str(tmp_path),
+        "docker_container": "@host",
+        "bench_script": "/bench.sh",
+        "server_boot_s": BOOT,
+    }
     campaign = SimpleNamespace(config=config, pack=SimpleNamespace(objective={"metric": "tput"}))
     CampaignState().save(tmp_path / "session.json")
     master._root_baseline(campaign, tmp_path / "session.json", None, tmp_path)
@@ -78,6 +85,7 @@ def test_the_standalone_root_baseline_waits_the_config_s_server_boot_s(tmp_path:
 
 
 # ── a server Arbor started in a container that dies before it is healthy ──────────────────────────────────────────
+
 
 class _Container:
     """What ``docker exec`` answers in a container: which PIDs live, and which server processes pgrep finds."""
@@ -88,10 +96,11 @@ class _Container:
 
     def run_in(self, container, argv, **kw):
         from types import SimpleNamespace
+
         self.asked.append(argv[0])
         if self.broken:
             return SimpleNamespace(returncode=125, stdout="", stderr="no such container")
-        if argv[0] == "cat":                    # /proc/<pid>/stat: the command, in parentheses, then the state
+        if argv[0] == "cat":  # /proc/<pid>/stat: the command, in parentheses, then the state
             pid = int(argv[1].split("/")[2])
             if pid in self.zombies:
                 return SimpleNamespace(returncode=0, stdout=f"{pid} (python3) Z 1 {pid} {pid} 0 -1")
@@ -104,6 +113,7 @@ class _Container:
 @pytest.fixture
 def box(monkeypatch):
     from arbor.execute import workspace
+
     monkeypatch.setattr(claude_loop.server, "_started", {})
     it = _Container()
     monkeypatch.setattr(workspace, "run_in", it.run_in)
@@ -145,6 +155,7 @@ def test_a_server_that_dies_in_a_container_is_not_waited_out_and_a_stop_forgets_
     from types import SimpleNamespace
 
     from arbor.execute import preflight
+
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=7, stdout=b"", stderr=b""))
     monkeypatch.setattr(claude_loop.server, "_server_log_tail", lambda *a, **k: "ValueError: unknown attention backend")
     naps = []
@@ -163,8 +174,9 @@ def test_a_server_that_dies_in_a_container_is_not_waited_out_and_a_stop_forgets_
     assert claude_loop._server_alive(CONTAINER) is None
 
 
-def test_a_root_that_does_not_serve_keeps_its_log_and_is_not_waited_for_a_second_time(tmp_path: Path, waits,
-                                                                                       monkeypatch, capsys):
+def test_a_root_that_does_not_serve_keeps_its_log_and_is_not_waited_for_a_second_time(
+    tmp_path: Path, waits, monkeypatch, capsys
+):
     # A root that did not serve was waited for the whole server phase by its baseline, and then again by its
     # accuracy run on a fresh start of the same tree, with nothing of the failed start left to read.
     import time
@@ -172,14 +184,20 @@ def test_a_root_that_does_not_serve_keeps_its_log_and_is_not_waited_for_a_second
 
     from arbor.measure import accuracy
     from arbor.state import Policy
+
     waits["up"] = False
     monkeypatch.setattr(claude_loop, "_server_log_tail", lambda *a, **k: "ValueError: unknown attention backend")
     measured = []
-    monkeypatch.setattr(accuracy, "measure_root",
-                        lambda *a, **k: measured.append(1) or {"score": 0.9, "n": 10, "seconds": 1.0})
+    monkeypatch.setattr(
+        accuracy, "measure_root", lambda *a, **k: measured.append(1) or {"score": 0.9, "n": 10, "seconds": 1.0}
+    )
     monkeypatch.setattr(accuracy, "root_skip", lambda *a, **k: "")
-    config = {"session_root": str(tmp_path), "docker_container": "@host", "bench_script": "/bench.sh",
-              "server_boot_s": BOOT}
+    config = {
+        "session_root": str(tmp_path),
+        "docker_container": "@host",
+        "bench_script": "/bench.sh",
+        "server_boot_s": BOOT,
+    }
     campaign = SimpleNamespace(config=config, pack=SimpleNamespace(objective={"metric": "tput"}))
     CampaignState(policy=Policy(accuracy_gate=True)).save(tmp_path / "session.json")
     comp = SimpleNamespace(deadline=time.time() + 6 * 3600)
@@ -199,11 +217,13 @@ def test_a_root_that_does_not_serve_keeps_its_log_and_is_not_waited_for_a_second
     assert measured == [1] and kept_log.exists(), "the log stays to be read"
 
 
-def test_the_standalone_relaunch_after_a_bench_marks_the_server_phase_with_its_wait(tmp_path: Path, waits,
-                                                                                     monkeypatch):
+def test_the_standalone_relaunch_after_a_bench_marks_the_server_phase_with_its_wait(tmp_path: Path, waits, monkeypatch):
     first = iter([False, True])
-    monkeypatch.setattr(claude_loop.restarts, "_wait_healthy",
-                        lambda config, timeout=None: waits["healthy"].append(timeout) or next(first))
+    monkeypatch.setattr(
+        claude_loop.restarts,
+        "_wait_healthy",
+        lambda config, timeout=None: waits["healthy"].append(timeout) or next(first),
+    )
     config = {"docker_container": "c", "server_boot_s": BOOT}
     _, relaunched, why = claude_loop._after_bench(CampaignState(), config, "c", tmp_path, None)
     assert relaunched and why == ""
@@ -221,9 +241,9 @@ def test_the_standalone_cold_cache_restart_waits_the_config_s_server_boot_s(monk
 
 def test_the_accuracy_check_s_server_waits_the_config_s_server_boot_s(tmp_path: Path, waits):
     from arbor.measure import accuracy
+
     asked = []
-    server = accuracy.Server(lambda config: 4242, lambda config, wait: asked.append(wait) or False,
-                             lambda config: None)
+    server = accuracy.Server(lambda config: 4242, lambda config, wait: asked.append(wait) or False, lambda config: None)
     why = accuracy._serve_and_measure({"server_boot_s": BOOT}, tmp_path, server, None, {})
     assert why == "the server did not become healthy"
     assert asked == [BOOT] and ("server", BOOT) in waits["phases"]
@@ -231,10 +251,16 @@ def test_the_accuracy_check_s_server_waits_the_config_s_server_boot_s(tmp_path: 
 
 def test_the_switch_check_s_server_waits_the_config_s_server_boot_s(tmp_path: Path, waits):
     from arbor.measure import switches
+
     asked = []
     harness = switches.Harness(
-        start=lambda config, env: 4242, healthy=lambda config, wait: asked.append(wait) or False,
-        stop=lambda config: None, run=None, jit_files=lambda config: set(), read_log=lambda config: "")
+        start=lambda config, env: 4242,
+        healthy=lambda config, wait: asked.append(wait) or False,
+        stop=lambda config: None,
+        run=None,
+        jit_files=lambda config: set(),
+        read_log=lambda config: "",
+    )
     rec = switches.check({"server_boot_s": BOOT}, tmp_path, {"AITER_X": "1"}, switches.Rule(False, 0.01), harness)
     assert rec["verdict"] == "fail"
     assert asked == [BOOT] and ("server", BOOT) in waits["phases"]
@@ -251,4 +277,3 @@ def test_the_contract_names_the_key_with_the_bounds_the_config_check_holds():
     for mode in ({}, {"mode": "component", "component": {}}):
         errors = component.config_errors({"server_boot_s": component.SERVER_BOOT_MAX_S + 1, **mode})
         assert any("server_boot_s" in e for e in errors), mode
-

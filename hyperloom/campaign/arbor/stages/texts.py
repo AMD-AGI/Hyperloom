@@ -27,9 +27,11 @@ from arbor.stages.forged import builds, forge_reference_text
 
 # ── the prompt ────────────────────────────────────────────────────────────────
 
-STAGE_SYNTAX = ('STAGE: {"item": "<item ID>", "result": "pass|fail|stop", '
-                '"measured": {"<the gate\'s measure>": 0.0, "<flag>": true}, '
-                '"evidence": {"artifacts": ["iter_N/<file>"], "ledger": ["<ledger id>"]}}')
+STAGE_SYNTAX = (
+    'STAGE: {"item": "<item ID>", "result": "pass|fail|stop", '
+    '"measured": {"<the gate\'s measure>": 0.0, "<flag>": true}, '
+    '"evidence": {"artifacts": ["iter_N/<file>"], "ledger": ["<ledger id>"]}}'
+)
 
 
 def _gate_bits(spec: dict, kind: Kind) -> list[str]:
@@ -64,8 +66,11 @@ def gate_text(spec: dict) -> str:
     s = "; ".join(_gate_bits(spec, kind))
     stop = spec.get("stop")
     if stop:
-        when = (f"`{stop['measure']}` {'<' if 'below' in stop else '>'} {stop.get('below', stop.get('above'))}"
-                if stop.get("measure") else "declared")
+        when = (
+            f"`{stop['measure']}` {'<' if 'below' in stop else '>'} {stop.get('below', stop.get('above'))}"
+            if stop.get("measure")
+            else "declared"
+        )
         s += f". Stop when {when}: {stop['status'].replace('_', ' ')}"
         if spec.get("stops_plan"):
             s += ", and the plan stops"
@@ -74,38 +79,51 @@ def gate_text(spec: dict) -> str:
     if kind.booked:
         # What a served kernel under the bar comes to, and how a turn gives the stage up after one such reading: a
         # turn closed the item in a LEARN, which the map refused, then stopped it, and the kernel was killed.
-        s += (". A kernel served above the kept tree and under the bar is not killed: it closes below the floor "
-              "and is kept for the sub-floor bundle. If such a reading is too far under the bar for another "
-              "attempt to reach it, declare `stop` with a STAGE line: it closes the same way")
+        s += (
+            ". A kernel served above the kept tree and under the bar is not killed: it closes below the floor "
+            "and is kept for the sub-floor bundle. If such a reading is too far under the bar for another "
+            "attempt to reach it, declare `stop` with a STAGE line: it closes the same way"
+        )
     return s
 
 
 def _rejected_lines(doc: dict) -> list[str]:
     """What the last iteration's lines were refused for, as a section's last block; nothing when none was."""
-    rejected = [e for e in (doc.get("events") or [])
-                if not e.get("ok") and e.get("iteration") == doc.get("last_events")]
+    rejected = [
+        e for e in (doc.get("events") or []) if not e.get("ok") and e.get("iteration") == doc.get("last_events")
+    ]
     if not rejected:
         return []
-    return ["\n**Rejected last iteration** (fix and emit again):\n"
-            + "\n".join(f"- {e.get('error')}" for e in rejected[-6:])]
+    return [
+        "\n**Rejected last iteration** (fix and emit again):\n"
+        + "\n".join(f"- {e.get('error')}" for e in rejected[-6:])
+    ]
 
 
 def _host_plan_words(lane: dict) -> tuple[str, str, str, str]:
     """The words of a map that was handed in, by who gave it: the section's title, the giver, how the directions
     were given, and what comes when every one is closed."""
     if lane.get("kind") == "work-order":
-        return ("The work order", "master",
-                f"Your master (order `{lane.get('run')}`) gave this worker these directions, and other workers",
-                "this worker reports to its master. There is no plan file: these directions are the whole order.")
-    return ("The host's plan", "host",
-            f"Your host (`{lane.get('run', 'host')}`) gave this campaign these directions, and other campaigns",
-            "the campaign stops.")
+        return (
+            "The work order",
+            "master",
+            f"Your master (order `{lane.get('run')}`) gave this worker these directions, and other workers",
+            "this worker reports to its master. There is no plan file: these directions are the whole order.",
+        )
+    return (
+        "The host's plan",
+        "host",
+        f"Your host (`{lane.get('run', 'host')}`) gave this campaign these directions, and other campaigns",
+        "the campaign stops.",
+    )
 
 
 def _host_plan_line(d: dict) -> str:
     """One direction of a map that was handed in, as its section lists it."""
-    line = (f"- [{'x' if d.get('status') in CLOSED else ' '}] `{d['id']}` ({d.get('kind', _INCREMENT)}) "
-            f"**{str(d.get('status', OPEN)).upper()}** — {d.get('title', '')}")
+    line = (
+        f"- [{'x' if d.get('status') in CLOSED else ' '}] `{d['id']}` ({d.get('kind', _INCREMENT)}) "
+        f"**{str(d.get('status', OPEN)).upper()}** — {d.get('title', '')}"
+    )
     if d.get("ceiling"):
         line += f" (ceiling {d['ceiling']})"
     if d.get("status") in CLOSED and d.get("why"):
@@ -125,8 +143,8 @@ def render_host_plan(doc: dict) -> str:
         f"## {title} — {n_closed} of {len(dirs)} directions closed\n",
         given + " work the rest of its map. Work these and nothing else: no dossier map of your own (a DIRECTIONS "
         "line is refused); the dossier serves these directions. Lead your DONE line with the direction's ID. Close "
-        "one with `DIRECTION: {\"id\": …, \"status\": \"done|killed|below_floor\", \"why\": …, \"evidence\": "
-        "{\"iterations\": [N], \"ledger\": […]}}`: the harness checks the evidence once that iteration has its "
+        'one with `DIRECTION: {"id": …, "status": "done|killed|below_floor", "why": …, "evidence": '
+        '{"iterations": [N], "ledger": […]}}`: the harness checks the evidence once that iteration has its '
         "verdict, and a done increment needs a KEEP whose DONE line cites it. Nothing reopens. A direction worth "
         f"working that is not here: propose it with DIRECTION (`kind` and `title`); it goes to the {giver}, not "
         f"onto this map. When every direction is closed, {then}\n",
@@ -148,6 +166,7 @@ DIRECTION_LANES = ("host-plan", "work-order")
 class _Section:
     """What the lane's section is written from: the lane's map, the plan's items, its stage records, and the
     campaign with its state."""
+
     doc: dict
     items: dict
     st: dict
@@ -167,8 +186,11 @@ def _plan_read(root, doc: dict) -> tuple[dict, str]:
 def _lane_opening(lane: dict, n_closed: int, total: int) -> list[str]:
     """The section's heading, and what the lane is: its run and round, its pinned plan, and how an item is
     credited."""
-    where = (f"lane `{lane.get('lane')}` of run `{lane['run']}`, round {lane.get('round')}"
-             if lane.get("run") else "a single-node campaign seeded with one plan")
+    where = (
+        f"lane `{lane.get('lane')}` of run `{lane['run']}`, round {lane.get('round')}"
+        if lane.get("run")
+        else "a single-node campaign seeded with one plan"
+    )
     return [
         f"## The lane — `{lane.get('direction', '?')}`: {n_closed} of {total} items closed\n",
         f"This campaign is {where}. It works one {lane.get('kind') or _KERNEL_PLAN} plan and nothing else: "
@@ -181,8 +203,7 @@ def _lane_opening(lane: dict, n_closed: int, total: int) -> list[str]:
 
 def _ready(dirs: list, status: dict) -> list:
     """The open items whose earlier items are all done."""
-    return [d for d in dirs if d.get("status") == OPEN
-            and all(status.get(a) == _DONE for a in d.get("after") or [])]
+    return [d for d in dirs if d.get("status") == OPEN and all(status.get(a) == _DONE for a in d.get("after") or [])]
 
 
 def _ready_item_lines(d: dict, sec: _Section) -> list[str]:
@@ -191,14 +212,18 @@ def _ready_item_lines(d: dict, sec: _Section) -> list[str]:
     doc, items, st, state, campaign = sec.doc, sec.items, sec.st, sec.state, sec.campaign
     lines = []
     spec = items.get(d["id"])
-    lines.append(f"- `{d['id']}` {d.get('stage')} {KINDS[d['stage']].title if d.get('stage') in KINDS else ''}"
-                 f" — {d.get('title', '')}" + (f". Gate: {gate_text(spec)}." if spec else ""))
+    lines.append(
+        f"- `{d['id']}` {d.get('stage')} {KINDS[d['stage']].title if d.get('stage') in KINDS else ''}"
+        f" — {d.get('title', '')}" + (f". Gate: {gate_text(spec)}." if spec else "")
+    )
     from arbor.knowledge import owed
+
     due = owed.trigger(st, d["id"], builds(st, str(d.get("stage") or "")), doc.get("round_started") or 0)
     if due:
         lines.append(f"  {owed.owes_text(*due)}")
-    checks = sorted({f for it in items.values() for f in forge_driver_flags(it)}
-                    if _forge_is_the_adapter(campaign) else ())
+    checks = sorted(
+        {f for it in items.values() for f in forge_driver_flags(it)} if _forge_is_the_adapter(campaign) else ()
+    )
     told = forge_reference_text(campaign, state, doc, checks) if d.get("stage") == "S1" else ""
     if told:
         lines.append(f"  {told}")
@@ -207,13 +232,20 @@ def _ready_item_lines(d: dict, sec: _Section) -> list[str]:
 
 def _blocked_lines(dirs: list, status: dict) -> list[str]:
     """The open items that come after an item closed without passing, which nothing kills for the agent."""
-    blocked = [d for d in dirs if d.get("status") == OPEN
-               and any(status.get(a) in CLOSED and status.get(a) != _DONE for a in d.get("after") or [])]
+    blocked = [
+        d
+        for d in dirs
+        if d.get("status") == OPEN
+        and any(status.get(a) in CLOSED and status.get(a) != _DONE for a in d.get("after") or [])
+    ]
     if not blocked:
         return []
-    return ["\n**Blocked for good** (an item each comes after closed without passing): "
-            + ", ".join(f"`{d['id']}`" for d in blocked) + ". Nothing kills them for you: close each "
-            "with a STAGE `stop` and its evidence once you know why its design cannot go on."]
+    return [
+        "\n**Blocked for good** (an item each comes after closed without passing): "
+        + ", ".join(f"`{d['id']}`" for d in blocked)
+        + ". Nothing kills them for you: close each "
+        "with a STAGE `stop` and its evidence once you know why its design cannot go on."
+    ]
 
 
 def _declare_lines() -> list[str]:
@@ -228,8 +260,8 @@ def _declare_lines() -> list[str]:
         "the iteration started (paths relative to the session, or absolute), every ledger id must "
         "be in the ledger, and the numbers must clear the gate. A pass they do not clear is booked as a fail, "
         "with why. A/B items close from a booked KEEP whose DONE line cites them; no STAGE line is needed. "
-        "An item without a stage closes with `DIRECTION: {\"id\": …, \"status\": …, \"why\": …, "
-        "\"evidence\": {\"iterations\": [N], …}}`. Nothing reopens. A direction this plan lacks: propose it "
+        'An item without a stage closes with `DIRECTION: {"id": …, "status": …, "why": …, '
+        '"evidence": {"iterations": [N], …}}`. Nothing reopens. A direction this plan lacks: propose it '
         "with DIRECTION (`kind` and `title`); it goes to the next round's map. Never write `stages.json` or "
         "`directions.json`. When every item has its verdict, the lane closes and the campaign stops.\n",
         "**Items:**",
@@ -242,12 +274,16 @@ def _item_line(d: dict, rec: dict) -> str:
     bits = [d.get("stage") or "item"]
     if d.get("after"):
         bits.append(f"after {', '.join(d['after'])}")
-    line = f"- [{'x' if d.get('status') in CLOSED else ' '}] `{d['id']}` ({'; '.join(bits)}) " \
-           f"**{str(d.get('status', OPEN)).upper()}** — {d.get('title', '')}"
+    line = (
+        f"- [{'x' if d.get('status') in CLOSED else ' '}] `{d['id']}` ({'; '.join(bits)}) "
+        f"**{str(d.get('status', OPEN)).upper()}** — {d.get('title', '')}"
+    )
     if tries:
         last = tries[-1]
-        line += (f" (attempts {len(tries)}; last: iteration {last['iteration']}, "
-                 f"{last.get('declared') or _UNDECLARED} → {last['harness']})")
+        line += (
+            f" (attempts {len(tries)}; last: iteration {last['iteration']}, "
+            f"{last.get('declared') or _UNDECLARED} → {last['harness']})"
+        )
     if d.get("status") in CLOSED and d.get("why"):
         line += f". Why: {d['why']}"
     return line
@@ -259,8 +295,10 @@ def _lane_closing_lines(doc: dict, st: dict) -> list[str]:
     lines = []
     waiting = st.get("pending") or []
     if waiting:
-        lines.append("\nWaiting to be judged: " + ", ".join(f"`{p['item']}` {p['result']} (iteration "
-                                                             f"{p['iteration']})" for p in waiting))
+        lines.append(
+            "\nWaiting to be judged: "
+            + ", ".join(f"`{p['item']}` {p['result']} (iteration {p['iteration']})" for p in waiting)
+        )
     if doc.get("proposals"):
         lines.append("\nProposed for the next round: " + ", ".join(f"`{p['id']}`" for p in doc["proposals"]))
     return lines + _rejected_lines(doc)

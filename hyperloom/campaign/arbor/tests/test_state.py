@@ -53,10 +53,15 @@ def test_record_keep():
 
 def test_record_revert():
     s = CampaignState(null_streak=1)
-    s.record_revert(Recorded(
-        iteration=3, metric=95.0, change="bad patch",
-        tier="framework", reason="correctness fail",
-    ))
+    s.record_revert(
+        Recorded(
+            iteration=3,
+            metric=95.0,
+            change="bad patch",
+            tier="framework",
+            reason="correctness fail",
+        )
+    )
     assert s.null_streak == 2
     assert s.tier_iters == 1
     assert len(s.lessons) == 1
@@ -191,11 +196,11 @@ def test_a_row_s_wall_time_survives_a_wall_clock_that_steps_back(monkeypatch):
         assert state.iteration_started == 0.0 and state.iteration_started_mono is None, "used once"
         return state.lessons[-1]
 
-    stepped = row(wall_after=999.6, mono_after=50.4)            # 0.4 s long; the wall clock went back 0.8 s
+    stepped = row(wall_after=999.6, mono_after=50.4)  # 0.4 s long; the wall clock went back 0.8 s
     assert stepped["wall_s"] == 0.4 and stepped["started"] == 999.2, "by the monotonic clock, and consistent with ts"
     usual = row(wall_after=1012.5, mono_after=62.5)
     assert (usual["wall_s"], usual["started"]) == (12.5, 1000.0)
-    other_boot = row(wall_after=1012.5, mono_after=9000.0)       # a stamp this clock cannot be measured against
+    other_boot = row(wall_after=1012.5, mono_after=9000.0)  # a stamp this clock cannot be measured against
     assert other_boot["wall_s"] == 12.5, "the two clocks disagree by more than a step: the wall clock's"
     no_stamp = row(wall_after=1012.5, mono_after=62.5, mono_stamp=None)
     assert no_stamp["wall_s"] == 12.5

@@ -36,12 +36,22 @@ def _pack(root: Path, **keys) -> None:
 def _in_tree(tmp_path: Path, pack: str, **config) -> tuple[object, Path]:
     """A campaign on one of the checkout's own packs, so its skills resolve: (campaign, config path)."""
     cfg = tmp_path / "campaign.json"
-    cfg.write_text(json.dumps({"pack": pack, "identity": "serving:test", "goal": "serve",
-                               "session_root": str(tmp_path / "session"), **config}))
+    cfg.write_text(
+        json.dumps(
+            {
+                "pack": pack,
+                "identity": "serving:test",
+                "goal": "serve",
+                "session_root": str(tmp_path / "session"),
+                **config,
+            }
+        )
+    )
     return load_campaign(cfg, REPO), cfg
 
 
 # ── how a pack states its skills ────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_pack_that_says_nothing_about_its_skills(tmp_path):
     cfg, root, _, _ = _world(tmp_path)
@@ -50,7 +60,10 @@ def test_a_pack_that_says_nothing_about_its_skills(tmp_path):
     block = makeup.of(load_campaign(cfg, root), root)
 
     assert (block["skills"]["stated"], block["skills"]["form"], block["skills"]["loaded"]) == (
-        makeup.NOT_PROVIDED, None, [])
+        makeup.NOT_PROVIDED,
+        None,
+        [],
+    )
     assert (block["dossier"]["state"], block["map"]["source"], block["profiler"]["loaded"]) == ("none", "none", False)
     assert [line.split(":")[0] for line in block["lacks"]] == ["skills", "dossier", "map", "profiler"]
     said = makeup.warnings(block)
@@ -92,6 +105,7 @@ def test_a_document_campaign_lacks_nothing(tmp_path):
 
 # ── the checkout's own packs ────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_pack_that_loads_the_dossier_and_the_profiler(tmp_path):
     campaign, _ = _in_tree(tmp_path, "agentx")
 
@@ -129,6 +143,7 @@ def test_every_pack_in_the_tree_has_a_makeup(tmp_path, pack):
 
 
 # ── the check, the start and the contract ───────────────────────────────────────────────────────────────────────────
+
 
 def test_the_check_carries_the_makeup_and_the_warning(tmp_path):
     cfg, root, session, _ = _world(tmp_path)
@@ -177,14 +192,17 @@ def test_the_contract_lists_the_makeup():
 
 # ── how the state is read, and a seeded map ─────────────────────────────────────────────────────────────────────────
 
+
 def test_the_state_is_the_pack_schemas_word(tmp_path):
     from arbor.pack import schema
 
     cfg, root, _, _ = _world(tmp_path)
-    for keys, want in (({"lifecycle": None, "skills": None}, makeup.NOT_PROVIDED),
-                       ({"lifecycle": None, "skills": []}, makeup.EMPTY),
-                       ({"lifecycle": {"load": []}, "skills": None}, makeup.EMPTY),
-                       ({"lifecycle": None, "skills": ["profiler"]}, makeup.LOADED)):
+    for keys, want in (
+        ({"lifecycle": None, "skills": None}, makeup.NOT_PROVIDED),
+        ({"lifecycle": None, "skills": []}, makeup.EMPTY),
+        ({"lifecycle": {"load": []}, "skills": None}, makeup.EMPTY),
+        ({"lifecycle": None, "skills": ["profiler"]}, makeup.LOADED),
+    ):
         _pack(root, **keys)
         doc = yaml.safe_load((root / "packs" / "serve-pack" / "pack.yaml").read_text())
         block = makeup.of(load_campaign(cfg, root), root)
@@ -193,7 +211,7 @@ def test_the_state_is_the_pack_schemas_word(tmp_path):
 
 
 def test_a_list_a_host_empties_reads_empty(tmp_path):
-    cfg, root, _, _ = _world(tmp_path)                       # the test world is a component-mode campaign
+    cfg, root, _, _ = _world(tmp_path)  # the test world is a component-mode campaign
     _pack(root, lifecycle={"load": ["profiler"]}, skills=None, component={"lifecycle": {"load": []}})
 
     block = makeup.of(load_campaign(cfg, root), root)
@@ -214,12 +232,16 @@ def test_a_session_that_holds_a_map_works_that_one(tmp_path):
 
 # ── who launched it ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("config,env,kind,agent,job", [
-    ({}, {"CLAUDECODE": "1"}, "agent", "claude-code", None),
-    ({}, {"CURSOR_AGENT": "1", "SLURM_JOB_ID": "77"}, "agent", "cursor", "77"),
-    ({}, {"SLURM_JOB_ID": "77"}, "job", None, "77"),
-    ({"mode": "component"}, {"CLAUDECODE": "1"}, "host", "claude-code", None),
-])
+
+@pytest.mark.parametrize(
+    "config,env,kind,agent,job",
+    [
+        ({}, {"CLAUDECODE": "1"}, "agent", "claude-code", None),
+        ({}, {"CURSOR_AGENT": "1", "SLURM_JOB_ID": "77"}, "agent", "cursor", "77"),
+        ({}, {"SLURM_JOB_ID": "77"}, "job", None, "77"),
+        ({"mode": "component"}, {"CLAUDECODE": "1"}, "host", "claude-code", None),
+    ],
+)
 def test_who_launched_is_read_from_the_environment(config, env, kind, agent, job):
     said = makeup.launcher(config, env)
     assert (said["kind"], said["agent"], said["job"]) == (kind, agent, job) and set(said) == set(makeup.LAUNCHER)

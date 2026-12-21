@@ -179,7 +179,7 @@ def reserve(config: dict, campaign=None) -> dict:
     try:
         count = len(plan(config))
     except (ValueError, TypeError):
-        count = 1                       # a block that does not plan is refused where it is planned
+        count = 1  # a block that does not plan is refused where it is planned
     return {"reserve_s": count * ab_s, "reserve_from": DEFAULT, **out}
 
 
@@ -198,8 +198,12 @@ def round_floor(config: dict, campaign=None, session_dir=None, kept: dict | None
     floor is then the reserve alone, as it was. ``kept``: the reserve, when the caller has it."""
     kept = kept if kept is not None else reserve(config, campaign)
     est, where = worker_iteration(session_dir)
-    return {**kept, "iteration_s": round(est, 1), "iteration_from": where,
-            "floor_s": round(kept["reserve_s"] + (est if where == MEASURED else 0.0), 1)}
+    return {
+        **kept,
+        "iteration_s": round(est, 1),
+        "iteration_from": where,
+        "floor_s": round(kept["reserve_s"] + (est if where == MEASURED else 0.0), 1),
+    }
 
 
 # ── the command a launcher asks ───────────────────────────────────────────────
@@ -211,10 +215,20 @@ def round_floor(config: dict, campaign=None, session_dir=None, kept: dict | None
 VERBS = ("plan", _VERB_BASE, _VERB_PREPARE, _VERB_ADDITION, _VERB_CARRY)
 #: Each verb's answer, by its schema's name (``interface.ROLE_SCHEMAS``), and the id it carries as ``schema``: a
 #: launcher may run against an Arbor older or newer than itself, and an answer with no name gives it nothing to check.
-ANSWERS = {"plan": "slots_plan", "base": "slots_base", "prepare": "slots_prepared", "addition": "slots_addition",
-           "carry": "slots_carried"}
-SCHEMAS = {"plan": "arbor.slots_plan/3", "base": "arbor.slots_base/3", "prepare": "arbor.slots_prepared/3",
-           "addition": "arbor.slots_addition/3", "carry": "arbor.slots_carried/3"}
+ANSWERS = {
+    "plan": "slots_plan",
+    "base": "slots_base",
+    "prepare": "slots_prepared",
+    "addition": "slots_addition",
+    "carry": "slots_carried",
+}
+SCHEMAS = {
+    "plan": "arbor.slots_plan/3",
+    "base": "arbor.slots_base/3",
+    "prepare": "arbor.slots_prepared/3",
+    "addition": "arbor.slots_addition/3",
+    "carry": "arbor.slots_carried/3",
+}
 #: What a worker kept, as a record the master reads (``<session>/workers/<order id>/addition.json``): its schema's
 #: name and id, and the file's and its patch's names. A record between the launcher's step and the master, so its
 #: paths are relative to the session; the answer that names it is the command's, with absolute paths.
@@ -255,8 +269,11 @@ def _campaign(config_path: str):
     except (OSError, ValueError) as exc:
         raise Refused(f"{path}: {exc}", _KEY_CONFIG) from None
     if not enabled(raw):
-        raise Refused(f"the config has no `{KEY}` block: it says where the workers' slots are (their containers, "
-                      f"cards and ports), and without it nothing is dealt", KEY)
+        raise Refused(
+            f"the config has no `{KEY}` block: it says where the workers' slots are (their containers, "
+            f"cards and ports), and without it nothing is dealt",
+            KEY,
+        )
     try:
         campaign = load_campaign(str(path), str(_find_arbor_root(path)))
     except Exception as exc:  # noqa: BLE001 - whatever the loader refuses is the config's fault, said as one line
@@ -272,15 +289,25 @@ def _pool(raw: dict) -> list[Slot]:
 
 
 def _slot_doc(slot: Slot) -> dict:
-    return {"name": slot.name, "container": slot.container, "workspace": slot.workspace,
-            "gpu_ids": list(slot.gpu_ids), "port": slot.port}
+    return {
+        "name": slot.name,
+        "container": slot.container,
+        "workspace": slot.workspace,
+        "gpu_ids": list(slot.gpu_ids),
+        "port": slot.port,
+    }
 
 
 def answer_plan(config_path: str) -> dict:
     """``plan``: the campaign's slots, the order size and the integration's reserve. Reads only."""
     raw, campaign, _session = _campaign(config_path)
-    return {"schema": SCHEMAS["plan"], "slots": [_slot_doc(s) for s in _pool(raw)], "size": size(raw),
-            **reserve(raw, campaign), "kernel_lane": LANE}
+    return {
+        "schema": SCHEMAS["plan"],
+        "slots": [_slot_doc(s) for s in _pool(raw)],
+        "size": size(raw),
+        **reserve(raw, campaign),
+        "kernel_lane": LANE,
+    }
 
 
 def answer_base(config_path: str, round_no: int) -> dict:
@@ -299,23 +326,36 @@ def answer_base(config_path: str, round_no: int) -> dict:
     if doc is None:
         try:
             doc = export_base(raw, out, session)
-        except ValueError as exc:               # the config's pinned sources are not ones to read
+        except ValueError as exc:  # the config's pinned sources are not ones to read
             raise Refused(str(exc), PINNED) from None
     elif doc.get("commit") != head:
-        raise Refused(f"round {round_no}'s base was exported at {str(doc.get('commit'))[:10]} and the master's "
-                      f"workspace is at {head[:10]} now: workers prepared from the first base must not find a "
-                      f"second, so nothing was exported ({out / _BASE_FILE})", _KEY_ROUND)
-    return {"schema": SCHEMAS["base"], "round": round_no, "commit": doc["commit"], "patch": doc["patch"],
-            "dir": str(out), PACKAGES: doc.get(PACKAGES) or [], SOURCES: doc.get(SOURCES) or []}
+        raise Refused(
+            f"round {round_no}'s base was exported at {str(doc.get('commit'))[:10]} and the master's "
+            f"workspace is at {head[:10]} now: workers prepared from the first base must not find a "
+            f"second, so nothing was exported ({out / _BASE_FILE})",
+            _KEY_ROUND,
+        )
+    return {
+        "schema": SCHEMAS["base"],
+        "round": round_no,
+        "commit": doc["commit"],
+        "patch": doc["patch"],
+        "dir": str(out),
+        PACKAGES: doc.get(PACKAGES) or [],
+        SOURCES: doc.get(SOURCES) or [],
+    }
 
 
 def _deadline(given: str | None) -> str:
     """``--deadline`` as it goes into the worker's block: ``none``, or the time as given once it reads as one.
     Refused when it is not given: silence must not start a worker that never ends."""
     if given is None:
-        raise Refused("--deadline is required: the worker's deadline as ISO 8601 with a timezone (the campaign's, "
-                      "or the job's hand-off time, less the integration's reserve), or `none` for a worker that "
-                      "its order alone bounds", _KEY_DEADLINE)
+        raise Refused(
+            "--deadline is required: the worker's deadline as ISO 8601 with a timezone (the campaign's, "
+            "or the job's hand-off time, less the integration's reserve), or `none` for a worker that "
+            "its order alone bounds",
+            _KEY_DEADLINE,
+        )
     text = str(given).strip()
     if text.lower() == component.NO_DEADLINE:
         return component.NO_DEADLINE
@@ -351,8 +391,11 @@ def _round_base(session: Path, round_no: int) -> dict:
 
     base = _read(integrate.where(session, round_no) / _BASE_DIR / _BASE_FILE)
     if base is None:
-        raise Refused(f"round {round_no} has no base: `python3 -m arbor slots base --config C --round {round_no}` "
-                      f"exports it first", _KEY_ROUND)
+        raise Refused(
+            f"round {round_no} has no base: `python3 -m arbor slots base --config C --round {round_no}` "
+            f"exports it first",
+            _KEY_ROUND,
+        )
     return base
 
 
@@ -365,19 +408,25 @@ def _asked_again(slot: Slot, last: dict, dealt: tuple) -> bool:
     if (last.get("order"), last.get("round")) != dealt:
         return False
     if (theirs / "session.json").exists():
-        raise Refused(f"order {dealt[0]} already ran in slot {slot.name} ({theirs}): the slot's "
-                      f"workspace holds what it kept, and a reset would lose it", _KEY_ORDER)
+        raise Refused(
+            f"order {dealt[0]} already ran in slot {slot.name} ({theirs}): the slot's "
+            f"workspace holds what it kept, and a reset would lose it",
+            _KEY_ORDER,
+        )
     return True
 
 
 def _untaken(slot: Slot, last: dict, config_path: str) -> Refused:
     """The refusal of a reset of a slot whose last order's addition nobody took."""
-    return Refused(f"slot {slot.name}'s last order ({last.get('order')}, round {last.get('round')}) has an "
-                   f"addition nobody took: a reset now would lose whatever its worker kept. Take it first: "
-                   f"`python3 -m arbor slots addition --config {config_path} --round {last.get('round')} "
-                   f"--slot {slot.name} --order-id {last.get('order')}` (it answers null when the worker "
-                   f"kept nothing, and that counts as taken); or say that its work is to be dropped: "
-                   f"`--drop-last`", _KEY_SLOT)
+    return Refused(
+        f"slot {slot.name}'s last order ({last.get('order')}, round {last.get('round')}) has an "
+        f"addition nobody took: a reset now would lose whatever its worker kept. Take it first: "
+        f"`python3 -m arbor slots addition --config {config_path} --round {last.get('round')} "
+        f"--slot {slot.name} --order-id {last.get('order')}` (it answers null when the worker "
+        f"kept nothing, and that counts as taken); or say that its work is to be dropped: "
+        f"`--drop-last`",
+        _KEY_SLOT,
+    )
 
 
 def _laid(raw: dict, slot: Slot, base: dict, session: Path, label: str) -> tuple[str, list[dict]]:
@@ -386,8 +435,10 @@ def _laid(raw: dict, slot: Slot, base: dict, session: Path, label: str) -> tuple
     packages as prepared. Refused where a tree could not be read, and where the base does not apply."""
     try:
         todo = check_packages(raw, slot, base, session / KEY / SLOT_RECORDS / LIBRARIES_FILE.format(name=slot.name))
-    except RuntimeError as exc:             # a tree that could not be read: nothing was reset
-        raise Refused(f"slot {slot.name}'s editable packages could not be read: {exc}", _KEY_EDITABLE_PACKAGES) from None
+    except RuntimeError as exc:  # a tree that could not be read: nothing was reset
+        raise Refused(
+            f"slot {slot.name}'s editable packages could not be read: {exc}", _KEY_EDITABLE_PACKAGES
+        ) from None
     try:
         return prepare(slot, base, label), apply_packages(slot, todo, label)
     except RuntimeError as exc:
@@ -408,8 +459,11 @@ def _write_order(order: dict, slot: Slot, where: Path, at: str, ends: str) -> Pa
     the worker's deadline among its limits. Its path."""
     from arbor import roles
 
-    limits = {**(order.get("limits") or {}), "time_budget_minutes": None,
-              "deadline": None if ends == component.NO_DEADLINE else ends}
+    limits = {
+        **(order.get("limits") or {}),
+        "time_budget_minutes": None,
+        "deadline": None if ends == component.NO_DEADLINE else ends,
+    }
     order.update(limits=limits, slot={**_slot_doc(slot), "base": at})
     order["slot"].pop("workspace")
     path = where / roles.ORDER_FILE
@@ -421,9 +475,21 @@ def _record_prepared(record: Path, answer: dict, packages: list[dict]) -> None:
     """The slot's record of the order it was prepared for: the answer, and the packages as prepared."""
     record.parent.mkdir(parents=True, exist_ok=True)
     tmp = record.with_suffix(_TMP_SUFFIX)
-    tmp.write_text(json.dumps({"slot": answer["slot"], "round": answer["round"], "order": answer["order"],
-                               "session": answer["session"], "answer": answer, PACKAGES: packages}, indent=1) + "\n",
-                   encoding=_UTF8)
+    tmp.write_text(
+        json.dumps(
+            {
+                "slot": answer["slot"],
+                "round": answer["round"],
+                "order": answer["order"],
+                "session": answer["session"],
+                "answer": answer,
+                PACKAGES: packages,
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding=_UTF8,
+    )
     tmp.replace(record)
 
 
@@ -446,9 +512,12 @@ def answer_prepare(config_path: str, place: Place, order_path: str, deadline: st
     master's, and one with a ``rebuild`` command whose libraries could be stale. It builds nothing."""
     raw, _campaign_, session = _campaign(config_path)
     if not component.is_component(raw):
-        raise Refused("`arbor slots prepare` writes a worker's config for a host's run (`mode: component`), with "
-                      "the host's block and a deadline of the worker's own. In one process, "
-                      "`arbor run --split workers` deals", "mode")
+        raise Refused(
+            "`arbor slots prepare` writes a worker's config for a host's run (`mode: component`), with "
+            "the host's block and a deadline of the worker's own. In one process, "
+            "`arbor run --split workers` deals",
+            "mode",
+        )
     ends = _deadline(deadline)
     slot = _slot_named(raw, place.slot_name)
     order = _dealt_order(order_path)
@@ -465,9 +534,18 @@ def answer_prepare(config_path: str, place: Place, order_path: str, deadline: st
     at, packages = _laid(raw, slot, base, session, label)
     config = _write_worker_config(raw, slot, where, base, ends)
     path = _write_order(order, slot, where, at, ends)
-    answer = {"schema": SCHEMAS["prepare"], "round": place.round_no, "slot": slot.name, "order": order["id"],
-              "config": str(config), "order_file": str(path), "session": str(where / _SESSION_DIR),
-              "log": str(where / "worker.log"), "base": at, "deadline": ends}
+    answer = {
+        "schema": SCHEMAS["prepare"],
+        "round": place.round_no,
+        "slot": slot.name,
+        "order": order["id"],
+        "config": str(config),
+        "order_file": str(path),
+        "session": str(where / _SESSION_DIR),
+        "log": str(where / "worker.log"),
+        "base": at,
+        "deadline": ends,
+    }
     _record_prepared(record, answer, packages)
     return answer
 
@@ -481,12 +559,14 @@ def _not_alive(slot: Slot, last: dict, why: str) -> None:
     beat = host.heartbeat(theirs)
     if beat and beat.get("alive"):
         gone = 2 * host.HEARTBEAT_S
-        raise Refused(f"a worker is alive in slot {slot.name} (order {last.get('order')}, its session "
-                      f"{theirs}): {why}. Its heartbeat was written "
-                      f"{beat.get('age_s') or 0:.0f} s ago; a worker counts as gone when its heartbeat is "
-                      f"older than {gone} s or says that it has exited, so one that was killed outright reads "
-                      f"as alive until then: ask again in {max(0.0, gone - (beat.get('age_s') or 0)):.0f} s",
-                      _KEY_SLOT)
+        raise Refused(
+            f"a worker is alive in slot {slot.name} (order {last.get('order')}, its session "
+            f"{theirs}): {why}. Its heartbeat was written "
+            f"{beat.get('age_s') or 0:.0f} s ago; a worker counts as gone when its heartbeat is "
+            f"older than {gone} s or says that it has exited, so one that was killed outright reads "
+            f"as alive until then: ask again in {max(0.0, gone - (beat.get('age_s') or 0)):.0f} s",
+            _KEY_SLOT,
+        )
 
 
 def _prepared_for(slot: Slot, last: dict | None, dealt: tuple) -> dict:
@@ -495,8 +575,11 @@ def _prepared_for(slot: Slot, last: dict | None, dealt: tuple) -> dict:
     order_id, round_no = dealt
     if not last or (last.get("order"), last.get("round")) != (order_id, round_no):
         was = f"order {last.get('order')} of round {last.get('round')}" if last else "nothing"
-        raise Refused(f"slot {slot.name} was last prepared for {was}, not for order {order_id} of round "
-                      f"{round_no}: its workspace holds another order's work, or none", _KEY_ORDER_ID)
+        raise Refused(
+            f"slot {slot.name} was last prepared for {was}, not for order {order_id} of round "
+            f"{round_no}: its workspace holds another order's work, or none",
+            _KEY_ORDER_ID,
+        )
     return last
 
 
@@ -506,8 +589,10 @@ def _package_keeps(slot: Slot, last: dict, where: Path, order_id: str) -> list[d
     try:
         return package_additions(slot, last.get(PACKAGES) or [], where, where / _SESSION_DIR)
     except RuntimeError as exc:
-        raise Refused(f"what order {order_id}'s worker kept in an editable package could not be read: {exc}",
-                      _KEY_EDITABLE_PACKAGES) from None
+        raise Refused(
+            f"what order {order_id}'s worker kept in an editable package could not be read: {exc}",
+            _KEY_EDITABLE_PACKAGES,
+        ) from None
 
 
 def _pinned_read(raw: dict, slot: Slot) -> list[dict]:
@@ -515,20 +600,27 @@ def _pinned_read(raw: dict, slot: Slot) -> list[dict]:
     config's are not ones to read."""
     try:
         return sources(raw, slot.container)
-    except ValueError as exc:                   # the config's pinned sources are not ones to read
+    except ValueError as exc:  # the config's pinned sources are not ones to read
         raise Refused(str(exc), PINNED) from None
 
 
 def _addition_doc(answer: dict, added: dict, packages: list[dict], session: Path, read: list[dict]) -> dict:
     """The addition's record: what the worker kept (``added``, ``packages``), each patch by its path below the
     session, and where the pinned sources stood (``read``)."""
-    return {"schema": ADDITION_SCHEMA, "order": answer["order"], "round": answer["round"], "slot": answer["slot"],
-            "base": added["base"], "head": added["head"],
-            "patch": Path(added["patch"]).relative_to(session).as_posix() if added["patch"] else None,
-            "base_config": added["base_config"], "config": added["config"],
-            PACKAGES: [{**p, "patch": Path(p["patch"]).relative_to(session).as_posix()} for p in packages],
-            SOURCES: read,
-            **({"left": added["left"]} if added.get("left") else {})}
+    return {
+        "schema": ADDITION_SCHEMA,
+        "order": answer["order"],
+        "round": answer["round"],
+        "slot": answer["slot"],
+        "base": added["base"],
+        "head": added["head"],
+        "patch": Path(added["patch"]).relative_to(session).as_posix() if added["patch"] else None,
+        "base_config": added["base_config"],
+        "config": added["config"],
+        PACKAGES: [{**p, "patch": Path(p["patch"]).relative_to(session).as_posix()} for p in packages],
+        SOURCES: read,
+        **({"left": added["left"]} if added.get("left") else {}),
+    }
 
 
 def answer_addition(config_path: str, place: Place, order_id: str) -> dict:
@@ -563,8 +655,16 @@ def answer_addition(config_path: str, place: Place, order_id: str) -> dict:
     out, record = where / ADDITION_PATCH, where / ADDITION_FILE
     added = workspace_kept(slot, (last.get("answer") or {}).get("base") or "", raw, out, where / _SESSION_DIR)
     packages = _package_keeps(slot, last, where, order_id) if added else []
-    answer = {"schema": SCHEMAS["addition"], "round": place.round_no, "slot": slot.name, "order": order_id,
-              "addition": None, "head": None, "left": None, PACKAGES: []}
+    answer = {
+        "schema": SCHEMAS["addition"],
+        "round": place.round_no,
+        "slot": slot.name,
+        "order": order_id,
+        "addition": None,
+        "head": None,
+        "left": None,
+        PACKAGES: [],
+    }
     if added is None or (added["patch"] is None and not packages):
         record.unlink(missing_ok=True)
         _taken(session, slot, last, None)
@@ -653,8 +753,13 @@ def _carried_rows(records: list[tuple], stands: dict, order_id: str, theirs: str
     for row, finding in records:
         if finding.type not in CARRIED_TYPES or stands.get(finding.id) not in CARRIED_TYPES:
             continue
-        rows.append({**{k: v for k, v in row.items() if k != "retracts"}, "iteration": 0,
-                     CARRIED_FROM: {"order": order_id, "session": theirs, "iteration": finding.iteration}})
+        rows.append(
+            {
+                **{k: v for k, v in row.items() if k != "retracts"},
+                "iteration": 0,
+                CARRIED_FROM: {"order": order_id, "session": theirs, "iteration": finding.iteration},
+            }
+        )
     return rows
 
 
@@ -683,14 +788,19 @@ def answer_carry(config_path: str, place: Place, order_id: str) -> dict:
     where = order_dir(session, order_id)
     theirs = where / _SESSION_DIR
     if (theirs / "session.json").exists():
-        raise Refused(f"order {order_id}'s worker has started ({theirs}): an earlier worker's ledger records are "
-                      f"laid before it starts, or not at all", _KEY_ORDER_ID)
+        raise Refused(
+            f"order {order_id}'s worker has started ({theirs}): an earlier worker's ledger records are "
+            f"laid before it starts, or not at all",
+            _KEY_ORDER_ID,
+        )
     done = _read(where / CARRIED_FILE)
     if done:
         return done
     given, rows = [], []
-    earlier = [(doc, folder, _own_records(folder))
-               for doc, folder in _earlier_orders(session, _read(where / roles.ORDER_FILE) or {"id": order_id})]
+    earlier = [
+        (doc, folder, _own_records(folder))
+        for doc, folder in _earlier_orders(session, _read(where / roles.ORDER_FILE) or {"id": order_id})
+    ]
     stands = {finding.id: finding.type for _doc, _folder, records in earlier for _row, finding in records}
     for doc, folder, records in earlier:
         took = _carried_rows(records, stands, doc["id"], (folder / _SESSION_DIR).relative_to(session).as_posix())
@@ -701,8 +811,15 @@ def answer_carry(config_path: str, place: Place, order_id: str) -> dict:
     if rows:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(row, default=str) + "\n" for row in rows), encoding=_UTF8)
-    answer = {"schema": SCHEMAS["carry"], "round": place.round_no, "slot": slot.name, "order": order_id,
-              "records": len(rows), "from": given, "ledger": str(path) if rows else None}
+    answer = {
+        "schema": SCHEMAS["carry"],
+        "round": place.round_no,
+        "slot": slot.name,
+        "order": order_id,
+        "records": len(rows),
+        "from": given,
+        "ledger": str(path) if rows else None,
+    }
     tmp = (where / CARRIED_FILE).with_suffix(_TMP_SUFFIX)
     tmp.write_text(json.dumps(answer, indent=1) + "\n", encoding=_UTF8)
     tmp.replace(where / CARRIED_FILE)
@@ -713,36 +830,57 @@ def action_parser(verb: str):
     """The parser of one verb, as ``python3 -m arbor slots <verb>`` builds it."""
     import argparse
 
-    says = {"plan": "the campaign's slots, the order size and the integration's reserve; reads only",
-            "base": "export the master's tree for a round's workers, under the session; changes no workspace",
-            "prepare": "make a slot ready for a dealt order: RESETS the slot's workspace to its first commit, removes "
-                       "untracked files, applies the round's base; writes the worker's config and its order",
-            "addition": "take what the slot's worker kept for a dealt order: writes its patch and the record the "
-                        "master's integration reads, under the session; changes no workspace",
-            "carry": "lay the ledger records earlier workers wrote on a dealt order's directions into the "
-                     "order's session, before its worker starts; changes no workspace and no other session"}
+    says = {
+        "plan": "the campaign's slots, the order size and the integration's reserve; reads only",
+        "base": "export the master's tree for a round's workers, under the session; changes no workspace",
+        "prepare": "make a slot ready for a dealt order: RESETS the slot's workspace to its first commit, removes "
+        "untracked files, applies the round's base; writes the worker's config and its order",
+        "addition": "take what the slot's worker kept for a dealt order: writes its patch and the record the "
+        "master's integration reads, under the session; changes no workspace",
+        "carry": "lay the ledger records earlier workers wrote on a dealt order's directions into the "
+        "order's session, before its worker starts; changes no workspace and no other session",
+    }
     ap = argparse.ArgumentParser(prog=f"arbor slots {verb}", description=says[verb])
-    ap.add_argument("--config", required=True, help="the campaign's config (under Arbor's launcher: the one it "
-                                                    "derives, <session>/launcher/config.json)")
+    ap.add_argument(
+        "--config",
+        required=True,
+        help="the campaign's config (under Arbor's launcher: the one it derives, <session>/launcher/config.json)",
+    )
     if verb in (_VERB_BASE, _VERB_PREPARE, _VERB_ADDITION, _VERB_CARRY):
         ap.add_argument("--round", type=int, required=True, help="the round, as the master's work order numbers it")
     if verb in (_VERB_PREPARE, _VERB_ADDITION, _VERB_CARRY):
         ap.add_argument("--slot", required=True, help="the slot's name, as `plan` gives it (w1, w2, ...)")
         # Each of the two takes one of these and refuses the other by name: one flag with two meanings (a file
         # here, an id there) gets a wrong call sooner or later, and the refusal would then point the wrong way.
-        ap.add_argument("--order", default=None, metavar="FILE",
-                        help="`prepare`: the dealt work order's file (`python3 -m arbor.roles deal --out`)")
-        ap.add_argument("--order-id", dest="order_id", default=None, metavar="ID",
-                        help="`addition` and `carry`: the dealt work order's id, as `prepare` answered it "
-                             "(`order`)")
+        ap.add_argument(
+            "--order",
+            default=None,
+            metavar="FILE",
+            help="`prepare`: the dealt work order's file (`python3 -m arbor.roles deal --out`)",
+        )
+        ap.add_argument(
+            "--order-id",
+            dest="order_id",
+            default=None,
+            metavar="ID",
+            help="`addition` and `carry`: the dealt work order's id, as `prepare` answered it (`order`)",
+        )
     if verb == _VERB_PREPARE:
-        ap.add_argument("--drop-last", dest="drop_last", action="store_true",
-                        help="reset the slot although nobody took its last order's addition (`arbor slots "
-                             "addition`): what that worker kept is lost, and this says it is meant")
-        ap.add_argument("--deadline", default=None, metavar="ISO|none",
-                        help="the worker's deadline: the campaign's (or the job's hand-off time) less the "
-                             "integration's reserve, as ISO 8601 with a timezone; `none` for a worker bounded by "
-                             "its order alone. Required: a worker with no end is asked for, never the default")
+        ap.add_argument(
+            "--drop-last",
+            dest="drop_last",
+            action="store_true",
+            help="reset the slot although nobody took its last order's addition (`arbor slots "
+            "addition`): what that worker kept is lost, and this says it is meant",
+        )
+        ap.add_argument(
+            "--deadline",
+            default=None,
+            metavar="ISO|none",
+            help="the worker's deadline: the campaign's (or the job's hand-off time) less the "
+            "integration's reserve, as ISO 8601 with a timezone; `none` for a worker bounded by "
+            "its order alone. Required: a worker with no end is asked for, never the default",
+        )
     return ap
 
 
@@ -762,18 +900,24 @@ def main(argv: list[str] | None = None) -> int:
             doc = answer_base(args.config, args.round)
         elif verb == _VERB_PREPARE:
             if args.order_id is not None or args.order is None:
-                raise Refused("`prepare` takes the dealt order's file as `--order FILE`; `--order-id` is "
-                              "`addition`'s", _KEY_ORDER)
+                raise Refused(
+                    "`prepare` takes the dealt order's file as `--order FILE`; `--order-id` is `addition`'s", _KEY_ORDER
+                )
             doc = answer_prepare(args.config, Place(args.round, args.slot), args.order, args.deadline, args.drop_last)
         elif verb == _VERB_CARRY:
             if args.order is not None or args.order_id is None:
-                raise Refused("`carry` takes the dealt order's id as `--order-id ID`; `--order` is `prepare`'s, and "
-                              "names a file", _KEY_ORDER_ID)
+                raise Refused(
+                    "`carry` takes the dealt order's id as `--order-id ID`; `--order` is `prepare`'s, and names a file",
+                    _KEY_ORDER_ID,
+                )
             doc = answer_carry(args.config, Place(args.round, args.slot), args.order_id)
         else:
             if args.order is not None or args.order_id is None:
-                raise Refused("`addition` takes the dealt order's id as `--order-id ID`; `--order` is `prepare`'s, "
-                              "and names a file", _KEY_ORDER_ID)
+                raise Refused(
+                    "`addition` takes the dealt order's id as `--order-id ID`; `--order` is `prepare`'s, "
+                    "and names a file",
+                    _KEY_ORDER_ID,
+                )
             doc = answer_addition(args.config, Place(args.round, args.slot), args.order_id)
     except Refused as exc:
         print(json.dumps({"error": exc.error, "key": exc.key}))

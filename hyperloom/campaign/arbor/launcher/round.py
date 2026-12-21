@@ -131,7 +131,9 @@ def drop(session, delivered, by: str = "") -> Path:
     n = (_read(delivered) or {}).get("round")
     path = Path(session) / DIR / f"round-{n}.json"
     doc = _read(path) or {"round": n, "orders": [], "delivered": str(delivered)}
-    kept = Path(session) / DIR / f"round-{n}" / f"delivered-dropped-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json"
+    kept = (
+        Path(session) / DIR / f"round-{n}" / f"delivered-dropped-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json"
+    )
     kept.parent.mkdir(parents=True, exist_ok=True)
     kept.write_bytes(Path(delivered).read_bytes())
     for entry in doc.get("orders") or []:
@@ -141,10 +143,19 @@ def drop(session, delivered, by: str = "") -> Path:
         # says such an order's work was set aside (arbor/launcher/intake.py ``dropped``).
         mine = Path(str(entry.get("session") or "")).parent
         if entry.get("session") and mine.is_dir():
-            _write(mine / "dropped.json", {"schema": "arbor.dropped/3", "order": entry["order"], "round": n,
-                                           "by": by or None, "at": _iso(time.time())})
-    doc.setdefault("drops", []).append({"at": _iso(time.time()), "by": by, "deliveries": str(kept),
-                                        "refused": doc.pop("not_taken", None)})
+            _write(
+                mine / "dropped.json",
+                {
+                    "schema": "arbor.dropped/3",
+                    "order": entry["order"],
+                    "round": n,
+                    "by": by or None,
+                    "at": _iso(time.time()),
+                },
+            )
+    doc.setdefault("drops", []).append(
+        {"at": _iso(time.time()), "by": by, "deliveries": str(kept), "refused": doc.pop("not_taken", None)}
+    )
     doc["delivered"] = None
     _write(path, doc)
     return kept
@@ -185,8 +196,12 @@ def not_taken(session, delivered, reasons, gone: bool) -> Path:
     n = (_read(delivered) or {}).get("round")
     path = Path(session) / DIR / f"round-{n}.json"
     doc = _read(path) or {"round": n, "orders": [], "delivered": str(delivered)}
-    doc["not_taken"] = {"at": _iso(time.time()), "deliveries": str(delivered), "reasons": [str(r) for r in reasons],
-                        "round_gone": gone}
+    doc["not_taken"] = {
+        "at": _iso(time.time()),
+        "deliveries": str(delivered),
+        "reasons": [str(r) for r in reasons],
+        "round_gone": gone,
+    }
     _write(path, doc)
     return path
 
@@ -230,24 +245,38 @@ class Round:
         self.order = _read(order_path) or {}
         self.n = int(self.order.get("round") or 0)
         self.record_path = self.session / DIR / f"round-{self.n}.json"
-        self.record = _read(self.record_path) or {"round": self.n, "order": self.order.get("id"), "orders": [],
-                                                  "delivered": None}
-        self.running: dict[str, dict] = {}          # slot -> its entry in the record, with the Run when started here
+        self.record = _read(self.record_path) or {
+            "round": self.n,
+            "order": self.order.get("id"),
+            "orders": [],
+            "delivered": None,
+        }
+        self.running: dict[str, dict] = {}  # slot -> its entry in the record, with the Run when started here
         self.sat_out: set[str] = set()
         self.bound: float | None = None
         self.bound_from: str | None = None
-        self.margin = 0.0                           # how long before the bound the dealing stops: one worker iteration
-        self.timed_out = False                     # a worker ended at its deadline: the bound is as good as reached
+        self.margin = 0.0  # how long before the bound the dealing stops: one worker iteration
+        self.timed_out = False  # a worker ended at its deadline: the bound is as good as reached
 
     # ── the launcher's own record of the round ──────────────────────────────────────────────
 
     def _save(self) -> None:
-        _write(self.record_path, {**self.record, "orders": [{k: v for k, v in e.items() if k != "run"}
-                                                             for e in self.record["orders"]]})
+        _write(
+            self.record_path,
+            {**self.record, "orders": [{k: v for k, v in e.items() if k != "run"} for e in self.record["orders"]]},
+        )
 
     def _entry(self, slot: str, order_id: str, dealt: Path, directions: list, ready: dict) -> dict:
-        entry = {"order": order_id, "slot": slot, "dealt": str(dealt), "directions": list(directions),
-                 "session": ready["session"], "log": ready["log"], "state": "prepared", "delivery": None}
+        entry = {
+            "order": order_id,
+            "slot": slot,
+            "dealt": str(dealt),
+            "directions": list(directions),
+            "session": ready["session"],
+            "log": ready["log"],
+            "state": "prepared",
+            "delivery": None,
+        }
         self.record["orders"].append(entry)
         self._save()
         return entry
@@ -259,7 +288,7 @@ class Round:
         ``worker_s``), or this job's hand-off time less the reserve when that is sooner."""
         now = self.clock()
         checked = host.check(self.config, ["--split", "workers"], env=self.env)
-        workers = (((checked.get("plan") or {}).get("bounds") or {}).get("workers") or {})
+        workers = ((checked.get("plan") or {}).get("bounds") or {}).get("workers") or {}
         left = workers.get("worker_s")
         if isinstance(left, (int, float)):
             self.bound, self.bound_from = now + float(left), DEADLINE
@@ -289,19 +318,23 @@ class Round:
         """What the worker kept, taken (``arbor slots addition``): the record's path, or None. A worker that was
         killed reads as alive until its heartbeat is old; the verb says how long to wait, and this waits."""
         while True:
-            taken = host.slots("addition", self.config, round=self.n, slot=entry["slot"], order_id=entry["order"],
-                               env=self.env)
+            taken = host.slots(
+                "addition", self.config, round=self.n, slot=entry["slot"], order_id=entry["order"], env=self.env
+            )
             if "error" not in taken:
                 if taken.get("left"):
-                    self.say(f"round {self.n}: {entry['slot']}'s workspace was left at {taken['left']['workspace'][:10]}"
-                             f", not at the tree order {entry['order']} kept ({taken['left']['kept'][:10]}): an "
-                             f"iteration was cut before it was judged. The addition is what it kept")
+                    self.say(
+                        f"round {self.n}: {entry['slot']}'s workspace was left at {taken['left']['workspace'][:10]}"
+                        f", not at the tree order {entry['order']} kept ({taken['left']['kept'][:10]}): an "
+                        f"iteration was cut before it was judged. The addition is what it kept"
+                    )
                 return taken.get("addition")
             if taken.get("key") != "slot" or self.stopping:
                 self.say(f"round {self.n}: what order {entry['order']} kept could not be taken: {taken['error']}")
                 return None
-            self.say(f"round {self.n}: {entry['slot']}'s worker still reads as alive; asking again in "
-                     f"{ALIVE_POLL_S:.0f} s")
+            self.say(
+                f"round {self.n}: {entry['slot']}'s worker still reads as alive; asking again in {ALIVE_POLL_S:.0f} s"
+            )
             self.sleep(ALIVE_POLL_S)
 
     def _deliver(self, entry: dict, code: int | None) -> None:
@@ -322,10 +355,12 @@ class Round:
         entry["state"] = "ended"
         entry["ended_at"] = _iso(self.clock())
         self._save()
-        self.say(f"round {self.n}: {entry['slot']} ended order {entry['order']} "
-                 f"({entry['delivery']['exit']['reason'] or 'no exit record'}, exit {code})"
-                 + ("" if entry["delivery"]["report"] else "; no report")
-                 + ("; an addition for the master" if entry["delivery"]["addition"] else ""))
+        self.say(
+            f"round {self.n}: {entry['slot']} ended order {entry['order']} "
+            f"({entry['delivery']['exit']['reason'] or 'no exit record'}, exit {code})"
+            + ("" if entry["delivery"]["report"] else "; no report")
+            + ("; an addition for the master" if entry["delivery"]["addition"] else "")
+        )
 
     def _delivered(self) -> list[dict]:
         """The round's deliveries, in the order the workers ended. An order a person dropped with its round is
@@ -338,8 +373,11 @@ class Round:
     def _held(self) -> list[str]:
         """The directions no deal may give out now: the running workers', and those of a worker that ran and left
         no report (held for the rest of the round: the deal would hand them out again, to die the same way)."""
-        unsettled = [e for e in self.record["orders"] if e.get("delivery") and e.get("started")
-                     and not e["delivery"]["report"] and not e.get("dropped")]
+        unsettled = [
+            e
+            for e in self.record["orders"]
+            if e.get("delivery") and e.get("started") and not e["delivery"]["report"] and not e.get("dropped")
+        ]
         return [d for e in [*self.running.values(), *unsettled] for d in e["directions"]]
 
     def _reports(self) -> list[str]:
@@ -351,12 +389,18 @@ class Round:
         k = len(self.record["orders"]) + len(self.sat_out) + 1
         dealt = self.session / DIR / f"round-{self.n}" / f"dealt-{k:03d}.json"
         dealt.parent.mkdir(parents=True, exist_ok=True)
-        line = host.deal(self.order_path, dealt, reports=self._reports(), held=self._held(), size=size,
-                         env=self.env)
+        line = host.deal(self.order_path, dealt, reports=self._reports(), held=self._held(), size=size, env=self.env)
         if not line.get("order"):
             return "nothing"
-        ready = host.slots("prepare", self.config, round=self.n, slot=slot, order=dealt,
-                           deadline=_iso(self.bound) if self.bound is not None else "none", env=self.env)
+        ready = host.slots(
+            "prepare",
+            self.config,
+            round=self.n,
+            slot=slot,
+            order=dealt,
+            deadline=_iso(self.bound) if self.bound is not None else "none",
+            env=self.env,
+        )
         if "error" in ready:
             # Not prepared, so not an order of the round: its directions are free again for another slot.
             self.say(f"round {self.n}: {slot} could not be made ready ({ready['error']}): it sits the round out")
@@ -366,9 +410,15 @@ class Round:
             self._carried(slot, ready["order"])
         entry = self._entry(slot, ready["order"], dealt, line.get("directions") or [], ready)
         try:
-            entry["run"] = host.launch(ready["config"], ["--order", ready["order_file"], *self.worker_flags],
-                                       command="worker", env=self.env, log=ready["log"], precheck=False,
-                                       session=ready["session"])
+            entry["run"] = host.launch(
+                ready["config"],
+                ["--order", ready["order_file"], *self.worker_flags],
+                command="worker",
+                env=self.env,
+                log=ready["log"],
+                precheck=False,
+                session=ready["session"],
+            )
         except host.HostError as exc:
             self.say(f"round {self.n}: {slot}'s worker could not be started ({exc}): it sits the round out")
             entry["state"] = "not_started"
@@ -402,10 +452,12 @@ class Round:
         for entry in self.record["orders"]:
             if entry.get("delivery"):
                 continue
-            if entry["state"] == "prepared":                 # prepared, and the launcher died before the start
+            if entry["state"] == "prepared":  # prepared, and the launcher died before the start
                 entry["state"] = "not_started"
-            self.say(f"round {self.n}: order {entry['order']} in {entry['slot']} was started by an earlier launch: "
-                     "taking its delivery")
+            self.say(
+                f"round {self.n}: order {entry['order']} in {entry['slot']} was started by an earlier launch: "
+                "taking its delivery"
+            )
             self._deliver(entry, None)
 
     def _stop(self) -> None:
@@ -453,11 +505,21 @@ class Round:
             self.say(f"refused: {base['error']}")
             return None
         names = [s["name"] for s in plan["slots"]]
-        self.say(f"round {self.n}: {len(names)} slots ({', '.join(names)}), base {str(base['commit'])[:10]}"
-                 + (f"; the workers' bound is {_iso(self.bound)} (the {self.bound_from} less the reserve of "
-                    f"{plan['reserve_s'] / 60:.0f} min)"
-                    + (f"; no order is dealt in the last {self.margin / 60:.0f} min before it, one iteration of this "
-                       f"session's workers" if self.margin else "") if self.bound is not None else "; no deadline"))
+        self.say(
+            f"round {self.n}: {len(names)} slots ({', '.join(names)}), base {str(base['commit'])[:10]}"
+            + (
+                f"; the workers' bound is {_iso(self.bound)} (the {self.bound_from} less the reserve of "
+                f"{plan['reserve_s'] / 60:.0f} min)"
+                + (
+                    f"; no order is dealt in the last {self.margin / 60:.0f} min before it, one iteration of this "
+                    f"session's workers"
+                    if self.margin
+                    else ""
+                )
+                if self.bound is not None
+                else "; no deadline"
+            )
+        )
         return plan
 
     def _dealt_out(self, free: list, size: int) -> bool:
@@ -483,15 +545,25 @@ class Round:
             free.append(slot)
             if entry["delivery"]["exit"]["reason"] == DEADLINE and self.bound is not None and not self.timed_out:
                 self.timed_out = True
-                self.say(f"round {self.n}: order {entry['order']}'s worker ended at its deadline, which is the "
-                         f"round's bound ({_iso(self.bound)}): nothing more is dealt in this round")
+                self.say(
+                    f"round {self.n}: order {entry['order']}'s worker ended at its deadline, which is the "
+                    f"round's bound ({_iso(self.bound)}): nothing more is dealt in this round"
+                )
 
     def _closed(self, drained: bool, free: list) -> tuple[str, str]:
         """Write the deliveries file and the round's record; the file and how the round ended."""
         ended = DRAINED if drained else self.bound_from if self._past() else NO_SLOT if not free else DRAINED
         out = where(self.session, self.n)
-        _write(out, {"schema": SCHEMA, "round": self.n, "ts": _iso(self.clock()), "ended": ended,
-                     "orders": [e["delivery"] for e in self._delivered()]})
+        _write(
+            out,
+            {
+                "schema": SCHEMA,
+                "round": self.n,
+                "ts": _iso(self.clock()),
+                "ended": ended,
+                "orders": [e["delivery"] for e in self._delivered()],
+            },
+        )
         self.record["delivered"] = str(out)
         self.record["ended"] = ended
         self._save()

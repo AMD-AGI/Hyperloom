@@ -53,11 +53,14 @@ def _why(r: subprocess.CompletedProcess | None) -> str:
 
 # The variable is read first: without it docker is not run at all.
 if not IMAGE:
-    pytest.skip(f"{IMAGE_ENV} is not set: it names a local image with bash and ps for the tests against a real "
-                f"Docker daemon", allow_module_level=True)
+    pytest.skip(
+        f"{IMAGE_ENV} is not set: it names a local image with bash and ps for the tests against a real Docker daemon",
+        allow_module_level=True,
+    )
 if not sys.platform.startswith("linux"):
-    pytest.skip("the host side of the stop reads /proc and starts the bench with setsid: Linux only",
-                allow_module_level=True)
+    pytest.skip(
+        "the host side of the stop reads /proc and starts the bench with setsid: Linux only", allow_module_level=True
+    )
 if shutil.which("docker") is None:
     pytest.skip("docker is not on PATH", allow_module_level=True)
 _info = _run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=8)
@@ -65,8 +68,11 @@ if _info is None or _info.returncode != 0:
     pytest.skip(f"no usable Docker daemon (`docker info`: {_why(_info)})", allow_module_level=True)
 _image = _run(["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE], timeout=8)
 if _image is None or _image.returncode != 0:
-    pytest.skip(f"the image {IMAGE!r} is not on this machine, and the suite does not pull one "
-                f"(`docker image inspect`: {_why(_image)})", allow_module_level=True)
+    pytest.skip(
+        f"the image {IMAGE!r} is not on this machine, and the suite does not pull one "
+        f"(`docker image inspect`: {_why(_image)})",
+        allow_module_level=True,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -74,28 +80,50 @@ def box():
     """One idle container of this module's own, removed by the ID its start printed when the module ends."""
     name = f"arbor-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     # `--init=false`: the first process is the `sleep` whatever the daemon's default, and it reaps nothing.
-    r = _run(["docker", "run", "-d", "--rm", "--init=false", "--pull", "never", "--network", "none", "--name", name,
-              "--entrypoint", "sleep", IMAGE, str(BOX_SECONDS)], timeout=30)
+    r = _run(
+        [
+            "docker",
+            "run",
+            "-d",
+            "--rm",
+            "--init=false",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--name",
+            name,
+            "--entrypoint",
+            "sleep",
+            IMAGE,
+            str(BOX_SECONDS),
+        ],
+        timeout=30,
+    )
     if r is None:
-        _remove_started(name)                                # the client gave up; the daemon may still create it
+        _remove_started(name)  # the client gave up; the daemon may still create it
         pytest.skip(f"the container did not start from {IMAGE!r} (`docker run`: {_why(r)})")
-    if r.returncode != 0:                                    # nothing of ours was created: nothing is removed
+    if r.returncode != 0:  # nothing of ours was created: nothing is removed
         pytest.skip(f"the container did not start from {IMAGE!r} (`docker run`: {_why(r)})")
     ident = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else name
     try:
         up = _run(["docker", "inspect", "--format", "{{.State.Running}}", ident])
         if up is None or up.returncode != 0 or up.stdout.strip() != "true":
-            pytest.skip(f"the container did not stay up: `sleep {BOX_SECONDS}` ended at once in {IMAGE!r} "
-                        f"(`docker inspect`: {_why(up)})")
-        for argv, what in ((turns._PS, "the listing turns._PS asks for (procps `ps`)"),
-                           (["bash", "-c", "exit 0"], "bash"),
-                           (["kill", "-0", "1"], "a `kill` program (procps or util-linux)")):
+            pytest.skip(
+                f"the container did not stay up: `sleep {BOX_SECONDS}` ended at once in {IMAGE!r} "
+                f"(`docker inspect`: {_why(up)})"
+            )
+        for argv, what in (
+            (turns._PS, "the listing turns._PS asks for (procps `ps`)"),
+            (["bash", "-c", "exit 0"], "bash"),
+            (["kill", "-0", "1"], "a `kill` program (procps or util-linux)"),
+        ):
             r = _run(["docker", "exec", name, *argv])
             if r is None or r.returncode != 0:
                 pytest.skip(f"the image {IMAGE!r} lacks {what}: `docker exec <c> {' '.join(argv)}`: {_why(r)}")
         yield name
     finally:
-        _run(["docker", "rm", "-f", ident], timeout=30)      # the container this fixture started, by its ID
+        _run(["docker", "rm", "-f", ident], timeout=30)  # the container this fixture started, by its ID
 
 
 def _remove_started(name: str, seconds: float = 10) -> None:
@@ -113,8 +141,10 @@ def _remove_started(name: str, seconds: float = 10) -> None:
 @pytest.fixture(autouse=True)
 def _bounded():
     """A test that hangs fails: pytest's own failure passes through the ``except`` clauses of the code under test."""
+
     def late(signum, frame):
         pytest.fail(f"the test ran over {TEST_SECONDS} s: a docker command hung, or a process did not end")
+
     old = signal.signal(signal.SIGALRM, late)
     signal.alarm(TEST_SECONDS)
     try:
@@ -125,6 +155,7 @@ def _bounded():
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _listing(box: str) -> dict:
     procs = turns.container_procs(box)
@@ -160,8 +191,18 @@ def _one(box: str, command: str) -> int:
 
 
 def _write(box: str, path: str, text: str) -> None:
-    r = _run(["docker", "exec", "-i", box, "bash", "-c",
-              f"mkdir -p {shlex.quote(os.path.dirname(path))} && cat > {shlex.quote(path)}"], input=text)
+    r = _run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            box,
+            "bash",
+            "-c",
+            f"mkdir -p {shlex.quote(os.path.dirname(path))} && cat > {shlex.quote(path)}",
+        ],
+        input=text,
+    )
     assert r is not None and r.returncode == 0, f"could not write {path} in the container: {_why(r)}"
 
 
@@ -181,7 +222,7 @@ class _Bench:
         self.box, self.iter_dir, self.client = box, iter_dir, f"sleep {client_seconds}"
         self.script = f"/tmp/{box}/bench_{client_seconds}.sh"
         self.pattern = claude_loop._bench_pattern(self.script)
-        self.command = f"bash {self.script}"                 # as `ps` lists it in the container
+        self.command = f"bash {self.script}"  # as `ps` lists it in the container
         assert self.pattern == self.command
         # `:` after the client keeps bash from replacing itself with it: the script and its client are two processes.
         _write(box, self.script, "#!/usr/bin/env bash\n" + ("trap '' TERM\n" if deaf else "") + f"{self.client}\n:\n")
@@ -189,12 +230,19 @@ class _Bench:
         claude_loop._detach_bench(iter_dir, f"```bash\ndocker exec {box} bash {self.script}\n```\n")
         host_script, log = iter_dir / "bench_run.sh", iter_dir / "bench.log"
         # Step 1's line, as the bench agent's shell runs it.
-        subprocess.run(["bash", "-c", f"setsid nohup bash {shlex.quote(str(host_script))} > {shlex.quote(str(log))} "
-                                      f"2>&1 < /dev/null &"], check=True, timeout=10)
+        subprocess.run(
+            [
+                "bash",
+                "-c",
+                f"setsid nohup bash {shlex.quote(str(host_script))} > {shlex.quote(str(log))} 2>&1 < /dev/null &",
+            ],
+            check=True,
+            timeout=10,
+        )
         self.leader = _until(lambda: claude_loop._detached_bench_pid(iter_dir))
         assert self.leader, f"the detached bench did not start on this host: {self._log()}"
         try:
-            self.pid = _one(box, self.command)               # inside the container
+            self.pid = _one(box, self.command)  # inside the container
             self.client_pid = _one(box, self.client)
             parent = {pid: ppid for (pid, _), (ppid, _) in _listing(box).items()}
             assert parent.get(self.client_pid) == self.pid, f"the client is not the script's child{_show(box)}"
@@ -202,7 +250,8 @@ class _Bench:
             # from outside the container, so its parent there is none (0), or the first process at most.
             assert parent.get(self.pid) in (0, 1), (
                 f"an exec'd process has a parent inside the container on this runtime: the script is not the root "
-                f"of what the turn started{_show(box)}")
+                f"of what the turn started{_show(box)}"
+            )
         except BaseException:
             self.end_host_side()
             raise
@@ -241,6 +290,7 @@ def _kill(pid: int) -> None:
 
 # ── the tests ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_real_listing_gives_each_process_by_pid_and_start_time(box):
     procs = _listing(box)
     assert procs, f"an empty listing{_show(box)}"
@@ -262,19 +312,20 @@ def test_the_real_listing_gives_each_process_by_pid_and_start_time(box):
     for _ in range(12):
         time.sleep(0.25)
         later = _listing(box)
-        for (p, start) in later:
+        for p, start in later:
             if p in starts:
                 starts[p].add(start)
         assert turns._new(first, later) == {} and turns._new(later, first) == {}, (
-            f"lstart is not stable in this image's ps: the start times read were {starts}{_show(box)}")
+            f"lstart is not stable in this image's ps: the start times read were {starts}{_show(box)}"
+        )
     assert all(starts.values()), f"the first process or the `sleep 311` left the listing: {starts}{_show(box)}"
 
 
 def test_the_bench_turns_sweep_spares_the_real_bench_and_any_other_turn_stops_it(box, tmp_path, monkeypatch):
-    before = _listing(box)                                   # the turn starts
+    before = _listing(box)  # the turn starts
     bench = _Bench(box, tmp_path / "iter_1", 301)
     try:
-        stray = _spawn(box, 302)                             # something else the turn started in the container
+        stray = _spawn(box, 302)  # something else the turn started in the container
         monkeypatch.setattr(turns, "SERVER_PATTERN", None)
         monkeypatch.setattr(turns, "BENCH_PATTERN", bench.pattern)
         stopped, running = turns.end_container_turn(before, box, "bench", grace=5)
@@ -291,15 +342,14 @@ def test_the_bench_turns_sweep_spares_the_real_bench_and_any_other_turn_stops_it
         bench.end_host_side()
 
 
-def test_the_script_outlives_its_docker_exec_client_and_the_harness_stop_reaches_it(box, tmp_path, monkeypatch,
-                                                                                    capsys):
+def test_the_script_outlives_its_docker_exec_client_and_the_harness_stop_reaches_it(box, tmp_path, monkeypatch, capsys):
     bench = _Bench(box, tmp_path / "iter_1", 303)
     try:
-        other = _spawn(box, 304)                             # not the bench's: a server, say
+        other = _spawn(box, 304)  # not the bench's: a server, say
         clients = [p for p in bench.host_pids() if p != bench.leader]
         assert clients, f"no `docker exec` client under bench_run.sh on this host: {bench._log()}"
         for pid in clients:
-            _kill(pid)                                       # the client alone, with no chance to say anything
+            _kill(pid)  # the client alone, with no chance to say anything
         assert _until(lambda: not bench.host_pids()), "the host side of the bench did not end with its client"
         assert claude_loop._detached_bench_pid(bench.iter_dir) is None
         # The reason for the stop inside the container: with its client gone the script runs on there.
@@ -307,12 +357,13 @@ def test_the_script_outlives_its_docker_exec_client_and_the_harness_stop_reaches
         while time.monotonic() < deadline:
             assert bench.running() == bench.tree, (
                 f"the script ended with its `docker exec` client: on this daemon the host-side stop alone would do"
-                f"{_show(box)}")
+                f"{_show(box)}"
+            )
             time.sleep(0.5)
 
         monkeypatch.setattr(turns, "CONTAINER", box)
         monkeypatch.setattr(turns, "BENCH_PATTERN", bench.pattern)
-        claude_loop._stop_detached_bench(bench.iter_dir)     # no live bench.pid: the container is asked all the same
+        claude_loop._stop_detached_bench(bench.iter_dir)  # no live bench.pid: the container is asked all the same
         said = capsys.readouterr().err
         assert bench.running() == [], f"the script or the client it orphaned is left{_show(box)}\n{said}"
         assert f"stopped the bench inside {box}: {bench.tree}" in said, said
@@ -324,7 +375,7 @@ def test_the_script_outlives_its_docker_exec_client_and_the_harness_stop_reaches
 
 
 def test_a_real_bench_that_ignores_sigterm_is_reported_as_still_running(box, tmp_path):
-    bench = _Bench(box, tmp_path / "iter_1", 305, deaf=True)   # its client inherits the ignored SIGTERM
+    bench = _Bench(box, tmp_path / "iter_1", 305, deaf=True)  # its client inherits the ignored SIGTERM
     try:
         stopped, running = turns.stop_container_tree(box, bench.pattern, grace=2)
         assert (stopped, running) == (bench.tree, bench.tree), f"{stopped} {running}{_show(box)}"

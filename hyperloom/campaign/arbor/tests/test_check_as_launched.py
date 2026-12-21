@@ -70,6 +70,7 @@ def _agree(doc: dict, code: int, said: list[str]) -> None:
 
 # ── one config, checked and run: one answer ─────────────────────────────────────────────────────────────────────────
 
+
 def test_a_plain_campaign_goes_ahead_in_both(tmp_path):
     cfg, *_ = _own(tmp_path)
     doc, code, said = _both(cfg)
@@ -102,7 +103,9 @@ def test_a_start_that_is_no_commit_of_the_workspace_is_refused_in_both_for_that(
     doc, code, said = _both(cfg)
     _agree(doc, code, said)
     assert not doc["ok"] and any("is not a commit of the workspace" in r for r in doc["refused"])
-    assert not any(HISTORY in r for r in doc["refused"]), "the launcher's start is refused for the root, not the history"
+    assert not any(HISTORY in r for r in doc["refused"]), (
+        "the launcher's start is refused for the root, not the history"
+    )
 
 
 def test_a_config_with_no_time_budget_is_refused_in_both(tmp_path):
@@ -110,8 +113,11 @@ def test_a_config_with_no_time_budget_is_refused_in_both(tmp_path):
     cfg, *_ = _own(tmp_path, time_budget_minutes=None)
     doc, code, said = _both(cfg)
     _agree(doc, code, said)
-    assert len(doc["refused"]) == 1 and "under Arbor's launcher" in doc["refused"][0] \
+    assert (
+        len(doc["refused"]) == 1
+        and "under Arbor's launcher" in doc["refused"][0]
         and "needs a time budget" in doc["refused"][0]
+    )
     assert not [w for w in doc["warnings"] if "launcher" in w], "said once, as a refusal"
 
 
@@ -145,11 +151,13 @@ def test_a_policy_of_the_one_process_is_refused_by_the_check_as_by_the_command(t
     doc = check.check(cfg)
     assert not doc["ok"] and len([r for r in doc["refused"] if "policy_type 'kf_loop' is experimental" in r]) == 1
     from arbor import launcher
+
     monkeypatch.setattr(launcher, "main", lambda argv=None: pytest.fail("the launcher is not started"))
     assert driver.main(["--config", str(cfg)]) == 2
 
 
 # ── what does not change ────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_in_one_process_the_own_config_is_judged_as_before(tmp_path, monkeypatch):
     """``ARBOR_STANDALONE=1``: the command runs the own config itself, and the check judges that one. A root the
@@ -203,6 +211,7 @@ def test_the_campaign_judged_is_the_one_the_launcher_writes(tmp_path):
     _name_root(cfg, start)
     from arbor.cli.iterate import _find_arbor_root
     from arbor.pack import load_campaign
+
     judged = check._launched(load_campaign(str(cfg), str(_find_arbor_root(cfg))), session)
     written = prepare.prepare(cfg)
     assert judged.config == json.loads(Path(written.config).read_text())

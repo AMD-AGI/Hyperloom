@@ -67,7 +67,7 @@ def _out_of_turn(doc: dict, spec: dict, entry: dict, row: dict) -> list[str]:
     if waits and result != _STOP:
         why.append(f"it comes after {', '.join(waits)}, not done")
     have = _intent(row)
-    if result != _STOP and _RANK.get(have, 0) < _RANK[kind.intent]:   # a stop is a kill: any intent
+    if result != _STOP and _RANK.get(have, 0) < _RANK[kind.intent]:  # a stop is a kill: any intent
         why.append(f"{kind.name} is declared by {kind.intent} or stricter; iteration {it} declared {have}")
     return why
 
@@ -83,8 +83,12 @@ def _artifacts_refused(root, entry: dict, row: dict, pinned: str | None, since: 
         p = directions.artifact_path(root, a)
         if not p.exists():
             why.append(f"artifact {a} does not exist")
-        elif a != pinned and isinstance(started, (int, float)) and not _own(root, it, p) \
-                and p.stat().st_mtime < started - MTIME_SLACK_S:
+        elif (
+            a != pinned
+            and isinstance(started, (int, float))
+            and not _own(root, it, p)
+            and p.stat().st_mtime < started - MTIME_SLACK_S
+        ):
             if since is not None and p.stat().st_mtime >= since - MTIME_SLACK_S:
                 older.append(a)
             else:
@@ -92,8 +96,10 @@ def _artifacts_refused(root, entry: dict, row: dict, pinned: str | None, since: 
         elif a != pinned:
             own += 1
     if older and not own:
-        why.append(f"every artifact it cites was written before iteration {it} started: a reference stage that "
-                   f"reads an earlier one's trace cites its own reading of it too")
+        why.append(
+            f"every artifact it cites was written before iteration {it} started: a reference stage that "
+            f"reads an earlier one's trace cites its own reading of it too"
+        )
     return why, older
 
 
@@ -103,6 +109,7 @@ def _ledger_missing(root, ev: dict) -> list[str]:
     if not ev.get("ledger"):
         return []
     from arbor.knowledge import ledger
+
     known = {f.id for f in ledger.load(ledger.ledger_path(root))}
     missing = [x for x in ev["ledger"] if x not in known]
     return ["not in the session's ledger: " + ", ".join(missing)] if missing else []
@@ -112,6 +119,7 @@ def _lookups_owed(lane: _Lane, spec: dict, entry: dict) -> list[str]:
     """What a lane that owes lookups refuses in a declaration that cites none (arbor/knowledge/owed.py)."""
     root, doc, st = lane.root, lane.doc, lane.st
     from arbor.knowledge import owed
+
     due = owed.trigger(st, entry["item"], builds(st, spec["stage"]), doc.get("round_started") or 0)
     return owed.missing(root, entry, *due) if due else []
 
@@ -153,8 +161,10 @@ def _reading(spec: dict, kind: Kind, entry: dict, row: dict | None, served: bool
     if kind.booked:
         if _booked(row, iid):
             return _PASS, []
-        return _FAIL, [f"no booked KEEP citing {iid}: iteration {entry['iteration']} was "
-                        f"{_intent(row)} {(row or {}).get('decision')}"]
+        return _FAIL, [
+            f"no booked KEEP citing {iid}: iteration {entry['iteration']} was "
+            f"{_intent(row)} {(row or {}).get('decision')}"
+        ]
     result, why = judge(spec, kind, measured, row, served)
     if declared == _FAIL:
         return _FAIL, why or ["declared fail"]
@@ -172,6 +182,7 @@ def _close(doc: dict, st: dict, iid: str, close: directions.Close, iteration: in
 class _Booking:
     """An attempt as it is booked: the lane's map and its stage records, the plan's items, the item's id and its
     record, the attempt, and the evidence its close cites."""
+
     doc: dict
     st: dict
     items: dict
@@ -201,28 +212,52 @@ def _booked_fail(b: _Booking) -> list[dict]:
     ev = {"iteration": it, "id": iid}
     fails = [a["iteration"] for a in rec["attempts"] if a["harness"] == _FAIL]
     limit = spec.get("attempts")
-    out = [{**ev, "ok": attempt["declared"] != _PASS,
-            ("error" if attempt["declared"] == "pass" else "note"):
-                f"{iid}: a fail ({len(fails)}{f' of {limit}' if limit else ''}): {'; '.join(why)}"}]
+    out = [
+        {
+            **ev,
+            "ok": attempt["declared"] != _PASS,
+            (
+                "error" if attempt["declared"] == "pass" else "note"
+            ): f"{iid}: a fail ({len(fails)}{f' of {limit}' if limit else ''}): {'; '.join(why)}",
+        }
+    ]
     if limit and len(fails) >= limit:
         under = under_bar(rec["attempts"]) if KINDS[spec["stage"]].booked else None
         if under:
             # Every attempt was served, correct, and read above the kept tree's: the kernel is faster, by less
             # than the campaign's bar. That is a measured ceiling under the gate, not a kernel that failed.
             said = ", ".join(f"{u:+.2f} %" for u in under)
-            _close(doc, st, iid, directions.Close(
-                   _BELOW_FLOOR,
-                   f"{spec['stage']} read above the kept tree and under the bar in each of its {limit} "
-                   f"attempts (iterations {', '.join(map(str, fails))}: {said}): faster, and too little to "
-                   f"keep alone", {"iterations": fails, "under_bar": under,
-                                   **({} if (band := under_bar_band(rec["attempts"])) is None
-                                      else {"band_pct": band})}),
-                   it)
+            _close(
+                doc,
+                st,
+                iid,
+                directions.Close(
+                    _BELOW_FLOOR,
+                    f"{spec['stage']} read above the kept tree and under the bar in each of its {limit} "
+                    f"attempts (iterations {', '.join(map(str, fails))}: {said}): faster, and too little to "
+                    f"keep alone",
+                    {
+                        "iterations": fails,
+                        "under_bar": under,
+                        **({} if (band := under_bar_band(rec["attempts"])) is None else {"band_pct": band}),
+                    },
+                ),
+                it,
+            )
             out.append({**ev, "ok": True, "status": _BELOW_FLOOR})
         else:
-            _close(doc, st, iid, directions.Close(_KILLED, f"{spec['stage']} failed {len(fails)} of {limit} attempts "
-                                           f"(iterations {', '.join(map(str, fails))}): {'; '.join(why)}",
-                   {"iterations": fails}), it)
+            _close(
+                doc,
+                st,
+                iid,
+                directions.Close(
+                    _KILLED,
+                    f"{spec['stage']} failed {len(fails)} of {limit} attempts "
+                    f"(iterations {', '.join(map(str, fails))}): {'; '.join(why)}",
+                    {"iterations": fails},
+                ),
+                it,
+            )
             out.append({**ev, "ok": True, "status": _KILLED})
     return out
 
@@ -245,21 +280,35 @@ def _booked_stop(b: _Booking) -> list[dict]:
         served = [a["iteration"] for a in rec["attempts"] if a["harness"] == _FAIL]
         said = ", ".join(f"{u:+.2f} %" for u in under)
         status = _BELOW_FLOOR
-        text = (f"{spec['stage']} stopped at iteration {it}, after it read above the kept tree and under the "
-                f"bar (iteration{'s' if len(served) > 1 else ''} {', '.join(map(str, served))}: {said}): "
-                f"faster, and too little to keep alone" + (f". {'; '.join(why)}" if why else ""))
+        text = (
+            f"{spec['stage']} stopped at iteration {it}, after it read above the kept tree and under the "
+            f"bar (iteration{'s' if len(served) > 1 else ''} {', '.join(map(str, served))}: {said}): "
+            f"faster, and too little to keep alone" + (f". {'; '.join(why)}" if why else "")
+        )
         # ``iterations`` are the served attempts, one a reading, as after a last attempt (the bundle's entry
         # keeps them side by side); the stop's own iteration is ``stopped``.
-        evidence = {**evidence, "iterations": served, "under_bar": under, "stopped": it,
-                    **({} if (band := under_bar_band(rec["attempts"])) is None else {"band_pct": band})}
+        evidence = {
+            **evidence,
+            "iterations": served,
+            "under_bar": under,
+            "stopped": it,
+            **({} if (band := under_bar_band(rec["attempts"])) is None else {"band_pct": band}),
+        }
     _close(doc, st, iid, directions.Close(status, text, evidence), it)
     out = [{**ev, "ok": True, "status": status}]
     if spec.get("stops_plan"):
         open_ = {d["id"] for d in doc.get("directions") or [] if d.get("status") == OPEN}
         for later, s in sorted(items.items(), key=lambda kv: kv[1]["index"]):
             if s["index"] > spec["index"] and later in open_:
-                _close(doc, st, later, directions.Close(_KILLED, f"the plan stopped at {iid} (iteration {it})",
-                                                        {"cascade": iid, "iteration": it}), it)
+                _close(
+                    doc,
+                    st,
+                    later,
+                    directions.Close(
+                        _KILLED, f"the plan stopped at {iid} (iteration {it})", {"cascade": iid, "iteration": it}
+                    ),
+                    it,
+                )
                 st["items"][later].setdefault("attempts", [])
                 out.append({"iteration": it, "id": later, "ok": True, "status": _KILLED})
     return out
@@ -284,10 +333,17 @@ def _record(doc: dict, st: dict, items: dict, iid: str, attempt: dict) -> list[d
 
 
 def _attempt(entry: dict, row: dict | None, harness: str, why: list[str]) -> dict:
-    out = {"iteration": entry["iteration"], "declared": entry["result"], "harness": harness,
-           "intent": _intent(row), "verdict": (row or {}).get("verdict") or (row or {}).get("decision"),
-           "measured": entry.get("measured") or {}, "evidence": entry.get("evidence") or {},
-           "ts": time.time(), "why": why}
+    out = {
+        "iteration": entry["iteration"],
+        "declared": entry["result"],
+        "harness": harness,
+        "intent": _intent(row),
+        "verdict": (row or {}).get("verdict") or (row or {}).get("decision"),
+        "measured": entry.get("measured") or {},
+        "evidence": entry.get("evidence") or {},
+        "ts": time.time(),
+        "why": why,
+    }
     under = (row or {}).get("under_bar")
     if harness == _FAIL and isinstance(under, dict):
         # Faster, and under the bar: what a fail of a booked stage may be (``under_bar``). Taken here, whichever way
@@ -302,11 +358,18 @@ def _unsettled(doc: dict, items: dict, entry: dict) -> list[dict] | None:
     iid = entry["item"]
     cur = next((d for d in doc.get("directions") or [] if d["id"] == iid), None)
     if iid not in items or cur is None:
-        return [{"iteration": entry["iteration"], "id": iid, "ok": False,
-                 "error": f"{iid} is not an item of this lane"}]
+        return [
+            {"iteration": entry["iteration"], "id": iid, "ok": False, "error": f"{iid} is not an item of this lane"}
+        ]
     if cur.get("status") in CLOSED:
-        return [{"iteration": entry["iteration"], "id": iid, "ok": False,
-                 "error": f"{iid} is already {cur['status']}: nothing reopens inside a run"}]
+        return [
+            {
+                "iteration": entry["iteration"],
+                "id": iid,
+                "ok": False,
+                "error": f"{iid} is already {cur['status']}: nothing reopens inside a run",
+            }
+        ]
     return None
 
 
@@ -321,7 +384,7 @@ def _forged_entry(lane: _Lane, spec: dict, entry: dict, row: dict | None) -> tup
     entry, forged, broken = (entry, {}, None) if _forge_skipped(state, row, iid, entry) else _forged(root, entry)
     own = forge_turn_measure(spec) if forged and not broken and _forge_is_the_adapter(campaign) else None
     declared = (forged.get("forge") or {}).get("declared") or {}
-    if own and _num(declared.get(own)):     # a number no report holds is the turn's, as an unforged stage's is
+    if own and _num(declared.get(own)):  # a number no report holds is the turn's, as an unforged stage's is
         entry = {**entry, "measured": {**entry["measured"], own: declared[own]}}
         forged = {**forged, "forge": {**forged["forge"], "from_turn": [own]}}
     return entry, forged, broken
@@ -333,19 +396,24 @@ def _forge_words(why: list[str], judged: dict, entry: dict) -> list[str]:
     have, m = entry.get("measured") or {}, forge_turn_measure(judged)
     # With a kernel kept (``correct`` said), a required flag the report lacks is one the driver never printed.
     unread = {f: f"{f} is not true" for f in forge_driver_flags(judged) if f not in have and "correct" in have}
-    return [f"{w}: the task driver printed no `check: {w.split(' is not true')[0]} True|False` line for the "
-           "kernel the forge kept, or did not end with status 0; S1's driver prints one for each flag the gate "
-           "requires beyond `correct`, `negative_control_fired` and `improved` (the kernels skill's forge.md)"
-           if w in unread.values()
-           else f"{w}: no forge's report holds it, so it is the turn's own: declare it on the STAGE line, "
-           "measured on the served tree" if m and w == f"measured has no number for {m}"
-           else w for w in why]
+    return [
+        f"{w}: the task driver printed no `check: {w.split(' is not true')[0]} True|False` line for the "
+        "kernel the forge kept, or did not end with status 0; S1's driver prints one for each flag the gate "
+        "requires beyond `correct`, `negative_control_fired` and `improved` (the kernels skill's forge.md)"
+        if w in unread.values()
+        else f"{w}: no forge's report holds it, so it is the turn's own: declare it on the STAGE line, "
+        "measured on the served tree"
+        if m and w == f"measured has no number for {m}"
+        else w
+        for w in why
+    ]
 
 
 @dataclass(frozen=True)
 class _Read:
     """A declaration as the harness read it: its result, what failed, what the attempt notes, the spec it was
     judged by, and what a forge left of the item."""
+
     harness: str
     why: list
     stale: dict
@@ -366,13 +434,19 @@ def _reread(lane: _Lane, spec: dict, entry: dict, row: dict | None, read: _Read)
         under = _faster_in_every_case(spec, kind, entry, row, served)
         if under:
             harness, why, stale = _PASS, [], {**stale, **under}
-    if harness == _FAIL and forged and entry["result"] == _FAIL \
-            and judge(judged, kind, entry.get("measured") or {}, row, served)[0] == _PASS:
+    if (
+        harness == _FAIL
+        and forged
+        and entry["result"] == _FAIL
+        and judge(judged, kind, entry.get("measured") or {}, row, served)[0] == _PASS
+    ):
         # The turn failed a stage whose pinned report passes its gate. Its word stands: the report times the
         # reference stage's kernel, and the turn may have measured the served tree. The attempt says which it was,
         # so a reader does not look for the fault in the report.
-        why = ["the turn declared fail; the forge's pinned report passes the gate (what the turn measured is in "
-               "forge.declared)"]
+        why = [
+            "the turn declared fail; the forge's pinned report passes the gate (what the turn measured is in "
+            "forge.declared)"
+        ]
         stale = {**stale, "report_passed": True}
     off = _reference_off(lane, spec, entry) if harness == _PASS else None
     if off:
@@ -389,7 +463,7 @@ def _settle_one(lane: _Lane, entry: dict, row: dict | None) -> list[dict]:
     spec, kind = items[iid], KINDS[items[iid]["stage"]]
     entry, forged, broken = _forged_entry(lane, spec, entry, row)
     why, older = ([broken], []) if broken else _refusal(lane, spec, entry, row, forged)
-    if older:       # the attempt says which of its artifacts are an earlier reference turn's
+    if older:  # the attempt says which of its artifacts are an earlier reference turn's
         forged = {**forged, "shared": older}
     if not why:
         # With a forge for S2 and S3, a reference stage passes only with a task the forge can start from: passed
@@ -399,8 +473,13 @@ def _settle_one(lane: _Lane, entry: dict, row: dict | None) -> list[dict]:
     if why:
         return _record(doc, st, items, iid, {**_attempt(entry, row, "refused", why), **forged})
     if row.get("decision") == "INVALID" or row.get("verdict") == "NOT_MEASURED":
-        return _record(doc, st, items, iid, _attempt(entry, row, "not_measured",
-                                                    [f"iteration {entry['iteration']} was not measured"]))
+        return _record(
+            doc,
+            st,
+            items,
+            iid,
+            _attempt(entry, row, "not_measured", [f"iteration {entry['iteration']} was not measured"]),
+        )
     # With a forge, a reference stage's measure is held to the server of this session and not to the plan's
     # figure, which is from an earlier profile: stale, it let a wrong reference through in one lane and failed a
     # right one in the next.
@@ -423,10 +502,18 @@ def _row_attempt(iid: str, row: dict | None) -> dict | None:
         return None
     entry = {"item": iid, "result": _PASS, "iteration": row["iteration"], "measured": {}, "evidence": {}}
     booked = _booked(row, iid)
-    attempt = _attempt(entry, row, _PASS if booked else _FAIL,
-                       [] if booked else [f"iteration {row['iteration']}: {row.get('decision')}"
-                                          + (f" ({row['reason']})" if row.get("reason") else "")])
-    attempt["declared"] = None   # read off the verdict, not declared
+    attempt = _attempt(
+        entry,
+        row,
+        _PASS if booked else _FAIL,
+        []
+        if booked
+        else [
+            f"iteration {row['iteration']}: {row.get('decision')}"
+            + (f" ({row['reason']})" if row.get("reason") else "")
+        ],
+    )
+    attempt["declared"] = None  # read off the verdict, not declared
     return attempt
 
 
@@ -458,10 +545,17 @@ def _served_before_stop(doc: dict, st: dict, items: dict, entry: dict, row: dict
 def _rows_unread(lessons, start: int, seen: set) -> list[dict]:
     """The campaign's rows from iteration ``start`` on that no attempt has read (``seen``), one an iteration, the
     last one said for it, in the iterations' order; a row that only annotates is left out."""
-    return sorted({x["iteration"]: x for x in lessons or [] if isinstance(x.get("iteration"), int)
-                   and x["iteration"] >= start and x["iteration"] not in seen
-                   and str(x.get("decision") or "") not in directions.ANNOTATIONS}.values(),
-                  key=lambda x: x["iteration"])
+    return sorted(
+        {
+            x["iteration"]: x
+            for x in lessons or []
+            if isinstance(x.get("iteration"), int)
+            and x["iteration"] >= start
+            and x["iteration"] not in seen
+            and str(x.get("decision") or "") not in directions.ANNOTATIONS
+        }.values(),
+        key=lambda x: x["iteration"],
+    )
 
 
 def _settle_booked(doc: dict, st: dict, items: dict, lessons) -> list[dict]:
@@ -511,7 +605,7 @@ def settle(root, doc: dict, state, served: bool = True, campaign=None) -> list[d
             if first is not None:
                 events += first[0]
                 if first[1]:
-                    continue      # the turn's own row closed the stage (a booked KEEP, a last attempt): no stop
+                    continue  # the turn's own row closed the stage (a booked KEEP, a last attempt): no stop
             events += _settle_one(_Lane(root, doc, st, items, campaign, state, served), entry, row)
         st["pending"] = waiting
         events += _settle_booked(doc, st, items, state.lessons)

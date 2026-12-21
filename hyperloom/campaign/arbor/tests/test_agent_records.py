@@ -34,22 +34,27 @@ def _records(session: Path) -> dict:
 
 def _campaign(tmp_path: Path, secondary: str | None = "lat", **config) -> SimpleNamespace:
     measurement = {"secondary_metric": secondary} if secondary else {}
-    return SimpleNamespace(session_root=str(tmp_path), config=config,
-                           pack=SimpleNamespace(objective={"metric": "tput", "measurement": measurement}))
+    return SimpleNamespace(
+        session_root=str(tmp_path),
+        config=config,
+        pack=SimpleNamespace(objective={"metric": "tput", "measurement": measurement}),
+    )
 
 
 # ── the ledger records of a turn ─────────────────────────────────────────────────────────────────────────────────
 
-OUTPUT = "\n".join([
-    "I tried it.",
-    'LEDGER: {"id": "f-fact", "type": "fact", "claim": "the kernel is memory bound", "config_keys": ["tp"]}',
-    'LEDGER: {"id": "f-dead", "type": "DEAD_END", "claim": "graphs do not help"}',
-    'LEDGER: {"id": "f-own", "type": "FACT", "claim": "x", "scope": {"image": "mine"}}',
-    'LEDGER: {"id": "f-open", "type": "UNKNOWN", "claim": "why the tail"}',
-    'LEDGER: {"id": "f-bad", "type": "OPINION", "claim": "no such type"}',
-    "LEDGER: not json",
-    "DONE: tried graphs",
-])
+OUTPUT = "\n".join(
+    [
+        "I tried it.",
+        'LEDGER: {"id": "f-fact", "type": "fact", "claim": "the kernel is memory bound", "config_keys": ["tp"]}',
+        'LEDGER: {"id": "f-dead", "type": "DEAD_END", "claim": "graphs do not help"}',
+        'LEDGER: {"id": "f-own", "type": "FACT", "claim": "x", "scope": {"image": "mine"}}',
+        'LEDGER: {"id": "f-open", "type": "UNKNOWN", "claim": "why the tail"}',
+        'LEDGER: {"id": "f-bad", "type": "OPINION", "claim": "no such type"}',
+        "LEDGER: not json",
+        "DONE: tried graphs",
+    ]
+)
 
 
 def test_a_turn_s_records_are_stamped_and_written_in_order(tmp_path, capsys):
@@ -76,30 +81,45 @@ def test_no_records_or_no_session_writes_nothing(tmp_path):
 
 # ── the DEAD_END a REVERT owes ───────────────────────────────────────────────────────────────────────────────────
 
+
 def _gate(passed=True, delta=-0.4, secondary=None):
     return SimpleNamespace(correctness_passed=passed, delta_pct=delta, secondary_delta_pct=secondary)
 
 
 def test_a_revert_with_no_record_writes_a_dead_end_that_says_what_was_measured(tmp_path, capsys):
-    ids = claude_loop._synthesize_dead_end(_campaign(tmp_path), claude_loop._Rejected(
-        9, "batch 64", "regressed", _gate(secondary=1.25), "B"), scope={"image": "i"})
+    ids = claude_loop._synthesize_dead_end(
+        _campaign(tmp_path),
+        claude_loop._Rejected(9, "batch 64", "regressed", _gate(secondary=1.25), "B"),
+        scope={"image": "i"},
+    )
     assert ids == ["iter-9-reverted"]
     f = _records(tmp_path)["iter-9-reverted"]
     assert (f.type, f.iteration, f.scope) == ("DEAD_END", 9, {"image": "i"})
     assert f.claim == "[B] batch 64 — REVERTED: regressed"
     assert f.evidence == "iter_9/ (tput -0.40%, lat +1.25%)"
     assert f.revisit_if.startswith("the agent recorded no reason")
-    assert "synthesized DEAD_END iter-9-reverted — a REVERT with no agent record (tput -0.40%, lat +1.25%)" in \
-        capsys.readouterr().err
+    assert (
+        "synthesized DEAD_END iter-9-reverted — a REVERT with no agent record (tput -0.40%, lat +1.25%)"
+        in capsys.readouterr().err
+    )
 
 
-@pytest.mark.parametrize("gate,reason,evidence", [
-    (_gate(passed=False), "correctness failed: 0.41", "iter_2/ (no measurement — correctness failed before the "
-                                                      "metric was scored)"),
-    (_gate(passed=False), "accuracy below 0.9", "iter_2/ (no measurement — accuracy failed before the metric was "
-                                                "scored)"),
-    (_gate(delta=None, secondary=None), "critic", "iter_2/ (tput not measured, lat not measured)"),
-])
+@pytest.mark.parametrize(
+    "gate,reason,evidence",
+    [
+        (
+            _gate(passed=False),
+            "correctness failed: 0.41",
+            "iter_2/ (no measurement — correctness failed before the metric was scored)",
+        ),
+        (
+            _gate(passed=False),
+            "accuracy below 0.9",
+            "iter_2/ (no measurement — accuracy failed before the metric was scored)",
+        ),
+        (_gate(delta=None, secondary=None), "critic", "iter_2/ (tput not measured, lat not measured)"),
+    ],
+)
 def test_a_revert_reached_without_a_measurement_never_reads_as_a_measured_null(tmp_path, gate, reason, evidence):
     claude_loop._synthesize_dead_end(_campaign(tmp_path), claude_loop._Rejected(2, "c", reason, gate, "A"))
     assert _records(tmp_path)["iter-2-reverted"].evidence == evidence
@@ -107,19 +127,26 @@ def test_a_revert_reached_without_a_measurement_never_reads_as_a_measured_null(t
 
 def test_a_reverted_bundle_is_one_dead_end_named_for_the_bundle(tmp_path):
     bundle = {"id": "b1", "members": ["qr-int4", "qr-min"]}
-    claude_loop._synthesize_dead_end(_campaign(tmp_path, secondary=None),
-                                     claude_loop._Rejected(4, "", "regressed", _gate(), "B"), bundle=bundle)
+    claude_loop._synthesize_dead_end(
+        _campaign(tmp_path, secondary=None), claude_loop._Rejected(4, "", "regressed", _gate(), "B"), bundle=bundle
+    )
     f = _records(tmp_path)["iter-4-reverted"]
     assert f.claim == "[B] bundle b1 (qr-int4, qr-min):  — REVERTED: regressed"
     assert f.evidence == "iter_4/ (tput -0.40%)", "no second metric, no second axis"
-    claude_loop._synthesize_dead_end(_campaign(tmp_path, secondary=None),
-                                     claude_loop._Rejected(5, "", "regressed", _gate(), "B"))
+    claude_loop._synthesize_dead_end(
+        _campaign(tmp_path, secondary=None), claude_loop._Rejected(5, "", "regressed", _gate(), "B")
+    )
     assert _records(tmp_path)["iter-5-reverted"].claim == "[B] (no DONE line) — REVERTED: regressed"
-    assert claude_loop._synthesize_dead_end(SimpleNamespace(session_root=""),
-                                            claude_loop._Rejected(6, "c", "r", _gate(), "B")) == []
+    assert (
+        claude_loop._synthesize_dead_end(
+            SimpleNamespace(session_root=""), claude_loop._Rejected(6, "c", "r", _gate(), "B")
+        )
+        == []
+    )
 
 
 # ── an earlier attempt's files ───────────────────────────────────────────────────────────────────────────────────
+
 
 def test_an_earlier_attempt_s_files_are_set_aside_before_this_attempt_reads_any(tmp_path, monkeypatch, capsys):
     stopped = []
@@ -140,9 +167,11 @@ def test_an_earlier_attempt_s_files_are_set_aside_before_this_attempt_reads_any(
 
 # ── the agent's prompt ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_prompt_is_the_program_the_iteration_the_template_the_place_and_the_notes(tmp_path, monkeypatch):
     from arbor.directions import subfloor
     from arbor.policy import prompts
+
     template = tmp_path / "main.md"
     template.write_text("Make it faster.")
     monkeypatch.setattr(prompts, "template", lambda *a, **k: template)
@@ -151,8 +180,10 @@ def test_the_prompt_is_the_program_the_iteration_the_template_the_place_and_the_
     state = CampaignState(tier="config")
     at = claude_loop._Pass(state, campaign.config, "box", tmp_path, 4)
     got = claude_loop._build_agent_prompt("PROGRAM", campaign, at, notes="NOTE: from the inbox")
-    assert got == ("PROGRAM\n\n---\n\n## Iteration 4 — tier: config\n\nMake it faster.\n\n"
-                   f"Container: `box`\nWorkspace: `/ws`\n\n{claude_loop.ALONE_RULE}\nNOTE: from the inbox")
+    assert got == (
+        "PROGRAM\n\n---\n\n## Iteration 4 — tier: config\n\nMake it faster.\n\n"
+        f"Container: `box`\nWorkspace: `/ws`\n\n{claude_loop.ALONE_RULE}\nNOTE: from the inbox"
+    )
     monkeypatch.setattr(subfloor, "block", lambda *a, **k: "SUB-FLOOR")
     template.unlink()
     got = claude_loop._build_agent_prompt("P", campaign, claude_loop._Pass(state, campaign.config, "box", tmp_path, 5))
@@ -185,11 +216,11 @@ def test_the_probe_looks_where_the_agent_will_make_its_folder_not_where_python_s
 
     settled = tmp_path / "settled"
     settled.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(settled))              # what Python gave this process at its start
+    monkeypatch.setattr(tempfile, "tempdir", str(settled))  # what Python gave this process at its start
     (tmp_path / "file").write_text("")
     for name in _AGENT_TMP_NAMES:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "file" / "gone"))       # where the agent will make its folder
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "file" / "gone"))  # where the agent will make its folder
     said = claude_loop._report_agent_tmp_health()
     err = capsys.readouterr().err
     assert said is not None, f"the probe said OK of a folder the agent will not use: {err}"
@@ -202,22 +233,24 @@ def test_the_agent_s_folder_is_the_first_its_program_reads_and_tmp_with_none(mon
         monkeypatch.delenv(name, raising=False)
     assert claude_loop._AGENT_TMP_ENV == _AGENT_TMP_NAMES
     assert str(claude_loop._agent_tmp_dir()) == "/tmp"
-    for name in reversed(_AGENT_TMP_NAMES):                     # each one named earlier wins over those after it
+    for name in reversed(_AGENT_TMP_NAMES):  # each one named earlier wins over those after it
         monkeypatch.setenv(name, f"/folder/of/{name}")
         assert str(claude_loop._agent_tmp_dir()) == f"/folder/of/{name}"
-    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", "")                # set and empty is not set
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", "")  # set and empty is not set
     assert str(claude_loop._agent_tmp_dir()) == "/folder/of/TMPDIR"
 
 
 def test_a_probe_that_cannot_run_breaks_nothing(monkeypatch, capsys):
     def broken(path):
         raise ValueError("no statvfs here")
+
     monkeypatch.setattr(claude_loop.os, "statvfs", broken)
     assert claude_loop._report_agent_tmp_health() is None
     assert "/tmp probe failed to run: no statvfs here" in capsys.readouterr().err
 
 
 # ── the revert of an iteration ───────────────────────────────────────────────────────────────────────────────────
+
 
 def _repo(tmp_path: Path, subject: str = "iter-3: x") -> Path:
     ws = tmp_path / "ws"
@@ -256,6 +289,7 @@ def test_a_commit_that_is_not_an_iteration_s_is_not_looked_for_elsewhere(tmp_pat
 
     def refused(container, ws):
         raise RuntimeError("git revert: conflict")
+
     monkeypatch.setattr(workspace, "revert", refused)
     claude_loop._safe_revert(HOST, str(ws), {})
     assert "[arbor] revert failed: git revert: conflict" in capsys.readouterr().err, "said, never raised"
@@ -263,12 +297,14 @@ def test_a_commit_that_is_not_an_iteration_s_is_not_looked_for_elsewhere(tmp_pat
 
 def test_a_lost_server_s_revert_stops_it_notes_it_and_reverts_unless_the_control_did(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(claude_loop.control, "_stop_server",
-                        lambda config, container, gpus: calls.append(("stop", gpus)))
+    monkeypatch.setattr(
+        claude_loop.control, "_stop_server", lambda config, container, gpus: calls.append(("stop", gpus))
+    )
     monkeypatch.setattr(claude_loop.control, "_safe_revert", lambda *a: calls.append(("revert", a[1])))
     state = CampaignState(iteration=6)
-    got = claude_loop._lost_revert(claude_loop._Pass(state, {"gpu_ids": "0,1"}, "box", tmp_path, 6), "c", "/ws",
-                                   "it hung", {"signals": ["hang"]})
+    got = claude_loop._lost_revert(
+        claude_loop._Pass(state, {"gpu_ids": "0,1"}, "box", tmp_path, 6), "c", "/ws", "it hung", {"signals": ["hang"]}
+    )
     assert got == {"iteration": 6, "decision": "REVERT", "metric": 0.0, "change": "c", "reason": "it hung"}
     assert calls == [("stop", "0,1"), ("revert", "/ws")]
     row = state.lessons[-1]
@@ -284,8 +320,9 @@ def test_a_lost_server_s_revert_stops_it_notes_it_and_reverts_unless_the_control
 
 # ── the servers left after a stop ────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_servers_left_in_a_container_are_listed_once_each(monkeypatch):
-    first = claude_loop._not_itself(claude_loop.frameworks.union("stop_patterns")[0])    # as pgrep is asked
+    first = claude_loop._not_itself(claude_loop.frameworks.union("stop_patterns")[0])  # as pgrep is asked
     long = "python -m sglang.launch_server " + "--flag " * 30
 
     def run_in(container, argv, **kw):
@@ -295,6 +332,7 @@ def test_the_servers_left_in_a_container_are_listed_once_each(monkeypatch):
         if "grace" in pattern or pattern.startswith("VLLM"):
             raise RuntimeError("docker gone")
         return SimpleNamespace(returncode=0, stdout="102 vllm serve m\n")
+
     monkeypatch.setattr(workspace, "run_in", run_in)
     got = claude_loop._own_server_processes({"docker_container": "box"}, "box")
     assert got == [f"101 {long[:80]}".strip(), "102 vllm serve m"]
@@ -302,8 +340,13 @@ def test_the_servers_left_in_a_container_are_listed_once_each(monkeypatch):
 
 def test_a_pgrep_that_found_without_a_listing_still_names_the_pattern(monkeypatch):
     patterns = (*claude_loop.frameworks.union("stop_patterns"), *claude_loop.frameworks.union("post_grace_patterns"))
-    monkeypatch.setattr(workspace, "run_in", lambda c, argv, **kw: SimpleNamespace(
-        returncode=0 if argv[-1] == claude_loop._not_itself(patterns[0]) else 1, stdout=""))
+    monkeypatch.setattr(
+        workspace,
+        "run_in",
+        lambda c, argv, **kw: SimpleNamespace(
+            returncode=0 if argv[-1] == claude_loop._not_itself(patterns[0]) else 1, stdout=""
+        ),
+    )
     assert claude_loop._own_server_processes({}, "box") == [f"? {patterns[0]}"], "named by the pattern, unbracketed"
 
 
@@ -312,8 +355,13 @@ def test_under_a_host_the_server_left_is_the_group_its_pid_file_names(tmp_path, 
     to name; a group whose leader runs is the server; one whose leader has exited while a member still runs is
     still Arbor's, and the line says so; a group that is gone is nothing."""
     from arbor.execute import preflight
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path)}
+
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+    }
     pid_file = component.server_paths(component.session_root(config))[0]
     runs = {"group": True, "leader": True}
     monkeypatch.setattr(preflight, "group_alive", lambda pgid: runs["group"])
@@ -325,12 +373,14 @@ def test_under_a_host_the_server_left_is_the_group_its_pid_file_names(tmp_path, 
     runs["leader"] = False
     assert claude_loop._own_server_processes(config, "@host") == [
         "4242 (the process group of the server in server.pid: its leader has exited, and a member of the group "
-        "still runs)"]
+        "still runs)"
+    ]
     runs["group"] = False
     assert claude_loop._own_server_processes(config, "@host") == []
 
 
 # ── the arm check's read ─────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _armed(mode: str) -> CampaignState:
     return CampaignState(policy=Policy(arm_check=mode))
@@ -351,8 +401,12 @@ def test_the_arm_check_reads_the_live_server_unless_it_is_off(tmp_path, monkeypa
 def test_under_a_host_the_arm_check_reads_the_server_by_its_pid_file_and_log(tmp_path, monkeypatch):
     asked = []
     monkeypatch.setattr(armcheck, "check", lambda config, d, **kw: asked.append(kw) or {"status": "ok"})
-    config = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host",
-              "session_root": str(tmp_path)}
+    config = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "session_root": str(tmp_path),
+    }
     claude_loop._arm_check(_armed("record"), config, tmp_path)
     pid_file, log = component.server_paths(component.session_root(config))
     assert asked == [{"pid_file": pid_file, "server_log": log}]
@@ -361,9 +415,12 @@ def test_under_a_host_the_arm_check_reads_the_server_by_its_pid_file_and_log(tmp
 def test_a_read_that_failed_keeps_the_earlier_read(tmp_path, monkeypatch):
     def broken(config, d, **kw):
         raise OSError("no /proc")
+
     monkeypatch.setattr(armcheck, "check", broken)
-    assert claude_loop._arm_check(_armed("record"), {}, tmp_path) == {"status": "unknown",
-                                                                       "reason": "arm check failed: no /proc"}
+    assert claude_loop._arm_check(_armed("record"), {}, tmp_path) == {
+        "status": "unknown",
+        "reason": "arm check failed: no /proc",
+    }
     prior = {"status": "mismatch", "missing_flags": ["--x"]}
     assert claude_loop._arm_check(_armed("record"), {}, tmp_path, prior=prior) is prior
     unknown = {"status": "unknown", "reason": "earlier"}

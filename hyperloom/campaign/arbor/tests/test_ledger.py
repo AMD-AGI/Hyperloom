@@ -60,8 +60,9 @@ def test_missing_key_still_changes_fingerprint():
 
 def test_staleness_detects_config_drift():
     cfg = {"image": "v1", "concurrency": 32}
-    f = Finding(id="m", type="FACT", claim="719us", config_keys=["image"],
-                config_fingerprint=ledger.fingerprint(cfg, ["image"]))
+    f = Finding(
+        id="m", type="FACT", claim="719us", config_keys=["image"], config_fingerprint=ledger.fingerprint(cfg, ["image"])
+    )
     fps_same = ledger.stale_fingerprints([f], cfg)
     assert not f.is_stale(fps_same)
 
@@ -75,12 +76,9 @@ def test_finding_without_config_keys_never_goes_stale():
 
 
 def test_probe_ranking_prefers_cheap_and_blocking():
-    cheap_blocker = Finding(id="cheap", type="ASSUMPTION", claim="c",
-                            cost_est_min=5, amdahl_share=0.5)
-    expensive = Finding(id="exp", type="UNKNOWN", claim="e",
-                        cost_est_min=90, amdahl_share=0.5)
-    blocked_by_cheap = Finding(id="dep", type="ASSUMPTION", claim="d",
-                               gates=["cheap"], cost_est_min=60)
+    cheap_blocker = Finding(id="cheap", type="ASSUMPTION", claim="c", cost_est_min=5, amdahl_share=0.5)
+    expensive = Finding(id="exp", type="UNKNOWN", claim="e", cost_est_min=90, amdahl_share=0.5)
+    blocked_by_cheap = Finding(id="dep", type="ASSUMPTION", claim="d", gates=["cheap"], cost_est_min=60)
     ranked = ledger.open_probes([expensive, cheap_blocker, blocked_by_cheap])
     assert ranked[0].id == "cheap"
 
@@ -109,12 +107,9 @@ def test_parse_agent_blocks():
 
 def test_render_flags_stale_and_lists_probes():
     cfg = {"image": "v2"}
-    stale = Finding(id="old", type="FACT", claim="719us",
-                    config_keys=["image"], config_fingerprint="deadbeef")
-    probe = Finding(id="cap", type="ASSUMPTION", claim="row cap is 48",
-                    falsifier="log the branch", cost_est_min=15)
-    dead = Finding(id="d8", type="DEAD_END", claim="depth 8 rejected",
-                   revisit_if="newer image")
+    stale = Finding(id="old", type="FACT", claim="719us", config_keys=["image"], config_fingerprint="deadbeef")
+    probe = Finding(id="cap", type="ASSUMPTION", claim="row cap is 48", falsifier="log the branch", cost_est_min=15)
+    dead = Finding(id="d8", type="DEAD_END", claim="depth 8 rejected", revisit_if="newer image")
     doc = ledger.render([stale, probe, dead], cfg)
     assert "STALE" in doc
     assert "Open uncertainties" in doc
@@ -134,7 +129,8 @@ A = {"image": "sha256:aaaa", "concurrency": 32, "isl": 8192, "osl": 1024, "tp": 
 def test_scope_survives_parse_and_load(tmp_path):
     """Unknown keys are dropped on both paths, so the field has to be declared."""
     found = ledger.parse_agent_blocks(
-        'LEDGER: {"id":"d","type":"DEAD_END","claim":"no","scope":{"image":"sha256:aaaa"}}')
+        'LEDGER: {"id":"d","type":"DEAD_END","claim":"no","scope":{"image":"sha256:aaaa"}}'
+    )
     assert found[0].scope == {"image": "sha256:aaaa"}
     p = tmp_path / "ledger.jsonl"
     ledger.append(p, Finding(id="k", type="DEAD_END", claim="killed", scope=A))
@@ -147,8 +143,9 @@ def test_a_dead_end_from_another_image_is_stale():
     assert "STALE" not in ledger.render([dead], {}, scope=A)
     # Either side unknown says nothing about whether the image moved.
     assert "STALE" not in ledger.render([dead], {}, scope={"image": None})
-    assert "STALE" not in ledger.render([Finding(id="d", type="DEAD_END", claim="x")], {},
-                                        scope={"image": "sha256:bbbb"})
+    assert "STALE" not in ledger.render(
+        [Finding(id="d", type="DEAD_END", claim="x")], {}, scope={"image": "sha256:bbbb"}
+    )
 
 
 def test_a_field_of_the_wrong_type_is_coerced_not_raised(tmp_path):
@@ -157,10 +154,22 @@ def test_a_field_of_the_wrong_type_is_coerced_not_raised(tmp_path):
     p = tmp_path / "ledger.jsonl"
     with p.open("w") as fh:
         for rec in (
-            {"id": "text", "type": "ASSUMPTION", "claim": "experts dominate",
-             "amdahl_share": "routed experts ~93% of the step's bytes (inferred)", "cost_est_min": "about 20"},
-            {"id": "num", "type": "ASSUMPTION", "claim": "x", "amdahl_share": "0.4", "cost_est_min": "30",
-             "gates": "text", "iteration": "7"},
+            {
+                "id": "text",
+                "type": "ASSUMPTION",
+                "claim": "experts dominate",
+                "amdahl_share": "routed experts ~93% of the step's bytes (inferred)",
+                "cost_est_min": "about 20",
+            },
+            {
+                "id": "num",
+                "type": "ASSUMPTION",
+                "claim": "x",
+                "amdahl_share": "0.4",
+                "cost_est_min": "30",
+                "gates": "text",
+                "iteration": "7",
+            },
             {"id": "pct", "type": "UNKNOWN", "claim": "y", "amdahl_share": "93%", "config_keys": None},
             {"id": "nan", "type": "UNKNOWN", "claim": "z", "amdahl_share": "nan", "cost_est_min": True},
         ):
@@ -174,7 +183,7 @@ def test_a_field_of_the_wrong_type_is_coerced_not_raised(tmp_path):
     assert out["nan"].amdahl_share is None and out["nan"].cost_est_min is None
     counts = ledger.gate_counts(list(out.values()))
     assert counts == {"text": 1}
-    assert ledger.probe_value(out["text"], counts) == 2 * 1.0 / ledger.DEFAULT_COST_MIN    # unknown share: neutral
+    assert ledger.probe_value(out["text"], counts) == 2 * 1.0 / ledger.DEFAULT_COST_MIN  # unknown share: neutral
     assert [f.id for f in ledger.open_probes(list(out.values()))][0] == "text"
     assert "**text**" in ledger.render(list(out.values()))
 
@@ -185,11 +194,11 @@ def test_a_record_appended_after_an_unended_line_is_still_read(tmp_path):
     p = tmp_path / "ledger.jsonl"
     ledger.append(p, Finding(id="f1", type="FACT", claim="one"))
     with p.open("a") as fh:
-        fh.write('{"id": "f2", "type": "FACT", "cla')                              # the crash
+        fh.write('{"id": "f2", "type": "FACT", "cla')  # the crash
     ledger.append(p, Finding(id="f3", type="DEAD_END", claim="three"))
     assert [f.id for f in ledger.load(p)] == ["f1", "f3"]
 
-    p.write_text('{"id": "f4", "type": "FACT", "claim": "written by hand"}')        # no newline at its end
+    p.write_text('{"id": "f4", "type": "FACT", "claim": "written by hand"}')  # no newline at its end
     ledger.append(p, Finding(id="f5", type="FACT", claim="five"))
     assert [f.id for f in ledger.load(p)] == ["f4", "f5"]
     text = p.read_text()

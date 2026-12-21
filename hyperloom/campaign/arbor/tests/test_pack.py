@@ -121,11 +121,12 @@ def test_a_packs_results_dir_needs_an_explicit_opt_in():
         (pack_dir / "results").mkdir()
         pack = load_pack(pack_dir)
         [err] = validate_pack(pack)
-        assert err.startswith("results/ inside the pack is refused by default: a pack is the "
-                              "contract every campaign of its kind shares")
+        assert err.startswith(
+            "results/ inside the pack is refused by default: a pack is the contract every campaign of its kind shares"
+        )
         assert "--allow-pack-results" in err and "Keep results in the session" in err
         assert validate_pack(pack, allow_results=True) == []
-        (pack_dir / "rogue_dir").mkdir()          # the opt-in is for results/ alone
+        (pack_dir / "rogue_dir").mkdir()  # the opt-in is for results/ alone
         assert validate_pack(pack, allow_results=True) == ["unrecognized directory: rogue_dir/"]
 
 

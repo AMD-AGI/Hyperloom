@@ -53,15 +53,23 @@ def test_component_is_safe():
 
 def test_a_sites_own_projects_are_read_first(tmp_path, monkeypatch):
     site = tmp_path / "projects.json"
-    site.write_text(json.dumps({"projects": [{"project": "model-x", "match": "modelx"},
-                                             {"project": "deepseek-r1-ours", "match": "(deepseek|ds)r1"}]}))
+    site.write_text(
+        json.dumps(
+            {
+                "projects": [
+                    {"project": "model-x", "match": "modelx"},
+                    {"project": "deepseek-r1-ours", "match": "(deepseek|ds)r1"},
+                ]
+            }
+        )
+    )
     monkeypatch.delenv("ARBOR_PROJECTS", raising=False)
-    assert resolve_project(None, [("model", "Model-X-1T")])[0] == "model-x-1t"      # unknown: a slug
+    assert resolve_project(None, [("model", "Model-X-1T")])[0] == "model-x-1t"  # unknown: a slug
     monkeypatch.setenv("ARBOR_PROJECTS", str(site))
     assert resolve_project(None, [("model", "Model-X-1T")])[0] == "model-x"
-    assert resolve_project(None, [("model", "DeepSeek-R1")])[0] == "deepseek-r1-ours"   # the site's wins
+    assert resolve_project(None, [("model", "DeepSeek-R1")])[0] == "deepseek-r1-ours"  # the site's wins
     monkeypatch.setenv("ARBOR_PROJECTS", str(tmp_path / "gone.json"))
-    assert resolve_project(None, [("model", "DeepSeek-R1")])[0] == "deepseek-r1"        # no file: the built-ins
+    assert resolve_project(None, [("model", "DeepSeek-R1")])[0] == "deepseek-r1"  # no file: the built-ins
 
 
 # -- a command imports its collectors when it is asked for ---------------------
@@ -76,17 +84,31 @@ PACKAGE = Path(arbor.collect.__file__).resolve().parents[1]
 def _collect(root: Path, *argv: str) -> subprocess.CompletedProcess:
     """``python3 -m arbor.collect`` with the ``arbor`` package of ``root``, and nothing of this run's environment."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("ARBOR_")}
-    return subprocess.run([sys.executable, "-m", "arbor.collect", *argv], cwd=root, env={**env, "PYTHONPATH": str(root)},
-                          capture_output=True, text=True, timeout=120)
+    return subprocess.run(
+        [sys.executable, "-m", "arbor.collect", *argv],
+        cwd=root,
+        env={**env, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
 
 
 def _imported(root: Path, *argv: str) -> list[str]:
     """The collectors a command's run imported, by name."""
-    code = ("import sys\nfrom arbor.collect.__main__ import main\n"
-            f"try:\n    main({list(argv)!r})\nexcept SystemExit:\n    pass\n"
-            "print('IMPORTED', *sorted(m.rsplit('.', 1)[1] for m in sys.modules if m.startswith('arbor.collect.')))")
-    r = subprocess.run([sys.executable, "-c", code], cwd=root, env={**os.environ, "PYTHONPATH": str(root)},
-                       capture_output=True, text=True, timeout=120)
+    code = (
+        "import sys\nfrom arbor.collect.__main__ import main\n"
+        f"try:\n    main({list(argv)!r})\nexcept SystemExit:\n    pass\n"
+        "print('IMPORTED', *sorted(m.rsplit('.', 1)[1] for m in sys.modules if m.startswith('arbor.collect.')))"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     [line] = [line for line in r.stdout.splitlines() if line.startswith("IMPORTED")]
     return [name for name in line.split()[1:] if name != "__main__"]
 
@@ -106,8 +128,11 @@ def smaller_copy(tmp_path_factory) -> Path:
     gone = {PACKAGE / "collect" / f"{name}.py" for name in OTHER_COLLECTORS}
     gone |= {PACKAGE / "dashboard", PACKAGE / "tests"}
     root = tmp_path_factory.mktemp("smaller")
-    shutil.copytree(PACKAGE, root / "arbor",
-                    ignore=lambda folder, names: [n for n in names if Path(folder) / n in gone or n == "__pycache__"])
+    shutil.copytree(
+        PACKAGE,
+        root / "arbor",
+        ignore=lambda folder, names: [n for n in names if Path(folder) / n in gone or n == "__pycache__"],
+    )
     return root
 
 
@@ -137,19 +162,24 @@ def test_a_copy_without_the_share_stages_what_a_campaign_learned(smaller_copy: P
     assert _imported(smaller_copy, *argv, "--no-push") == ["knowledge", "project"]
     pushing = _collect(smaller_copy, *argv)
     assert pushing.returncode == 1 and "knowledge staged in" in pushing.stdout
-    assert pushing.stderr.strip() == ("[collect] `knowledge` cannot push from this copy of Arbor: it needs "
-                                      "arbor.collect.share, which the copy does not carry; what it staged stays "
-                                      "where it is")
+    assert pushing.stderr.strip() == (
+        "[collect] `knowledge` cannot push from this copy of Arbor: it needs "
+        "arbor.collect.share, which the copy does not carry; what it staged stays "
+        "where it is"
+    )
 
 
-@pytest.mark.parametrize("command, lacks", [("check", "share"), ("project", "share"), ("realtime", "realtime"),
-                                            ("records", "records")])
+@pytest.mark.parametrize(
+    "command, lacks", [("check", "share"), ("project", "share"), ("realtime", "realtime"), ("records", "records")]
+)
 def test_a_command_whose_collector_a_copy_lacks_says_so_and_exits_2(smaller_copy: Path, command: str, lacks: str):
     for argv in ((command,), (command, "--help"), (command, "--session", "s", "--no-push")):
         r = _collect(smaller_copy, *argv)
         assert r.returncode == 2 and r.stdout == "", (argv, r.stdout, r.stderr)
-        assert r.stderr.strip() == (f"[collect] `{command}` is not in this copy of Arbor: it needs "
-                                    f"arbor.collect.{lacks}, which the copy does not carry"), argv
+        assert r.stderr.strip() == (
+            f"[collect] `{command}` is not in this copy of Arbor: it needs "
+            f"arbor.collect.{lacks}, which the copy does not carry"
+        ), argv
 
 
 def test_only_a_commands_run_turns_a_value_error_into_a_usage_error(monkeypatch, capsys):
@@ -164,5 +194,5 @@ def test_only_a_commands_run_turns_a_value_error_into_a_usage_error(monkeypatch,
 
     # ``knowledge``: a command whose collectors every copy carries, so its options are reached in every copy.
     monkeypatch.setitem(entry.COMMANDS, "knowledge", entry.COMMANDS["knowledge"]._replace(arguments=broken))
-    with pytest.raises(ValueError):         # a fault while the options are built keeps its traceback
+    with pytest.raises(ValueError):  # a fault while the options are built keeps its traceback
         main(["knowledge"])

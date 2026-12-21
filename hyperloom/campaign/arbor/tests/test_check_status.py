@@ -25,6 +25,7 @@ def _arbor(*args: str) -> subprocess.CompletedProcess:
 
 # ── arbor check ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_check_says_a_start_would_go_and_writes_nothing(tmp_path):
     cfg, _, session, _ = _world(tmp_path)
 
@@ -42,10 +43,10 @@ def test_check_refuses_what_a_start_refuses_and_leaves_the_last_end(tmp_path, mo
     monkeypatch.delenv("ARBOR_ROLL", raising=False)
     cfg, _, session, _ = _world(tmp_path)
     config = json.loads(cfg.read_text())
-    config["component"]["deadine"] = 1                                   # a key the block does not have
+    config["component"]["deadine"] = 1  # a key the block does not have
     cfg.write_text(json.dumps(config))
     session.mkdir(parents=True)
-    (session / component.EXIT_RECORD).write_text('{"reason": "done"}')    # the run before
+    (session / component.EXIT_RECORD).write_text('{"reason": "done"}')  # the run before
 
     out = _arbor("check", "--config", str(cfg))
 
@@ -55,7 +56,8 @@ def test_check_refuses_what_a_start_refuses_and_leaves_the_last_end(tmp_path, mo
     assert component.read_exit(session) == {"reason": "done"}, "a check never clears the run before"
     assert driver.main(["--config", str(cfg), "--cooldown", "0"]) == component.EXIT_REFUSED
     assert json.loads((session / component.REFUSED_RECORD).read_text())["reasons"] == doc["refused"], (
-        "what a start refuses, word for word")
+        "what a start refuses, word for word"
+    )
 
 
 def test_check_of_a_config_that_does_not_load(tmp_path):
@@ -102,6 +104,7 @@ def test_check_and_status_say_a_driver_holds_the_session(tmp_path):
 
 # ── arbor status ────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_status_sums_a_session_up(tmp_path, monkeypatch):
     ran: list = []
     _fake_iterations(monkeypatch, ran)
@@ -127,11 +130,13 @@ def test_status_sums_a_session_up(tmp_path, monkeypatch):
 def test_status_says_stuck(tmp_path):
     session = tmp_path / "s"
     session.mkdir()
-    (session / component.HEARTBEAT_FILE).write_text(json.dumps(
-        {"phase": "stuck", "iteration": 3, "phase_deadline": time.time() - 5, "epoch": time.time()}))
+    (session / component.HEARTBEAT_FILE).write_text(
+        json.dumps({"phase": "stuck", "iteration": 3, "phase_deadline": time.time() - 5, "epoch": time.time()})
+    )
     assert status.status(session)["stuck"], "the phase watchdog fired"
-    (session / component.HEARTBEAT_FILE).write_text(json.dumps(
-        {"phase": "bench", "iteration": 3, "phase_deadline": time.time() - 5, "epoch": time.time()}))
+    (session / component.HEARTBEAT_FILE).write_text(
+        json.dumps({"phase": "bench", "iteration": 3, "phase_deadline": time.time() - 5, "epoch": time.time()})
+    )
     assert not status.status(session)["stuck"], "no driver runs: what it was doing when it ended"
 
 
@@ -140,4 +145,5 @@ def test_the_contract_lists_the_queries():
     assert {"check", "status"} <= set(doc["commands"])
     assert doc["queries"]["check"]["fields"] == check.FIELDS and doc["queries"]["status"]["fields"] == status.FIELDS
     assert set(interface.schema("status")["required"]) - {"schema", "session", "at", "interface", "arbor"} == set(
-        status.FIELDS), "each field the schema requires is described, and each described is required"
+        status.FIELDS
+    ), "each field the schema requires is described, and each described is required"

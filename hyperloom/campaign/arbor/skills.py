@@ -73,8 +73,9 @@ def build(family: Path, out: Path, overlay: dict[str, Path] | None = None) -> Pa
     overlay = overlay or {}
     source = digest(family)
     if overlay:
-        source = hashlib.sha256("\0".join([source, *(f"{name}={digest(path)}" for name, path
-                                                     in sorted(overlay.items()))]).encode()).hexdigest()
+        source = hashlib.sha256(
+            "\0".join([source, *(f"{name}={digest(path)}" for name, path in sorted(overlay.items()))]).encode()
+        ).hexdigest()
     if _built(out, source):
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -100,31 +101,43 @@ def build(family: Path, out: Path, overlay: dict[str, Path] | None = None) -> Pa
     return out
 
 
-def session_plugins(root, session_dir, families: Iterable[str],
-                    overlays: dict[str, dict[str, Path]] | None = None) -> list[str]:
+def session_plugins(
+    root, session_dir, families: Iterable[str], overlays: dict[str, dict[str, Path]] | None = None
+) -> list[str]:
     """The plugins of ``families``, built for the session from the families under ``root``, each with its
     ``overlays`` (``build``); a name with no family is left out (the pack's checks report it)."""
 
     found = skillcheck.families(Path(root))
     base = Path(session_dir) / SESSION_PLUGINS
-    return [str(build(found[name], base / name, (overlays or {}).get(name)))
-            for name in dict.fromkeys(families) if name in found]
+    return [
+        str(build(found[name], base / name, (overlays or {}).get(name)))
+        for name in dict.fromkeys(families)
+        if name in found
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python3 -m arbor.skills",
-                                     description="Build a skill family as a Claude Code plugin.")
+    parser = argparse.ArgumentParser(
+        prog="python3 -m arbor.skills", description="Build a skill family as a Claude Code plugin."
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
     plugin = sub.add_parser("plugin", help="build a family (arbor-dev, say) for `claude --plugin-dir`")
     plugin.add_argument("family")
     plugin.add_argument("--out", type=Path, default=DEV_OUT, help=f"where to build it (default {DEV_OUT})")
-    plugin.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
-                        help="the Arbor checkout (default: this one)")
+    plugin.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="the Arbor checkout (default: this one)",
+    )
     args = parser.parse_args(argv)
     found = skillcheck.families(args.root)
     if args.family not in found:
-        print(f"no family {args.family!r} under {args.root / skillcheck.SKILLS_DIR} "
-              f"(families: {', '.join(found) or 'none'})", file=sys.stderr)
+        print(
+            f"no family {args.family!r} under {args.root / skillcheck.SKILLS_DIR} "
+            f"(families: {', '.join(found) or 'none'})",
+            file=sys.stderr,
+        )
         return 1
     out = build(found[args.family], args.out / args.family)
     print(f"built {args.family} at {out}; load it with:\n  claude --plugin-dir {out}")

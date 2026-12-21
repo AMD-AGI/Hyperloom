@@ -39,8 +39,13 @@ class Heartbeat:
         self.watch_s = watch_s
         self.on_stuck = on_stuck
         now = round(time.time(), 1)
-        self.doc: dict = {"iteration": None, "phase": "start", "phase_started": now, "phase_deadline": None,
-                          "loop_epoch": now}
+        self.doc: dict = {
+            "iteration": None,
+            "phase": "start",
+            "phase_started": now,
+            "phase_deadline": None,
+            "loop_epoch": now,
+        }
         # Re-entrant: the SIGTERM handler sets the phase on the thread that may hold it.
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -50,12 +55,18 @@ class Heartbeat:
     def write(self) -> None:
         with self._lock:
             now = time.time()
-            doc = {"schema": HEARTBEAT_SCHEMA, "ts": iso(now), "epoch": round(now, 1), "pid": os.getpid(), **self.doc,
-                   "arbor": provenance()}
+            doc = {
+                "schema": HEARTBEAT_SCHEMA,
+                "ts": iso(now),
+                "epoch": round(now, 1),
+                "pid": os.getpid(),
+                **self.doc,
+                "arbor": provenance(),
+            }
             try:
                 _write_json(self.path, doc)
             except OSError:
-                pass   # a heartbeat is a signal, never a failure
+                pass  # a heartbeat is a signal, never a failure
 
     def set(self, **fields) -> None:
         """``fields`` on the heartbeat; the phase's start and deadline stay."""
@@ -69,8 +80,9 @@ class Heartbeat:
         with self._lock:
             now = time.time()
             deadline = None if cap_s is None else round(now + max(0.0, float(cap_s)) + PHASE_GRACE_S, 1)
-            self.doc.update(fields, phase=name, phase_started=round(now, 1), phase_deadline=deadline,
-                            loop_epoch=round(now, 1))
+            self.doc.update(
+                fields, phase=name, phase_started=round(now, 1), phase_deadline=deadline, loop_epoch=round(now, 1)
+            )
             self.write()
 
     def check(self, now: float | None = None) -> bool:
@@ -98,6 +110,7 @@ class Heartbeat:
                     self.write()
                     last = time.monotonic()
                 self.check()
+
         self._thread = threading.Thread(target=beat, name="arbor-heartbeat", daemon=True)
         self._thread.start()
         return self

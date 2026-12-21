@@ -16,8 +16,20 @@ from arbor.tests.test_stages import PLAN, _artifact, _row, _stage
 
 
 def _entry(did, kind="increment", status="open", **more):
-    return {"id": did, "kind": kind, "title": did, "rank": 1, "status": status, "why": "", "added_at": 1,
-            "closed_at": None if status == "open" else 1, "worked": [], "keeps": [], "flagged": False, **more}
+    return {
+        "id": did,
+        "kind": kind,
+        "title": did,
+        "rank": 1,
+        "status": status,
+        "why": "",
+        "added_at": 1,
+        "closed_at": None if status == "open" else 1,
+        "worked": [],
+        "keeps": [],
+        "flagged": False,
+        **more,
+    }
 
 
 def _world(tmp_path, mode="turns", increments=("m-a",), **policy):
@@ -26,16 +38,28 @@ def _world(tmp_path, mode="turns", increments=("m-a",), **policy):
     root.mkdir()
     dossier.mkdir()
     (dossier / "11.u1-plan-x.md").write_text(PLAN)
-    pack = SimpleNamespace(skills=["dossier-v1"], opt_out_skills=None, workload={"kind": "serving"}, policy={},
-                           name="t")
-    campaign = SimpleNamespace(pack=pack, session_root=root, identity="t",
-                               config={"policy": {"kernel_lane": mode, **policy}, "dossier": str(dossier)})
+    pack = SimpleNamespace(
+        skills=["dossier-v1"], opt_out_skills=None, workload={"kind": "serving"}, policy={}, name="t"
+    )
+    campaign = SimpleNamespace(
+        pack=pack,
+        session_root=root,
+        identity="t",
+        config={"policy": {"kernel_lane": mode, **policy}, "dossier": str(dossier)},
+    )
     doc = d.new_doc()
-    doc.update(phase="active", map_round=1, round_started=1, round_started_ts=time.time(), directions=[
-        *[_entry(i) for i in increments],
-        _entry("m-x", "rewrite", "plan", why="planned in 11.u1", plan="11.u1-plan-x.md", lane="kernel-plan")])
+    doc.update(
+        phase="active",
+        map_round=1,
+        round_started=1,
+        round_started_ts=time.time(),
+        directions=[
+            *[_entry(i) for i in increments],
+            _entry("m-x", "rewrite", "plan", why="planned in 11.u1", plan="11.u1-plan-x.md", lane="kernel-plan"),
+        ],
+    )
     d.save(root, doc)
-    state = CampaignState(iteration=1, baseline=100.0, best_metric=100.0)      # the root was measured: a bar
+    state = CampaignState(iteration=1, baseline=100.0, best_metric=100.0)  # the root was measured: a bar
     state.lessons.append(_row(1, "REVERT", "WIN", "m-a — a flag"))
     return root, campaign, state
 
@@ -85,12 +109,20 @@ def test_a_stretch_starts_in_the_round_the_plan_is_ready_and_the_campaign_s_map_
     assert (parked["rewrite"], parked["started"], parked["limit"]) == ("m-x", 2, 4)
     assert [x["id"] for x in parked["map"]["directions"]] == ["m-a", "m-x"], "the campaign's map, whole"
     assert (root / stages.PLAN_COPY).read_text() == PLAN and set(stages.load(root)["items"]) == {
-        x["id"] for x in lane["directions"]}
+        x["id"] for x in lane["directions"]
+    }
     assert not (root / d.LANE_FILE).exists() and not (root / "STOP").exists()
     assert d.current(c, s)["scope"] == "lane", "the prompt and the gates see a lane"
     from arbor import component
-    assert component.map_counts(root) == {"open": 1, "pending": 0, "closed": 1, "exhausted": False,
-                                          "round": 1, "phase": "active"}, "an exit record's map is the campaign's"
+
+    assert component.map_counts(root) == {
+        "open": 1,
+        "pending": 0,
+        "closed": 1,
+        "exhausted": False,
+        "round": 1,
+        "phase": "active",
+    }, "an exit record's map is the campaign's"
 
 
 def test_a_stretch_runs_its_iterations_through_the_stage_gates_and_hands_the_map_back(tmp_path):
@@ -109,8 +141,11 @@ def test_a_stretch_runs_its_iterations_through_the_stage_gates_and_hands_the_map
     assert _pass(world, 3, "m-x.c.s2", {"correct": True, "snr_db": 12.0}) is None
 
     doc = _map(root)
-    assert not stretch.running(doc) and doc["scope"] == "campaign" and [x["id"] for x in doc["directions"]] == [
-        "m-a", "m-x"]
+    assert (
+        not stretch.running(doc)
+        and doc["scope"] == "campaign"
+        and [x["id"] for x in doc["directions"]] == ["m-a", "m-x"]
+    )
     rw = _rewrite(root)
     assert rw["status"] == "plan" and rw["lane_state"]["directions"]["m-x.s1"]["status"] == "done"
     assert rw["lane_state"]["directions"]["m-x.c.s2"]["status"] == "open" and rw["lane_state"]["stretches"] == 1
@@ -119,15 +154,25 @@ def test_a_stretch_runs_its_iterations_through_the_stage_gates_and_hands_the_map
     found = json.loads(stretch.found_path(root, "m-x").read_text())
     assert (found["status"], found["stretches"], found["last_stretch"]) == ("plan", 1, {"from": 2, "to": 3})
     assert [(i["id"], i["status"], len(i["attempts"])) for i in found["items"]][:2] == [
-        ("m-x.s1", "done", 1), ("m-x.c.s2", "open", 1)], "what the lane found stays, for the map's update to read"
+        ("m-x.s1", "done", 1),
+        ("m-x.c.s2", "open", 1),
+    ], "what the lane found stays, for the map's update to read"
     # Between two stretches the lane's map and its stage records are gone: `stages show` reads what it found.
     shown = stages.show(root)
     assert "between its stretches" in shown and "rewrite m-x (plan): 1 stretch(es)" in shown
     assert "it 3: pass -> fail" in shown and "no lane here" not in shown
     # A kept file a person has edited is read as far as it reads: what is not an object is passed over.
     odd = stretch.found_path(root, "m-odd")
-    odd.write_text(json.dumps({"rewrite": "m-odd", "status": "plan", "last_stretch": 3,
-                               "items": ["a note", {"id": "m-odd.s1", "attempts": ["x", {"iteration": 9}]}]}))
+    odd.write_text(
+        json.dumps(
+            {
+                "rewrite": "m-odd",
+                "status": "plan",
+                "last_stretch": 3,
+                "items": ["a note", {"id": "m-odd.s1", "attempts": ["x", {"iteration": 9}]}],
+            }
+        )
+    )
     again = stages.show(root)
     assert "rewrite m-odd (plan)" in again and "it 9: verdict -> None" in again and "rewrite m-x (plan)" in again
     odd.unlink()
@@ -140,7 +185,7 @@ def test_a_stretch_runs_its_iterations_through_the_stage_gates_and_hands_the_map
 def test_the_next_stretch_comes_after_the_campaign_s_turn_and_goes_on_from_the_first(tmp_path):
     world = root, c, s = _world(tmp_path, kernel_lane_iterations=1, kernel_lane_every=2)
     d.advance(c, s, root)
-    _pass(world, 2)                                  # one iteration: s1 done, and the stretch ends
+    _pass(world, 2)  # one iteration: s1 done, and the stretch ends
     assert not stretch.running(_map(root))
     assert _increment(world, 3) is None and not stretch.running(_map(root)), "one iteration on increments: not yet"
     assert _increment(world, 4) is None
@@ -163,7 +208,8 @@ def test_a_judged_item_whose_plan_entry_changed_keeps_its_verdict_as_the_others_
     lane = _map(root)
     assert stretch.running(lane) and lane["directions"][0]["status"] == "done"
     (tmp_path / "dossier" / "11.u1-plan-x.md").write_text(
-        PLAN.replace('"min": 30.0', '"min": 40.0').replace('"tolerance_pct": 10', '"tolerance_pct": 5'))
+        PLAN.replace('"min": 30.0', '"min": 40.0').replace('"tolerance_pct": 10', '"tolerance_pct": 5')
+    )
     _pass(world, 4, "m-x.c.s2", {"correct": True, "negative_control_fired": True, "snr_db": 45.0})
     _increment(world, 5)
     lane = _map(root)
@@ -195,7 +241,7 @@ def test_a_new_map_with_no_increment_gives_the_lane_the_rewrite_before_any_fresh
     assert d.advance(c, s, root) is None
     lane = _map(root)
     assert stretch.running(lane) and lane["parked"]["limit"] is None, "no iteration limit"
-    for it in (2, 3, 4, 5, 6):                       # more than a turn's four: it goes on while items are open
+    for it in (2, 3, 4, 5, 6):  # more than a turn's four: it goes on while items are open
         assert _pass(world, it, "m-x.s1", {"region_us": 150.0, "gap_x_gate": 4.0}) is None
         assert stretch.running(_map(root))
     out = _stage("m-x.s1", "stop", {"region_us": 100.0, "gap_x_gate": 1.2}, [_artifact(root, 7)])
@@ -217,10 +263,12 @@ def test_without_the_lane_a_new_map_with_no_increment_starts_fresh_as_before(tmp
 
 def test_a_revisit_armed_for_the_next_iteration_runs_on_the_campaign_s_map(tmp_path, monkeypatch):
     from arbor.directions import revisit
+
     world = root, c, s = _world(tmp_path)
     armed = {"at": 2}
-    monkeypatch.setattr(revisit, "armed", lambda session, iteration=None: {"iteration": iteration}
-                        if iteration == armed["at"] else None)
+    monkeypatch.setattr(
+        revisit, "armed", lambda session, iteration=None: {"iteration": iteration} if iteration == armed["at"] else None
+    )
     assert d.advance(c, s, root) is None and not stretch.running(_map(root)), "no stretch starts over a revisit"
     armed["at"] = None
     _increment(world, 2)
@@ -247,7 +295,7 @@ def test_the_lane_s_ready_work_is_counted_in_open_items_across_ready_plans(tmp_p
     world = root, c, s = _world(tmp_path, kernel_lane_iterations=1)
     assert stretch.ready_items(c, root, _map(root)) == {"plans": 1, "items": 5, "wanted": 2}
     d.advance(c, s, root)
-    _pass(world, 2)                                  # s1 judged in a stretch that has ended
+    _pass(world, 2)  # s1 judged in a stretch that has ended
     assert stretch.ready_items(c, root, _map(root)) == {"plans": 1, "items": 4, "wanted": 2}
     (tmp_path / "dossier" / "11.u1-plan-x.md").unlink()
     assert stretch.ready_items(c, root, _map(root)) == {"plans": 0, "items": 0, "wanted": 2}
@@ -258,17 +306,23 @@ def test_a_map_s_update_keeps_what_the_lane_judged_and_an_item_stated_as_it_was_
     # judged, so a started rewrite went back to its first stage after every update and never got past its third.
     world = root, c, s = _world(tmp_path, kernel_lane_iterations=1)
     d.advance(c, s, root)
-    _pass(world, 2)                                  # m-x's s1 judged in a stretch that has ended
+    _pass(world, 2)  # m-x's s1 judged in a stretch that has ended
     judged = _rewrite(root)["lane_state"]
     assert stretch.ready_items(c, root, _map(root))["items"] == 4
 
     # The update: a new plan file for the same rewrite, its items stated as they were, and a new map.
     (tmp_path / "dossier" / "11.u2-plan-x.md").write_text("Rewritten by the round's update.\n\n" + PLAN)
     doc = _map(root)
-    doc["pending"] = {"iteration": 3, "from": "updating", "source": "11.u2", "directions": [
-        _entry("m-b"),
-        _entry("m-x", "rewrite", "plan", why="s1 done (kept verbatim)", plan="11.u2-plan-x.md", lane="kernel-plan"),
-        _entry("m-new", "rewrite", "plan", why="planned in 11.u2", plan="11.u2-plan-x.md", lane="kernel-plan")]}
+    doc["pending"] = {
+        "iteration": 3,
+        "from": "updating",
+        "source": "11.u2",
+        "directions": [
+            _entry("m-b"),
+            _entry("m-x", "rewrite", "plan", why="s1 done (kept verbatim)", plan="11.u2-plan-x.md", lane="kernel-plan"),
+            _entry("m-new", "rewrite", "plan", why="planned in 11.u2", plan="11.u2-plan-x.md", lane="kernel-plan"),
+        ],
+    }
     assert d._start_set(c, s, root, doc, 4) == ""
     d.save(root, doc)
 
@@ -285,7 +339,7 @@ def test_a_map_s_update_keeps_what_the_lane_judged_and_an_item_stated_as_it_was_
 def test_an_update_only_adds_a_judged_item_keeps_its_verdict_whatever_its_entry_says_now(tmp_path, capsys):
     world = root, c, s = _world(tmp_path, kernel_lane_iterations=1)
     d.advance(c, s, root)
-    _pass(world, 2)                                  # m-x's s1 judged in a stretch that has ended
+    _pass(world, 2)  # m-x's s1 judged in a stretch that has ended
     # The update rewrites s1's entry (a new title and gate) and leaves the rest.
     changed = PLAN.replace('"title": "Reference"', '"title": "the census, again"', 1)
     assert changed != PLAN
@@ -294,15 +348,20 @@ def test_an_update_only_adds_a_judged_item_keeps_its_verdict_whatever_its_entry_
     stretch._start(stretch.Run(c, s, root), _map(root), stretch._Asked(_rewrite(root), 3, 1))
     lane = {x["id"]: x for x in _map(root)["directions"]}
     assert lane["m-x.s1"]["status"] == "done" and lane["m-x.s1"]["title"] == "Reference", "as it was judged"
-    assert "the plan's entry for m-x.s1 has changed since it was judged (done); it stands as it was judged" \
+    assert (
+        "the plan's entry for m-x.s1 has changed since it was judged (done); it stands as it was judged"
         in capsys.readouterr().err
+    )
 
 
 def test_a_stretch_s_lane_owes_knowledge_lookups_where_the_campaign_has_the_search(tmp_path, monkeypatch):
     from arbor import lifecycle, stages
+
     root, c, s = _world(tmp_path)
     assert not stretch.owes_lookups(c, s), "no search loaded: nothing owed"
-    monkeypatch.setattr(lifecycle, "turn_skills", lambda campaign, state=None: ("iterate", ["kernels", "knowledge:search"]))
+    monkeypatch.setattr(
+        lifecycle, "turn_skills", lambda campaign, state=None: ("iterate", ["kernels", "knowledge:search"])
+    )
     assert stretch.owes_lookups(c, s)
     c.config["knowledge"] = {"lookups": "off"}
     assert not stretch.owes_lookups(c, s), "the config says off"
@@ -334,8 +393,13 @@ def test_a_rewrite_past_s3_keeps_its_stretch_until_its_items_are_judged(tmp_path
     assert stretch._due(c, s, doc, rewrite) == (True, None), "past S3: until its items are judged"
 
     # A stretch that passes S3 on the way goes on past its limit, and says so once.
-    lane = {"parked": {"started": 1, "limit": 2}, "directions": [{"id": "m-x.s1", "stage": "S1", "status": "done"},
-                                                                 {"id": "m-x.c.s5", "stage": "S5", "status": "open"}]}
+    lane = {
+        "parked": {"started": 1, "limit": 2},
+        "directions": [
+            {"id": "m-x.s1", "stage": "S1", "status": "done"},
+            {"id": "m-x.c.s5", "stage": "S5", "status": "open"},
+        ],
+    }
     s.iteration = 2
     assert stretch._why_over(s, root, lane, None) == "its 2 iterations are run"
     lane["directions"].append(done_s3[0])
@@ -375,8 +439,12 @@ def test_a_rewrite_the_lane_has_started_goes_before_one_ranked_above_it(tmp_path
         doc = _map(root)
         own = stretch.campaign_map(doc)
         next(x for x in own["directions"] if x["id"] == "m-x")["rank"] = 2
-        own["directions"].append(dict(_entry("m-y", "rewrite", "plan", why="planned in 11.u1",
-                                             plan="11.u1-plan-y.md", lane="kernel-plan"), rank=1))
+        own["directions"].append(
+            dict(
+                _entry("m-y", "rewrite", "plan", why="planned in 11.u1", plan="11.u1-plan-y.md", lane="kernel-plan"),
+                rank=1,
+            )
+        )
         d.save(root, doc)
         return stretch.campaign_map(_map(root))
 
@@ -386,7 +454,7 @@ def test_a_rewrite_the_lane_has_started_goes_before_one_ranked_above_it(tmp_path
     d.save(root, own)
 
     d.advance(c, s, root)
-    _pass(world, 2)                                  # m-x's s1 judged in a stretch that has ended
+    _pass(world, 2)  # m-x's s1 judged in a stretch that has ended
     assert not stretch.running(_map(root)) and _rewrite(root).get("lane_state")
     own = with_a_plan_ranked_above()
     assert [r["id"] for r, _ in stretch._ready(c, root, own)] == ["m-x", "m-y"], "the started one first"
@@ -405,7 +473,7 @@ def test_a_kill_between_the_writes_of_a_stretch_s_end_leaves_the_campaign_s_pace
     out = _stage("m-x.s1", "pass", {"region_us": 104.0, "gap_x_gate": 4.0}, [_artifact(root, 2)])
     d.apply_output(d.Run(c, s, root), out, 2)
     s.lessons.append(_row(2, "PROBE", "LEARN", "m-x.s1 — measured"))
-    s.iteration, s.null_streak = 2, 9                # what the stretch's own iteration did to the pace
+    s.iteration, s.null_streak = 2, 9  # what the stretch's own iteration did to the pace
     s.save(root / "session.json")
 
     # Killed after the pace was saved and before the map: the map is still the stretch's.
@@ -427,9 +495,13 @@ def test_a_kill_between_the_writes_of_a_stretch_s_end_leaves_the_campaign_s_pace
     monkeypatch.setattr(d, "save", real)
     again = CampaignState.load(root / "session.json")
     notes = []
-    monkeypatch.setattr(CampaignState, "apply_map_round",
-                        lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("killed before the note"))
-                        if "ended" in a[2] else notes.append(a))
+    monkeypatch.setattr(
+        CampaignState,
+        "apply_map_round",
+        lambda self, *a, **k: (
+            (_ for _ in ()).throw(RuntimeError("killed before the note")) if "ended" in a[2] else notes.append(a)
+        ),
+    )
     assert d.advance(c, again, root) is None
     doc = _map(root)
     assert not stretch.running(doc) and doc[stretch.RECORD] == {"last_end": 2, "count": 1}
@@ -492,8 +564,7 @@ def test_a_pack_s_default_lane_is_off_under_a_host_and_the_config_s_own_is_not(t
     assert stretch.mode(c) == "turns" and stretch.pack_off(c) is None, "the config asks: it is the run's own"
 
 
-def test_a_pack_s_default_lane_is_off_with_a_dealing_master_and_only_the_config_s_own_is_refused(tmp_path,
-                                                                                                monkeypatch):
+def test_a_pack_s_default_lane_is_off_with_a_dealing_master_and_only_the_config_s_own_is_refused(tmp_path, monkeypatch):
     root, c, s = _pack_default(tmp_path, monkeypatch)
     stretch.dealing(True)
     assert stretch.mode(c) == "off" and stretch.refusal(c, deals=True) is None
@@ -545,9 +616,18 @@ def test_stages_show_says_the_lane_s_group_between_stretches_and_in_a_turn(tmp_p
     assert "m-a had their turn; still to come: m-b, m-c" in shown
     # With what the lane found for a rewrite, the group is said first.
     (tmp_path / stretch.FOUND_DIR).mkdir()
-    (tmp_path / stretch.FOUND_DIR / "m-a.json").write_text(json.dumps(
-        {"rewrite": "m-a", "status": "plan", "stretches": 1, "last_stretch": {"from": 13, "to": 13}, "why": "S1 done",
-         "items": [{"id": "m-a.s1", "stage": "S1", "status": "done"}]}))
+    (tmp_path / stretch.FOUND_DIR / "m-a.json").write_text(
+        json.dumps(
+            {
+                "rewrite": "m-a",
+                "status": "plan",
+                "stretches": 1,
+                "last_stretch": {"from": 13, "to": 13},
+                "why": "S1 done",
+                "items": [{"id": "m-a.s1", "stage": "S1", "status": "done"}],
+            }
+        )
+    )
     shown = stages.show(tmp_path).splitlines()
     assert "the lane's group" in shown[1] and shown[2].startswith("rewrite m-a (plan): 1 stretch(es)")
     # A new round: none has had its turn.
@@ -560,8 +640,10 @@ def test_stages_show_says_the_lane_s_group_between_stretches_and_in_a_turn(tmp_p
     (tmp_path / stretch.FOUND_DIR / "m-a.json").unlink()
     assert "no lane here" in stages.show(tmp_path)
     # In a turn: the stretch's lane map holds the campaign's map, and says whose turn it is.
-    assert stages._group({stretch.RECORD: {stretch.GROUP: {"rewrites": ["m-a"], "formed": 3, "turned": ["m-a"]}}}) \
+    assert (
+        stages._group({stretch.RECORD: {stretch.GROUP: {"rewrites": ["m-a"], "formed": 3, "turned": ["m-a"]}}})
         == "the lane's group, formed at iteration 3: m-a. In the round that runs, m-a had their turn"
+    )
 
 
 def test_a_start_says_the_lane_s_verdict_and_warns_of_plans_no_lane_will_start(tmp_path, monkeypatch):
@@ -569,34 +651,35 @@ def test_a_start_says_the_lane_s_verdict_and_warns_of_plans_no_lane_will_start(t
     plans would never start; a lane that was on said nothing either until its first stretch. Every start now says
     which it is, and a map that holds planned rewrites with no lane to start them is warned of."""
     monkeypatch.setattr(stretch.modes, "_DEALS", [False])
-    root, c, _s = _world(tmp_path)                                   # the config asks for the lane
+    root, c, _s = _world(tmp_path)  # the config asks for the lane
     line, warning = stretch.says(c, root)
     assert line.startswith("kernel lane: on, asked for by the config (`kernel_lane: turns`)") and warning is None
     assert "after every 8 iterations on increments, up to 4 go to a ready rewrite" in line
     assert "past S3 a stretch runs until its items are judged" in line
 
     (tmp_path / "off").mkdir()
-    root, c, _s = _world(tmp_path / "off", mode="off")               # the config turns it off
+    root, c, _s = _world(tmp_path / "off", mode="off")  # the config turns it off
     line, warning = stretch.says(c, root)
     assert line == "kernel lane: off, as the config's policy says (`kernel_lane: off`)"
     assert warning.startswith("the map holds 1 planned rewrite(s) with 5 staged item(s), and no kernel lane runs")
     assert '"policy": {"kernel_lane": "turns"}' in warning, "what turns it on"
-    c.config["policy"] = {}                                          # nobody asks
+    c.config["policy"] = {}  # nobody asks
     line, warning = stretch.says(c, root)
     assert "neither the config's policy nor the pack asks for one" in line and "1 planned rewrite(s)" in warning
     assert stretch.says(c)[1] is None, "no session: no map to count"
 
     (tmp_path / "pack").mkdir()
-    root, c, _s = _pack_default(tmp_path / "pack", monkeypatch, mode="component")   # a host that gates every KEEP
+    root, c, _s = _pack_default(tmp_path / "pack", monkeypatch, mode="component")  # a host that gates every KEEP
     line, warning = stretch.says(c, root)
     assert line.startswith("the pack's kernel lane is off: this run's host gates every KEEP")
     assert "1 planned rewrite(s)" in warning
     (tmp_path / "pack2").mkdir()
-    root, c, _s = _pack_default(tmp_path / "pack2", monkeypatch)     # the pack's default, in a campaign of its own
+    root, c, _s = _pack_default(tmp_path / "pack2", monkeypatch)  # the pack's default, in a campaign of its own
     line, warning = stretch.says(c, root)
     assert "asked for by the pack" in line and warning is None
     assert "the master deals" not in line and stretch.says(c, root, deals=True)[0].startswith(
-        "the pack's kernel lane is off: this master deals its map")
+        "the pack's kernel lane is off: this master deals its map"
+    )
 
 
 def test_no_stretch_starts_while_the_session_has_no_bar(tmp_path, capsys):
@@ -604,22 +687,24 @@ def test_no_stretch_starts_while_the_session_has_no_bar(tmp_path, capsys):
     reached its tree stage in a session whose root was never measured had its kernel kept that way, and its A/B
     item passed on that KEEP. The lane waits for the campaign's first measured iteration."""
     root, c, s = _world(tmp_path)
-    s.baseline = s.best_metric = None                       # one process with no map set before the run
+    s.baseline = s.best_metric = None  # one process with no map set before the run
     assert not stretch.has_bar(s)
     assert d.advance(c, s, root) is None and not stretch.running(_map(root)), "no stretch"
     assert "the session has no bar yet" in capsys.readouterr().err
     assert stretch.takes_over(c, s, root, _map(root)) is False, "nor does the lane hold a map's own step up"
     assert stretch.next_forge(c, s, root, _map(root), 2) is None
-    s.baseline = s.best_metric = 101.0                      # an increment was measured: the bar
+    s.baseline = s.best_metric = 101.0  # an increment was measured: the bar
     assert stretch.has_bar(s) and stretch.takes_over(c, s, root, _map(root)) is True
     assert d.advance(c, s, root) is None and stretch.running(_map(root)), "the lane starts"
 
 
 # ── a rewrite whose served kernel is faster, and under the bar ───────────────────────────────────────────────────────
 
+
 def _to_two_reverts_under_the_bar(world, readings=(0.9, 1.3)):
     """A stretch through S1 to S4, then S5 served twice above the kept tree's reading and under the bar."""
     from arbor.tests.test_stages import SERVED_ON
+
     root, c, s = world
     d.advance(c, s, root)
     _pass(world, 2, "m-x.s1")
@@ -631,8 +716,15 @@ def _to_two_reverts_under_the_bar(world, readings=(0.9, 1.3)):
     d.advance(c, s, root)
     assert stretch.running(_map(root)), "past S3 the stretch goes on to its A/B"
     for it, pct in zip((6, 7), readings):
-        s.lessons.append(_row(it, "REVERT", "WIN", "m-x.c.s5 — the switch on",
-                              under_bar={"delta_pct": pct, "bar_pct": 2.0, "band_pct": 1.0}))
+        s.lessons.append(
+            _row(
+                it,
+                "REVERT",
+                "WIN",
+                "m-x.c.s5 — the switch on",
+                under_bar={"delta_pct": pct, "bar_pct": 2.0, "band_pct": 1.0},
+            )
+        )
         s.iteration = it
         d.advance(c, s, root)
     assert not stretch.running(_map(root))
@@ -643,12 +735,13 @@ def test_a_rewrite_whose_served_kernel_is_faster_and_under_the_bar_joins_the_sub
     """It closed `killed` with the rewrites that lost, and its kernel, correct and in the tree behind its switch, was
     never served again. The only forged gain a long campaign kept came from a bundle of such changes."""
     from arbor.directions import subfloor
+
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=2.0)
     rw = _to_two_reverts_under_the_bar(world)
     assert rw["status"] == "below_floor" and rw["closed_at"] == 7
     assert "m-x.c.s5 (S5) read under the bar" in rw["why"]
     assert "m-x joined the sub-floor bundle at +1.10 %" in rw["why"]
-    entry, = subfloor.open_entries(root)
+    (entry,) = subfloor.open_entries(root)
     assert (entry["id"], entry["speed_pct"], entry["estimate_pct"], entry["measured"]) == ("m-x", 1.1, 1.1, True)
     assert entry["iteration"] == rw["closed_at"], "filed at the iteration the stretch ended"
     assert "in the tree behind its switch `VLLM_X` since iteration 5: serve it with the switch on" in entry["ships"]
@@ -665,20 +758,33 @@ def test_a_mean_reading_inside_the_noise_band_stays_out_of_the_bundle(tmp_path):
     """Two readings above the kept tree's that average inside the band are not a gain the campaign measured: a
     bundle that added them up would be due on noise."""
     from arbor.directions import subfloor
+
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=2.0)
     rw = _to_two_reverts_under_the_bar(world, readings=(0.4, 0.6))
     assert rw["status"] == "below_floor", "it did not lose: it is not killed"
-    assert "its mean reading, +0.50 %, is inside the 1 % noise band, so it stays out of the sub-floor bundle" in rw["why"]
+    assert (
+        "its mean reading, +0.50 %, is inside the 1 % noise band, so it stays out of the sub-floor bundle" in rw["why"]
+    )
     assert subfloor.open_entries(root) == [] and subfloor.total(root) == 0
     # At the band's edge it is still inside; just over it, it joins.
     # Could not compare is not compared and passed: a stage whose rows named no band stays out too.
-    lane = {"directions": [{"id": "m-x.c.s5", "stage": "S5", "status": "below_floor",
-                            "evidence": {"iterations": [6, 7], "under_bar": [0.9, 1.3]}}]}
+    lane = {
+        "directions": [
+            {
+                "id": "m-x.c.s5",
+                "stage": "S5",
+                "status": "below_floor",
+                "evidence": {"iterations": [6, 7], "under_bar": [0.9, 1.3]},
+            }
+        ]
+    }
     said = stretch._join_bundle(stretch.Run(c, s, root), lane, "m-x", 7)
     assert "its readings named no noise band" in said and "stays out of the sub-floor bundle" in said
     assert subfloor.open_entries(root) == []
-    for name, readings, said in (("edge", (0.9, 1.1), "stays out of the sub-floor bundle"),
-                                 ("over", (0.9, 1.2), "joined the sub-floor bundle at +1.05 %")):
+    for name, readings, said in (
+        ("edge", (0.9, 1.1), "stays out of the sub-floor bundle"),
+        ("over", (0.9, 1.2), "joined the sub-floor bundle at +1.05 %"),
+    ):
         (tmp_path / name).mkdir()
         world = _world(tmp_path / name, subfloor_bundle_pct=2.0)
         assert said in _to_two_reverts_under_the_bar(world, readings=readings)["why"], name
@@ -686,25 +792,47 @@ def test_a_mean_reading_inside_the_noise_band_stays_out_of_the_bundle(tmp_path):
 
 def test_without_a_bundle_such_a_rewrite_closes_below_floor_and_says_it_ends_there(tmp_path):
     from arbor.directions import subfloor
+
     world = root, c, s = _world(tmp_path)
     rw = _to_two_reverts_under_the_bar(world)
     assert rw["status"] == "below_floor" and "the campaign keeps no sub-floor bundle, so it ends here" in rw["why"]
     assert subfloor.open_entries(root) == []
     # And a stop rule's below_floor, with no served reading, is a rewrite that was killed, as it always was.
-    lane = {"directions": [{"id": "m-x.s1", "stage": "S1", "status": "below_floor", "why": "the gap is under the gate",
-                            "evidence": {"iterations": [2]}}]}
+    lane = {
+        "directions": [
+            {
+                "id": "m-x.s1",
+                "stage": "S1",
+                "status": "below_floor",
+                "why": "the gap is under the gate",
+                "evidence": {"iterations": [2]},
+            }
+        ]
+    }
     assert stretch._settled(lane)[0] == "killed"
 
 
 # ── an entry filed on a first sample, and the second ─────────────────────────────────────────────────────────────────
 
+
 def _second(world, of, at, decision, mean):
     """Iteration ``at``, the revisit of iteration ``of``: its row as the loop books a second sample, saved."""
     root, _c, s = world
-    s.lessons.append(_row(at, decision, "WIN", "m-x.c.s5 — the switch on",
-                          samples={"first_delta_pct": 1.6, "second_delta_pct": 2 * mean - 1.6,
-                                   "mean_delta_pct": mean, "bar_pct": 2.0},
-                          **({"booked": True} if decision == "KEEP" else {})))
+    s.lessons.append(
+        _row(
+            at,
+            decision,
+            "WIN",
+            "m-x.c.s5 — the switch on",
+            samples={
+                "first_delta_pct": 1.6,
+                "second_delta_pct": 2 * mean - 1.6,
+                "mean_delta_pct": mean,
+                "bar_pct": 2.0,
+            },
+            **({"booked": True} if decision == "KEEP" else {}),
+        )
+    )
     s.iteration = at
     s.save(root / "session.json")
     return stretch.second_sample(root, of, {"iteration": at, "decision": decision})
@@ -712,6 +840,7 @@ def _second(world, of, at, decision, mean):
 
 def _joined(tmp_path, readings=(1.6, 1.8)):
     from arbor.directions import subfloor
+
     world = _world(tmp_path, subfloor_bundle_pct=4.0)
     assert _to_two_reverts_under_the_bar(world, readings=readings)["status"] == "below_floor"
     [entry] = subfloor.open_entries(world[0])
@@ -722,6 +851,7 @@ def test_an_entry_follows_its_second_sample(tmp_path):
     """A reading close under the bar is queued for a second sample, and the lane's stage counts its REVERT at
     once: the rewrite joined on a sample the gate says settles nothing, and nothing touched the entry after."""
     from arbor.directions import subfloor
+
     # Kept: the change is in the kept tree. Left open, the entry counted toward a bundle of what is already served.
     (tmp_path / "kept").mkdir()
     world, entry = _joined(tmp_path / "kept")
@@ -758,11 +888,19 @@ def test_an_entry_follows_its_second_sample(tmp_path):
 
 def test_a_revisit_s_close_carries_the_second_sample_to_the_bundle(tmp_path):
     from arbor.directions import revisit, subfloor
+
     world, _ = _joined(tmp_path)
     root, _c, s = world
-    s.lessons.append(_row(9, "KEEP", "WIN", "m-x.c.s5 — the switch on", booked=True,
-                          samples={"first_delta_pct": 1.6, "second_delta_pct": 2.6, "mean_delta_pct": 2.1,
-                                   "bar_pct": 2.0}))
+    s.lessons.append(
+        _row(
+            9,
+            "KEEP",
+            "WIN",
+            "m-x.c.s5 — the switch on",
+            booked=True,
+            samples={"first_delta_pct": 1.6, "second_delta_pct": 2.6, "mean_delta_pct": 2.1, "bar_pct": 2.0},
+        )
+    )
     s.iteration = 9
     s.save(root / "session.json")
     (root / revisit.FILE).write_text(json.dumps({"iteration": 9, "of": 6, "accepted": True}))
@@ -774,18 +912,32 @@ def test_two_designs_in_one_plan_settle_the_same_in_either_order():
     """A plan may hold two designs. The first item that was not done decided, so one design killed at its gap
     stage before the other's booked stage read under the bar gave `killed`, and the other order `below_floor`."""
     a = {"id": "m-x.a.s3", "stage": "S3", "status": "killed", "why": "the gap is under the gate"}
-    b = {"id": "m-x.b.s5", "stage": "S5", "status": "below_floor", "why": "read above the kept tree twice",
-         "evidence": {"iterations": [8, 9], "under_bar": [1.6, 1.8], "band_pct": 1.0}}
+    b = {
+        "id": "m-x.b.s5",
+        "stage": "S5",
+        "status": "below_floor",
+        "why": "read above the kept tree twice",
+        "evidence": {"iterations": [8, 9], "under_bar": [1.6, 1.8], "band_pct": 1.0},
+    }
     for items in ([a, b], [b, a]):
         status, why = stretch._settled({"directions": items})
         assert status == "below_floor" and why.startswith("m-x.b.s5 (S5) read under the bar")
 
 
 def test_a_plan_with_no_tree_stage_ships_its_change_and_one_sample_is_said(tmp_path):
-    lane = {"directions": [{"id": "m-x.c.s5", "stage": "S5", "status": "below_floor",
-                            "evidence": {"iterations": [6], "under_bar": [1.6], "band_pct": 1.0}}]}
+    lane = {
+        "directions": [
+            {
+                "id": "m-x.c.s5",
+                "stage": "S5",
+                "status": "below_floor",
+                "evidence": {"iterations": [6], "under_bar": [1.6], "band_pct": 1.0},
+            }
+        ]
+    }
     root, c, s = _world(tmp_path, subfloor_bundle_pct=4.0)
     from arbor.directions import subfloor
+
     said = stretch._join_bundle(stretch.Run(c, s, root), lane, "m-x", 6)
     [entry] = subfloor.open_entries(root)
     assert "the change of m-x.c.s5, reverted at iteration 6" in entry["ships"] and "behind its switch" not in said
@@ -798,6 +950,7 @@ def test_a_rewrite_whose_booked_stage_is_stopped_after_one_reading_under_the_bar
     turn's own text calls it a sub-floor bundle member. A stop after such a reading files it."""
     from arbor.directions import subfloor
     from arbor.tests.test_stages import SERVED_ON
+
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=25.0)
     d.advance(c, s, root)
     _pass(world, 2, "m-x.s1")
@@ -807,8 +960,15 @@ def test_a_rewrite_whose_booked_stage_is_stopped_after_one_reading_under_the_bar
     s.lessons.append(_row(5, "KEEP", "FIX", "m-x.c.s4", switches=SERVED_ON))
     s.iteration = 5
     d.advance(c, s, root)
-    s.lessons.append(_row(6, "REVERT", "WIN", "m-x.c.s5 — the switch on",
-                          under_bar={"delta_pct": 12.34, "bar_pct": 25.0, "band_pct": 1.0}))
+    s.lessons.append(
+        _row(
+            6,
+            "REVERT",
+            "WIN",
+            "m-x.c.s5 — the switch on",
+            under_bar={"delta_pct": 12.34, "bar_pct": 25.0, "band_pct": 1.0},
+        )
+    )
     s.iteration = 6
     d.advance(c, s, root)
     assert stretch.running(_map(root)), "one attempt of two: the stretch goes on"
@@ -820,7 +980,7 @@ def test_a_rewrite_whose_booked_stage_is_stopped_after_one_reading_under_the_bar
     rw = _rewrite(root)
     assert rw["status"] == "below_floor" and rw["closed_at"] == 7, rw["why"]
     assert "m-x joined the sub-floor bundle at +12.34 %" in rw["why"]
-    entry, = subfloor.open_entries(root)
+    (entry,) = subfloor.open_entries(root)
     assert (entry["id"], entry["speed_pct"], entry["measured"], entry["readings"]) == ("m-x", 12.34, True, [12.34])
     assert entry["basis"].endswith("+12.34 %; one sample")
     assert "in the tree behind its switch `VLLM_X` since iteration 5" in entry["ships"]
@@ -836,8 +996,9 @@ def test_a_plan_named_by_a_relative_path_is_read_from_the_dossier_under_the_tree
     from arbor import chapters
 
     tree = Path(arbor.__file__).resolve().parent.parent
-    campaign = SimpleNamespace(config={"dossier": "a-model-on-a-card"}, pack=SimpleNamespace(name="a-pack"),
-                               identity="")
+    campaign = SimpleNamespace(
+        config={"dossier": "a-model-on-a-card"}, pack=SimpleNamespace(name="a-pack"), identity=""
+    )
     got = stretch.plan_file(campaign, tmp_path, {"plan": "kernel-plans/11.u1-plan-x.md"})
     assert got == tree / chapters.DOSSIER_ROOT / "a-model-on-a-card" / "kernel-plans" / "11.u1-plan-x.md"
     assert (tree / "arbor" / "tests").is_dir() and not got.is_relative_to(tree / "arbor")

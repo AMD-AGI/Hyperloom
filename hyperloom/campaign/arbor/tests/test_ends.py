@@ -31,6 +31,7 @@ def _fields(doc: dict) -> dict:
 
 # ── the record, then end ─────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_standalone_run_writes_its_exit_record_and_then_fires_end(tmp_path, monkeypatch):
     """A standalone run writes exit.json, as a host's does, and no component_exit.json; ``end`` fires after it, with
     its fields, so an ``end`` callback (the KB export) reads the record of the run it was called for."""
@@ -39,8 +40,11 @@ def test_a_standalone_run_writes_its_exit_record_and_then_fires_end(tmp_path, mo
     config["callbacks"] = {"end": [["notify-end"]]}
     cfg.write_text(json.dumps(config))
     seen: list = []
-    monkeypatch.setattr(triggers, "SPAWN", lambda argv, **kw: seen.append((argv, component.read_exit(session),
-                                                                           json.loads(kw["env"]["ARBOR_EVENT_JSON"]))))
+    monkeypatch.setattr(
+        triggers,
+        "SPAWN",
+        lambda argv, **kw: seen.append((argv, component.read_exit(session), json.loads(kw["env"]["ARBOR_EVENT_JSON"]))),
+    )
     stub(monkeypatch, ws, session, [Turn(), Turn()])
 
     assert run(cfg, 2) == 0
@@ -71,8 +75,11 @@ def test_a_rolling_hand_off_writes_handed_off_and_fires_end_with_no_time_for_a_b
     session = tmp_path / "s"
     session.mkdir()
     fired: list = []
-    s = SimpleNamespace(session_dir=session, state_path=session / "session.json",
-                        fire=lambda event, at=None, budget_s=None, **kw: fired.append((event, budget_s, kw)))
+    s = SimpleNamespace(
+        session_dir=session,
+        state_path=session / "session.json",
+        fire=lambda event, at=None, budget_s=None, **kw: fired.append((event, budget_s, kw)),
+    )
 
     assert master.handed_off(s, 75) == 75
 
@@ -101,7 +108,7 @@ def test_a_sigterm_after_the_record_leaves_it_standing(tmp_path):
 
     def end(rec):
         during.append(component._heartbeat is r.heartbeat)
-        r._on_sigterm(15, None)                 # neither Terminated nor a new record
+        r._on_sigterm(15, None)  # neither Terminated nor a new record
         during.append(component.read_exit(session)["reason"])
 
     assert r.finish("done", "STOP", then=end) == 0
@@ -112,14 +119,15 @@ def test_a_sigterm_after_the_record_leaves_it_standing(tmp_path):
 
 # ── a refusal ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("hosted", [False, True])
 def test_a_refused_start_clears_the_record_of_the_run_before_it(tmp_path, monkeypatch, hosted):
     cfg, session, _ws = world(tmp_path, component_mode=hosted)
     session.mkdir(parents=True)
     for name in (component.EXIT_RECORD, component.EXIT_FILE):
-        (session / name).write_text('{"reason": "done"}')        # the run before
+        (session / name).write_text('{"reason": "done"}')  # the run before
     config = json.loads(cfg.read_text())
-    config["callbacks"] = {"kept": ["notify"]}                    # no such event: refused
+    config["callbacks"] = {"kept": ["notify"]}  # no such event: refused
     cfg.write_text(json.dumps(config))
     monkeypatch.delenv("ARBOR_ROLL", raising=False)
 
@@ -132,6 +140,7 @@ def test_a_refused_start_clears_the_record_of_the_run_before_it(tmp_path, monkey
 
 
 # ── --split processes ───────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _split_world(tmp_path, monkeypatch, before_worker=None):
     """test_roles' mapping campaign, ``arbor run --split processes`` running each command in this process;
@@ -166,13 +175,18 @@ def test_a_worker_that_pauses_exits_76_and_the_split_run_stops_there(tmp_path, m
     assert calls == ["master", "worker"]
     told = roles.load(session, roles.EXIT_FILE)
     assert (told["side"], told["outcome"], told["reason"]) == ("worker", roles.REPORTED, "paused")
-    assert _fields(component.read_exit(session)) == {"reason": "paused", "code": 76, "outcome": "paused",
-                                                     "resumable": True}
+    assert _fields(component.read_exit(session)) == {
+        "reason": "paused",
+        "code": 76,
+        "outcome": "paused",
+        "resumable": True,
+    }
     assert [e["outcome"] for e in _ends(session)] == ["handed_over", "paused"], "an end per command"
 
 
-def test_a_worker_whose_model_was_unreachable_stops_the_split_run_until_a_restart_resumes_it(tmp_path, monkeypatch,
-                                                                                               capsys):
+def test_a_worker_whose_model_was_unreachable_stops_the_split_run_until_a_restart_resumes_it(
+    tmp_path, monkeypatch, capsys
+):
     """Standalone, ``unreachable`` exits 0 and its record says resumable: the split run stops there, as a host's does
     on its exit 3, instead of going on into the master while the model is away. Started again, the run resumes."""
     from arbor.tests.test_roles import RUN
@@ -191,8 +205,12 @@ def test_a_worker_whose_model_was_unreachable_stops_the_split_run_until_a_restar
 
     assert driver.main(split) == 0
     assert calls == ["master", "worker"] and ran == [1, 2, 3]
-    assert _fields(component.read_exit(session)) == {"reason": "unreachable", "code": 0, "outcome": "resumable",
-                                                     "resumable": True}
+    assert _fields(component.read_exit(session)) == {
+        "reason": "unreachable",
+        "code": 0,
+        "outcome": "resumable",
+        "resumable": True,
+    }
 
     assert driver.main(split) == 0
     assert "Resumed after the model could not be reached" in capsys.readouterr().out
@@ -202,6 +220,7 @@ def test_a_worker_whose_model_was_unreachable_stops_the_split_run_until_a_restar
 
 
 # ── what reads end ──────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_trigger_skill_on_end_runs_at_the_campaign_s_end_only(tmp_path, monkeypatch):
     from arbor.tests.test_triggers import _campaign, _Spawn
@@ -213,14 +232,19 @@ def test_a_trigger_skill_on_end_runs_at_the_campaign_s_end_only(tmp_path, monkey
     monkeypatch.setattr(triggers, "RUN", run_)
     campaign = _campaign(tmp_path, load=("collector",))
 
-    triggers.fire(lifecycle.Scene(campaign, session, tmp_path, "/cfg.json"), "end", 4, reason="reported",
-                  outcome="handed_over")
+    triggers.fire(
+        lifecycle.Scene(campaign, session, tmp_path, "/cfg.json"), "end", 4, reason="reported", outcome="handed_over"
+    )
     assert spawn.calls == []
     skipped = [e for e in _journal(session) if e["kind"] == "trigger"]
     assert [(e["name"], e["status"]) for e in skipped] == [("collector", "skipped")]
     assert "handed_over, not the campaign's" in skipped[0]["reason"]
 
-    for outcome in ("finished", "broken", "needs_person", None):     # None: an end written before 2.3
-        triggers.fire(lifecycle.Scene(campaign, session, tmp_path, "/cfg.json"), "end", 5,
-                      **({"outcome": outcome} if outcome else {}))
+    for outcome in ("finished", "broken", "needs_person", None):  # None: an end written before 2.3
+        triggers.fire(
+            lifecycle.Scene(campaign, session, tmp_path, "/cfg.json"),
+            "end",
+            5,
+            **({"outcome": outcome} if outcome else {}),
+        )
     assert len(spawn.calls) == 4

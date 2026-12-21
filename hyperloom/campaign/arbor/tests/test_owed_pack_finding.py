@@ -18,8 +18,13 @@ def _skill(root: Path, name: str, arbor: str) -> None:
     path = root / ".claude" / "skills" / name
     path.mkdir(parents=True)
     (path / "SKILL.md").write_text(
-        "---\nname: " + name + "\ndescription: \"a skill for the test\"\nmetadata:\n  arbor:\n"
-        + textwrap.indent(textwrap.dedent(arbor).strip("\n"), "    ") + "\n---\nbody\n", encoding="utf-8")
+        "---\nname: "
+        + name
+        + '\ndescription: "a skill for the test"\nmetadata:\n  arbor:\n'
+        + textwrap.indent(textwrap.dedent(arbor).strip("\n"), "    ")
+        + "\n---\nbody\n",
+        encoding="utf-8",
+    )
 
 
 def _world(tmp_path: Path) -> dict:

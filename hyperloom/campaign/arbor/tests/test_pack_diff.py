@@ -77,8 +77,9 @@ def test_nearest_places_each_pack_by_the_pack_it_changed_least(tmp_path):
 
 def test_the_command_prints_the_diff_and_the_tree_s_copies_differ_as_they_say():
     def run(*args):
-        return subprocess.run([sys.executable, "-m", "arbor.pack", "diff", *args], capture_output=True, text=True,
-                              cwd=ROOT)
+        return subprocess.run(
+            [sys.executable, "-m", "arbor.pack", "diff", *args], capture_output=True, text=True, cwd=ROOT
+        )
 
     found = json.loads(run("serving-qwen", "serving", "--json").stdout)
     assert found["schema"] == "arbor.pack_diff/1" and found["files"]["changed"] == ["validator/correctness.sh"]

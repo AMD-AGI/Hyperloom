@@ -88,13 +88,25 @@ _FACTS = forge_adapters.facts()
 #: The least the default adapter's command must be told for a forge to start (``least_minutes``): under it the
 #: adapter's program runs no iteration, and the forge spends its stage's attempt. The adapter states the number.
 ADAPTER_LEAST_MINUTES = float(_FACTS.LEAST_MINUTES)
-DEFAULT_COMMAND = ("python3 {adapter} --task {task} --workspace {workspace} --item {item} --report {report} "
-                   "--minutes {minutes}")
+DEFAULT_COMMAND = (
+    "python3 {adapter} --task {task} --workspace {workspace} --item {item} --report {report} --minutes {minutes}"
+)
 #: What a forge's own agent may need from this process's environment, passed by name.
-PASS_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
-            "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_MODEL", "FORGE_AGENT_BACKEND",
-            "FORGE_AGENT_CLI", "FORGE_KERNEL_BACKEND", "GPU_TARGET", "KERNEL_AGENTS_PROVIDER",
-            "KERNEL_AGENTS_MODEL")
+PASS_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_MODEL",
+    "FORGE_AGENT_BACKEND",
+    "FORGE_AGENT_CLI",
+    "FORGE_KERNEL_BACKEND",
+    "GPU_TARGET",
+    "KERNEL_AGENTS_PROVIDER",
+    "KERNEL_AGENTS_MODEL",
+)
 POLL_S = 10.0
 #: How long a forge has to end after its SIGTERM before its card is given up.
 STOP_WAIT_S = 120.0
@@ -112,6 +124,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 # ── the knob and the block ───────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _said(source) -> str | None:
     value = source.get(KNOB) if isinstance(source, dict) else getattr(source, KNOB, None)
@@ -139,8 +152,10 @@ def settings(config: dict) -> dict:
         minutes = float(block.get("minutes") or DEFAULT_MINUTES)
     except (TypeError, ValueError):
         minutes = DEFAULT_MINUTES
-    return {"command": str(block.get("command") or DEFAULT_COMMAND),
-            "minutes": minutes if minutes > 0 and math.isfinite(minutes) else DEFAULT_MINUTES}
+    return {
+        "command": str(block.get("command") or DEFAULT_COMMAND),
+        "minutes": minutes if minutes > 0 and math.isfinite(minutes) else DEFAULT_MINUTES,
+    }
 
 
 def profiled(config: dict) -> bool:
@@ -148,7 +163,7 @@ def profiled(config: dict) -> bool:
     if not default_adapter(config):
         return False
     try:
-        return "--profiling" in shlex.split(settings(config)["command"].strip()[len(DEFAULT_COMMAND):])
+        return "--profiling" in shlex.split(settings(config)["command"].strip()[len(DEFAULT_COMMAND) :])
     except ValueError:
         return False
 
@@ -202,14 +217,17 @@ def _policy_refusals(config: dict, pack_policy) -> list[str]:
 
 def _not_minutes(value) -> bool:
     """Whether a value the block says is something other than a number of minutes above 0."""
-    return value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
-                                  or not math.isfinite(value) or value <= 0)
+    return value is not None and (
+        isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
+    )
 
 
 def _block_refusals(block: dict) -> list[str]:
     """What the block says wrongly before its command is read: a key Arbor does not read, a time that is not one."""
-    out = [f"`{BLOCK}.{key}` is not a key Arbor reads ({', '.join(BLOCK_KEYS)})"
-           for key in sorted(set(block) - set(BLOCK_KEYS))]
+    out = [
+        f"`{BLOCK}.{key}` is not a key Arbor reads ({', '.join(BLOCK_KEYS)})"
+        for key in sorted(set(block) - set(BLOCK_KEYS))
+    ]
     for key in ("minutes", "least_minutes"):
         said = block.get(key)
         if _not_minutes(said):
@@ -228,8 +246,10 @@ def refusals(config: dict, pack_policy=None) -> list[str]:
     out += _block_refusals(block)
     command = block.get("command")
     if command is not None and (not isinstance(command, str) or "{report}" not in command):
-        out.append(f"`{BLOCK}.command` must be a command with `{{report}}` in it: the stage is judged from the "
-                   f"report the command writes there")
+        out.append(
+            f"`{BLOCK}.command` must be a command with `{{report}}` in it: the stage is judged from the "
+            f"report the command writes there"
+        )
     elif not out and default_adapter(config):
         out += _flag_refusals(config)
     if not out:
@@ -247,6 +267,7 @@ def _cap_refusals(config: dict, pack_policy=None) -> list[str]:
         return []
     try:
         from arbor import component
+
         cap = component.phase_cap_s(config, "agent")
         least = least_minutes(config)
     except Exception:  # a cap that cannot be read refuses nothing
@@ -255,10 +276,12 @@ def _cap_refusals(config: dict, pack_policy=None) -> list[str]:
     if cap is None or least <= 0 or command_minutes(cap) >= least:
         return []
     need = int(-(-least_seconds(config) // _MINUTE_S))
-    return [f"the agent phase is capped at {cap / _MINUTE_S:g} min (`component.phase_minutes.agent`, or the host's own "
-            f"default) and a forge runs inside it: its command would be told {command_minutes(cap)} min, under the "
-            f"{least:g} a forge starts with, in every job, so no forge of this campaign could start. Give the agent "
-            f"phase {need} min or more, or turn the forge off (`policy.{KNOB}: {OFF}`)"]
+    return [
+        f"the agent phase is capped at {cap / _MINUTE_S:g} min (`component.phase_minutes.agent`, or the host's own "
+        f"default) and a forge runs inside it: its command would be told {command_minutes(cap)} min, under the "
+        f"{least:g} a forge starts with, in every job, so no forge of this campaign could start. Give the agent "
+        f"phase {need} min or more, or turn the forge off (`policy.{KNOB}: {OFF}`)"
+    ]
 
 
 def _least_refusals(config: dict) -> list[str]:
@@ -271,10 +294,12 @@ def _least_refusals(config: dict) -> list[str]:
     need = int(-(-least_seconds(config) // _MINUTE_S))
     block = (config or {}).get(BLOCK)
     own = isinstance(block, dict) and block.get("least_minutes") is not None
-    return [f"`{BLOCK}.minutes` is {opts['minutes']:g}: the command would be told {told} min, under the {least:g} a "
-            f"forge starts with ({'`' + BLOCK + '.least_minutes`' if own else 'the least of the default command'}), "
-            f"so no forge of this campaign could start. Give `{BLOCK}.minutes` {need} or more"
-            + ("" if own else f", or say a lower `{BLOCK}.least_minutes`")]
+    return [
+        f"`{BLOCK}.minutes` is {opts['minutes']:g}: the command would be told {told} min, under the {least:g} a "
+        f"forge starts with ({'`' + BLOCK + '.least_minutes`' if own else 'the least of the default command'}), "
+        f"so no forge of this campaign could start. Give `{BLOCK}.minutes` {need} or more"
+        + ("" if own else f", or say a lower `{BLOCK}.least_minutes`")
+    ]
 
 
 #: The flags the default adapter takes after the default command (its ``OPTIONAL``), and the hours a call must be
@@ -290,17 +315,23 @@ def _flag_refusals(config: dict) -> list[str]:
     profiles only a call of MORE than two hours: at 130 it gets exactly two, and runs static-only without a word."""
     opts = settings(config)
     try:
-        tail = shlex.split(opts["command"].strip()[len(DEFAULT_COMMAND):])
+        tail = shlex.split(opts["command"].strip()[len(DEFAULT_COMMAND) :])
     except ValueError as exc:
         return [f"`{BLOCK}.command` does not parse after the default command: {exc}"]
-    out = [f"`{BLOCK}.command` adds {flag!r} to the default command, which the adapter does not take (it takes "
-           f"{', '.join(ADAPTER_FLAGS)})" for flag in tail if flag not in ADAPTER_FLAGS]
+    out = [
+        f"`{BLOCK}.command` adds {flag!r} to the default command, which the adapter does not take (it takes "
+        f"{', '.join(ADAPTER_FLAGS)})"
+        for flag in tail
+        if flag not in ADAPTER_FLAGS
+    ]
     told = command_minutes(opts["minutes"] * _MINUTE_S)
     if PROFILE_OVER_HOURS is not None and "--profiling" in tail and told / _HOUR_MIN <= PROFILE_OVER_HOURS:
         least = int(PROFILE_OVER_HOURS * _HOUR_MIN + MARGIN_S / _MINUTE_S) + 1
-        out.append(f"`{BLOCK}.command` asks for --profiling and `{BLOCK}.minutes` is {opts['minutes']:g}: the adapter "
-                   f"is told {told} min, and KernelForge profiles only a call of more than {PROFILE_OVER_HOURS:g} "
-                   f"hours. Give `{BLOCK}.minutes` {least} or more, or leave --profiling out")
+        out.append(
+            f"`{BLOCK}.command` asks for --profiling and `{BLOCK}.minutes` is {opts['minutes']:g}: the adapter "
+            f"is told {told} min, and KernelForge profiles only a call of more than {PROFILE_OVER_HOURS:g} "
+            f"hours. Give `{BLOCK}.minutes` {least} or more, or leave --profiling out"
+        )
     return out
 
 
@@ -312,8 +343,10 @@ def usable(config: dict) -> str | None:
     container = (config or {}).get("docker_container") or ws.HOST
     program = _FACTS.PROGRAM
     if quiet(container, ["python3", "-c", f"import {program}"]) != 0:
-        return (f"{_FACTS.PROGRAM_NAME} is not installed where the campaign's work runs "
-                f"(`python3 -c 'import {program}'` fails)")
+        return (
+            f"{_FACTS.PROGRAM_NAME} is not installed where the campaign's work runs "
+            f"(`python3 -c 'import {program}'` fails)"
+        )
     return None
 
 
@@ -334,6 +367,7 @@ def carried(session_dir, task: dict | None) -> str | None:
     if not reference:
         return None
     from arbor import checkpoints
+
     home = where(session_dir) / _safe(str(reference))
     try:
         mark = json.loads((home / checkpoints.FORGE_CARRIED).read_text(encoding=_UTF8))
@@ -348,13 +382,16 @@ def carried(session_dir, task: dict | None) -> str | None:
     if home.name not in listed:
         return None
     parent = Path(str(mark.get("parent") or "")).name or "its parent"
-    return (f"the forge's directory {DIR}/{home.name} is another run's: this session is a fork, and it carried the "
-            f"directory from {parent} as that session had it when the fork was made (after checkpoint "
-            f"{mark.get('checkpoint')}), not as at the checkpoint. No forge starts from it in this session, and the "
-            f"directory is not a turn's to change or remove: it stays as it is")
+    return (
+        f"the forge's directory {DIR}/{home.name} is another run's: this session is a fork, and it carried the "
+        f"directory from {parent} as that session had it when the fork was made (after checkpoint "
+        f"{mark.get('checkpoint')}), not as at the checkpoint. No forge starts from it in this session, and the "
+        f"directory is not a turn's to change or remove: it stays as it is"
+    )
 
 
 # ── a command on one card, and its stop ──────────────────────────────────────────────────────────────────────────────
+
 
 def quiet(container: str, argv: list[str], workdir: str | None = None) -> int:
     try:
@@ -363,7 +400,7 @@ def quiet(container: str, argv: list[str], workdir: str | None = None) -> int:
         return 1
 
 
-MASKS = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")     # what a host's lease is said in
+MASKS = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")  # what a host's lease is said in
 
 
 def physical_card(card: int, environ=None, gpu_ids=None) -> int | None:
@@ -386,15 +423,15 @@ def physical_card(card: int, environ=None, gpu_ids=None) -> int | None:
 
     Only a run whose masks are a host's lease asks (``lease_of``)."""
     from arbor.execute import watch
+
     env = os.environ if environ is None else environ
-    ids = watch.physical_gpu_ids(gpu_ids, {}) if gpu_ids is not None else None      # the list, parsed, no masks
+    ids = watch.physical_gpu_ids(gpu_ids, {}) if gpu_ids is not None else None  # the list, parsed, no masks
     if ids and card in ids:
         real = watch.physical_gpu_ids(ids, env)
         got = [real[ids.index(card)]] if real else None
     else:
         got = watch.physical_gpu_ids([card], env)
     return got[0] if got else None
-
 
 
 def lease_of(config, card: int):
@@ -408,6 +445,7 @@ def lease_of(config, card: int):
     ``docker exec``: ``gpu_ids`` are the node's cards. A forge mapped there through whatever the launching shell had
     set would run beside a server that is not mapped, on a card that is not the campaign's."""
     from arbor import component
+
     if not component.server_on_host(config):
         return None
     raw = getattr(config, "config", config) or {}
@@ -429,8 +467,9 @@ class Launch:
 AS_WRITTEN = Launch()
 
 
-def launch_argv(container: str, workdir: str, command: str, card: int,
-                how: Launch = AS_WRITTEN) -> tuple[list[str], str | None, dict]:
+def launch_argv(
+    container: str, workdir: str, command: str, card: int, how: Launch = AS_WRITTEN
+) -> tuple[list[str], str | None, dict]:
     """(argv, cwd, env) of one command: its pid written where it runs first (``how.pid_file``, by default
     ``<workdir>.pid``), one card, credentials by name.
 
@@ -483,6 +522,7 @@ def card_answers(container: str, card: int) -> bool:
 
 
 # ── one forge of one item ────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def where(session_dir) -> Path:
     return Path(session_dir) / DIR
@@ -537,8 +577,9 @@ def _task_sources(task: dict, session: Path) -> list[Path]:
     out = []
     for name in task.get("artifacts") or []:
         src = Path(str(name))
-        out.append(src if src.is_absolute() else
-                   next((p for p in (session / src, base / src) if p.exists()), base / src))
+        out.append(
+            src if src.is_absolute() else next((p for p in (session / src, base / src) if p.exists()), base / src)
+        )
     return out
 
 
@@ -562,14 +603,18 @@ def startable(config: dict, session_dir, task: dict | None) -> str | None:
         return None
     said = "the reference stage's artifacts hold " + ", ".join(sorted(files)[:8])
     if TASK_DRIVER not in files:
-        return (f"the forge's task has no `{TASK_DRIVER}`: {said}. KernelForge starts from a kernel file "
-                f"(`<op>_kernel.py`), `{TASK_DRIVER}`, `graph_harness.py` and `program.md` "
-                f"(the kernels skill's forge.md)")
+        return (
+            f"the forge's task has no `{TASK_DRIVER}`: {said}. KernelForge starts from a kernel file "
+            f"(`<op>_kernel.py`), `{TASK_DRIVER}`, `graph_harness.py` and `program.md` "
+            f"(the kernels skill's forge.md)"
+        )
     named = sorted(f for f in files if f.endswith("_kernel.py"))
     kernels = named or sorted(f for f in files if f.endswith(".py") and f not in TASK_NOT_KERNEL)
     if len(kernels) != 1:
-        return (f"the forge's task must hold one kernel file (`<op>_kernel.py`) beside `{TASK_DRIVER}`: found "
-                f"{', '.join(kernels) or 'none'}")
+        return (
+            f"the forge's task must hold one kernel file (`<op>_kernel.py`) beside `{TASK_DRIVER}`: found "
+            f"{', '.join(kernels) or 'none'}"
+        )
     return None
 
 
@@ -659,9 +704,17 @@ class _Forge:
         self.proc, self.out, self.result = None, None, None
 
     def end(self, status: str, why: str, **more) -> dict:
-        self.result = {"status": status, "why": why, "seconds": round(time.time() - self.t0, 1),
-                       "workspace": str(self.home / _WORKSPACE_DIR), "report": None, "sha256": None, "measured": {},
-                       "artifacts": [], **more}
+        self.result = {
+            "status": status,
+            "why": why,
+            "seconds": round(time.time() - self.t0, 1),
+            "workspace": str(self.home / _WORKSPACE_DIR),
+            "report": None,
+            "sha256": None,
+            "measured": {},
+            "artifacts": [],
+            **more,
+        }
         if status != DONE:
             self.mine.mkdir(parents=True, exist_ok=True)
             _write(self.mine / "last.json", {**self.result, "item": self.item["id"], "iteration": self.iteration})
@@ -682,8 +735,7 @@ class _Forge:
         prior = record(self.session, self.item["id"])
         if not (prior and prior.get("iteration") == self.iteration and verified(prior)):
             return False
-        self.result = {"status": DONE, "why": "forged earlier in this iteration",
-                       **{k: prior.get(k) for k in _CARRIED}}
+        self.result = {"status": DONE, "why": "forged earlier in this iteration", **{k: prior.get(k) for k in _CARRIED}}
         return True
 
     def _staged(self) -> bool:
@@ -706,14 +758,19 @@ class _Forge:
                 self.end(FAILED, f"the forge's adapter is not in this Arbor ({ADAPTER.name}): {exc}")
                 return None
         self.report.unlink(missing_ok=True)
-        there = lambda p: shlex.quote(seen(self.config, self.session, p))     # noqa: E731
+        there = lambda p: shlex.quote(seen(self.config, self.session, p))  # noqa: E731
         left = max(60.0, self.deadline - time.time())
         try:
             return opts["command"].format(
-                task=there(self.home / _TASK_DIR), workspace=there(self.home / _WORKSPACE_DIR),
-                item=there(self.mine / "item.json"), report=there(self.report), adapter=there(adapter),
-                stage=shlex.quote(str(self.item.get("stage") or "")), card=self.card,
-                minutes=command_minutes(min(opts["minutes"] * _MINUTE_S, left)))
+                task=there(self.home / _TASK_DIR),
+                workspace=there(self.home / _WORKSPACE_DIR),
+                item=there(self.mine / "item.json"),
+                report=there(self.report),
+                adapter=there(adapter),
+                stage=shlex.quote(str(self.item.get("stage") or "")),
+                card=self.card,
+                minutes=command_minutes(min(opts["minutes"] * _MINUTE_S, left)),
+            )
         except (KeyError, IndexError, ValueError) as exc:
             self.end(FAILED, f"`{BLOCK}.command` does not fill in: {exc}")
             return None
@@ -721,19 +778,28 @@ class _Forge:
     def _launch(self, command: str) -> None:
         """The command on its card, in a session of its own; a failed result where the card cannot be told under
         the run's masks, or the command cannot start."""
-        lease = lease_of(self.config, self.card)          # None where no host owns the masks: the card as written
+        lease = lease_of(self.config, self.card)  # None where no host owns the masks: the card as written
         if lease is not None and physical_card(self.card, gpu_ids=lease) is None:
             masks = ", ".join(f"{name}={os.environ.get(name)!r}" for name in MASKS)
-            self.end(FAILED, f"card {self.card} of the lease {lease} cannot be told under this run's device masks "
-                             f"({masks}): a forge there could take another lease's card")
+            self.end(
+                FAILED,
+                f"card {self.card} of the lease {lease} cannot be told under this run's device masks "
+                f"({masks}): a forge there could take another lease's card",
+            )
             return
         quiet(self.container, ["rm", "-f", self.pid_file])
-        argv, cwd, env = launch_argv(self.container, seen(self.config, self.session, self.home / _WORKSPACE_DIR),
-                                     command, self.card, Launch(pid_file=self.pid_file, lease=lease))
+        argv, cwd, env = launch_argv(
+            self.container,
+            seen(self.config, self.session, self.home / _WORKSPACE_DIR),
+            command,
+            self.card,
+            Launch(pid_file=self.pid_file, lease=lease),
+        )
         self.out = open(self.log, "w")
         try:
-            self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=self.out, stderr=subprocess.STDOUT,
-                                         start_new_session=True)
+            self.proc = subprocess.Popen(
+                argv, cwd=cwd, env=env, stdout=self.out, stderr=subprocess.STDOUT, start_new_session=True
+            )
         except OSError as exc:
             self.out.close()
             self.end(FAILED, f"the forge could not start: {exc}")
@@ -757,8 +823,11 @@ class _Forge:
             stopped = self.stop()
             self.out.close()
             if not stopped:
-                return self.end(STUCK, f"the forge ran past its {minutes:.0f} min and did not stop on SIGTERM: card "
-                                       f"{self.card} is left to it")
+                return self.end(
+                    STUCK,
+                    f"the forge ran past its {minutes:.0f} min and did not stop on SIGTERM: card "
+                    f"{self.card} is left to it",
+                )
             return self.end(TIMEOUT, f"the forge ran past its {minutes:.0f} min and was stopped")
         self.out.close()
         if self.proc.returncode != 0:
@@ -772,19 +841,34 @@ class _Forge:
             return self.end(FAILED, f"the forge left no report Arbor reads at {self.report}: {exc}")
         pinned = self.mine / "report.json"
         shutil.copyfile(self.report, pinned)
-        rec = {"status": DONE, "item": self.item["id"], "stage": doc.get("stage") or self.item.get("stage"),
-               "iteration": self.iteration, "report": str(pinned), "sha256": _sha256(pinned), "measured": measured,
-               "artifacts": [str(a) for a in doc.get("artifacts") or []], "workspace": str(self.home / _WORKSPACE_DIR),
-               "summary": str(doc.get("summary") or ""), "seconds": round(time.time() - self.t0, 1),
-               "card": self.card, "log": str(self.log)}
+        rec = {
+            "status": DONE,
+            "item": self.item["id"],
+            "stage": doc.get("stage") or self.item.get("stage"),
+            "iteration": self.iteration,
+            "report": str(pinned),
+            "sha256": _sha256(pinned),
+            "measured": measured,
+            "artifacts": [str(a) for a in doc.get("artifacts") or []],
+            "workspace": str(self.home / _WORKSPACE_DIR),
+            "summary": str(doc.get("summary") or ""),
+            "seconds": round(time.time() - self.t0, 1),
+            "card": self.card,
+            "log": str(self.log),
+        }
         if isinstance(doc.get("cost"), dict) and doc["cost"]:
-            rec["cost"] = doc["cost"]            # what the forge says it used of its model (the default adapter's)
+            rec["cost"] = doc["cost"]  # what the forge says it used of its model (the default adapter's)
         if doc.get("read") is True:
-            rec["read"] = True                   # the command says it forged nothing: it read an earlier result
+            rec["read"] = True  # the command says it forged nothing: it read an earlier result
         _write(self.mine / "record.json", rec)
         (self.mine / "last.json").unlink(missing_ok=True)
-        self.result = {"status": DONE, "why": rec["summary"], **{k: rec[k] for k in _CARRIED},
-            **({"cost": rec["cost"]} if rec.get("cost") else {}), **({"read": True} if rec.get("read") else {})}
+        self.result = {
+            "status": DONE,
+            "why": rec["summary"],
+            **{k: rec[k] for k in _CARRIED},
+            **({"cost": rec["cost"]} if rec.get("cost") else {}),
+            **({"read": True} if rec.get("read") else {}),
+        }
         return self.result
 
 
@@ -814,11 +898,13 @@ def run_wave(at: Pass, items: list[dict], *, cards: list[int], bound_s: float) -
     for item in items:
         home = _safe(str((item.get("forge_task") or {}).get("reference") or item["id"]))
         if home in taken:
-            out[str(item["id"])] = _deferred("another stage of the same rewrite is in this wave: its forge runs "
-                                             "when that one is judged")
+            out[str(item["id"])] = _deferred(
+                "another stage of the same rewrite is in this wave: its forge runs when that one is judged"
+            )
         elif len(queue) >= len(cards):
-            out[str(item["id"])] = _deferred(f"the wave has {len(cards)} card(s) and one forge a card: it is "
-                                             f"forged in the next wave")
+            out[str(item["id"])] = _deferred(
+                f"the wave has {len(cards)} card(s) and one forge a card: it is forged in the next wave"
+            )
         else:
             taken.add(home)
             queue.append(item)
@@ -861,8 +947,16 @@ def run_wave(at: Pass, items: list[dict], *, cards: list[int], bound_s: float) -
 
 
 def _deferred(why: str) -> dict:
-    return {"status": DEFERRED, "why": why, "seconds": 0.0, "workspace": None, "report": None, "sha256": None,
-            "measured": {}, "artifacts": []}
+    return {
+        "status": DEFERRED,
+        "why": why,
+        "seconds": 0.0,
+        "workspace": None,
+        "report": None,
+        "sha256": None,
+        "measured": {},
+        "artifacts": [],
+    }
 
 
 def reads(config: dict, session_dir, item: dict) -> bool:
@@ -890,7 +984,7 @@ def _home(session_dir, item: dict) -> Path:
         rec = record(session_dir, str(dep))
         name = Path(str((rec or {}).get("workspace") or "")).parent.name
         if name:
-            return where(session_dir) / name          # by name: the record's path is the host's that forged it
+            return where(session_dir) / name  # by name: the record's path is the host's that forged it
     return where(session_dir) / _safe(str(item.get("id") or ""))
 
 
@@ -904,18 +998,23 @@ def fresh(session_dir, item_id: str, since: int) -> dict | None:
 def prompt_block(rec: dict) -> str:
     """What the agent's turn is told the forge left for its item."""
     measured = ", ".join(f"{k} = {v}" for k, v in (rec.get("measured") or {}).items()) or "nothing"
-    lines = [f"## The forge's result for {rec.get('item')} ({rec.get('stage')})",
-             "",
-             "A forge ran before this turn and did this stage's work. Do not write the kernel again.",
-             f"- **What it measured:** {measured}.",
-             f"- **Its report,** pinned: `{rec.get('report')}` (sha256 `{str(rec.get('sha256'))[:16]}`). The stage is "
-             f"judged from this file, not from the numbers you declare, but for a gate measure no report holds: "
-             f"that one is yours, measured on the served tree.",
-             f"- **Its directory:** `{rec.get('workspace')}`, kept for this rewrite's later stages."]
+    lines = [
+        f"## The forge's result for {rec.get('item')} ({rec.get('stage')})",
+        "",
+        "A forge ran before this turn and did this stage's work. Do not write the kernel again.",
+        f"- **What it measured:** {measured}.",
+        f"- **Its report,** pinned: `{rec.get('report')}` (sha256 `{str(rec.get('sha256'))[:16]}`). The stage is "
+        f"judged from this file, not from the numbers you declare, but for a gate measure no report holds: "
+        f"that one is yours, measured on the served tree.",
+        f"- **Its directory:** `{rec.get('workspace')}`, kept for this rewrite's later stages.",
+    ]
     if rec.get("artifacts"):
         lines.append("- **What it left:** " + ", ".join(f"`{a}`" for a in rec["artifacts"]) + ".")
     if rec.get("summary"):
         lines.append(f"- **In its words:** {rec['summary']}")
-    lines += ["", "Declare the stage on its `STAGE:` line from the report, with the report among its artifacts. "
-                  "Read the kernel it left before you declare: a later stage wires it into the served tree."]
+    lines += [
+        "",
+        "Declare the stage on its `STAGE:` line from the report, with the report among its artifacts. "
+        "Read the kernel it left before you declare: a later stage wires it into the served tree.",
+    ]
     return "\n".join(lines)

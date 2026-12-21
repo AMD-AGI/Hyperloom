@@ -21,6 +21,7 @@ from arbor.component_parts.keeps import keep_count
 
 # ── the exit record and the heartbeat ──────────────────────────────────────────
 
+
 def _say(msg: str) -> None:
     print(f"[arbor] {msg}", flush=True)
 
@@ -30,6 +31,7 @@ def _book_decisions(session) -> None:
     follows (a master's integration, a command's last row) has its lines written at the command's end. It never
     raises."""
     from arbor.records import decisions
+
     decisions.book_saved(session)
 
 
@@ -41,6 +43,7 @@ class Ended:
     ``detail``: a line of words for the record. ``now``: the record's time, for a test. ``say``: what says the
     record's line (a host's run's ``log``, a standalone run's ``_say``). ``hosted``: a run under a host, which
     writes ``component_exit.json`` too. ``book``: false in a signal's handler, which books nothing."""
+
     iteration: int | None = None
     deadline: float | None = None
     detail: str = ""
@@ -55,22 +58,25 @@ def _exit_fields(session: Path, reason: str, ended: Ended, map_now: dict | None)
     counts (``map_now``, read by the caller), the deadline and the time; then its detail and the host's hand-off
     time, where there is one."""
     from arbor import interface
+
     end = interface.end_of(reason)
     raw = _read_json(session / _SESSION_FILE) or {}
     lessons = raw.get("lessons") if isinstance(raw.get("lessons"), list) else []
     hosted, deadline = ended.hosted, ended.deadline
-    rec = {"schema": EXIT_SCHEMA,
-           "reason": reason,
-           "code": end["code"] if hosted else end["standalone_code"],
-           "outcome": end["outcome"],
-           "resumable": end["resumable"],
-           "iteration": ended.iteration if ended.iteration is not None else raw.get("iteration", 0),
-           "keeps": keep_count(lessons),
-           "map": map_now,
-           # A standalone run has no host deadline, whatever a host's run left in the session before it took the
-           # session over (component.json): its time is its budget.
-           "deadline": iso(deadline if deadline is not None else (deadline_of(session) if hosted else None)),
-           "ts": iso(time.time() if ended.now is None else ended.now)}
+    rec = {
+        "schema": EXIT_SCHEMA,
+        "reason": reason,
+        "code": end["code"] if hosted else end["standalone_code"],
+        "outcome": end["outcome"],
+        "resumable": end["resumable"],
+        "iteration": ended.iteration if ended.iteration is not None else raw.get("iteration", 0),
+        "keeps": keep_count(lessons),
+        "map": map_now,
+        # A standalone run has no host deadline, whatever a host's run left in the session before it took the
+        # session over (component.json): its time is its budget.
+        "deadline": iso(deadline if deadline is not None else (deadline_of(session) if hosted else None)),
+        "ts": iso(time.time() if ended.now is None else ended.now),
+    }
     if ended.detail:
         rec["detail"] = ended.detail
     # The host's hand-off time for this start, in the deadline's form: which of the two times a host compares.
@@ -98,16 +104,18 @@ def _waiting_fields(session: Path) -> dict:
     """What the session still holds for whoever takes it on: a dealt round not taken in, and the changes that wait
     for a measurement. Neither read may fail an exit record."""
     out = {}
-    try:        # a dealt round the master has not finished taking in, for the launcher of the next start
+    try:  # a dealt round the master has not finished taking in, for the launcher of the next start
         from arbor.launcher import intake
+
         round_waits = intake.pending(session)
         if round_waits:
             out["intake"] = round_waits
     except Exception as exc:  # noqa: BLE001 - an exit record must not fail on it
         # No logger here or below: SIGTERM's handler writes this record too, so these run inside a signal's handler.
         _raw_log("a round's intake could not be read for an exit record", exc_info=exc)
-    try:        # the changes that still wait for a measurement, for whoever takes the session on
+    try:  # the changes that still wait for a measurement, for whoever takes the session on
         from arbor.directions import revisit
+
         waiting = revisit.left(session)
         if waiting:
             out["revisit"] = waiting

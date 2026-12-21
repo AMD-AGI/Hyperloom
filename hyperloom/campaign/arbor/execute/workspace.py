@@ -38,14 +38,14 @@ _HEAD, _PARENT = "HEAD", "HEAD~1"
 _ALLOW_EMPTY, _QUIET, _SUBJECT = "--allow-empty", "--quiet", "--format=%s"
 
 
-def exec_argv(container: str, argv: list[str],
-              workdir: str | None = None, stdin: bool = False) -> tuple[list[str], str | None]:
+def exec_argv(
+    container: str, argv: list[str], workdir: str | None = None, stdin: bool = False
+) -> tuple[list[str], str | None]:
     """The command that runs ``argv`` where the workspace lives, and its cwd. ``stdin``: the command reads what it is
     given, which ``docker exec`` passes on only with ``-i``."""
     if container == HOST:
         return list(argv), workdir
-    return [_DOCKER, _EXEC, *(["-i"] if stdin else []), *(["-w", workdir] if workdir else []), container,
-            *argv], None
+    return [_DOCKER, _EXEC, *(["-i"] if stdin else []), *(["-w", workdir] if workdir else []), container, *argv], None
 
 
 #: How long a harness command (git, a file read, a short script in the container) may take when its caller sets no
@@ -58,8 +58,7 @@ class CallTimeout(RuntimeError):
     """A harness command did not finish in its time (``CALL_SECONDS``): given up, as a command that failed."""
 
 
-def run_in(container: str, argv: list[str], workdir: str | None = None,
-           **kwargs) -> subprocess.CompletedProcess:
+def run_in(container: str, argv: list[str], workdir: str | None = None, **kwargs) -> subprocess.CompletedProcess:
     """``subprocess.run`` of ``argv`` in the container, or here for HOST. With ``input``, the container's command reads
     it: without ``-i``, ``docker exec`` gives it an empty stdin (``git apply -`` then applies nothing).
 
@@ -73,8 +72,9 @@ def run_in(container: str, argv: list[str], workdir: str | None = None,
     except subprocess.TimeoutExpired:
         # Here the bound ended the process itself. In a container it ended only the `docker exec` client.
         where = "here" if container == HOST else f"in {container}; {stopped_inside(container, argv, workdir)}"
-        raise CallTimeout(f"`{' '.join(str(a) for a in argv)[:160]}` did not finish in {CALL_SECONDS} s "
-                          f"({where})") from None
+        raise CallTimeout(
+            f"`{' '.join(str(a) for a in argv)[:160]}` did not finish in {CALL_SECONDS} s ({where})"
+        ) from None
 
 
 #: How long ``stopped_inside`` waits for what it stopped to be gone, and how long its own two commands may take.
@@ -96,7 +96,7 @@ STOP_WAIT_S, STOP_CALL_S = 15, 30
 #: printed as nothing; one that still runs (a process the stop may not signal) is printed as ``left:<pid>``, so
 #: that the caller does not say that nothing of the command was found while it runs on. Its state is read from its
 #: ``stat`` with the shell's own words, as the table is.
-_STOP_LEFT = r'''want="$1"; dir="$2"; alt="$3"
+_STOP_LEFT = r"""want="$1"; dir="$2"; alt="$3"
 here=$(ls -l /proc/[0-9]*/cwd 2>/dev/null | while read -r line; do
   case "$line" in *" -> $dir") pid=${line% -> *}; pid=${pid##*/proc/}; echo "${pid%/cwd}";; esac
 done)
@@ -129,15 +129,17 @@ for p in $all; do
   s=${s##*) }
   case "$s" in Z*) ;; *) echo "left:$p";; esac
 done
-exit 0'''
+exit 0"""
 #: Run in the container: 0 once none of the PIDs given still runs. One that ended and was not reaped (a zombie: its
 #: parent has not asked for it, as under a container's first process that reaps nothing) still answers `kill -0`.
 #: It holds nothing, so it is gone: taken for running, the wait went to its bound over a process that was dead,
 #: and the error said it still ran. Its state is the letter after the command's name in /proc/<pid>/stat, as the
 #: turn's wait scripts read it (arbor/policy/waits.py); where that cannot be read, a PID that answers still runs.
-_GONE = ('for p in "$@"; do kill -0 "$p" 2>/dev/null || continue; '
-         'state=$(sed "s/.*) //" "/proc/$p/stat" 2>/dev/null | cut -c1); '
-         '[ "$state" = Z ] || exit 1; done; exit 0')
+_GONE = (
+    'for p in "$@"; do kill -0 "$p" 2>/dev/null || continue; '
+    'state=$(sed "s/.*) //" "/proc/$p/stat" 2>/dev/null | cut -c1); '
+    '[ "$state" = Z ] || exit 1; done; exit 0'
+)
 
 
 def stopped_inside(container: str, argv: list[str], workdir: str | None = None) -> str:
@@ -159,37 +161,51 @@ def stopped_inside(container: str, argv: list[str], workdir: str | None = None) 
     Never raises."""
     words = [str(a) for a in argv]
     if not workdir:
-        return ("it was started with no working directory to tell it by, so nothing in the container was stopped: "
-                "what it left may still run")
+        return (
+            "it was started with no working directory to tell it by, so nothing in the container was stopped: "
+            "what it left may still run"
+        )
     try:
         became = words[2] if len(words) == 3 and words[0] in (_BASH, "sh") and words[1] == "-c" else ""
-        r = subprocess.run([_DOCKER, _EXEC, container, "sh", "-c", _STOP_LEFT, "sh",
-                            " ".join(words), workdir, became],
-                           capture_output=True, text=True, timeout=STOP_CALL_S)
+        r = subprocess.run(
+            [_DOCKER, _EXEC, container, "sh", "-c", _STOP_LEFT, "sh", " ".join(words), workdir, became],
+            capture_output=True,
+            text=True,
+            timeout=STOP_CALL_S,
+        )
         if r.returncode != 0:
-            return (f"the container could not be read (docker exec exited {r.returncode}: "
-                    f"{(r.stderr or '').strip()[:120]}), so what it left there was not stopped")
+            return (
+                f"the container could not be read (docker exec exited {r.returncode}: "
+                f"{(r.stderr or '').strip()[:120]}), so what it left there was not stopped"
+            )
         said = r.stdout.split()
         pids = [p for p in said if p.isdigit()]
         # A process the script found, could not signal, and saw still running: not "none was found".
         left = [p[5:] for p in said if p.startswith("left:") and p[5:].isdigit()]
         if left:
-            return (f"what it had started in the container could not be sent SIGTERM and still runs "
-                    f"({', '.join(left)}"
-                    + (f"; SIGTERM went to {', '.join(pids)}" if pids else "")
-                    + "): what it holds (a git lock, say) is not released")
+            return (
+                f"what it had started in the container could not be sent SIGTERM and still runs "
+                f"({', '.join(left)}"
+                + (f"; SIGTERM went to {', '.join(pids)}" if pids else "")
+                + "): what it holds (a git lock, say) is not released"
+            )
         if not pids:
             return "no process of it was found in the container to stop"
         end = time.monotonic() + STOP_WAIT_S
         while time.monotonic() < end:
-            gone = subprocess.run([_DOCKER, _EXEC, container, "sh", "-c", _GONE, "sh", *pids],
-                                  capture_output=True, timeout=STOP_CALL_S)
+            gone = subprocess.run(
+                [_DOCKER, _EXEC, container, "sh", "-c", _GONE, "sh", *pids], capture_output=True, timeout=STOP_CALL_S
+            )
             if gone.returncode == 0:
-                return (f"what it had started in the container was stopped (SIGTERM to {', '.join(pids)}: its "
-                        f"process and that one's children)")
+                return (
+                    f"what it had started in the container was stopped (SIGTERM to {', '.join(pids)}: its "
+                    f"process and that one's children)"
+                )
             time.sleep(1)
-        return (f"what it had started in the container was sent SIGTERM ({', '.join(pids)}) and still runs: what "
-                f"it holds (a git lock, say) is not released")
+        return (
+            f"what it had started in the container was sent SIGTERM ({', '.join(pids)}) and still runs: what "
+            f"it holds (a git lock, say) is not released"
+        )
     except Exception as exc:  # the timeout is the error; this only says what became of the process
         _logger.debug("what the command left in the container could not be stopped", exc_info=True)
         return f"what it left in the container could not be stopped ({type(exc).__name__}: {str(exc)[:120]})"
@@ -198,8 +214,7 @@ def stopped_inside(container: str, argv: list[str], workdir: str | None = None) 
 MOUNT_PROBE = ".arbor-mount-probe"
 
 
-def session_mount_problem(container: str, session_dir: str | Path, session_mount: str,
-                          tries: int = 3) -> str | None:
+def session_mount_problem(container: str, session_dir: str | Path, session_mount: str, tries: int = 3) -> str | None:
     """Why the container does not see the session at ``<session_mount>/<session name>``, or None.
 
     The bench writes ``<session_mount>/<session name>/iter_N/bench_output.json`` in the container,
@@ -231,14 +246,16 @@ def session_mount_problem(container: str, session_dir: str | Path, session_mount
                 return None
             said = (r.stderr or "") + (r.stdout or "")
             if r.returncode != 0 and "No such file" not in said:
-                return None                # no container, no daemon, no permission: not this check's to judge
+                return None  # no container, no daemon, no permission: not this check's to judge
             seen = (r.stdout or r.stderr or "").strip()[:120]
             if attempt + 1 < tries:
-                time.sleep(1)              # a shared filesystem can lag behind a fresh write
-        return (f"the container {container!r} does not see this session at {there.rsplit('/', 1)[0]} "
-                f"(read {seen or 'nothing'!r} there): session_mount ({session_mount!r}) must be the container's "
-                f"path of the session's parent directory, {session_dir.parent}. Otherwise the bench writes "
-                f"its results one level deeper, where the harness never reads them")
+                time.sleep(1)  # a shared filesystem can lag behind a fresh write
+        return (
+            f"the container {container!r} does not see this session at {there.rsplit('/', 1)[0]} "
+            f"(read {seen or 'nothing'!r} there): session_mount ({session_mount!r}) must be the container's "
+            f"path of the session's parent directory, {session_dir.parent}. Otherwise the bench writes "
+            f"its results one level deeper, where the harness never reads them"
+        )
     finally:
         try:
             probe.unlink()
@@ -246,31 +263,22 @@ def session_mount_problem(container: str, session_dir: str | Path, session_mount
             pass
 
 
-def write_workspace_config(
-    container: str, workspace: str, server_env: dict, server_flags: str
-) -> None:
+def write_workspace_config(container: str, workspace: str, server_env: dict, server_flags: str) -> None:
     """Write arbor/config.json into the workspace inside the container.
 
     Called at campaign init and never again by the harness — Claude edits it
     for config-tier changes. The harness reads it at bench time.
     """
-    payload = json.dumps(
-        {"server_env": server_env, "server_flags": server_flags}, indent=2
-    )
+    payload = json.dumps({"server_env": server_env, "server_flags": server_flags}, indent=2)
     dest = f"{workspace}/{ARBOR_CONFIG_RELPATH}"
     # Write via python3 inside the container — avoids shell quoting/stdin issues.
-    script = (
-        f"import os, json; "
-        f"os.makedirs('{workspace}/arbor', exist_ok=True); "
-        f"open('{dest}', 'w').write({payload!r})"
-    )
+    script = f"import os, json; os.makedirs('{workspace}/arbor', exist_ok=True); open('{dest}', 'w').write({payload!r})"
     run_in(container, ["python3", "-c", script], check=True)
 
 
 def read_workspace_config(container: str, workspace: str) -> dict:
     """Read arbor/config.json from inside the container. Returns {} on missing."""
-    r = run_in(container, [_CAT, f"{workspace}/{ARBOR_CONFIG_RELPATH}"],
-               capture_output=True, text=True)
+    r = run_in(container, [_CAT, f"{workspace}/{ARBOR_CONFIG_RELPATH}"], capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
         return {}
     try:
@@ -281,8 +289,9 @@ def read_workspace_config(container: str, workspace: str) -> dict:
 
 def config_at(container: str, workspace: str, rev: str) -> dict | None:
     """arbor/config.json as committed at ``rev``; None when it is not there."""
-    r = run_in(container, [_GIT, "show", f"{rev}:{ARBOR_CONFIG_RELPATH}"], workdir=workspace,
-               capture_output=True, text=True)
+    r = run_in(
+        container, [_GIT, "show", f"{rev}:{ARBOR_CONFIG_RELPATH}"], workdir=workspace, capture_output=True, text=True
+    )
     if r.returncode != 0:
         return None
     try:
@@ -292,9 +301,7 @@ def config_at(container: str, workspace: str, rev: str) -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
-def ensure_workspace_config(
-    container: str, workspace: str, server_env: dict, server_flags: str
-) -> bool:
+def ensure_workspace_config(container: str, workspace: str, server_env: dict, server_flags: str) -> bool:
     """Re-seed arbor/config.json when it is missing or empty. True if written.
 
     The seed is written once at campaign init -- but a REVERT can delete it. On
@@ -320,13 +327,10 @@ def ensure_workspace_config(
 
 def git(container: str, workspace: str, *args: str) -> str:
     """Run a git command inside the container. Raises RuntimeError on failure."""
-    r = run_in(container, [_GIT, *args], workdir=workspace,
-               capture_output=True, text=True)
+    r = run_in(container, [_GIT, *args], workdir=workspace, capture_output=True, text=True)
     if r.returncode != 0:
         cmd = " ".join(args)
-        raise RuntimeError(
-            f"git {cmd} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}"
-        )
+        raise RuntimeError(f"git {cmd} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
 
 
@@ -355,8 +359,7 @@ def ensure_git_excludes(container: str, workspace: str) -> bool:
     .gitignore so nothing is added to the tracked tree.
     """
     missing = []
-    r = run_in(container, [_CAT, f"{workspace}/.git/info/exclude"],
-               capture_output=True, text=True)
+    r = run_in(container, [_CAT, f"{workspace}/.git/info/exclude"], capture_output=True, text=True)
     existing = r.stdout if r.returncode == 0 else ""
     for pat in GIT_EXCLUDE_PATTERNS:
         if not any(line.strip() == pat for line in existing.splitlines()):
@@ -369,10 +372,16 @@ def ensure_git_excludes(container: str, workspace: str) -> bool:
     # membership test below never found them it re-appended that garbage on
     # every single iteration.
     quoted = " ".join(shlex.quote(p) for p in missing)
-    run_in(container, [_BASH, "-c",
-                       f"mkdir -p {shlex.quote(workspace)}/.git/info && "
-                       f"printf '%s\\n' {quoted} >> {shlex.quote(workspace)}/.git/info/exclude"],
-           capture_output=True)
+    run_in(
+        container,
+        [
+            _BASH,
+            "-c",
+            f"mkdir -p {shlex.quote(workspace)}/.git/info && "
+            f"printf '%s\\n' {quoted} >> {shlex.quote(workspace)}/.git/info/exclude",
+        ],
+        capture_output=True,
+    )
     return True
 
 
@@ -391,12 +400,9 @@ def has_changes(container: str, workspace: str) -> bool:
     A submodule's own content is not a change either (``STATUS``).
     Raises RuntimeError if the docker/git command fails.
     """
-    r = run_in(container, [_GIT, *STATUS], workdir=workspace,
-               capture_output=True, text=True)
+    r = run_in(container, [_GIT, *STATUS], workdir=workspace, capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError(
-            f"git status failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}"
-        )
+        raise RuntimeError(f"git status failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}")
     for line in r.stdout.splitlines():
         path = line[3:].strip()
         if not path:
@@ -424,14 +430,25 @@ def _update_graph(container: str, name: str, graph_dir: str, left: float) -> boo
     """``graphify update`` in the repository the graph's directory is in, within ``left`` seconds: whether it was
     done. What became of it is said either way."""
     try:
-        r = run_in(container, [_GIT, _REV_PARSE, "--show-toplevel"], workdir=graph_dir, capture_output=True,
-                   text=True, timeout=GRAPH_CALL_S)
+        r = run_in(
+            container,
+            [_GIT, _REV_PARSE, "--show-toplevel"],
+            workdir=graph_dir,
+            capture_output=True,
+            text=True,
+            timeout=GRAPH_CALL_S,
+        )
         repo_dir = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else graph_dir
-        r = run_in(container, ["graphify", "update", ".", "--force"], workdir=repo_dir, capture_output=True,
-                   text=True, timeout=left)
+        r = run_in(
+            container,
+            ["graphify", "update", ".", "--force"],
+            workdir=repo_dir,
+            capture_output=True,
+            text=True,
+            timeout=left,
+        )
     except subprocess.TimeoutExpired:
-        print(f"[arbor] graphify update {name}: not done in its time ({GRAPH_UPDATE_S} s)",
-              file=sys.stderr, flush=True)
+        print(f"[arbor] graphify update {name}: not done in its time ({GRAPH_UPDATE_S} s)", file=sys.stderr, flush=True)
         return False
     except OSError as exc:
         print(f"[arbor] graphify update {name}: {exc}", file=sys.stderr, flush=True)
@@ -439,8 +456,11 @@ def _update_graph(container: str, name: str, graph_dir: str, left: float) -> boo
     if r.returncode == 0:
         print(f"[arbor] graphify update {name}: OK", file=sys.stderr, flush=True)
         return True
-    print(f"[arbor] graphify update {name}: exit {r.returncode} {(r.stderr or r.stdout or '')[:200]}",
-          file=sys.stderr, flush=True)
+    print(
+        f"[arbor] graphify update {name}: exit {r.returncode} {(r.stderr or r.stdout or '')[:200]}",
+        file=sys.stderr,
+        flush=True,
+    )
     return False
 
 
@@ -463,8 +483,11 @@ def update_graphs(container: str, graphs: dict) -> list[str]:
     except (subprocess.TimeoutExpired, OSError):
         found = None
     if found is None or found.returncode != 0:
-        print("[arbor] graphify is not installed where the workspace is: the pack's code graphs are not updated",
-              file=sys.stderr, flush=True)
+        print(
+            "[arbor] graphify is not installed where the workspace is: the pack's code graphs are not updated",
+            file=sys.stderr,
+            flush=True,
+        )
         return []
     done = []
     deadline = time.time() + GRAPH_UPDATE_S
@@ -472,8 +495,11 @@ def update_graphs(container: str, graphs: dict) -> list[str]:
         graph_dir = str(Path(graph_path).parent)
         left = deadline - time.time()
         if left < 1:
-            print(f"[arbor] graphify update {name}: not started, the updates' time ({GRAPH_UPDATE_S} s) is spent",
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] graphify update {name}: not started, the updates' time ({GRAPH_UPDATE_S} s) is spent",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
         if _update_graph(container, name, graph_dir, left):
             done.append(name)
@@ -501,9 +527,11 @@ def commit(container: str, workspace: str, message: str) -> str:
     git(container, workspace, "add", "-A")
     # arbor/ may not exist yet on first commit — create it so the add never fails
     run_in(container, ["mkdir", "-p", f"{workspace}/arbor"], capture_output=True)
-    run_in(container, [_BASH, "-c",
-                       f"[ -f {workspace}/arbor/config.json ] || echo '{{}}' > {workspace}/arbor/config.json"],
-           capture_output=True)
+    run_in(
+        container,
+        [_BASH, "-c", f"[ -f {workspace}/arbor/config.json ] || echo '{{}}' > {workspace}/arbor/config.json"],
+        capture_output=True,
+    )
     try:
         git(container, workspace, "add", "arbor/")
     except RuntimeError:
@@ -589,8 +617,12 @@ def scratch_paths(config: dict | None = None) -> tuple[str, ...]:
 
 def landed_pathspec(config: dict | None = None) -> list[str]:
     """The pathspec of the served tree: what landed.patch holds and what every check compares."""
-    return [".", *(f":(exclude){p}" for p in HARNESS_FILES),
-            *(f":(exclude){p}" for p in scratch_paths(config)), *BYTECODE_EXCLUDES]
+    return [
+        ".",
+        *(f":(exclude){p}" for p in HARNESS_FILES),
+        *(f":(exclude){p}" for p in scratch_paths(config)),
+        *BYTECODE_EXCLUDES,
+    ]
 
 
 def scratch_pathspec(config: dict | None = None) -> list[str]:
@@ -601,8 +633,13 @@ def scratch_pathspec(config: dict | None = None) -> list[str]:
 def oversize(container: str, workspace: str, base: str, head: str, spec: list[str]) -> list[dict]:
     """The files ``spec`` covers that differ between ``base`` and ``head`` and are over
     OVERSIZE_BYTES at ``head``, as ``{"path", "bytes"}``, for a patch to leave out (``without``)."""
-    names = [n for n in git(container, workspace, _DIFF, "--name-only", "--no-renames", "-z",
-                             base, head, "--", *spec).split("\0") if n.strip()]
+    names = [
+        n
+        for n in git(container, workspace, _DIFF, "--name-only", "--no-renames", "-z", base, head, "--", *spec).split(
+            "\0"
+        )
+        if n.strip()
+    ]
     if not names:
         return []
     big = []
@@ -623,8 +660,10 @@ def _guarded(container: str, workspace: str, base: str, spec: list[str], what: s
     """``spec`` without the files too large for a patch, each named on stderr as left out of ``what``."""
     big = oversize(container, workspace, base, _HEAD, spec)
     for f in big:
-        print(f"[arbor] {what} leaves out {f['path']} ({f['bytes']} bytes, over {OVERSIZE_BYTES}): "
-              "it stays in the tree", file=sys.stderr)
+        print(
+            f"[arbor] {what} leaves out {f['path']} ({f['bytes']} bytes, over {OVERSIZE_BYTES}): it stays in the tree",
+            file=sys.stderr,
+        )
     return without(spec, big)
 
 
@@ -652,8 +691,13 @@ def base_commit(container: str, workspace: str, config: dict | None = None) -> s
         root = config["component"].get("root")
     if not root:
         return _root_commit(container, workspace)
-    r = run_in(container, [_GIT, _REV_PARSE, "--verify", _QUIET, f"{root}^{{commit}}"],
-               workdir=workspace, capture_output=True, text=True)
+    r = run_in(
+        container,
+        [_GIT, _REV_PARSE, "--verify", _QUIET, f"{root}^{{commit}}"],
+        workdir=workspace,
+        capture_output=True,
+        text=True,
+    )
     sha = r.stdout.strip() if r.returncode == 0 else ""
     if not sha:
         raise RuntimeError(f"component.root {root} is not a commit of {workspace}")
@@ -670,8 +714,10 @@ def base_commit(container: str, workspace: str, config: dict | None = None) -> s
 #:   the kept tree (``kept._RESTORE``), an iteration's commit.
 
 #: arbor/tests/test_ab.py walks the code's own constants and asks that each is own.
-OWN_COMMITS = re.compile(r'^(arbor( \w+)?: |chore: seed arbor/config\.json baseline$|restore: workspace config$|'
-                         r'Restore the kept tree of |iter-\d+:)')
+OWN_COMMITS = re.compile(
+    r"^(arbor( \w+)?: |chore: seed arbor/config\.json baseline$|restore: workspace config$|"
+    r"Restore the kept tree of |iter-\d+:)"
+)
 #: How git, and Arbor after it, names the revert of a commit: ``Revert "<subject>"``.
 _REVERT = 'Revert "'
 
@@ -681,7 +727,7 @@ def own_commit(subject: str) -> bool:
     revert of a revert too). A revert takes its commit's subject whatever that is (arbor/execute/kept.py), so the
     revert of an iteration is own and so is the revert of an integration; the revert of a project's commit is not."""
     while subject.startswith(_REVERT) and subject.endswith('"'):
-        subject = subject[len(_REVERT):-1]
+        subject = subject[len(_REVERT) : -1]
     return bool(OWN_COMMITS.match(subject))
 
 
@@ -707,11 +753,13 @@ def history_problem(container: str, workspace: str, config: dict | None = None) 
         return None
     root = _root_commit(container, workspace)
     subject = git(container, workspace, _LOG, "-1", _SUBJECT, root).strip()
-    return (f"the workspace {workspace} carries a project's history ({count} commits; the first, {root[:10]}, is "
-            f"\"{subject[:60]}\"). Arbor takes each KEEP's diff, the checkpoints, landed.patch and a round end's A/B "
-            "against the workspace's first commit, so here they would hold the whole tree. Start from a repository "
-            "whose first commit is the tree the campaign starts from: move its .git away, then `git init` and commit "
-            "the tree once. (A host that hands over a worktree with history names its start in `component.root`.)")
+    return (
+        f"the workspace {workspace} carries a project's history ({count} commits; the first, {root[:10]}, is "
+        f"\"{subject[:60]}\"). Arbor takes each KEEP's diff, the checkpoints, landed.patch and a round end's A/B "
+        "against the workspace's first commit, so here they would hold the whole tree. Start from a repository "
+        "whose first commit is the tree the campaign starts from: move its .git away, then `git init` and commit "
+        "the tree once. (A host that hands over a worktree with history names its start in `component.root`.)"
+    )
 
 
 def _write_diff(container: str, workspace: str, out_path: str | Path, *args: str) -> None:
@@ -733,8 +781,7 @@ def _write_diff(container: str, workspace: str, out_path: str | Path, *args: str
     Path(out_path).write_bytes(r.stdout)
 
 
-def save_landed_patch(container: str, workspace: str, out_path: str | Path,
-                      config: dict | None = None) -> None:
+def save_landed_patch(container: str, workspace: str, out_path: str | Path, config: dict | None = None) -> None:
     """Export the WHOLE served tree's diff against the campaign's root commit.
 
     The repo lives inside the container, so it dies with the container -- which
@@ -770,8 +817,7 @@ def save_landed_patch(container: str, workspace: str, out_path: str | Path,
     _write_diff(container, workspace, out_path, "--binary", root, _HEAD, "--", *spec)
 
 
-def save_scratch_patch(container: str, workspace: str, out_path: str | Path,
-                       config: dict | None = None) -> None:
+def save_scratch_patch(container: str, workspace: str, out_path: str | Path, config: dict | None = None) -> None:
     """Export the agent's scratch (``scratch_paths``) against the root commit.
 
     The probes and evaluators a pack tells the agent to keep in the tree must
@@ -785,9 +831,7 @@ def save_scratch_patch(container: str, workspace: str, out_path: str | Path,
     _write_diff(container, workspace, out_path, "--binary", root, _HEAD, "--", *spec)
 
 
-def recover_orphaned_commit(
-    container: str, workspace: str, recorded_iteration: int
-) -> bool:
+def recover_orphaned_commit(container: str, workspace: str, recorded_iteration: int) -> bool:
     """Revert all iter-N commits whose N exceeds recorded_iteration.
 
     Happens when the process is killed after commit() but before state.save().
@@ -830,14 +874,20 @@ def recover_orphaned_commit(
         # that error is the one the caller sees.
         pass
     for sha, subject in orphans:
-        print(f"[arbor] Orphaned commit detected ({subject.split(':', 1)[0]} > recorded "
-              f"iter-{recorded_iteration}) — reverting: {subject[:60]}")
-        empty = run_in(container, [_GIT, _DIFF, _QUIET, f"{sha}~1", sha], workdir=workspace,
-                       capture_output=True).returncode == 0
+        print(
+            f"[arbor] Orphaned commit detected ({subject.split(':', 1)[0]} > recorded "
+            f"iter-{recorded_iteration}) — reverting: {subject[:60]}"
+        )
+        empty = (
+            run_in(container, [_GIT, _DIFF, _QUIET, f"{sha}~1", sha], workdir=workspace, capture_output=True).returncode
+            == 0
+        )
         if empty:
             git(container, workspace, _COMMIT, _ALLOW_EMPTY, "-m", f'Revert "{subject}"')
         else:
             git(container, workspace, "revert", "--no-edit", sha)
-    print(f"[arbor] Orphan recovery changed: "
-          f"{git(container, workspace, _DIFF, '--stat', before, _HEAD).strip() or 'nothing in the tree'}")
+    print(
+        f"[arbor] Orphan recovery changed: "
+        f"{git(container, workspace, _DIFF, '--stat', before, _HEAD).strip() or 'nothing in the tree'}"
+    )
     return True

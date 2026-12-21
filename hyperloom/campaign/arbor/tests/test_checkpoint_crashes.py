@@ -31,6 +31,7 @@ def _write_dying_at(monkeypatch, config, session, iteration, at: int) -> bool:
         if seen[0] == at:
             raise Died(f"the run died at rename {at} ({os.path.basename(str(dst))})")
         return real(src, dst)
+
     monkeypatch.setattr(checkpoints.os, "replace", dying)
     try:
         checkpoints.write(checkpoints.Of(config, session), iteration)
@@ -50,8 +51,7 @@ def _manifests_whole(session) -> list[str]:
     return bad
 
 
-def test_a_write_cut_at_any_rename_leaves_latest_naming_a_whole_checkpoint(campaign, monkeypatch,
-                                                                           tmp_path):
+def test_a_write_cut_at_any_rename_leaves_latest_naming_a_whole_checkpoint(campaign, monkeypatch, tmp_path):
     repo, session, config = campaign
     checkpoints.write(checkpoints.Of(config, session), 1)
     (session / "iter_3").mkdir()
@@ -63,13 +63,13 @@ def test_a_write_cut_at_any_rename_leaves_latest_naming_a_whole_checkpoint(campa
         shutil.copytree(session, copy)
         cfg = dict(config, session_root=str(copy))
         if not _write_dying_at(monkeypatch, cfg, copy, 3, at):
-            break                                              # the write made fewer renames: every cut was tried
+            break  # the write made fewer renames: every cut was tried
         cuts += 1
         number, _doc, problems = checkpoints.verify(copy)
         assert (number, problems) == (1, []), f"cut at rename {at}: LATEST names {number}, {problems}"
         assert _manifests_whole(copy) == [], f"cut at rename {at}: a partial manifest under a real name"
 
-        checkpoints.write(checkpoints.Of(cfg, copy), 3)                        # the restarted run writes it again
+        checkpoints.write(checkpoints.Of(cfg, copy), 3)  # the restarted run writes it again
         number, doc, problems = checkpoints.verify(copy)
         assert (number, problems) == (3, []), f"after the cut at rename {at}: {problems}"
         stored = checkpoints._get(copy / "checkpoints" / "objects", doc["state"]["session.json"])
@@ -86,6 +86,7 @@ def test_the_manifest_is_in_place_before_latest_names_it(campaign, monkeypatch):
     def noting(src, dst):
         order.append(os.path.basename(str(dst)))
         return real(src, dst)
+
     monkeypatch.setattr(checkpoints.os, "replace", noting)
     checkpoints.write(checkpoints.Of(config, session), 2)
     monkeypatch.setattr(checkpoints.os, "replace", real)

@@ -220,10 +220,10 @@ def _smi(args: list[str], *, run=subprocess.run, timeout: float = _SMI_TIMEOUT_S
         for row in rows:
             try:
                 raw = row["gpu"]
-                if isinstance(raw, bool):                   # True is not card 1
+                if isinstance(raw, bool):  # True is not card 1
                     raise ValueError(raw)
                 number = int(raw)
-                if float(raw) != number:                    # 1.5 is not card 1, it is unread
+                if float(raw) != number:  # 1.5 is not card 1, it is unread
                     raise ValueError(raw)
             # OverflowError: int(1e400) is not a number of a card either, and left unnamed it dropped
             # the whole call's reading rather than the one row.
@@ -258,7 +258,7 @@ def perf_level(value: Any) -> str:
     """``AMDSMI_DEV_PERF_LEVEL_AUTO`` and ``auto`` both read as ``"auto"``; ``""`` when absent."""
     s = str(value or "").strip()
     if s.upper().startswith("AMDSMI_DEV_PERF_LEVEL_"):
-        s = s[len("AMDSMI_DEV_PERF_LEVEL_"):]
+        s = s[len("AMDSMI_DEV_PERF_LEVEL_") :]
     return s.lower()
 
 
@@ -276,8 +276,10 @@ def probe_gpus(gpu_ids: set[int] | None = None, *, run=subprocess.run) -> dict[s
     levels, levels_unread = _smi(["metric", "-l"], run=run)
     unread = static_unread + levels_unread
     if not static and not levels:
-        return {"status": _UNAVAILABLE, "reason": "amd-smi did not answer, or answered in a shape "
-                                                   "this does not read (no gpu_data)"}
+        return {
+            "status": _UNAVAILABLE,
+            "reason": "amd-smi did not answer, or answered in a shape this does not read (no gpu_data)",
+        }
     # Reading the rows is guarded as a whole. Every start records the cards, including one that
     # declares nothing and asks for no judgement of them -- so a release of amd-smi that prints a
     # field in another shape must leave the record saying `unavailable`, not end the start before
@@ -305,8 +307,10 @@ def probe_gpus(gpu_ids: set[int] | None = None, *, run=subprocess.run) -> dict[s
             }
     except Exception as exc:  # an unread shape is a reading Arbor does not have
         log.debug("amd-smi answered in a shape this does not read", exc_info=True)
-        return {"status": _UNAVAILABLE,
-                "reason": f"amd-smi answered in a shape this does not read ({type(exc).__name__}: {exc})"}
+        return {
+            "status": _UNAVAILABLE,
+            "reason": f"amd-smi answered in a shape this does not read ({type(exc).__name__}: {exc})",
+        }
     if not cards:
         return {"status": _UNAVAILABLE, "reason": "amd-smi listed no card this campaign uses"}
     out: dict[str, Any] = {"status": "ok", "cards": cards}
@@ -363,9 +367,11 @@ def _unread_problems(gpus: dict[str, Any], asked: dict[str, Any], config: dict[s
     """Why the declared values were held to no reading of some card: one line, or [] when every card was read."""
     # A leased card amd-smi never listed is a card the declaration was never held to.
     if gpus.get("status") == "ok" and gpus.get("missing"):
-        return [f"{', '.join(sorted(asked))} declared, but amd-smi listed no card "
-                f"{', '.join(str(n) for n in gpus['missing'])} for this campaign to hold it to: "
-                f"an assertion nobody verified is not a satisfied one"]
+        return [
+            f"{', '.join(sorted(asked))} declared, but amd-smi listed no card "
+            f"{', '.join(str(n) for n in gpus['missing'])} for this campaign to hold it to: "
+            f"an assertion nobody verified is not a satisfied one"
+        ]
     # A row amd-smi printed that Arbor could not read is a card nobody read, and without a lease
     # any card of the node may be the campaign's: held to the cards that WERE read, a declared
     # value passes while one stands outside the check.
@@ -376,12 +382,16 @@ def _unread_problems(gpus: dict[str, Any], asked: dict[str, Any], config: dict[s
     # cards were every one of them read and at the declared value.
     if gpus.get("status") == "ok" and gpus.get("unread") and gpu_ids_of(config) is None:
         rows = gpus["unread"]
-        return [f"{', '.join(sorted(asked))} declared, but amd-smi printed {rows} "
-                f"row{'' if rows == 1 else 's'} this could not read, so a card of this node was "
-                f"never held to it: an assertion nobody verified is not a satisfied one"]
+        return [
+            f"{', '.join(sorted(asked))} declared, but amd-smi printed {rows} "
+            f"row{'' if rows == 1 else 's'} this could not read, so a card of this node was "
+            f"never held to it: an assertion nobody verified is not a satisfied one"
+        ]
     if gpus.get("status") != "ok":
-        return [f"{', '.join(sorted(asked))} declared, but the cards could not be read "
-                f"({gpus.get('reason', 'no reading')}): an assertion nobody verified is not a satisfied one"]
+        return [
+            f"{', '.join(sorted(asked))} declared, but the cards could not be read "
+            f"({gpus.get('reason', 'no reading')}): an assertion nobody verified is not a satisfied one"
+        ]
     return []
 
 
@@ -459,8 +469,14 @@ def summary(record: dict[str, Any]) -> str:
     """One line for the log."""
     if record.get("status") != "ok":
         return f"platform: {record.get('status')} ({record.get('reason', '')})"
-    bits = [f"{record.get('cpu')}", f"SMT {record.get('smt')}", f"{record.get('sockets')} socket(s)",
-            f"{record.get('nps') or '?'}", f"governor {record.get('governor')}", f"boost {record.get('boost')}"]
+    bits = [
+        f"{record.get('cpu')}",
+        f"SMT {record.get('smt')}",
+        f"{record.get('sockets')} socket(s)",
+        f"{record.get('nps') or '?'}",
+        f"governor {record.get('governor')}",
+        f"boost {record.get('boost')}",
+    ]
     return "platform: " + ", ".join(str(b) for b in bits)
 
 
@@ -471,15 +487,18 @@ def gpu_summary(gpus: dict[str, Any]) -> str:
     cards = gpus.get("cards") or {}
     # By str(), so a field amd-smi printed as an object does not make the set unhashable: this is
     # a log line, and it must survive any shape the probe let through.
-    seen = {(str(c.get("power_cap_w")), str(c.get("perf_level")), str(c.get("accelerator_partition")))
-            for c in cards.values()}
+    seen = {
+        (str(c.get("power_cap_w")), str(c.get("perf_level")), str(c.get("accelerator_partition")))
+        for c in cards.values()
+    }
     if len(seen) == 1:
         first = next(iter(cards.values()))
-        cap, lvl, part = (first.get("power_cap_w"), first.get("perf_level"),
-                          first.get("accelerator_partition"))
-        return (f"cards: {len(cards)} x {part if isinstance(part, str) and part else '?'}, "
-                f"power cap {f'{cap:g} W' if isinstance(cap, (int, float)) else '?'}, "
-                f"perf level {lvl if isinstance(lvl, str) and lvl else '?'}")
+        cap, lvl, part = (first.get("power_cap_w"), first.get("perf_level"), first.get("accelerator_partition"))
+        return (
+            f"cards: {len(cards)} x {part if isinstance(part, str) and part else '?'}, "
+            f"power cap {f'{cap:g} W' if isinstance(cap, (int, float)) else '?'}, "
+            f"perf level {lvl if isinstance(lvl, str) and lvl else '?'}"
+        )
     return f"cards: {len(cards)}, not all at the same cap, perf level or partition"
 
 
@@ -507,10 +526,11 @@ def gpu_ids_of(config: dict[str, Any] | None) -> set[int] | None:
     if raw in (None, ""):
         return None
     from arbor.execute import watch
+
     try:
         ids = watch.campaign_cards(raw)
     except (TypeError, ValueError):
-        return None          # a lease Arbor cannot read is a lease it cannot map
+        return None  # a lease Arbor cannot read is a lease it cannot map
     return set(ids) if ids else None
 
 
@@ -525,14 +545,22 @@ def gpus_for(config: dict[str, Any] | None) -> dict[str, Any]:
     raw = (config or {}).get("gpu_ids")
     ids = gpu_ids_of(config)
     if raw not in (None, "") and ids is None:
-        return {"status": _UNAVAILABLE,
-                "reason": f"gpu_ids {raw!r} could not be mapped to the cards amd-smi numbers "
-                          f"(the device masks of this process do not leave them)"}
+        return {
+            "status": _UNAVAILABLE,
+            "reason": f"gpu_ids {raw!r} could not be mapped to the cards amd-smi numbers "
+            f"(the device masks of this process do not leave them)",
+        }
     return current_gpus(ids)
 
 
-def record(session_dir, *, probed: dict[str, Any] | None = None, role: str | None = None,
-           config: dict[str, Any] | None = None, gpus: dict[str, Any] | None = None) -> dict[str, Any]:
+def record(
+    session_dir,
+    *,
+    probed: dict[str, Any] | None = None,
+    role: str | None = None,
+    config: dict[str, Any] | None = None,
+    gpus: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Write ``<session>/platform.json``: the host this start ran on, and how it was tuned.
 
     Every start writes it, a worker's included: a dealt worker measures on its own node, in its own

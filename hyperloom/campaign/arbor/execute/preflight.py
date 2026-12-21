@@ -23,9 +23,11 @@ from arbor.execute.watch import gpu_vram_used
 #: git's last look at the file then matches git's snapshot of it, and the iteration is booked "no changes" while the
 #: edit stays in the tree. A clock that only moves forward, as native Linux keeps it, is safe. The suite guards against
 #: it itself (arbor/tests/conftest.py).
-WSL_WARNING = ("running under WSL ({kernel}): its clock can step back, and git compares file times to the second, so "
-               "an edit of the same size made within a second of git's last look at the file can go unseen (booked "
-               "\"no changes\"). Run campaigns on native Linux.")
+WSL_WARNING = (
+    "running under WSL ({kernel}): its clock can step back, and git compares file times to the second, so "
+    "an edit of the same size made within a second of git's last look at the file can go unseen (booked "
+    '"no changes"). Run campaigns on native Linux.'
+)
 YELLOW, RESET = "\033[1;33m", "\033[0m"
 #: The seconds a ``docker exec`` that signals a server may take, and the seconds between two looks of a poll.
 _SIGNAL_S, _POLL_S = 120, 5
@@ -65,6 +67,7 @@ def stage_weights(
     Clears stale root-owned directories from prior docker cp runs.
     """
     import os
+
     src = Path(src)
     if not src.name:
         raise ValueError(f"src path has no filename component: {src!r}")
@@ -88,8 +91,9 @@ def stage_weights(
     return local
 
 
-def stop_server(container: str, gpu_ids: list[int] | None = None,
-                graceful_wait: int = 15, vram_check_timeout: int = 60) -> None:
+def stop_server(
+    container: str, gpu_ids: list[int] | None = None, graceful_wait: int = 15, vram_check_timeout: int = 60
+) -> None:
     """Stop the serving server gracefully (SIGTERM, wait, verify VRAM released).
 
     NEVER use pkill -9 / SIGKILL — SGLang holds KFD GPU memory until the
@@ -110,17 +114,20 @@ def stop_server(container: str, gpu_ids: list[int] | None = None,
     sweep that stops whichever server is up, whatever the config names.
     """
     import time
+
     for pattern in frameworks.union("stop_patterns"):
         try:
-            subprocess.run(["docker", "exec", container, "pkill", "-TERM", "-f", pattern],
-                           capture_output=True, timeout=_SIGNAL_S)
+            subprocess.run(
+                ["docker", "exec", container, "pkill", "-TERM", "-f", pattern], capture_output=True, timeout=_SIGNAL_S
+            )
         except subprocess.TimeoutExpired:
             print(f"[stop_server] WARNING: docker exec did not answer in {_SIGNAL_S} s; `{pattern}` was not signalled")
     time.sleep(graceful_wait)
     for pattern in frameworks.union("post_grace_patterns"):
         try:
-            subprocess.run(["docker", "exec", container, "pkill", "-TERM", "-f", pattern],
-                           capture_output=True, timeout=_SIGNAL_S)
+            subprocess.run(
+                ["docker", "exec", container, "pkill", "-TERM", "-f", pattern], capture_output=True, timeout=_SIGNAL_S
+            )
         except subprocess.TimeoutExpired:
             print(f"[stop_server] WARNING: docker exec did not answer in {_SIGNAL_S} s; `{pattern}` was not signalled")
     if gpu_ids is None:
@@ -139,11 +146,12 @@ def stop_server(container: str, gpu_ids: list[int] | None = None,
 
 # ── Component mode: our own server, by its PID file ──────────────────────────
 
+
 def _proc_stat(pid: int) -> tuple[str, int, float] | None:
     """(state, process group, start in clock ticks since boot) from /proc/<pid>/stat."""
     try:
         raw = Path(f"/proc/{pid}/stat").read_text()
-        rest = raw[raw.rindex(")") + 2:].split()   # the name may hold spaces and ")"
+        rest = raw[raw.rindex(")") + 2 :].split()  # the name may hold spaces and ")"
         return rest[0], int(rest[2]), float(rest[19])
     except (OSError, ValueError, IndexError):
         return None
@@ -153,8 +161,7 @@ def _started_at(pid: int) -> float | None:
     """When ``pid`` started, in epoch seconds (to about a second); None off Linux."""
     st = _proc_stat(pid)
     try:
-        btime = next(int(l.split()[1]) for l in Path("/proc/stat").read_text().splitlines()
-                     if l.startswith("btime "))
+        btime = next(int(l.split()[1]) for l in Path("/proc/stat").read_text().splitlines() if l.startswith("btime "))
         return btime + st[2] / os.sysconf("SC_CLK_TCK") if st else None
     except (OSError, ValueError, StopIteration):
         return None
@@ -208,12 +215,14 @@ def signal_own_server(pid_file: str | Path, sig: int = signal.SIGTERM) -> int | 
         pid_file.unlink(missing_ok=True)
         return None
     st = _proc_stat(pgid)
-    if st is not None:                                  # the leader is alive
+    if st is not None:  # the leader is alive
         started = _started_at(pgid)
         written = pid_file.stat().st_mtime
         if st[1] != pgid or (started is not None and started > written + 2):
-            print(f"[stop_server] {pid_file} names PID {pgid}, which is not the server it "
-                  f"recorded (reused) -- leaving it alone")
+            print(
+                f"[stop_server] {pid_file} names PID {pgid}, which is not the server it "
+                f"recorded (reused) -- leaving it alone"
+            )
             pid_file.unlink(missing_ok=True)
             return None
     try:
@@ -252,20 +261,21 @@ def stop_own_server(pid_file: str | Path, timeout: float = 120) -> dict:
     if wait_group_gone(pgid, timeout):
         pid_file.unlink(missing_ok=True)
         return {"status": "stopped", "pgid": pgid}
-    print(f"[stop_server] WARNING: process group {pgid} still running after {timeout:.0f}s "
-          f"(not sending SIGKILL)")
+    print(f"[stop_server] WARNING: process group {pgid} still running after {timeout:.0f}s (not sending SIGKILL)")
     return {"status": "running", "pgid": pgid}
 
 
 def check_server_health(port: int, timeout: int = 600) -> bool:
     """Wait for the serving endpoint to be healthy."""
     import time
+
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
             r = subprocess.run(
                 ["curl", "-sf", f"http://localhost:{port}/health"],
-                capture_output=True, timeout=5,
+                capture_output=True,
+                timeout=5,
             )
             if r.returncode == 0:
                 return True

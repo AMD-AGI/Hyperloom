@@ -79,8 +79,12 @@ def _request(line: str) -> tuple[tuple, dict] | None:
     except ValueError:
         return None
     meta, metrics = rec.get("metadata") or {}, rec.get("metrics") or {}
-    if meta.get("benchmark_phase") != MEASURED or rec.get("error") or meta.get("was_cancelled") \
-            or rec.get("was_cancelled"):
+    if (
+        meta.get("benchmark_phase") != MEASURED
+        or rec.get("error")
+        or meta.get("was_cancelled")
+        or rec.get("was_cancelled")
+    ):
         return None
     key = (meta.get("conversation_id"), meta.get("turn_index"))
     if key[0] is None:
@@ -90,8 +94,7 @@ def _request(line: str) -> tuple[tuple, dict] | None:
 
 def _add_costs(costs: dict[str, list[float]], metrics: dict) -> None:
     """A request's two costs from its metrics, each added where it has one."""
-    itl, osl, e2e = (_value(metrics, n) for n in ("inter_token_latency", "output_sequence_length",
-                                                   "request_latency"))
+    itl, osl, e2e = (_value(metrics, n) for n in ("inter_token_latency", "output_sequence_length", "request_latency"))
     if itl and itl > 0:
         costs["tpot_ms"].append(float(itl))
     if e2e and osl and osl > 0:
@@ -154,8 +157,10 @@ def compare(metrics, candidate: dict[tuple, dict], kept: dict[tuple, dict]) -> d
         if not candidate or not kept:
             row["why"] = "no per-request records" + (" for the candidate" if not candidate else " for the kept tree")
         elif len(keys) < MIN_MATCHED or share < MIN_SHARE:
-            row["why"] = (f"{len(keys)} requests in common, {share:.0%} of the kept run's: under {MIN_MATCHED} or "
-                          f"{MIN_SHARE:.0%}, the raw reading decides")
+            row["why"] = (
+                f"{len(keys)} requests in common, {share:.0%} of the kept run's: under {MIN_MATCHED} or "
+                f"{MIN_SHARE:.0%}, the raw reading decides"
+            )
         else:
             cand, ref = reading(candidate, metric, keys), reading(kept, metric, keys)
             if cand and ref:

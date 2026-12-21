@@ -69,11 +69,13 @@ def log(msg: str) -> None:
 
 # ── the switch ─────────────────────────────────────────────────────────────────
 
+
 def decision(config: dict, cli: bool | None = None, environ=None) -> tuple[bool, str]:
     """Whether a fresh session waits for a human, and what said so: the host
     (``component.review: "host"``), the run's flag, ``ARBOR_REVIEW_GATE``, the config's
     ``review_gate``, in that order; on (``default``) when none says."""
     from arbor import component
+
     if component.host_reviews(config):
         return False, _BY_HOST
     if cli is not None:
@@ -100,15 +102,19 @@ HOST, SKIPPED = "host", "skipped"
 def record_bypass(session_dir, how: str) -> None:
     """A new session that starts without waiting says why in review.json (and so in
     session.json): ``host`` when the host reviewed it, else ``skipped`` and the switch."""
-    _save(session_dir, {
-        "status": HOST if how == _BY_HOST else SKIPPED,
-        "decided_at": time.time(),
-        "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
-        "by": how,
-    })
+    _save(
+        session_dir,
+        {
+            "status": HOST if how == _BY_HOST else SKIPPED,
+            "decided_at": time.time(),
+            "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
+            "by": how,
+        },
+    )
 
 
 # ── review.json ────────────────────────────────────────────────────────────────
+
 
 def load(session_dir) -> dict | None:
     """``review.json``; None when there is none or it cannot be read."""
@@ -127,6 +133,7 @@ def status(session_dir) -> str | None:
 def _save(session_dir, doc: dict) -> None:
     """Write review.json: ``doc``, with its schema id and the Arbor that wrote it, as each host record carries."""
     from arbor.version import provenance
+
     doc = {"schema": SCHEMA, **{k: v for k, v in doc.items() if k not in ("schema", "arbor")}, "arbor": provenance()}
     p = Path(session_dir) / REVIEW_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -137,11 +144,13 @@ def _save(session_dir, doc: dict) -> None:
 
 # ── what is reviewed ───────────────────────────────────────────────────────────
 
+
 def reviewed_files(campaign, config_path) -> list[Path]:
     """The config and every file of the pack a reviewer may change, sorted."""
     from arbor.pack.loader import pack_dirs
+
     files = [Path(config_path)]
-    for pack_dir in pack_dirs(campaign.pack):       # a pack that extends another: its base's files are reviewed too
+    for pack_dir in pack_dirs(campaign.pack):  # a pack that extends another: its base's files are reviewed too
         for part in PACK_PARTS:
             p = Path(pack_dir) / part
             if p.is_file():
@@ -175,6 +184,7 @@ def _script(arbor_root, name: str):
 def _pack_file(pack, rel: str) -> Path | None:
     """A file of the pack: its own, else its base's when it extends one; None when neither has it."""
     from arbor.pack.loader import pack_dirs
+
     return next((Path(d) / rel for d in pack_dirs(pack) if (Path(d) / rel).is_file()), None)
 
 
@@ -207,6 +217,7 @@ def _program(campaign, arbor_root) -> str:
     """The program the agent reads at iteration 1, or why it cannot be shown."""
     from arbor.pack import render_program
     from arbor.state import CampaignState
+
     try:
         return render_program(campaign, CampaignState.from_campaign(campaign), arbor_root)
     except Exception as exc:  # a preview that fails must not block the review
@@ -220,6 +231,7 @@ def problems(campaign) -> list[str]:
     scripts live in its container, so its paths are not checked here (driver.py does not either)."""
     from arbor import component
     from arbor.pack import validate_campaign
+
     found = list(validate_campaign(campaign)) if component.is_component(campaign) else []
     if _pack_file(campaign.pack, _ROADMAP_FILE) is not None:
         _, lint = roadmap(campaign, _arbor_root(campaign))
@@ -234,23 +246,29 @@ def _arbor_root(campaign) -> Path:
 
 # ── the request ────────────────────────────────────────────────────────────────
 
+
 def _commands(session_dir) -> str:
     s = str(session_dir)
-    return (f"    python3 -m arbor review --session {s} show\n"
-            f"    python3 -m arbor review --session {s} approve --note \"...\"\n"
-            f"    python3 -m arbor review --session {s} reject --note \"...\"\n")
+    return (
+        f"    python3 -m arbor review --session {s} show\n"
+        f'    python3 -m arbor review --session {s} approve --note "..."\n'
+        f'    python3 -m arbor review --session {s} reject --note "..."\n'
+    )
 
 
 def _plan(campaign, arbor_root, session_dir) -> str:
     """The plan before the first iteration, as REVIEW.md's section. It never keeps the gate from asking: a plan that
     cannot be computed says so, and the rest of the document stands."""
     from arbor.cli import plan
+
     try:
         return plan.text(plan.of(campaign, arbor_root, session_dir), arbor_root)
     except Exception as exc:  # the review still shows the campaign; the start reports a broken pack
         _logger.debug("the plan could not be computed for the review", exc_info=True)
-        return ("## The plan: what happens before the first iteration\n\n"
-                f"The plan could not be computed ({type(exc).__name__}: {exc}). The campaign below is as loaded.\n")
+        return (
+            "## The plan: what happens before the first iteration\n\n"
+            f"The plan could not be computed ({type(exc).__name__}: {exc}). The campaign below is as loaded.\n"
+        )
 
 
 def _campaign_lines(campaign, config_path, arbor_root, session_dir) -> list[str]:
@@ -285,12 +303,10 @@ def _objective_lines(campaign) -> list[str]:
     lines = [
         "## What it optimizes and the bar",
         f"- **Metric:** `{obj.get('metric')}` ({obj.get('direction', 'max')}, {obj.get('unit', '')})",
-        f"- **Bar:** `threshold_rel` {meas.get('threshold_rel', 1.01)}, noise band "
-        f"{meas.get('noise_band_pct', 1.0)} %",
+        f"- **Bar:** `threshold_rel` {meas.get('threshold_rel', 1.01)}, noise band {meas.get('noise_band_pct', 1.0)} %",
     ]
     if meas.get("secondary_metric"):
-        lines.append(f"- **Second metric:** `{meas['secondary_metric']}` "
-                     f"({meas.get('secondary_direction', 'max')})")
+        lines.append(f"- **Second metric:** `{meas['secondary_metric']}` ({meas.get('secondary_direction', 'max')})")
     if cfg.get("target") is not None:
         lines.append(f"- **Target:** {cfg.get('target')}")
     return lines
@@ -304,21 +320,27 @@ def _runs_lines(campaign) -> list[str]:
     lines = [
         "",
         "## What it runs",
-        "- **Workload:** " + "; ".join(
-            part for part in (
+        "- **Workload:** "
+        + "; ".join(
+            part
+            for part in (
                 pack.workload.get("kind", ""),
                 f"model `{cfg['model_path']}`" if cfg.get("model_path") else "",
                 f"framework `{cfg['framework']}`" if cfg.get("framework") else "",
                 f"TP {cfg['tp']}" if cfg.get("tp") is not None else "",
                 f"concurrency {cfg['concurrency']}" if cfg.get("concurrency") is not None else "",
-            ) if part),
+            )
+            if part
+        ),
         f"- **Server flags:** `{cfg.get('server_flags', '')}`",
         f"- **Server env:** `{json.dumps(cfg.get('server_env', {}))}`",
     ]
     bench = component.bench_command(cfg) if component.is_component(campaign) else None
-    lines.append(f"- **Bench:** `{bench}`" if bench else
-                 f"- **Bench:** `{cfg.get('bench_script', '')}`; correctness "
-                 f"`{cfg.get('correctness_script', '')}`")
+    lines.append(
+        f"- **Bench:** `{bench}`"
+        if bench
+        else f"- **Bench:** `{cfg.get('bench_script', '')}`; correctness `{cfg.get('correctness_script', '')}`"
+    )
     return lines
 
 
@@ -340,8 +362,11 @@ def _rules_lines(campaign, session_dir) -> list[str]:
     if clash:
         lines += ["", *clash]
     policy = {**(pack.policy or {}), **(cfg.get("policy") or {})}
-    lines.append(f"**Policy overrides:** `{json.dumps(policy)}`" if policy else
-                 "**Policy overrides:** none (the defaults in arbor/state.py)")
+    lines.append(
+        f"**Policy overrides:** `{json.dumps(policy)}`"
+        if policy
+        else "**Policy overrides:** none (the defaults in arbor/state.py)"
+    )
     return lines
 
 
@@ -358,14 +383,27 @@ def _roadmap_lines(campaign, arbor_root) -> list[str]:
 
 
 def _document(campaign, config_path, arbor_root, session_dir, files) -> str:
-    lines = [*_campaign_lines(campaign, config_path, arbor_root, session_dir), *_objective_lines(campaign),
-             *_runs_lines(campaign), *_rules_lines(campaign, session_dir), *_roadmap_lines(campaign, arbor_root)]
+    lines = [
+        *_campaign_lines(campaign, config_path, arbor_root, session_dir),
+        *_objective_lines(campaign),
+        *_runs_lines(campaign),
+        *_rules_lines(campaign, session_dir),
+        *_roadmap_lines(campaign, arbor_root),
+    ]
     found = problems(campaign)
     if found:
         lines += ["", "## Problems an approval will refuse until fixed"] + [f"- {p}" for p in found]
-    lines += ["", "## The program the agent reads at iteration 1", "", "```markdown",
-              _program(campaign, arbor_root).strip(), "```", "",
-              "## Files you may edit", ""]
+    lines += [
+        "",
+        "## The program the agent reads at iteration 1",
+        "",
+        "```markdown",
+        _program(campaign, arbor_root).strip(),
+        "```",
+        "",
+        "## Files you may edit",
+        "",
+    ]
     lines += [f"- `{f}`" for f in files]
     lines += ["", "The driver reloads all of them from disk after the approval.", ""]
     return "\n".join(lines)
@@ -378,19 +416,23 @@ def request(campaign, config_path, arbor_root, session_dir) -> Path:
     files = reviewed_files(campaign, config_path)
     doc_path = session_dir / REVIEW_DOC
     doc_path.write_text(_document(campaign, config_path, arbor_root, session_dir, files))
-    _save(session_dir, {
-        "status": PENDING,
-        "requested_at": time.time(),
-        "requested_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
-        "config": str(config_path),
-        "arbor_root": str(arbor_root),
-        "identity": campaign.identity,
-        "requested_digests": digests(files),
-    })
+    _save(
+        session_dir,
+        {
+            "status": PENDING,
+            "requested_at": time.time(),
+            "requested_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
+            "config": str(config_path),
+            "arbor_root": str(arbor_root),
+            "identity": campaign.identity,
+            "requested_digests": digests(files),
+        },
+    )
     return doc_path
 
 
 # ── the wait ───────────────────────────────────────────────────────────────────
+
 
 def wait(session_dir, waiting: Waiting | None = None) -> str:
     """Poll review.json until a human decides: ``approved`` or ``rejected``; ``stop`` when
@@ -403,7 +445,7 @@ def wait(session_dir, waiting: Waiting | None = None) -> str:
     from arbor import component
 
     waiting = waiting or Waiting()
-    clock = waiting.clock or time.time       # looked up at the call, so a test can replace them
+    clock = waiting.clock or time.time  # looked up at the call, so a test can replace them
     sleep = waiting.sleep or time.sleep
     poll_s = POLL_S if waiting.poll_s is None else waiting.poll_s
     remind_s = REMIND_S if waiting.remind_s is None else waiting.remind_s
@@ -442,6 +484,7 @@ def outcome_detail(session_dir, outcome: str) -> str:
 
 # ── approve, reject, show ──────────────────────────────────────────────────────
 
+
 def _who(by: str | None) -> str:
     if by:
         return by
@@ -455,6 +498,7 @@ def approve(session_dir, config_path=None, note: str = "", by: str | None = None
     """Approve a pending review after re-loading and checking the edited campaign; [] when
     approved, else what keeps it (the status stays pending)."""
     from arbor.pack import load_campaign
+
     doc = load(session_dir)
     if not doc:
         return [f"no review is pending in {session_dir}"]
@@ -473,15 +517,17 @@ def approve(session_dir, config_path=None, note: str = "", by: str | None = None
     files = reviewed_files(campaign, config_path)
     now = digests(files)
     before = doc.get("requested_digests", {})
-    doc.update({
-        "status": APPROVED,
-        "decided_at": time.time(),
-        "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
-        "by": _who(by),
-        "note": note,
-        "approved_digests": now,
-        "changed": sorted(f for f in set(now) | set(before) if now.get(f) != before.get(f)),
-    })
+    doc.update(
+        {
+            "status": APPROVED,
+            "decided_at": time.time(),
+            "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
+            "by": _who(by),
+            "note": note,
+            "approved_digests": now,
+            "changed": sorted(f for f in set(now) | set(before) if now.get(f) != before.get(f)),
+        }
+    )
     _save(session_dir, doc)
     return []
 
@@ -492,9 +538,15 @@ def reject(session_dir, note: str = "", by: str | None = None) -> list[str]:
         return [f"no review is pending in {session_dir}"]
     if doc.get("status") != PENDING:
         return [f"the review is already {doc.get('status')}"]
-    doc.update({"status": REJECTED, "decided_at": time.time(),
-                "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
-                "by": _who(by), "note": note})
+    doc.update(
+        {
+            "status": REJECTED,
+            "decided_at": time.time(),
+            "decided_at_iso": time.strftime(_ISO_UTC, time.gmtime()),
+            "by": _who(by),
+            "note": note,
+        }
+    )
     _save(session_dir, doc)
     return []
 
@@ -511,10 +563,10 @@ def summary(session_dir) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     """The command's parser, built without parsing (arbor/cli/payload.py makes its argv and schema)."""
-    parser = argparse.ArgumentParser(prog="arbor review",
-                                     description="Review a campaign before Arbor runs it.")
-    parser.add_argument("action", choices=("show", _APPROVE, "reject"),
-                        help="show the review, or approve or reject the campaign")
+    parser = argparse.ArgumentParser(prog="arbor review", description="Review a campaign before Arbor runs it.")
+    parser.add_argument(
+        "action", choices=("show", _APPROVE, "reject"), help="show the review, or approve or reject the campaign"
+    )
     parser.add_argument("--session", required=True, help="the campaign's session directory")
     parser.add_argument("--config", help="the campaign config (default: the one review.json names)")
     parser.add_argument("--note", default="", help="why, for the record")
@@ -533,8 +585,10 @@ def main(argv: list[str] | None = None) -> int:
         path = session_dir / REVIEW_DOC
         if path.is_file():
             print(path.read_text())
-        print(f"Status: {doc.get('status')}"
-              + (f" by {doc.get('by')} at {doc.get('decided_at_iso')}" if doc.get("by") else ""))
+        print(
+            f"Status: {doc.get('status')}"
+            + (f" by {doc.get('by')} at {doc.get('decided_at_iso')}" if doc.get("by") else "")
+        )
         return 0
     if args.action == _APPROVE:
         found = approve(session_dir, args.config, args.note, args.by)
@@ -546,9 +600,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 2
     from arbor.cli import payload
+
     payload.steered(session_dir, args, "review")
     doc = load(session_dir) or {}
     changed = doc.get("changed") or []
-    print(f"{args.action.capitalize()}d by {doc.get('by')}."
-          + (f" Files changed since the request: {len(changed)}." if args.action == _APPROVE else ""))
+    print(
+        f"{args.action.capitalize()}d by {doc.get('by')}."
+        + (f" Files changed since the request: {len(changed)}." if args.action == _APPROVE else "")
+    )
     return 0

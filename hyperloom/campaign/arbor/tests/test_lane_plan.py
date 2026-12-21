@@ -26,11 +26,20 @@ def test_the_plan_states_the_lanes_share_and_the_staged_work_ready(tmp_path):
 
 
 def test_before_the_session_has_a_map_what_is_ready_is_not_known(tmp_path):
-    campaign = SimpleNamespace(config={"policy": {"kernel_lane": "turns", "kernel_lane_iterations": 2}},
-                               pack=SimpleNamespace(policy={}, name="p"))
-    assert stretch.plan(campaign, None) == {"mode": "turns", "asked_by": "config", "iterations": 2, "every": 8,
-                                            "past_s3": "until_judged", "forge": "off", "ready": None,
-                                            "started": "paced"}
+    campaign = SimpleNamespace(
+        config={"policy": {"kernel_lane": "turns", "kernel_lane_iterations": 2}},
+        pack=SimpleNamespace(policy={}, name="p"),
+    )
+    assert stretch.plan(campaign, None) == {
+        "mode": "turns",
+        "asked_by": "config",
+        "iterations": 2,
+        "every": 8,
+        "past_s3": "until_judged",
+        "forge": "off",
+        "ready": None,
+        "started": "paced",
+    }
     assert stretch.plan(campaign, tmp_path)["ready"] is None, "a session directory without a map"
 
 
@@ -41,8 +50,9 @@ def test_the_plan_says_who_asked_and_why_a_packs_lane_is_off_for_a_run(tmp_path,
     assert stretch.plan(standalone, None)["asked_by"] == "pack"
     own = SimpleNamespace(config={"policy": {"kernel_lane": "turns"}}, pack=pack)
     assert stretch.plan(own, None)["asked_by"] == "config"
-    assert stretch.plan(SimpleNamespace(config={"policy": {"kernel_lane": "off"}}, pack=pack), None) is None, \
+    assert stretch.plan(SimpleNamespace(config={"policy": {"kernel_lane": "off"}}, pack=pack), None) is None, (
         "the config's own off: nothing to say"
+    )
     monkeypatch.setattr(stretch.modes, "_DEALS", [True])
     got = stretch.plan(standalone, None)
     assert got["mode"] == "off" and got["asked_by"] == "pack" and "deals its map" in got["why"]
@@ -53,6 +63,7 @@ def test_the_agentx_pack_asks_for_the_lane(tmp_path):
     from pathlib import Path
 
     from arbor.pack.loader import load_pack
+
     pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "agentx")
     assert (pack.policy or {}).get("kernel_lane") == "turns"
     assert stretch.mode(SimpleNamespace(config={}, pack=pack)) == "turns"
@@ -65,14 +76,16 @@ def test_a_pack_that_asks_for_the_lane_without_the_kernels_skill_is_found():
     from pathlib import Path
 
     from arbor.pack import schema
+
     load = ["dossier:read", "profiler"]
     got = schema.lane_findings({"policy": {"kernel_lane": "turns"}, "lifecycle": {"load": load}})
     assert [f.kind for f in got] == ["skills.lane_without_kernels"] and got[0].key == "lifecycle.load"
     assert "skills.lane_without_kernels" in schema.KINDS
     assert schema.lane_findings({"policy": {"kernel_lane": "turns"}, "lifecycle": {"load": load + ["kernels"]}}) == []
     assert schema.lane_findings({"policy": {"kernel_lane": "off"}, "lifecycle": {"load": load}}) == []
-    assert schema.lane_findings({"policy": {"kernel_lane": "turns"}, "skills": ["dossier"]}) == [], \
+    assert schema.lane_findings({"policy": {"kernel_lane": "turns"}, "skills": ["dossier"]}) == [], (
         "the older form: only a load list says what a chapter's agent is given"
+    )
     assert schema.lane_findings({"policy": {"kernel_lane": "turns"}}) == [], "no skills named: the default ones"
     report = schema.check(Path(__file__).resolve().parents[2] / "packs" / "agentx")
     assert not [f for f in report.findings if f.kind == "skills.lane_without_kernels"]

@@ -13,8 +13,10 @@ import re
 # ── secrets ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 #: A key whose value is a credential: redacted from the captured config.
-SECRET_KEY = re.compile(r"(?i)(^|[_\-.])(api[_-]?key|access[_-]?key|secret|token|password|passwd|credentials?|"
-                        r"auth[_-]?token|subscription[_-]?key)($|[_\-.])|^anthropic_|^ocp[_-]apim")
+SECRET_KEY = re.compile(
+    r"(?i)(^|[_\-.])(api[_-]?key|access[_-]?key|secret|token|password|passwd|credentials?|"
+    r"auth[_-]?token|subscription[_-]?key)($|[_\-.])|^anthropic_|^ocp[_-]apim"
+)
 #: A value shaped like a credential, wherever it appears: what kind it is, and its pattern.
 SECRET_VALUE = (
     ("an Anthropic key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")),
@@ -24,30 +26,39 @@ SECRET_VALUE = (
     # After ``bearer`` the value is read as after the other schemes (below): eight characters or more of an encoded
     # value's own, ``+``, ``/`` and ``=`` among them, with the same two marks of a value. Else the rule as it was:
     # sixteen or more of a key's characters, with or without the scheme.
-    ("a key assigned to an API-key name", re.compile(
-        r"(?i)(ocp-apim-subscription-key|x-api-key|anthropic_api_key|anthropic_auth_token|authorization|"
-        r"api[_-]?key)"
-        r"[\"']?\s*[:=]\s*[\"']?(?:bearer\s+(?!<redacted>)(?=(?-i:[A-Za-z0-9._~+/=\-]*[a-z]))"
-        r"(?=(?-i:.[A-Za-z0-9._~+/=\-]*[A-Z0-9+=]))[A-Za-z0-9._~+/=\-]{8,}|"
-        r"(bearer\s+)?(?!<redacted>)[A-Za-z0-9_\-.]{16,})")),
+    (
+        "a key assigned to an API-key name",
+        re.compile(
+            r"(?i)(ocp-apim-subscription-key|x-api-key|anthropic_api_key|anthropic_auth_token|authorization|"
+            r"api[_-]?key)"
+            r"[\"']?\s*[:=]\s*[\"']?(?:bearer\s+(?!<redacted>)(?=(?-i:[A-Za-z0-9._~+/=\-]*[a-z]))"
+            r"(?=(?-i:.[A-Za-z0-9._~+/=\-]*[A-Z0-9+=]))[A-Za-z0-9._~+/=\-]{8,}|"
+            r"(bearer\s+)?(?!<redacted>)[A-Za-z0-9_\-.]{16,})"
+        ),
+    ),
     ("a 32-hex key beside a key name", re.compile(r"(?i)(key|token|secret)[^\n]{0,24}\b[0-9a-f]{32}\b")),
     # A URL's own two places for a credential. A value that is a variable's reference or a template's field
     # (``${TOKEN}``, ``{token}``, ``%s``) is a name, not a value, and neither is a value already redacted. The user
     # may be empty (``redis://:password@host``). An image named by its tag and its digest (``name:tag@sha256:...``)
     # holds neither. A query's token holds a lower-case letter or a digit: a placeholder in capitals does not.
-    ("a user and password in a URL", re.compile(
-        r"(?<=://)[^\s/:@]*:(?![${%<])[^\s/@]+(?=@(?!sha(?:256|512):))")),
-    ("a token in a URL's query", re.compile(
-        r"(?i)(?<=[?&])(access_|refresh_|id_)?token=(?![${%<])(?=(?-i:[^\s&#\"']*[a-z0-9]))[^\s&#\"']{8,}")),
+    ("a user and password in a URL", re.compile(r"(?<=://)[^\s/:@]*:(?![${%<])[^\s/@]+(?=@(?!sha(?:256|512):))")),
+    (
+        "a token in a URL's query",
+        re.compile(r"(?i)(?<=[?&])(access_|refresh_|id_)?token=(?![${%<])(?=(?-i:[^\s&#\"']*[a-z0-9]))[^\s&#\"']{8,}"),
+    ),
     # An authorization header's value after a scheme other than ``bearer`` (which the API-key pattern reads, by the
     # same rule): the header's name, the scheme and the value go. The value holds a lower-case letter and, after its
     # first character, a capital, a digit, ``+`` or ``=``: an encoded or a random value does; a word of a sentence
     # ("basic understanding", "auth-over-https", "input/output"), a placeholder ("your-token-here") and a
     # variable's name in capitals do not. ``digest`` is not read: its value is a list of fields.
-    ("a credential after an authorization header's scheme", re.compile(
-        r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|negotiate|ntlm)\s+"
-        r"(?=(?-i:[A-Za-z0-9._~+/=\-]*[a-z]))(?=(?-i:.[A-Za-z0-9._~+/=\-]*[A-Z0-9+=]))"
-        r"[A-Za-z0-9._~+/=\-]{8,}")),
+    (
+        "a credential after an authorization header's scheme",
+        re.compile(
+            r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|negotiate|ntlm)\s+"
+            r"(?=(?-i:[A-Za-z0-9._~+/=\-]*[a-z]))(?=(?-i:.[A-Za-z0-9._~+/=\-]*[A-Z0-9+=]))"
+            r"[A-Za-z0-9._~+/=\-]{8,}"
+        ),
+    ),
 )
 #: Known lines that look like a credential and are not one, each matched exactly: inside one, a SECRET_VALUE match is
 #: neither reported nor redacted. aiperf, the AgentX bench client, logs its dataset cache's key, a 32-hex hash of the
@@ -89,8 +100,12 @@ def secret_spans(text: str) -> list[tuple[str, int, int]]:
     """Where the credential-shaped values of ``text`` are: (kind, start, end) of each match, by pattern. A match
     inside a known look-alike (``NOT_SECRETS``) is not one."""
     spans = _not_secret_spans(text)
-    return [(kind, m.start(), m.end()) for kind, pat in SECRET_VALUE for m in pat.finditer(text)
-            if REDACTED not in m.group(0) and not _inside(m, spans)]
+    return [
+        (kind, m.start(), m.end())
+        for kind, pat in SECRET_VALUE
+        for m in pat.finditer(text)
+        if REDACTED not in m.group(0) and not _inside(m, spans)
+    ]
 
 
 def secrets_in(text: str) -> list[str]:

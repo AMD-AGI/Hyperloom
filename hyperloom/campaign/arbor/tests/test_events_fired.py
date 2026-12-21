@@ -41,13 +41,14 @@ def test_every_event_fires_and_says_what_it_carries():
 
 # ── review_decided ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_review_gate_s_decision_is_announced_once_before_the_run_starts(tmp_path, monkeypatch, gate_on):
     cfg, _, session, _ = _world(tmp_path)
     _human(monkeypatch, session, lambda s: review.approve(s, note="looks right", by="tester"))
     _fake_iterations(monkeypatch, [])
 
     assert _run(cfg) == 0
-    assert _run(cfg) == 0                     # a later start of the session announces nothing again
+    assert _run(cfg) == 0  # a later start of the session announces nothing again
 
     [decided] = _events(session, "review_decided")
     assert (decided["decision"], decided["by"], decided["note"]) == ("approved", "tester", "looks right")
@@ -80,10 +81,13 @@ def test_a_decision_is_announced_once_whoever_reads_it_and_a_skipped_gate_decide
     decide(review.REJECTED, "2026-01-02T00:00:00Z")
     decide("host", "2026-01-03T00:00:00Z")
     assert [(e["decision"], e["decided_at"]) for e in _events(tmp_path, "review_decided")] == [
-        ("approved", "2026-01-01T00:00:00Z"), ("rejected", "2026-01-02T00:00:00Z")]
+        ("approved", "2026-01-01T00:00:00Z"),
+        ("rejected", "2026-01-02T00:00:00Z"),
+    ]
 
 
 # ── map_exhausted ───────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_map_round_that_closed_every_direction_is_announced_once(tmp_path):
     state_path = tmp_path / "session.json"
@@ -92,27 +96,34 @@ def test_a_map_round_that_closed_every_direction_is_announced_once(tmp_path):
     state.apply_map_round(1, "exhausted", "map round 1 closed every direction")
     state.save(state_path)
     fired: list = []
-    session = SimpleNamespace(state_path=state_path, session_dir=tmp_path, fired_map={"round": None, "exhausted": None},
-                              fire=lambda event, at=None, **detail: fired.append((event, detail)))
+    session = SimpleNamespace(
+        state_path=state_path,
+        session_dir=tmp_path,
+        fired_map={"round": None, "exhausted": None},
+        fire=lambda event, at=None, **detail: fired.append((event, detail)),
+    )
 
     for _ in range(2):
         master.Session.map_exhausted(session, {"phase": "updating"})
-    lifecycle.record(tmp_path, "event", "map_exhausted", map_round=1, phase="updating")    # what the fire journaled
-    session.fired_map["exhausted"] = None                                                  # a split run's next command
+    lifecycle.record(tmp_path, "event", "map_exhausted", map_round=1, phase="updating")  # what the fire journaled
+    session.fired_map["exhausted"] = None  # a split run's next command
     master.Session.map_exhausted(session, {"phase": "updating"})
     state.apply_map_round(2, "exhausted", "map round 2 closed every direction")
     state.save(state_path)
     master.Session.map_exhausted(session, {"phase": "verifying"})
 
-    assert fired == [("map_exhausted", {"map_round": 1, "phase": "updating"}),
-                     ("map_exhausted", {"map_round": 2, "phase": "verifying"})]
+    assert fired == [
+        ("map_exhausted", {"map_round": 1, "phase": "updating"}),
+        ("map_exhausted", {"map_round": 2, "phase": "verifying"}),
+    ]
 
 
 # ── deadline_near ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_last_iteration_that_fits_is_the_one_whose_successor_would_not():
     now, est = 1_000_000.0, 3600.0
-    end_by = lambda left: now + left + component.DEADLINE_MARGIN_S     # noqa: E731 - a deadline `left` s of work away
+    end_by = lambda left: now + left + component.DEADLINE_MARGIN_S  # noqa: E731 - a deadline `left` s of work away
     assert component.last_that_fits([], None, now) is None
     assert component.last_that_fits([], end_by(3 * est), now) is None, "two more fit"
     near = component.last_that_fits([], end_by(1.5 * est), now)
@@ -136,12 +147,18 @@ def test_deadline_near_fires_before_the_last_iteration_that_fits_a_host_s_deadli
 
 # ── the retired events ──────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_trigger_skill_on_a_retired_event_is_a_warning_for_one_release(tmp_path):
-    _flat(tmp_path, "old", {"description": "x", "metadata": {"arbor": {"modes": ["trigger"],
-                                                                         "triggers": ["rebaseline", "keep"]}}})
+    _flat(
+        tmp_path,
+        "old",
+        {"description": "x", "metadata": {"arbor": {"modes": ["trigger"], "triggers": ["rebaseline", "keep"]}}},
+    )
     errors, warnings = skillcheck.check(tmp_path)
 
     assert errors == []
-    assert warnings == [f"old: metadata.arbor.triggers: rebaseline is a retired event, "
-                        f"{lifecycle.RETIRED_EVENTS['rebaseline']}: the skill never runs on it (refused as unknown "
-                        f"after this release)"]
+    assert warnings == [
+        f"old: metadata.arbor.triggers: rebaseline is a retired event, "
+        f"{lifecycle.RETIRED_EVENTS['rebaseline']}: the skill never runs on it (refused as unknown "
+        f"after this release)"
+    ]

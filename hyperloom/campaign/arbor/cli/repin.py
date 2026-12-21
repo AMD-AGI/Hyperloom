@@ -124,6 +124,7 @@ def _answers(container: str) -> str | None:
     import subprocess
 
     from arbor.execute.workspace import HOST, run_in
+
     if container == HOST:
         return None
     try:
@@ -134,7 +135,7 @@ def _answers(container: str) -> str | None:
         return f"docker could not be run: {exc}"[:300]
     if r.returncode == 0:
         return None
-    said = (r.stderr or b"")
+    said = r.stderr or b""
     said = said.decode(_UTF8, _REPLACE) if isinstance(said, bytes) else str(said)
     last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
     return (last or f"docker exec exited {r.returncode}")[:300]
@@ -143,6 +144,7 @@ def _answers(container: str) -> str | None:
 def _read(container: str, path: str) -> bytes | None:
     """A file's bytes where the validators live (the container, or here for the host); None when it is not there."""
     from arbor.execute.workspace import run_in
+
     r = run_in(container, ["cat", path], capture_output=True, timeout=120)
     return r.stdout if r.returncode == 0 else None
 
@@ -150,6 +152,7 @@ def _read(container: str, path: str) -> bytes | None:
 def digests_now(container: str, paths) -> dict[str, str]:
     """Each path's sha256 now; ``ABSENT`` for one that is gone."""
     import hashlib
+
     out = {}
     for path in paths:
         data = _read(container, path)
@@ -161,6 +164,7 @@ def keep(session_dir, container: str, digests: dict[str, str]) -> list[str]:
     """Keep the content of the pinned files ``digests`` names (path: sha256) under ``<session>/pins/``, each as its
     digest; the digests kept. A file that is gone, has other content by now, or is over KEEP_BYTES is not kept."""
     import hashlib
+
     d = Path(session_dir) / PINS
     kept = []
     for path, digest in digests.items():
@@ -200,6 +204,7 @@ def show(session_dir, container: str, file: Moved, gone: str = "the file is gone
 def moved(session_dir, container: str) -> dict[str, tuple[str, str]]:
     """The session's pinned files whose content is not the pinned one: path: (pinned digest, digest now)."""
     from arbor.state import CampaignState
+
     pinned = CampaignState.load(Path(session_dir) / _SESSION_FILE).validator_digests
     now = digests_now(container, pinned)
     return {p: (pinned[p], now[p]) for p in pinned if now[p] != pinned[p]}
@@ -281,8 +286,9 @@ def repin(session_dir, container: str, asked: Asked, run: Run = PLAIN) -> dict:
         return out
     found = moved(session_dir, container)
     picked, unknown = _select(found, files)
-    out["refused"] += [f"{name} is not a pinned file that moved (moved: {', '.join(found) or 'none'})"
-                       for name in unknown]
+    out["refused"] += [
+        f"{name} is not a pinned file that moved (moved: {', '.join(found) or 'none'})" for name in unknown
+    ]
     out["refused"] += [_absent(path, unanswered) for path, (_old, new) in picked.items() if new == ABSENT]
     if out["refused"] or not picked:
         return out
@@ -293,17 +299,26 @@ def repin(session_dir, container: str, asked: Asked, run: Run = PLAIN) -> dict:
     if not out["left"]:
         out["set_aside"] = _set_aside(session_dir, now)
         if out["set_aside"]:
-            state.invalid_streak = 0          # as after a model that could not be reached: the streak starts again
+            state.invalid_streak = 0  # as after a model that could not be reached: the streak starts again
     state.save(state_path)
     keep(session_dir, container, {path: new for path, (_old, new) in picked.items()})
     names = ", ".join(f"{path} ({old[:12]} -> {new[:12]})" for path, (old, new) in picked.items())
     if unanswered:
         names += f"; read on the host, at the same paths: the container {unanswered} did not answer"
-    ledger.append(ledger.ledger_path(session_dir), ledger.Finding(
-        id=f"repin-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}", type="FACT", status="closed",
-        claim=f"The pinned validators were pinned again by {by or 'a person'}: {reason}. From here on the gate "
-              f"judges with their new content, so a number measured before may not compare with one after.",
-        evidence=names, instrument="arbor repin", iteration=state.iteration, ts=now))
+    ledger.append(
+        ledger.ledger_path(session_dir),
+        ledger.Finding(
+            id=f"repin-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}",
+            type="FACT",
+            status="closed",
+            claim=f"The pinned validators were pinned again by {by or 'a person'}: {reason}. From here on the gate "
+            f"judges with their new content, so a number measured before may not compare with one after.",
+            evidence=names,
+            instrument="arbor repin",
+            iteration=state.iteration,
+            ts=now,
+        ),
+    )
     fields = {"files": out["files"], "reason": reason, "by": by, "left": out["left"], "set_aside": out["set_aside"]}
     if fire is not None:
         fire(EVENT, **fields)
@@ -316,15 +331,18 @@ def _absent(path: str, unanswered: str | None) -> str:
     """Why a pinned file that could not be read is not pinned again."""
     if not unanswered:
         return f"{path} is gone: restore it; a file that is not there cannot be pinned"
-    return (f"{path} is not at that path on this host, and the container {unanswered} does not answer: that does "
-            f"not say the file is gone. Pin again where it can be read: with the container running, or on a "
-            f"machine that has the file at that path")
+    return (
+        f"{path} is not at that path on this host, and the container {unanswered} does not answer: that does "
+        f"not say the file is gone. Pin again where it can be read: with the container running, or on a "
+        f"machine that has the file at that path"
+    )
 
 
 def _launched_from(session_dir: Path) -> str | None:
     """The campaign's own config, when the launcher runs the session (``<session>/launcher/launcher.json`` names it)
     and the file is still there: the one a person names, and continues with. None otherwise."""
     from arbor import launcher
+
     try:
         doc = json.loads((Path(session_dir) / launcher.DIR / launcher.RECORD).read_text(encoding=_UTF8))
     except (OSError, ValueError):
@@ -359,26 +377,32 @@ def _root_of(config_path: Path, session_dir: Path | None) -> tuple[Path, str | N
     import os
 
     from arbor import launcher
+
     env = os.environ.get("ARBOR_ROOT")
     if env and (Path(env) / "packs").is_dir():
         return Path(env), None
     if session_dir is None and config_path.parent.name == launcher.DIR:
         session_dir = config_path.parent.parent
-    copy = (session_dir is not None
-            and config_path.resolve() == (Path(session_dir) / launcher.DIR / launcher.CONFIG).resolve())
+    copy = (
+        session_dir is not None
+        and config_path.resolve() == (Path(session_dir) / launcher.DIR / launcher.CONFIG).resolve()
+    )
     own = _launched_from(session_dir) if copy else None
     found = _packs_above(Path(own) if own else config_path)
     if found is not None:
         return found, None
     here = Path(__file__).resolve().parents[2]
-    return here, (f"no `packs/` is above {own or config_path}, so the campaign's pack is read from the checkout "
-                  f"this command runs in, {here}. If the campaign was launched from another, name it: "
-                  f"ARBOR_ROOT=<that checkout>")
+    return here, (
+        f"no `packs/` is above {own or config_path}, so the campaign's pack is read from the checkout "
+        f"this command runs in, {here}. If the campaign was launched from another, name it: "
+        f"ARBOR_ROOT=<that checkout>"
+    )
 
 
 def _config_of(session_dir: Path) -> str | None:
     """The config the session's last command ran (its invocation record), or None."""
     from arbor.cli import payload
+
     try:
         doc = json.loads((session_dir / payload.RECORD).read_text(encoding=_UTF8))
     except (OSError, ValueError):
@@ -388,8 +412,9 @@ def _config_of(session_dir: Path) -> str | None:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python3 -m arbor repin",
-                                description="Pin a session's validators again, to the content they have now.")
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor repin", description="Pin a session's validators again, to the content they have now."
+    )
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--session", help="the session directory (its config is read from its invocation record)")
     where.add_argument("--config", help="the campaign config whose session it is")
@@ -427,14 +452,18 @@ def _read_where(container: str, silent: str | None, beat: dict | None) -> tuple[
     # command and a driver running elsewhere, and a filesystem may refuse locks: a run that still beats is not
     # stopped.
     if beat and beat.get("alive"):
-        return None, (f"the container {container} does not answer here ({silent}), and a run of this session "
-                      f"wrote its heartbeat {beat.get('age_s')} s ago: it has not ended, and may run on "
-                      f"another machine. Stop it first; a run that was killed stops beating, and counts as "
-                      f"stopped {2 * host.HEARTBEAT_S} s after its last beat")
-    print(f"[arbor] repin: the container {container} does not answer ({silent}), so the pinned files are read "
-          f"on this host, at the same paths. A job that ended takes its container with it, and then this is "
-          f"the content the campaign reads, where the container mounts the files at those paths. Where it "
-          f"does not, pin again with the container running")
+        return None, (
+            f"the container {container} does not answer here ({silent}), and a run of this session "
+            f"wrote its heartbeat {beat.get('age_s')} s ago: it has not ended, and may run on "
+            f"another machine. Stop it first; a run that was killed stops beating, and counts as "
+            f"stopped {2 * host.HEARTBEAT_S} s after its last beat"
+        )
+    print(
+        f"[arbor] repin: the container {container} does not answer ({silent}), so the pinned files are read "
+        f"on this host, at the same paths. A job that ended takes its container with it, and then this is "
+        f"the content the campaign reads, where the container mounts the files at those paths. Where it "
+        f"does not, pin again with the container running"
+    )
     return _Read(HOST, unanswered=container), ""
 
 
@@ -445,14 +474,17 @@ def _said(args, done: dict, session: Path, config_path: str) -> int:
     if done["refused"]:
         return 2
     from arbor.cli import payload
+
     payload.steered(session, args, "repin")
     print(f"[arbor] repin: pinned again: {', '.join(done['files'])} ({args.reason.strip()})")
     if done["left"]:
         print(f"[arbor] repin: still moved, and the run stays stopped: {', '.join(done['left'])}")
     elif done["set_aside"]:
         # The command a person continues with takes the campaign's own config, not the launcher's copy of it.
-        print(f"[arbor] repin: ABORTED.md is now {done['set_aside']}, and the unmeasured streak starts again; "
-              f"continue with: python3 -m arbor run --config {_launched_from(session) or config_path}")
+        print(
+            f"[arbor] repin: ABORTED.md is now {done['set_aside']}, and the unmeasured streak starts again; "
+            f"continue with: python3 -m arbor run --config {_launched_from(session) or config_path}"
+        )
     elif (session / _ABORTED_FILE).is_file():
         print("[arbor] repin: ABORTED.md is not a moved validator's and stays: the run stays stopped")
     return 0
@@ -462,8 +494,14 @@ def _shown(args, session: Path, read: _Read, found: dict) -> int | None:
     """Show each moved file to the person. The command's exit code when it ends here (nothing moved, ``--show``,
     or no reason given), None when it goes on to pin."""
     for path, (old, new) in found.items():
-        print(show(session, read.container, Moved(path, old, new),
-                   gone="the file is not at that path on this host" if read.unanswered else "the file is gone"))
+        print(
+            show(
+                session,
+                read.container,
+                Moved(path, old, new),
+                gone="the file is not at that path on this host" if read.unanswered else "the file is gone",
+            )
+        )
     if not found:
         print(f"[arbor] repin: every pinned file of {session} has its pinned content")
         return 0
@@ -484,8 +522,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     config_path = args.config or _config_of(Path(args.session))
     if not config_path:
-        return _refuse(f"{args.session} does not say which config it runs (no invocation record): name it with "
-                       f"--config")
+        return _refuse(
+            f"{args.session} does not say which config it runs (no invocation record): name it with --config"
+        )
     try:
         config_path = str(Path(config_path).resolve())
         found_root, last_resort = _root_of(Path(config_path), Path(args.session) if args.session else None)
@@ -519,9 +558,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with checkpoints.exclusive(session, _COMMAND):
             scene = lifecycle.Scene(campaign, session, arbor_root, config_path)
-            done = repin(session, container, Asked(args.reason.strip(), args.files, by),
-                         Run(fire=lambda event, **fields: triggers.fire(scene, event, None, budget_s=0, **fields),
-                             unanswered=unanswered))
+            done = repin(
+                session,
+                container,
+                Asked(args.reason.strip(), args.files, by),
+                Run(
+                    fire=lambda event, **fields: triggers.fire(scene, event, None, budget_s=0, **fields),
+                    unanswered=unanswered,
+                ),
+            )
     except checkpoints.Refused as exc:
         return _refuse(str(exc))
     return _said(args, done, session, config_path)

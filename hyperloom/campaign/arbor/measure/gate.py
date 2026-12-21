@@ -53,9 +53,15 @@ from arbor.measure.intents import (
 # the correctness cap is now reached through the registry's tolerance lookup
 # rather than read here directly.
 __all__ = [
-    "GateResult", "run_gate", "CLAIM_CLASSES",
-    "Reading", "Kept", "Claim", "Evidence",
-    "DEFAULT_NOISE_BAND_PCT", "DEFAULT_CORRECTNESS_CAP_PCT",
+    "GateResult",
+    "run_gate",
+    "CLAIM_CLASSES",
+    "Reading",
+    "Kept",
+    "Claim",
+    "Evidence",
+    "DEFAULT_NOISE_BAND_PCT",
+    "DEFAULT_CORRECTNESS_CAP_PCT",
 ]
 
 # Every legacy class name, for callers that still validate against a list.
@@ -325,8 +331,9 @@ class _Frame:
     correctness_passed: Any
 
 
-def _not_measured(reason: str, frame: _Frame, integrity_ok=True, symptom: str = oc.BENCH_FAILED,
-                  outcome: "oc.Outcome | None" = None) -> GateResult:
+def _not_measured(
+    reason: str, frame: _Frame, integrity_ok=True, symptom: str = oc.BENCH_FAILED, outcome: "oc.Outcome | None" = None
+) -> GateResult:
     """Not measured. The change is untouched and the counters must not move. ``symptom`` is what the gate saw, which
     the one classifier books (arbor/outcome.py): a symptom it books otherwise is a programming error, never a
     verdict."""
@@ -336,9 +343,17 @@ def _not_measured(reason: str, frame: _Frame, integrity_ok=True, symptom: str = 
     if oc.booked(outcome) != NOT_MEASURED:
         raise ValueError(f"the gate's {symptom} is booked {oc.booked(outcome)}, not {NOT_MEASURED}")
     return GateResult(
-        NOT_MEASURED, 0.0, frame.best, 0.0,
-        frame.correctness_passed, integrity_ok, reason, frame.intent,
-        revert_tree=False, symptom=symptom, outcome=outcome,
+        NOT_MEASURED,
+        0.0,
+        frame.best,
+        0.0,
+        frame.correctness_passed,
+        integrity_ok,
+        reason,
+        frame.intent,
+        revert_tree=False,
+        symptom=symptom,
+        outcome=outcome,
     )
 
 
@@ -350,8 +365,18 @@ def _serving(symptom: str, frame: _Frame, evidence: Evidence, *, broke: str, unm
     liveness = oc.SILENT if lost else oc.ANSWERS if asked else oc.UNASKED
     out = oc.classify(oc.Obs("measure", symptom, liveness=liveness, **(node or {})))
     if out != oc.NEEDS_CONTROL and oc.booked(out) == REVERT:
-        return GateResult(REVERT, 0.0, frame.best, 0.0, frame.correctness_passed, True,
-                          lost_reason(broke, lost or {}), frame.intent, symptom=symptom, outcome=out)
+        return GateResult(
+            REVERT,
+            0.0,
+            frame.best,
+            0.0,
+            frame.correctness_passed,
+            True,
+            lost_reason(broke, lost or {}),
+            frame.intent,
+            symptom=symptom,
+            outcome=out,
+        )
     return _not_measured(unmeasured, frame, symptom=symptom, outcome=None if out == oc.NEEDS_CONTROL else out)
 
 
@@ -363,8 +388,10 @@ def _correctness_is_infrastructure(error: str) -> bool:
 def lost_reason(what: str, lost: dict) -> str:
     """The REVERT reason for a server that hung or died under the change (``lost``, the loop's ``_server_lost``)."""
     probes = ", ".join(str(c) if c else "no answer" for c in lost.get("probe") or [])
-    why = (f"the server hung or died under this change ({what}): the harness saw it healthy this iteration, and "
-           f"one-token requests then got {probes or 'no answer'}")
+    why = (
+        f"the server hung or died under this change ({what}): the harness saw it healthy this iteration, and "
+        f"one-token requests then got {probes or 'no answer'}"
+    )
     if lost.get("alive") is False:
         why += "; its process is gone"
     if lost.get("signals"):
@@ -398,7 +425,12 @@ def _rules(objective: dict) -> _Rules:
     kind = objective["kind"]
     # Second axis. Absent → NEUTRAL_AXIS below, i.e. exactly the old behaviour.
     return _Rules(
-        metric_key, direction, measurement, threshold, noise_band, kind,
+        metric_key,
+        direction,
+        measurement,
+        threshold,
+        noise_band,
+        kind,
         sec_key=measurement.get("secondary_metric"),
         sec_direction=measurement.get("secondary_direction", _MAX),
         sec_noise=measurement.get("secondary_noise_band_pct", noise_band),
@@ -442,9 +474,10 @@ def _untrusted(case: _Case) -> GateResult | None:
     # can be trusted. That is a statement about the harness, not the change.
     if not case.reading.integrity_ok:
         return _not_measured(
-            "validator integrity check failed — measurement not trustworthy, "
-            "iteration NOT counted",
-            frame, integrity_ok=False, symptom=oc.INSTRUMENT_MOVED,
+            "validator integrity check failed — measurement not trustworthy, iteration NOT counted",
+            frame,
+            integrity_ok=False,
+            symptom=oc.INSTRUMENT_MOVED,
         )
 
     # The same for the arm: a server that ran without what the arm claims
@@ -453,14 +486,16 @@ def _untrusted(case: _Case) -> GateResult | None:
     if arm and arm.get("status") == "mismatch":
         return _not_measured(
             f"arm differed from claim: {arm.get('reason', '')} — iteration NOT counted",
-            frame, symptom=oc.ARM_MISMATCH,
+            frame,
+            symptom=oc.ARM_MISMATCH,
         )
 
     # A bundle is gated as one change only when it is the bundle it names: every
     # member set and live. Otherwise the number belongs to some other set.
     if bundle and not bundle.get("ok"):
-        return _not_measured(f"{bundle.get('reason', 'bundle not proven')} — iteration NOT counted",
-                             frame, symptom=oc.BUNDLE_UNPROVEN)
+        return _not_measured(
+            f"{bundle.get('reason', 'bundle not proven')} — iteration NOT counted", frame, symptom=oc.BUNDLE_UNPROVEN
+        )
     return None
 
 
@@ -470,8 +505,14 @@ def _readonly_probe(case: _Case) -> GateResult | None:
     _probe_is_readonly in the loop."""
     if case.intent.skips_server_when_readonly and case.reading.bench_result.get("status") == "skipped":
         return GateResult(
-            KEEP, 0.0, case.kept.best, 0.0, True, True,
-            "read-only probe — no server run required", case.intent,
+            KEEP,
+            0.0,
+            case.kept.best,
+            0.0,
+            True,
+            True,
+            "read-only probe — no server run required",
+            case.intent,
         )
     return None
 
@@ -488,12 +529,21 @@ def _incorrect(case: _Case) -> GateResult | None:
         # under the name the check used (a 404 for a model path against a frontend that only knows the HF name,
         # say), or the check itself could not judge: no evidence about the change.
         return _serving(
-            oc.EVAL_UNREACHABLE, case.failed, case.evidence,
+            oc.EVAL_UNREACHABLE,
+            case.failed,
+            case.evidence,
             broke=f"correctness: {err}",
-            unmeasured=f"correctness could not reach the model ({err}) — harness failure, iteration NOT counted")
+            unmeasured=f"correctness could not reach the model ({err}) — harness failure, iteration NOT counted",
+        )
     return GateResult(
-        REVERT, 0.0, case.kept.best, 0.0, False, True,
-        f"correctness failed: {err}", case.intent,
+        REVERT,
+        0.0,
+        case.kept.best,
+        0.0,
+        False,
+        True,
+        f"correctness failed: {err}",
+        case.intent,
     )
 
 
@@ -508,22 +558,33 @@ def _inaccurate(case: _Case) -> GateResult | None:
     if accuracy.get("error") and not score:
         return _not_measured(
             f"accuracy eval did not run ({accuracy['error']}) — iteration NOT counted",
-            passed, symptom=oc.ACCURACY_UNMEASURED)
+            passed,
+            symptom=oc.ACCURACY_UNMEASURED,
+        )
     if not accuracy.get("measurable", True) or not isinstance(score, (int, float)):
         return _not_measured(
-            "this pack cannot measure accuracy: its correctness output has no score "
-            "— iteration NOT counted", passed, symptom=oc.ACCURACY_UNMEASURED)
+            "this pack cannot measure accuracy: its correctness output has no score — iteration NOT counted",
+            passed,
+            symptom=oc.ACCURACY_UNMEASURED,
+        )
     if gold is None:
         return _not_measured(
-            f"accuracy: {accuracy.get('source', 'no golden score')} to compare "
-            f"{score} with — iteration NOT counted", passed, symptom=oc.ACCURACY_UNMEASURED)
+            f"accuracy: {accuracy.get('source', 'no golden score')} to compare {score} with — iteration NOT counted",
+            passed,
+            symptom=oc.ACCURACY_UNMEASURED,
+        )
     tol = float(accuracy.get("tolerance") or 0.0)
     if score < gold - tol:
         by = ", ".join(accuracy.get("by") or [])
         return GateResult(
-            REVERT, 0.0, case.kept.best, 0.0, False, True,
-            f"accuracy: {score} < {gold} − {tol} ({accuracy.get('source', '')}; "
-            f"full GSM8K, for {by})", case.intent,
+            REVERT,
+            0.0,
+            case.kept.best,
+            0.0,
+            False,
+            True,
+            f"accuracy: {score} < {gold} − {tol} ({accuracy.get('source', '')}; full GSM8K, for {by})",
+            case.intent,
         )
     return None
 
@@ -565,15 +626,21 @@ def _score(case: _Case) -> _Scored:
     # which requests complete in the window moves the raw p50 without moving any request. The decision reads the bar
     # times the candidate's matched ratio to the kept tree; the row still books the raw reading.
     sec_for_gate, sec_match = sec_value, (matched or {}).get(sec_key) if sec_key else None
-    if (sec_match and sec_match.get("used") and sec_value is not None
-            and isinstance(secondary_best, (int, float)) and not isinstance(secondary_best, bool)):
+    if (
+        sec_match
+        and sec_match.get("used")
+        and sec_value is not None
+        and isinstance(secondary_best, (int, float))
+        and not isinstance(secondary_best, bool)
+    ):
         sec_for_gate = secondary_best * float(sec_match["ratio"])
     else:
         sec_match = None
 
     pri = _measure_axis(metric_value, best, _Rule(rules.direction, rules.threshold, rules.noise_band, rules.metric_key))
-    sec = _measure_axis(sec_for_gate, secondary_best,
-                        _Rule(rules.sec_direction, rules.sec_threshold, rules.sec_noise, sec_key))
+    sec = _measure_axis(
+        sec_for_gate, secondary_best, _Rule(rules.sec_direction, rules.sec_threshold, rules.sec_noise, sec_key)
+    )
 
     # How many noise bands under the bar a single sample may read and a second still reach the bar. 0 turns it off.
     bands = 0.0 if case.final else float(rules.measurement.get("inconclusive_bands", INCONCLUSIVE_BANDS))
@@ -585,11 +652,20 @@ def _result(s: _Scored, decision: str, reason: str, *, booked: bool = False, fro
     """A judged result: the readings and both axes' movement on it, whatever the decision."""
     kept, pri, sec = s.case.kept, s.pri, s.sec
     return GateResult(
-        decision, s.metric_value, kept.best, pri.delta or 0.0,
-        True, True, reason, s.case.intent,
-        revert_tree=True, booked=booked,
-        secondary_value=s.sec_value, secondary_best=kept.secondary_best,
-        secondary_delta_pct=sec.delta, frontier=frontier,
+        decision,
+        s.metric_value,
+        kept.best,
+        pri.delta or 0.0,
+        True,
+        True,
+        reason,
+        s.case.intent,
+        revert_tree=True,
+        booked=booked,
+        secondary_value=s.sec_value,
+        secondary_best=kept.secondary_best,
+        secondary_delta_pct=sec.delta,
+        frontier=frontier,
         # Computed here rather than at each REVERT branch so it cannot be
         # forgotten by one of them. `pri.ok and not sec.ok` is exactly "the
         # primary had no objection and the secondary did".
@@ -605,33 +681,48 @@ def _metric_revert(s: _Scored, reason: str) -> GateResult:
     # A claim the metric rule alone reverted, on a reading above the kept tree's with no objection from the
     # second axis: the change is faster, by less than the bar. Said in data whatever the bands below say.
     if intent.requires_bar and pri.delta is not None and pri.delta > 0 and (sec.delta is None or sec.ok):
-        res.under_bar = {"delta_pct": round(pri.delta, _DIGITS), "bar_pct": round(bar_pct, _DIGITS),
-                         "band_pct": noise_band}
+        res.under_bar = {
+            "delta_pct": round(pri.delta, _DIGITS),
+            "bar_pct": round(bar_pct, _DIGITS),
+            "band_pct": noise_band,
+        }
     # The metric rule alone reverted a claim of a gain, on one sample that is no further below the kept tree's
     # reading than ``bands`` noise bands on either axis. That is not evidence that the change hurts.
     # - Within ``bands`` bands under the bar: one more sample could reach it. It is reverted, and measured once
     #   more before the idea closes (``inconclusive``).
     # - Further under the bar: a second sample could not make it a KEEP, so the idea closes on this one. Its
     #   reason says what the sample showed: no gain at this bar.
-    if (bands > 0 and intent.requires_bar and pri.delta is not None
-            and pri.delta > -bands * noise_band and (sec.delta is None or sec.delta > -bands * sec_noise)):
+    if (
+        bands > 0
+        and intent.requires_bar
+        and pri.delta is not None
+        and pri.delta > -bands * noise_band
+        and (sec.delta is None or sec.delta > -bands * sec_noise)
+    ):
         if pri.delta >= bar_pct - bands * noise_band - 1e-9:
-            res.inconclusive = {"delta_pct": round(pri.delta, _DIGITS), "band_pct": noise_band, "bands": bands,
-                                "bar_pct": round(bar_pct, _DIGITS)}
+            res.inconclusive = {
+                "delta_pct": round(pri.delta, _DIGITS),
+                "band_pct": noise_band,
+                "bands": bands,
+                "bar_pct": round(bar_pct, _DIGITS),
+            }
             res.symptom = oc.INCONCLUSIVE
             res.outcome = oc.classify(oc.Obs("judge", oc.INCONCLUSIVE))
-            res.reason = (f"{reason} [within {bands:g}x the {noise_band:g}% noise band of the {bar_pct:g}% bar: "
-                          f"one sample settles nothing, and a second decides at the revisit]")
+            res.reason = (
+                f"{reason} [within {bands:g}x the {noise_band:g}% noise band of the {bar_pct:g}% bar: "
+                f"one sample settles nothing, and a second decides at the revisit]"
+            )
         else:
-            res.reason = (f"{reason} [one sample, too far under the {bar_pct:g}% bar for a second to reach it: "
-                          f"no gain at this bar, which is not evidence that the change hurts]")
+            res.reason = (
+                f"{reason} [one sample, too far under the {bar_pct:g}% bar for a second to reach it: "
+                f"no gain at this bar, which is not evidence that the change hurts]"
+            )
     return res
 
 
 def _frontier_reason(s: _Scored) -> str:
     won, lost = (s.pri, s.sec) if s.pri.gain else (s.sec, s.pri)
-    return (f"frontier point: {won.key} {won.delta:+.1f}% bought at "
-            f"{lost.key} {lost.delta:+.1f}%")
+    return f"frontier point: {won.key} {won.delta:+.1f}% bought at {lost.key} {lost.delta:+.1f}%"
 
 
 def _over_cap(s: _Scored, delta_s: str) -> str | None:
@@ -681,10 +772,12 @@ def _over_cap(s: _Scored, delta_s: str) -> str | None:
             sec_allowed = min(sec_allowed, abs(float(sec_rate)) * pri.delta)
     if not (sec_allowed is not None and sec.delta is not None and sec.delta < -sec_allowed):
         return None
-    return (f"{delta_s} — {sec.key} regressed beyond the "
-            f"{abs(float(sec_cap)):.1f}% cap on a frontier trade; a "
-            f"primary gain does not license an unbounded secondary loss. "
-            f"Check the draw fingerprint before re-running.")
+    return (
+        f"{delta_s} — {sec.key} regressed beyond the "
+        f"{abs(float(sec_cap)):.1f}% cap on a frontier trade; a "
+        f"primary gain does not license an unbounded secondary loss. "
+        f"Check the draw fingerprint before re-running."
+    )
 
 
 def _fix(s: _Scored, delta_s: str) -> GateResult:
@@ -693,16 +786,15 @@ def _fix(s: _Scored, delta_s: str) -> GateResult:
     case, intent, stability = s.case, s.case.intent, s.case.evidence.stability
     intent_tolerance = case.intent_tolerance
     what = "stability" if intent.name == _FIX_STABILITY else "correctness"
-    cures = (f"; iter-{stability['before']['iteration']}'s failure is gone"
-             if what == "stability" else "")
+    cures = f"; iter-{stability['before']['iteration']}'s failure is gone" if what == "stability" else ""
     if _within_noise(s.metric_value, case.kept.best, case.rules.direction, intent_tolerance):
-        return _result(s, KEEP,
-                       f"{what} fix ships regardless of throughput "
-                       f"({delta_s}, cap {intent_tolerance:.1f}%{cures})",
-                       booked=intent.books and s.pri.gain)
-    return _result(s, REVERT,
-                   f"{delta_s} — beyond the {intent_tolerance:.1f}% "
-                   f"cap even for a {what} fix")
+        return _result(
+            s,
+            KEEP,
+            f"{what} fix ships regardless of throughput ({delta_s}, cap {intent_tolerance:.1f}%{cures})",
+            booked=intent.books and s.pri.gain,
+        )
+    return _result(s, REVERT, f"{delta_s} — beyond the {intent_tolerance:.1f}% cap even for a {what} fix")
 
 
 def _probe(s: _Scored, delta_s: str, over: str | None) -> GateResult:
@@ -710,15 +802,12 @@ def _probe(s: _Scored, delta_s: str, over: str | None) -> GateResult:
     — it is a different point. ``over``: the cap's reason, where the trade spent more than it may."""
     noise_band = s.case.rules.noise_band
     if s.both_ok:
-        return _result(s, KEEP, f"probe recorded, {delta_s} "
-                                f"(within {noise_band:.1f}% noise band)")
+        return _result(s, KEEP, f"probe recorded, {delta_s} (within {noise_band:.1f}% noise band)")
     if s.is_frontier:
         if over:
             return _result(s, REVERT, over)
-        return _result(s, KEEP, f"probe recorded, {_frontier_reason(s)}",
-                       frontier=True)
-    return _result(s, REVERT, f"probe regressed {delta_s} — beyond the "
-                              f"{noise_band:.1f}% noise band")
+        return _result(s, KEEP, f"probe recorded, {_frontier_reason(s)}", frontier=True)
+    return _result(s, REVERT, f"probe regressed {delta_s} — beyond the {noise_band:.1f}% noise band")
 
 
 def _claim(s: _Scored, delta_s: str, over: str | None) -> GateResult:
@@ -732,15 +821,13 @@ def _claim(s: _Scored, delta_s: str, over: str | None) -> GateResult:
         return _result(s, KEEP, _frontier_reason(s), frontier=True)
 
     if s.both_ok and (pri.gain or sec.gain):
-        return _result(s, KEEP, f"{delta_s} — cleared the bar ({threshold}x)",
-                       booked=intent.books and pri.gain)
+        return _result(s, KEEP, f"{delta_s} — cleared the bar ({threshold}x)", booked=intent.books and pri.gain)
 
     if s.both_ok:
         # Neutral. Work that ships on evidence is kept; a metric claim is not,
         # because it made a claim it did not meet.
         if not intent.requires_bar:
-            return _result(s, KEEP, f"neutral ({delta_s}) — class A ships on "
-                                    f"evidence")
+            return _result(s, KEEP, f"neutral ({delta_s}) — class A ships on evidence")
         # Two different shapes reach here and they are not the same news. A
         # move that cleared the noise band but not the bar is a real upward
         # reading that this campaign declines to buy; calling that "inside the
@@ -748,13 +835,10 @@ def _claim(s: _Scored, delta_s: str, over: str | None) -> GateResult:
         # keeps and books (see the module docstring), so the honest sentence is
         # that it fell short of the bar, not that nothing happened.
         if pri.delta is not None and pri.delta > noise_band:
-            return _metric_revert(s, f"{delta_s} — short of the {threshold}x "
-                                     f"bar; one bar both keeps and books")
-        return _metric_revert(s, f"{delta_s} — inside the noise band, no "
-                                 f"measurable gain on either axis")
+            return _metric_revert(s, f"{delta_s} — short of the {threshold}x bar; one bar both keeps and books")
+        return _metric_revert(s, f"{delta_s} — inside the noise band, no measurable gain on either axis")
 
-    return _metric_revert(s, f"{delta_s} — regressed beyond the noise band "
-                             f"with no compensating gain")
+    return _metric_revert(s, f"{delta_s} — regressed beyond the noise band with no compensating gain")
 
 
 def _judge(s: _Scored) -> GateResult:
@@ -767,8 +851,7 @@ def _judge(s: _Scored) -> GateResult:
         return _result(s, REVERT, "no witness")
 
     if case.kept.best is None:
-        return _result(s, KEEP, "first measurement — accepted as baseline",
-                       booked=True)
+        return _result(s, KEEP, "first measurement — accepted as baseline", booked=True)
 
     # ── Pareto shape, computed once and shared by every class ───────────────
     # A serving leaderboard is a throughput-vs-interactivity CURVE. A change
@@ -788,8 +871,7 @@ def _judge(s: _Scored) -> GateResult:
 
     # A stability fix whose own run shows the failure it fixes has fixed nothing.
     if intent.name == _FIX_STABILITY and (stability or {}).get("own"):
-        return _result(s, REVERT, f"{delta_s} — the failure it fixes shows in its own run: "
-                                  f"{stability['own'][0]}")
+        return _result(s, REVERT, f"{delta_s} — the failure it fixes shows in its own run: {stability['own'][0]}")
 
     if intent.pareto_exempt:
         return _fix(s, delta_s)
@@ -798,8 +880,9 @@ def _judge(s: _Scored) -> GateResult:
     return _claim(s, delta_s, over)
 
 
-def run_gate(objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDECLARED,
-             evidence: Evidence = NO_EVIDENCE) -> GateResult:
+def run_gate(
+    objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDECLARED, evidence: Evidence = NO_EVIDENCE
+) -> GateResult:
     """Pure gate logic. Callers provide the raw results; this decides the outcome. Each value's own docstring says
     what it holds. A bench that cannot be judged is answered here and not in a stage, so that the bench's own
     output goes into the reason in this frame, as deep a value as it always could."""
@@ -811,8 +894,13 @@ def run_gate(objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDEC
         why = (stability or {}).get("why") or "the harness's check did not run"
         # Gated again as a FIX, as this call was always made: the same reading and kept tree, the claim named a FIX
         # by its intent alone, and the stability evidence left out.
-        res = run_gate(objective, reading, kept, replace(claim, claim_class=None, intent=resolve("FIX")),
-                       replace(evidence, stability=None))
+        res = run_gate(
+            objective,
+            reading,
+            kept,
+            replace(claim, claim_class=None, intent=resolve("FIX")),
+            replace(evidence, stability=None),
+        )
         res.reason = f"{res.reason} [FIX-STABILITY with no failure on record ({why}): gated as a FIX]"
         return res
     # How far THIS intent may regress. For a correctness fix that is the
@@ -820,8 +908,9 @@ def run_gate(objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDEC
     # distinguishes FIX-CORRECTNESS from FIX.
     intent_tolerance = tolerance(intent, rules.measurement)
     correctness_passed = reading.correctness_result.get("passed", False)
-    case = _Case(rules, reading, kept, evidence, claim.final, intent_tolerance,
-                 _Frame(kept.best, intent, correctness_passed))
+    case = _Case(
+        rules, reading, kept, evidence, claim.final, intent_tolerance, _Frame(kept.best, intent, correctness_passed)
+    )
     early = _untrusted(case) or _readonly_probe(case) or _incorrect(case) or _inaccurate(case)
     if early:
         return early
@@ -838,8 +927,9 @@ def run_gate(objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDEC
         )
     metric_value = bench_result[metric_key]
     if not isinstance(metric_value, (int, float)) or isinstance(metric_value, bool):
-        return _not_measured(f"metric '{metric_key}' is not numeric: {metric_value!r} — iteration NOT counted",
-                             case.passed)
+        return _not_measured(
+            f"metric '{metric_key}' is not numeric: {metric_value!r} — iteration NOT counted", case.passed
+        )
     # Zero is a broken bench for a perf campaign, but it is the ORDINARY
     # negative result for find_witness ("no reproducer this time"), which must
     # stay a REVERT rather than being retried forever as not-measured.
@@ -848,6 +938,7 @@ def run_gate(objective: dict, reading: Reading, kept: Kept, claim: Claim = UNDEC
         detail = f"num_requests_successful={n_ok}" if n_ok >= 0 else "no traffic"
         broke = f"bench: {metric_key}={metric_value}, {detail}"
         unmeasured = f"metric '{metric_key}'={metric_value} — bench returned no traffic ({detail}), "
-        return _serving(oc.BENCH_FAILED, case.frame, evidence, broke=broke,
-                        unmeasured=unmeasured + "iteration NOT counted")
+        return _serving(
+            oc.BENCH_FAILED, case.frame, evidence, broke=broke, unmeasured=unmeasured + "iteration NOT counted"
+        )
     return _judge(_score(case))

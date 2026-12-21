@@ -15,9 +15,11 @@ SCRIPT = REPO / ".claude/skills/dossier/directions/scripts/aiter_new_kernels.py"
 SPEC = {
     "model": ["kimi", "kimi-k3"],
     "arch": {"ours": ["gfx950", "mi355"], "other": ["gfx942", "gfx90a"]},
-    "kernels": {"mla-decode": {"terms": ["mla decode", "qseqlen"], "fits": ["96 heads"]},
-                "collectives": {"terms": ["custom all-reduce", "reduce-scatter"]},
-                "moe-fp4": ["mxfp4 moe", "a4w4"]},
+    "kernels": {
+        "mla-decode": {"terms": ["mla decode", "qseqlen"], "fits": ["96 heads"]},
+        "collectives": {"terms": ["custom all-reduce", "reduce-scatter"]},
+        "moe-fp4": ["mxfp4 moe", "a4w4"],
+    },
 }
 
 
@@ -58,21 +60,52 @@ def test_terms_match_subjects_and_kernel_file_names():
 
 def test_rows_keep_commits_the_image_lacks_on_our_families():
     m = _module()
-    upstream = {"hsa/gfx950/mla/mla_qseqlen8.co": "n1", "aiter/ops/mla.py": "u2", "aiter/ops/rope.py": "u3",
-                "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "u4", "aiter/ops/sampler.py": "u5"}
-    image = {"aiter/ops/mla.py": "i2", "aiter/ops/rope.py": "u3", "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "i4",
-             "aiter/ops/sampler.py": "i5"}
+    upstream = {
+        "hsa/gfx950/mla/mla_qseqlen8.co": "n1",
+        "aiter/ops/mla.py": "u2",
+        "aiter/ops/rope.py": "u3",
+        "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "u4",
+        "aiter/ops/sampler.py": "u5",
+    }
+    image = {
+        "aiter/ops/mla.py": "i2",
+        "aiter/ops/rope.py": "u3",
+        "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "i4",
+        "aiter/ops/sampler.py": "i5",
+    }
     status = m.compare(upstream, image)
-    assert status == {"hsa/gfx950/mla/mla_qseqlen8.co": "new", "aiter/ops/mla.py": "changed",
-                      "aiter/ops/rope.py": "same", "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "changed",
-                      "aiter/ops/sampler.py": "changed"}
+    assert status == {
+        "hsa/gfx950/mla/mla_qseqlen8.co": "new",
+        "aiter/ops/mla.py": "changed",
+        "aiter/ops/rope.py": "same",
+        "aiter/configs/kimik3_a4w4_tuned_fmoe.csv": "changed",
+        "aiter/ops/sampler.py": "changed",
+    }
     commits = [
-        {"sha": "a" * 40, "date": "2026-11-16", "subject": "[ASM] gfx950 MLA decode at qseqlen 8 (#100)",
-         "files": [("A", "hsa/gfx950/mla/mla_qseqlen8.co"), ("M", "aiter/ops/mla.py")]},
-        {"sha": "b" * 40, "date": "2026-11-17", "subject": "Add Kimi-K3 gfx950 a4w4 fused-MoE rows (#101)",
-         "files": [("M", "aiter/configs/kimik3_a4w4_tuned_fmoe.csv")]},
-        {"sha": "c" * 40, "date": "2026-11-15", "subject": "RoPE cleanup (#102)", "files": [("M", "aiter/ops/rope.py")]},
-        {"sha": "d" * 40, "date": "2026-11-14", "subject": "Faster sampler (#103)", "files": [("M", "aiter/ops/sampler.py")]},
+        {
+            "sha": "a" * 40,
+            "date": "2026-11-16",
+            "subject": "[ASM] gfx950 MLA decode at qseqlen 8 (#100)",
+            "files": [("A", "hsa/gfx950/mla/mla_qseqlen8.co"), ("M", "aiter/ops/mla.py")],
+        },
+        {
+            "sha": "b" * 40,
+            "date": "2026-11-17",
+            "subject": "Add Kimi-K3 gfx950 a4w4 fused-MoE rows (#101)",
+            "files": [("M", "aiter/configs/kimik3_a4w4_tuned_fmoe.csv")],
+        },
+        {
+            "sha": "c" * 40,
+            "date": "2026-11-15",
+            "subject": "RoPE cleanup (#102)",
+            "files": [("M", "aiter/ops/rope.py")],
+        },
+        {
+            "sha": "d" * 40,
+            "date": "2026-11-14",
+            "subject": "Faster sampler (#103)",
+            "files": [("M", "aiter/ops/sampler.py")],
+        },
     ]
     kept, unmatched = m.rows(commits, status, SPEC)
     # The image already has the RoPE file: that commit is not listed. The sampler matches no family.
@@ -89,16 +122,28 @@ def test_rows_keep_commits_the_image_lacks_on_our_families():
 def test_report_and_unexplained_changes():
     m = _module()
     status = {"aiter/ops/mla.py": "changed", "aiter/ops/rope.py": "changed", "hsa/gfx950/mla/x_qseqlen4.co": "new"}
-    commits = [{"sha": "e" * 40, "date": "2026-11-16", "subject": "MLA decode qseqlen 4 kernel (#7)",
-                "files": [("A", "hsa/gfx950/mla/x_qseqlen4.co")]}]
+    commits = [
+        {
+            "sha": "e" * 40,
+            "date": "2026-11-16",
+            "subject": "MLA decode qseqlen 4 kernel (#7)",
+            "files": [("A", "hsa/gfx950/mla/x_qseqlen4.co")],
+        }
+    ]
     kept, unmatched = m.rows(commits, status, SPEC)
     # mla.py changed with no commit in the window: an older change or the image's own patch; rope is no family's.
     odd = m.unexplained(commits, status, SPEC)
     assert odd == []
     status["aiter/ops/mla_decode.py"] = "changed"
     assert m.unexplained(commits, status, SPEC) == ["aiter/ops/mla_decode.py"]
-    meta = {"files": 3, "site_packages": "/site", "written": "2026-11-18", "ref": "main", "head": "abc (2026-11-19)",
-            "since": "2026-11-06"}
+    meta = {
+        "files": 3,
+        "site_packages": "/site",
+        "written": "2026-11-18",
+        "ref": "main",
+        "head": "abc (2026-11-19)",
+        "since": "2026-11-06",
+    }
     text = m.report(m.Findings(kept, unmatched, ["aiter/ops/mla_decode.py"]), status, meta, 10, list(SPEC["kernels"]))
     assert "| aiter/ | 0 | 3 | 0 |" in text and "| hsa/ | 1 | 0 | 0 |" in text
     assert "## mla-decode (1 commits)" in text and "[eeeeeeeeee](https://github.com/ROCm/aiter/pull/7)" in text

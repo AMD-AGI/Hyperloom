@@ -41,9 +41,18 @@ def failed() -> dict:
     pid = claude_loop._start_server(bad)
     healthy = claude_loop._wait_healthy(bad, WAIT_S)
     waited = time.monotonic() - began
-    seen = workspace.run_in(container, ["bash", "-c", f"head -3 /proc/{pid}/status 2>&1; ps -o pid,ppid,stat,args "
-                                        f"-p 1,{pid} 2>&1; tail -n 3 /tmp/server.log 2>&1"],
-                            capture_output=True, text=True, timeout=30).stdout
+    seen = workspace.run_in(
+        container,
+        [
+            "bash",
+            "-c",
+            f"head -3 /proc/{pid}/status 2>&1; ps -o pid,ppid,stat,args "
+            f"-p 1,{pid} 2>&1; tail -n 3 /tmp/server.log 2>&1",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
     print(f"\n[gpu smoke] failed start: pid {pid}, healthy {healthy}, waited {waited:.0f} s; the process:\n{seen}")
     claude_loop._stop_server(bad, container, cards)
     return {"config": bad, "pid": pid, "healthy": healthy, "waited": waited}

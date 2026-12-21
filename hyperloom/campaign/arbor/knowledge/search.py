@@ -65,8 +65,10 @@ LOG = "queries.jsonl"
 ENV_CHAPTER, ENV_TURN = "ARBOR_KNOWLEDGE_CHAPTER", "ARBOR_KNOWLEDGE_TURN"
 CITE_RE = re.compile(r"^(?P<id>[a-z0-9-]+)@(?P<pin>[0-9a-f]{7,64}):(?P<path>[^#]+)#L(?P<start>\d+)(?:-(?P<end>\d+))?$")
 #: A citation inside text (a dossier's markdown): the same, ended by whitespace, a backtick, a quote or a bracket.
-CITE_IN_TEXT = re.compile(r"(?<![\w.-])(?P<id>[a-z0-9]+(?:-[a-z0-9]+)*)@(?P<pin>[0-9a-f]{7,64})"
-                          r":(?P<path>[^\s#`'\"()\[\]<>|]+)#L(?P<start>\d+)(?:-(?P<end>\d+))?")
+CITE_IN_TEXT = re.compile(
+    r"(?<![\w.-])(?P<id>[a-z0-9]+(?:-[a-z0-9]+)*)@(?P<pin>[0-9a-f]{7,64})"
+    r":(?P<path>[^\s#`'\"()\[\]<>|]+)#L(?P<start>\d+)(?:-(?P<end>\d+))?"
+)
 
 
 def _fill_pin(s, pins: dict) -> None:
@@ -113,7 +115,7 @@ def resolve(citation: str, sources, pins: dict | None = None) -> tuple[bool, str
     if rel is None:
         return False, f"{m['path']} is not a page of {s.id}"
     if not markdown.wanted(rel, cache._only(s) if s.kind == registry.KIND_FILE else s):
-        return False, f"{m['path']} is excluded from {s.id}"       # a path the registry's paths and exclude leave out
+        return False, f"{m['path']} is excluded from {s.id}"  # a path the registry's paths and exclude leave out
     pins = {} if pins is None else pins
     _fill_pin(s, pins)
     pin, synced = m["pin"], cache.root() / f"{s.id}@{m['pin'][:12]}"
@@ -160,12 +162,12 @@ def _page_path(path: str) -> str | None:
 
 @dataclass
 class Context:
-    sources: list                  # registry.Source, the campaign's
+    sources: list  # registry.Source, the campaign's
     config: dict
     session: Path | None
     iteration: int | None
-    chapter: str | None = None     # the lifecycle's chapter the calling turn belongs to (``ENV_CHAPTER``)
-    turn: str | None = None        # that turn's label (``ENV_TURN``)
+    chapter: str | None = None  # the lifecycle's chapter the calling turn belongs to (``ENV_CHAPTER``)
+    turn: str | None = None  # that turn's label (``ENV_TURN``)
 
     @classmethod
     def from_env(cls, config_path: str | None = None, registry_path=None) -> "Context":
@@ -179,9 +181,14 @@ class Context:
         sources, _ = registry.resolve(config, registry_path or os.environ.get(registry.ENV_REGISTRY))
         session = os.environ.get("ARBOR_KNOWLEDGE_SESSION")
         it = os.environ.get("ARBOR_KNOWLEDGE_ITERATION")
-        return cls(sources=registry.select(sources, config), config=config,
-                   session=Path(session) if session else None, iteration=int(it) if it and it.isdigit() else None,
-                   chapter=os.environ.get(ENV_CHAPTER) or None, turn=os.environ.get(ENV_TURN) or None)
+        return cls(
+            sources=registry.select(sources, config),
+            config=config,
+            session=Path(session) if session else None,
+            iteration=int(it) if it and it.isdigit() else None,
+            chapter=os.environ.get(ENV_CHAPTER) or None,
+            turn=os.environ.get(ENV_TURN) or None,
+        )
 
     def budget(self, verb: str) -> int:
         return int(((self.config.get("knowledge") or {}).get("budget") or {}).get(verb, BUDGET[verb]))
@@ -194,9 +201,13 @@ class Context:
             return 0
         n = 0
         for rec in _records(self.session):
-            if (rec.get("verb") == verb and rec.get("iteration") == self.iteration
-                    and (rec.get("chapter") or None) == self.chapter
-                    and not rec.get("refused") and not rec.get("failed")):
+            if (
+                rec.get("verb") == verb
+                and rec.get("iteration") == self.iteration
+                and (rec.get("chapter") or None) == self.chapter
+                and not rec.get("refused")
+                and not rec.get("failed")
+            ):
                 n += 1
         return n
 
@@ -207,9 +218,13 @@ class Context:
         cap = self.budget(verb)
         if self.used(verb) >= cap:
             self.log({"verb": verb, "query": what, "refused": True})
-            whose = f"this chapter's budget ({self.chapter}: {cap})" if self.chapter else f"this iteration's budget ({cap})"
-            raise Refused(f"knowledge {verb}: {whose} is spent. Work from what the calls so "
-                          "far returned, or record what is missing as a question for the next iteration.")
+            whose = (
+                f"this chapter's budget ({self.chapter}: {cap})" if self.chapter else f"this iteration's budget ({cap})"
+            )
+            raise Refused(
+                f"knowledge {verb}: {whose} is spent. Work from what the calls so "
+                "far returned, or record what is missing as a question for the next iteration."
+            )
 
     def failed(self, verb: str, what: str, error) -> None:
         """A call that failed before it returned anything: logged, so the record holds what was tried and why it
@@ -233,6 +248,7 @@ class Context:
 class Within:
     """The sources a call is narrowed to: the ones it names (``--source``), and those of its scope (``--scope``,
     which a source without a scope always passes). With neither, every source of the campaign."""
+
     only: list[str] | None = None
     scope: str | None = None
 
@@ -250,8 +266,14 @@ def narrowed(ctx: Context, only: list[str] | None = None, scope: str | None = No
         raise ValueError(f"{', '.join(unknown)} is not one of this campaign's sources")
     if not only and not scope:
         return ctx
-    return replace(ctx, sources=[s for s in ctx.sources if not (only and s.id not in only)
-                                 and not (scope and s.scope and scope not in s.scope)])
+    return replace(
+        ctx,
+        sources=[
+            s
+            for s in ctx.sources
+            if not (only and s.id not in only) and not (scope and s.scope and scope not in s.scope)
+        ],
+    )
 
 
 def _now() -> str:
@@ -277,7 +299,7 @@ def cite(source_id: str, pin: str, path: str, start: int, end: int) -> str:
 
 def _flat(text: str, limit: int) -> str:
     text = re.sub(r"\s+", " ", text or "").strip()
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def expand(query: str, synced: list[tuple]) -> list[str]:
@@ -305,9 +327,16 @@ def _hits(query: str, k: int, synced: dict, wanted: list[str]) -> list[dict]:
         where = cache.combined([m for _, m in synced.values()])
         for h in index.search(where, query, limit=k * 8, aliases=aliases, sources=wanted):
             s = synced[h.source][0]
-            hit = {"source": s.id, "trust": s.trust, "rank": s.rank,
-                   "score": round(-h.score * TRUST_WEIGHT[s.trust], 2), "title": h.title, "heading": h.heading,
-                   "cite": cite(s.id, h.pin, h.path, h.start, h.end), "snippet": _flat(h.snippet, SNIPPET_CHARS)}
+            hit = {
+                "source": s.id,
+                "trust": s.trust,
+                "rank": s.rank,
+                "score": round(-h.score * TRUST_WEIGHT[s.trust], 2),
+                "title": h.title,
+                "heading": h.heading,
+                "cite": cite(s.id, h.pin, h.path, h.start, h.end),
+                "snippet": _flat(h.snippet, SNIPPET_CHARS),
+            }
             if h.caveat:
                 hit["correction"] = _flat(h.caveat, CORRECTION_CHARS)
             hits.append(hit)
@@ -324,30 +353,47 @@ def find(ctx: Context, query: str, k: int = FIND_HITS, cap: int = FIND_CHARS, wi
     unknown = [x for x in (only or []) if x not in {s.id for s in ctx.sources}]
     if unknown:
         raise ValueError(f"{', '.join(unknown)} is not one of this campaign's sources")
-    wanted = [sid for sid, (s, _) in synced.items()
-              if not (only and sid not in only) and not (scope and s.scope and scope not in s.scope)]
+    wanted = [
+        sid
+        for sid, (s, _) in synced.items()
+        if not (only and sid not in only) and not (scope and s.scope and scope not in s.scope)
+    ]
     searched = [f"{sid}@{synced[sid][1]['pin'][:12]}" for sid in wanted]
     hits = _hits(query, k, synced, wanted)
     hits.sort(key=lambda x: (-x["score"], x["rank"]))
-    out, size = _pick(hits, k, cap, 40 + len(query) + sum(len(x) + 2 for x in searched))   # after the first line
+    out, size = _pick(hits, k, cap, 40 + len(query) + sum(len(x) + 2 for x in searched))  # after the first line
     result = {"query": query, "hits": out, "searched": searched, "not_synced": missing, "chars": size}
-    ctx.log({"verb": "find", "query": query, "sources": searched, "hits": [h["cite"] for h in out], "chars": size,
-             "seconds": round(time.monotonic() - began, _SECONDS_DIGITS),
-             **({"not_synced": missing} if missing else {})})
+    ctx.log(
+        {
+            "verb": "find",
+            "query": query,
+            "sources": searched,
+            "hits": [h["cite"] for h in out],
+            "chars": size,
+            "seconds": round(time.monotonic() - began, _SECONDS_DIGITS),
+            **({"not_synced": missing} if missing else {}),
+        }
+    )
     return result
 
 
 def _line(h: dict) -> int:
     """About how many characters a hit takes in the reply."""
-    return (len(h["cite"]) + len(h["snippet"]) + len(h["title"]) + len(h["heading"]) + 40
-            + (len(h["correction"]) + 18 if "correction" in h else 0))
+    return (
+        len(h["cite"])
+        + len(h["snippet"])
+        + len(h["title"])
+        + len(h["heading"])
+        + 40
+        + (len(h["correction"]) + 18 if "correction" in h else 0)
+    )
 
 
 def _pick(hits: list[dict], k: int, cap: int, size: int) -> tuple[list[dict], int]:
     """The reply's hits, best first: at most ``PER_PAGE`` from a page, and ``PER_SOURCE`` from a source while another
     source has a hit left to give; past that, the room left goes to the best hits remaining, from any source."""
     out, per, page, taken = [], {}, {}, set()
-    for soft in ((False, True) if FILL else (False,)):
+    for soft in (False, True) if FILL else (False,):
         for n, h in enumerate(hits):
             if len(out) >= k:
                 break
@@ -355,7 +401,7 @@ def _pick(hits: list[dict], k: int, cap: int, size: int) -> tuple[list[dict], in
             if n in taken or page.get(key, 0) >= PER_PAGE or (not soft and per.get(h["source"], 0) >= PER_SOURCE):
                 continue
             if out and size + _line(h) > cap:
-                continue                      # a long hit does not fit: a shorter one after it may
+                continue  # a long hit does not fit: a shorter one after it may
             per[h["source"]] = per.get(h["source"], 0) + 1
             page[key] = page.get(key, 0) + 1
             taken.add(n)
@@ -385,8 +431,11 @@ def _notes(source, rel: str, start: int, last: int) -> list[str]:
         fixes = cache.corrections(source)[0].get(rel, [])
     except cache.SyncError:
         fixes = []
-    return [_flat(f"line {line}: {claim} -> {right}", CORRECTION_CHARS) for line, claim, right in fixes
-            if start <= line <= last]
+    return [
+        _flat(f"line {line}: {claim} -> {right}", CORRECTION_CHARS)
+        for line, claim, right in fixes
+        if start <= line <= last
+    ]
 
 
 def get(ctx: Context, citation: str, cap: int = GET_CHARS) -> dict:
@@ -410,18 +459,34 @@ def get(ctx: Context, citation: str, cap: int = GET_CHARS) -> dict:
     if not rel or not page.is_relative_to(root) or not page.is_file():
         raise ValueError(f"{m['path']} is not a page of {source.id}")
     if not markdown.wanted(rel, cache._only(source) if source.kind == registry.KIND_FILE else source):
-        raise ValueError(f"{m['path']} is excluded from {source.id}")      # fetched with its folder, never indexed
+        raise ValueError(f"{m['path']} is excluded from {source.id}")  # fetched with its folder, never indexed
     lines = page.read_text(encoding=_UTF8, errors="replace").splitlines()
     start = max(1, int(m["start"]))
     end = min(len(lines), int(m["end"] or m["start"]))
     text, last = _text_within(lines, start, end, cap)
-    more = (f"cut at {cap} characters: read on with {cite(source.id, manifest['pin'], rel, last + 1, end)}"
-            if last < end else "")
+    more = (
+        f"cut at {cap} characters: read on with {cite(source.id, manifest['pin'], rel, last + 1, end)}"
+        if last < end
+        else ""
+    )
     notes = _notes(source, rel, start, last)
-    ctx.log({"verb": "get", "query": citation, "chars": len(text), "cut": bool(more),
-             "seconds": round(time.monotonic() - began, _SECONDS_DIGITS)})
-    return {"cite": cite(source.id, manifest["pin"], rel, start, last), "trust": source.trust, "text": text,
-            "more": more, "corrections": notes, "chars": len(text) + sum(len(x) + 14 for x in notes)}
+    ctx.log(
+        {
+            "verb": "get",
+            "query": citation,
+            "chars": len(text),
+            "cut": bool(more),
+            "seconds": round(time.monotonic() - began, _SECONDS_DIGITS),
+        }
+    )
+    return {
+        "cite": cite(source.id, manifest["pin"], rel, start, last),
+        "trust": source.trust,
+        "text": text,
+        "more": more,
+        "corrections": notes,
+        "chars": len(text) + sum(len(x) + 14 for x in notes),
+    }
 
 
 def render_find(r: dict) -> str:
@@ -433,10 +498,13 @@ def render_find(r: dict) -> str:
         for n, h in enumerate(r["hits"], 1):
             heading = h["heading"]
             if heading == h["title"] or heading.startswith(h["title"] + " › "):
-                heading = heading[len(h["title"]) + 3:]          # the page's first heading is usually its title
+                heading = heading[len(h["title"]) + 3 :]  # the page's first heading is usually its title
             where = h["title"] + (f" › {heading}" if heading else "")
-            lines += [f"{n}. [{h['source']}, {h['trust']}] {_flat(where, 120)}", f"   {h['cite']}",
-                      f"   {h['snippet']}"]
+            lines += [
+                f"{n}. [{h['source']}, {h['trust']}] {_flat(where, 120)}",
+                f"   {h['cite']}",
+                f"   {h['snippet']}",
+            ]
             if h.get("correction"):
                 lines.append(f"   CORRECTION: {h['correction']}")
     if r["not_synced"]:

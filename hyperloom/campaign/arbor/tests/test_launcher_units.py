@@ -29,8 +29,12 @@ from arbor.launcher import ask
 from arbor.measure.gate import Kept, Reading, run_gate
 from arbor.state import CampaignState
 
-OBJ = {"kind": "maximize_perf", "metric": "tput", "direction": "max",
-       "measurement": {"threshold_rel": 1.01, "noise_band_pct": 1.0}}
+OBJ = {
+    "kind": "maximize_perf",
+    "metric": "tput",
+    "direction": "max",
+    "measurement": {"threshold_rel": 1.01, "noise_band_pct": 1.0},
+}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -38,6 +42,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 # ── gate ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def gated(tmp_path, monkeypatch):
@@ -54,21 +59,31 @@ def gated(tmp_path, monkeypatch):
     session = tmp_path / "s"
     (session / "iter_3").mkdir(parents=True)
     CampaignState(best_metric=100.0, metric_name="tput").save(session / "session.json")
-    monkeypatch.setattr(iterate, "_load", lambda config: (SimpleNamespace(pack=SimpleNamespace(objective=OBJ)),
-                                                          tmp_path))
+    monkeypatch.setattr(
+        iterate, "_load", lambda config: (SimpleNamespace(pack=SimpleNamespace(objective=OBJ)), tmp_path)
+    )
     w = SimpleNamespace(ws=ws, session=session, marks=[], bench={"tput": 110.0, "status": "ok"}, asked=[])
     monkeypatch.setattr(iterate, "_trace_mark", lambda root, args: w.marks.append(args))
 
     def full_gate(campaign, state, sd, it, reported_metric=None):
         w.asked.append(reported_metric)
         return run_gate(OBJ, Reading(w.bench, {"passed": True}, True), Kept(state.best_metric))
+
     monkeypatch.setattr("arbor.measure.runner.run_full_gate", full_gate)
 
     def gate(change="faster", n=3, reported=None) -> dict:
-        args = argparse.Namespace(config="c.json", session_dir=str(session), container=HOST, workspace=str(ws),
-                                  iter=n, change=change, reported_metric=reported)
+        args = argparse.Namespace(
+            config="c.json",
+            session_dir=str(session),
+            container=HOST,
+            workspace=str(ws),
+            iter=n,
+            change=change,
+            reported_metric=reported,
+        )
         assert iterate.cmd_gate(args) == 0
         return CampaignState.load(session / "session.json").lessons[-1]
+
     w.gate = gate
     return w
 
@@ -77,8 +92,7 @@ def test_a_gain_is_committed_kept_and_its_patch_archived(gated, capsys):
     (gated.ws / "serve.py").write_text("x = 2\n")
     row = gated.gate(reported=110.0)
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert out == {"decision": "KEEP", "metric_value": 110.0, "delta_pct": 10.0, "reason": out["reason"],
-                   "best": 110.0}
+    assert out == {"decision": "KEEP", "metric_value": 110.0, "delta_pct": 10.0, "reason": out["reason"], "best": 110.0}
     assert row["decision"] == "KEEP" and (row["cause"], row["by"]) == ("judged", "nobody")
     assert _git(gated.ws, "log", "-1", "--format=%s") == "iter-3: faster" and gated.asked == [110.0]
     assert "x = 2" in (gated.session / "iter_3" / "patch.diff").read_text()
@@ -99,7 +113,12 @@ def test_no_change_and_no_commit_of_the_iteration_is_a_revert_with_no_candidate(
     row = gated.gate()
     assert (row["decision"], row["cause"], row["by"]) == ("REVERT", "no_change", "nobody")
     assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
-        "decision": "REVERT", "metric_value": 0.0, "delta_pct": 0.0, "reason": "no changes", "best": 100.0}
+        "decision": "REVERT",
+        "metric_value": 0.0,
+        "delta_pct": 0.0,
+        "reason": "no changes",
+        "best": 100.0,
+    }
     assert gated.asked == [] and _git(gated.ws, "log", "-1", "--format=%s") == "template", "nothing measured"
 
 
@@ -125,6 +144,7 @@ def test_a_gate_that_raises_leaves_a_clean_workspace_and_the_error_reaches_the_c
 
     def broken(*a, **k):
         raise ValueError("bench_output.json is a list")
+
     monkeypatch.setattr("arbor.measure.runner.run_full_gate", broken)
     with pytest.raises(ValueError, match="is a list"):
         gated.gate()
@@ -138,16 +158,23 @@ def test_a_gate_that_raises_leaves_a_clean_workspace_and_the_error_reaches_the_c
 
 
 @pytest.mark.parametrize("streak,want", [(oc.HOLD, 2), (oc.PLUS, 3)])
-def test_a_not_measured_gate_keeps_the_tree_and_holds_the_streak_only_when_its_outcome_says(gated, monkeypatch,
-                                                                                           streak, want):
+def test_a_not_measured_gate_keeps_the_tree_and_holds_the_streak_only_when_its_outcome_says(
+    gated, monkeypatch, streak, want
+):
     state = CampaignState.load(gated.session / "session.json")
     state.invalid_streak = 2
     state.save(gated.session / "session.json")
     (gated.ws / "serve.py").write_text("x = 2\n")
-    result = SimpleNamespace(decision="INVALID", verdict="NOT_MEASURED", metric_value=0.0, delta_pct=0.0,
-                             correctness_passed=False, reason="the validators moved", revert_tree=False,
-                             outcome=oc.Outcome(verdict=oc.NOT_MEASURED, cause="validator_moved", by=oc.HARNESS,
-                                                streak=streak))
+    result = SimpleNamespace(
+        decision="INVALID",
+        verdict="NOT_MEASURED",
+        metric_value=0.0,
+        delta_pct=0.0,
+        correctness_passed=False,
+        reason="the validators moved",
+        revert_tree=False,
+        outcome=oc.Outcome(verdict=oc.NOT_MEASURED, cause="validator_moved", by=oc.HARNESS, streak=streak),
+    )
     monkeypatch.setattr("arbor.measure.runner.run_full_gate", lambda *a, **k: result)
     row = gated.gate()
     assert row["decision"] == "INVALID" and row["reason"] == "the validators moved"
@@ -156,6 +183,7 @@ def test_a_not_measured_gate_keeps_the_tree_and_holds_the_streak_only_when_its_o
 
 
 # ── begin ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def begun(tmp_path, monkeypatch):
@@ -170,18 +198,27 @@ def begun(tmp_path, monkeypatch):
 
     def begin(moved, **flags):
         monkeypatch.setattr(directions, "advance", lambda campaign, state, sd: moved)
-        args = argparse.Namespace(config="c.json", session_dir=str(session), iter=flags.get("iter"),
-                                  branch_id=flags.get("branch_id"), tier=flags.get("tier"),
-                                  hypothesis=flags.get("hypothesis"))
+        args = argparse.Namespace(
+            config="c.json",
+            session_dir=str(session),
+            iter=flags.get("iter"),
+            branch_id=flags.get("branch_id"),
+            tier=flags.get("tier"),
+            hypothesis=flags.get("hypothesis"),
+        )
         return iterate.cmd_begin(args)
+
     return SimpleNamespace(begin=begin, session=session, marks=marks)
 
 
-@pytest.mark.parametrize("moved,says", [
-    ("stop", "Map: the campaign stops (map closed)"),
-    ("hand_back", "every direction of the host's share is closed; the worker hands it back"),
-    ("round_end", "Map: the round ends; its A/B runs before the next iteration"),
-])
+@pytest.mark.parametrize(
+    "moved,says",
+    [
+        ("stop", "Map: the campaign stops (map closed)"),
+        ("hand_back", "every direction of the host's share is closed; the worker hands it back"),
+        ("round_end", "Map: the round ends; its A/B runs before the next iteration"),
+    ],
+)
 def test_a_map_that_stops_hands_back_or_ends_its_round_renders_no_program(begun, capsys, moved, says):
     (begun.session / "STOP").write_text("map closed\n")
     assert begun.begin(moved) == 0
@@ -198,8 +235,9 @@ def test_an_iteration_renders_its_program_and_marks_its_branch(begun, capsys):
     out, err = capsys.readouterr()
     assert out == "THE PROGRAM\n"
     assert "every direction closed; this iteration is a revisit" in err and "iter=4 tier=" in err
-    assert begun.marks == [["branch", "--iter", "5", "--branch-id", "b2", "--tier", "flags", "--hypothesis",
-                            "batch 64"]]
+    assert begun.marks == [
+        ["branch", "--iter", "5", "--branch-id", "b2", "--tier", "flags", "--hypothesis", "batch 64"]
+    ]
 
 
 def test_an_escalation_is_saved_marked_and_said_before_the_program(begun, monkeypatch, capsys):
@@ -214,13 +252,32 @@ def test_an_escalation_is_saved_marked_and_said_before_the_program(begun, monkey
 
 # ── the command's dispatch ──────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_each_subcommand_goes_to_its_own_function(monkeypatch):
     for name, rc in (("cmd_init", 3), ("cmd_begin", 4), ("cmd_gate", 5)):
         monkeypatch.setattr(iterate, name, lambda args, rc=rc: rc)
     assert iterate.main(["init", "--config", "c"]) == 3
     assert iterate.main(["begin", "--config", "c", "--session-dir", "s"]) == 4
-    assert iterate.main(["gate", "--config", "c", "--session-dir", "s", "--container", "@host", "--workspace", "w",
-                         "--iter", "2", "--change", "x"]) == 5
+    assert (
+        iterate.main(
+            [
+                "gate",
+                "--config",
+                "c",
+                "--session-dir",
+                "s",
+                "--container",
+                "@host",
+                "--workspace",
+                "w",
+                "--iter",
+                "2",
+                "--change",
+                "x",
+            ]
+        )
+        == 5
+    )
 
 
 def test_no_subcommand_prints_the_help_and_exits_1(capsys):
@@ -235,13 +292,16 @@ def test_a_session_that_was_never_initialized_is_said_so(tmp_path):
 
 # ── the payload schema ──────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_write_regenerates_the_schema_and_the_doc_s_tables_and_keeps_the_doc_s_head(tmp_path):
     doc = tmp_path / "docs" / "cli.md"
     doc.parent.mkdir(parents=True)
     doc.write_text(f"# The CLI\n\nWritten by hand.\n\n{payload.DOC_BEGIN}\n\nstale tables\n")
     changed = payload.write(tmp_path)
-    assert sorted(p.relative_to(tmp_path).as_posix() for p in changed) == ["docs/cli.md",
-                                                                          "docs/schema/arbor-cli-payload.schema.json"]
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in changed) == [
+        "docs/cli.md",
+        "docs/schema/arbor-cli-payload.schema.json",
+    ]
     text = doc.read_text()
     assert text.startswith("# The CLI\n\nWritten by hand.\n\n" + payload.DOC_BEGIN) and "stale tables" not in text
     assert json.loads((tmp_path / "docs/schema/arbor-cli-payload.schema.json").read_text()) == payload.schema()
@@ -260,6 +320,7 @@ def test_the_schema_command_prints_one_command_all_of_them_or_the_tables(monkeyp
 
 # ── who ran a command ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_user_is_the_account_s_name_and_none_when_the_uid_has_none(monkeypatch):
     pwd = pytest.importorskip("pwd")
     monkeypatch.setenv("LOGNAME", "somebody-else")
@@ -267,13 +328,15 @@ def test_the_user_is_the_account_s_name_and_none_when_the_uid_has_none(monkeypat
 
     def nameless(uid):
         raise KeyError(uid)
+
     monkeypatch.setattr(pwd, "getpwuid", nameless)
     assert caller._user() is None
 
 
 def test_off_posix_the_user_is_what_getpass_says(monkeypatch):
     import getpass
-    monkeypatch.setitem(sys.modules, "pwd", None)                     # import pwd raises ImportError
+
+    monkeypatch.setitem(sys.modules, "pwd", None)  # import pwd raises ImportError
     monkeypatch.setattr(getpass, "getuser", lambda: "winuser")
     assert caller._user() == "winuser"
     monkeypatch.setattr(getpass, "getuser", lambda: (_ for _ in ()).throw(OSError("no user")))
@@ -282,6 +345,7 @@ def test_off_posix_the_user_is_what_getpass_says(monkeypatch):
 
 def test_who_never_raises_and_cuts_the_caller_s_name(monkeypatch):
     import socket
+
     monkeypatch.setattr(socket, "gethostname", lambda: (_ for _ in ()).throw(OSError("no host")))
     monkeypatch.setattr(caller.os, "getcwd", lambda: (_ for _ in ()).throw(OSError("gone")))
     got = caller.who({caller.NAMED_ENV: "  " + "n" * 300 + "  "})
@@ -292,8 +356,9 @@ def test_who_never_raises_and_cuts_the_caller_s_name(monkeypatch):
 
 # ── what a person types at the review ───────────────────────────────────────────────────────────────────────────
 
+
 def _typed() -> ask.Typed:
-    typed = ask.Typed.__new__(ask.Typed)          # no reading thread: _read is driven here
+    typed = ask.Typed.__new__(ask.Typed)  # no reading thread: _read is driven here
     typed.lines = queue.Queue()
     return typed
 
@@ -319,8 +384,12 @@ def test_a_review_with_no_login_name_is_signed_with_none(monkeypatch):
     """``getpass.getuser`` raises KeyError for a uid with no entry (a container's), ImportError where there is no
     password database, and OSError from Python 3.13 on: each is a missing name, never a stopped review. Any other
     error is no missing name, and is raised."""
-    for error in (KeyError("getpwuid(): uid not found: 4242"), ImportError("no module named pwd"),
-                  OSError("no login name")):
+    for error in (
+        KeyError("getpwuid(): uid not found: 4242"),
+        ImportError("no module named pwd"),
+        OSError("no login name"),
+    ):
+
         def no_name(error=error):
             raise error
 

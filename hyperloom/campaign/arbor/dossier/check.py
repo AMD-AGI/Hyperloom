@@ -28,6 +28,7 @@ arbor.stages; a plan without one is noted, not failed, for the same reason.
 Exit 0 when every required file passes, 1 otherwise. This checks that the
 work was written down, not that it is right.
 """
+
 import argparse
 import glob
 import json
@@ -82,8 +83,7 @@ def check_file(path: str, min_words: int, min_numbers: int) -> dict:
         why.append(f"{numbers} numbers < {min_numbers}")
     if status.startswith("missing"):
         why.append("its status says missing")
-    return {"file": path, "ok": not why, "words": words, "numbers": numbers,
-            "status": status, "why": "; ".join(why)}
+    return {"file": path, "ok": not why, "words": words, "numbers": numbers, "status": status, "why": "; ".join(why)}
 
 
 def find(dirpath: str, prefix: str, name: str) -> str:
@@ -91,8 +91,9 @@ def find(dirpath: str, prefix: str, name: str) -> str:
     named = os.path.join(dirpath, f"{prefix}-{name.replace(' ', '-')}.md")
     if os.path.isfile(named):
         return named
-    hits = [h for h in sorted(glob.glob(os.path.join(dirpath, f"{prefix}-*.md")))
-            if "-plan-" not in os.path.basename(h)]
+    hits = [
+        h for h in sorted(glob.glob(os.path.join(dirpath, f"{prefix}-*.md"))) if "-plan-" not in os.path.basename(h)
+    ]
     return hits[0] if hits else ""
 
 
@@ -170,14 +171,16 @@ def check_citations(paths: list[str]) -> dict:
         text = open(path, encoding=_UTF8, errors=_REPLACE).read()
         for m in search.CITE_IN_TEXT.finditer(text):
             if m["id"] not in ids or m.group(0) in seen:
-                continue                      # another repository's citation (a commit of vLLM, say), or seen
+                continue  # another repository's citation (a commit of vLLM, say), or seen
             seen.add(m.group(0))
             ok, why = search.resolve(m.group(0), sources, pins)
             if not ok:
                 bad.append(f"{m.group(0)}: {why}")
         # How a dossier names a tree behind search: its last two folders ("kernelforge/kernels/"), and the names
         # those trees had inside the skills, which older dossiers carry.
-        tails = {"/".join(tree.rstrip("/").split("/")[-2:]) + "/" for tree in trees} | set(FORMER_TREES if trees else ())
+        tails = {"/".join(tree.rstrip("/").split("/")[-2:]) + "/" for tree in trees} | set(
+            FORMER_TREES if trees else ()
+        )
         for tail in sorted(tails):
             for hit in re.finditer(re.escape(tail) + r"[\w./-]+\.md", text):
                 unpinned.append(f"{os.path.basename(path)}: {hit.group(0)}")
@@ -196,9 +199,12 @@ def _cited(row: dict, seen: set, bad: list[str], unpinned: list[str]) -> dict:
         notes.append(f"{len(seen)} resolve" if seen else "none")
     if unpinned:
         row["ok"] = row["ok"] and not strict
-        notes.append(f"{len(unpinned)} pages named by path, not cited with their pin"
-                     + ("" if strict else " (noted: this campaign does not load knowledge:search)")
-                     + ": " + "; ".join(unpinned[:3]))
+        notes.append(
+            f"{len(unpinned)} pages named by path, not cited with their pin"
+            + ("" if strict else " (noted: this campaign does not load knowledge:search)")
+            + ": "
+            + "; ".join(unpinned[:3])
+        )
     row["why"] = "; ".join(notes)
     return row
 
@@ -218,7 +224,7 @@ def check_rules(path: str) -> dict:
     if not heading:
         row["why"] = "no `## The benchmark's rules` heading"
         return row
-    section = re.split(r"^#{1,4}\s", text[heading.end():], maxsplit=1, flags=re.M)[0]
+    section = re.split(r"^#{1,4}\s", text[heading.end() :], maxsplit=1, flags=re.M)[0]
     rules = len(TABLE_ROW.findall(section)) - 1  # less the header row
     row.update(ok=rules >= 1, why=f"{rules} rules" if rules >= 1 else "the rules table lists no rule")
     return row
@@ -241,14 +247,22 @@ def _round_rows(a: argparse.Namespace) -> list[dict]:
         rows.append(r)
         rows.append(check_items(path))
     rows.append(check_map(find(a.dir, f"11.{k}", ROUND_PARTS["11"]), required=True))
-    rows.append(check_citations([r["file"] for r in rows if r.get("file", "").endswith(".md")
-                                 and os.path.isfile(r["file"])]))
+    rows.append(
+        check_citations([r["file"] for r in rows if r.get("file", "").endswith(".md") and os.path.isfile(r["file"])])
+    )
     if not a.no_index:
         idx = os.path.join(a.dir, "README.md")
         listed = os.path.isfile(idx) and re.search(
-            rf"\b{re.escape(k)}\b", open(idx, encoding=_UTF8, errors=_REPLACE).read())
-        rows.append({"part": "index", "file": idx, "ok": bool(listed),
-                     "why": f"lists round {k}" if listed else f"README.md does not list round {k}"})
+            rf"\b{re.escape(k)}\b", open(idx, encoding=_UTF8, errors=_REPLACE).read()
+        )
+        rows.append(
+            {
+                "part": "index",
+                "file": idx,
+                "ok": bool(listed),
+                "why": f"lists round {k}" if listed else f"README.md does not list round {k}",
+            }
+        )
     return rows
 
 
@@ -280,8 +294,10 @@ def _report(a: argparse.Namespace, rows: list[dict], ok: bool) -> None:
     for r in rows:
         mark = "ok  " if r["ok"] else "FAIL"
         detail = r.get("why") if not r["ok"] or "words" not in r else None
-        detail = detail or (f"{r.get('words', '')} words, {r.get('numbers', '')} numbers"
-                                  + (f", status {r['status']}" if r.get("status") else ""))
+        detail = detail or (
+            f"{r.get('words', '')} words, {r.get('numbers', '')} numbers"
+            + (f", status {r['status']}" if r.get("status") else "")
+        )
         print(f"{mark}  {r['part']:<22} {os.path.basename(r['file']):<34} {detail}")
     print("PASS" if ok else "FAIL: write or finish the files marked FAIL")
 
@@ -290,8 +306,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("dir")
     ap.add_argument("--round", help="an update round, e.g. u3")
-    ap.add_argument("--no-index", action="store_true",
-                    help="do not require README.md (a round staged outside the dossier)")
+    ap.add_argument(
+        "--no-index", action="store_true", help="do not require README.md (a round staged outside the dossier)"
+    )
     ap.add_argument("--min-words", type=int, default=300)
     ap.add_argument("--min-numbers", type=int, default=10)
     ap.add_argument("--json", action="store_true")

@@ -11,6 +11,7 @@ Idempotent. `arbor/tests/test_intents.py::test_shared_doc_in_sync` fails if the
 checked-in copy has drifted from the registry, so this is the only way to
 change it.
 """
+
 from __future__ import annotations
 
 import pathlib

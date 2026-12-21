@@ -31,7 +31,7 @@ ARGV, STRING, SHELL = "argv", "string", "shell"
 FORMS: dict[str, str] = {
     ARGV: "a list of arguments, run as it is",
     STRING: "a string, split as a shell would split it, never run by one",
-    SHELL: "{\"shell\": \"<line>\"}: a line bash runs, declared as one",
+    SHELL: '{"shell": "<line>"}: a line bash runs, declared as one',
 }
 #: The journal's kind for a command's status (arbor/lifecycle/__init__.py ``KINDS``).
 KIND = "command"
@@ -41,38 +41,47 @@ KIND = "command"
 COMMANDS: dict[str, dict] = {
     "round_ab": {
         "set": "ARBOR_ROUND_AB (a string), or the config's round_ab.command; with neither, standalone, Arbor's own "
-               "(`python3 -m arbor.ab`) for a config that names a workspace and a bench script: the same-node A/B at "
-               "a reached target, and at a closed map one more reading of the kept tree, whose mean with the KEEP's "
-               "own becomes the bar (`\"round_ab\": \"full\"` asks for the A/B at both); "
-               "`\"round_ab\": false` in the config, or ARBOR_ROUND_AB=0, turns the round end's A/B off",
+        "(`python3 -m arbor.ab`) for a config that names a workspace and a bench script: the same-node A/B at "
+        "a reached target, and at a closed map one more reading of the kept tree, whose mean with the KEEP's "
+        'own becomes the bar (`"round_ab": "full"` asks for the A/B at both); '
+        '`"round_ab": false` in the config, or ARBOR_ROUND_AB=0, turns the round end\'s A/B off',
         "forms": [ARGV, STRING, SHELL],
-        "placeholders": {"out": "the directory its summary.json goes in",
-                         "deadline": "the epoch second by which its last measured pair must end"},
+        "placeholders": {
+            "out": "the directory its summary.json goes in",
+            "deadline": "the epoch second by which its last measured pair must end",
+        },
         "timeout": "15 minutes past that deadline, at least a minute",
-        "waits": True, "status": "journaled as kind command, and booked with the round's A/B",
+        "waits": True,
+        "status": "journaled as kind command, and booked with the round's A/B",
     },
     "bench_command": {
         "set": "component.bench_command",
         "forms": [SHELL],
         "placeholders": {"port": "the port Arbor's server listens on", "out": "the directory its report goes in"},
         "timeout": "the bench turn's cap (timing.component_phase_minutes); with `component.bench_read` the harness "
-                   "waits for one that outlives its turn, until that cap or the deadline",
-        "waits": True, "status": "the bench turn runs it; its metric is the iteration's measurement",
+        "waits for one that outlives its turn, until that cap or the deadline",
+        "waits": True,
+        "status": "the bench turn runs it; its metric is the iteration's measurement",
     },
     "callbacks": {
         "set": "callbacks, and component.callbacks under a host",
         "forms": [ARGV, STRING, SHELL],
-        "placeholders": {"event": "the event's name", "session": "the session directory",
-                         "seq": "the event's seq in the journal"},
+        "placeholders": {
+            "event": "the event's name",
+            "session": "the session directory",
+            "seq": "the event's seq in the journal",
+        },
         "timeout": None,
-        "waits": False, "status": "journaled as kind callback when it starts; its exit status is never read",
+        "waits": False,
+        "status": "journaled as kind callback when it starts; its exit status is never read",
     },
     "roll_submit": {
         "set": "ARBOR_ROLL_SUBMIT, a rolling job's",
         "forms": [SHELL],
         "placeholders": {},
         "timeout": "120 s",
-        "waits": True, "status": "journaled as kind command; the job id it prints is the successor's",
+        "waits": True,
+        "status": "journaled as kind command; the job id it prints is the successor's",
     },
 }
 
@@ -122,12 +131,14 @@ def parse(command, shell: bool = False) -> Command | None:
 def fill(command: Command, values: dict) -> Command:
     """``command`` with each ``{name}`` of ``values`` filled; any other text kept as it is. A value is quoted for the
     shell in a shell line, and is an argument's text in a list or a split string."""
+
     def sub(text: str, quote: bool) -> str:
         def one(m: re.Match) -> str:
             if m.group(1) not in values:
                 return m.group(0)
             value = str(values[m.group(1)])
             return shlex.quote(value) if quote else value
+
         return _NAME.sub(one, text)
 
     if command.form == SHELL:
@@ -156,7 +167,8 @@ def fill_hook(template, values: dict, say=None) -> Command | None:
         if old is not None:
             (say or (lambda m: print(f"[arbor] {m}", file=sys.stderr, flush=True)))(
                 "the A/B hook escapes braces for str.format ({{ or }}): read as before for this release. From "
-                "arbor.host 2.11 only {name} placeholders are filled and other braces are kept: write them as they are")
+                "arbor.host 2.11 only {name} placeholders are filled and other braces are kept: write them as they are"
+            )
             return parse(old)
     parsed = parse(template)
     return fill(parsed, values) if parsed is not None else None
@@ -204,8 +216,13 @@ def run(command: Command, *, name: str, process: Process, session=None, iteratio
     t0 = time.time()
     rc, timed_out, out, err, why = None, False, "", "", ""
     try:
-        p = runner(command.args(), timeout=timeout, env=env, cwd=cwd,
-                   **({"capture_output": True, "text": True} if capture else {}))
+        p = runner(
+            command.args(),
+            timeout=timeout,
+            env=env,
+            cwd=cwd,
+            **({"capture_output": True, "text": True} if capture else {}),
+        )
         rc = p.returncode
         out, err = (p.stdout or "", p.stderr or "") if capture else ("", "")
     except subprocess.TimeoutExpired:
@@ -215,10 +232,20 @@ def run(command: Command, *, name: str, process: Process, session=None, iteratio
     seconds = round(time.time() - t0, 1)
     if session is not None:
         from arbor import lifecycle
+
         try:
-            lifecycle.record(session, "command", name, iteration=iteration, form=command.form,
-                             program=command.program, rc=rc, seconds=seconds, timed_out=timed_out,
-                             **({"error": why} if why else {}))
+            lifecycle.record(
+                session,
+                "command",
+                name,
+                iteration=iteration,
+                form=command.form,
+                program=command.program,
+                rc=rc,
+                seconds=seconds,
+                timed_out=timed_out,
+                **({"error": why} if why else {}),
+            )
         except OSError as exc:
             print(f"[arbor] could not journal the {name} command: {exc}", file=sys.stderr, flush=True)
     return Result(rc, seconds, timed_out, out, err, why)
@@ -238,8 +265,15 @@ JOURNALED: dict[str, str] = {
 
 def contract() -> dict:
     """The commands as the host contract lists them (arbor/interface.py)."""
-    return {"forms": dict(FORMS), "placeholders": "{name}, for the names each command takes; any other text, other "
-                                                  "braces included, is kept as it is",
-            "journal": {"kind": KIND, "name": "the command's name, one of `each`", "fields": dict(JOURNALED),
-                        "callback": "a callback's entry (kind callback) carries its form and program"},
-            "each": {name: {**spec, "placeholders": dict(spec["placeholders"])} for name, spec in COMMANDS.items()}}
+    return {
+        "forms": dict(FORMS),
+        "placeholders": "{name}, for the names each command takes; any other text, other "
+        "braces included, is kept as it is",
+        "journal": {
+            "kind": KIND,
+            "name": "the command's name, one of `each`",
+            "fields": dict(JOURNALED),
+            "callback": "a callback's entry (kind callback) carries its form and program",
+        },
+        "each": {name: {**spec, "placeholders": dict(spec["placeholders"])} for name, spec in COMMANDS.items()},
+    }

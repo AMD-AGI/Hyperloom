@@ -79,8 +79,28 @@ FROM_REGISTRY, FROM_CONFIG = "registry", "config"
 PACKAGES = "packages"
 #: The config a campaign's agent-side commands read (the search, the dossier's check), and a registry in Arbor's place.
 ENV_CONFIG, ENV_REGISTRY = "ARBOR_KNOWLEDGE_CONFIG", "ARBOR_KNOWLEDGE_REGISTRY"
-KEYS = ("id", "kind", "url", "commit", "path", "sha256", "paths", "exclude", "adapter", "policy", "licence",
-        "distribution", "targets", "scope", "trust", "stale", "behind_search", "opt_in", "owner", "description")
+KEYS = (
+    "id",
+    "kind",
+    "url",
+    "commit",
+    "path",
+    "sha256",
+    "paths",
+    "exclude",
+    "adapter",
+    "policy",
+    "licence",
+    "distribution",
+    "targets",
+    "scope",
+    "trust",
+    "stale",
+    "behind_search",
+    "opt_in",
+    "owner",
+    "description",
+)
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 #: A variable in a url, the one form the environment fills: ``${NAME}``; the name is its group.
 VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -152,6 +172,7 @@ def _field_problems(raw: dict, name: str, kind) -> list[str]:
     if not str(raw.get("licence") or "").strip():
         why.append(f"{name}: no licence")
     from arbor.knowledge import adapters
+
     if raw.get("adapter") not in adapters.ADAPTERS:
         why.append(f"{name}: adapter {raw.get('adapter')!r} is not one of {', '.join(adapters.ADAPTERS)}")
     for key in ("paths", "exclude", "targets", "scope"):
@@ -186,14 +207,29 @@ def entry(raw) -> tuple[Source | None, list[str]]:
     why += _field_problems(raw, name, kind)
     if why:
         return None, why
-    return Source(id=sid, kind=kind, adapter=raw["adapter"], policy=raw["policy"], licence=raw["licence"],
-                  distribution=raw["distribution"], trust=raw["trust"], url=raw.get("url", ""),
-                  commit=raw.get("commit", ""), path=raw.get("path", ""), sha256=raw.get("sha256", ""),
-                  paths=tuple(raw.get("paths", [])), exclude=tuple(raw.get("exclude", [])),
-                  targets=tuple(raw.get("targets", [])), scope=tuple(raw.get("scope", [])),
-                  stale=raw.get("stale", ""), owner=raw.get("owner", ""),
-                  description=raw.get("description", ""), behind_search=bool(raw.get("behind_search", False)),
-                  opt_in=bool(raw.get("opt_in", False)), raw=dict(raw)), []
+    return Source(
+        id=sid,
+        kind=kind,
+        adapter=raw["adapter"],
+        policy=raw["policy"],
+        licence=raw["licence"],
+        distribution=raw["distribution"],
+        trust=raw["trust"],
+        url=raw.get("url", ""),
+        commit=raw.get("commit", ""),
+        path=raw.get("path", ""),
+        sha256=raw.get("sha256", ""),
+        paths=tuple(raw.get("paths", [])),
+        exclude=tuple(raw.get("exclude", [])),
+        targets=tuple(raw.get("targets", [])),
+        scope=tuple(raw.get("scope", [])),
+        stale=raw.get("stale", ""),
+        owner=raw.get("owner", ""),
+        description=raw.get("description", ""),
+        behind_search=bool(raw.get("behind_search", False)),
+        opt_in=bool(raw.get("opt_in", False)),
+        raw=dict(raw),
+    ), []
 
 
 def _raws(path) -> tuple[list, list[str]]:
@@ -204,7 +240,7 @@ def _raws(path) -> tuple[list, list[str]]:
         return [], [f"{path}: {exc}"]
     raws = doc.get("sources") if isinstance(doc, dict) else None
     if not isinstance(raws, list):
-        return [], [f"{path}: expected {{\"sources\": [...]}}"]
+        return [], [f'{path}: expected {{"sources": [...]}}']
     return raws, []
 
 
@@ -264,11 +300,16 @@ def select(sources: list[Source], config: dict | None = None, target: str | None
     opted = _opted(sources, config)
     excluded = set(block.get("exclude") or [])
     target = target or block.get("target")
-    return [s for s in sources if s.id not in excluded
-            and (s.id in named or (s.applies(target) and (s.id in opted if s.opt_in else not named)))]
+    return [
+        s
+        for s in sources
+        if s.id not in excluded
+        and (s.id in named or (s.applies(target) and (s.id in opted if s.opt_in else not named)))
+    ]
 
 
 # ── a launcher's packages ─────────────────────────────────────────────────────
+
 
 def packages(config: dict | None) -> tuple[list[Source], list[str]]:
     """The packages a launcher's config brings (``knowledge.packages``), each validated as a registry entry is, and
@@ -322,8 +363,10 @@ def config_errors(config: dict | None, arbor_root=None) -> list[str]:
         elif s.kind == KIND_GIT:
             unset = [m.group(0) for m in VAR_RE.finditer(s.url) if not os.environ.get(m.group(1))]
             if unset:
-                why.append(f"knowledge.{PACKAGES}: {s.id}: {', '.join(unset)} in its url "
-                           f"{'is' if len(unset) == 1 else 'are'} not set here")
+                why.append(
+                    f"knowledge.{PACKAGES}: {s.id}: {', '.join(unset)} in its url "
+                    f"{'is' if len(unset) == 1 else 'are'} not set here"
+                )
     return why
 
 
@@ -337,4 +380,3 @@ def env_config() -> dict:
     except (OSError, ValueError):
         return {}
     return doc if isinstance(doc, dict) else {}
-

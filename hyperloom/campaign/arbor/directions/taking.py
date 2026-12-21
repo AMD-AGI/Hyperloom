@@ -39,6 +39,7 @@ from arbor.directions.laning import _lane_lines
 
 # ── the harness's two calls ───────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _Lines:
     """What the DIRECTION lines of one iteration are applied to: the map, its directions by id, the iteration,
@@ -57,13 +58,18 @@ def _take_map(doc: dict, p: Parsed, iteration: int) -> dict:
     a round. The event."""
     phase = doc["phase"]
     if phase in (_BOOTSTRAP, _UPDATING, _UNMAPPED, _FRESH):
-        doc["pending"] = {"directions": p.new_map, "source": p.source,
-                          "iteration": iteration, "from": phase}
-        return {"iteration": iteration, "ok": True,
-                "note": f"a map of {len(p.new_map)} directions; it starts next iteration"}
-    return {"iteration": iteration, "ok": False,
-            "error": "DIRECTIONS is taken only while the map is being written or updated; "
-                     "inside a round, close or add directions one at a time with DIRECTION:"}
+        doc["pending"] = {"directions": p.new_map, "source": p.source, "iteration": iteration, "from": phase}
+        return {
+            "iteration": iteration,
+            "ok": True,
+            "note": f"a map of {len(p.new_map)} directions; it starts next iteration",
+        }
+    return {
+        "iteration": iteration,
+        "ok": False,
+        "error": "DIRECTIONS is taken only while the map is being written or updated; "
+        "inside a round, close or add directions one at a time with DIRECTION:",
+    }
 
 
 def _add_line(lines: _Lines, e: dict) -> dict:
@@ -71,31 +77,50 @@ def _add_line(lines: _Lines, e: dict) -> dict:
     title, the round may still add one, what it depends on is on the map and the sub-floor lets it. The event."""
     doc, by_id, iteration, cap = lines.doc, lines.by_id, lines.iteration, lines.cap
     if not ("kind" in e and e.get("title")):
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": f"{e['id']} is not on round {doc['map_round']}'s map "
-                         "(to add it, give kind and title)"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": f"{e['id']} is not on round {doc['map_round']}'s map (to add it, give kind and title)",
+        }
     if doc.get("added_this_round", 0) >= cap:
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": f"at most {cap} directions are added inside a round"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": f"at most {cap} directions are added inside a round",
+        }
     unknown = [x for x in e.get("depends_on") or [] if x not in by_id]
     if unknown:
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": f"{e['id']} depends on {', '.join(unknown)}, not on the map"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": f"{e['id']} depends on {', '.join(unknown)}, not on the map",
+        }
     why_not = lines.why_not and lines.why_not(e)
     if why_not:
         return {"iteration": iteration, "ok": False, "id": e["id"], "error": why_not}
-    cur = {"id": e["id"], "kind": e["kind"], "title": e["title"], "rank": e.get("rank"),
-           "ceiling": e.get("ceiling", ""), "status": e.get("status", OPEN),
-           "why": e.get("why", ""), "added_at": iteration,
-           "closed_at": iteration if e.get("status") in CLOSED else None,
-           **first_seen(e["id"], iteration, doc["map_round"], doc.get("history")),
-           "worked": [], "keeps": [], "flagged": False}
+    cur = {
+        "id": e["id"],
+        "kind": e["kind"],
+        "title": e["title"],
+        "rank": e.get("rank"),
+        "ceiling": e.get("ceiling", ""),
+        "status": e.get("status", OPEN),
+        "why": e.get("why", ""),
+        "added_at": iteration,
+        "closed_at": iteration if e.get("status") in CLOSED else None,
+        **first_seen(e["id"], iteration, doc["map_round"], doc.get("history")),
+        "worked": [],
+        "keeps": [],
+        "flagged": False,
+    }
     cur.update({k: e[k] for k in LANE_KEYS + (_EVIDENCE,) if k in e})
     doc["directions"].append(cur)
     by_id[cur["id"]] = cur
     doc["added_this_round"] = doc.get("added_this_round", 0) + 1
-    return {"iteration": iteration, "ok": True, "id": cur["id"], "status": cur["status"],
-            "note": "added to the map"}
+    return {"iteration": iteration, "ok": True, "id": cur["id"], "status": cur["status"], "note": "added to the map"}
 
 
 def _rank_line(lines: _Lines, cur: dict, e: dict) -> dict:
@@ -103,15 +128,23 @@ def _rank_line(lines: _Lines, cur: dict, e: dict) -> dict:
     ceiling, or marked unmeasured. The event."""
     iteration = lines.iteration
     if e["measured"] and not e.get("ceiling"):
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": f"{e['id']}: a direction ranked on a profile gives its measured ceiling"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": f"{e['id']}: a direction ranked on a profile gives its measured ceiling",
+        }
     if e["measured"]:
         cur.update(measured=True, ceiling=e["ceiling"], measured_at=iteration)
         if isinstance(e.get("rank"), int):
             cur["rank"] = e["rank"]
-        return {"iteration": iteration, "ok": True, "id": e["id"],
-                "note": f"ranked again on a profile: ceiling {cur['ceiling']}"
-                        + (f", rank {cur['rank']}" if cur.get("rank") is not None else "")}
+        return {
+            "iteration": iteration,
+            "ok": True,
+            "id": e["id"],
+            "note": f"ranked again on a profile: ceiling {cur['ceiling']}"
+            + (f", rank {cur['rank']}" if cur.get("rank") is not None else ""),
+        }
     cur["measured"] = False
     return {"iteration": iteration, "ok": True, "id": e["id"], "note": "marked unmeasured"}
 
@@ -121,11 +154,14 @@ def _close_line(lines: _Lines, cur: dict, e: dict) -> dict:
     or the sub-floor refuses it. The event."""
     doc, iteration = lines.doc, lines.iteration
     if e["status"] == _PLAN_STATUS and cur.get("kind") != _REWRITE:
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": "plan closes a rewrite, not an increment"}
+        return {"iteration": iteration, "ok": False, "id": e["id"], "error": "plan closes a rewrite, not an increment"}
     if e["status"] == _PLAN_STATUS and cur["id"] == doc.get("rewrite"):
-        return {"iteration": iteration, "ok": False, "id": e["id"],
-                "error": "this round carries out that plan: close it done, killed or below_floor"}
+        return {
+            "iteration": iteration,
+            "ok": False,
+            "id": e["id"],
+            "error": "this round carries out that plan: close it done, killed or below_floor",
+        }
     why_not = lines.why_not and lines.why_not(e)
     if why_not:
         return {"iteration": iteration, "ok": False, "id": e["id"], "error": why_not}
@@ -153,6 +189,7 @@ def _change_line(lines: _Lines, cur: dict, e: dict) -> list[dict]:
 def _mark_kills(closes: list[dict], scope: dict | None) -> None:
     """A kill holds at the iteration's image and operating point (``scope``): its why carries where."""
     from arbor.measure.scope import describe
+
     where = describe(scope)
     for e in closes:
         if e.get("status") == "killed" and where:
@@ -175,6 +212,7 @@ def apply_output(run: Run, output: str, iteration: int, scope: dict | None = Non
     events = [{"iteration": iteration, "ok": False, "error": e} for e in p.errors]
     if is_lane(doc):
         from arbor import stages
+
         events += _lane_lines(doc, p, iteration)
         events += stages.capture(Path(root), output, iteration)
         doc["events"] = ((doc.get("events") or []) + events)[-30:]
@@ -187,6 +225,7 @@ def apply_output(run: Run, output: str, iteration: int, scope: dict | None = Non
     by_id = {d["id"]: d for d in doc["directions"]}
     cap = knob("map_round_additions", campaign, state)
     from arbor.directions import subfloor
+
     sub_on = campaign is not None and subfloor.enabled(campaign, state)
     mem, sub, _ = subfloor.parse(output) if sub_on else ({}, {}, [])
     check = partial(subfloor.check_close, mem=mem, sub=sub, campaign=campaign, state=state) if sub_on else None
@@ -194,8 +233,14 @@ def apply_output(run: Run, output: str, iteration: int, scope: dict | None = Non
     below: list[str] = []
     for e in p.closes:
         if phase != _ACTIVE:
-            events.append({"iteration": iteration, "ok": False, "id": e["id"],
-                           "error": "DIRECTION lines apply inside a map round; this iteration writes the map"})
+            events.append(
+                {
+                    "iteration": iteration,
+                    "ok": False,
+                    "id": e["id"],
+                    "error": "DIRECTION lines apply inside a map round; this iteration writes the map",
+                }
+            )
             continue
         cur = by_id.get(e["id"])
         new = [_add_line(lines, e)] if cur is None else _change_line(lines, cur, e)
@@ -218,13 +263,29 @@ def _set_entry(doc: dict, pend: dict, e: dict, replaced: dict) -> dict:
     # one replaces, the history a fresh start kept; else here, in the round that starts. ``map_round`` is the
     # round of the replaced map only, so it is given only for an id that map holds.
     on_map = any(x.get("id") == e["id"] for x in doc["directions"])
-    first = first_seen(e["id"], pend.get("iteration"), doc["map_round"] + 1,
-                       [e] if "first_added_at" in e or "first_round" in e else None, doc["directions"],
-                       doc.get("history"),
-                       known_round=doc["map_round"] if on_map else None)
-    d = {"id": e["id"], "kind": e["kind"], "title": e.get("title", ""), "rank": e.get("rank"),
-         "ceiling": e.get("ceiling", ""), "status": e.get("status", OPEN), "why": e.get("why", ""),
-         "added_at": pend.get("iteration"), **first, "worked": [], "keeps": [], "flagged": False}
+    first = first_seen(
+        e["id"],
+        pend.get("iteration"),
+        doc["map_round"] + 1,
+        [e] if "first_added_at" in e or "first_round" in e else None,
+        doc["directions"],
+        doc.get("history"),
+        known_round=doc["map_round"] if on_map else None,
+    )
+    d = {
+        "id": e["id"],
+        "kind": e["kind"],
+        "title": e.get("title", ""),
+        "rank": e.get("rank"),
+        "ceiling": e.get("ceiling", ""),
+        "status": e.get("status", OPEN),
+        "why": e.get("why", ""),
+        "added_at": pend.get("iteration"),
+        **first,
+        "worked": [],
+        "keeps": [],
+        "flagged": False,
+    }
     d.update({k: e[k] for k in LANE_KEYS + (_EVIDENCE,) if k in e})
     d["closed_at"] = pend.get("iteration") if d["status"] in CLOSED else None
     # What the kernel lane has judged for a rewrite (arbor/stretch/ ``lane_state``) is the harness's record,
@@ -247,6 +308,7 @@ def _start_set(campaign, state, root, doc: dict, nxt: int) -> str:
     for e in pend["directions"]:
         dirs.append(_set_entry(doc, pend, e, replaced))
     from arbor import profile_gate
+
     if profile_gate.started_without_profile(doc):
         for d in dirs:
             if d["status"] == OPEN:
@@ -254,8 +316,16 @@ def _start_set(campaign, state, root, doc: dict, nxt: int) -> str:
     doc["rerank"] = None
     doc["map_round"] += 1
     now = time.time()
-    doc.update(directions=dirs, round_started=nxt, phase=_ACTIVE, phase_iters=0, added_this_round=0,
-               round_started_ts=now, phase_started_ts=now, round_wall_s=0.0)
+    doc.update(
+        directions=dirs,
+        round_started=nxt,
+        phase=_ACTIVE,
+        phase_iters=0,
+        added_this_round=0,
+        round_started_ts=now,
+        phase_started_ts=now,
+        round_wall_s=0.0,
+    )
     n_inc = sum(1 for d in dirs if d["kind"] == _INCREMENT and d["status"] == OPEN)
     n_rw = sum(1 for d in dirs if d["kind"] == _REWRITE and d["status"] == OPEN)
     doc["map_from"], doc["rewrite"], doc["hand_edit"] = pend.get("from"), None, None
@@ -266,10 +336,12 @@ def _start_set(campaign, state, root, doc: dict, nxt: int) -> str:
             return then
     if then != _FRESH:
         state.apply_map_round(
-            doc["map_round"], "start",
+            doc["map_round"],
+            "start",
             f"map round {doc['map_round']}: {len(dirs)} directions ({n_inc} open increments, "
             f"{n_rw} open rewrites) from the {pend.get('from')} map"
             + (f" ({pend['source']})" if pend.get("source") else "")
             + (f"; the round carries out the rewrite {doc['rewrite']}" if then == _REWRITE_ROUND else "")
-            + "; streak counters reset")
+            + "; streak counters reset",
+        )
     return then

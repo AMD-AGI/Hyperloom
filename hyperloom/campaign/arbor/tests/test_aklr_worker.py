@@ -62,8 +62,7 @@ class TestPolicyInterface:
 
 
 def _manifest(*names, **overrides):
-    return [{"name": n, "status": "queued", "attempt": 0,
-             "attempts_history": [], **overrides} for n in names]
+    return [{"name": n, "status": "queued", "attempt": 0, "attempts_history": [], **overrides} for n in names]
 
 
 class TestActiveKernel:
@@ -113,8 +112,13 @@ class TestStatePersistence:
     def test_round_trip(self, tmp_path):
         sd = str(tmp_path)
         assert aw._load_state(sd) is None
-        state = {"phase": "integrating", "manifest": _manifest("a"),
-                 "kernels_kept": 0, "kernels_reverted": 0, "baseline_bench": {}}
+        state = {
+            "phase": "integrating",
+            "manifest": _manifest("a"),
+            "kernels_kept": 0,
+            "kernels_reverted": 0,
+            "baseline_bench": {},
+        }
         aw._save_state(sd, state)
         loaded = aw._load_state(sd)
         assert loaded["phase"] == "integrating"
@@ -196,8 +200,12 @@ class TestExtractAgentxMetrics:
 
 class TestExtractBenchBaseline:
     def test_extracts_known_keys(self):
-        bench = {"interactivity_p90": 61.0, "interactivity_p75": 70.0,
-                 "output_tok_per_user_avg": 100.0, "extra": "ignored"}
+        bench = {
+            "interactivity_p90": 61.0,
+            "interactivity_p75": 70.0,
+            "output_tok_per_user_avg": 100.0,
+            "extra": "ignored",
+        }
         bl = aw._extract_bench_baseline(bench)
         assert bl["interactivity_p90"] == 61.0
         assert "extra" not in bl
@@ -325,8 +333,7 @@ class TestRevertKernel:
         m = _manifest("k1")
         m[0]["status"] = "active"
         m[0]["attempt"] = 1
-        state = {"manifest": m, "kernels_kept": 0, "kernels_reverted": 0,
-                 "baseline_bench": {}}
+        state = {"manifest": m, "kernels_kept": 0, "kernels_reverted": 0, "baseline_bench": {}}
         # Create session.json for _record_lesson
         (tmp_path / "session.json").write_text(json.dumps({"lessons": []}))
 
@@ -342,8 +349,7 @@ class TestRevertKernel:
         m = _manifest("k1", "k2")
         m[0]["status"] = "active"
         m[0]["attempt"] = 1
-        state = {"manifest": m, "kernels_kept": 0, "kernels_reverted": 0,
-                 "baseline_bench": {}}
+        state = {"manifest": m, "kernels_kept": 0, "kernels_reverted": 0, "baseline_bench": {}}
         (tmp_path / "session.json").write_text(json.dumps({"lessons": []}))
 
         aw._revert_kernel(sd, state, m[0], iteration=1, reason="bad")
@@ -377,7 +383,11 @@ class TestCommitKeptPlugin:
 
     def test_returns_false_without_workspace(self):
         result = aw._commit_kept_plugin(
-            "ctr", "/plugins/", ["a.py"], "kern", config={},
+            "ctr",
+            "/plugins/",
+            ["a.py"],
+            "kern",
+            config={},
         )
         assert result is False
 
@@ -393,10 +403,14 @@ class TestCommitKeptPlugin:
             calls.append(args)
 
         import arbor.execute.trees as trees_mod
+
         monkeypatch.setattr(trees_mod, "_git", fake_git)
 
         result = aw._commit_kept_plugin(
-            "ctr", "/workspace/plugins", ["kern_native.py"], "kern",
+            "ctr",
+            "/workspace/plugins",
+            ["kern_native.py"],
+            "kern",
             config={"workspace_root": "/workspace"},
         )
         assert result is True
@@ -413,10 +427,14 @@ class TestCommitKeptPlugin:
             calls.append(args)
 
         import arbor.execute.trees as trees_mod
+
         monkeypatch.setattr(trees_mod, "_git", fake_git)
 
         result = aw._commit_kept_plugin(
-            "ctr", "/tmp/outside/", ["a.py"], "kern",
+            "ctr",
+            "/tmp/outside/",
+            ["a.py"],
+            "kern",
             config={"workspace_root": "/workspace"},
         )
         assert result is False
@@ -431,10 +449,14 @@ class TestCommitKeptPlugin:
             call_count[0] += 1
 
         import arbor.execute.trees as trees_mod
+
         monkeypatch.setattr(trees_mod, "_git", fake_git)
 
         result = aw._commit_kept_plugin(
-            "ctr", "/workspace/plugins/", ["k.py"], "kern",
+            "ctr",
+            "/workspace/plugins/",
+            ["k.py"],
+            "kern",
             config={"workspace_root": "/workspace"},
         )
         assert result is False
@@ -563,14 +585,28 @@ class TestPinAklrSource:
         (clone_dir / ".git").mkdir()
 
         import subprocess
+
         result = subprocess.run(
             ["git", "-C", str(clone_dir), "init"],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         subprocess.run(
-            ["git", "-C", str(clone_dir), "-c", "user.name=t",
-             "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "init"],
-            capture_output=True, text=True,
+            [
+                "git",
+                "-C",
+                str(clone_dir),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+            capture_output=True,
+            text=True,
         )
 
         aw._pin_aklr_sha(clone_dir, sha_file)
@@ -590,14 +626,18 @@ class TestReferencePlugin:
 
     def _prompt(self, **config):
         return aw._build_integration_prompt(
-            {"name": "k-one"}, config, "", "ctr", "/plugins/",
+            {"name": "k-one"},
+            config,
+            "",
+            "ctr",
+            "/plugins/",
         )
 
     def test_no_setting_names_no_reference(self):
         prompt = self._prompt()
         assert "Working reference" not in prompt
         assert "(reference not found)" not in prompt
-        assert "TWO-HOOK pattern" in prompt          # the pattern itself is still described
+        assert "TWO-HOOK pattern" in prompt  # the pattern itself is still described
         assert "## PLUGIN LOADING" in prompt
 
     def test_file_name_is_read_in_plugin_dir(self):
@@ -635,6 +675,7 @@ class TestAgentSettingSources:
 class TestPack:
     def test_aklr_native_pack_loads(self):
         from arbor.pack.loader import load_pack, validate_pack
+
         root = Path(__file__).resolve().parents[2]
         pack_dir = root / "packs" / "aklr-native"
         if not pack_dir.exists():

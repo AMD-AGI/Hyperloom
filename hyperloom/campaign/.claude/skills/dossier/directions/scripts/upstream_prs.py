@@ -133,6 +133,7 @@ BODY_REPEATS = _THREE
 # Words that name our platform without an arch (a spec's `arch.platform` replaces them).
 PLATFORM = ["rocm", "amd", "hip", "aiter"]
 
+
 def _portability(path: str | None = None) -> dict:
     """Another vendor's features a PR may lean on, and their counterpart on our platform: a table kept beside this
     script where the tree carries one, and empty where it does not. A spec's `portability:` replaces it."""
@@ -181,7 +182,7 @@ def _chunks(terms: list[str], qualifier: str) -> list[str]:
     """OR-groups of terms, each small enough for GitHub search's limit of five boolean operators per query."""
     room = max(1, SEARCH_MAX_OPERATORS + 1 - qualifier.count(" OR "))
     quoted = [f'"{t}"' if " " in t else t for t in terms]
-    return [" OR ".join(quoted[i:i + room]) for i in range(0, len(quoted), room)]
+    return [" OR ".join(quoted[i : i + room]) for i in range(0, len(quoted), room)]
 
 
 def _count(text: str, term: str) -> int:
@@ -290,12 +291,23 @@ def classify(item: dict, spec: dict, other_framework: bool = False, vendor: str 
         return None
     merged = (item.get("pull_request") or {}).get("merged_at")
     return {
-        "repo": item["repository_url"].split("/repos/", 1)[1], "number": item["number"], "title": title,
-        "url": item["html_url"], "state": "merged" if merged else item["state"], "merged_at": merged,
-        "updated": item["updated_at"][:10], "draft": bool(item.get("draft")), "class": cls,
-        "families": families, "model_terms": named.model, "arch_ours": named.ours, "arch_other": named.other,
-        "kernel_terms": sorted({t for f in families for t in named.kernels.get(f, [])}), "fits": named.fits,
-        "shapes": named.shapes, "needs": named.need,
+        "repo": item["repository_url"].split("/repos/", 1)[1],
+        "number": item["number"],
+        "title": title,
+        "url": item["html_url"],
+        "state": "merged" if merged else item["state"],
+        "merged_at": merged,
+        "updated": item["updated_at"][:10],
+        "draft": bool(item.get("draft")),
+        "class": cls,
+        "families": families,
+        "model_terms": named.model,
+        "arch_ours": named.ours,
+        "arch_other": named.other,
+        "kernel_terms": sorted({t for f in families for t in named.kernels.get(f, [])}),
+        "fits": named.fits,
+        "shapes": named.shapes,
+        "needs": named.need,
     }
 
 
@@ -353,13 +365,15 @@ def repo_key(r: dict) -> str:
 def only_repos(spec: dict, keys: list[str]) -> dict:
     unknown = [k for k in keys if k not in {repo_key(r) for r in spec["repos"]}]
     if unknown:
-        raise SystemExit(f"repos not in the spec: {', '.join(unknown)} (one of: "
-                         f"{', '.join(repo_key(r) for r in spec['repos'])})")
+        raise SystemExit(
+            f"repos not in the spec: {', '.join(unknown)} (one of: {', '.join(repo_key(r) for r in spec['repos'])})"
+        )
     return dict(spec, repos=[r for r in spec["repos"] if repo_key(r) in keys])
 
 
-def collect(spec: dict, since: str | None, pages: int = 1, families: list[str] | None = None,
-            budget_s: float | None = None) -> tuple[list[dict], int]:
+def collect(
+    spec: dict, since: str | None, pages: int = 1, families: list[str] | None = None, budget_s: float | None = None
+) -> tuple[list[dict], int]:
     """The PRs found, best first, and how many queries the budget skipped."""
     found: dict[tuple[str, int], dict] = {}
     queries = _queries(spec, since, families)
@@ -391,20 +405,27 @@ def _ranked(found: dict, families: list[str] | None, spec: dict | None = None) -
 
 def _groups(prs: list[dict], families: list[str] | None) -> list[tuple[str, list[dict]]]:
     """By the first selected family a PR is about, in rank order; a sweep groups by class."""
-    heads = {"model": "For this model", "kernel": "Kernels we run, our arch",
-             "adapt": "Adapt: another arch of ours, or another framework", "port": "Port: another vendor's technique"}
+    heads = {
+        "model": "For this model",
+        "kernel": "Kernels we run, our arch",
+        "adapt": "Adapt: another arch of ours, or another framework",
+        "port": "Port: another vendor's technique",
+    }
     if families:
         return [(f, [p for p in prs if p["family"] == f]) for f in families]
     return [(heads[c], [p for p in prs if p["class"] == c]) for c in CLASSES]
 
 
 # Any spelling of os (os., __import__("os"). or a bare `environ` import), not a write (`environ["X"] = ...`).
-ENV_READS = [re.compile(p) for p in (
-    r"(?<!\w)getenv\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']",
-    r"(?<!\w)environ\.get\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']",
-    r"(?<!\w)environ\[\s*[\"']([A-Z][A-Z0-9_]+)[\"']\s*\](?!\s*=[^=])",
-    r"(?<![\w.])envs\.([A-Z][A-Z0-9_]+)",
-)]
+ENV_READS = [
+    re.compile(p)
+    for p in (
+        r"(?<!\w)getenv\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']",
+        r"(?<!\w)environ\.get\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']",
+        r"(?<!\w)environ\[\s*[\"']([A-Z][A-Z0-9_]+)[\"']\s*\](?!\s*=[^=])",
+        r"(?<![\w.])envs\.([A-Z][A-Z0-9_]+)",
+    )
+]
 #: Pages of 100 files read per PR: GitHub lists at most 3000 files of a pull request.
 FILE_PAGES = _THIRTY
 
@@ -432,6 +453,7 @@ def env_reads_in_tree(root: str) -> dict[str, list[str]]:
     """Variable -> the source files under root that read it: for a package a port vendors, whose reads the PR's
     own diff does not show."""
     import os
+
     found: dict[str, list[str]] = {}
     for d, dirs, names in os.walk(root):
         dirs[:] = sorted(x for x in dirs if x not in ("__pycache__", ".git", "build"))
@@ -457,7 +479,7 @@ def add_files(prs: list[dict], n: int, families: list[str] | None = None, env_n:
     """The files of each group's first n PRs and the env reads of its first env_n; a file GitHub gives no patch
     for (binary, or too large) adds none."""
     for _, rows in _groups(prs, families):
-        for i, pr in enumerate(rows[:max(n, env_n)]):
+        for i, pr in enumerate(rows[: max(n, env_n)]):
             files = _pr_files(pr["repo"], pr["number"])
             if i < n:
                 pr["files"] = [f["filename"] for f in files]
@@ -484,43 +506,60 @@ def _report_row(p: dict, table: dict, env: bool) -> str:
     title = p["title"].replace("|", "/")
     need = ", ".join(f"{f} ({table[f]['carries']})" for f in p.get("needs", []) if f in table)
     reads = ", ".join(f"`{v}`" for v in p.get("env_reads", [])) or ("none" if "env_reads" in p else "-")
-    return (f"| [{p['repo']}#{p['number']}]({p['url']}) {title} | {p['class']} | {state} | {p['updated']} | "
-            f"{', '.join(p['families']) or '-'} | {matched or '-'} | {need or '-'} | {files or '-'} |"
-            + (f" {reads} |" if env else ""))
+    return (
+        f"| [{p['repo']}#{p['number']}]({p['url']}) {title} | {p['class']} | {state} | {p['updated']} | "
+        f"{', '.join(p['families']) or '-'} | {matched or '-'} | {need or '-'} | {files or '-'} |"
+        + (f" {reads} |" if env else "")
+    )
 
 
 def _group_head(head: str, total: int, limit: int) -> list[str]:
     """A group's heading: its name, how many pull requests it has and how many of them are shown."""
     lines = [f"## {head} ({total}{f', first {limit}' if total > limit else ''})", ""]
     if head.startswith("For this model, across"):
-        lines += ["Each names the model and touches several of the spec's op families: a bring-up or a stack of "
-                  "routes for this model, often the largest lead. Each is listed again under its first family.", ""]
+        lines += [
+            "Each names the model and touches several of the spec's op families: a bring-up or a stack of "
+            "routes for this model, often the largest lead. Each is listed again under its first family.",
+            "",
+        ]
     return lines
 
 
 def _wide(prs: list[dict], spec: dict) -> list[dict]:
     """The pull requests that name the model across WIDE or more families: the widest first, then the best. It
     counts and compares; it words nothing."""
-    return sorted((p for p in prs if p["class"] == CLASS_MODEL and len(p["families"]) >= WIDE),
-                  key=lambda p: (-len(p["families"]), -score(p, spec)))
+    return sorted(
+        (p for p in prs if p["class"] == CLASS_MODEL and len(p["families"]) >= WIDE),
+        key=lambda p: (-len(p["families"]), -score(p, spec)),
+    )
 
 
 def _table_head(env: bool) -> list[str]:
     """The two lines that begin a group's table. ``env``: whether any PR has env reads."""
-    return ["| PR | class | state | updated | families | matched | needs | files |" + (" env reads |" if env else ""),
-            "|---|---|---|---|---|---|---|---|" + ("---|" if env else "")]
+    return [
+        "| PR | class | state | updated | families | matched | needs | files |" + (" env reads |" if env else ""),
+        "|---|---|---|---|---|---|---|---|" + ("---|" if env else ""),
+    ]
 
 
 def report(prs: list[dict], spec: dict, searched: Searched, limit: int) -> str:
     since, families, skipped = searched
     table = spec.get("portability") or PORTABILITY
-    lines = ["# Upstream pull requests to test", "",
-             f"Repos: {', '.join(r['repo'] + (f' ({v})' if (v := r.get('vendor')) else '') for r in spec['repos'])}. Open PRs"
-             + (f", and PRs merged since {since} (not in the image)" if since else "") + "."
-             + (f" Families, in rank order: {', '.join(families)}." if families else ""), ""]
+    lines = [
+        "# Upstream pull requests to test",
+        "",
+        f"Repos: {', '.join(r['repo'] + (f' ({v})' if (v := r.get('vendor')) else '') for r in spec['repos'])}. Open PRs"
+        + (f", and PRs merged since {since} (not in the image)" if since else "")
+        + "."
+        + (f" Families, in rank order: {', '.join(families)}." if families else ""),
+        "",
+    ]
     if skipped:
-        lines += [f"**The budget stopped the search with {skipped} queries left:** the last families listed are "
-                  "partly or not searched.", ""]
+        lines += [
+            f"**The budget stopped the search with {skipped} queries left:** the last families listed are "
+            "partly or not searched.",
+            "",
+        ]
     groups = _groups(prs, families)
     wide = _wide(prs, spec)
     if families and wide:
@@ -540,8 +579,7 @@ def report(prs: list[dict], spec: dict, searched: Searched, limit: int) -> str:
         lines.append("")
     named = sorted({f for p in prs for f in p.get("needs", []) if f in table})
     if named:
-        lines += ["## What the kept PRs need, on our side", "",
-                  "| feature | carries | on our side |", "|---|---|---|"]
+        lines += ["## What the kept PRs need, on our side", "", "| feature | carries | on our side |", "|---|---|---|"]
         lines += [f"| {f} | {table[f]['carries']} | {table[f]['amd']} |" for f in named]
         lines.append("")
     return "\n".join(lines)
@@ -561,7 +599,7 @@ def _upstream_directions(paths: list[str]):
     for path in paths:
         with open(path) as f:
             doc = json.load(f)
-        inner = campaign_map(doc)                         # a stretch's file: the lane's items, then the parked map's
+        inner = campaign_map(doc)  # a stretch's file: the lane's items, then the parked map's
         docs = [doc] if inner is doc or inner is None else [doc, inner]
         for d in [d for part in docs for d in (part.get("directions") if isinstance(part, dict) else part) or []]:
             up = d.get("upstream") if isinstance(d, dict) else None
@@ -577,22 +615,32 @@ def _upstream_directions(paths: list[str]):
 def _moved_since(repo: str, number: int, tested: str) -> str:
     """How far a PR's head is past the commit that was tested. The PR's own commits: a compare would count what a
     merge of main into the branch brought."""
-    own = [c["sha"] for page in _try(["--paginate", "--slurp",
-                                       f"repos/{repo}/pulls/{number}/commits?per_page=100"]) or []
-           for c in page if isinstance(c, dict) and c.get("sha")]
+    own = [
+        c["sha"]
+        for page in _try(["--paginate", "--slurp", f"repos/{repo}/pulls/{number}/commits?per_page=100"]) or []
+        for c in page
+        if isinstance(c, dict) and c.get("sha")
+    ]
     at = next((i for i, sha in enumerate(own) if sha.startswith(tested)), None)
     return "moved since tested: " + (
-        f"{len(own) - 1 - at} of its commits on" if at is not None
-        else "rebased or force-pushed past the tested commit")
+        f"{len(own) - 1 - at} of its commits on" if at is not None else "rebased or force-pushed past the tested commit"
+    )
 
 
 def _out_of_draft(pr: dict, repo: str, number: int, tested: str) -> str | None:
     """The line for a PR that left draft after the tested commit was made, or None."""
-    stamp = (_try([f"repos/{repo}/commits/{tested}"]) or {}).get("commit", {}).get("committer", {}).get("date") \
-        if tested else None
+    stamp = (
+        (_try([f"repos/{repo}/commits/{tested}"]) or {}).get("commit", {}).get("committer", {}).get("date")
+        if tested
+        else None
+    )
     pages = _try(["--paginate", "--slurp", f"repos/{repo}/issues/{number}/timeline?per_page=100"]) or []
-    ready = [e["created_at"] for page in pages for e in page if isinstance(e, dict)
-             and e.get("event") == "ready_for_review" and e.get("created_at")]
+    ready = [
+        e["created_at"]
+        for page in pages
+        for e in page
+        if isinstance(e, dict) and e.get("event") == "ready_for_review" and e.get("created_at")
+    ]
     if not pr.get("draft") and ready and (not stamp or max(ready) > stamp):
         return f"out of draft {max(ready)[:10]}, after the tested commit was made"
     return None
@@ -602,9 +650,16 @@ def _watch_row(d: dict, repo: str, number: int, tested: str) -> dict:
     """One direction's row: its PR now, and what changed since the commit it tested."""
     pr = _gh([f"repos/{repo}/pulls/{number}"])
     head = pr["head"]["sha"]
-    row = {"id": d.get("id"), "status": d.get("status"), "repo": repo, "pr": number, "tested": tested[:12],
-           "head": head[:12], "state": "merged" if pr.get("merged") else pr["state"] + (" draft" if pr.get("draft") else ""),
-           "changes": []}
+    row = {
+        "id": d.get("id"),
+        "status": d.get("status"),
+        "repo": repo,
+        "pr": number,
+        "tested": tested[:12],
+        "head": head[:12],
+        "state": "merged" if pr.get("merged") else pr["state"] + (" draft" if pr.get("draft") else ""),
+        "changes": [],
+    }
     if tested and not head.startswith(tested) and not tested.startswith(head):
         row["changes"].append(_moved_since(repo, number, tested))
     if pr.get("merged"):
@@ -624,11 +679,17 @@ def watch(paths: list[str]) -> list[dict]:
 
 def watch_report(rows: list[dict]) -> str:
     moved = [r for r in rows if r["changes"]]
-    lines = [f"# Upstream PRs the map tested: {len(moved)} of {len(rows)} changed since", "",
-             "| Direction | Status | PR | State | Tested | Head | Since the test |", "|---|---|---|---|---|---|---|"]
+    lines = [
+        f"# Upstream PRs the map tested: {len(moved)} of {len(rows)} changed since",
+        "",
+        "| Direction | Status | PR | State | Tested | Head | Since the test |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for r in sorted(rows, key=lambda r: not r["changes"]):
-        lines.append(f"| {r['id']} | {r['status']} | {r['repo']}#{r['pr']} | {r['state']} | `{r['tested'][:7]}` | "
-                     f"`{r['head'][:7]}` | {'; '.join(r['changes']) or 'unchanged'} |")
+        lines.append(
+            f"| {r['id']} | {r['status']} | {r['repo']}#{r['pr']} | {r['state']} | `{r['tested'][:7]}` | "
+            f"`{r['head'][:7]}` | {'; '.join(r['changes']) or 'unchanged'} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -657,8 +718,12 @@ def scope(doc) -> dict:
     inner = campaign_map(doc)
     kind = "campaign" if inner is doc else "lane" if inner is None else "stretch"
     dirs = ((inner.get("directions") if isinstance(inner, dict) else inner) or []) if inner is not None else []
-    return {"scope": kind, "rewrite": doc["parked"].get("rewrite") if kind == "stretch" else None, "map": inner,
-            "open": [d.get("id") for d in dirs if isinstance(d, dict) and d.get("status") in OPEN]}
+    return {
+        "scope": kind,
+        "rewrite": doc["parked"].get("rewrite") if kind == "stretch" else None,
+        "map": inner,
+        "open": [d.get("id") for d in dirs if isinstance(d, dict) and d.get("status") in OPEN],
+    }
 
 
 def direction_families(d: dict, spec: dict) -> list[str]:
@@ -669,17 +734,23 @@ def direction_families(d: dict, spec: dict) -> list[str]:
         return [f for f in d["ops"] if f in kernels]
     raw = f"{d.get('id', '')} {d.get('title', '')}"
     text = f"{raw} {re.sub(r'[-_]', ' ', raw)}"
-    return [f for f, v in kernels.items()
-            if any(_count(text, t) for t in _family(v)["terms"])
-            or any(_count(text, w) for w in f.split("-") if len(w) > 2 and w not in NAME_WORDS_SKIPPED)]
+    return [
+        f
+        for f, v in kernels.items()
+        if any(_count(text, t) for t in _family(v)["terms"])
+        or any(_count(text, w) for w in f.split("-") if len(w) > 2 and w not in NAME_WORDS_SKIPPED)
+    ]
 
 
 def line_commits(spec_line: str) -> list[dict]:
     """The commits an image's line has past the image: REPO:BASE...HEAD, by the GitHub compare."""
     repo, span = spec_line.split(":", 1)
     got = _gh([f"repos/{repo}/compare/{span}"])
-    return [{"repo": repo, "sha": c["sha"], "title": c["commit"]["message"].split("\n", 1)[0]}
-            for c in got.get("commits") or [] if len(c.get("parents") or []) < 2]
+    return [
+        {"repo": repo, "sha": c["sha"], "title": c["commit"]["message"].split("\n", 1)[0]}
+        for c in got.get("commits") or []
+        if len(c.get("parents") or []) < 2
+    ]
 
 
 def _open_directions(maps: list[str]) -> list[dict]:
@@ -689,7 +760,7 @@ def _open_directions(maps: list[str]) -> list[dict]:
         with open(path) as f:
             doc = campaign_map(json.load(f))
         if doc is None:
-            continue                                      # a lane's items are one direction's stages
+            continue  # a lane's items are one direction's stages
         for d in (doc.get("directions") if isinstance(doc, dict) else doc) or []:
             if isinstance(d, dict) and d.get("status") in OPEN and d.get("id") not in seen:
                 seen.add(d.get("id"))
@@ -702,8 +773,13 @@ def _direction_row(d: dict, fams: list[str], prs: list[dict], per: int) -> dict:
     the direction is already on is left out."""
     up = d.get("upstream") or {}
     on_it = (up.get("repo"), int(up["pr"])) if str(up.get("pr") or "").isdigit() else None
-    row = {"id": d["id"], "title": d.get("title", ""), "families": fams,
-           "on_it": f"{on_it[0]}#{on_it[1]}" if on_it else None, **{v: [] for v in dict.fromkeys(VERDICT.values())}}
+    row = {
+        "id": d["id"],
+        "title": d.get("title", ""),
+        "families": fams,
+        "on_it": f"{on_it[0]}#{on_it[1]}" if on_it else None,
+        **{v: [] for v in dict.fromkeys(VERDICT.values())},
+    }
     for p in prs:
         if set(p["families"]) & set(fams) and (p["repo"], p["number"]) != on_it:
             bucket = row[VERDICT[p["class"]]]
@@ -714,13 +790,17 @@ def _direction_row(d: dict, fams: list[str], prs: list[dict], per: int) -> dict:
 
 def _line_commits_for(fams: list[str], commits: list[dict] | None, specs: dict, per: int) -> list[dict]:
     """The image line's commits whose title names a term of the families, or a distinctive word of their names."""
-    return [c for c in commits or [] if any(_count(c["title"], t) for f in fams for t in specs[f]["terms"])
-            or any(_count(c["title"], w) for f in fams for w in f.split("-")
-                   if len(w) > 2 and w not in NAME_WORDS_SKIPPED)][:per]
+    return [
+        c
+        for c in commits or []
+        if any(_count(c["title"], t) for f in fams for t in specs[f]["terms"])
+        or any(_count(c["title"], w) for f in fams for w in f.split("-") if len(w) > 2 and w not in NAME_WORDS_SKIPPED)
+    ][:per]
 
 
-def for_map(spec: dict, maps: list[str], prs: list[dict], commits: list[dict] | None = None,
-            per: int = PER_DIRECTION) -> dict:
+def for_map(
+    spec: dict, maps: list[str], prs: list[dict], commits: list[dict] | None = None, per: int = PER_DIRECTION
+) -> dict:
     """Each open direction with the upstream work on its op: the PRs to adopt, extend or port, and the image line's
     newer commits. ``prs``: ``collect``'s, over the directions' families."""
     directions = _open_directions(maps)
@@ -734,28 +814,51 @@ def for_map(spec: dict, maps: list[str], prs: list[dict], commits: list[dict] | 
         row = _direction_row(d, fams, prs, per)
         row["line"] = _line_commits_for(fams, commits, specs, per)
         rows.append(row)
-    return {"directions": rows, "unplaced": [{"id": d["id"], "title": d.get("title", ""),
-                                              "upstream": d.get("upstream")} for d in unplaced]}
+    return {
+        "directions": rows,
+        "unplaced": [{"id": d["id"], "title": d.get("title", ""), "upstream": d.get("upstream")} for d in unplaced],
+    }
 
 
 def for_map_report(found: dict) -> str:
     def cell(prs):
-        return "<br>".join(f"{p['repo'].split('/')[-1]}#{p['number']} ({p['state']}{', draft' if p['draft'] else ''})"
-                           f" {p['title'][:60]}" for p in prs) or "-"
-    lines = ["# Upstream for each open direction", "",
-             "Adopt: our platform's PR, test it as it is. Extend: ours for another arch, shape or framework, finish "
-             "it. Port: another vendor's technique, rebuild it and price it by what it gained there. "
-             "Image line: commits the image's own line has past the image, a rebase to take them.", "",
-             "| Direction | Families | Already on it | Adopt | Extend | Port | Image line |", "|---|---|---|---|---|---|---|"]
+        return (
+            "<br>".join(
+                f"{p['repo'].split('/')[-1]}#{p['number']} ({p['state']}{', draft' if p['draft'] else ''})"
+                f" {p['title'][:60]}"
+                for p in prs
+            )
+            or "-"
+        )
+
+    lines = [
+        "# Upstream for each open direction",
+        "",
+        "Adopt: our platform's PR, test it as it is. Extend: ours for another arch, shape or framework, finish "
+        "it. Port: another vendor's technique, rebuild it and price it by what it gained there. "
+        "Image line: commits the image's own line has past the image, a rebase to take them.",
+        "",
+        "| Direction | Families | Already on it | Adopt | Extend | Port | Image line |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for r in found["directions"]:
         line = "<br>".join(f"`{c['sha'][:9]}` {c['title'][:70]}" for c in r["line"]) or "-"
-        lines.append(f"| {r['id']} | {', '.join(r['families'])} | {r['on_it'] or '-'} | {cell(r['adopt'])} | "
-                     f"{cell(r['extend'])} | {cell(r['port'])} | {line} |")
+        lines.append(
+            f"| {r['id']} | {', '.join(r['families'])} | {r['on_it'] or '-'} | {cell(r['adopt'])} | "
+            f"{cell(r['extend'])} | {cell(r['port'])} | {line} |"
+        )
     if found["unplaced"]:
-        lines += ["", "No family of the spec names these: add one under `kernels:` with the op's terms, or search "
-                      "the title's terms by hand.", ""]
-        lines += [f"- {d['id']}: {d['title'][:140]}" + (f" (holds {d['upstream']['repo']}#{d['upstream']['pr']})"
-                                                         if d.get("upstream") else "") for d in found["unplaced"]]
+        lines += [
+            "",
+            "No family of the spec names these: add one under `kernels:` with the op's terms, or search "
+            "the title's terms by hand.",
+            "",
+        ]
+        lines += [
+            f"- {d['id']}: {d['title'][:140]}"
+            + (f" (holds {d['upstream']['repo']}#{d['upstream']['pr']})" if d.get("upstream") else "")
+            for d in found["unplaced"]
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -779,10 +882,14 @@ def calibrate(paths: list[str]) -> dict:
     rows = list({(r.get("repo"), r.get("pr"), r.get("route")): r for r in rows}.values())
 
     def ratios(group: list[dict]) -> dict:
-        real = [max(0.0, float(r["served"])) / float(r["worth"]) for r in group
-                if r.get("served") is not None and r.get("worth")]
-        holds = [float(r["bench"]) / float(r["claimed"]) for r in group
-                 if r.get("bench") is not None and r.get("claimed")]
+        real = [
+            max(0.0, float(r["served"])) / float(r["worth"])
+            for r in group
+            if r.get("served") is not None and r.get("worth")
+        ]
+        holds = [
+            float(r["bench"]) / float(r["claimed"]) for r in group if r.get("bench") is not None and r.get("claimed")
+        ]
         return {"n": len(real), "realization": _median(real), "holds": _median(holds), "n_bench": len(holds)}
 
     out = {"all": ratios(rows)}
@@ -801,13 +908,24 @@ def calibrate_report(cal: dict) -> str:
     def f(v):
         return "-" if v is None else f"{v:.2f}"
 
-    lines = ["# What tested upstream PRs realized", "",
-             "| Class | Outcomes | Served / worth (median) | Our bench / claim (median) | Factor for worth |",
-             "|---|---|---|---|---|"]
+    lines = [
+        "# What tested upstream PRs realized",
+        "",
+        "| Class | Outcomes | Served / worth (median) | Our bench / claim (median) | Factor for worth |",
+        "|---|---|---|---|---|",
+    ]
     for cls, got in cal.items():
-        factor = (f"{got['factor']:.2f}" + ("" if got["from"] == cls else f" (all classes: under {CALIBRATE_MIN} "
-                  f"outcomes of its own)")) if got["factor"] is not None else f"none: under {CALIBRATE_MIN} outcomes"
-        lines.append(f"| {cls} | {got['n']} | {f(got['realization'])} | {f(got['holds'])} ({got['n_bench']}) | {factor} |")
+        factor = (
+            (
+                f"{got['factor']:.2f}"
+                + ("" if got["from"] == cls else f" (all classes: under {CALIBRATE_MIN} outcomes of its own)")
+            )
+            if got["factor"] is not None
+            else f"none: under {CALIBRATE_MIN} outcomes"
+        )
+        lines.append(
+            f"| {cls} | {got['n']} | {f(got['realization'])} | {f(got['holds'])} ({got['n_bench']}) | {factor} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -836,8 +954,12 @@ def _parser() -> argparse.ArgumentParser:
     fm.add_argument("--spec", required=True)
     fm.add_argument("--since", help="also PRs merged on or after this date: the image's build date")
     fm.add_argument("--budget-s", type=float)
-    fm.add_argument("--line", action="append", default=[],
-                    help="REPO:BASE...HEAD, the image's line past the image (vllm-project/vllm:<image commit>...<line's branch>)")
+    fm.add_argument(
+        "--line",
+        action="append",
+        default=[],
+        help="REPO:BASE...HEAD, the image's line past the image (vllm-project/vllm:<image commit>...<line's branch>)",
+    )
     fm.add_argument("--per", type=int, default=PER_DIRECTION)
     fm.add_argument(JSON_FLAG, action=STORE_TRUE)
     c = sub.add_parser("calibrate", help="what tested upstream PRs realized, from outcomes.jsonl files")
@@ -852,10 +974,14 @@ def _parser() -> argparse.ArgumentParser:
 def _cmd_scope(a: argparse.Namespace) -> int:
     with open(a.map) as f:
         found = scope(json.load(f))
-    print(f"scope: {found['scope']}" + {
-        "campaign": "", "lane": " (a lane worker's map: one direction's stages)",
-        "stretch": f" (a kernel stretch on {found['rewrite']}; the campaign's map is parked in this file)",
-    }[found["scope"]])
+    print(
+        f"scope: {found['scope']}"
+        + {
+            "campaign": "",
+            "lane": " (a lane worker's map: one direction's stages)",
+            "stretch": f" (a kernel stretch on {found['rewrite']}; the campaign's map is parked in this file)",
+        }[found["scope"]]
+    )
     if found["map"] is not None:
         print("open: " + (", ".join(str(i) for i in found["open"]) or "none"))
         if a.out:
@@ -881,8 +1007,12 @@ def _cmd_for_map(a: argparse.Namespace) -> int:
     prs, skipped = collect(spec, a.since, 1, fams, a.budget_s) if fams else ([], 0)
     found = for_map(spec, a.maps, prs, [c for line in a.line for c in line_commits(line)], a.per)
     found["skipped_queries"] = skipped
-    print(json.dumps(found, indent=1, default=str) if a.json else for_map_report(found)
-          + (f"\nThe budget skipped {skipped} queries: the lowest-ranked families are short.\n" if skipped else ""))
+    print(
+        json.dumps(found, indent=1, default=str)
+        if a.json
+        else for_map_report(found)
+        + (f"\nThe budget skipped {skipped} queries: the lowest-ranked families are short.\n" if skipped else "")
+    )
     return 0
 
 
@@ -894,8 +1024,11 @@ def _cmd_search(a: argparse.Namespace) -> int:
     families = [f.strip() for f in a.families.split(",") if f.strip()] if a.families else None
     prs, skipped = collect(spec, a.since, a.pages, families, a.budget_s)
     add_files(prs, a.files, families, a.env_reads)
-    text = (json.dumps({"families": families, "skipped_queries": skipped, "prs": prs}, indent=1) if a.json
-            else report(prs, spec, Searched(a.since, families, skipped), a.limit))
+    text = (
+        json.dumps({"families": families, "skipped_queries": skipped, "prs": prs}, indent=1)
+        if a.json
+        else report(prs, spec, Searched(a.since, families, skipped), a.limit)
+    )
     if a.out:
         with open(a.out, "w") as f:
             f.write(text + "\n")
@@ -919,8 +1052,10 @@ def main() -> int:
         return 0
     if a.cmd == "env-reads":
         for var, paths in env_reads_in_tree(a.path).items():
-            print(f"{var}  {', '.join(paths[:ENV_PATHS_SHOWN])}"
-                  f"{f' +{len(paths) - ENV_PATHS_SHOWN}' if len(paths) > ENV_PATHS_SHOWN else ''}")
+            print(
+                f"{var}  {', '.join(paths[:ENV_PATHS_SHOWN])}"
+                f"{f' +{len(paths) - ENV_PATHS_SHOWN}' if len(paths) > ENV_PATHS_SHOWN else ''}"
+            )
         return 0
     return _cmd_search(a)
 

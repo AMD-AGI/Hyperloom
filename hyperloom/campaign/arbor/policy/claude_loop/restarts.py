@@ -49,19 +49,21 @@ def _switch_jit_files(container: str, found: dict, cfg: dict) -> set[str]:
     from arbor.execute.bench import _live_env
     from arbor.execute.workspace import run_in
     from arbor.measure import switches as _switches
+
     roots = _switches.jit_roots({**_live_env(cfg), **found})
-    r = run_in(container, [_BASH, "-c", _switches.jit_command(roots)],
-               capture_output=True, text=True, timeout=300)
+    r = run_in(container, [_BASH, "-c", _switches.jit_command(roots)], capture_output=True, text=True, timeout=300)
     return {line for line in r.stdout.splitlines() if line.strip()}
 
 
-def _switches_landed(at: _Pass, work: _Work, git_diff: str,
-                     pair: tuple[dict, dict] | None) -> tuple[dict, list, dict, dict]:
+def _switches_landed(
+    at: _Pass, work: _Work, git_diff: str, pair: tuple[dict, dict] | None
+) -> tuple[dict, list, dict, dict]:
     """What the change lands (``switches.landed``), read against the arm's settings and the campaign's launch env:
     ``(found, refusals, settings, launch_env)``. A switch the turn declared on by default is said."""
     from arbor.measure import knobs
     from arbor.execute.workspace import run_in
     from arbor.measure import switches as _switches
+
     config, container = at.config, at.container
     workspace, agent_output = work.workspace, work.agent_output
 
@@ -69,12 +71,17 @@ def _switches_landed(at: _Pass, work: _Work, git_diff: str,
     launch_env = {k: str(v) for k, v in (config.get("server_env") or {}).items()}
 
     # The tree before the change, and the other editable packages (AITER reads its own variables).
-    existed = _switches.existed_in(run_in, container, workspace,
-                                   [p.get("path") for p in (config.get("editable_packages") or [])])
+    existed = _switches.existed_in(
+        run_in, container, workspace, [p.get("path") for p in (config.get("editable_packages") or [])]
+    )
     on_by_default = _switches.declared_default_on(agent_output) & _switches.env_reads(git_diff)
     if on_by_default:
-        print(f"[arbor] S4: {', '.join(sorted(on_by_default))} declared DEFAULT_ON: unset runs the "
-              f"new path, which the arm served", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] S4: {', '.join(sorted(on_by_default))} declared DEFAULT_ON: unset runs the "
+            f"new path, which the arm served",
+            file=sys.stderr,
+            flush=True,
+        )
     found, refusals = _switches.landed(agent_output, git_diff, settings, launch_env, existed)
     return found, refusals, settings, launch_env
 
@@ -85,20 +92,31 @@ def _switches_served(at: _Pass, iter_dir: Path, found: dict) -> tuple[dict, str 
     from arbor.execute.bench import run_correctness
     from arbor.measure import accuracy as _accuracy
     from arbor.measure import switches as _switches
+
     state, config, container = at.state, at.config, at.container
-    print(f"[arbor] S4: serving {', '.join(f'{k}={v}' for k, v in sorted(found.items()))} "
-          f"for the accuracy check, the JIT caches and the dispatch log", file=sys.stderr, flush=True)
+    print(
+        f"[arbor] S4: serving {', '.join(f'{k}={v}' for k, v in sorted(found.items()))} "
+        f"for the accuracy check, the JIT caches and the dispatch log",
+        file=sys.stderr,
+        flush=True,
+    )
     cut = component.bound_name(config, _SERVER)
     rec = _switches.check(
-        config, iter_dir, found,
-        _switches.Rule(gsm8k=_accuracy.gsm8k_workload(config, state.policy)[0],
-                       tolerance=state.policy.accuracy_tolerance),
+        config,
+        iter_dir,
+        found,
+        _switches.Rule(
+            gsm8k=_accuracy.gsm8k_workload(config, state.policy)[0], tolerance=state.policy.accuracy_tolerance
+        ),
         _switches.Harness(
             start=lambda cfg, env: (_starting("switches"), _start_server(cfg, extra_env=env))[1],
             healthy=_wait_healthy,
             stop=lambda cfg: _stop_server(cfg, container, cfg.get("gpu_ids")),
-            run=run_correctness, jit_files=lambda cfg: _switch_jit_files(container, found, cfg),
-            read_log=lambda cfg: _server_log_tail(cfg, container, 200_000)))
+            run=run_correctness,
+            jit_files=lambda cfg: _switch_jit_files(container, found, cfg),
+            read_log=lambda cfg: _server_log_tail(cfg, container, 200_000),
+        ),
+    )
     return rec, cut
 
 
@@ -113,22 +131,22 @@ def _switches_unmeasured(config: dict, container: str, cut: str | None) -> tuple
     if stuck:
         unmeasured = (oc.SERVER_STUCK, stuck)
     elif held:
-        unmeasured = (oc.NODE_BUSY, f"the tree could not be served with its switches on, its cards held: "
-                                    f"{held}")
+        unmeasured = (oc.NODE_BUSY, f"the tree could not be served with its switches on, its cards held: {held}")
     elif cut:
-        unmeasured = (_cut_by(cut), f"{_bound_says(cut)} cut the wait for the tree served with its "
-                                    f"switches on")
+        unmeasured = (_cut_by(cut), f"{_bound_says(cut)} cut the wait for the tree served with its switches on")
     return unmeasured
 
 
-def _check_switches(at: _Pass, work: _Work, git_diff: str,
-                    pair: tuple[dict, dict] | None) -> tuple[str, tuple[str, str] | None]:
+def _check_switches(
+    at: _Pass, work: _Work, git_diff: str, pair: tuple[dict, dict] | None
+) -> tuple[str, tuple[str, str] | None]:
     """S4 in the harness, at a KEEP (arbor/measure/switches.py): ``(refusal, unmeasured)``. ``refusal``: "" when
     the KEEP stands, else why it is a REVERT. ``unmeasured``: ``(symptom, why)`` when the tree could not be served
     with its switches on for a reason that is not the change's, as at the server's own start: another process holds
     the cards, or the deadline cut the wait. The record goes to iter_N/switches/, the row, and, while the KEEP stands,
     ``<session>/switches.json``."""
     from arbor.measure import switches as _switches
+
     iter_dir = work.iter_dir
     found, refusals, settings, launch_env = _switches_landed(at, work, git_diff, pair)
     if not found and not refusals:
@@ -146,15 +164,18 @@ def _check_switches(at: _Pass, work: _Work, git_diff: str,
                 rec.update(verdict="not_run", reasons=[unmeasured[1]])
                 _switches.save(iter_dir, rec)
     at.state.iteration_notes["switches"] = _switches.brief(rec)
-    print(f"[arbor] S4: {rec['verdict']} — {'; '.join(rec.get('reasons') or []) or 'every check passed'}",
-          file=sys.stderr, flush=True)
+    print(
+        f"[arbor] S4: {rec['verdict']} — {'; '.join(rec.get('reasons') or []) or 'every check passed'}",
+        file=sys.stderr,
+        flush=True,
+    )
     if unmeasured:
         return "", unmeasured
     if rec["verdict"] == _SWITCHES_FAIL:
         return "; ".join(rec["reasons"]), None
     try:
         _switches.remember(at.session_dir_p, at.iteration, rec)
-    except OSError as e:   # bookkeeping: the verdict stands
+    except OSError as e:  # bookkeeping: the verdict stands
         print(f"[arbor] WARNING: switches.json not written: {e}", file=sys.stderr, flush=True)
     return "", None
 
@@ -171,12 +192,15 @@ def _relaunch_own_server(config: dict) -> bool | str:
     ask the same process twice. No boot is spent then, and the check gives no verdict.
     """
     from arbor.execute import preflight
+
     pid_file = component.server_paths(component.session_root(config))[0]
     if preflight.stop_own_server(pid_file).get("status") == "running":
         return False
     if _answers(config):
-        return ("no second process: the first server still answers after the stop (no PID file of Arbor's names "
-                "it), so a second launch could not take its port")
+        return (
+            "no second process: the first server still answers after the stop (no PID file of Arbor's names "
+            "it), so a second launch could not take its port"
+        )
     cap = component.phase_seconds(config, _SERVER)
     if cap is not None and cap <= 0:
         return False
@@ -192,8 +216,9 @@ def _answers(config: dict) -> bool:
     """Whether a server answers the health check at the served port now: one ask, no wait."""
     port = config.get("port", 8888)
     try:
-        r = _curl(config, ["-sf", f"http://localhost:{port}{frameworks.get(config).health_path}"], 5,
-                  capture_output=True)
+        r = _curl(
+            config, ["-sf", f"http://localhost:{port}{frameworks.get(config).health_path}"], 5, capture_output=True
+        )
     except (subprocess.TimeoutExpired, OSError):
         return False
     return r.returncode == 0
@@ -212,14 +237,19 @@ def _flush_cache(config: dict) -> bool:
     deadline = time.time() + FLUSH_WAIT_S
     while True:
         try:
-            r = _curl(config, ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST",
-                               f"http://localhost:{port}{path}"], _CODE_CURL_S, capture_output=True, text=True)
+            r = _curl(
+                config,
+                ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", f"http://localhost:{port}{path}"],
+                _CODE_CURL_S,
+                capture_output=True,
+                text=True,
+            )
             code = r.stdout.strip()
         except (subprocess.TimeoutExpired, OSError):
             code = ""
         if code.startswith("2"):
             return True
-        if code != "400" or time.time() >= deadline:     # no such endpoint, or still refused at the end
+        if code != "400" or time.time() >= deadline:  # no such endpoint, or still refused at the end
             return False
         time.sleep(2)
 
@@ -238,15 +268,20 @@ def _served_prompt_tokens(config: dict) -> float | None:
         return None
     port = config.get("port", _DEFAULT_PORT)
     try:
-        r = _curl(config, ["-s", "-f", "--max-time", "10", f"http://localhost:{port}/metrics"], _METRICS_CURL_S,
-                  capture_output=True, text=True)
+        r = _curl(
+            config,
+            ["-s", "-f", "--max-time", "10", f"http://localhost:{port}/metrics"],
+            _METRICS_CURL_S,
+            capture_output=True,
+            text=True,
+        )
     except (subprocess.TimeoutExpired, OSError):
         return None
     if r.returncode != 0:
         return None
     total, seen = 0.0, False
     for line in r.stdout.splitlines():
-        if line.startswith(name) and line[len(name):len(name) + 1] in ("{", " "):
+        if line.startswith(name) and line[len(name) : len(name) + 1] in ("{", " "):
             try:
                 total += float(line.rsplit(None, 1)[-1])
                 seen = True
@@ -276,7 +311,7 @@ def _cold_cache(config: dict, container: str, gpu_ids) -> tuple[str, str]:
     cut = component.bound_name(config, _SERVER)
     held = ""
     if component.server_on_host(config):
-        ok = _relaunch_own_server(config)            # marks the server phase itself
+        ok = _relaunch_own_server(config)  # marks the server phase itself
     else:
         cap = component.phase_seconds(config, _SERVER)
         wait = int(cap if cap is not None else component.server_boot_s(config))
@@ -294,8 +329,9 @@ def _cold_cache(config: dict, container: str, gpu_ids) -> tuple[str, str]:
     if stuck:
         return _STUCK, stuck
     if held:
-        return _NODE_BUSY, (f"the server could not be started again for a cold cache: {held} (another process, not "
-                             f"this change)")
+        return _NODE_BUSY, (
+            f"the server could not be started again for a cold cache: {held} (another process, not this change)"
+        )
     if cut:
         return cut, f"{_bound_says(cut)} cut the wait for the server started again for a cold cache"
     return "lost", "the server did not come back after a restart for a cold cache"
@@ -321,26 +357,43 @@ def _after_bench(state, config: dict, container: str, iter_dir, arm: dict | None
     after = arm
     if arm is not None:
         read = _arm_check(state, config, iter_dir, prior=None)
-        if read and read.get("status") != _ARM_UNKNOWN and read.get("pid") and arm.get("pid") \
-                and read["pid"] != arm["pid"]:
-            print(f"[arbor] The bench turn restarted the server (pid {arm['pid']} -> {read['pid']})",
-                  file=sys.stderr, flush=True)
+        if (
+            read
+            and read.get("status") != _ARM_UNKNOWN
+            and read.get("pid")
+            and arm.get("pid")
+            and read["pid"] != arm["pid"]
+        ):
+            print(
+                f"[arbor] The bench turn restarted the server (pid {arm['pid']} -> {read['pid']})",
+                file=sys.stderr,
+                flush=True,
+            )
             if arm.get("status") == "ok" and read.get("status") == "mismatch":
-                return read, False, (f"the bench turn restarted the server, and the restarted server is not the arm "
-                                     f"the bench was to measure: {read.get('reason', '')}"[:600])
+                return (
+                    read,
+                    False,
+                    (
+                        f"the bench turn restarted the server, and the restarted server is not the arm "
+                        f"the bench was to measure: {read.get('reason', '')}"[:600]
+                    ),
+                )
         if read and read.get("status") != _ARM_UNKNOWN:
             after = read
     _starting("after_bench")
     if _wait_healthy(config, timeout=AFTER_BENCH_HEALTH_S):
         return after, False, ""
-    print("[arbor] The server is gone after the bench: relaunching it from the live config for the checks after it",
-          file=sys.stderr, flush=True)
+    print(
+        "[arbor] The server is gone after the bench: relaunching it from the live config for the checks after it",
+        file=sys.stderr,
+        flush=True,
+    )
     if component.server_on_host(config):
         back = _relaunch_own_server(config)
     else:
         _stop_server(config, container, config.get("gpu_ids"))
         wait = component.server_boot_s(config)
-        component.phase(_SERVER, wait)        # the heartbeat's: a server start, with its bound
+        component.phase(_SERVER, wait)  # the heartbeat's: a server start, with its bound
         _starting("after_bench")
         back = bool(_start_server(config)) and _wait_healthy(config, timeout=wait)
     if not back:

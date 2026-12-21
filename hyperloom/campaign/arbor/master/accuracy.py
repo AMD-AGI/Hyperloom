@@ -31,6 +31,7 @@ def _keep_unserved_log(cfg: dict, out: Path) -> None:
     """Keep what the server said of a root that did not serve; never raises."""
     try:
         from arbor.policy import claude_loop
+
         tail = claude_loop._server_log_tail(cfg, cfg.get("docker_container", ""), 2000)
         out.mkdir(parents=True, exist_ok=True)
         (out / UNSERVED_LOG).write_text(tail or "(the server wrote no log)\n")
@@ -44,8 +45,9 @@ def _root_unserved(session_dir: Path) -> bool:
     """Whether this start's try to serve the root for its baseline failed (its kept log is this process's). The
     root's accuracy run would start the same tree again at once and wait the whole server phase a second time."""
     try:
-        return any(log.stat().st_mtime >= _PROCESS_STARTED
-                   for log in (Path(session_dir) / "root_baseline").rglob(UNSERVED_LOG))
+        return any(
+            log.stat().st_mtime >= _PROCESS_STARTED for log in (Path(session_dir) / "root_baseline").rglob(UNSERVED_LOG)
+        )
     except OSError:
         return False
 
@@ -56,6 +58,7 @@ def _not_the_kept_tree(config: dict, session_dir: Path) -> str | None:
     iteration; the first pass puts the kept tree back, after this point."""
     from arbor.execute import kept as _kept
     from arbor.execute.workspace import has_changes
+
     container, workspace = config.get("docker_container", ""), config.get("workspace_root", "")
     doc = _kept.load(session_dir)
     if not doc or not container or not workspace:
@@ -77,16 +80,23 @@ def _say_kept_reference(off: str | None, iteration: int, changed_from: str | Non
     """For a session taken over with no full GSM8K score on record: say why the tree it keeps is not measured in
     this start (``off``: why the workspace is not that tree), or what is about to be measured."""
     if off:
-        print(f"[arbor] Accuracy reference: not measured in this start: {off}, so the workspace is not the "
-              f"tree this session keeps; the next start measures it, and until then KEEPs are held to "
-              f"GSM8K_MIN")
+        print(
+            f"[arbor] Accuracy reference: not measured in this start: {off}, so the workspace is not the "
+            f"tree this session keeps; the next start measures it, and until then KEEPs are held to "
+            f"GSM8K_MIN"
+        )
         return
-    took = (f"it was last run in {changed_from} mode, where no KEEP is held to the full set" if changed_from
-            else "its root was never measured")
-    print(f"[arbor] Accuracy reference: this session has run {iteration} iterations and has no full "
-          f"GSM8K score on record ({took}). Serving the tree it keeps for the full set, once: its KEEPs are "
-          f"held to that score less the tolerance from here. It already holds what the session kept, so it "
-          f"says nothing about the changes kept before")
+    took = (
+        f"it was last run in {changed_from} mode, where no KEEP is held to the full set"
+        if changed_from
+        else "its root was never measured"
+    )
+    print(
+        f"[arbor] Accuracy reference: this session has run {iteration} iterations and has no full "
+        f"GSM8K score on record ({took}). Serving the tree it keeps for the full set, once: its KEEPs are "
+        f"held to that score less the tolerance from here. It already holds what the session kept, so it "
+        f"says nothing about the changes kept before"
+    )
 
 
 def _root_server():
@@ -99,7 +109,8 @@ def _root_server():
         # Its start says what it is for: given as the bare function, its line in the session's server starts had
         # no name, on a node, where every other wait had one.
         start=lambda cfg: (claude_loop._starting("root_accuracy"), claude_loop._start_server(cfg))[1],
-        stop=lambda cfg: claude_loop._stop_server(cfg, cfg.get("docker_container", ""), cfg.get("gpu_ids")))
+        stop=lambda cfg: claude_loop._stop_server(cfg, cfg.get("docker_container", ""), cfg.get("gpu_ids")),
+    )
 
 
 def _root_accuracy(campaign, state_path: Path, comp, changed_from: str | None = None) -> None:
@@ -111,6 +122,7 @@ def _root_accuracy(campaign, state_path: Path, comp, changed_from: str | None = 
     iteration 1's row of session.json too.
     """
     from arbor.measure import accuracy
+
     state = CampaignState.load(state_path)
     # A session whose root was never measured, taken over where every KEEP is held to the full set
     # (``accuracy.takes_kept_reference``): the tree it keeps is measured once, as the root would have been.
@@ -120,14 +132,24 @@ def _root_accuracy(campaign, state_path: Path, comp, changed_from: str | None = 
     # hands off, and the host's next job measures it. Skipping for good is for a campaign that is ending.
     bound, name = _bound(comp, state_path.parent)
     left = None if bound is None else bound - time.time()
-    if (name == component.HANDOFF and left < accuracy.ROOT_NEED_S + component.DEADLINE_MARGIN_S
-            and not accuracy.root_skip(campaign.config, state.policy, state.iteration, None, **as_kept)):
-        print(f"[arbor] Root accuracy: not measured in this job: {max(0.0, left) / _MINUTE_S:.0f} min left before its "
-              f"hand-off time, under the {accuracy.ROOT_NEED_S // _MINUTE_S} min it needs; the next job measures it")
+    if (
+        name == component.HANDOFF
+        and left < accuracy.ROOT_NEED_S + component.DEADLINE_MARGIN_S
+        and not accuracy.root_skip(campaign.config, state.policy, state.iteration, None, **as_kept)
+    ):
+        print(
+            f"[arbor] Root accuracy: not measured in this job: {max(0.0, left) / _MINUTE_S:.0f} min left before its "
+            f"hand-off time, under the {accuracy.ROOT_NEED_S // _MINUTE_S} min it needs; the next job measures it"
+        )
         return
     now = time.time()
-    why = accuracy.root_skip(campaign.config, state.policy, state.iteration,
-                             None if comp.deadline is None else comp.deadline - now, **as_kept)
+    why = accuracy.root_skip(
+        campaign.config,
+        state.policy,
+        state.iteration,
+        None if comp.deadline is None else comp.deadline - now,
+        **as_kept,
+    )
     if why:
         if state.policy.accuracy_gate:
             print(f"[arbor] Root accuracy: not measured: {why}")
@@ -140,13 +162,18 @@ def _root_accuracy(campaign, state_path: Path, comp, changed_from: str | None = 
             _say_kept_reference(off, state.iteration, changed_from)
             return
         from arbor.execute import kept as _kept_point
-        kept_at = {"commit": (_kept_point.load(state_path.parent) or {}).get("workspace", ""),
-                   "iteration": state.iteration}
+
+        kept_at = {
+            "commit": (_kept_point.load(state_path.parent) or {}).get("workspace", ""),
+            "iteration": state.iteration,
+        }
         _say_kept_reference(None, state.iteration, changed_from)
     if _root_unserved(state_path.parent):
-        print("[arbor] Root accuracy: not measured in this start: the root did not serve for its baseline a moment "
-              f"ago (root_baseline/{UNSERVED_LOG}), and the same tree would be waited for again; the next start "
-              "measures it")
+        print(
+            "[arbor] Root accuracy: not measured in this start: the root did not serve for its baseline a moment "
+            f"ago (root_baseline/{UNSERVED_LOG}), and the same tree would be waited for again; the next start "
+            "measures it"
+        )
         return
     if not kept:
         print("[arbor] Root accuracy: serving the root for the full GSM8K, once: the accuracy gate's golden score")

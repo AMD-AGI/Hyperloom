@@ -80,9 +80,11 @@ ACCOUNT_DOC = "WORKER_SUMMARY.md"
 ORDER_SCHEMA, REPORT_SCHEMA = "arbor.work_order/3", "arbor.worker_report/3"
 EXIT_FILE, EXIT_SCHEMA = "role_exit.json", "arbor.role_exit/3"
 #: Each id this Arbor reads: its own, and for one release the one an Arbor before 2.11 wrote (the same records).
-READS: dict[str, tuple[str, ...]] = {ORDER_SCHEMA: (ORDER_SCHEMA, "arbor.work_order/1"),
-                                     REPORT_SCHEMA: (REPORT_SCHEMA, "arbor.worker_report/1"),
-                                     EXIT_SCHEMA: (EXIT_SCHEMA, "arbor.role_exit/1")}
+READS: dict[str, tuple[str, ...]] = {
+    ORDER_SCHEMA: (ORDER_SCHEMA, "arbor.work_order/1"),
+    REPORT_SCHEMA: (REPORT_SCHEMA, "arbor.worker_report/1"),
+    EXIT_SCHEMA: (EXIT_SCHEMA, "arbor.role_exit/1"),
+}
 #: How a side's command ended: the master wrote a work order; a worker wrote its report; the campaign ended.
 ORDERED, REPORTED, ENDED = "ordered", "reported", "ended"
 #: A report's ``ended`` when a worker of its own session handed its share back spent (``worker.Stretch.spend``).
@@ -115,11 +117,12 @@ def role_of(campaign, state, session_dir) -> str:
         return lifecycle.MASTER
     doc = directions.current(campaign, state)
     if doc is None and directions.enabled(campaign, state):
-        return lifecycle.MASTER                 # no map yet: the next pass's start makes one, in bootstrap
+        return lifecycle.MASTER  # no map yet: the next pass's start makes one, in bootstrap
     if doc:
         phase = doc.get("phase")
         if doc.get("pending") and phase in WRITING:
             from arbor import profile_gate
+
             # A set map that waits for a profile of the served config stays the master's: it profiles, then the map
             # starts (arbor/profile_gate.py).
             return lifecycle.MASTER if profile_gate.waiting(campaign, state, session_dir, doc) else lifecycle.WORKER
@@ -153,6 +156,7 @@ def load(session_dir, name: str) -> dict | None:
 
 # ── the work order ────────────────────────────────────────────────────────────
 
+
 def _head(config: dict) -> str | None:
     """The workspace's HEAD, best effort: None when there is no workspace or git cannot answer."""
 
@@ -161,6 +165,7 @@ def _head(config: dict) -> str | None:
         return None
     try:
         from arbor.execute.workspace import git
+
         return git(container, workspace, "rev-parse", "HEAD").strip() or None
     except Exception:  # a record field, never a reason to stop the run
         log.debug("the workspace's HEAD was not read for a record", exc_info=True)
@@ -179,8 +184,9 @@ def _entries(doc: dict) -> list[dict]:
     return [directions._share_entry(d, live) for d in listed or [] if d.get("id") in live]
 
 
-def work_order(scene: lifecycle.Scene, state, limits: dict | None = None, target=None,
-               dealt: int | None = None) -> dict:
+def work_order(
+    scene: lifecycle.Scene, state, limits: dict | None = None, target=None, dealt: int | None = None
+) -> dict:
     """The work order for a worker's stretch that starts at the next iteration, where the campaign runs
     (``scene``). ``dealt``: on the order of a master that deals its map, the number its dealt round is kept under
     (``<session>/integrate/round-<n>/``), which the session counts (arbor/launcher/intake.py ``next_round``). The order's
@@ -192,8 +198,12 @@ def work_order(scene: lifecycle.Scene, state, limits: dict | None = None, target
     from arbor.pack.loader import agent_skills
     from arbor.version import VERSION
 
-    campaign, session_dir, arbor_root, config_path = (scene.campaign, scene.session_dir, scene.arbor_root,
-                                                      scene.config_path)
+    campaign, session_dir, arbor_root, config_path = (
+        scene.campaign,
+        scene.session_dir,
+        scene.arbor_root,
+        scene.config_path,
+    )
     doc, _ = directions.load(session_dir)
     doc = doc or {}
     entries = _entries(doc)
@@ -206,22 +216,39 @@ def work_order(scene: lifecycle.Scene, state, limits: dict | None = None, target
         "id": uuid.uuid4().hex[:12],
         "arbor": VERSION,
         "written_at": _now(),
-        "campaign": {"identity": getattr(campaign, "identity", ""), "config": str(config_path),
-                     "pack": getattr(campaign.pack, "name", ""), "mode": getattr(campaign, "mode", "standalone")},
+        "campaign": {
+            "identity": getattr(campaign, "identity", ""),
+            "config": str(config_path),
+            "pack": getattr(campaign.pack, "name", ""),
+            "mode": getattr(campaign, "mode", "standalone"),
+        },
         "session": str(session_dir),
         "start_iteration": state.iteration + 1,
         "round": dealt if dealt is not None else map_round,
         **({"map_round": map_round} if dealt is not None else {}),
-        "map": {"path": str(directions.map_path(session_dir)), "phase": doc.get("phase"),
-                "scope": doc.get("scope"), "pending": bool(doc.get("pending")),
-                "open": [e["id"] for e in entries], "directions": entries},
-        "base": {"container": config.get("docker_container", ""), "workspace": config.get("workspace_root", ""),
-                 "commit": _head(config)},
+        "map": {
+            "path": str(directions.map_path(session_dir)),
+            "phase": doc.get("phase"),
+            "scope": doc.get("scope"),
+            "pending": bool(doc.get("pending")),
+            "open": [e["id"] for e in entries],
+            "directions": entries,
+        },
+        "base": {
+            "container": config.get("docker_container", ""),
+            "workspace": config.get("workspace_root", ""),
+            "commit": _head(config),
+        },
         "dossier": places.get("dossier"),
         "benchmark": places.get("benchmark"),
         "skills": list(plan.load) if plan is not None else list(agent_skills(campaign.pack) or []),
-        "bar": {"metric": state.metric_name, "direction": state.metric_direction, "baseline": state.baseline,
-                "best": state.best_metric, "scale": rebaseline.current(state.lessons)[0]},
+        "bar": {
+            "metric": state.metric_name,
+            "direction": state.metric_direction,
+            "baseline": state.baseline,
+            "best": state.best_metric,
+            "scale": rebaseline.current(state.lessons)[0],
+        },
         "target": target,
         "limits": dict(limits or {}),
     }
@@ -236,8 +263,10 @@ def read_order(path) -> dict:
 
     doc = json.loads(Path(path).read_text(encoding=_UTF8))
     if not isinstance(doc, dict) or doc.get("schema") not in READS[ORDER_SCHEMA]:
-        raise ValueError(f"{path} is not a work order ({ORDER_SCHEMA}): its schema is "
-                         f"{doc.get('schema') if isinstance(doc, dict) else type(doc).__name__}")
+        raise ValueError(
+            f"{path} is not a work order ({ORDER_SCHEMA}): its schema is "
+            f"{doc.get('schema') if isinstance(doc, dict) else type(doc).__name__}"
+        )
     for key in ("id", "campaign", "session", "start_iteration"):
         if not doc.get(key):
             raise ValueError(f"{path}: the work order has no {key}")
@@ -355,8 +384,12 @@ class _Table:
         from arbor import directions
 
         r = self.entries[did].get("rank")
-        return (self.state["returned"].get(did, 0), directions.unmeasured(self.entries[did]),
-                r if isinstance(r, int) else 999, self.position[did])
+        return (
+            self.state["returned"].get(did, 0),
+            directions.unmeasured(self.entries[did]),
+            r if isinstance(r, int) else 999,
+            self.position[did],
+        )
 
     def order_of(self, master: str, doc: dict, dealt: set) -> dict:
         """The work order for the directions ``dealt``: ``doc``, the caller's own copy of the master's order (whose
@@ -364,8 +397,10 @@ class _Table:
         part = [dict(self.entries[did].items()) for did in sorted(dealt, key=lambda d: self.position[d])]
         doc["id"] = uuid.uuid4().hex[:12]
         doc["written_at"] = _now()
-        doc["deal"] = {"order": master, "returned": {d: self.state["returned"][d] for d in dealt
-                                                     if self.state["returned"].get(d)}}
+        doc["deal"] = {
+            "order": master,
+            "returned": {d: self.state["returned"][d] for d in dealt if self.state["returned"].get(d)},
+        }
         doc["map"].update(directions=part, open=[d["id"] for d in part])
         doc.pop("share", None)
         return doc
@@ -387,14 +422,19 @@ def fold(session_dir, report: dict, at: int | None = None) -> dict:
     for d in report.get("directions", {}).get("closed") or []:
         mine = by_id.get(d.get("id"))
         if mine is not None and mine.get("status") == directions.OPEN:
-            mine.update(status=d.get("status") or "done", why=d.get("why") or "", closed_by=report.get("order"),
-                        closed_at=at if at is not None else (report.get("iterations") or [None, None])[1])
+            mine.update(
+                status=d.get("status") or "done",
+                why=d.get("why") or "",
+                closed_by=report.get("order"),
+                closed_at=at if at is not None else (report.get("iterations") or [None, None])[1],
+            )
             if d.get("spent"):
                 mine["spent"] = True
             closed.append(mine["id"])
     have = {json.dumps(p, sort_keys=True) for p in doc.get("proposals") or []}
-    added = [p for p in report.get("directions", {}).get("proposals") or []
-             if json.dumps(p, sort_keys=True) not in have]
+    added = [
+        p for p in report.get("directions", {}).get("proposals") or [] if json.dumps(p, sort_keys=True) not in have
+    ]
     doc["proposals"] = list(doc.get("proposals") or []) + added
     directions.save(session_dir, doc)
     return {"closed": closed, "proposals": len(added)}
@@ -426,9 +466,16 @@ def seed_map(session_dir, order: dict) -> str:
             raise ValueError(f"the work order's direction {raw.get('id')}: {err}")
         entries.append(e)
     share = order.get("share") or {}
-    directions.seed_lane(session_dir, entries, {
-        "run": order["id"], "lane": f"share {share['index']} of {share['of']}" if share else order["id"],
-        "kind": "work-order", "source": str(order.get("session") or "")})
+    directions.seed_lane(
+        session_dir,
+        entries,
+        {
+            "run": order["id"],
+            "lane": f"share {share['index']} of {share['of']}" if share else order["id"],
+            "kind": "work-order",
+            "source": str(order.get("session") or ""),
+        },
+    )
     return f"the work order: this worker works {len(entries)} directions ({', '.join(e['id'] for e in entries)})"
 
 
@@ -479,9 +526,15 @@ class RoleExit:
 def write_exit(session_dir, ended: RoleExit) -> dict:
     """``role_exit.json``: how a side's command ended, for the caller that runs the next."""
 
-    doc = {"schema": EXIT_SCHEMA, "side": ended.side, "outcome": ended.outcome,
-           "path": str(ended.path) if ended.path else None, "reason": ended.reason, "detail": ended.detail,
-           "written_at": _now()}
+    doc = {
+        "schema": EXIT_SCHEMA,
+        "side": ended.side,
+        "outcome": ended.outcome,
+        "path": str(ended.path) if ended.path else None,
+        "reason": ended.reason,
+        "detail": ended.detail,
+        "written_at": _now(),
+    }
     target = Path(session_dir) / EXIT_FILE
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding=_UTF8)
@@ -490,6 +543,7 @@ def write_exit(session_dir, ended: RoleExit) -> dict:
 
 
 # ── the worker report ─────────────────────────────────────────────────────────
+
 
 def _stretch_map(doc: dict, first: int, listed: set) -> dict:
     """The map as a stretch that began at iteration ``first`` leaves it: the directions it closed, the open ones,
@@ -501,9 +555,16 @@ def _stretch_map(doc: dict, first: int, listed: set) -> dict:
 
     dirs = doc.get("directions") or []
     return {
-        "closed": [{"id": d.get("id"), "status": d.get("status"), "why": d.get("why", ""),
-                    **({"spent": True} if d.get("spent") else {})}
-                   for d in dirs if d.get("status") != directions.OPEN and since(d.get("closed_at"))],
+        "closed": [
+            {
+                "id": d.get("id"),
+                "status": d.get("status"),
+                "why": d.get("why", ""),
+                **({"spent": True} if d.get("spent") else {}),
+            }
+            for d in dirs
+            if d.get("status") != directions.OPEN and since(d.get("closed_at"))
+        ],
         "open": [d.get("id") for d in dirs if d.get("status") == directions.OPEN],
         # The agent's own: not the map's, which are older or the order's (a lane a host seeds at the stretch's first
         # iteration reads as added at it).
@@ -517,6 +578,7 @@ def _left_for_revisit(session_dir):
     where the queue does not read."""
     try:
         from arbor.directions import revisit
+
         return revisit.left(session_dir)
     except Exception:  # a report must not fail on the queue
         log.debug("the revisit queue was not read for a worker's report", exc_info=True)
@@ -546,10 +608,18 @@ def worker_report(state, session_dir, order: dict, ended: str, detail: str = "")
         "ended": ended,
         "detail": detail,
         "decisions": dict(Counter(str(row.get("decision")) for row in rows if row.get("decision"))),
-        "keeps": [{key: row.get(key) for key in ("iteration", "change", "metric", "secondary")}
-                  for row in rows if row.get("decision") == "KEEP"],
-        "bar": {"metric": state.metric_name, "direction": state.metric_direction, "baseline": state.baseline,
-                "best": state.best_metric, "scale": rebaseline.current(state.lessons)[0]},
+        "keeps": [
+            {key: row.get(key) for key in ("iteration", "change", "metric", "secondary")}
+            for row in rows
+            if row.get("decision") == "KEEP"
+        ],
+        "bar": {
+            "metric": state.metric_name,
+            "direction": state.metric_direction,
+            "baseline": state.baseline,
+            "best": state.best_metric,
+            "scale": rebaseline.current(state.lessons)[0],
+        },
         "directions": _stretch_map(doc or {}, first, listed),
     }
     waiting = _left_for_revisit(session_dir)
@@ -577,8 +647,9 @@ def summary(report: dict) -> str:
     parts = [
         f"Round {report.get('round')}, iterations {first}-{last}: {done}.",
         f"Best {bar.get('metric') or 'metric'} {_number(bar.get('best'))}{gain}.",
-        (f"Closed {len(closed)}: " + "; ".join(f"{d['id']} {d['status']}" for d in closed) + ".") if closed else
-        "Closed no direction.",
+        (f"Closed {len(closed)}: " + "; ".join(f"{d['id']} {d['status']}" for d in closed) + ".")
+        if closed
+        else "Closed no direction.",
         f"Open: {', '.join(report['directions']['open']) or 'none'}.",
         f"Ended: {report['ended']}" + (f" ({report['detail']})" if report.get("detail") else "") + ".",
     ]
@@ -586,12 +657,20 @@ def summary(report: dict) -> str:
 
 
 def _markdown(report: dict) -> str:
-    lines = [f"# Worker report: round {report.get('round')}, iterations {report['iterations'][0]}-"
-             f"{report['iterations'][1]}", "", report["summary"], "", "## KEEPs", ""]
+    lines = [
+        f"# Worker report: round {report.get('round')}, iterations {report['iterations'][0]}-{report['iterations'][1]}",
+        "",
+        report["summary"],
+        "",
+        "## KEEPs",
+        "",
+    ]
     lines += [f"- iteration {k['iteration']}: {k.get('change')} ({_number(k.get('metric'))})" for k in report["keeps"]]
     lines += ["- none"] if not report["keeps"] else []
     lines += ["", "## Directions", ""]
-    lines += [f"- **{d['id']}** {d['status']}: {d.get('why') or ''}".rstrip(": ") for d in report["directions"]["closed"]]
+    lines += [
+        f"- **{d['id']}** {d['status']}: {d.get('why') or ''}".rstrip(": ") for d in report["directions"]["closed"]
+    ]
     lines += [f"- open: {', '.join(report['directions']['open']) or 'none'}"]
     if report["directions"]["added"]:
         lines.append(f"- added in this round: {', '.join(report['directions']['added'])}")
@@ -599,8 +678,10 @@ def _markdown(report: dict) -> str:
         lines.append(f"- proposed to the master: {len(report['directions']['proposals'])}")
     if report.get("revisit"):
         lines += ["", "## Still unmeasured", ""]
-        lines += [f"- iteration {e.get('iteration')}: {e.get('change')} ({str(e.get('why')).replace('_', ' ')})"
-                  for e in report["revisit"]]
+        lines += [
+            f"- iteration {e.get('iteration')}: {e.get('change')} ({str(e.get('why')).replace('_', ' ')})"
+            for e in report["revisit"]
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -680,8 +761,14 @@ def _deal_main(order: dict, args) -> int:
     out = Path(args.out)
     doc = deal(order, reports, held, args.size)
     state = pool(order, reports, held)
-    line = {"order": None, "directions": [], "free": len(state["free"]), "held": state["held"],
-            "settled": state["settled"], "exhausted": state["exhausted"]}
+    line = {
+        "order": None,
+        "directions": [],
+        "free": len(state["free"]),
+        "held": state["held"],
+        "settled": state["settled"],
+        "exhausted": state["exhausted"],
+    }
     if form == _SHARE_FORM:
         out.parent.mkdir(parents=True, exist_ok=True)
         part = doc["map"]["directions"] if doc else []
@@ -699,28 +786,42 @@ def _parser():
     """The command line of ``python3 -m arbor.roles``: ``split`` and ``deal``."""
     import argparse
 
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.roles",
-                                 description="The work order and the worker report, for a caller that runs workers.")
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.roles",
+        description="The work order and the worker report, for a caller that runs workers.",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("split", help="an order in N shares, one worker each (directions joined by depends_on stay "
-                                      "together)")
+    sp = sub.add_parser(
+        "split", help="an order in N shares, one worker each (directions joined by depends_on stay together)"
+    )
     sp.add_argument("--order", required=True, help="the master's work_order.json")
     sp.add_argument("--shares", type=int, required=True)
     sp.add_argument("--out", required=True, help="writes DIR/work_order-K.json")
-    dp = sub.add_parser(_DEAL_COMMAND, help="the next order for a free worker: a few directions of the master's map that no "
-                                     "report settled and no running worker holds")
+    dp = sub.add_parser(
+        _DEAL_COMMAND,
+        help="the next order for a free worker: a few directions of the master's map that no "
+        "report settled and no running worker holds",
+    )
     source = dp.add_mutually_exclusive_group(required=True)
     source.add_argument("--order", help="the master's work_order.json")
-    source.add_argument("--map", help="a host's map: a directions.json, a JSON list or {\"directions\": [...]}")
+    source.add_argument("--map", help='a host\'s map: a directions.json, a JSON list or {"directions": [...]}')
     dp.add_argument("--report", action=_APPEND, default=[], help="a worker_report.json written so far (repeat)")
     dp.add_argument("--reports", nargs="+", default=[], help="worker_report.json files written so far")
     dp.add_argument("--held", action=_APPEND, default=[], help="a direction a running worker holds (repeat)")
-    dp.add_argument("--held-order", action=_APPEND, default=[],
-                    help="an order or share a running worker holds: all its directions are held (repeat)")
+    dp.add_argument(
+        "--held-order",
+        action=_APPEND,
+        default=[],
+        help="an order or share a running worker holds: all its directions are held (repeat)",
+    )
     dp.add_argument("--size", type=int, default=2, help="directions per order (default 2)")
-    dp.add_argument("--format", choices=(_ORDER_FORM, _SHARE_FORM), default=None,
-                    help="order: a work order, written when there is one (the default with --order); share: "
-                         "{\"directions\": [...]}, always written, empty when nothing is left (the default with --map)")
+    dp.add_argument(
+        "--format",
+        choices=(_ORDER_FORM, _SHARE_FORM),
+        default=None,
+        help="order: a work order, written when there is one (the default with --order); share: "
+        '{"directions": [...]}, always written, empty when nothing is left (the default with --map)',
+    )
     dp.add_argument("--out", required=True, help="where to write it")
     return ap
 
@@ -747,8 +848,10 @@ def main(argv: list[str] | None = None) -> int:
     for doc in parts:
         k = doc["share"]["index"]
         (out / f"work_order-{k}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding=_UTF8)
-        print(f"work_order-{k}.json: {doc['id']}, {len(doc['map']['directions'])} directions "
-              f"({', '.join(doc['map']['open'])})")
+        print(
+            f"work_order-{k}.json: {doc['id']}, {len(doc['map']['directions'])} directions "
+            f"({', '.join(doc['map']['open'])})"
+        )
     return 0
 
 

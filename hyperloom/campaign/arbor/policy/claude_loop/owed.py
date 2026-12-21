@@ -36,6 +36,7 @@ def _owed_callbacks(owes: _Owes):
     Both come over the SDK's one control channel, in order, so ``stop`` has seen every call before it. The turn's
     own log of blocks (``_log_block``) runs in the reader of the messages, which can be behind. A call made inside a
     sub-agent carries ``agent_id`` and pays nothing: the skill is meant to shape the main turn."""
+
     async def used(input_data, tool_use_id=None, context=None):
         if not input_data.get("agent_id"):
             owes.calls.append({"tool": input_data.get("tool_name"), "input": input_data.get("tool_input") or {}})
@@ -48,14 +49,22 @@ def _owed_callbacks(owes: _Owes):
         owes.holds += 1
         names = ", ".join(f"`{e['skill']}`" for e in left)
         costs = any(owes.costs(e) for e in left)
-        print(f"[arbor] the turn ended with {names} owed and unused: held ({owes.holds} of {OWED_HOLDS})",
-              file=sys.stderr, flush=True)
-        return {"decision": "block",
-                "reason": (f"This turn owes {names}, not used yet. Use {'it' if len(left) == 1 else 'each'} now "
-                           f"with the Skill tool, let it shape your change, then finish the turn as its "
-                           f"instructions say."
-                           + (" A turn that ends without it is not taken." if costs else "")
-                           + f" (Asked {owes.holds} of {OWED_HOLDS} times.)")}
+        print(
+            f"[arbor] the turn ended with {names} owed and unused: held ({owes.holds} of {OWED_HOLDS})",
+            file=sys.stderr,
+            flush=True,
+        )
+        return {
+            "decision": "block",
+            "reason": (
+                f"This turn owes {names}, not used yet. Use {'it' if len(left) == 1 else 'each'} now "
+                f"with the Skill tool, let it shape your change, then finish the turn as its "
+                f"instructions say."
+                + (" A turn that ends without it is not taken." if costs else "")
+                + f" (Asked {owes.holds} of {OWED_HOLDS} times.)"
+            ),
+        }
+
     return used, stop
 
 
@@ -69,6 +78,7 @@ def _owed_gate(owes: _Owes):
     result is the proof the row goes by, and it comes later. A read is refused ``OWED_DENIALS`` times for a skill,
     then passes: the turn's end still holds for it. A skill the turn did not load is not waited for; the read is
     noted, and the row says ``unchecked``."""
+
     async def before(input_data, tool_use_id=None, context=None):
         if input_data.get("agent_id"):
             return {}
@@ -80,15 +90,24 @@ def _owed_gate(owes: _Owes):
                 continue
             name = entry["skill"]
             owes.reads.add(name)
-            if _owed.pays(entry, owes.issued) or name in owes.missing \
-                    or owes.denials.get(name, 0) >= OWED_DENIALS:
+            if _owed.pays(entry, owes.issued) or name in owes.missing or owes.denials.get(name, 0) >= OWED_DENIALS:
                 continue
             owes.denials[name] = owes.denials.get(name, 0) + 1
-            print(f"[arbor] a {tool} call reads the campaign's code with `{name}` owed and unused: refused "
-                  f"({owes.denials[name]} of {OWED_DENIALS})", file=sys.stderr, flush=True)
-            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                           "permissionDecisionReason": _owed.denial(entry)}}
+            print(
+                f"[arbor] a {tool} call reads the campaign's code with `{name}` owed and unused: refused "
+                f"({owes.denials[name]} of {OWED_DENIALS})",
+                file=sys.stderr,
+                flush=True,
+            )
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": _owed.denial(entry),
+                }
+            }
         return {}
+
     return before
 
 
@@ -111,8 +130,10 @@ def _owed_hooks(owes: _Owes | None, options_cls) -> dict | None:
         return None
     used, stop = _owed_callbacks(owes)
     owes.checked = True
-    hooks = {"PostToolUse": [HookMatcher(matcher=f"{_owed.SKILL_TOOL}|{_owed.READ_TOOL}", hooks=[used])],
-             "Stop": [HookMatcher(hooks=[stop])]}
+    hooks = {
+        "PostToolUse": [HookMatcher(matcher=f"{_owed.SKILL_TOOL}|{_owed.READ_TOOL}", hooks=[used])],
+        "Stop": [HookMatcher(hooks=[stop])],
+    }
     if any(entry.get("at") == _owed.AT_READ for entry in owes.entries):
         hooks["PreToolUse"] = [HookMatcher(matcher=_GATED_TOOLS, hooks=[_owed_gate(owes)])]
     return hooks
@@ -126,8 +147,11 @@ def _say_owed_unchecked(why: str) -> None:
     global _owed_unchecked_said
     if not _owed_unchecked_said:
         _owed_unchecked_said = True
-        print(f"[arbor] owed skills are not enforced in this run ({why}): each row says `unchecked`",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] owed skills are not enforced in this run ({why}): each row says `unchecked`",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _kernel_lane(map_doc: dict | None, proposing: bool, forged: bool) -> bool:
@@ -137,8 +161,9 @@ def _kernel_lane(map_doc: dict | None, proposing: bool, forged: bool) -> bool:
     # plan, which are lanes too and carry no stages.
     lane = (map_doc or {}).get("lane") or {}
     # A turn whose stage the forge did (``forged``) writes no kernel, so it owes none of the lane's skills.
-    return bool(proposing and not forged and (map_doc or {}).get("scope") == "lane"
-                and lane.get("kind") == "kernel-plan")
+    return bool(
+        proposing and not forged and (map_doc or {}).get("scope") == "lane" and lane.get("kind") == "kernel-plan"
+    )
 
 
 def _add_plugin_folders(entries: list[dict], plugins) -> None:
@@ -147,8 +172,10 @@ def _add_plugin_folders(entries: list[dict], plugins) -> None:
     for entry in entries:
         family, _, leaf = str(entry["skill"]).partition(":")
         if leaf:
-            entry["folders"] = [*(entry.get("folders") or ()),
-                                *(str(Path(p) / "skills" / leaf) for p in plugins or () if Path(p).name == family)]
+            entry["folders"] = [
+                *(entry.get("folders") or ()),
+                *(str(Path(p) / "skills" / leaf) for p in plugins or () if Path(p).name == family),
+            ]
 
 
 def _turn_owes(context: _Turn, names, plugins, proposing: bool = True, forged: bool = False) -> _Owes | None:
@@ -164,17 +191,24 @@ def _turn_owes(context: _Turn, names, plugins, proposing: bool = True, forged: b
         return None
     try:
         from arbor import skillcheck
+
         rows = state.lessons or []
         since = int((map_doc or {}).get("round_started") or 0)
         outcomes, turn = _owed.history(rows, since) if proposing else ([], 0)
         kernel_lane = _kernel_lane(map_doc, proposing, forged)
-        entries = _owed.owes(names, skillcheck.find(Path(arbor_root)), config=campaign.config,
-                             so_far=_owed.Round(outcomes, turn, _owed.carried(rows, since) if proposing else {},
-                                                lane=kernel_lane))
+        entries = _owed.owes(
+            names,
+            skillcheck.find(Path(arbor_root)),
+            config=campaign.config,
+            so_far=_owed.Round(outcomes, turn, _owed.carried(rows, since) if proposing else {}, lane=kernel_lane),
+        )
     except Exception as exc:  # a turn whose dues cannot be read owes nothing, and the line says so
         _logger.debug("what the turn owes was not read", exc_info=True)
-        print(f"[arbor] WARNING: what this turn owes could not be read ({exc}): it owes nothing",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] WARNING: what this turn owes could not be read ({exc}): it owes nothing",
+            file=sys.stderr,
+            flush=True,
+        )
         return None
     _add_plugin_folders(entries, plugins)
     return _Owes(entries, refuses=proposing) if entries else None

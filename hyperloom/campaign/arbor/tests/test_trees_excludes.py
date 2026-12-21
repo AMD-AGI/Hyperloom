@@ -67,20 +67,27 @@ def test_a_server_run_s_cache_under_a_package_directory_moves_no_head_and_the_pr
         _git(r, *git, "add", "-A")
         _git(r, *git, "commit", "-qm", "upstream")
     _cache(pkg, "shipped_by_the_image")
-    config = {"docker_container": HOST, "workspace_root": str(ws), "session_root": str(session),
-              "editable_packages": [{"name": "aiter", "path": str(pkg)}]}
+    config = {
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(session),
+        "editable_packages": [{"name": "aiter", "path": str(pkg)}],
+    }
 
     def served():
         """What a profile's stamp and the gate compare: the launch, and the kept point's heads (commit ids)."""
         doc = kept.record(HOST, config, session)
-        return {"launch": profile_gate.launch_hash(config), "scope": {},
-                "heads": {"workspace": doc["workspace"], "trees": doc["trees"]}}
+        return {
+            "launch": profile_gate.launch_hash(config),
+            "scope": {},
+            "heads": {"workspace": doc["workspace"], "trees": doc["trees"]},
+        }
 
     # A start: the baseline holds the package's sources and no cache file.
     assert list(trees.ensure(HOST, config, session)) == [str(pkg)]
     tracked = _git(repo, "ls-files").splitlines()
     assert f"{under}/ops.py" in tracked and not [f for f in tracked if "/jit/" in f], tracked
-    profile = served()                                   # a profile captured now, of the tree the start left
+    profile = served()  # a profile captured now, of the tree the start left
 
     # A server run, and no edit: no tree reads as changed, so the iteration commits nothing and no head moves.
     _cache(pkg, "launch_0b34")

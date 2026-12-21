@@ -73,6 +73,7 @@ def _container_runner(container: str) -> Runner:
     def run(argv: list) -> tuple:
         r = run_in(container, argv, capture_output=True, timeout=60)
         return r.returncode, (r.stdout or b"").decode(errors="replace")
+
     return run
 
 
@@ -168,8 +169,7 @@ def _pick_pid(pgrep_out: str) -> int | None:
     return rows[0][0] if rows else None
 
 
-def capture(config: dict, iter_dir, runner: Runner | None = None,
-            pid_file=None, server_log=None) -> dict:
+def capture(config: dict, iter_dir, runner: Runner | None = None, pid_file=None, server_log=None) -> dict:
     """Read the live server process. Never raises: a failure is ``{"error": ...}``.
 
     Writes ``effective_config.json`` and ``server.log`` into ``iter_dir`` on
@@ -203,8 +203,9 @@ def capture(config: dict, iter_dir, runner: Runner | None = None,
             try:
                 pid = int(Path(pid_file).read_text().split()[0])
             except (OSError, ValueError, IndexError):
-                return _failed(iter_dir, f"no PID in {pid_file}: the server was not started "
-                                         "with the component-mode launch command")
+                return _failed(
+                    iter_dir, f"no PID in {pid_file}: the server was not started with the component-mode launch command"
+                )
         else:
             _, listing = run(["pgrep", "-af", pattern])
             pid = _pick_pid(listing)
@@ -220,9 +221,15 @@ def capture(config: dict, iter_dir, runner: Runner | None = None,
         return _failed(iter_dir, f"capture failed: {e}")
     argv = parse_cmdline(cmdline)
     from arbor import secret_env
-    eff = {"pid": pid, "pattern": pattern,
-           "env": secret_env.mask(parse_environ(environ), secret_env.config_names(config)),
-           "argv": argv, "flags": flags_of(argv), "log_lines": log_lines(log)}
+
+    eff = {
+        "pid": pid,
+        "pattern": pattern,
+        "env": secret_env.mask(parse_environ(environ), secret_env.config_names(config)),
+        "argv": argv,
+        "flags": flags_of(argv),
+        "log_lines": log_lines(log),
+    }
     if pid_file is not None:
         eff["pid_file"] = str(pid_file)
     try:
@@ -253,6 +260,7 @@ def expected(config: dict) -> dict:
     """
     from arbor import component
     from arbor.execute.bench import _live_env, _live_flags
+
     live = _live_env(config)
     if component.server_on_host(config):
         live = component.strip_masks(live)
@@ -271,15 +279,24 @@ def compare(want: dict, eff: dict) -> dict:
         return {"status": UNKNOWN, "reason": eff["error"]}
     live_env, live_flags = eff.get("env", {}), eff.get("flags", {})
     missing_env = sorted(k for k in want.get("env", {}) if k not in live_env)
-    different_env = {k: [v, live_env[k]] for k, v in sorted(want.get("env", {}).items())
-                     if k in live_env and live_env[k] != v}
+    different_env = {
+        k: [v, live_env[k]] for k, v in sorted(want.get("env", {}).items()) if k in live_env and live_env[k] != v
+    }
     claimed = flags_of(want.get("flags", ""))
     missing_flags = sorted(f for f in claimed if f not in live_flags)
-    different_flags = {f: [v, live_flags[f]] for f, v in claimed.items()
-                       if f in live_flags and v is not True and not same_value(v, live_flags[f])}
-    out = {"status": "ok", "pid": eff.get("pid"),
-           "missing_env": missing_env, "different_env": different_env,
-           "missing_flags": missing_flags, "different_flags": different_flags}
+    different_flags = {
+        f: [v, live_flags[f]]
+        for f, v in claimed.items()
+        if f in live_flags and v is not True and not same_value(v, live_flags[f])
+    }
+    out = {
+        "status": "ok",
+        "pid": eff.get("pid"),
+        "missing_env": missing_env,
+        "different_env": different_env,
+        "missing_flags": missing_flags,
+        "different_flags": different_flags,
+    }
     items = items_of(out)
     if items:
         out["status"] = "mismatch"
@@ -291,14 +308,15 @@ def compare(want: dict, eff: dict) -> dict:
 
 def items_of(cmp: dict) -> list[str]:
     """One short string per difference, env first."""
-    return ([f"env {k} absent" for k in cmp.get("missing_env", [])]
-            + [f"env {k}={w} (live {g})" for k, (w, g) in cmp.get("different_env", {}).items()]
-            + [f"flag {f} absent" for f in cmp.get("missing_flags", [])]
-            + [f"flag {f} {w} (live {g})" for f, (w, g) in cmp.get("different_flags", {}).items()])
+    return (
+        [f"env {k} absent" for k in cmp.get("missing_env", [])]
+        + [f"env {k}={w} (live {g})" for k, (w, g) in cmp.get("different_env", {}).items()]
+        + [f"flag {f} absent" for f in cmp.get("missing_flags", [])]
+        + [f"flag {f} {w} (live {g})" for f, (w, g) in cmp.get("different_flags", {}).items()]
+    )
 
 
-def check(config: dict, iter_dir, runner: Runner | None = None,
-          pid_file=None, server_log=None) -> dict:
+def check(config: dict, iter_dir, runner: Runner | None = None, pid_file=None, server_log=None) -> dict:
     """capture → expected → compare, for one arm. A read carries the live
     process's env and flags as ``effective``, for checks that name their own
     settings (arbor/measure/bundles.py). ``pid_file`` and ``server_log``: capture's."""
@@ -328,9 +346,12 @@ def critic_block(cmp: dict | None, mode: str) -> str:
     elif status == UNKNOWN:
         body = f"Not captured ({cmp.get('reason', '')}): whether the arm ran as claimed is unknown."
     else:
-        body = ("The live server process LACKS part of what the arm claims, so the number "
-                "may not measure the change:\n" + "\n".join(f"- {i}" for i in items_of(cmp)[:12]))
+        body = (
+            "The live server process LACKS part of what the arm claims, so the number "
+            "may not measure the change:\n" + "\n".join(f"- {i}" for i in items_of(cmp)[:12])
+        )
         if mode != "enforce":
-            body += ("\n\nThe gate does not enforce this (`arm_check: record`). Judge whether "
-                     "the diff's claim survives it.")
+            body += (
+                "\n\nThe gate does not enforce this (`arm_check: record`). Judge whether the diff's claim survives it."
+            )
     return f"### Arm check (`effective_config.json`)\n{body}\n\n"

@@ -40,6 +40,7 @@ log = logging.getLogger("arbor.checkpoints")
 
 # ── restoring ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _restore_history(config: dict, objects: Path, history: dict) -> str | None:
     """Rebuild the exact ``HEAD`` from the history part; the head, or None when it cannot (the caller falls back to
     the patches)."""
@@ -50,13 +51,22 @@ def _restore_history(config: dict, objects: Path, history: dict) -> str | None:
     raw, root, head = _get(objects, files.get("root.commit"), check=True), history.get("root"), history.get("head")
     if not raw or not root or not head:
         return None
-    have = ws.run_in(container, [_GIT, "cat-file", "-e", f"{root}^{{commit}}"], workdir=workspace,
-                     capture_output=True).returncode == 0
+    have = (
+        ws.run_in(
+            container, [_GIT, "cat-file", "-e", f"{root}^{{commit}}"], workdir=workspace, capture_output=True
+        ).returncode
+        == 0
+    )
     if not have:
         if history.get("root_has_parents"):
-            return None          # a host's root with history behind it: the patches, not a dangling commit
-        made = ws.run_in(container, [_GIT, "hash-object", "-t", "commit", "-w", "--stdin"], workdir=workspace,
-                         input=raw, capture_output=True)
+            return None  # a host's root with history behind it: the patches, not a dangling commit
+        made = ws.run_in(
+            container,
+            [_GIT, "hash-object", "-t", "commit", "-w", "--stdin"],
+            workdir=workspace,
+            input=raw,
+            capture_output=True,
+        )
         if made.returncode != 0 or made.stdout.decode().strip() != root:
             return None
     if head != root:
@@ -65,8 +75,9 @@ def _restore_history(config: dict, objects: Path, history: dict) -> str | None:
             return None
         path = f"{_git_dir(container, workspace)}/arbor-restore.bundle"
         try:
-            put = ws.run_in(container, ["sh", "-c", f"cat > '{path}'"], workdir=workspace, input=bundle,
-                            capture_output=True)
+            put = ws.run_in(
+                container, ["sh", "-c", f"cat > '{path}'"], workdir=workspace, input=bundle, capture_output=True
+            )
             if put.returncode != 0:
                 return None
             got = ws.run_in(container, [_GIT, "fetch", "-q", path, _HEAD], workdir=workspace, capture_output=True)
@@ -103,14 +114,18 @@ def _restore_dossier(objects: Path, doc: dict, of: Of, take: bool) -> tuple[str 
     place = Path(chapters.places(campaign, session_dir, arbor_root)["dossier"])
     aside = None
     if place.is_dir() and any(place.iterdir()):
-        same = all((place / rel).is_file() and hashlib.sha256((place / rel).read_bytes()).hexdigest() == sha
-                   for rel, sha in files.items())
+        same = all(
+            (place / rel).is_file() and hashlib.sha256((place / rel).read_bytes()).hexdigest() == sha
+            for rel, sha in files.items()
+        )
         if same:
             return "the checkout's dossier is the checkpoint's", "same"
         if not take:
-            return (f"the checkout's dossier {place} differs from the checkpoint's: kept as it is "
-                    "(--dossier checkpoint puts the checkpoint's in its place, the old one moved aside; "
-                    "--force does too)"), "kept"
+            return (
+                f"the checkout's dossier {place} differs from the checkpoint's: kept as it is "
+                "(--dossier checkpoint puts the checkpoint's in its place, the old one moved aside; "
+                "--force does too)"
+            ), "kept"
         aside = place.with_name(f"{place.name}.before-restore-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
         place.rename(aside)
     for rel, sha in files.items():
@@ -118,8 +133,10 @@ def _restore_dossier(objects: Path, doc: dict, of: Of, take: bool) -> tuple[str 
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(_get(objects, sha) or b"")
     if aside is not None:
-        return (f"the checkpoint's dossier written to {place} ({len(files)} files); the checkout's own moved "
-                f"aside to {aside}"), "replaced"
+        return (
+            f"the checkpoint's dossier written to {place} ({len(files)} files); the checkout's own moved "
+            f"aside to {aside}"
+        ), "replaced"
     return f"the dossier written to {place} ({len(files)} files)", "written"
 
 
@@ -140,9 +157,14 @@ def _restorable(session_dir: Path, number) -> tuple[int, dict]:
     if number is None or problems:
         raise Refused("; ".join(problems) or f"no checkpoint in {session_dir / DIR}")
     if not doc.get("tree"):
-        raise Refused(f"checkpoint {number:04d} holds no tree"
-                      + (f": {doc['tree_error']}" if doc.get("tree_error") else
-                         ": its campaign had no workspace when it was written"))
+        raise Refused(
+            f"checkpoint {number:04d} holds no tree"
+            + (
+                f": {doc['tree_error']}"
+                if doc.get("tree_error")
+                else ": its campaign had no workspace when it was written"
+            )
+        )
     return number, doc
 
 
@@ -154,9 +176,11 @@ def _to_root(into: _Into, head: str, root: str, force: bool) -> None:
     container, workspace = into.container, into.workspace
     dirty = ws.git(container, workspace, *ws.STATUS).strip()
     if (head != root or dirty) and not force:
-        raise Refused(f"the workspace is not at its root (HEAD {head[:12]}, root {root[:12]}"
-                      f"{', with uncommitted changes' if dirty else ''}): restore lays a checkpoint on a fresh "
-                      "workspace. --force resets it to the root first")
+        raise Refused(
+            f"the workspace is not at its root (HEAD {head[:12]}, root {root[:12]}"
+            f"{', with uncommitted changes' if dirty else ''}): restore lays a checkpoint on a fresh "
+            "workspace. --force resets it to the root first"
+        )
     if head != root or dirty:
         ws.git(container, workspace, _RESET, _HARD, root)
         ws.git(container, workspace, "clean", "-fd")
@@ -181,17 +205,24 @@ def _laid(into: _Into, doc: dict, root: str, same_root: bool, words: tuple[str, 
     if exact:
         its_own = exact == tree.get("head")
         if ws.read_workspace_config(container, workspace) != live:
-            ws.write_workspace_config(container, workspace, live.get("server_env") or {}, live.get("server_flags") or "")
+            ws.write_workspace_config(
+                container, workspace, live.get("server_env") or {}, live.get("server_flags") or ""
+            )
             ws.commit(container, workspace, words[0])
             its_own = False
         return "restored (exact history)", its_own
-    if (ws.git(container, workspace, _REV_PARSE, _HEAD) != root):
+    if ws.git(container, workspace, _REV_PARSE, _HEAD) != root:
         ws.git(container, workspace, _RESET, _HARD, root)
     for name in (_TREE_PATCH, _SCRATCH_PATCH):
         data = _get(objects, (tree.get("files") or {}).get(name))
         if data:
-            run = ws.run_in(container, [_GIT, "apply", "--binary", "--index", "-"], workdir=workspace,
-                            input=data, capture_output=True)
+            run = ws.run_in(
+                container,
+                [_GIT, "apply", "--binary", "--index", "-"],
+                workdir=workspace,
+                input=data,
+                capture_output=True,
+            )
             if run.returncode != 0:
                 raise RuntimeError(f"{name} did not apply: {(run.stderr or b'').decode(errors=_REPLACE)[-400:]}")
     ws.write_workspace_config(container, workspace, live.get("server_env") or {}, live.get("server_flags") or "")
@@ -266,20 +297,36 @@ def restore_into(of: Of, number=None, force: bool = False, dossier: str = _DOSSI
     root = ws.base_commit(container, workspace, config)
     root_tree = ws.git(container, workspace, _REV_PARSE, f"{root}^{{tree}}")
     if root_tree != tree.get("root_tree") and not force:
-        raise Refused(f"the workspace's root tree is {root_tree[:12]}, the checkpoint's {str(tree.get('root_tree'))[:12]}: "
-                      "another image or base. --force restores onto it anyway")
+        raise Refused(
+            f"the workspace's root tree is {root_tree[:12]}, the checkpoint's {str(tree.get('root_tree'))[:12]}: "
+            "another image or base. --force restores onto it anyway"
+        )
     head = ws.git(container, workspace, _REV_PARSE, _HEAD)
-    done = {"checkpoint": number, "id": doc.get("id"), "iteration": doc.get("iteration"), "container": container,
-            "workspace": workspace, "head_before": head, "forced": force}
+    done = {
+        "checkpoint": number,
+        "id": doc.get("id"),
+        "iteration": doc.get("iteration"),
+        "container": container,
+        "workspace": workspace,
+        "head_before": head,
+        "forced": force,
+    }
     if head == tree.get("head"):
         done.update(head_after=head, action="already at the checkpoint", exact=True, verified=True)
         _dossier_into(done, into, doc, of, take)
         _record(session_dir, done)
         return done
     _to_root(into, head, root, force)
-    done["action"], done["exact"] = _laid(into, doc, root, root_tree == tree.get("root_tree"),
-                                          (f"arbor restore: the live config of checkpoint {number:04d}",
-                                           f"arbor restore: checkpoint {number:04d} of {session_dir.name}"))
+    done["action"], done["exact"] = _laid(
+        into,
+        doc,
+        root,
+        root_tree == tree.get("root_tree"),
+        (
+            f"arbor restore: the live config of checkpoint {number:04d}",
+            f"arbor restore: checkpoint {number:04d} of {session_dir.name}",
+        ),
+    )
     done["head_after"] = ws.git(container, workspace, _REV_PARSE, _HEAD)
     done["verified"] = _verified(into, session_dir, tree)
     _packages_into(done, into, session_dir, doc)
@@ -287,6 +334,7 @@ def restore_into(of: Of, number=None, force: bool = False, dossier: str = _DOSSI
     _dossier_into(done, into, doc, of, take)
     _record(session_dir, done)
     return done
+
 
 def _record(session_dir: Path, done: dict) -> None:
     line = {"at": time.strftime(_ISO_UTC, time.gmtime()), **done}

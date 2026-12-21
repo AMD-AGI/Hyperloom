@@ -16,5 +16,7 @@ ARBOR = Path(__file__).resolve().parents[1]
 
 def test_no_module_of_arbor_s_own_takes_a_standard_library_name():
     shadowed = sorted(p.name for p in ARBOR.glob("*.py") if p.stem in sys.stdlib_module_names)
-    assert not shadowed, (f"these would be imported in place of the standard library's module of the same name, "
-                          f"from anything run with arbor/ on the path: {shadowed}")
+    assert not shadowed, (
+        f"these would be imported in place of the standard library's module of the same name, "
+        f"from anything run with arbor/ on the path: {shadowed}"
+    )

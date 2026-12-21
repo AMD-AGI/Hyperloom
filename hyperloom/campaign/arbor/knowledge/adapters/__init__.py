@@ -21,7 +21,7 @@ from arbor.knowledge.adapters import kernelwiki, markdown
 ADAPTERS = {"markdown": markdown, "kernelwiki": kernelwiki}
 try:
     from arbor.knowledge.private.adapters import NAMES as _PRIVATE
-except ModuleNotFoundError as exc:      # the public tree has no private folder; any other error is raised
+except ModuleNotFoundError as exc:  # the public tree has no private folder; any other error is raised
     if exc.name not in ("arbor.knowledge.private", "arbor.knowledge.private.adapters"):
         raise
     _PRIVATE = ()

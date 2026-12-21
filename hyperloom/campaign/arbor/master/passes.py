@@ -62,9 +62,13 @@ def _round_end(campaign, session_dir: Path, state_path: Path, roll) -> str:
     pend = rounds.pending(session_dir)
     state = CampaignState.load(state_path)
     if not rounds.hook(campaign):
-        out = rounds.stop(state, session_dir, f"round end {pend['end']} ({pend['trigger']}) is pending, "
-                                              f"but this launch has no A/B hook ({rounds.ENV_HOOK}, the config's "
-                                              "round_ab, or Arbor's own)")
+        out = rounds.stop(
+            state,
+            session_dir,
+            f"round end {pend['end']} ({pend['trigger']}) is pending, "
+            f"but this launch has no A/B hook ({rounds.ENV_HOOK}, the config's "
+            "round_ab, or Arbor's own)",
+        )
         state.save(state_path)
         return out
     need = rounds.ab_minutes(campaign, pend.get("trigger")) * _MINUTE_S
@@ -85,15 +89,16 @@ def _round_end(campaign, session_dir: Path, state_path: Path, roll) -> str:
     if bound is not None:
         deadline = min(deadline, bound - component.DEADLINE_MARGIN_S)
     if now + need > deadline:
-        print(f"[arbor] round: end {pend['end']}'s A/B needs {need / _MINUTE_S:.0f} min and "
-              f"{max(0.0, deadline - now) / _MINUTE_S:.0f} remain -- "
-              + ("handing off; the next chunk runs it first" if roll else "exiting; the next launch runs it first"))
+        print(
+            f"[arbor] round: end {pend['end']}'s A/B needs {need / _MINUTE_S:.0f} min and "
+            f"{max(0.0, deadline - now) / _MINUTE_S:.0f} remain -- "
+            + ("handing off; the next chunk runs it first" if roll else "exiting; the next launch runs it first")
+        )
         return _HANDOFF_OUTCOME if roll else _EXIT_OUTCOME
     summary = rounds.run_ab(campaign, session_dir, deadline)
     state = CampaignState.load(state_path)
     outcome = rounds.apply(campaign, state, session_dir, summary)
-    if outcome == "next" and directions.after_round_end(campaign, state, session_dir,
-                                                        pend["trigger"]) == _STOP_OUTCOME:
+    if outcome == "next" and directions.after_round_end(campaign, state, session_dir, pend["trigger"]) == _STOP_OUTCOME:
         outcome = _STOP_OUTCOME
     state.save(state_path)
     if outcome == _PENDING_OUTCOME and roll:
@@ -102,6 +107,7 @@ def _round_end(campaign, session_dir: Path, state_path: Path, roll) -> str:
 
 
 # ── what each pass must clear ─────────────────────────────────────────────────
+
 
 @dataclass
 class Step:
@@ -144,8 +150,7 @@ def _reload_measurement(s: Session) -> None:
         _new_meas = _fresh.pack.objective.get("measurement", {})
         _old_meas = s.campaign.pack.objective.get("measurement", {})
         if _new_meas and _new_meas != _old_meas:
-            changed = {k: (_old_meas.get(k), v)
-                       for k, v in _new_meas.items() if _old_meas.get(k) != v}
+            changed = {k: (_old_meas.get(k), v) for k, v in _new_meas.items() if _old_meas.get(k) != v}
             s.campaign.pack.objective["measurement"] = _new_meas
             for k, (was, now) in sorted(changed.items()):
                 print(f"[arbor] measurement.{k}: {was} -> {now} (pack reloaded)")
@@ -155,6 +160,7 @@ def _reload_measurement(s: Session) -> None:
 
 
 # ── the inbox (arbor/records/inbox.py): what each message does here ───────────────────
+
 
 def _signed(m: dict) -> str:
     return f"message {m['id']}" + (f" from {m['from']}" if m.get("from") else "")
@@ -170,6 +176,7 @@ def _stop_by(session_dir, m: dict) -> tuple[str, str]:
 def _pause_by(session_dir, m: dict) -> tuple[str, str]:
     """``pause``: its alias, PAUSE, which the boundary acts on, as ``arbor pause`` asks."""
     from arbor import checkpoints
+
     reason = (m.get("body") or {}).get("reason") or ""
     checkpoints.request_pause(session_dir, f"{_signed(m)}" + (f": {reason}" if reason else ""))
     return inbox.APPLIED, "PAUSE is written: the run pauses at this boundary"
@@ -182,8 +189,9 @@ def _move_deadline(comp, session_dir, m: dict) -> tuple[str, str]:
     epoch = float(m["body"]["epoch"])
     component.move_deadline(session_dir, epoch, m["id"])
     comp.deadline = epoch
-    return inbox.APPLIED, (f"the deadline is {component.iso(epoch)}"
-                           + ("; it has passed, so the run ends" if epoch <= time.time() else ""))
+    return inbox.APPLIED, (
+        f"the deadline is {component.iso(epoch)}" + ("; it has passed, so the run ends" if epoch <= time.time() else "")
+    )
 
 
 def _book_verdict(state_path, m: dict) -> tuple[str, str]:
@@ -192,8 +200,14 @@ def _book_verdict(state_path, m: dict) -> tuple[str, str]:
     body = m["body"]
     state = CampaignState.load(state_path)
     # Read again after a stop between its booking and its answer (delivery is at least once): booked once.
-    booked = next((r["host_verdict"] for r in state.lessons
-                   if isinstance(r, dict) and (r.get("host_verdict") or {}).get("message") == m["id"]), None)
+    booked = next(
+        (
+            r["host_verdict"]
+            for r in state.lessons
+            if isinstance(r, dict) and (r.get("host_verdict") or {}).get("message") == m["id"]
+        ),
+        None,
+    )
     if booked is not None:
         return inbox.APPLIED, f"booked already: KEEP {booked['keep']} {booked['verdict']}"
     keeps = [r for r in state.lessons if isinstance(r, dict) and r.get("decision") == "KEEP"]
@@ -201,15 +215,31 @@ def _book_verdict(state_path, m: dict) -> tuple[str, str]:
     if n > len(keeps):
         return inbox.REFUSED, f"no KEEP {n}: the session has {len(keeps)}"
     row, why = keeps[n - 1], body.get("why") or ""
-    said = (f"the host's verdict on KEEP {n} (iteration {row.get('iteration')}: {str(row.get('change') or '')[:160]})"
-            f": {body['verdict']}" + (f": {why}" if why else ""))
-    state.lessons.append({"iteration": state.iteration, "decision": "NOTE", "change": said, "ts": time.time(),
-                          "host_verdict": {"keep": n, "iteration": row.get("iteration"), "verdict": body["verdict"],
-                                           "why": why, "message": m["id"], "from": m.get("from")}})
+    said = (
+        f"the host's verdict on KEEP {n} (iteration {row.get('iteration')}: {str(row.get('change') or '')[:160]})"
+        f": {body['verdict']}" + (f": {why}" if why else "")
+    )
+    state.lessons.append(
+        {
+            "iteration": state.iteration,
+            "decision": "NOTE",
+            "change": said,
+            "ts": time.time(),
+            "host_verdict": {
+                "keep": n,
+                "iteration": row.get("iteration"),
+                "verdict": body["verdict"],
+                "why": why,
+                "message": m["id"],
+                "from": m.get("from"),
+            },
+        }
+    )
     state.save(state_path)
     print(f"[arbor] {said}")
     return inbox.APPLIED, f"booked: KEEP {n} {body['verdict']}" + (
-        "; booking only: no retraction is started" if body["verdict"] == "invalid" else "")
+        "; booking only: no retraction is started" if body["verdict"] == "invalid" else ""
+    )
 
 
 def _review_by(session_dir, config_path, m: dict) -> tuple[str, str]:
@@ -218,8 +248,11 @@ def _review_by(session_dir, config_path, m: dict) -> tuple[str, str]:
     if review.status(session_dir) != review.PENDING:
         return inbox.REFUSED, f"no review waits (it is {review.status(session_dir) or 'not asked for'})"
     by = body.get("by") or m.get("from")
-    problems = (review.approve(session_dir, config_path, body.get("note") or "", by) if body["decision"] == "approve"
-                else review.reject(session_dir, body.get("note") or "", by))
+    problems = (
+        review.approve(session_dir, config_path, body.get("note") or "", by)
+        if body["decision"] == "approve"
+        else review.reject(session_dir, body.get("note") or "", by)
+    )
     if problems:
         return inbox.REFUSED, "; ".join(problems)
     return inbox.APPLIED, {"approve": "approved", "reject": "rejected"}[body["decision"]]
@@ -228,8 +261,9 @@ def _review_by(session_dir, config_path, m: dict) -> tuple[str, str]:
 def _conflict_by(session_dir, arbor_root, m: dict) -> tuple[str, str]:
     """``conflict``: a person's decision on a skill conflict, as ``arbor conflicts pick|merge`` makes it."""
     body = m["body"]
-    asked = conflicts.Decision(body["choice"], keep=body.get("keep"), note=body.get("note") or "",
-                               by=body.get("by") or m.get("from"))
+    asked = conflicts.Decision(
+        body["choice"], keep=body.get("keep"), note=body.get("note") or "", by=body.get("by") or m.get("from")
+    )
     problems = conflicts.decide(session_dir, body["id"], asked, root=arbor_root)
     if problems:
         return inbox.REFUSED, "; ".join(problems)
@@ -246,10 +280,16 @@ def _review_decided(campaign, config_path, arbor_root, session_dir) -> None:
     when = doc.get("decided_at_iso")
     if (lifecycle.last(session_dir, _EVENT_KIND, "review_decided") or {}).get("decided_at") == when:
         return
-    triggers.fire(lifecycle.Scene(campaign, session_dir, arbor_root, config_path), "review_decided", None,
-                  budget_s=0,
-                  decision=doc["status"], by=doc.get("by"), decided_at=when,
-                  **({"note": doc["note"]} if doc.get("note") else {}))
+    triggers.fire(
+        lifecycle.Scene(campaign, session_dir, arbor_root, config_path),
+        "review_decided",
+        None,
+        budget_s=0,
+        decision=doc["status"],
+        by=doc.get("by"),
+        decided_at=when,
+        **({"note": doc["note"]} if doc.get("note") else {}),
+    )
 
 
 def _while_waiting(campaign, config_path, arbor_root, session_dir, comp):
@@ -259,10 +299,13 @@ def _while_waiting(campaign, config_path, arbor_root, session_dir, comp):
 
     def fire(event, at=None, budget_s=None, **detail):
         return triggers.fire(scene, event, at, budget_s=0, **detail)
-    handlers = {inbox.STOP: lambda m: _stop_by(session_dir, m),
-                inbox.DEADLINE: lambda m: _move_deadline(comp, session_dir, m),
-                inbox.REVIEW: lambda m: _review_by(session_dir, config_path, m),
-                inbox.CONFLICT: lambda m: _conflict_by(session_dir, arbor_root, m)}
+
+    handlers = {
+        inbox.STOP: lambda m: _stop_by(session_dir, m),
+        inbox.DEADLINE: lambda m: _move_deadline(comp, session_dir, m),
+        inbox.REVIEW: lambda m: _review_by(session_dir, config_path, m),
+        inbox.CONFLICT: lambda m: _conflict_by(session_dir, arbor_root, m),
+    }
     return lambda: inbox.process(session_dir, handlers, fire=fire)
 
 
@@ -276,8 +319,14 @@ def _clear_by(s: Session, m: dict) -> tuple[str, str]:
     aside before the inbox is read): a person who has freed that node clears it."""
     state = CampaignState.load(s.state_path)
     # Read again after a stop between its booking and its answer (delivery is at least once): cleared once.
-    done = next((r["cleared"] for r in state.lessons
-                 if isinstance(r, dict) and (r.get("cleared") or {}).get("message") == m["id"]), None)
+    done = next(
+        (
+            r["cleared"]
+            for r in state.lessons
+            if isinstance(r, dict) and (r.get("cleared") or {}).get("message") == m["id"]
+        ),
+        None,
+    )
     if done is not None:
         return inbox.APPLIED, f"cleared already: {done.get('aborted')}"
     aborted = s.session_dir / _ABORTED_FILE
@@ -288,12 +337,28 @@ def _clear_by(s: Session, m: dict) -> tuple[str, str]:
     moved = s.session_dir / f"ABORTED-cleared-{time.strftime(_STAMP, time.gmtime())}.md"
     aborted.rename(moved)
     reason = m["body"]["reason"].strip()
-    said = (f"cleared by {_signed(m)}: {reason} (the run had stopped: "
-            + (f"{cause}, by {by}" if cause else "no cause on its record") + ")")
+    said = (
+        f"cleared by {_signed(m)}: {reason} (the run had stopped: "
+        + (f"{cause}, by {by}" if cause else "no cause on its record")
+        + ")"
+    )
     state.invalid_streak = 0
-    state.lessons.append({"iteration": state.iteration, "decision": "NOTE", "change": said, "ts": time.time(),
-                          "cleared": {"cause": cause, "by": by, "reason": reason, "message": m["id"],
-                                      "from": m.get("from"), "aborted": moved.name}})
+    state.lessons.append(
+        {
+            "iteration": state.iteration,
+            "decision": "NOTE",
+            "change": said,
+            "ts": time.time(),
+            "cleared": {
+                "cause": cause,
+                "by": by,
+                "reason": reason,
+                "message": m["id"],
+                "from": m.get("from"),
+                "aborted": moved.name,
+            },
+        }
+    )
     state.save(s.state_path)
     print(f"[arbor] {said}: ABORTED.md is now {moved.name}, and the not-measured streak starts again")
     return inbox.APPLIED, f"ABORTED.md set aside as {moved.name}: the run goes on"
@@ -302,21 +367,29 @@ def _clear_by(s: Session, m: dict) -> tuple[str, str]:
 def _read_inbox(s: Session) -> None:
     """The inbox at a pass boundary, before the boundary's own checks: a stop or pause in it acts at this boundary,
     through its alias; a verdict is booked; a deadline moves. A note waits for the iteration's prompt."""
-    none_waits = {inbox.REVIEW: "no review waits: a review message acts while a new session waits for one",
-                  inbox.CONFLICT: "no skill conflict waits: a conflict message acts while the start waits for one"}
+    none_waits = {
+        inbox.REVIEW: "no review waits: a review message acts while a new session waits for one",
+        inbox.CONFLICT: "no skill conflict waits: a conflict message acts while the start waits for one",
+    }
+
     def stop(m: dict) -> tuple[str, str]:
-        s.exit_detail = f"stop: {_signed(m)}" + (f": {m['body']['reason']}" if (m.get("body") or {}).get("reason")
-                                                 else "")
+        s.exit_detail = f"stop: {_signed(m)}" + (
+            f": {m['body']['reason']}" if (m.get("body") or {}).get("reason") else ""
+        )
         return _stop_by(s.session_dir, m)
 
-    inbox.process(s.session_dir, {
-        inbox.STOP: stop,
-        inbox.PAUSE: lambda m: _pause_by(s.session_dir, m),
-        inbox.VERDICT: lambda m: _book_verdict(s.state_path, m),
-        inbox.DEADLINE: lambda m: _move_deadline(s.comp, s.session_dir, m),
-        inbox.CLEAR: lambda m: _clear_by(s, m),
-        **{kind: (lambda m, why=why: (inbox.REFUSED, why)) for kind, why in none_waits.items()},
-    }, fire=getattr(s, "fire", None))
+    inbox.process(
+        s.session_dir,
+        {
+            inbox.STOP: stop,
+            inbox.PAUSE: lambda m: _pause_by(s.session_dir, m),
+            inbox.VERDICT: lambda m: _book_verdict(s.state_path, m),
+            inbox.DEADLINE: lambda m: _move_deadline(s.comp, s.session_dir, m),
+            inbox.CLEAR: lambda m: _clear_by(s, m),
+            **{kind: (lambda m, why=why: (inbox.REFUSED, why)) for kind, why in none_waits.items()},
+        },
+        fire=getattr(s, "fire", None),
+    )
 
 
 def _stop_asked(s: Session) -> Step | None:
@@ -329,6 +402,7 @@ def _stop_asked(s: Session) -> Step | None:
     # `arbor pause` (arbor/checkpoints/): at this boundary, the driver's loop stops the server, writes the checkpoint
     # pause-NNNN and exits 76; `arbor run` with the same config continues.
     from arbor import checkpoints
+
     asked = checkpoints.pause_requested(s.session_dir)
     if asked is not None:
         print(f"[arbor] PAUSE asked{(': ' + asked['reason']) if asked.get('reason') else ''} — pausing here.")
@@ -377,10 +451,14 @@ def _budget_stop(s: Session, state: CampaignState, iteration: int) -> Step | Non
     if s.time_budget:
         est, basis = component.estimate(state.lessons, _next_kind(s, state), s.campaign.config)
         if basis != "default" and elapsed_min + est / _MINUTE_S_FLOAT > s.time_budget:
-            print(f"[arbor] The next iteration (est {est / _MINUTE_S:.0f} min, {basis}) does not fit the time budget "
-                  f"({elapsed_min:.1f} of {s.time_budget} min spent) — exiting.")
-            s.exit_detail = (f"the next iteration (est {est / _MINUTE_S:.0f} min) does not fit {BUDGET_SAID} "
-                             f"({elapsed_min:.0f} of {s.time_budget:g} min spent)")
+            print(
+                f"[arbor] The next iteration (est {est / _MINUTE_S:.0f} min, {basis}) does not fit the time budget "
+                f"({elapsed_min:.1f} of {s.time_budget} min spent) — exiting."
+            )
+            s.exit_detail = (
+                f"the next iteration (est {est / _MINUTE_S:.0f} min) does not fit {BUDGET_SAID} "
+                f"({elapsed_min:.0f} of {s.time_budget:g} min spent)"
+            )
             return Step(_STEP_EXIT)
     return None
 
@@ -395,12 +473,18 @@ def _arm_revisit(s: Session, state: CampaignState, iteration: int) -> None:
         try:
             ok, line = revisit.time_fits(state, None if s.comp else s.time_budget, s.start_time)
             waiting = len(revisit.pending(s.session_dir))
-            armed = revisit.arm(revisit.Where(cfg["docker_container"], cfg, s.session_dir), iteration, state, ok,
-                                last=bool(waiting) and _last_that_fit(s, state, iteration, waiting))
+            armed = revisit.arm(
+                revisit.Where(cfg["docker_container"], cfg, s.session_dir),
+                iteration,
+                state,
+                ok,
+                last=bool(waiting) and _last_that_fit(s, state, iteration, waiting),
+            )
             if armed:
-                print(f"[arbor] revisit: iteration {iteration} measures iteration {armed['of']}'s change again "
-                      f"({line})")
-        except Exception as exc:   # without it the round closes as it did before
+                print(
+                    f"[arbor] revisit: iteration {iteration} measures iteration {armed['of']}'s change again ({line})"
+                )
+        except Exception as exc:  # without it the round closes as it did before
             _logger.debug("no revisit was armed before a pass", exc_info=True)
             print(f"[arbor] WARNING: no revisit armed: {exc}")
 
@@ -436,8 +520,7 @@ def before_pass(s: Session) -> Step:
             print(f"[arbor] Target reached: {_best_text(state, s.unit)} — exiting.")
             return Step(_STEP_EXIT)
         # Not a stop: the round ends, with a same-node A/B first.
-        rounds.request(s.session_dir, state, "target",
-                       f"target {target} {s.unit} reached: {_best_text(state, s.unit)}")
+        rounds.request(s.session_dir, state, "target", f"target {target} {s.unit} reached: {_best_text(state, s.unit)}")
         state.save(s.state_path)
         return Step("again")
 
@@ -460,8 +543,9 @@ def before_pass(s: Session) -> Step:
         return Step(_STEP_EXIT)
     # deadline_near: this iteration fits the host's deadline, and by the estimate the next would not.
     if s.comp and s.fired_near["iteration"] != iteration:
-        near = component.last_that_fits(state.lessons, getattr(s.comp, _DEADLINE_ATTR, None), s.comp.clock(),
-                                        _next_kind(s, state))
+        near = component.last_that_fits(
+            state.lessons, getattr(s.comp, _DEADLINE_ATTR, None), s.comp.clock(), _next_kind(s, state)
+        )
         if near:
             s.fired_near["iteration"] = iteration
             s.fire("deadline_near", iteration, **near)
@@ -474,7 +558,7 @@ def _last_that_fit(s: Session, state: CampaignState, iteration: int, waiting: in
     """Whether the iterations that still fit are no more than ``waiting`` (the changes in the revisit queue): by the
     host's deadline or the time budget against the next iteration's estimate, and by the iteration limit. A run with
     none of the three never ends by itself, so nothing is "last"."""
-    est = max(1.0, component.estimate(state.lessons, component.ITERATION_KIND)[0])   # a revisit is an ordinary one
+    est = max(1.0, component.estimate(state.lessons, component.ITERATION_KIND)[0])  # a revisit is an ordinary one
     fits: list[float] = []
     deadline = getattr(s.comp, _DEADLINE_ATTR, None) if s.comp else None
     if deadline is not None:
@@ -501,9 +585,11 @@ def round_end(s: Session, iteration: int) -> Step:
             # With no bound of the host's (a run with no deadline and no hand-off time), what did not fit is the
             # scheduler's own job: the campaign goes on in the next one, as after a hand-off.
             s.exit_reason = _DEADLINE_REASON if name == component.DEADLINE else component.HANDED_OFF
-            s.exit_detail = ("a round's end is pending: its A/B did not fit"
-                             + (" this job's own time" if name is None else "")
-                             + "; the next start runs it first")
+            s.exit_detail = (
+                "a round's end is pending: its A/B did not fit"
+                + (" this job's own time" if name is None else "")
+                + "; the next start runs it first"
+            )
         return Step(_STEP_EXIT)
     if outcome == _PENDING_OUTCOME:
         time.sleep(s.args.cooldown)

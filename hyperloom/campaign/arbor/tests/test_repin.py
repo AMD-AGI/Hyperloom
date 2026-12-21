@@ -53,8 +53,12 @@ def test_a_start_keeps_the_pinned_content_and_show_changes_nothing(tmp_path, mon
 def test_a_repin_pins_the_new_content_records_why_and_lets_the_run_go_on(tmp_path, monkeypatch, capsys):
     """A validator moved mid-campaign ends the run at its first iteration, NOT MEASURED. Pinned again, with its
     reason in the ledger and the journal, the stop is set aside and the same command measures again."""
-    cfg, session, bench, _ = _started(tmp_path, monkeypatch, [Turn(edit=f"x = {n}") for n in (3, 4, 5)] + [
-        Turn(edit="x = 6", bench={"tput": 120.0}, bench_out="METRIC: 120")])
+    cfg, session, bench, _ = _started(
+        tmp_path,
+        monkeypatch,
+        [Turn(edit=f"x = {n}") for n in (3, 4, 5)]
+        + [Turn(edit="x = 6", bench={"tput": 120.0}, bench_out="METRIC: 120")],
+    )
     config = json.loads(cfg.read_text())
     config["callbacks"] = {"repin": [["notify-repin", "{seq}"]]}
     cfg.write_text(json.dumps(config))
@@ -92,8 +96,9 @@ def test_a_repin_pins_the_new_content_records_why_and_lets_the_run_go_on(tmp_pat
 def test_a_restored_validator_lets_the_same_command_go_on_without_a_repin(tmp_path, monkeypatch, capsys):
     """The other way out of a moved validator's stop: a person puts the file back. The next start finds every pin
     matching, sets the stop aside and measures again; while the file is still moved, the run ends again at once."""
-    cfg, session, bench, _ = _started(tmp_path, monkeypatch, [Turn(edit="x = 3"), Turn(
-        edit="x = 4", bench={"tput": 120.0}, bench_out="METRIC: 120")])
+    cfg, session, bench, _ = _started(
+        tmp_path, monkeypatch, [Turn(edit="x = 3"), Turn(edit="x = 4", bench={"tput": 120.0}, bench_out="METRIC: 120")]
+    )
     pinned = bench.read_text()
     bench.write_text("exit 1\necho patched\n")
     assert run(cfg, 9) == 0
@@ -182,7 +187,7 @@ def test_a_packs_above_the_session_is_not_the_campaign_s(tmp_path, monkeypatch, 
     load in the campaign's place without a word."""
     cfg, session, bench, _ = _started(tmp_path, monkeypatch, [])
     prepared = _launched(tmp_path, monkeypatch, cfg, session)
-    other = session.parent / "packs" / "serve-pack"              # above the session: <tmp>/sessions/packs
+    other = session.parent / "packs" / "serve-pack"  # above the session: <tmp>/sessions/packs
     other.mkdir(parents=True)
     (other / "pack.yaml").write_text("not: the campaign's pack\n")
     assert repin._packs_above(prepared.config) == session.parent, "what a walk up from the copy finds"
@@ -231,8 +236,12 @@ def test_between_two_jobs_the_pinned_files_are_read_on_the_host_and_it_says_so(t
     correctness.unlink()
     assert repin.main(["--config", str(cfg), "--reason", "r"]) == 2
     captured = capsys.readouterr()
-    assert f"{correctness} is not at that path on this host" in captured.err and "is gone: restore it" not in captured.err
-    assert "does not say the file is gone" in captured.err and "the file is not at that path on this host" in captured.out
+    assert (
+        f"{correctness} is not at that path on this host" in captured.err and "is gone: restore it" not in captured.err
+    )
+    assert (
+        "does not say the file is gone" in captured.err and "the file is not at that path on this host" in captured.out
+    )
     assert repin._answers("@host") is None and repin._answers("arbor-test-no-such-container"), "and why it does not"
 
 
@@ -254,8 +263,9 @@ def test_a_run_that_still_beats_is_not_stopped(tmp_path, monkeypatch, capsys):
     assert "wrote its heartbeat" in err and "it has not ended" in err and "Stop it first" in err
     assert CampaignState.load(session / "session.json").validator_digests[str(bench)] == pinned, "nothing written"
 
-    (session / host.HEARTBEAT).write_text(json.dumps({"epoch": time.time() - 3 * host.HEARTBEAT_S,
-                                                      "phase": "iteration", "pid": 1}))
+    (session / host.HEARTBEAT).write_text(
+        json.dumps({"epoch": time.time() - 3 * host.HEARTBEAT_S, "phase": "iteration", "pid": 1})
+    )
     assert repin.main(["--config", str(cfg), "--reason", "the run was killed an hour ago"]) == 0
 
 

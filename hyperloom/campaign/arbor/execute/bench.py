@@ -23,32 +23,42 @@ FAILED = "failed"
 BENCH_TIMEOUT_S = 600
 
 
-
 def _docker_exec(
-    container: str, script: str, env: dict[str, str], timeout: int, inherit=(),
+    container: str,
+    script: str,
+    env: dict[str, str],
+    timeout: int,
+    inherit=(),
 ) -> subprocess.CompletedProcess:
     """``script`` with ``env``, in the container (or on this host). ``inherit``: variables passed by name, whose value
     the script takes from Arbor's own environment and no command line carries (arbor/secret_env.py)."""
     from arbor.execute.workspace import HOST
+
     if container == HOST:
         # A host workspace: the script runs here, with the same variables. Of Arbor's own environment it gets all
         # but what names a credential (arbor/secret_env.py ``host_drops``): a container gets only what is named.
         return subprocess.run(
-            ["bash", script], env={**secret_env.host_environ(inherit), **env},
-            capture_output=True, text=True, timeout=timeout,
+            ["bash", script],
+            env={**secret_env.host_environ(inherit), **env},
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
     env_args = []
     for k, v in env.items():
         env_args += ["-e", f"{k}={v}"]
     return subprocess.run(
         ["docker", "exec"] + env_args + secret_env.docker_flags(inherit) + [container, "bash", script],
-        capture_output=True, text=True, timeout=timeout,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
     )
 
 
 def _read_output(path: Path, container: str, container_path: str) -> tuple[bool, str]:
     """Read JSON from host path, falling back to docker cp if not bind-mounted."""
     from arbor.execute.workspace import HOST
+
     if path.exists():
         return True, path.read_text()
     if container == HOST:
@@ -56,12 +66,14 @@ def _read_output(path: Path, container: str, container_path: str) -> tuple[bool,
     try:
         r = subprocess.run(
             ["docker", "cp", f"{container}:{container_path}", str(path)],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         if r.returncode == 0 and path.exists():
             return True, path.read_text()
     except (OSError, subprocess.SubprocessError, ValueError):
-        pass        # no docker, a copy that ran out of time, a file that does not read: the output is not there
+        pass  # no docker, a copy that ran out of time, a file that does not read: the output is not there
     return False, ""
 
 
@@ -89,6 +101,7 @@ def _live_flags(config: dict) -> str:
     discards flags.
     """
     from arbor.execute.workspace import read_workspace_config
+
     static = str(config.get("server_flags", "") or "")
     container = config.get("docker_container", "")
     workspace = config.get("workspace_root", "")
@@ -116,6 +129,7 @@ def _live_env(config: dict) -> dict[str, str]:
     process takes it from Arbor's environment.
     """
     from arbor.execute.workspace import read_workspace_config
+
     static = secret_env.plain(config.get("server_env", {}))
     container = config.get("docker_container", "")
     workspace = config.get("workspace_root", "")
@@ -194,10 +208,11 @@ def _gpu_ids_env(config: dict) -> str:
     if raw in (None, ""):
         return ""
     from arbor.execute import watch
+
     try:
         ids = watch.campaign_cards(raw)
     except (TypeError, ValueError):
-        return ""            # unreadable is unmappable: sample no card rather than the wrong one
+        return ""  # unreadable is unmappable: sample no card rather than the wrong one
     return ",".join(str(i) for i in ids) if ids else ""
 
 
@@ -244,12 +259,17 @@ def run_bench(
     # served launch does not make is not run (arbor/measure/scope.py), here for an A/B's arms and a round's benches as
     # for an iteration's.
     from arbor.measure import scope as _scope
+
     # A campaign whose own config is off (refused at a start, arbor/master/) gets no bench here either.
     own_off = _scope.own_config_off(config)
     off = own_off or _scope.layout_mismatch(env, _scope.served_layout(config, _scope.effective_in(session_dir)))
     if off:
-        return {"status": FAILED, "cause": "bench_divisor", "layout": off,
-                "error": _scope.layout_said(off, own=bool(own_off))}
+        return {
+            "status": FAILED,
+            "cause": "bench_divisor",
+            "layout": off,
+            "error": _scope.layout_said(off, own=bool(own_off)),
+        }
 
     try:
         r = _docker_exec(container, script, env, timeout, secret_env.config_names(config))
@@ -316,8 +336,11 @@ def run_correctness(
     container = config.get("docker_container") or ""
     script = config.get("correctness_script") or ""
     if not container or not script:
-        return {"passed": False, "score": 0.0,
-                "error": f"{INCONCLUSIVE}: the config names no docker_container or correctness_script"}
+        return {
+            "passed": False,
+            "score": 0.0,
+            "error": f"{INCONCLUSIVE}: the config names no docker_container or correctness_script",
+        }
     timeout = correctness_seconds(config, cap)
     capped = cap is not None and cap < int(config.get("bench_timeout", BENCH_TIMEOUT_S))
 
@@ -326,6 +349,7 @@ def run_correctness(
     # said. Read from the campaign config, never the workspace: the agent does not
     # get to move its own floor.
     from arbor.measure.accuracy import EVAL_KEYS
+
     static_env = config.get("server_env") or {}
     env = {
         "PORT": str(config.get("port", 8888)),
@@ -339,15 +363,21 @@ def run_correctness(
     try:
         r = _docker_exec(container, script, env, timeout, secret_env.config_names(config))
     except subprocess.TimeoutExpired:
-        return {"passed": False, "score": 0.0,
-                "error": f"{INCONCLUSIVE}: the correctness script timed out after {timeout} s",
-                **({"capped": timeout} if capped else {})}
+        return {
+            "passed": False,
+            "score": 0.0,
+            "error": f"{INCONCLUSIVE}: the correctness script timed out after {timeout} s",
+            **({"capped": timeout} if capped else {}),
+        }
     except FileNotFoundError:
         return {"passed": False, "score": 0.0, "error": f"{INCONCLUSIVE}: docker not found on PATH"}
     if r.returncode != 0:
         said = (r.stderr or r.stdout or "").strip()[-400:]
-        return {"passed": False, "score": 0.0,
-                "error": f"{INCONCLUSIVE}: the correctness script exited {r.returncode}: {said}"}
+        return {
+            "passed": False,
+            "score": 0.0,
+            "error": f"{INCONCLUSIVE}: the correctness script exited {r.returncode}: {said}",
+        }
 
     ok, text = _read_output(out, container, str(out))
     if not ok:

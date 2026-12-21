@@ -81,21 +81,26 @@ class Key:
     """One key of ``pack.yaml``: ``path`` with dots, the YAML ``kind`` it holds, and its ``level``."""
 
     path: str
-    kind: str                 # str | map | list | bool | number | any
+    kind: str  # str | map | list | bool | number | any
     level: str = OPTIONAL
     says: str = ""
-    without: str = ""         # a critical key: what Arbor does without it
-    instead: str = ""         # a retired key: what replaces it
-    only: str = ""            # a critical key that matters for one workload kind only
+    without: str = ""  # a critical key: what Arbor does without it
+    instead: str = ""  # a retired key: what replaces it
+    only: str = ""  # a critical key that matters for one workload kind only
 
 
 def _policy_keys() -> list[Key]:
     from arbor import state
 
     kinds = {bool: _BOOL, int: _NUMBER, float: _NUMBER, str: _STR}
-    return [Key(f"policy.{f.name}", kinds.get(type(f.default), _ANY),
-                says="a pace threshold or a harness rule (arbor/state.py Policy)")
-            for f in dataclasses.fields(state.Policy)]
+    return [
+        Key(
+            f"policy.{f.name}",
+            kinds.get(type(f.default), _ANY),
+            says="a pace threshold or a harness rule (arbor/state.py Policy)",
+        )
+        for f in dataclasses.fields(state.Policy)
+    ]
 
 
 def _objective_keys() -> list[Key]:
@@ -104,8 +109,13 @@ def _objective_keys() -> list[Key]:
         Key(SCHEMA_KEY, _STR, says=f"the schema the pack is written for, its first key: {ID}"),
         Key(EXTENDS, _STR, says="the pack this one extends, a pack beside it: this pack holds only what differs"),
         Key("name", _STR, REQUIRED, "the pack's name"),
-        Key("description", _STR, CRITICAL, "what the campaign is and its method, near the top of the agent's program",
-            without="the agent's program has no statement of the method"),
+        Key(
+            "description",
+            _STR,
+            CRITICAL,
+            "what the campaign is and its method, near the top of the agent's program",
+            without="the agent's program has no statement of the method",
+        ),
         Key("objective", _MAP, REQUIRED, "what the campaign optimizes"),
         Key("objective.kind", _STR, REQUIRED, "maximize_perf or find_witness"),
         Key("objective.metric", _STR, REQUIRED, "the metric the bench reports and the gate reads"),
@@ -119,12 +129,26 @@ def _measurement_keys() -> list[Key]:
     """The gate's bands and what a measurement is."""
     m = "objective.measurement."
     return [
-        Key(m + "threshold_rel", _NUMBER, CRITICAL, "the bar: a win beats the best by this ratio",
-            without="the gate uses its built-in bar, not this workload's measured floor"),
-        Key(m + "noise_band_pct", _NUMBER, CRITICAL, "inside this band a change is neutral",
-            without="the gate uses its built-in band, not this workload's measured noise"),
-        Key(m + "inconclusive_bands", _NUMBER, says="a WIN reverted on a reading within this many noise bands under "
-                                                     "its bar is measured once more (2; 0 turns it off)"),
+        Key(
+            m + "threshold_rel",
+            _NUMBER,
+            CRITICAL,
+            "the bar: a win beats the best by this ratio",
+            without="the gate uses its built-in bar, not this workload's measured floor",
+        ),
+        Key(
+            m + "noise_band_pct",
+            _NUMBER,
+            CRITICAL,
+            "inside this band a change is neutral",
+            without="the gate uses its built-in band, not this workload's measured noise",
+        ),
+        Key(
+            m + "inconclusive_bands",
+            _NUMBER,
+            says="a WIN reverted on a reading within this many noise bands under "
+            "its bar is measured once more (2; 0 turns it off)",
+        ),
         Key(m + "secondary_metric", _STR, says="a second axis"),
         Key(m + "secondary_direction", _STR, says="the second axis's direction"),
         Key(m + "secondary_noise_band_pct", _NUMBER, says="the second axis's neutral band"),
@@ -136,8 +160,12 @@ def _measurement_keys() -> list[Key]:
         Key(m + "stability_regression_cap_pct", _NUMBER, says="what a stability fix may cost"),
         Key(m + "stability_collapse_pct", _NUMBER, says="how far below the best counts as the failure"),
         Key(m + "stability_signals", _LIST, says="patterns of a failure in a server log"),
-        Key(m + "bar", _ANY, says="a bar measured on the node, in place of threshold_rel and noise_band_pct: "
-                                   "{from: spread, screens, factor, min_pct}, or true for the defaults"),
+        Key(
+            m + "bar",
+            _ANY,
+            says="a bar measured on the node, in place of threshold_rel and noise_band_pct: "
+            "{from: spread, screens, factor, min_pct}, or true for the defaults",
+        ),
         Key(m + "bench_repeats", _NUMBER, says="replays per measurement"),
         Key(m + "bench_minutes", _NUMBER, says="how long one bench runs, in minutes"),
         Key(m + "count", _NUMBER, says="replays per measurement: an alias of bench_repeats, which wins"),
@@ -151,12 +179,22 @@ def _campaign_keys() -> list[Key]:
         Key(_VALIDATOR, _MAP, REQUIRED, "the scripts that judge a change"),
         Key("validator.bench", _STR, says="the bench script, a path in the pack"),
         Key("validator.correctness", _STR, says="the correctness script, a path in the pack"),
-        Key("validator.protected", _LIST, CRITICAL, "the paths pinned at the start: the agent may not change them",
-            without="nothing is pinned: the agent can edit the bench it is judged by"),
+        Key(
+            "validator.protected",
+            _LIST,
+            CRITICAL,
+            "the paths pinned at the start: the agent may not change them",
+            without="nothing is pinned: the agent can edit the bench it is judged by",
+        ),
         Key("workload", _MAP, REQUIRED, "what kind of thing is optimized"),
         Key("workload.kind", _STR, REQUIRED, "serving, kernel, repro or document"),
-        Key("constraints", _LIST, CRITICAL, "the rules of this kind of campaign, one bullet each in the program",
-            without="the agent reads no rules for this kind of campaign"),
+        Key(
+            "constraints",
+            _LIST,
+            CRITICAL,
+            "the rules of this kind of campaign, one bullet each in the program",
+            without="the agent reads no rules for this kind of campaign",
+        ),
         Key("skills", _LIST, says="the skills the agent may use, in every chapter"),
         Key("opt-out-skills", _LIST, says="default skills the pack drops"),
         Key("lifecycle", _MAP, says="the skills the pack loads, each placed by its own metadata"),
@@ -174,10 +212,18 @@ def _policy_and_tool_keys() -> list[Key]:
     return [
         Key("policy", _MAP, says="pace thresholds and harness rules; the config's policy wins"),
         *_policy_keys(),
-        Key("graphs", _MAP, says="pre-built code knowledge graphs kept current by `graphify update` after each "
-                                 "commit: {name: path_to_graph.json} inside the container"),
-        Key("tools", _MAP, says="helper scripts and commands by name: a value of one word is a path in the pack, "
-                                 "which must be there; one of several words is a command"),
+        Key(
+            "graphs",
+            _MAP,
+            says="pre-built code knowledge graphs kept current by `graphify update` after each "
+            "commit: {name: path_to_graph.json} inside the container",
+        ),
+        Key(
+            "tools",
+            _MAP,
+            says="helper scripts and commands by name: a value of one word is a path in the pack, "
+            "which must be there; one of several words is a command",
+        ),
         Key("plugins", _LIST, RETIRED, instead="load a family's skills by name in lifecycle.load"),
         Key("triggers", _MAP, RETIRED, instead="a trigger skill names its events in its own metadata"),
     ]
@@ -197,9 +243,12 @@ def keys() -> dict[str, Key]:
     if not KEYS:
         KEYS.update({key.path: key for key in _keys()})
         KEYS["policy.accuracy_gate"] = dataclasses.replace(
-            KEYS["policy.accuracy_gate"], level=CRITICAL, only="serving",
+            KEYS["policy.accuracy_gate"],
+            level=CRITICAL,
+            only="serving",
             says="true or false: whether a change to a numerics knob is held to the accuracy check",
-            without="a change to a numerics knob is kept without an accuracy check")
+            without="a change to a numerics knob is kept without an accuracy check",
+        )
     return KEYS
 
 
@@ -277,23 +326,38 @@ KINDS: dict[str, Kind] = {
     "extends.base": Kind(UNREADABLE, "the pack extends a pack that is not there, cannot be read, or is itself"),
     "extends.chain": Kind(UNREADABLE, "the pack extends a pack that extends another: one level only"),
     "extends.schema": Kind(STALE, "the pack and its base state different schemas"),
-    "extends.same": Kind(UNKNOWN, "a derived pack repeats its base: a key with the base's value, a note or a "
-                                  "top-level file with its content, or a list item it adds that the base has"),
-    "extends.item": Kind(UNKNOWN, "a derived pack drops or replaces a list item its base does not have (or that "
-                                  "several of its items begin with), or edits a list in a form that is not add, "
-                                  "prepend, drop and replace: the base's list stays as it is there"),
+    "extends.same": Kind(
+        UNKNOWN,
+        "a derived pack repeats its base: a key with the base's value, a note or a "
+        "top-level file with its content, or a list item it adds that the base has",
+    ),
+    "extends.item": Kind(
+        UNKNOWN,
+        "a derived pack drops or replaces a list item its base does not have (or that "
+        "several of its items begin with), or edits a list in a form that is not add, "
+        "prepend, drop and replace: the base's list stays as it is there",
+    ),
     "key.alias": Kind(UNKNOWN, "a key and its alias say different things"),
     "tools.missing": Kind(UNKNOWN, "a tool the pack names is not there"),
-    "skills.pages_unsearched": Kind(UNKNOWN, "the pack states `lifecycle:` and loads a skill whose pages are a "
-                                             "knowledge package behind `knowledge:search` (`kernels`, `hardware`), "
-                                             "and not the search: its agent reads those pages whole, uncited"),
-    "skills.lane_without_kernels": Kind(UNKNOWN, "the pack's policy asks for a kernel lane (`kernel_lane: "
-                                                 "turns`) and it does not load `kernels`, the skill owed in a "
-                                                 "stretch's first turn: its agent carries kernel plans out "
-                                                 "without the know-how for them"),
-    "skills.owed_nowhere": Kind(UNKNOWN, "the pack loads a skill the agent must use (`owed` in its metadata) only in "
-                                         "chapters where no agent takes a turn in this pack: it could never be "
-                                         "used, so its debt could never be paid"),
+    "skills.pages_unsearched": Kind(
+        UNKNOWN,
+        "the pack states `lifecycle:` and loads a skill whose pages are a "
+        "knowledge package behind `knowledge:search` (`kernels`, `hardware`), "
+        "and not the search: its agent reads those pages whole, uncited",
+    ),
+    "skills.lane_without_kernels": Kind(
+        UNKNOWN,
+        "the pack's policy asks for a kernel lane (`kernel_lane: "
+        "turns`) and it does not load `kernels`, the skill owed in a "
+        "stretch's first turn: its agent carries kernel plans out "
+        "without the know-how for them",
+    ),
+    "skills.owed_nowhere": Kind(
+        UNKNOWN,
+        "the pack loads a skill the agent must use (`owed` in its metadata) only in "
+        "chapters where no agent takes a turn in this pack: it could never be "
+        "used, so its debt could never be paid",
+    ),
     "file.unread": Kind(UNREAD, "a file nothing reads"),
     # what the loader finds today (arbor/pack/loader.py pack_problems)
     "knowledge.dir": Kind(UNRUNNABLE, "knowledge/ is missing", LOADER_TODAY),
@@ -304,25 +368,33 @@ KINDS: dict[str, Kind] = {
     "objective.metric": Kind(UNRUNNABLE, "no objective.metric", LOADER_TODAY),
     "objective.direction": Kind(UNRUNNABLE, "no objective.direction", LOADER_TODAY),
     "workload.kind": Kind(UNRUNNABLE, "a workload kind Arbor does not have", LOADER_TODAY),
-    "dir.results": Kind(UNSAFE, "results/ inside the pack reach every campaign that uses it", LOADER_TODAY,
-                        answer=LOADER_TODAY),
+    "dir.results": Kind(
+        UNSAFE, "results/ inside the pack reach every campaign that uses it", LOADER_TODAY, answer=LOADER_TODAY
+    ),
     "dir.unknown": Kind(UNKNOWN, "a directory Arbor does not know", LOADER_TODAY),
     "skills.shape": Kind(UNRUNNABLE, "skills or opt-out-skills is not a list of names", LOADER_TODAY),
-    "skills.opt_out": Kind(UNKNOWN, "an opt-out of a skill that is not on by default, or one also opted in",
-                           LOADER_TODAY),
+    "skills.opt_out": Kind(
+        UNKNOWN, "an opt-out of a skill that is not on by default, or one also opted in", LOADER_TODAY
+    ),
     "skills.missing": Kind(UNRUNNABLE, "a skill the pack names does not exist", LOADER_TODAY),
     "retired.on": Kind(RETIRED_T, "an `on:` key, which YAML reads as true", LOADER_TODAY),
     "retired.plugins": Kind(RETIRED_T, "plugins:, replaced by lifecycle.load", LOADER_TODAY),
     "retired.triggers": Kind(RETIRED_T, "triggers:, replaced by the skill's own metadata", LOADER_TODAY),
     "lifecycle.both": Kind(UNRUNNABLE, "skills: and lifecycle: together", LOADER_TODAY),
     "lifecycle.shape": Kind(UNRUNNABLE, "lifecycle: is not {load: [names]}", LOADER_TODAY),
-    "lifecycle.skill": Kind(UNRUNNABLE, "a loaded skill is missing, is for developing Arbor, cannot be placed by its "
-                                        "metadata, or has errors of its own", LOADER_TODAY),
-    "component.shape": Kind(UNRUNNABLE, "component: is not a mapping, or its lifecycle has no pack lifecycle to "
-                                        "replace", LOADER_TODAY),
+    "lifecycle.skill": Kind(
+        UNRUNNABLE,
+        "a loaded skill is missing, is for developing Arbor, cannot be placed by its "
+        "metadata, or has errors of its own",
+        LOADER_TODAY,
+    ),
+    "component.shape": Kind(
+        UNRUNNABLE, "component: is not a mapping, or its lifecycle has no pack lifecycle to replace", LOADER_TODAY
+    ),
     "component.unknown": Kind(UNKNOWN, "a component key that is not built", LOADER_TODAY),
-    "profile_before_map": Kind(UNRUNNABLE, "profile_before_map is not true or false, or false without its reason",
-                               (REFUSED, REFUSED)),
+    "profile_before_map": Kind(
+        UNRUNNABLE, "profile_before_map is not true or false, or false without its reason", (REFUSED, REFUSED)
+    ),
 }
 
 
@@ -346,9 +418,13 @@ class Finding:
         return KINDS[self.kind].today[MODES.index(mode)]
 
     def doc(self) -> dict:
-        out = {"kind": self.kind, "type": self.type, "message": self.message,
-               "answer": {mode: self.answer(mode) for mode in MODES},
-               "today": {mode: self.today(mode) for mode in MODES}}
+        out = {
+            "kind": self.kind,
+            "type": self.type,
+            "message": self.message,
+            "answer": {mode: self.answer(mode) for mode in MODES},
+            "today": {mode: self.today(mode) for mode in MODES},
+        }
         if self.key:
             out["key"] = self.key
         if self.fix:
@@ -371,11 +447,17 @@ class Report:
         return [f for f in self.findings if f.answer(mode) == REFUSED]
 
     def doc(self) -> dict:
-        return {"schema": "arbor.pack_check/1", "pack": self.pack, "dir": self.dir, "stated": self.stated,
-                "extends": self.base or None,
-                "read_as": f"{NAME}/{self.read_as}", "current": ID,
-                "ok": {mode: not self.refused(mode) for mode in MODES},
-                "findings": [f.doc() for f in self.findings]}
+        return {
+            "schema": "arbor.pack_check/1",
+            "pack": self.pack,
+            "dir": self.dir,
+            "stated": self.stated,
+            "extends": self.base or None,
+            "read_as": f"{NAME}/{self.read_as}",
+            "current": ID,
+            "ok": {mode: not self.refused(mode) for mode in MODES},
+            "findings": [f.doc() for f in self.findings],
+        }
 
 
 # ── the check ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -414,50 +496,97 @@ def version_findings(doc: dict) -> tuple[list[Finding], str | None, int]:
     """What the pack's ``schema`` says: the findings, the string it stated, and the number it is read as."""
     add = f"add `{SCHEMA_KEY}: {ID}` as the pack's first line"
     if SCHEMA_KEY not in doc:
-        return [Finding("schema.missing", f"this pack does not state its schema; it is read as {NAME}/{UNSTATED}",
-                        SCHEMA_KEY, add)], None, UNSTATED
+        return (
+            [
+                Finding(
+                    "schema.missing",
+                    f"this pack does not state its schema; it is read as {NAME}/{UNSTATED}",
+                    SCHEMA_KEY,
+                    add,
+                )
+            ],
+            None,
+            UNSTATED,
+        )
     stated = doc[SCHEMA_KEY]
     found = STATED.fullmatch(stated) if isinstance(stated, str) else None
     if not found:
-        return [Finding("schema.malformed", f"schema is {stated!r}; it must read {NAME}/<number>, as {ID}",
-                        SCHEMA_KEY, f"write `{SCHEMA_KEY}: {ID}`")], str(stated), UNSTATED
+        return (
+            [
+                Finding(
+                    "schema.malformed",
+                    f"schema is {stated!r}; it must read {NAME}/<number>, as {ID}",
+                    SCHEMA_KEY,
+                    f"write `{SCHEMA_KEY}: {ID}`",
+                )
+            ],
+            str(stated),
+            UNSTATED,
+        )
     number, out = int(found.group(1)), []
     if number > CURRENT:
-        out.append(Finding("schema.future", f"written for {stated}, which this Arbor ({ID}) does not know",
-                           SCHEMA_KEY, f"use an Arbor that reads {stated}, or the pack as it was at {ID}"))
+        out.append(
+            Finding(
+                "schema.future",
+                f"written for {stated}, which this Arbor ({ID}) does not know",
+                SCHEMA_KEY,
+                f"use an Arbor that reads {stated}, or the pack as it was at {ID}",
+            )
+        )
     elif number < CURRENT:
-        out.append(Finding("schema.older", f"written for {stated}; this Arbor reads {ID}", SCHEMA_KEY,
-                           f"bring it to {ID}: fix what this check finds, then state {ID}"))
+        out.append(
+            Finding(
+                "schema.older",
+                f"written for {stated}; this Arbor reads {ID}",
+                SCHEMA_KEY,
+                f"bring it to {ID}: fix what this check finds, then state {ID}",
+            )
+        )
     if next(iter(doc)) != SCHEMA_KEY:
-        out.append(Finding("schema.not_first", "schema is not the pack's first key", SCHEMA_KEY,
-                           "move it to the first line, above name"))
+        out.append(
+            Finding(
+                "schema.not_first",
+                "schema is not the pack's first key",
+                SCHEMA_KEY,
+                "move it to the first line, above name",
+            )
+        )
     return out, stated, min(number, CURRENT) if number >= OLDEST else UNSTATED
 
 
 def _walk_keys(here: dict, prefix: str, known: dict, out: list) -> None:
     """Findings on the keys of ``here``, the mapping at ``prefix``, into ``out``: a key Arbor does not know, one
     nothing reads, one of another kind than Arbor reads; and the same for each mapping below it."""
-    names = [path[len(prefix):] for path in known
-             if path.startswith(prefix) and "." not in path[len(prefix):]]
+    names = [path[len(prefix) :] for path in known if path.startswith(prefix) and "." not in path[len(prefix) :]]
     for name, value in here.items():
         path = f"{prefix}{name}"
         if not isinstance(name, str):
-            continue    # YAML's `on:` (true), which the loader reports as retired
+            continue  # YAML's `on:` (true), which the loader reports as retired
         key = known.get(path)
         if key is None:
             near = difflib.get_close_matches(name, names, n=1, cutoff=0.7)
-            out.append(Finding("key.unknown", f"`{path}` is not a key Arbor reads" +
-                               (f"; did you mean `{prefix}{near[0]}`?" if near else ""), path,
-                               "remove it, or correct its name: a key Arbor does not know does nothing"))
+            out.append(
+                Finding(
+                    "key.unknown",
+                    f"`{path}` is not a key Arbor reads" + (f"; did you mean `{prefix}{near[0]}`?" if near else ""),
+                    path,
+                    "remove it, or correct its name: a key Arbor does not know does nothing",
+                )
+            )
             continue
         if key.level == UNREAD_KEY:
-            out.append(Finding("key.unread", f"nothing reads `{path}` ({key.says})", path,
-                               "keep it as a note for now: a later schema defines or retires it"))
+            out.append(
+                Finding(
+                    "key.unread",
+                    f"nothing reads `{path}` ({key.says})",
+                    path,
+                    "keep it as a note for now: a later schema defines or retires it",
+                )
+            )
         if key.level == RETIRED:
-            continue    # the loader reports it, with what replaces it
+            continue  # the loader reports it, with what replaces it
         if not _holds(value, key.kind):
-            out.append(Finding("key.type", f"`{path}` holds {type(value).__name__}; Arbor reads a {key.kind}",
-                               path))
+            out.append(Finding("key.type", f"`{path}` holds {type(value).__name__}; Arbor reads a {key.kind}", path))
         elif isinstance(value, dict) and path in _maps():
             _walk_keys(value, f"{path}.", known, out)
 
@@ -471,13 +600,24 @@ def _critical_findings(doc: dict, known: dict) -> list[Finding]:
             continue
         value, there = _at(doc, key.path)
         if not there or (_empty(value) and not isinstance(value, bool)):
-            out.append(Finding("key.critical", f"`{key.path}` is {'empty' if there else 'missing'}: {key.without}",
-                               key.path, f"state `{key.path}` ({key.says})"))
+            out.append(
+                Finding(
+                    "key.critical",
+                    f"`{key.path}` is {'empty' if there else 'missing'}: {key.without}",
+                    key.path,
+                    f"state `{key.path}` ({key.says})",
+                )
+            )
     repeats, alias = (_at(doc, f"objective.measurement.{name}")[0] for name in REPEATS)
     if repeats is not None and alias is not None and repeats != alias:
-        out.append(Finding("key.alias", f"`objective.measurement.{REPEATS[1]}` ({alias}) is an alias of "
-                                        f"`{REPEATS[0]}` ({repeats}), which wins", f"objective.measurement.{REPEATS[1]}",
-                           f"remove `{REPEATS[1]}`, or make the two agree"))
+        out.append(
+            Finding(
+                "key.alias",
+                f"`objective.measurement.{REPEATS[1]}` ({alias}) is an alias of `{REPEATS[0]}` ({repeats}), which wins",
+                f"objective.measurement.{REPEATS[1]}",
+                f"remove `{REPEATS[1]}`, or make the two agree",
+            )
+        )
     return out
 
 
@@ -486,16 +626,32 @@ def _skills_findings(doc: dict) -> list[Finding]:
     stated = skills_stated(doc)
     load = "load the skills the campaign needs in `lifecycle: {load: [...]}`"
     if stated == EMPTY:
-        return [Finding("skills.empty", f"the pack states that it loads no skills: {SKILLS_WITHOUT}, by its own "
-                                        "statement", SKILLS[0])]
+        return [
+            Finding(
+                "skills.empty",
+                f"the pack states that it loads no skills: {SKILLS_WITHOUT}, by its own statement",
+                SKILLS[0],
+            )
+        ]
     if stated == NOT_PROVIDED and _states_current(doc):
-        return [Finding("skills.not_provided",
-                        f"the pack says nothing about its skills ({SKILLS_WITHOUT}), and nobody decided that",
-                        SKILLS[0], f"{load}, or state that it loads none: `lifecycle: {{load: []}}`")]
+        return [
+            Finding(
+                "skills.not_provided",
+                f"the pack says nothing about its skills ({SKILLS_WITHOUT}), and nobody decided that",
+                SKILLS[0],
+                f"{load}, or state that it loads none: `lifecycle: {{load: []}}`",
+            )
+        ]
     if stated == NOT_PROVIDED:
-        return [Finding("key.critical", f"the pack names no skills: {SKILLS_WITHOUT}. A pack that states its "
-                                        "schema and says nothing about its skills is refused", SKILLS[0],
-                        f"{load}, or state that it loads none: `lifecycle: {{load: []}}`")]
+        return [
+            Finding(
+                "key.critical",
+                f"the pack names no skills: {SKILLS_WITHOUT}. A pack that states its "
+                "schema and says nothing about its skills is refused",
+                SKILLS[0],
+                f"{load}, or state that it loads none: `lifecycle: {{load: []}}`",
+            )
+        ]
     return []
 
 
@@ -538,10 +694,16 @@ def search_findings(doc: dict) -> list[Finding]:
     load = stated.get("load") if isinstance(stated, dict) else None
     if not isinstance(load, list) or SEARCH_SKILL in load:
         return []
-    return [Finding("skills.pages_unsearched",
-                    f"`{name}` points at pages that are behind `{SEARCH_SKILL}`, which this pack does not load",
-                    _LIFECYCLE_LOAD, f"load `{SEARCH_SKILL}` too, as packs/serving-knowledge does")
-            for name in load if name in PAGES_BEHIND_SEARCH]
+    return [
+        Finding(
+            "skills.pages_unsearched",
+            f"`{name}` points at pages that are behind `{SEARCH_SKILL}`, which this pack does not load",
+            _LIFECYCLE_LOAD,
+            f"load `{SEARCH_SKILL}` too, as packs/serving-knowledge does",
+        )
+        for name in load
+        if name in PAGES_BEHIND_SEARCH
+    ]
 
 
 #: The skill owed in a kernel lane's first turn (its metadata's ``owed: [lane]``).
@@ -554,6 +716,7 @@ def lane_findings(doc: dict) -> list[Finding]:
     skill. A pack in the older ``skills:`` form, or one that names no skills, is not found, as ``search_findings``
     leaves it: only a load list says what a chapter's agent is given."""
     from arbor import stretch
+
     policy = doc.get("policy")
     if not isinstance(policy, dict) or str(policy.get(stretch.KNOB) or "").strip().lower() != stretch.TURNS:
         return []
@@ -562,11 +725,16 @@ def lane_findings(doc: dict) -> list[Finding]:
     where = _LIFECYCLE_LOAD
     if not isinstance(load, list) or LANE_SKILL in load:
         return []
-    return [Finding("skills.lane_without_kernels",
-                    f"`policy.{stretch.KNOB}: {stretch.TURNS}` and `{LANE_SKILL}` is not in `{where}`: a stretch's "
-                    f"first turn owes nothing, and the agent picks the kernel know-how up by its description alone",
-                    where, f"load `{LANE_SKILL}` too (with `hardware` and `{SEARCH_SKILL}`), as packs/agentx does; "
-                           f"or state `{stretch.KNOB}: {stretch.OFF}`")]
+    return [
+        Finding(
+            "skills.lane_without_kernels",
+            f"`policy.{stretch.KNOB}: {stretch.TURNS}` and `{LANE_SKILL}` is not in `{where}`: a stretch's "
+            f"first turn owes nothing, and the agent picks the kernel know-how up by its description alone",
+            where,
+            f"load `{LANE_SKILL}` too (with `hardware` and `{SEARCH_SKILL}`), as packs/agentx does; "
+            f"or state `{stretch.KNOB}: {stretch.OFF}`",
+        )
+    ]
 
 
 def owed_findings(pack_dir, doc: dict) -> list[Finding]:
@@ -579,17 +747,22 @@ def owed_findings(pack_dir, doc: dict) -> list[Finding]:
         return []
     from arbor import skillcheck
     from arbor.lifecycle import owed
+
     try:
         lost = owed.never_paid(load, skillcheck.find(Path(pack_dir).resolve().parent.parent))
     except Exception:  # skills that do not resolve are the start's to refuse, not this finding's
         log.debug("the skills a pack owes were not resolved", exc_info=True)
         return []
-    return [Finding("skills.owed_nowhere",
-                    f"`{entry['skill']}` must be used by the agent of {', '.join(entry['chapters'])}, and no agent "
-                    "takes a turn there in this pack",
-                    _LIFECYCLE_LOAD,
-                    "load a skill that runs in one of those chapters, or correct the skill's `chapters`")
-            for entry in lost]
+    return [
+        Finding(
+            "skills.owed_nowhere",
+            f"`{entry['skill']}` must be used by the agent of {', '.join(entry['chapters'])}, and no agent "
+            "takes a turn there in this pack",
+            _LIFECYCLE_LOAD,
+            "load a skill that runs in one of those chapters, or correct the skill's `chapters`",
+        )
+        for entry in lost
+    ]
 
 
 def _manifest(path: Path) -> tuple[dict | None, str]:
@@ -603,15 +776,23 @@ def _manifest(path: Path) -> tuple[dict | None, str]:
 
 def _file_findings(doc: dict, dirs: list) -> list[Finding]:
     """Files of the pack (and of its base) that nothing reads, and tools that name a path neither has."""
-    found = [Finding("file.unread", f"nothing reads {name} ({says})", name)
-             for name, says in UNREAD_FILES.items() if any((d / name).is_file() for d in dirs)]
+    found = [
+        Finding("file.unread", f"nothing reads {name} ({says})", name)
+        for name, says in UNREAD_FILES.items()
+        if any((d / name).is_file() for d in dirs)
+    ]
     tools = doc.get("tools")
     if isinstance(tools, dict):
-        found += [Finding("tools.missing", f"`tools.{name}` names {path}, which is not in the pack",
-                          f"tools.{name}", "correct the path, or remove the tool")
-                  for name, path in tools.items()
-                  if isinstance(path, str) and not path.split()[1:]
-                  and not any((d / path).exists() for d in dirs)]
+        found += [
+            Finding(
+                "tools.missing",
+                f"`tools.{name}` names {path}, which is not in the pack",
+                f"tools.{name}",
+                "correct the path, or remove the tool",
+            )
+            for name, path in tools.items()
+            if isinstance(path, str) and not path.split()[1:] and not any((d / path).exists() for d in dirs)
+        ]
     return found
 
 
@@ -635,10 +816,14 @@ def check(pack_dir, allow_results: bool = False) -> Report:
     report.base = resolved.base
     report.findings += resolved.findings
     own, doc = doc, resolved.doc
-    missing = [key.path for key in keys().values() if key.level == REQUIRED and "." not in key.path
-               and key.path not in (own if key.path in OWN_KEYS else doc)]
-    report.findings += [Finding("key.required", f"`{name}` is missing: Arbor cannot load the pack", name)
-                        for name in missing]
+    missing = [
+        key.path
+        for key in keys().values()
+        if key.level == REQUIRED and "." not in key.path and key.path not in (own if key.path in OWN_KEYS else doc)
+    ]
+    report.findings += [
+        Finding("key.required", f"`{name}` is missing: Arbor cannot load the pack", name) for name in missing
+    ]
     report.findings += key_findings(doc)
     dirs = [pack_dir, *([resolved.base_dir] if resolved.base_dir else [])]
     report.findings += _file_findings(doc, dirs)
@@ -646,11 +831,15 @@ def check(pack_dir, allow_results: bool = False) -> Report:
     report.findings += search_findings(doc)
     report.findings += lane_findings(doc)
     unusable = any(f.type == UNREADABLE for f in resolved.findings)
-    if not missing and not unusable and all(isinstance(doc[name], dict)
-                                             for name in ("objective", _VALIDATOR, "workload")):
+    if (
+        not missing
+        and not unusable
+        and all(isinstance(doc[name], dict) for name in ("objective", _VALIDATOR, "workload"))
+    ):
         pack = loader.load_pack(pack_dir)
-        report.findings += [Finding(kind, message) for kind, message
-                            in loader.pack_problems(pack, allow_results=allow_results)]
+        report.findings += [
+            Finding(kind, message) for kind, message in loader.pack_problems(pack, allow_results=allow_results)
+        ]
     return report
 
 
@@ -660,7 +849,7 @@ def packs(root) -> list[Path]:
     was never counted there."""
     found: dict[Path, Path] = {}
     entries = sorted((Path(root) / "packs").iterdir(), key=lambda p: (p.is_symlink(), p.name))
-    for p in entries:                               # the directories first, so a link never takes a pack's place
+    for p in entries:  # the directories first, so a link never takes a pack's place
         if (p / MANIFEST).is_file():
             found.setdefault(p.resolve(), p)
     return sorted(found.values())
@@ -686,8 +875,9 @@ def _item(items: list, text) -> int | None:
     """Where ``text`` is in ``items``: the item equal to it, else the only one that begins with it."""
     if text in items:
         return items.index(text)
-    begins = [i for i, item in enumerate(items) if isinstance(item, str) and isinstance(text, str)
-              and item.startswith(text)]
+    begins = [
+        i for i, item in enumerate(items) if isinstance(item, str) and isinstance(text, str) and item.startswith(text)
+    ]
     return begins[0] if len(begins) == 1 else None
 
 
@@ -769,8 +959,11 @@ def _leaves(doc: dict, prefix: str = "") -> dict[str, object]:
 
 def _pack_files(pack_dir: Path) -> dict[str, Path]:
     """Every file of a pack but its ``pack.yaml``, by its path in the pack."""
-    return {p.relative_to(pack_dir).as_posix(): p for p in sorted(pack_dir.rglob("*"))
-            if p.is_file() and p.name != MANIFEST and "__pycache__" not in p.parts}
+    return {
+        p.relative_to(pack_dir).as_posix(): p
+        for p in sorted(pack_dir.rglob("*"))
+        if p.is_file() and p.name != MANIFEST and "__pycache__" not in p.parts
+    }
 
 
 def _refused(own: dict, kind: str, message: str, fix: str = "") -> Resolved:
@@ -783,23 +976,33 @@ def _base_of(pack_dir: Path, own: dict) -> dict | Resolved:
     is named wrongly, is the pack itself, cannot be read, is no mapping, or extends another."""
     name = own[EXTENDS]
     if not isinstance(name, str) or not name.strip() or "/" in name or "\\" in name or name in (".", ".."):
-        return _refused(own, _EXTENDS_BASE,
-                        f"`{EXTENDS}` is {name!r}: it names a pack beside this one, by its directory",
-                        f"write `{EXTENDS}: <the base pack's name>`")
+        return _refused(
+            own,
+            _EXTENDS_BASE,
+            f"`{EXTENDS}` is {name!r}: it names a pack beside this one, by its directory",
+            f"write `{EXTENDS}: <the base pack's name>`",
+        )
     base_dir = pack_dir.parent / name
     if base_dir.resolve() == pack_dir.resolve():
         return _refused(own, _EXTENDS_BASE, f"the pack extends itself (`{EXTENDS}: {name}`)")
     try:
         base = yaml.safe_load((base_dir / MANIFEST).read_text())
     except (OSError, yaml.YAMLError) as exc:
-        return _refused(own, _EXTENDS_BASE, f"the pack extends `{name}`, which cannot be read ({type(exc).__name__}: "
-                                             f"{base_dir / MANIFEST})", "name a pack that is beside this one")
+        return _refused(
+            own,
+            _EXTENDS_BASE,
+            f"the pack extends `{name}`, which cannot be read ({type(exc).__name__}: {base_dir / MANIFEST})",
+            "name a pack that is beside this one",
+        )
     if not isinstance(base, dict):
         return _refused(own, _EXTENDS_BASE, f"the pack extends `{name}`, whose {MANIFEST} is not a mapping")
     if EXTENDS in base:
-        return _refused(own, "extends.chain",
-                        f"the pack extends `{name}`, which extends `{base[EXTENDS]}`: one level only",
-                        f"extend `{base[EXTENDS]}` and state what `{name}` adds, or make `{name}` whole")
+        return _refused(
+            own,
+            "extends.chain",
+            f"the pack extends `{name}`, which extends `{base[EXTENDS]}`: one level only",
+            f"extend `{base[EXTENDS]}` and state what `{name}` adds, or make `{name}` whole",
+        )
     return base
 
 
@@ -808,14 +1011,30 @@ def _same_as_base(own: dict, base: dict, over: dict) -> list[Finding]:
     name = own[EXTENDS]
     findings: list[Finding] = []
     if own.get(SCHEMA_KEY) != base.get(SCHEMA_KEY):
-        findings.append(Finding("extends.schema", f"the pack states {own.get(SCHEMA_KEY) or 'no schema'}, and its "
-                                                  f"base `{name}` {base.get(SCHEMA_KEY) or 'none'}", EXTENDS,
-                                "bring both to the same schema"))
+        findings.append(
+            Finding(
+                "extends.schema",
+                f"the pack states {own.get(SCHEMA_KEY) or 'no schema'}, and its "
+                f"base `{name}` {base.get(SCHEMA_KEY) or 'none'}",
+                EXTENDS,
+                "bring both to the same schema",
+            )
+        )
     theirs = _leaves(base)
-    same = sorted(path for path, value in _leaves(over).items()
-                  if path not in OWN_KEYS and value is not None and path in theirs and theirs[path] == value)
-    findings += [Finding(_EXTENDS_SAME, f"`{path}` has the value its base `{name}` gives it", path,
-                         "leave it out: the base's value is the pack's") for path in same]
+    same = sorted(
+        path
+        for path, value in _leaves(over).items()
+        if path not in OWN_KEYS and value is not None and path in theirs and theirs[path] == value
+    )
+    findings += [
+        Finding(
+            _EXTENDS_SAME,
+            f"`{path}` has the value its base `{name}` gives it",
+            path,
+            "leave it out: the base's value is the pack's",
+        )
+        for path in same
+    ]
     return findings
 
 
@@ -827,17 +1046,30 @@ def _miss_findings(misses: list, name: str) -> list[Finding]:
         said = " ".join(str(item).split())
         said = said if len(said) <= 80 else said[:77] + "..."
         if edit == _ADD:
-            findings.append(Finding(_EXTENDS_SAME, f"`{path}` adds an item its base `{name}` has: {said}", path,
-                                    "leave it out"))
+            findings.append(
+                Finding(_EXTENDS_SAME, f"`{path}` adds an item its base `{name}` has: {said}", path, "leave it out")
+            )
         elif edit == "shape":
-            findings.append(Finding("extends.item", f"`{path}` edits its base's list in a form that is not "
-                                                    "`add: [...]`, `prepend: [...]`, `drop: [...]`, "
-                                                    "`replace: {item: new item}`", path,
-                                    "write `replace` as a mapping and the others as lists"))
+            findings.append(
+                Finding(
+                    "extends.item",
+                    f"`{path}` edits its base's list in a form that is not "
+                    "`add: [...]`, `prepend: [...]`, `drop: [...]`, "
+                    "`replace: {item: new item}`",
+                    path,
+                    "write `replace` as a mapping and the others as lists",
+                )
+            )
         else:
-            findings.append(Finding("extends.item", f"`{path}` would {edit} an item its base `{name}` does not have, "
-                                                    f"or that several of its items begin with: {said}", path,
-                                    "name the item whole, or by a beginning only it has"))
+            findings.append(
+                Finding(
+                    "extends.item",
+                    f"`{path}` would {edit} an item its base `{name}` does not have, "
+                    f"or that several of its items begin with: {said}",
+                    path,
+                    "name the item whole, or by a beginning only it has",
+                )
+            )
     return findings
 
 
@@ -845,11 +1077,18 @@ def _same_files(pack_dir: Path, base_dir: Path, name: str) -> list[Finding]:
     """A file of the pack that is its base's, byte for byte. Only where Arbor reads the file through the base: a
     script beside scripts that call it stays (CODE_DIRS)."""
     mine, base_files = _pack_files(pack_dir), _pack_files(base_dir)
-    return [Finding(_EXTENDS_SAME, f"{rel} is the same file as its base `{name}`'s", rel,
-                    "remove it: the base's file is the pack's")
-            for rel, path in mine.items()
-            if rel.split("/")[0] not in CODE_DIRS and rel in base_files
-            and path.read_bytes() == base_files[rel].read_bytes()]
+    return [
+        Finding(
+            _EXTENDS_SAME,
+            f"{rel} is the same file as its base `{name}`'s",
+            rel,
+            "remove it: the base's file is the pack's",
+        )
+        for rel, path in mine.items()
+        if rel.split("/")[0] not in CODE_DIRS
+        and rel in base_files
+        and path.read_bytes() == base_files[rel].read_bytes()
+    ]
 
 
 def resolve(pack_dir, own: dict | None = None) -> Resolved:
@@ -886,7 +1125,7 @@ def origins(pack_dir) -> dict:
     def origin(path: str) -> str:
         if path in own or not resolved.base:
             return pack_dir.name
-        if any(mine.startswith(f"{path}.") for mine in own):      # a list of the base's, edited by the pack
+        if any(mine.startswith(f"{path}.") for mine in own):  # a list of the base's, edited by the pack
             return f"{resolved.base}, edited by {pack_dir.name}"
         return resolved.base
 
@@ -895,10 +1134,18 @@ def origins(pack_dir) -> dict:
     if resolved.base_dir:
         for rel in _pack_files(resolved.base_dir):
             files.setdefault(rel, resolved.base)
-    return {"pack": pack_dir.name, "extends": resolved.base or None, "manifest": resolved.doc, "keys": keys_from,
-            "files": dict(sorted(files.items())), "removed": sorted(p for p, v in own.items() if v is None)}
+    return {
+        "pack": pack_dir.name,
+        "extends": resolved.base or None,
+        "manifest": resolved.doc,
+        "keys": keys_from,
+        "files": dict(sorted(files.items())),
+        "removed": sorted(p for p, v in own.items() if v is None),
+    }
+
 
 # ── what the code reads through the definition ───────────────────────────────────────────────────────────────────────
+
 
 def bench_repeats(measurement: dict | None, config: dict | None = None) -> int:
     """Replays per measurement: the pack's ``bench_repeats``, else the config's, else the pack's ``count`` (the alias
@@ -918,8 +1165,11 @@ def start(pack_dir, mode: str, allow_results: bool = False) -> tuple[list[str], 
     ``mode`` (``component`` or ``standalone``)."""
     report = check(pack_dir, allow_results=allow_results)
     refused = [f.message for f in report.findings if f.answer(mode) == REFUSED]
-    warnings = [f"pack {report.pack}: {f.message}" + (f" ({f.fix})" if f.fix else "")
-                for f in report.findings if f.answer(mode) == WARNING]
+    warnings = [
+        f"pack {report.pack}: {f.message}" + (f" ({f.fix})" if f.fix else "")
+        for f in report.findings
+        if f.answer(mode) == WARNING
+    ]
     return list(dict.fromkeys(refused)), list(dict.fromkeys(warnings))
 
 

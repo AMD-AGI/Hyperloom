@@ -14,9 +14,11 @@ from arbor.execute.workspace import HOST
 from arbor.tests.test_directions import MAP3, _campaign, _state
 from arbor.tests.test_kept import _files, _git, _identity, _iteration, _world  # noqa: F401 - _identity is a fixture
 
-CLOSE_ALL = ('DIRECTION: {"id": "m-a", "status": "done", "why": "it 2 KEEP"}\n'
-             'DIRECTION: {"id": "m-b", "status": "killed", "why": "it 3"}\n'
-             'DIRECTION: {"id": "m-r", "status": "plan", "why": "reports/plan-r.md"}')
+CLOSE_ALL = (
+    'DIRECTION: {"id": "m-a", "status": "done", "why": "it 2 KEEP"}\n'
+    'DIRECTION: {"id": "m-b", "status": "killed", "why": "it 3"}\n'
+    'DIRECTION: {"id": "m-r", "status": "plan", "why": "reports/plan-r.md"}'
+)
 
 
 def _session(tmp_path):
@@ -31,32 +33,41 @@ def _session(tmp_path):
     _iteration(ws, 2, "m-a fused norm", {"norm.py": "fused\n"})
     kept.after_pass(HOST, config, session, 2, {"decision": "KEEP"})
     _iteration(ws, 3, "m-b fp8 o-proj", {"oproj.py": "fp8\n"})
-    kept.after_pass(HOST, config, session, 3, {"decision": "INVALID", "change": "m-b fp8 o-proj",
-                                               "claim_class": "B", "reason": "bench never ran"})
+    kept.after_pass(
+        HOST,
+        config,
+        session,
+        3,
+        {"decision": "INVALID", "change": "m-b fp8 o-proj", "claim_class": "B", "reason": "bench never ran"},
+    )
     s.iteration = 3
     return config, ws, session, c, s
 
 
 def test_an_exhausted_map_revisits_the_change_before_its_round_closes(tmp_path):
     config, ws, session, c, s = _session(tmp_path)
-    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True) is None          # directions still open
+    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True) is None  # directions still open
     d.apply_output(d.Run(c, s, session), CLOSE_ALL, 4)
     s.iteration = 4
-    assert revisit.arm(revisit.Where(HOST, config, session), 5, s, False) is None         # no time for it
+    assert revisit.arm(revisit.Where(HOST, config, session), 5, s, False) is None  # no time for it
     doc = revisit.arm(revisit.Where(HOST, config, session), 5, s, True)
     assert (doc["iteration"], doc["of"], doc["accepted"]) == (5, 3, False)
-    assert d.advance(c, s, session) == "revisit"                           # the round waits
+    assert d.advance(c, s, session) == "revisit"  # the round waits
     assert d.load(session)[0]["phase"] == "active"
     assert "This iteration is a revisit" in d.render(d.load(session)[0], s, c)
     brief = revisit.apply(HOST, config, session, 5)
     assert "revisit of iteration 3: m-b fp8 o-proj" in brief and "INTENT: WIN" in brief
     assert _files(ws)["oproj.py"] == "fp8\n" and "oproj.py" in _git(ws, "status", "--porcelain")
     _iteration(ws, 5, "revisit of iteration 3: m-b fp8 o-proj", {})
-    assert revisit.close(session, 5, {"decision": "KEEP", "metric": 101.5}) == \
-        {"iteration": 5, "decision": "KEEP", "metric": 101.5, "reason": ""}
+    assert revisit.close(session, 5, {"decision": "KEEP", "metric": 101.5}) == {
+        "iteration": 5,
+        "decision": "KEEP",
+        "metric": 101.5,
+        "reason": "",
+    }
     assert revisit.armed(session) is None and revisit.pending(session) == []
     s.iteration = 5
-    assert revisit.arm(revisit.Where(HOST, config, session), 6, s, True) is None          # each change once
+    assert revisit.arm(revisit.Where(HOST, config, session), 6, s, True) is None  # each change once
     assert d.advance(c, s, session) is None and d.load(session)[0]["phase"] == "updating"
 
 
@@ -64,12 +75,20 @@ def test_changes_whose_one_reading_settled_nothing_wait_behind_the_not_measured_
     config, ws, session, c, s = _session(tmp_path)
     for n, change, delta in ((4, "m-a split-k", 0.2), (5, "m-a wider tile", 0.7)):
         _iteration(ws, n, change, {f"k{n}.py": "v\n"})
-        kept.note_invalid(HOST, config, session, kept.Invalid(
-            n, {"change": change, "claim_class": "B", "reason": "short of the bar"},
-            extra={"inconclusive": {"delta_pct": delta, "band_pct": 1.0, "bands": 2.0, "metric": 100.5}}))
+        kept.note_invalid(
+            HOST,
+            config,
+            session,
+            kept.Invalid(
+                n,
+                {"change": change, "claim_class": "B", "reason": "short of the bar"},
+                extra={"inconclusive": {"delta_pct": delta, "band_pct": 1.0, "bands": 2.0, "metric": 100.5}},
+            ),
+        )
         kept.after_pass(HOST, config, session, n, {"decision": "REVERT"})
     assert [e["iteration"] for e in revisit.pending(session)] == [3, 5, 4], (
-        "the NOT MEASURED change first; then the larger first reading")
+        "the NOT MEASURED change first; then the larger first reading"
+    )
     assert "k4.py" not in _files(ws) and "k5.py" not in _files(ws), "each reverted, its note kept"
     d.apply_output(d.Run(c, s, session), CLOSE_ALL, 6)
     s.iteration = 6
@@ -81,7 +100,9 @@ def test_changes_whose_one_reading_settled_nothing_wait_behind_the_not_measured_
     assert doc["of"] == 5 and doc["inconclusive"]["delta_pct"] == 0.7
     assert d.advance(c, s, session) == "revisit"
     brief = revisit.apply(HOST, config, session, 8)
-    assert "read +0.70% against the kept tree, close under the bar" in brief and "the two readings' mean decides" in brief
+    assert (
+        "read +0.70% against the kept tree, close under the bar" in brief and "the two readings' mean decides" in brief
+    )
     assert "NOT MEASURED" not in brief and _files(ws)["k5.py"] == "v\n"
 
 
@@ -90,12 +111,16 @@ def test_where_no_map_round_closes_the_revisit_comes_in_the_last_iterations_that
     round to close: nothing brought their NOT MEASURED changes back. They are measured in the run's last iterations."""
     config, ws, session, c, s = _session(tmp_path)
     assert not revisit.never_closes(session), "a map with rounds brings the revisit itself"
-    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True, last=True) is None, "so its last iterations do not"
+    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True, last=True) is None, (
+        "so its last iterations do not"
+    )
     doc = d.load(session)[0]
     doc["scope"] = "lane"
     d.save(session, doc)
     assert revisit.never_closes(session)
-    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True, last=False) is None, "not yet the last that fit"
+    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True, last=False) is None, (
+        "not yet the last that fit"
+    )
     armed = revisit.arm(revisit.Where(HOST, config, session), 4, s, True, last=True)
     assert (armed["iteration"], armed["of"], armed["accepted"]) == (4, 3, True), "its own iteration: no round holds it"
     brief = revisit.apply(HOST, config, session, 4)
@@ -109,11 +134,20 @@ def test_where_no_map_round_closes_the_revisit_comes_in_the_last_iterations_that
 def test_what_the_queue_still_holds_is_said_to_whoever_takes_the_session_on(tmp_path):
     config, ws, session, c, s = _session(tmp_path)
     _iteration(ws, 4, "m-a split-k", {"k4.py": "v\n"})
-    kept.note_invalid(HOST, config, session, kept.Invalid(
-        4, {"change": "m-a split-k", "claim_class": "B", "reason": "short"},
-        extra={"inconclusive": {"delta_pct": 0.4, "band_pct": 1.0, "bands": 2.0, "metric": 100.4}}))
-    assert revisit.left(session) == [{"iteration": 3, "change": "m-b fp8 o-proj", "why": "not_measured"},
-                                     {"iteration": 4, "change": "m-a split-k", "why": "inconclusive"}]
+    kept.note_invalid(
+        HOST,
+        config,
+        session,
+        kept.Invalid(
+            4,
+            {"change": "m-a split-k", "claim_class": "B", "reason": "short"},
+            extra={"inconclusive": {"delta_pct": 0.4, "band_pct": 1.0, "bands": 2.0, "metric": 100.4}},
+        ),
+    )
+    assert revisit.left(session) == [
+        {"iteration": 3, "change": "m-b fp8 o-proj", "why": "not_measured"},
+        {"iteration": 4, "change": "m-a split-k", "why": "inconclusive"},
+    ]
     assert revisit.left(session, limit=1) == [{"iteration": 3, "change": "m-b fp8 o-proj", "why": "not_measured"}]
 
 
@@ -134,7 +168,7 @@ def test_a_revisit_not_measured_again_is_not_revisited_again(tmp_path):
 
 def test_a_change_that_no_longer_applies_or_a_probe_is_passed_over(tmp_path):
     config, ws, session, c, s = _session(tmp_path)
-    _iteration(ws, 4, "m-c another o-proj", {"oproj.py": "bf16\n"})   # the kept tree now has its own oproj.py
+    _iteration(ws, 4, "m-c another o-proj", {"oproj.py": "bf16\n"})  # the kept tree now has its own oproj.py
     kept.after_pass(HOST, config, session, 4, {"decision": "KEEP"})
     _iteration(ws, 5, "learn", {"probe.py": "p\n"})
     kept.after_pass(HOST, config, session, 5, {"decision": "INVALID", "claim_class": "PROBE"})
@@ -149,8 +183,8 @@ def test_an_armed_revisit_a_pass_did_not_close_is_tried_twice_then_closed(tmp_pa
     config, ws, session, c, s = _session(tmp_path)
     d.apply_output(d.Run(c, s, session), CLOSE_ALL, 4)
     assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True)["attempts"] == 1
-    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True)["attempts"] == 2   # the pass raised: once more
-    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True) is None            # and then no more
+    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True)["attempts"] == 2  # the pass raised: once more
+    assert revisit.arm(revisit.Where(HOST, config, session), 4, s, True) is None  # and then no more
     [entry] = json.loads((session / kept.INVALIDS).read_text())
     assert entry["revisit"]["decision"] == "not finished"
 
@@ -158,9 +192,9 @@ def test_an_armed_revisit_a_pass_did_not_close_is_tried_twice_then_closed(tmp_pa
 def test_the_time_left_must_fit_the_next_iteration():
     s = _state(5, [{"iteration": i, "decision": "REVERT", "wall_s": 1200.0, "ts": i} for i in range(1, 6)])
     assert revisit.time_fits(s, None, 0.0, now=1e9)[0]
-    ok, line = revisit.time_fits(s, 120, start_time=0.0, now=60 * 60.0)          # 60 min left
+    ok, line = revisit.time_fits(s, 120, start_time=0.0, now=60 * 60.0)  # 60 min left
     assert ok and "60 min left" in line
-    assert not revisit.time_fits(s, 120, start_time=0.0, now=110 * 60.0)[0]       # 10 min left, 23 min est
+    assert not revisit.time_fits(s, 120, start_time=0.0, now=110 * 60.0)[0]  # 10 min left, 23 min est
 
 
 def _noted(session):
@@ -188,8 +222,13 @@ def test_bytecode_and_scratch_stay_out_of_a_change_so_a_baseline_that_tracks_byt
     _iteration(ws, 4, "m-c the image's bytecode", {pyc: "v1\n"})
     kept.after_pass(HOST, config, session, 4, {"decision": "KEEP"})
     _iteration(ws, 5, "m-c wider tile", {"tile.py": "wide\n", pyc: "v2\n", "run.log": "(APIServer pid=1) INFO \n"})
-    kept.after_pass(HOST, config, session, 5, {"decision": "INVALID", "change": "m-c wider tile", "claim_class": "B",
-                                               "reason": "bench never ran"})
+    kept.after_pass(
+        HOST,
+        config,
+        session,
+        5,
+        {"decision": "INVALID", "change": "m-c wider tile", "claim_class": "B", "reason": "bench never ran"},
+    )
     patch = (session / _noted(session)[5]["patches"][str(ws)]).read_text()
     assert "tile.py" in patch and ".pyc" not in patch and "run.log" not in patch
     _iteration(ws, 6, "m-c another norm", {"norm2.py": "n\n", pyc: "v3\n"})
@@ -219,7 +258,7 @@ def test_a_note_without_its_patch_is_read_from_its_commit_and_passed_over_when_t
     doc[0].pop("patches")
     (session / kept.INVALIDS).write_text(json.dumps(doc))
     shutil.rmtree(session / kept.PATCHES)
-    assert revisit._patches(revisit.Where(HOST, config, session), doc[0])[0][1].endswith(b"+fp8\n")       # from the commit
+    assert revisit._patches(revisit.Where(HOST, config, session), doc[0])[0][1].endswith(b"+fp8\n")  # from the commit
     shutil.rmtree(ws / ".git")
     _git(ws, "init", "-q")
     _git(ws, "add", "-A")
@@ -246,18 +285,26 @@ def test_a_change_goes_back_byte_for_byte(tmp_path):
     raw = b"bar = 'a\rb'\r\nname = '\xff\xfe'  \n"
     (ws / "odd.py").write_bytes(raw)
     _iteration(ws, 4, "m-c odd bytes", {})
-    kept.after_pass(HOST, config, session, 4, {"decision": "INVALID", "change": "m-c odd bytes", "claim_class": "B",
-                                               "reason": "bench never ran"})
+    kept.after_pass(
+        HOST,
+        config,
+        session,
+        4,
+        {"decision": "INVALID", "change": "m-c odd bytes", "claim_class": "B", "reason": "bench never ran"},
+    )
     assert not (ws / "odd.py").exists()
     assert _revisited(config, session, c, s, 6)["of"] == 4
     assert (ws / "odd.py").read_bytes() == raw
 
 
 def test_why_a_change_does_not_apply_gives_the_errors_not_the_patch_lines_before_them():
-    said = ("<stdin>:485: trailing whitespace.\n(APIServer pid=1) INFO 11-15 18:24:54 [api_utils.py:418] \n"
-            "error: patch failed: renderers/base.py:63\nerror: renderers/base.py: patch does not apply\n")
-    assert revisit._why(said) == ("error: patch failed: renderers/base.py:63\n"
-                                  "error: renderers/base.py: patch does not apply")
+    said = (
+        "<stdin>:485: trailing whitespace.\n(APIServer pid=1) INFO 11-15 18:24:54 [api_utils.py:418] \n"
+        "error: patch failed: renderers/base.py:63\nerror: renderers/base.py: patch does not apply\n"
+    )
+    assert revisit._why(said) == (
+        "error: patch failed: renderers/base.py:63\nerror: renderers/base.py: patch does not apply"
+    )
     assert revisit._why("git: not found\n") == "git: not found"
 
 
@@ -265,7 +312,7 @@ def test_a_pass_asks_for_a_revisit_with_where_the_session_s_tree_is(tmp_path, mo
     """The pass's call of the revisit stands inside a catch that lets the round close as it did before: a call in
     another form than ``arm`` takes would be passed over without a word. So its form is held here."""
     from arbor import master
-    from arbor.master import passes      # where a pass's stops live: they read these three names there
+    from arbor.master import passes  # where a pass's stops live: they read these three names there
     from arbor.tests.test_pass_admission import _session as a_pass_session
 
     monkeypatch.setattr(passes, "_reload_measurement", lambda s: None)

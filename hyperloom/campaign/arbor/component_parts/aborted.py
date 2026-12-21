@@ -62,19 +62,21 @@ def clearable(session_dir) -> tuple[bool, str]:
     the process still holds its card, the next iteration would serve beside it), and a change left in a submodule's
     content (cleared while it is there, every later reading would hold it)."""
     from arbor import outcome as oc
+
     if not (Path(session_dir) / _ABORTED_FILE).exists():
         return False, "nothing ended this run: there is no ABORTED.md to clear"
     if unreachable(session_dir):
         return False, "the model could not be reached: the same command goes on by itself once it answers"
-    own_way = {oc.INSTRUMENT_MOVED: "a pinned validator moved: `python3 -m arbor repin` pins it again and sets "
-                                    "the stop aside",
-               oc.SERVER_STUCK: "a server of Arbor's did not stop: the stop is set aside at a start once that "
-                                "server is gone and its cards are free",
-               oc.FORGE_STUCK: "a kernel lane's forge did not stop: the stop is set aside at a start once that "
-                               "forge is gone and the cards are free",
-               oc.CHANGE_UNCARRIED: "a change was left in a submodule's content: the stop is set aside at a start "
-                                    "once no submodule holds other content than Arbor recorded (put the "
-                                    "submodule back as it was)"}
+    own_way = {
+        oc.INSTRUMENT_MOVED: "a pinned validator moved: `python3 -m arbor repin` pins it again and sets the stop aside",
+        oc.SERVER_STUCK: "a server of Arbor's did not stop: the stop is set aside at a start once that "
+        "server is gone and its cards are free",
+        oc.FORGE_STUCK: "a kernel lane's forge did not stop: the stop is set aside at a start once that "
+        "forge is gone and the cards are free",
+        oc.CHANGE_UNCARRIED: "a change was left in a submodule's content: the stop is set aside at a start "
+        "once no submodule holds other content than Arbor recorded (put the "
+        "submodule back as it was)",
+    }
     cause = (aborted_cause(session_dir) or (None, None))[0]
     if cause in own_way:
         return False, own_way[cause]

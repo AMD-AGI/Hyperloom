@@ -50,8 +50,13 @@ def _later_root(path: Path) -> Path:
     """A workspace from the same image whose root commit is another (another date), as in a new container."""
     repo = _repo(path)
     env = dict(os.environ, GIT_COMMITTER_DATE="2001-01-01T00:00:00Z", GIT_AUTHOR_DATE="2001-01-01T00:00:00Z")
-    subprocess.run(["git", "commit", "-q", "--amend", "--no-edit", "--reset-author"], cwd=repo, env=env, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-q", "--amend", "--no-edit", "--reset-author"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
     return repo
 
 
@@ -70,9 +75,19 @@ def _config(repo: Path, session: Path) -> dict:
 def _session(tmp: Path, name: str = "session") -> Path:
     s = tmp / name
     s.mkdir()
-    (s / "session.json").write_text(json.dumps({
-        "iteration": 2, "best_metric": 110.0, "baseline": 100.0, "tier": "framework", "null_streak": 3,
-        "probe_streak": 1, "lessons": [{"iteration": 1, "decision": "KEEP"}, {"iteration": 2, "decision": "PROBE"}]}))
+    (s / "session.json").write_text(
+        json.dumps(
+            {
+                "iteration": 2,
+                "best_metric": 110.0,
+                "baseline": 100.0,
+                "tier": "framework",
+                "null_streak": 3,
+                "probe_streak": 1,
+                "lessons": [{"iteration": 1, "decision": "KEEP"}, {"iteration": 2, "decision": "PROBE"}],
+            }
+        )
+    )
     (s / "ledger.jsonl").write_text('{"id": "f1"}\n{"id": "f2"}\n')
     (s / "lifecycle.jsonl").write_text('{"kind": "chapter", "name": "iterate"}\n')
     (s / "directions.json").write_text(json.dumps({"directions": [{"id": "d1", "status": "open"}]}))
@@ -98,10 +113,22 @@ def campaign(tmp_path: Path):
 
 
 def _write_config(path: Path, repo: Path, session: Path, dossier: Path, identity: str, **extra) -> Path:
-    cfg = {"pack": "serving", "identity": identity, "goal": "go faster", "docker_container": ws.HOST,
-           "workspace_root": str(repo), "session_root": str(session), "dossier": str(dossier), "framework": "vllm",
-           "model_path": "/models/m", "model_name": "m", "tp": 1, "concurrency": 8,
-           "server_env": {"ISL": "1024", "OSL": "1024", "HF_TOKEN": "hf_" + "a" * 34}, **extra}
+    cfg = {
+        "pack": "serving",
+        "identity": identity,
+        "goal": "go faster",
+        "docker_container": ws.HOST,
+        "workspace_root": str(repo),
+        "session_root": str(session),
+        "dossier": str(dossier),
+        "framework": "vllm",
+        "model_path": "/models/m",
+        "model_name": "m",
+        "tp": 1,
+        "concurrency": 8,
+        "server_env": {"ISL": "1024", "OSL": "1024", "HF_TOKEN": "hf_" + "a" * 34},
+        **extra,
+    }
     path.write_text(json.dumps(cfg, indent=2))
     return path
 
@@ -122,6 +149,7 @@ def parent(tmp_path: Path, monkeypatch, campaign):
 
 # ── what a checkpoint holds ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_checkpoint_holds_the_state_the_logs_the_tree_with_its_carry_and_its_history(campaign) -> None:
     repo, session, config = campaign
     path = checkpoints.write(checkpoints.Of(config, session), 2)
@@ -133,15 +161,19 @@ def test_a_checkpoint_holds_the_state_the_logs_the_tree_with_its_carry_and_its_h
     assert n == 2 and doc["schema"] == checkpoints.SCHEMA and doc["session_format"] == version.INTERFACES["session"]
     assert doc["id"] == checkpoints.digest_of(doc)
     assert checkpoints._get(objects, doc["state"]["session.json"]) == (session / "session.json").read_bytes()
-    assert doc["logs"] == {"ledger.jsonl": {"bytes": (session / "ledger.jsonl").stat().st_size},
-                           "lifecycle.jsonl": {"bytes": (session / "lifecycle.jsonl").stat().st_size}}
+    assert doc["logs"] == {
+        "ledger.jsonl": {"bytes": (session / "ledger.jsonl").stat().st_size},
+        "lifecycle.jsonl": {"bytes": (session / "lifecycle.jsonl").stat().st_size},
+    }
     tree = doc["tree"]
     assert tree["head"] == _git(repo, "rev-parse", "HEAD")
     assert tree["root_tree"] == _git(repo, "rev-parse", f"{tree['root']}^{{tree}}")
     patch = checkpoints._get(objects, tree["files"]["tree.patch"]).decode()
     assert "return 2" in patch and "vllm/kernel.py" in patch, "the KEEP and the carried change both"
     assert "probe.py" not in patch and "probe.py" in checkpoints._get(objects, tree["files"]["scratch.patch"]).decode()
-    assert json.loads(checkpoints._get(objects, tree["files"]["config.json"]).decode())["server_flags"] == "--tp 1 --fast"
+    assert (
+        json.loads(checkpoints._get(objects, tree["files"]["config.json"]).decode())["server_flags"] == "--tp 1 --fast"
+    )
     history = doc["history"]
     assert history["root"] == tree["root"] and history["head"] == tree["head"]
     assert set(history["files"]) == {"root.commit", "history.bundle"}
@@ -163,7 +195,13 @@ def test_the_manifest_is_the_contracts_record_and_the_client_reads_it(campaign) 
     assert named <= set(doc) | {"tree_error", "reason"}, "every field the contract names is one `write` writes"
     got = host.checkpoint(session)
     assert (got.iteration, got.id, got.at, got.session_format, got.has_tree, got.tree_error) == (
-        2, doc["id"], doc["at"], doc["session_format"], True, None)
+        2,
+        doc["id"],
+        doc["at"],
+        doc["session_format"],
+        True,
+        None,
+    )
     state = json.loads((session / "session.json").read_text())
     assert got.current is (state.get("iteration") == 2), "held against the session's own iteration"
     # A pause's checkpoint says why it was written.
@@ -217,10 +255,11 @@ def test_a_campaign_s_checkpoint_holds_its_prompts_dossier_and_fingerprint_witho
 
 # ── restore ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_restore_rebuilds_the_exact_head_in_a_new_container_and_proves_it(campaign, tmp_path: Path) -> None:
     repo, session, config = campaign
     checkpoints.write(checkpoints.Of(config, session), 2)
-    fresh = _later_root(tmp_path / "fresh")       # another container from the same image: another root commit
+    fresh = _later_root(tmp_path / "fresh")  # another container from the same image: another root commit
     assert _git(fresh, "rev-parse", "HEAD") != _git(repo, "rev-list", "--max-parents=0", "HEAD")
 
     done = checkpoints.restore_into(checkpoints.Of(_config(fresh, session), session))
@@ -241,7 +280,7 @@ def test_without_the_history_restore_falls_back_to_the_patches(campaign, tmp_pat
     checkpoints.write(checkpoints.Of(config, session), 2)
     path = session / "checkpoints" / "0002.json"
     doc = json.loads(path.read_text())
-    doc["history"] = None                     # a checkpoint whose history could not be taken
+    doc["history"] = None  # a checkpoint whose history could not be taken
     doc["id"] = checkpoints.digest_of(doc)
     path.write_text(json.dumps(doc))
     fresh = _later_root(tmp_path / "fresh")
@@ -295,7 +334,7 @@ def test_an_altered_or_partial_checkpoint_is_refused_before_anything_runs(campai
     path = session / "checkpoints" / "0002.json"
     doc = json.loads(path.read_text())
 
-    doc["bars"]["best_metric"] = 999.0           # an edit that keeps the old id
+    doc["bars"]["best_metric"] = 999.0  # an edit that keeps the old id
     path.write_text(json.dumps(doc))
     assert any("does not match its id" in p for p in checkpoints.verify(session)[2])
     with pytest.raises(checkpoints.Refused, match="altered or partial"):
@@ -308,7 +347,8 @@ def test_an_altered_or_partial_checkpoint_is_refused_before_anything_runs(campai
     assert checkpoints.verify(session)[2] == []
     obj = session / "checkpoints" / "objects" / doc["tree"]["files"]["tree.patch"]
     import zlib
-    obj.write_bytes(zlib.compress(b"diff --git a/x b/x\n"))      # the object's bytes no longer its name
+
+    obj.write_bytes(zlib.compress(b"diff --git a/x b/x\n"))  # the object's bytes no longer its name
     [problem] = checkpoints.verify(session)[2]
     assert "tree/tree.patch" in problem and "does not match its digest" in problem
     obj.unlink()
@@ -347,13 +387,18 @@ def test_writing_never_stops_the_run_and_can_be_turned_off(tmp_path: Path, capsy
 
 # ── secrets ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_token_after_an_authorization_header_is_redacted() -> None:
     """An error's words can quote a request's header, and a traceback recorded through the redaction then
     holds it: the token goes, in whatever case and form the header is written, with or without its scheme.
     A sentence that only says the word is left as it is."""
     token = "made-up-" + "t0ken" * 5
-    for header in (f"Authorization: Bearer {token}", f'"authorization": "Bearer {token}"',
-                   f"AUTHORIZATION={token}", f"authorization: {token}"):
+    for header in (
+        f"Authorization: Bearer {token}",
+        f'"authorization": "Bearer {token}"',
+        f"AUTHORIZATION={token}",
+        f"authorization: {token}",
+    ):
         words = f"APIStatusError: 401 for the request whose headers were x-app: cli, {header}"
         assert token not in checkpoints.redact(words) and checkpoints.REDACTED in checkpoints.redact(words)
         assert checkpoints.secrets_in(words) == ["a key assigned to an API-key name on line 1"]
@@ -361,50 +406,59 @@ def test_a_token_after_an_authorization_header_is_redacted() -> None:
     assert checkpoints.redact(said) == said and checkpoints.secrets_in(said) == []
 
 
-_MADE_UP = "MadeUp0123" * 4          # forty characters, no credential's
+_MADE_UP = "MadeUp0123" * 4  # forty characters, no credential's
 
 
-@pytest.mark.parametrize("token", [
-    *[_MADE_UP[:at] + sign + _MADE_UP[at + 1:] for sign in "+/=" for at in (1, 7, 15, 16, 30, 39)],
-    _MADE_UP[:14] + "+" + _MADE_UP[15:30] + "/" + _MADE_UP[31:38] + "==",
-    *[_MADE_UP[:size] for size in range(8, 16)],
-])
+@pytest.mark.parametrize(
+    "token",
+    [
+        *[_MADE_UP[:at] + sign + _MADE_UP[at + 1 :] for sign in "+/=" for at in (1, 7, 15, 16, 30, 39)],
+        _MADE_UP[:14] + "+" + _MADE_UP[15:30] + "/" + _MADE_UP[31:38] + "==",
+        *[_MADE_UP[:size] for size in range(8, 16)],
+    ],
+)
 def test_a_bearer_token_in_an_encoded_form_or_a_short_one_is_redacted_whole(token) -> None:
     """A Bearer value can be an encoded one, with ``+``, ``/`` or ``=`` anywhere in it, or a short one of eight to
     fifteen characters: it goes whole, as the same value goes after ``Basic``, in a header line, in lower case, in
     a command, in a JSON text and in an error's last line, and the header is named by one kind."""
-    for words in (f"Authorization: Bearer {token}", f"authorization: bearer {token}",
-                  f"curl -H 'Authorization: Bearer {token}' https://h.example.com/v1/models",
-                  '{"headers": {"Authorization": "Bearer %s"}}' % token,
-                  f"HTTPError: 401 for the request sent with Authorization: Bearer {token}"):
+    for words in (
+        f"Authorization: Bearer {token}",
+        f"authorization: bearer {token}",
+        f"curl -H 'Authorization: Bearer {token}' https://h.example.com/v1/models",
+        '{"headers": {"Authorization": "Bearer %s"}}' % token,
+        f"HTTPError: 401 for the request sent with Authorization: Bearer {token}",
+    ):
         said = checkpoints.redact(words)
         assert checkpoints.REDACTED in said
         assert not [part for part in re.split(r"[+/=]", token) if len(part) > 3 and part in said]
         assert checkpoints.secrets_in(words) == ["a key assigned to an API-key name on line 1"]
 
 
-@pytest.mark.parametrize("text", [
-    "Authorization: Bearer token is required for this endpoint",
-    "authorization: bearer authentication required",
-    "the header is Authorization: Bearer <token>",
-    "Authorization: Bearer $TOKEN",
-    "Authorization: Bearer ${API_KEY}",
-    'headers = {"Authorization": f"Bearer {token}"}',
-    'headers["Authorization"] = "Bearer " + token',
-    "Authorization: Bearer YOUR_API_KEY",
-    "Authorization: Bearer your_api_key",
-    "Authorization: Bearer your-token-here",
-    "Authorization: Bearer %s",
-    "Authorization: Bearer <redacted>",
-    "authorization: bearer tokens are sent by the gateway on every call",
-    "authorization: bearer credentials/session checks",
-    "api_key: bearer of bad news, the key was refused",
-    # The key a serving framework's own pages use for a server started as documented: a known line, not a secret.
-    # (Written in two parts, as the made-up values below are: a secret scan reads this file as text, and a line
-    # that held such a value whole would be a finding in every tree that carries the file.)
-    'curl http://localhost:8000/v1/models -H "Authorization: Bearer ' + 'token-abc123" \\',
-    "Authorization: Bearer token-abc123",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Authorization: Bearer token is required for this endpoint",
+        "authorization: bearer authentication required",
+        "the header is Authorization: Bearer <token>",
+        "Authorization: Bearer $TOKEN",
+        "Authorization: Bearer ${API_KEY}",
+        'headers = {"Authorization": f"Bearer {token}"}',
+        'headers["Authorization"] = "Bearer " + token',
+        "Authorization: Bearer YOUR_API_KEY",
+        "Authorization: Bearer your_api_key",
+        "Authorization: Bearer your-token-here",
+        "Authorization: Bearer %s",
+        "Authorization: Bearer <redacted>",
+        "authorization: bearer tokens are sent by the gateway on every call",
+        "authorization: bearer credentials/session checks",
+        "api_key: bearer of bad news, the key was refused",
+        # The key a serving framework's own pages use for a server started as documented: a known line, not a secret.
+        # (Written in two parts, as the made-up values below are: a secret scan reads this file as text, and a line
+        # that held such a value whole would be a finding in every tree that carries the file.)
+        'curl http://localhost:8000/v1/models -H "Authorization: Bearer ' + 'token-abc123" \\',
+        "Authorization: Bearer token-abc123",
+    ],
+)
 def test_a_line_that_says_bearer_and_holds_no_token_is_left_as_it_is(text) -> None:
     """A sentence, a variable's reference, a placeholder and source that builds the header hold no token after
     ``Bearer``: such a line comes back unchanged."""
@@ -421,20 +475,47 @@ def test_the_documented_key_shields_itself_alone() -> None:
         assert checkpoints.secrets_in(words) == ["a key assigned to an API-key name on line 1"]
 
 
-@pytest.mark.parametrize("text, kept, gone, kind", [
-    ("fatal: unable to access 'https://deploy:s3cr3t-Passw0rd@git.example.com/org/repo.git/'",
-     "https://<redacted>@git.example.com/org/repo.git/", "s3cr3t-Passw0rd", "a user and password in a URL"),
-    ("GET https://gateway.example.com/v1/models?token=abcdefgh12345678&page=2 returned 403",
-     "https://gateway.example.com/v1/models?<redacted>&page=2", "abcdefgh12345678", "a token in a URL's query"),
-    ("redirected to http://h.example.com/cb?state=1&access_token=Zm9vYmFyYmF6cXV4#frag",
-     "http://h.example.com/cb?state=1&<redacted>#frag", "Zm9vYmFyYmF6cXV4", "a token in a URL's query"),
-    ("connecting to redis://:s3cretpassw0rd@cache:6379/0 failed",
-     "redis://<redacted>@cache:6379/0", "s3cretpassw0rd", "a user and password in a URL"),
-    ("POST https://auth.example.com/token?grant=x&refresh_token=" + "rt0123456789abcd returned 400",
-     "?grant=x&<redacted> returned", "rt0123456789abcd", "a token in a URL's query"),
-    ("the callback https://app.example.com/cb?id_token=" + "idtok0123456789 was not reached",
-     "/cb?<redacted> was", "idtok0123456789", "a token in a URL's query"),
-])
+@pytest.mark.parametrize(
+    "text, kept, gone, kind",
+    [
+        (
+            "fatal: unable to access 'https://deploy:s3cr3t-Passw0rd@git.example.com/org/repo.git/'",
+            "https://<redacted>@git.example.com/org/repo.git/",
+            "s3cr3t-Passw0rd",
+            "a user and password in a URL",
+        ),
+        (
+            "GET https://gateway.example.com/v1/models?token=abcdefgh12345678&page=2 returned 403",
+            "https://gateway.example.com/v1/models?<redacted>&page=2",
+            "abcdefgh12345678",
+            "a token in a URL's query",
+        ),
+        (
+            "redirected to http://h.example.com/cb?state=1&access_token=Zm9vYmFyYmF6cXV4#frag",
+            "http://h.example.com/cb?state=1&<redacted>#frag",
+            "Zm9vYmFyYmF6cXV4",
+            "a token in a URL's query",
+        ),
+        (
+            "connecting to redis://:s3cretpassw0rd@cache:6379/0 failed",
+            "redis://<redacted>@cache:6379/0",
+            "s3cretpassw0rd",
+            "a user and password in a URL",
+        ),
+        (
+            "POST https://auth.example.com/token?grant=x&refresh_token=" + "rt0123456789abcd returned 400",
+            "?grant=x&<redacted> returned",
+            "rt0123456789abcd",
+            "a token in a URL's query",
+        ),
+        (
+            "the callback https://app.example.com/cb?id_token=" + "idtok0123456789 was not reached",
+            "/cb?<redacted> was",
+            "idtok0123456789",
+            "a token in a URL's query",
+        ),
+    ],
+)
 def test_a_credential_in_a_url_is_redacted(text, kept, gone, kind) -> None:
     """An error's words can quote a URL that carries a credential in one of its own two places: the user and
     password before the host, and a ``token`` of the query. Both are taken out, and named by their kind."""
@@ -443,13 +524,19 @@ def test_a_credential_in_a_url_is_redacted(text, kept, gone, kind) -> None:
     assert [k.split(" on line ")[0] for k in checkpoints.secrets_in(text)] == [kind]
 
 
-@pytest.mark.parametrize("header, gone", [
-    ("Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==", "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="),
-    ('"authorization": "Token 9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b"', "9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b"),
-    ("Proxy-Authorization: basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
-    ("Authorization: Negotiate YIIZqgYGKwYBBQUCoIIZnjCCGZqg", "YIIZqgYGKwYBBQUCoIIZnjCCGZqg"),
-    ("Authorization: NTLM TlRMTVNTUAABAAAAB4IIogAAAAAAAAAA", "TlRMTVNTUAABAAAAB4IIogAAAAAAAAAA"),
-])
+@pytest.mark.parametrize(
+    "header, gone",
+    [
+        ("Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==", "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="),
+        (
+            '"authorization": "Token 9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b"',
+            "9944b09199c62bcf9418ad846dd0e4bbdfc6ee4b",
+        ),
+        ("Proxy-Authorization: basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Authorization: Negotiate YIIZqgYGKwYBBQUCoIIZnjCCGZqg", "YIIZqgYGKwYBBQUCoIIZnjCCGZqg"),
+        ("Authorization: NTLM TlRMTVNTUAABAAAAB4IIogAAAAAAAAAA", "TlRMTVNTUAABAAAAB4IIogAAAAAAAAAA"),
+    ],
+)
 def test_a_credential_after_a_scheme_other_than_bearer_is_redacted(header, gone) -> None:
     """An authorization header gives its credential after ``Basic`` or ``Token`` too, a proxy's header among
     them: the value goes, and it is named by its kind."""
@@ -459,35 +546,38 @@ def test_a_credential_after_a_scheme_other_than_bearer_is_redacted(header, gone)
     assert checkpoints.secrets_in(words) == ["a credential after an authorization header's scheme on line 1"]
 
 
-@pytest.mark.parametrize("text", [
-    "this step needs authorization: basic understanding of the flow is enough",
-    "Authorization: Basic Authentication is not enabled on this host",
-    "authorization: token validation failed twice",
-    "Authorization: Token HF_TOKEN_VALUE",
-    "authorization: basic auth-over-https is what the gateway asks for",
-    "authorization: basic input/output checks",
-    "Authorization: Token your-token-here",
-    "authorization: token validation_failed twice",
-    "authorization: basic settings_file is read first",
-    "authorization: negotiate with the gateway's owner first",
-    "image docker://alpine:3.19@sha256:" + "0123456789abcdef" * 4,
-    "GET /v1/models?token=YOUR_TOKEN_HERE&page=2",
-    "the list's next page: ?page_token=" + "abcdefgh12345678 and &next_page_token=" + "abcdefgh12345678",
-    'headers = {"Authorization": "Basic " + encoded}',
-    'headers["Authorization"] = f"Token {token}"',
-    "Authorization: Basic ${BASIC_CREDENTIALS}",
-    "cloning https://github.com/org/repo.git into /tmp/x: done at 12:30:05",
-    "http://localhost:8000/v1/completions answered 200",
-    "ssh://git@github.com:22/org/repo.git",
-    "git@github.com:org/repo.git",
-    "https://user@host.example.com/path",
-    "https://${GIT_USER}:${GIT_TOKEN}@git.example.com/org/repo.git",
-    "url = f\"https://{user}:{token}@{host}/x\"",
-    "http://[::1]:8000/health",
-    "GET /v1/models?token=${TOKEN}&page=2",
-    "?token=short",
-    "the next token=value pair of the line, and a ratio of 3:4 @ 60 Hz",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "this step needs authorization: basic understanding of the flow is enough",
+        "Authorization: Basic Authentication is not enabled on this host",
+        "authorization: token validation failed twice",
+        "Authorization: Token HF_TOKEN_VALUE",
+        "authorization: basic auth-over-https is what the gateway asks for",
+        "authorization: basic input/output checks",
+        "Authorization: Token your-token-here",
+        "authorization: token validation_failed twice",
+        "authorization: basic settings_file is read first",
+        "authorization: negotiate with the gateway's owner first",
+        "image docker://alpine:3.19@sha256:" + "0123456789abcdef" * 4,
+        "GET /v1/models?token=YOUR_TOKEN_HERE&page=2",
+        "the list's next page: ?page_token=" + "abcdefgh12345678 and &next_page_token=" + "abcdefgh12345678",
+        'headers = {"Authorization": "Basic " + encoded}',
+        'headers["Authorization"] = f"Token {token}"',
+        "Authorization: Basic ${BASIC_CREDENTIALS}",
+        "cloning https://github.com/org/repo.git into /tmp/x: done at 12:30:05",
+        "http://localhost:8000/v1/completions answered 200",
+        "ssh://git@github.com:22/org/repo.git",
+        "git@github.com:org/repo.git",
+        "https://user@host.example.com/path",
+        "https://${GIT_USER}:${GIT_TOKEN}@git.example.com/org/repo.git",
+        'url = f"https://{user}:{token}@{host}/x"',
+        "http://[::1]:8000/health",
+        "GET /v1/models?token=${TOKEN}&page=2",
+        "?token=short",
+        "the next token=value pair of the line, and a ratio of 3:4 @ 60 Hz",
+    ],
+)
 def test_a_url_or_a_line_without_a_credential_is_left_as_it_is(text) -> None:
     """The two URL shapes take a value, never an address, a port, a user's name alone, or a variable's reference:
     such a line comes back unchanged, and a tree that holds it is still captured."""
@@ -497,10 +587,9 @@ def test_a_url_or_a_line_without_a_credential_is_left_as_it_is(text) -> None:
 
 def test_a_credential_is_redacted_or_the_tree_is_not_captured(campaign) -> None:
     repo, session, config = campaign
-    assert checkpoints.redact({"server_env": {"HF_TOKEN": "x", "MAX_TOKENS": "8", "VLLM_TOKENIZER": "t"},
-                               "note": "key sk-ant-" + "b" * 20}) == {
-        "server_env": {"HF_TOKEN": "<redacted>", "MAX_TOKENS": "8", "VLLM_TOKENIZER": "t"},
-        "note": "key <redacted>"}
+    assert checkpoints.redact(
+        {"server_env": {"HF_TOKEN": "x", "MAX_TOKENS": "8", "VLLM_TOKENIZER": "t"}, "note": "key sk-ant-" + "b" * 20}
+    ) == {"server_env": {"HF_TOKEN": "<redacted>", "MAX_TOKENS": "8", "VLLM_TOKENIZER": "t"}, "note": "key <redacted>"}
     assert checkpoints.secrets_in("ANTHROPIC_API_KEY=" + "c" * 30) and not checkpoints.secrets_in("commit " + "d" * 40)
     # aiperf's dataset cache key, a hash of the dataset's settings: neither reported nor redacted, exactly that line.
     line = "INFO Memory-mapped dataset cache HIT (key=" + "3f" * 16 + ")"
@@ -518,13 +607,17 @@ def test_a_credential_is_redacted_or_the_tree_is_not_captured(campaign) -> None:
     objects = session / "checkpoints" / "objects"
     assert not any(b"hf_" + b"e" * 34 in (checkpoints._get(objects, p.name) or b"") for p in objects.iterdir())
 
-    (session / "session.json").write_text(json.dumps({"iteration": 4, "lessons": [
-        {"decision": "NOTE", "change": "used Ocp-Apim-Subscription-Key: " + "f" * 32}]}))
+    (session / "session.json").write_text(
+        json.dumps(
+            {"iteration": 4, "lessons": [{"decision": "NOTE", "change": "used Ocp-Apim-Subscription-Key: " + "f" * 32}]}
+        )
+    )
     checkpoints.write(checkpoints.Of({}, session), 4)
     assert any("credential-shaped" in p for p in checkpoints.verify(session)[2])
 
 
 # ── names, the lock ───────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_named_checkpoint_is_frozen_and_never_moved(campaign) -> None:
     repo, session, config = campaign
@@ -532,7 +625,7 @@ def test_a_named_checkpoint_is_frozen_and_never_moved(campaign) -> None:
     first = checkpoints.load(session, "before-routing")[1]
 
     (session / "session.json").write_text(json.dumps({"iteration": 2, "lessons": [], "best_metric": 120.0}))
-    checkpoints.write(checkpoints.Of(config, session), 2)         # a later write at the same iteration
+    checkpoints.write(checkpoints.Of(config, session), 2)  # a later write at the same iteration
     assert checkpoints.load(session, 2)[1]["id"] != first["id"]
     assert checkpoints.load(session, "before-routing")[1]["id"] == first["id"], "the name keeps its checkpoint"
     assert checkpoints.verify(session, "before-routing")[2] == []
@@ -562,6 +655,7 @@ def test_create_restore_and_fork_refuse_while_a_driver_holds_the_session(campaig
 
 # ── pause ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_pause_stops_the_server_writes_its_checkpoint_and_records_itself(campaign) -> None:
     repo, session, config = campaign
     assert checkpoints.pause_requested(session) is None
@@ -569,22 +663,31 @@ def test_a_pause_stops_the_server_writes_its_checkpoint_and_records_itself(campa
     assert checkpoints.pause_requested(session)["reason"] == "try another prompt"
     stopped = []
 
-    done = checkpoints.pause_now(checkpoints.Of(config, session), 2,
-                                 stop=lambda cfg: stopped.append(cfg["workspace_root"]))
+    done = checkpoints.pause_now(
+        checkpoints.Of(config, session), 2, stop=lambda cfg: stopped.append(cfg["workspace_root"])
+    )
 
     assert stopped == [str(repo)] and done["server"] == "stopped" and done["tree_clean"] is True
     assert done["checkpoint"] == "pause-0002" and done["id"] == checkpoints.load(session, "pause-0002")[1]["id"]
     assert not (session / checkpoints.PAUSE).exists()
     assert json.loads((session / checkpoints.PAUSED).read_text())["checkpoint"] == "pause-0002"
     checkpoints.request_pause(session)
-    assert checkpoints.pause_now(
-        checkpoints.Of(config, session), 2)["checkpoint"].startswith("pause-0002-"), "a second pause, here"
+    assert checkpoints.pause_now(checkpoints.Of(config, session), 2)["checkpoint"].startswith("pause-0002-"), (
+        "a second pause, here"
+    )
 
 
 def test_the_driver_pauses_at_the_boundary_and_exits_76(campaign, capsys) -> None:
     repo, session, config = campaign
-    s = SimpleNamespace(session_dir=session, state_path=session / "session.json", map_set=lambda: None,
-                        exit_reason="done", exit_detail="", comp=None, fire=lambda *a, **k: None)
+    s = SimpleNamespace(
+        session_dir=session,
+        state_path=session / "session.json",
+        map_set=lambda: None,
+        exit_reason="done",
+        exit_detail="",
+        comp=None,
+        fire=lambda *a, **k: None,
+    )
     checkpoints.request_pause(session, "lunch")
 
     step = master.before_pass(s)
@@ -592,15 +695,21 @@ def test_the_driver_pauses_at_the_boundary_and_exits_76(campaign, capsys) -> Non
     assert step.kind == "exit" and s.exit_reason == "paused" and s.exit_detail == "lunch"
     assert master.finish(s) == checkpoints.EXIT_PAUSED == 76
     assert "Paused" in capsys.readouterr().out
-    rec = component.read_exit(session)                          # standalone too, since arbor.host 2.3
+    rec = component.read_exit(session)  # standalone too, since arbor.host 2.3
     assert (rec["reason"], rec["code"], rec["outcome"], rec["resumable"], rec["detail"]) == (
-        "paused", 76, "paused", True, "lunch")
+        "paused",
+        76,
+        "paused",
+        True,
+        "lunch",
+    )
     assert not (session / component.EXIT_FILE).exists(), "the host's name is a host's alone"
     (session / "STOP").write_text("stop")
     assert master.before_pass(s).kind == "exit", "STOP still wins"
 
 
 # ── fork ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _fork_config(tmp: Path, name: str, **extra) -> tuple[Path, Path]:
     repo = _later_root(tmp / f"ws-{name}")
@@ -612,7 +721,7 @@ def test_an_exact_fork_is_an_isolated_session_at_the_parent_s_next_iteration(par
     s = parent.session
     (s / "STOP").write_text("parent stopped")
     (s / "heartbeat.json").write_text("{}")
-    (s / "iter_3").mkdir()                                     # after the checkpoint: not the fork's
+    (s / "iter_3").mkdir()  # after the checkpoint: not the fork's
     with open(s / "ledger.jsonl", "a") as f:
         f.write('{"id": "f3, after the checkpoint"}\n')
     cfg, repo = _fork_config(tmp_path, "a")
@@ -642,42 +751,58 @@ def test_an_exact_fork_is_an_isolated_session_at_the_parent_s_next_iteration(par
     assert checkpoints.refusals(f) == []
 
 
-def test_the_fork_command_says_what_it_left_out_and_carried_and_the_lineage_keeps_it(parent, tmp_path: Path,
-                                                                                     capsys) -> None:
+def test_the_fork_command_says_what_it_left_out_and_carried_and_the_lineage_keeps_it(
+    parent, tmp_path: Path, capsys
+) -> None:
     """A session Arbor's launcher ran, forked by the command. Its two lines are for the person who made the fork;
     the lineage holds what the fork did not take, the parent's first start among it."""
     from arbor import forge
+
     s = parent.session
     state = json.loads((s / "session.json").read_text())
     (s / "session.json").write_text(json.dumps({**state, "mode": component.COMPONENT, "start_epoch": 1700000000.0}))
     checkpoints.write(checkpoints.Of(parent.campaign.config, s, parent.campaign, str(ROOT)), 2)
-    (s / "component.json").write_text(json.dumps({
-        "mode": component.COMPONENT, "host": component.LAUNCHER_HOST, "keeps": component.KEEPS_CAMPAIGN,
-        "first_start": 1700000000.0, "deadline_epoch": 1700003600.0}))
+    (s / "component.json").write_text(
+        json.dumps(
+            {
+                "mode": component.COMPONENT,
+                "host": component.LAUNCHER_HOST,
+                "keeps": component.KEEPS_CAMPAIGN,
+                "first_start": 1700000000.0,
+                "deadline_epoch": 1700003600.0,
+            }
+        )
+    )
     (s / "launcher").mkdir()
     (s / "launcher" / "config.json").write_text("{}")
-    (s / "work_order.json").write_text(json.dumps({"handoff": "2026-01-01T00:00:00Z"}))    # after the checkpoint
+    (s / "work_order.json").write_text(json.dumps({"handoff": "2026-01-01T00:00:00Z"}))  # after the checkpoint
     (s / "forge" / "m-x.s1" / "workspace").mkdir(parents=True)
     cfg, _repo = _fork_config(tmp_path, "launched")
 
     assert checkpoints.main(["fork", "--from", str(s), "--config", str(cfg), "--branch", "launched"]) == 0
 
     said = capsys.readouterr().err
-    assert ("[arbor] fork: left out, as the parent's run and not the checkpoint's: component.json, launcher, "
-            "work_order.json") in said
+    assert (
+        "[arbor] fork: left out, as the parent's run and not the checkpoint's: component.json, launcher, "
+        "work_order.json"
+    ) in said
     assert "Of component.json it keeps whose the session's KEEPs were (host, keeps)" in said
     assert "[arbor] fork: carried 1 forge directory" in said and "forge/m-x.s1" in said
     f = tmp_path / "session-launched"
     lineage = json.loads((f / checkpoints.FORK).read_text())
     assert lineage["parent"]["first_start"] == 1700000000.0, "the parent's first start, kept in the lineage"
-    assert (lineage["parent"]["host"], lineage["parent"]["keeps"]) == (component.LAUNCHER_HOST,
-                                                                      component.KEEPS_CAMPAIGN)
+    assert (lineage["parent"]["host"], lineage["parent"]["keeps"]) == (
+        component.LAUNCHER_HOST,
+        component.KEEPS_CAMPAIGN,
+    )
     assert lineage["left_out"] == ["component.json", "launcher", "work_order.json"]
     assert lineage["carried"] == {"forge": ["m-x.s1"]}
     assert "start_epoch" not in json.loads((f / "session.json").read_text()), "the fork's first start is to come"
     assert not (f / "work_order.json").exists() and not (f / "launcher").exists()
-    assert json.loads((f / "component.json").read_text()) == {"host": component.LAUNCHER_HOST,
-                                                              "keeps": component.KEEPS_CAMPAIGN}
+    assert json.loads((f / "component.json").read_text()) == {
+        "host": component.LAUNCHER_HOST,
+        "keeps": component.KEEPS_CAMPAIGN,
+    }
     # The person's own config is standalone: the fork may be taken up by it, as its parent may.
     mine = json.loads(Path(cfg).read_text())
     assert not [why for why in component.refusals(mine, session_dir=f) if "keeps its mode" in why]
@@ -705,15 +830,13 @@ def test_two_forks_share_no_mutable_path(parent, tmp_path: Path) -> None:
 
 
 def test_a_fork_refuses_to_share_a_session_a_workspace_or_a_dossier(parent, tmp_path: Path) -> None:
-    same_session = _write_config(tmp_path / "x.json", _later_root(tmp_path / "x"), parent.session,
-                                 tmp_path / "dx", "x")
+    same_session = _write_config(tmp_path / "x.json", _later_root(tmp_path / "x"), parent.session, tmp_path / "dx", "x")
     with pytest.raises(checkpoints.Refused, match="session of its own"):
         checkpoints.fork(parent.session, None, same_session)
     same_ws = _write_config(tmp_path / "y.json", parent.repo, tmp_path / "sy", tmp_path / "dy", "y")
     with pytest.raises(checkpoints.Refused, match="container and workspace are the parent's"):
         checkpoints.fork(parent.session, None, same_ws)
-    same_dossier = _write_config(tmp_path / "z.json", _later_root(tmp_path / "z"), tmp_path / "sz", parent.dossier,
-                                 "z")
+    same_dossier = _write_config(tmp_path / "z.json", _later_root(tmp_path / "z"), tmp_path / "sz", parent.dossier, "z")
     with pytest.raises(checkpoints.Refused, match="dossier is the parent's"):
         checkpoints.fork(parent.session, None, same_dossier)
     cfg, _ = _fork_config(tmp_path, "w")
@@ -731,9 +854,17 @@ def test_an_exploratory_fork_records_its_new_map_and_each_reset(parent, tmp_path
     new_map.write_text(json.dumps({"directions": [{"id": "k1", "title": "a kernel path", "status": "open"}]}))
     cfg, _ = _fork_config(tmp_path, "b")
 
-    done = checkpoints.fork(parent.session, None, cfg,
-                            checkpoints.Asked(branch="kernel-path-b", policy="exploratory",
-                                              directions_file=new_map, resets=["null_streak", "probe_streak"]))
+    done = checkpoints.fork(
+        parent.session,
+        None,
+        cfg,
+        checkpoints.Asked(
+            branch="kernel-path-b",
+            policy="exploratory",
+            directions_file=new_map,
+            resets=["null_streak", "probe_streak"],
+        ),
+    )
 
     f = Path(done["session"])
     state = json.loads((f / "session.json").read_text())
@@ -744,10 +875,17 @@ def test_an_exploratory_fork_records_its_new_map_and_each_reset(parent, tmp_path
     assert lineage["resets"] == {"null_streak": {"was": 3, "now": 0}, "probe_streak": {"was": 1, "now": 0}}
     assert lineage["directions"]["now"].startswith("sha256:") and lineage["directions"]["was"].startswith("sha256:")
     assert lineage["directions"]["waits_for_profile"] is False, "the suite has the profile gate off"
-    assert "reset null_streak, probe_streak" in state["lessons"][-1]["change"] and "a new map" in state["lessons"][-1]["change"]
+    assert (
+        "reset null_streak, probe_streak" in state["lessons"][-1]["change"]
+        and "a new map" in state["lessons"][-1]["change"]
+    )
     with pytest.raises(checkpoints.Refused, match="one of"):
-        checkpoints.fork(parent.session, None, _fork_config(tmp_path, "c")[0],
-                         checkpoints.Asked(policy="exploratory", resets=["iteration"]))
+        checkpoints.fork(
+            parent.session,
+            None,
+            _fork_config(tmp_path, "c")[0],
+            checkpoints.Asked(policy="exploratory", resets=["iteration"]),
+        )
 
 
 def test_a_fork_s_prompt_profile_is_its_own_and_its_digest_differs(parent, tmp_path: Path) -> None:
@@ -771,6 +909,7 @@ def test_a_fork_s_prompt_profile_is_its_own_and_its_digest_differs(parent, tmp_p
 
 
 # ── prompts ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_prompt_templates_resolve_in_order_and_a_named_missing_file_is_an_error(tmp_path: Path) -> None:
     assert prompts.template({}, "main") == prompts.BUILTIN["main"]
@@ -797,11 +936,13 @@ def test_a_prompt_path_the_system_cannot_look_at_is_a_prompt_error_in_words(tmp_
     """Looking at a path with a name longer than the system takes raises an OSError, which is no PromptError: it
     left ``template`` as it was, and whoever asked for the prompt got a traceback where every other path that
     cannot be read is said in words."""
-    with pytest.raises(prompts.PromptError, match=r"prompt_overrides\.main names .*, which (cannot be looked at|is not)"):
+    with pytest.raises(
+        prompts.PromptError, match=r"prompt_overrides\.main names .*, which (cannot be looked at|is not)"
+    ):
         prompts.template({"prompt_overrides": {"main": TOO_LONG + ".md"}}, "main", base_dir=tmp_path)
     with pytest.raises(prompts.PromptError, match=r"prompt_profile .* (cannot be looked at|is not a directory)"):
         prompts.template({"prompt_profile": TOO_LONG}, "critic", base_dir=tmp_path)
-    profile = tmp_path / ("d" * 250)                     # a profile that is there, and whose file's path is too long
+    profile = tmp_path / ("d" * 250)  # a profile that is there, and whose file's path is too long
     profile.mkdir()
     under = {"prompt_profile": str(profile / ("e" * 250) / ("f" * 250))}
     with pytest.raises(prompts.PromptError, match="prompt_profile"):
@@ -827,11 +968,25 @@ def test_every_row_s_provenance_names_the_prompts_pack_config_and_arbor(parent) 
 
 # ── the commands ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_commands_parse_and_a_payload_drives_them() -> None:
     from arbor.cli import payload
 
-    args = checkpoints.parser().parse_args(["fork", "--from", "s", "--config", "c.json", "--fork-policy",
-                                            "exploratory", "--reset", "null_streak", "--reset", "probe_streak"])
+    args = checkpoints.parser().parse_args(
+        [
+            "fork",
+            "--from",
+            "s",
+            "--config",
+            "c.json",
+            "--fork-policy",
+            "exploratory",
+            "--reset",
+            "null_streak",
+            "--reset",
+            "probe_streak",
+        ]
+    )
     assert args.action == "fork" and args.reset == ["null_streak", "probe_streak"]
     assert checkpoints.parser().parse_args(["show", "--session", "s", "pause-0002"]).checkpoint == "pause-0002"
     for action in payload.CHECKPOINT_ACTIONS:
@@ -848,6 +1003,7 @@ def test_the_version_names_the_session_format_and_the_range_it_continues() -> No
 
 
 # ── the dossier at a restore: a campaign that goes on from another checkout ──────────────────────────────────────────
+
 
 def _next_checkout(parent, tmp_path: Path):
     """The parent's session continued from another checkout: a fresh workspace, and a dossier place of its own."""
@@ -866,7 +1022,7 @@ def test_a_restore_says_in_one_word_what_it_did_with_the_dossier(parent, tmp_pat
 
     done = _restored(parent, camp)
     assert done["dossier_state"] == "written" and (place / "01-model.md").read_text() == kept, "it had none"
-    assert _restored(parent, camp)["dossier_state"] == "same"          # the workspace is at the checkpoint already
+    assert _restored(parent, camp)["dossier_state"] == "same"  # the workspace is at the checkpoint already
 
     (place / "01-model.md").write_text("an older dossier, as a clone has it\n")
     done = _restored(parent, camp)
@@ -900,8 +1056,9 @@ def test_taking_the_checkpoint_s_dossier_forces_nothing_else(parent, tmp_path: P
 def test_a_checkpoint_without_a_dossier_says_nothing_about_one(campaign, tmp_path: Path) -> None:
     repo, session, config = campaign
     checkpoints.write(checkpoints.Of(config, session), 2)
-    done = checkpoints.restore_into(checkpoints.Of(_config(_later_root(tmp_path / "fresh"), session), session),
-                                    dossier="checkpoint")
+    done = checkpoints.restore_into(
+        checkpoints.Of(_config(_later_root(tmp_path / "fresh"), session), session), dossier="checkpoint"
+    )
     assert "dossier_state" not in done and "dossier" not in done
 
 
@@ -917,12 +1074,14 @@ def test_a_capture_does_not_need_the_system_s_temporary_directory(tmp_path, monk
     import tempfile as real
 
     from arbor import checkpoints
+
     made = real.TemporaryDirectory
 
     def gone(*a, **k):
         if k.get("dir") is None:
             raise FileNotFoundError(2, "No such file or directory", "/tmp/tmpx")
         return made(*a, **k)
+
     monkeypatch.setattr(checkpoints.tempfile, "TemporaryDirectory", gone)
     inside = tmp_path / "checkpoints"
     inside.mkdir()
@@ -936,7 +1095,8 @@ def test_a_capture_does_not_need_the_system_s_temporary_directory(tmp_path, monk
 
 
 def test_a_checkpoint_that_cannot_be_written_stops_nothing_and_leaves_its_traceback_at_debug_level(
-        tmp_path, monkeypatch, capsys, caplog):
+    tmp_path, monkeypatch, capsys, caplog
+):
     """Bookkeeping must not stop a run: the failure is printed, as before, and what was caught is a debug record
     with its traceback, for a host that turns debug logging on."""
     import logging
@@ -944,7 +1104,7 @@ def test_a_checkpoint_that_cannot_be_written_stops_nothing_and_leaves_its_traceb
     def broken(*_args, **_kwargs):
         raise RuntimeError("the objects cannot be written")
 
-    monkeypatch.setattr(checkpoints.writing, "write", broken)   # its reader is write_safely, in that part
+    monkeypatch.setattr(checkpoints.writing, "write", broken)  # its reader is write_safely, in that part
     with caplog.at_level(logging.DEBUG, logger="arbor.checkpoints"):
         assert checkpoints.write_safely({}, tmp_path, 3) is None
 

@@ -52,9 +52,12 @@ def model_matches(pinned: str | None, used: str) -> bool:
     name = pinned.lower().split("[", 1)[0].strip()
     return not name or name in str(used).lower()
 
+
 ROLES = ("main", "critic")
-BUILTIN = {"main": Path(__file__).parent / "claude_loop_prompt.md",
-           "critic": Path(__file__).parent / "critic_prompt.md"}
+BUILTIN = {
+    "main": Path(__file__).parent / "claude_loop_prompt.md",
+    "critic": Path(__file__).parent / "critic_prompt.md",
+}
 #: A profile directory's file for each role: the built-in's own name, so a profile starts as a copy of the built-ins.
 PROFILE_FILES = {role: path.name for role, path in BUILTIN.items()}
 #: <session>/: a fork's own profile.
@@ -85,7 +88,7 @@ def template(config: dict | None, role: str, session_dir=None, base_dir=None) ->
     profile_dir = (Path(profile) if Path(str(profile)).is_absolute() else base / str(profile)) if profile else None
     overrides = config.get("prompt_overrides") or {}
     if not isinstance(overrides, dict):
-        raise PromptError("prompt_overrides must be an object: {\"main\": FILE, \"critic\": FILE}")
+        raise PromptError('prompt_overrides must be an object: {"main": FILE, "critic": FILE}')
     named = overrides.get(role) or (overrides.get("agent") if role == "main" else None)
     if named:
         path = Path(str(named))
@@ -152,12 +155,15 @@ def arbor_commit(root=None) -> str | None:
     """The Arbor checkout's commit, with ``-dirty`` when it has changes; None outside a git checkout."""
     root = Path(root) if root else Path(__file__).resolve().parent.parent.parent
     try:
-        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
-                              timeout=10)
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
         if head.returncode != 0:
             return None
-        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
-                               capture_output=True, text=True, timeout=30)
+        dirty = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return head.stdout.strip() + ("-dirty" if dirty.returncode == 0 and dirty.stdout.strip() else "")
@@ -176,7 +182,7 @@ def provenance(campaign, session_dir=None, arbor_root=None) -> dict:
     try:
         out["pack_digest"] = tree_digest(getattr(pack, "pack_dir", None))
         base = tree_digest(getattr(pack, "base_dir", None))
-        if base and out["pack_digest"]:      # a pack that extends another: its base's content is the pack's too
+        if base and out["pack_digest"]:  # a pack that extends another: its base's content is the pack's too
             out["pack_digest"] = _sha((out["pack_digest"] + "\n" + base).encode())
     except OSError:
         out["pack_digest"] = None

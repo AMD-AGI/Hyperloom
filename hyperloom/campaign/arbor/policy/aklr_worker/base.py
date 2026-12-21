@@ -95,8 +95,7 @@ def _load_state(session_dir: str) -> dict | None:
 def _save_state(session_dir: str, state: dict) -> None:
     path = _state_dir(session_dir) / "state.json"
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, default=str) + "\n",
-                   encoding=_UTF8)
+    tmp.write_text(json.dumps(state, indent=2, default=str) + "\n", encoding=_UTF8)
     os.replace(tmp, path)
 
 
@@ -143,19 +142,17 @@ def _error(iteration: int, msg: str, session_dir: str = "") -> dict:
     _log(f"ERROR: {msg}")
     if session_dir:
         (Path(session_dir) / "STOP").write_text(
-            f"aklr error: {msg}\n", encoding=_UTF8,
+            f"aklr error: {msg}\n",
+            encoding=_UTF8,
         )
-    return {"iteration": iteration, "decision": "STOPPED",
-            "metric": None, "change": msg}
+    return {"iteration": iteration, "decision": "STOPPED", "metric": None, "change": msg}
 
 
 def _find_kernel_catalog(config: dict, arbor_root: str = "") -> str:
     for candidate in [
         config.get("kernel_catalog", ""),
-        str(Path(arbor_root) / "packs" / "aklr-native"
-            / "knowledge" / "kernel_catalog.md") if arbor_root else "",
-        str(Path(config.get("session_root", "")) / "packs" / "aklr-native"
-            / "knowledge" / "kernel_catalog.md"),
+        str(Path(arbor_root) / "packs" / "aklr-native" / "knowledge" / "kernel_catalog.md") if arbor_root else "",
+        str(Path(config.get("session_root", "")) / "packs" / "aklr-native" / "knowledge" / "kernel_catalog.md"),
     ]:
         if candidate and Path(candidate).exists():
             return Path(candidate).read_text(encoding=_UTF8)
@@ -188,16 +185,23 @@ def _parse_manifest_from_text(text: str) -> list[dict]:
             pass
         start = i + 1
     # Fallback: extract kernel names from markdown table rows
-    rows = re.findall(r'\|\s*\*?\*?(?:high|medium|low)\*?\*?\s*\|\s*`([^`]+)`\s*\|\s*(\w+)\s*\|\s*([^|]+)\|', text)
+    rows = re.findall(r"\|\s*\*?\*?(?:high|medium|low)\*?\*?\s*\|\s*`([^`]+)`\s*\|\s*(\w+)\s*\|\s*([^|]+)\|", text)
     if rows:
-        return [{"name": name, "difficulty": diff.strip(), "description": desc.strip(),
-                 "priority": "high", "status": _QUEUED} for name, diff, desc in rows]
+        return [
+            {
+                "name": name,
+                "difficulty": diff.strip(),
+                "description": desc.strip(),
+                "priority": "high",
+                "status": _QUEUED,
+            }
+            for name, diff, desc in rows
+        ]
     return []
 
 
 def _save_json(path: Path, data: dict | list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, default=str) + "\n",
-                   encoding=_UTF8)
+    tmp.write_text(json.dumps(data, indent=2, default=str) + "\n", encoding=_UTF8)
     os.replace(tmp, path)

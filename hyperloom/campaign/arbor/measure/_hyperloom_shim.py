@@ -15,7 +15,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
-REMOVED = '<removed>'
+REMOVED = "<removed>"
 
 
 @dataclass(frozen=True)

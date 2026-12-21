@@ -16,28 +16,39 @@ OK = {"passed": True, "score": 1.0}
 
 
 def objective(direction: str, bar: float = 1.25, band: float = 25.0) -> dict:
-    return {"kind": "maximize_perf", "metric": "m", "direction": direction,
-            "measurement": {"count": 1, "threshold_rel": bar, "noise_band_pct": band, "inconclusive_bands": 0}}
+    return {
+        "kind": "maximize_perf",
+        "metric": "m",
+        "direction": direction,
+        "measurement": {"count": 1, "threshold_rel": bar, "noise_band_pct": band, "inconclusive_bands": 0},
+    }
 
 
 def gate(direction: str, best: float, value: float, intent: str):
-    return run_gate(objective(direction), Reading({"m": value, "status": "ok"}, OK, True), Kept(best),
-                    Claim(intent=intent))
+    return run_gate(
+        objective(direction), Reading({"m": value, "status": "ok"}, OK, True), Kept(best), Claim(intent=intent)
+    )
 
 
-@pytest.mark.parametrize("direction,best,at_bar,past_bar", [
-    ("max", 100.0, 125.0, 126.0),          # the bar: 100 x 1.25
-    ("min", 125.0, 100.0, 99.0),           # the bar: 125 / 1.25
-])
+@pytest.mark.parametrize(
+    "direction,best,at_bar,past_bar",
+    [
+        ("max", 100.0, 125.0, 126.0),  # the bar: 100 x 1.25
+        ("min", 125.0, 100.0, 99.0),  # the bar: 125 / 1.25
+    ],
+)
 def test_a_win_must_clear_the_bar_not_touch_it(direction, best, at_bar, past_bar):
     assert gate(direction, best, at_bar, "WIN").decision == "REVERT", "on the bar is not past it"
     assert gate(direction, best, past_bar, "WIN").decision == "KEEP"
 
 
-@pytest.mark.parametrize("direction,best,on_edge,past_edge", [
-    ("max", 100.0, 75.0, 74.0),            # the band's edge: 100 x (1 - 0.25)
-    ("min", 100.0, 125.0, 126.0),          # the band's edge: 100 x (1 + 0.25)
-])
+@pytest.mark.parametrize(
+    "direction,best,on_edge,past_edge",
+    [
+        ("max", 100.0, 75.0, 74.0),  # the band's edge: 100 x (1 - 0.25)
+        ("min", 100.0, 125.0, 126.0),  # the band's edge: 100 x (1 + 0.25)
+    ],
+)
 def test_a_reading_on_the_noise_band_s_edge_is_within_it(direction, best, on_edge, past_edge):
     """A probe (LEARN) makes no metric claim: it is kept (booked PROBE) while it leaves the tree no worse than the
     noise band."""

@@ -64,7 +64,7 @@ class Run:
     skill: str
     produces: tuple[str, ...]
     reuse_key: tuple[str, ...]
-    lookups: bool = False          # its turn owes a knowledge lookup (``metadata.arbor.lookups: owed``)
+    lookups: bool = False  # its turn owes a knowledge lookup (``metadata.arbor.lookups: owed``)
 
 
 def slug(text: str) -> str:
@@ -103,14 +103,21 @@ def turn_runs(campaign, chapter: str, arbor_root) -> list[Run]:
         return []
     found = skillcheck.find(Path(arbor_root))
     session = lifecycle.session_of(campaign)
-    if session:                                      # a merged skill declares what it produces itself
+    if session:  # a merged skill declares what it produces itself
         _names, found = conflicts.applied(session, list(plan.load), found)
     runs = []
     for each in TURN_CHAPTERS.get(chapter, ()):
         for name in plan.runs(each):
             meta = found[name].arbor if name in found else {}
-            runs.append(Run(each, name, tuple(meta.get("produces") or ()), tuple(meta.get("reuse_key") or ()),
-                            meta.get("lookups") == LOOKUPS_OWED))
+            runs.append(
+                Run(
+                    each,
+                    name,
+                    tuple(meta.get("produces") or ()),
+                    tuple(meta.get("reuse_key") or ()),
+                    meta.get("lookups") == LOOKUPS_OWED,
+                )
+            )
     return runs
 
 
@@ -130,6 +137,7 @@ def owes_lookup(campaign, run: Run, uses: list[str]) -> bool:
 def owed_lines(campaign, run: Run) -> list[str]:
     """What the brief says of the debt, and of the chapter's own budget."""
     from arbor.knowledge import search
+
     block = ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("knowledge") or {}).get("budget") or {}
     budget = ", ".join(f"{verb} {int(block.get(verb, n))}" for verb, n in search.BUDGET.items())
     return [
@@ -147,6 +155,7 @@ def lookups_paid(session_dir, run: Run, iteration: int, outputs: list[Path]) -> 
     refused one and a failed one are no lookup), how many of the citations in the skill's files name a page one of
     those calls returned, and ``state``: ``paid`` with a call and such a citation, else ``unpaid``."""
     from arbor.knowledge import search
+
     calls, pages = 0, set()
     for rec in search._records(Path(session_dir)):
         if rec.get("iteration") != iteration or rec.get("chapter") != run.chapter:
@@ -184,6 +193,7 @@ def _reuse(campaign, run: Run) -> dict[str, str]:
     """``run``'s reuse key, from the config; ``directions_length`` as it resolves, so its default counts as set, and
     ``launch`` as the hash of the configured launch."""
     from arbor import directions, profile_gate
+
     config = getattr(campaign, _CONFIG_ATTR, None) or {}
 
     def value(key: str) -> str:
@@ -200,6 +210,7 @@ def settings(campaign, run: Run) -> list[str]:
     """The campaign settings ``run``'s skill reads from its brief, for the chapters that write the directions: the
     map's length, the kernel lane when one runs, and the upstream look's spec when the pack ships one."""
     from arbor import directions, stretch
+
     if run.chapter not in LENGTH_CHAPTERS:
         return []
     said = [stretch.lane_text(campaign), directions.upstream_text(campaign)]
@@ -217,8 +228,7 @@ def fresh(session_dir, run: Run, outputs: list[Path], reuse: dict[str, str]) -> 
     if isinstance(was, dict) and LAUNCH_KEY in reuse and LAUNCH_KEY not in was:
         # A run recorded before the skill named its launch: it stands, as it did. Its next run records the launch.
         was = {**was, LAUNCH_KEY: reuse[LAUNCH_KEY]}
-    return (record.get("status") == DONE and was == reuse and bool(outputs)
-            and all(path.exists() for path in outputs))
+    return record.get("status") == DONE and was == reuse and bool(outputs) and all(path.exists() for path in outputs)
 
 
 @dataclass(frozen=True)
@@ -285,6 +295,7 @@ def _enter_search_chapter(chapter: str) -> str | None:
     before. The search's log names the chapter of each call and budgets each chapter by itself: the turn's shell
     reads this (arbor/knowledge/search.py)."""
     from arbor.knowledge import search as _search
+
     before = os.environ.get(_search.ENV_CHAPTER)
     os.environ[_search.ENV_CHAPTER] = chapter
     return before
@@ -294,14 +305,16 @@ def _leave_search_chapter(before: str | None) -> None:
     """Put back the chapter a search was made from before the turn (``_enter_search_chapter``'s answer): the
     iteration's own, or none."""
     from arbor.knowledge import search as _search
+
     if before is None:
         os.environ.pop(_search.ENV_CHAPTER, None)
     else:
         os.environ[_search.ENV_CHAPTER] = before
 
 
-def run_turns(scene: lifecycle.Scene, chapter: str, iteration: int, program: str,
-              run_agent: Callable[[str, list[str], str], str]) -> str:
+def run_turns(
+    scene: lifecycle.Scene, chapter: str, iteration: int, program: str, run_agent: Callable[[str, list[str], str], str]
+) -> str:
     """Run the ``run`` skills of a turn in ``chapter`` (``turn_runs``), each through ``run_agent(prompt, skills,
     label)``, and return what the iteration reads as the agent's output. ``scene``: where the campaign runs, of
     which the campaign, the session's directory and the checkout are read."""
@@ -318,9 +331,12 @@ def run_turns(scene: lifecycle.Scene, chapter: str, iteration: int, program: str
             summary.append(f"{run.skill} fresh")
             continue
         owes = owes_lookup(campaign, run, list(declared.uses(run.chapter)))
-        path = brief(session_dir, run, iteration,
-                     Parts(outputs, values, program, settings(campaign, run),
-                           owed_lines(campaign, run) if owes else None))
+        path = brief(
+            session_dir,
+            run,
+            iteration,
+            Parts(outputs, values, program, settings(campaign, run), owed_lines(campaign, run) if owes else None),
+        )
         began = time.time()
         uses = [conflicts.dispatch(session_dir, name) for name in declared.uses(run.chapter)]
         before = _enter_search_chapter(run.chapter)
@@ -333,16 +349,31 @@ def run_turns(scene: lifecycle.Scene, chapter: str, iteration: int, program: str
         # A debt left unpaid is said, in the record, the journal and the turn's summary; it does not stop the
         # chapter: its turn is long, and running it again for one lookup would cost more than the lookup is worth.
         paid = lookups_paid(session_dir, run, iteration, outputs) if owes else None
-        record = {"skill": run.skill, "chapter": run.chapter, "iteration": iteration, "status": status,
-                  "reuse": reuse, "outputs": [str(p) for p in outputs], "missing": missing,
-                  "seconds": round(time.time() - began, 1), **({"lookups": paid} if paid else {})}
+        record = {
+            "skill": run.skill,
+            "chapter": run.chapter,
+            "iteration": iteration,
+            "status": status,
+            "reuse": reuse,
+            "outputs": [str(p) for p in outputs],
+            "missing": missing,
+            "seconds": round(time.time() - began, 1),
+            **({"lookups": paid} if paid else {}),
+        }
         _record_path(session_dir, run.skill).write_text(json.dumps(record, indent=2) + "\n", encoding=_UTF8)
-        lifecycle.record(session_dir, "run", run.skill, chapter=run.chapter, iteration=iteration, status=status,
-                         missing=missing)
+        lifecycle.record(
+            session_dir, "run", run.skill, chapter=run.chapter, iteration=iteration, status=status, missing=missing
+        )
         parts.append(f"## {run.skill}\n\n{text.strip()}")
-        summary.append(f"{run.skill} {status}" + (f" (missing {', '.join(missing)})" if missing else "")
-                       + (f" (its knowledge lookup: {paid['state']}, {paid['calls']} calls, {paid['cited']} cited)"
-                          if paid else ""))
+        summary.append(
+            f"{run.skill} {status}"
+            + (f" (missing {', '.join(missing)})" if missing else "")
+            + (
+                f" (its knowledge lookup: {paid['state']}, {paid['calls']} calls, {paid['cited']} cited)"
+                if paid
+                else ""
+            )
+        )
         if missing:
             break
     tail = f"INTENT: LEARN\nDONE: chapter {chapter}: {'; '.join(summary) or 'nothing to run'}"

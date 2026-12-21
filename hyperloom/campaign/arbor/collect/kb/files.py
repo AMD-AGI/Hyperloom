@@ -72,16 +72,26 @@ def reduced_requests(path: Path) -> bytes:
             except ValueError:
                 continue
             meta, metrics = as_dict(as_dict(row).get("metadata")), as_dict(as_dict(row).get("metrics"))
-            lines.append(json.dumps({
-                "metadata": {k: meta[k] for k in REQUEST_METADATA if k in meta},
-                "metrics": {k: {"value": as_dict(metrics[k]).get("value")} for k in REQUEST_METRICS if k in metrics},
-            }, separators=(",", ":")))
+            lines.append(
+                json.dumps(
+                    {
+                        "metadata": {k: meta[k] for k in REQUEST_METADATA if k in meta},
+                        "metrics": {
+                            k: {"value": as_dict(metrics[k]).get("value")} for k in REQUEST_METRICS if k in metrics
+                        },
+                    },
+                    separators=(",", ":"),
+                )
+            )
     return "".join(line + "\n" for line in lines).encode()
 
 
 def _reduced_link(stage: Stage, rel: str, original: Path, data: bytes, how: str) -> Link:
-    return Link(stage.write(rel, data), rel, extra={
-        "reduced": how, "original_bytes": original.stat().st_size, "original_sha256": sha256_file(original)})
+    return Link(
+        stage.write(rel, data),
+        rel,
+        extra={"reduced": how, "original_bytes": original.stat().st_size, "original_sha256": sha256_file(original)},
+    )
 
 
 # ---------------------------------------------------------------- one bench root
@@ -90,13 +100,17 @@ def _artifact_links(s: Session, it: int, root: str, stage: Stage, detailed: bool
     links = s.iteration_links(it, tuple(f"{artifacts}/{name}" for name in DETAIL_ARTIFACTS)) if detailed else []
     requests = s.path(it, f"{artifacts}/{REQUESTS}")
     if not detailed and requests.is_file():
-        links.append(_reduced_link(stage, f"iter_{it}/{artifacts}/{REQUESTS}", requests, reduced_requests(requests),
-                                   REQUESTS_REDUCED))
+        links.append(
+            _reduced_link(
+                stage, f"iter_{it}/{artifacts}/{REQUESTS}", requests, reduced_requests(requests), REQUESTS_REDUCED
+            )
+        )
     metrics = s.path(it, f"{artifacts}/{SERVER_METRICS}")
     reduced = reduced_server_metrics(s.iteration_json(it, f"{artifacts}/{SERVER_METRICS}")) if detailed else None
     if reduced is not None:
-        links.append(_reduced_link(stage, f"iter_{it}/{artifacts}/{SERVER_METRICS}", metrics, reduced,
-                                   SERVER_METRICS_REDUCED))
+        links.append(
+            _reduced_link(stage, f"iter_{it}/{artifacts}/{SERVER_METRICS}", metrics, reduced, SERVER_METRICS_REDUCED)
+        )
     return links
 
 
@@ -136,8 +150,10 @@ def frozen(s: Session, it: int, stage: Stage, kind: str, live: list[Link]) -> li
     final = s.owners.final(it)
     if final and listing.is_file():
         kept = json.loads(listing.read_text(encoding=_UTF8))
-        links = [Link(stage.root / "files" / e["staged"], e["path"], e["as"], {"mapped": True} if e.get("mapped") else {})
-                 for e in kept]
+        links = [
+            Link(stage.root / "files" / e["staged"], e["path"], e["as"], {"mapped": True} if e.get("mapped") else {})
+            for e in kept
+        ]
         if all(link.source.is_file() for link in links) and {link.path for link in live} <= {e["path"] for e in kept}:
             return links
     links, entries = [], []
@@ -198,8 +214,11 @@ def iteration_links(s: Session, it: int, stage: Stage, detailed: bool) -> list[L
         links += frozen(s, it, stage, "plan", [Link(s.dir / _DIRECTIONS, _DIRECTIONS, "plan")])
     segment = s.log.get(it)
     if segment is not None:
-        links.append(Link(stage.write(f"{rel}/campaign-log.txt", segment.text.encode()), f"logs/{rel}.log",
-                          "campaign-log-segment"))
+        links.append(
+            Link(
+                stage.write(f"{rel}/campaign-log.txt", segment.text.encode()), f"logs/{rel}.log", "campaign-log-segment"
+            )
+        )
     links += s.keeps(it)
     links += frozen(s, it, stage, "transcripts", s.transcripts(it))
     return links + frozen(s, it, stage, "eval", _eval_links(s, it))
@@ -261,8 +280,15 @@ class Screen:
             found = self.hits(link.source)
             if found:
                 self.flagged[link.path] = found[:MAX_HITS]
-                omitted.append({"path": link.path, "as": link.kind, "why": "credential-shaped values",
-                                "found": found[:MAX_HITS], "found_total": len(found)})
+                omitted.append(
+                    {
+                        "path": link.path,
+                        "as": link.kind,
+                        "why": "credential-shaped values",
+                        "found": found[:MAX_HITS],
+                        "found_total": len(found),
+                    }
+                )
             else:
                 kept.append(link)
         return kept

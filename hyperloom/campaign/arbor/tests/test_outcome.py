@@ -18,8 +18,9 @@ def test_it_is_total_and_deterministic_on_what_the_machine_produces():
     assert len(ALL) > 400 and len(set(ALL)) == len(ALL)
     for o, out in DECIDED:
         assert out == oc.classify(o)
-        assert out == oc.NEEDS_CONTROL or (out.verdict in oc.VERDICTS and out.by in oc.BY
-                                           and out.streak in (oc.PLUS, oc.RESET, oc.HOLD)), o
+        assert out == oc.NEEDS_CONTROL or (
+            out.verdict in oc.VERDICTS and out.by in oc.BY and out.streak in (oc.PLUS, oc.RESET, oc.HOLD)
+        ), o
     assert {s for o in ALL for s in [o.symptom]} == set(oc.SYMPTOMS), "every symptom is reachable"
     with pytest.raises(ValueError, match="not an observation the iteration machine produces"):
         oc.classify(Obs("judge", oc.NO_CHANGE))
@@ -64,19 +65,32 @@ def test_what_only_a_person_can_clear_ends_the_run_and_blames_nothing_on_the_can
     either, so the run ends at the first, its streak held, the candidate kept for a revisit. And a node whose
     temporary directory is gone: no agent can start on it, so the run ends there too, before any candidate, to go
     on on another node."""
-    whose = {oc.INSTRUMENT_MOVED: oc.HARNESS, oc.SERVER_STUCK: oc.UNDETERMINED, oc.NODE_TMP: oc.ENVIRONMENT,
-             oc.FORGE_STUCK: oc.UNDETERMINED, oc.CHANGE_UNCARRIED: oc.UNDETERMINED}
+    whose = {
+        oc.INSTRUMENT_MOVED: oc.HARNESS,
+        oc.SERVER_STUCK: oc.UNDETERMINED,
+        oc.NODE_TMP: oc.ENVIRONMENT,
+        oc.FORGE_STUCK: oc.UNDETERMINED,
+        oc.CHANGE_UNCARRIED: oc.UNDETERMINED,
+    }
     for o, out in OUTCOMES:
         assert out.stop == (o.symptom in whose), o
         if out.stop and o.symptom == oc.CHANGE_UNCARRIED:
             # Content in a submodule: before any commit, never applied again by the harness, and nobody's until a
             # look before the turn says whose.
-            assert (out.verdict, out.by, out.streak, out.revisit) == (oc.NO_CANDIDATE, oc.UNDETERMINED, oc.HOLD,
-                                                                      False), o
-        elif out.stop and o.symptom in (oc.NODE_TMP, oc.FORGE_STUCK):    # they stop before there is a candidate
+            assert (out.verdict, out.by, out.streak, out.revisit) == (
+                oc.NO_CANDIDATE,
+                oc.UNDETERMINED,
+                oc.HOLD,
+                False,
+            ), o
+        elif out.stop and o.symptom in (oc.NODE_TMP, oc.FORGE_STUCK):  # they stop before there is a candidate
             verdict = oc.NOT_MEASURED if o.candidate else oc.NO_CANDIDATE
-            assert (out.verdict, out.by, out.streak, out.revisit) == (verdict, whose[o.symptom], oc.HOLD,
-                                                                      bool(o.candidate)), o
+            assert (out.verdict, out.by, out.streak, out.revisit) == (
+                verdict,
+                whose[o.symptom],
+                oc.HOLD,
+                bool(o.candidate),
+            ), o
         elif out.stop:
             assert (out.verdict, out.by, out.streak, out.revisit) == (oc.NOT_MEASURED, whose[o.symptom], oc.HOLD, True)
 
@@ -129,27 +143,55 @@ def test_the_causes_are_a_closed_list_a_reader_can_be_given():
     import re
 
     from arbor import component
+
     causes = oc.causes()
     assert causes == tuple(sorted({out.cause for _o, out in OUTCOMES})) and len(causes) > 30
-    assert {"broke", "judged", "rule", "no_change", "node_busy", "deadline", "handoff", "instrument_moved",
-            "bench_failed+answers", "server_lost+unasked"} <= set(causes)
+    assert {
+        "broke",
+        "judged",
+        "rule",
+        "no_change",
+        "node_busy",
+        "deadline",
+        "handoff",
+        "instrument_moved",
+        "bench_failed+answers",
+        "server_lost+unasked",
+    } <= set(causes)
     assert not set(causes) & {oc.START_FAILED, oc.SERVER_LOST, oc.BENCH_FAILED}, "a serving fault is always refined"
-    for cause in causes:        # each can go on ABORTED.md's line, and comes back as it went
+    for cause in causes:  # each can go on ABORTED.md's line, and comes back as it went
         line = component.cause_line(cause, oc.HARNESS)
         assert re.search(component._CAUSE_LINE, line)["cause"] == cause
 
 
-@pytest.mark.parametrize("obs,want,row", [
-    (Obs("propose", oc.NO_CHANGE, False), Outcome(oc.NO_CANDIDATE, "no_change", oc.NOBODY, oc.RESET), oc.REVERT),
-    (Obs("admit", oc.NO_SERVED_CHANGE), Outcome(oc.NO_CANDIDATE, "no_served_change", oc.NOBODY, oc.RESET), oc.REVERT),
-    (Obs("propose", oc.AGENT_FAILED, False), Outcome(oc.NO_CANDIDATE, "agent_failed", oc.AGENT, oc.PLUS),
-     oc.NOT_MEASURED),
-    (Obs("propose", oc.LEARNED, False), Outcome(oc.KEEP, "learned", oc.NOBODY, oc.RESET), oc.KEEP),
-    (Obs("serve", oc.START_FAILED), Outcome(oc.REVERT, "broke", oc.CHANGE, oc.RESET, fault=True), oc.REVERT),
-    (Obs("measure", oc.BENCH_FAILED, liveness=oc.UNASKED),
-     Outcome(oc.NOT_MEASURED, "bench_failed+unasked", oc.HARNESS, oc.PLUS, revisit=True), oc.NOT_MEASURED),
-    (Obs("judge", oc.JUDGED, judgement=oc.KEEP), Outcome(oc.KEEP, "judged", oc.NOBODY, oc.RESET, clean=True), oc.KEEP),
-])
+@pytest.mark.parametrize(
+    "obs,want,row",
+    [
+        (Obs("propose", oc.NO_CHANGE, False), Outcome(oc.NO_CANDIDATE, "no_change", oc.NOBODY, oc.RESET), oc.REVERT),
+        (
+            Obs("admit", oc.NO_SERVED_CHANGE),
+            Outcome(oc.NO_CANDIDATE, "no_served_change", oc.NOBODY, oc.RESET),
+            oc.REVERT,
+        ),
+        (
+            Obs("propose", oc.AGENT_FAILED, False),
+            Outcome(oc.NO_CANDIDATE, "agent_failed", oc.AGENT, oc.PLUS),
+            oc.NOT_MEASURED,
+        ),
+        (Obs("propose", oc.LEARNED, False), Outcome(oc.KEEP, "learned", oc.NOBODY, oc.RESET), oc.KEEP),
+        (Obs("serve", oc.START_FAILED), Outcome(oc.REVERT, "broke", oc.CHANGE, oc.RESET, fault=True), oc.REVERT),
+        (
+            Obs("measure", oc.BENCH_FAILED, liveness=oc.UNASKED),
+            Outcome(oc.NOT_MEASURED, "bench_failed+unasked", oc.HARNESS, oc.PLUS, revisit=True),
+            oc.NOT_MEASURED,
+        ),
+        (
+            Obs("judge", oc.JUDGED, judgement=oc.KEEP),
+            Outcome(oc.KEEP, "judged", oc.NOBODY, oc.RESET, clean=True),
+            oc.KEEP,
+        ),
+    ],
+)
 def test_how_the_counters_take_each_outcome(obs, want, row):
     """A row says the outcome's verdict; the counters know three (``booked``), and take an iteration with no
     candidate as the REVERT or the NOT MEASURED it was before rows could say so."""
@@ -164,8 +206,16 @@ def test_a_bench_that_divided_by_another_gpu_count_is_not_this_candidate_s_numbe
     assert oc.BENCH_DIVISOR in oc.IDENTITY and oc.WHERE[oc.BENCH_DIVISOR] == ("measure",)
     out = oc.classify(oc.Obs("measure", oc.BENCH_DIVISOR))
     assert (out.verdict, out.cause, out.by, out.streak, out.revisit, out.stop) == (
-        oc.NOT_MEASURED, "bench_divisor", oc.HARNESS, oc.PLUS, True, False)
+        oc.NOT_MEASURED,
+        "bench_divisor",
+        oc.HARNESS,
+        oc.PLUS,
+        True,
+        False,
+    )
     assert "bench_divisor" in oc.causes()
+
+
 def test_how_far_an_iteration_got_is_what_the_streak_reads():
     """An outcome that raises the unmeasured streak says the step that failed; one that starts it again, the step
     the iteration got through; one that holds it, nothing."""
@@ -179,7 +229,8 @@ def test_how_far_an_iteration_got_is_what_the_streak_reads():
     assert check.streak == oc.PLUS and oc.step(check) == 3, "the step that failed"
     broke = oc.classify(oc.Obs("serve", oc.START_FAILED))
     assert (broke.verdict, broke.fault) == (oc.REVERT, True) and oc.step(broke) == 1, (
-        "the change broke the serve: it got through the rules, not through the start")
+        "the change broke the serve: it got through the rules, not through the start"
+    )
     assert oc.step(oc.classify(oc.Obs("measure", oc.STOPPED))) is None, "a stop holds the streak"
     assert oc.step(oc.Outcome(oc.KEEP, "judged", oc.NOBODY, oc.RESET)) is None, "not the classifier's: no phase"
     assert judged == oc.Outcome(oc.KEEP, oc.JUDGED, oc.NOBODY, oc.RESET, clean=True), "the phase is no part of it"

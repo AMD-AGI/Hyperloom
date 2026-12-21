@@ -39,10 +39,11 @@ def aliases(root: Path) -> list[set[str]]:
         groups = []
         try:
             import yaml
+
             doc = yaml.safe_load((Path(root) / ALIASES).read_text(encoding="utf-8")) or {}
         except (OSError, ValueError, ImportError):
             doc = {}
-        for canonical, others in (doc.items() if isinstance(doc, dict) else []):
+        for canonical, others in doc.items() if isinstance(doc, dict) else []:
             names = {str(canonical).lower()} | {str(x).lower() for x in others or [] if str(x).strip()}
             groups.append(names)
         _LOADED[key] = groups

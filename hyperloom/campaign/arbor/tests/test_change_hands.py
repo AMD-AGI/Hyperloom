@@ -29,14 +29,17 @@ def _session(tmp_path, mode: str, record: dict | None = None):
     return session
 
 
-@pytest.mark.parametrize("recorded, record, config, may", [
-    ("standalone", None, OWNED, True),                       # the launcher takes a standalone session over
-    ("standalone", None, GATED, False),                      # a gating host does not
-    ("component", {"host": "arbor-launcher", "keeps": "campaign"}, {}, True),      # and back
-    ("component", {"host": "arbor-launcher"}, {}, True),      # a launcher's record from before the key
-    ("component", {"host": "mb", "keeps": "host"}, {}, False),
-    ("component", {"host": "mb"}, {}, False),                 # a gating host's session stays that host's
-])
+@pytest.mark.parametrize(
+    "recorded, record, config, may",
+    [
+        ("standalone", None, OWNED, True),  # the launcher takes a standalone session over
+        ("standalone", None, GATED, False),  # a gating host does not
+        ("component", {"host": "arbor-launcher", "keeps": "campaign"}, {}, True),  # and back
+        ("component", {"host": "arbor-launcher"}, {}, True),  # a launcher's record from before the key
+        ("component", {"host": "mb", "keeps": "host"}, {}, False),
+        ("component", {"host": "mb"}, {}, False),  # a gating host's session stays that host's
+    ],
+)
 def test_who_may_take_a_session_over(tmp_path, recorded, record, config, may):
     session = _session(tmp_path, recorded, record)
     own = {**config, "session_root": str(session), "docker_container": "box"}
@@ -82,6 +85,7 @@ def test_the_plan_gives_the_spent_time_and_says_the_session_changes_hands(tmp_pa
 def test_a_standalone_runs_spent_time_is_written_at_its_end_too(tmp_path, monkeypatch):
     """Written only at each pass's start, the last pass was missing: 156 s after a run of nearly eight minutes."""
     import time
+
     session = tmp_path / "s"
     session.mkdir()
     monkeypatch.setattr(master.ending, "_guard", lambda s: None)
@@ -106,10 +110,11 @@ def test_the_driver_takes_a_standalone_session_over_and_the_journal_says_so(tmp_
 
     ran: list = []
     _fake_iterations(monkeypatch, ran)
-    cfg, root, session, _ = _world(tmp_path, component={"host": "arbor-launcher", "seconds": 36000,
-                                                       "keeps": "campaign"})
+    cfg, root, session, _ = _world(
+        tmp_path, component={"host": "arbor-launcher", "seconds": 36000, "keeps": "campaign"}
+    )
     doc = json.loads(cfg.read_text())
-    alone = cfg.with_name("alone.json")                    # the person's own config: the same session, no host
+    alone = cfg.with_name("alone.json")  # the person's own config: the same session, no host
     alone.write_text(json.dumps({k: v for k, v in doc.items() if k not in ("mode", "component")}))
     assert cmd_init(argparse.Namespace(config=str(alone))) == 0
     assert CampaignState.load(session / "session.json").mode == "standalone"
@@ -128,9 +133,10 @@ def test_the_driver_takes_a_standalone_session_over_and_the_journal_says_so(tmp_
     # A gating host's config on it is refused, as before.
     gated = cfg.with_name("gated.json")
     gated.write_text(json.dumps({**doc, "component": {"host": "mb", "seconds": 36000}}))
-    CampaignState.load(session / "session.json")            # still loads
-    (session / "session.json").write_text(json.dumps({**json.loads((session / "session.json").read_text()),
-                                                      "mode": "standalone"}))
+    CampaignState.load(session / "session.json")  # still loads
+    (session / "session.json").write_text(
+        json.dumps({**json.loads((session / "session.json").read_text()), "mode": "standalone"})
+    )
     assert _run(gated, "--max-iters", "3") == 2
 
 

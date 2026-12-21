@@ -53,4 +53,7 @@ def test_a_part_4_without_the_heading_or_without_a_rule_fails(tmp_path):
 
     assert [row["ok"] for row in rows] == [False, False, False]
     assert [row["why"] for row in rows] == [
-        "no `## The benchmark's rules` heading", "the rules table lists no rule", "no part 4"]
+        "no `## The benchmark's rules` heading",
+        "the rules table lists no rule",
+        "no part 4",
+    ]

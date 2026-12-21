@@ -20,16 +20,24 @@ from arbor.measure import accuracy as acc
 from arbor.measure.gate import Evidence, Kept, Reading, run_gate
 from arbor.state import CampaignState, Policy
 
-OBJ = {"kind": "maximize_perf", "metric": "tput", "direction": "max",
-       "measurement": {"threshold_rel": 1.01, "noise_band_pct": 1.0}}
+OBJ = {
+    "kind": "maximize_perf",
+    "metric": "tput",
+    "direction": "max",
+    "measurement": {"threshold_rel": 1.01, "noise_band_pct": 1.0},
+}
 ROOT = "a" * 40
 
 
 def _config(tmp_path, **extra):
     session = tmp_path / "session"
     session.mkdir(parents=True, exist_ok=True)
-    return {"mode": "component", "session_root": str(session), "server_env": {"GSM8K_MIN": "0.5"},
-            "component": {"host": "test", "root": ROOT, **extra}}
+    return {
+        "mode": "component",
+        "session_root": str(session),
+        "server_env": {"GSM8K_MIN": "0.5"},
+        "component": {"host": "test", "root": ROOT, **extra},
+    }
 
 
 class Server:
@@ -53,8 +61,11 @@ class Server:
 def _scored(score, error=None):
     def run(config, out_dir, extra_env=None, cap=None):
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "correctness_output.json").write_text(json.dumps({"score": score, "limit": extra_env["GSM8K_LIMIT"]}))
+        (out_dir / "correctness_output.json").write_text(
+            json.dumps({"score": score, "limit": extra_env["GSM8K_LIMIT"]})
+        )
         return {"passed": True, "score": score, "error": error}
+
     return run
 
 
@@ -66,8 +77,14 @@ def test_the_root_is_served_once_for_the_full_set_and_its_score_recorded(tmp_pat
     assert server.calls == ["start", "healthy", "stop"]
     on_disk = json.loads((tmp_path / "session" / acc.ROOT_FILE).read_text())
     assert on_disk == rec and (rec["score"], rec["n"], rec["commit"], rec["source"]) == (
-        0.87, 1319, ROOT, acc.ROOT_SOURCE)
-    assert json.loads((tmp_path / "session" / "root_accuracy" / "correctness_output.json").read_text())["limit"] == "1319"
+        0.87,
+        1319,
+        ROOT,
+        acc.ROOT_SOURCE,
+    )
+    assert (
+        json.loads((tmp_path / "session" / "root_accuracy" / "correctness_output.json").read_text())["limit"] == "1319"
+    )
 
 
 def test_a_root_that_could_not_be_measured_keeps_the_floor_and_is_not_tried_again(tmp_path):
@@ -79,8 +96,11 @@ def test_a_root_that_could_not_be_measured_keeps_the_floor_and_is_not_tried_agai
     assert acc.golden(config) == (0.5, acc.FLOOR_SOURCE)
     assert acc.root_skip(config, Policy(accuracy_gate=True), 0, None) == f"measured already ({acc.ROOT_FILE})"
     lost = _config(tmp_path / "unreachable")
-    acc.measure_root(lost, acc.Server(Server().start, Server().healthy, Server().stop),
-                     run=_scored(0.0, error="server unreachable: /v1/models did not answer"))
+    acc.measure_root(
+        lost,
+        acc.Server(Server().start, Server().healthy, Server().stop),
+        run=_scored(0.0, error="server unreachable: /v1/models did not answer"),
+    )
     assert acc.golden(lost)[1] == acc.FLOOR_SOURCE
 
 
@@ -97,12 +117,17 @@ def test_a_numerics_change_is_held_to_the_root_s_score_less_the_tolerance(tmp_pa
     config = _config(tmp_path, stop_at=None)
     (tmp_path / "session" / acc.ROOT_FILE).write_text(json.dumps({"score": 0.87}))
     import arbor.execute.bench as bench
+
     for score, decision in ((0.80, "REVERT"), (0.86, "KEEP")):
         monkeypatch.setattr(bench, "run_correctness", _scored(score))
         got = acc.measure(config, tmp_path / f"iter_{score}", ["NUMERICS"], 0.05)
         assert (got["golden"], got["tolerance"], got["source"]) == (0.87, 0.05, acc.ROOT_SOURCE)
-        gate = run_gate(OBJ, Reading({"status": "ok", "tput": 110.0}, {"passed": True}, True), Kept(100.0),
-                        evidence=Evidence(accuracy=got))
+        gate = run_gate(
+            OBJ,
+            Reading({"status": "ok", "tput": 110.0}, {"passed": True}, True),
+            Kept(100.0),
+            evidence=Evidence(accuracy=got),
+        )
         assert gate.decision == decision
 
 
@@ -118,8 +143,9 @@ def test_the_root_is_measured_only_where_it_can_be_and_is_needed(tmp_path):
     assert acc.root_skip(recorded, on, 0, None) == "the baseline record holds the full set's score"
 
 
-@pytest.mark.parametrize("left, minutes", [(-5.0, "0"), (0.0, "0"), (59.0, "1"), (600.0, "10"), (1499.0, "25"),
-                                           (1979.0, "33")])
+@pytest.mark.parametrize(
+    "left, minutes", [(-5.0, "0"), (0.0, "0"), (59.0, "1"), (600.0, "10"), (1499.0, "25"), (1979.0, "33")]
+)
 def test_the_minutes_left_are_said_from_the_seconds_to_the_deadline(tmp_path, left, minutes):
     # The function is handed the seconds left, where it was handed the clock and the deadline and took their
     # difference: the line it says of them is the same text.
@@ -158,6 +184,7 @@ def test_the_driver_measures_the_root_once_and_a_resume_reuses_it(tmp_path, monk
 
 # ── a session whose root was never measured, taken over where every KEEP is held to the full set ───────────────────
 
+
 def _handed_over(tmp_path, monkeypatch, iteration=3, **block):
     """A session that ran ``iteration`` iterations standalone, now under a host that only drives it."""
     config = _config(tmp_path, keeps="campaign", **block)
@@ -182,7 +209,7 @@ def test_a_session_taken_over_with_no_reference_has_the_tree_it_keeps_measured_o
     assert acc.golden(campaign.config) == (0.5, acc.FLOOR_SOURCE), "until then, the pack's floor"
 
     driver._root_accuracy(campaign, state_path, comp, changed_from="standalone")
-    driver._root_accuracy(campaign, state_path, comp)                    # the next start: measured already
+    driver._root_accuracy(campaign, state_path, comp)  # the next start: measured already
 
     assert calls == [{"commit": "", "iteration": 3}], "once, as the kept tree, at the iteration it stands at"
     assert acc.golden(campaign.config) == (0.86, acc.KEPT_SOURCE)
@@ -205,12 +232,15 @@ def test_only_a_session_with_no_reference_at_all_and_its_own_keeps_gets_one(tmp_
     assert not acc.takes_kept_reference(config, on, 3), "tried and failed is on record too: not tried at every start"
     assert acc.root_skip(_config(tmp_path / "b", keeps="campaign"), on, 3, 3600.0, kept=True) == ""
     assert acc.root_skip(_config(tmp_path / "c", keeps="campaign"), on, 3, 600.0, kept=True).startswith(
-        "10 min left before the deadline")
+        "10 min left before the deadline"
+    )
 
 
 def test_a_workspace_that_is_not_the_kept_tree_is_not_measured_as_it(tmp_path, monkeypatch, capsys):
     campaign, state_path, comp, calls = _handed_over(tmp_path, monkeypatch)
-    monkeypatch.setattr(master.accuracy, "_not_the_kept_tree", lambda config, session: "/ws/vllm has uncommitted changes")
+    monkeypatch.setattr(
+        master.accuracy, "_not_the_kept_tree", lambda config, session: "/ws/vllm has uncommitted changes"
+    )
     driver._root_accuracy(campaign, state_path, comp)
     assert calls == [] and acc.root_record(campaign.config) is None, "nothing on record: the next start tries"
     assert "not measured in this start: /ws/vllm has uncommitted changes" in capsys.readouterr().out
@@ -219,6 +249,10 @@ def test_a_workspace_that_is_not_the_kept_tree_is_not_measured_as_it(tmp_path, m
 def test_the_record_of_a_kept_tree_says_what_it_is(tmp_path):
     config = _config(tmp_path, keeps="campaign")
     server = Server()
-    rec = acc.measure_root(config, acc.Server(server.start, server.healthy, server.stop),
-                           run=_scored(0.86), kept={"commit": "c" * 40, "iteration": 7})
+    rec = acc.measure_root(
+        config,
+        acc.Server(server.start, server.healthy, server.stop),
+        run=_scored(0.86),
+        kept={"commit": "c" * 40, "iteration": 7},
+    )
     assert (rec["source"], rec["commit"], rec["iteration"]) == (acc.KEPT_SOURCE, "c" * 40, 7)

@@ -15,10 +15,24 @@ from arbor.knowledge.ledger import Finding
 
 
 def _record(kind: str, n: int, **kw) -> Finding:
-    return Finding(id=f"{kind.lower()}-{n}", type=kind, claim=f"claim {n}", evidence="e", instrument="bench",
-                   falsifier="f", revisit_if="r", gates=["g"], config_keys=["k"], config_fingerprint="fp",
-                   cost_est_min=12.5, amdahl_share=0.25, iteration=n, ts=1_800_000_000.0 + n,
-                   scope={"image": "sha256:x"}, **kw)
+    return Finding(
+        id=f"{kind.lower()}-{n}",
+        type=kind,
+        claim=f"claim {n}",
+        evidence="e",
+        instrument="bench",
+        falsifier="f",
+        revisit_if="r",
+        gates=["g"],
+        config_keys=["k"],
+        config_fingerprint="fp",
+        cost_est_min=12.5,
+        amdahl_share=0.25,
+        iteration=n,
+        ts=1_800_000_000.0 + n,
+        scope={"image": "sha256:x"},
+        **kw,
+    )
 
 
 @pytest.mark.parametrize("kind", ledger.RECORD_TYPES)
@@ -50,7 +64,7 @@ def test_a_line_that_is_not_a_record_is_skipped_and_the_rest_are_read(tmp_path):
     path = ledger.ledger_path(tmp_path)
     ledger.append(path, _record("FACT", 1))
     with path.open("a") as fh:
-        fh.write('{"id": "x", "type": "FACT"}\n')           # no claim
+        fh.write('{"id": "x", "type": "FACT"}\n')  # no claim
         fh.write('["not", "a", "record"]\n')
         fh.write("# a comment\n\n")
     ledger.append(path, _record("FACT", 2))
@@ -62,7 +76,7 @@ def test_a_record_appended_after_a_torn_line_is_still_read(tmp_path):
     path = ledger.ledger_path(tmp_path)
     ledger.append(path, _record("FACT", 1))
     with path.open("a") as fh:
-        fh.write('{"id": "fact-2", "type": "FACT", "cla')      # the crash
+        fh.write('{"id": "fact-2", "type": "FACT", "cla')  # the crash
     ledger.append(path, _record("DEAD_END", 3))
     assert [f.id for f in ledger.load(path)] == ["fact-1", "dead_end-3"]
 
@@ -73,7 +87,7 @@ def test_a_line_with_a_byte_that_is_not_utf8_is_skipped_like_any_damaged_line(tm
     path = ledger.ledger_path(tmp_path)
     ledger.append(path, _record("FACT", 1))
     with path.open("ab") as fh:
-        fh.write('{"id": "fact-2", "claim": "caf'.encode() + b"\xc3\n")      # cut inside a two-byte character
+        fh.write('{"id": "fact-2", "claim": "caf'.encode() + b"\xc3\n")  # cut inside a two-byte character
     ledger.append(path, _record("DEAD_END", 3))
     assert [f.id for f in ledger.load(path)] == ["fact-1", "dead_end-3"]
 

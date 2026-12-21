@@ -25,7 +25,7 @@ class Box:
 
     def __init__(self):
         self.procs = {(1, START): (0, "sleep infinity"), (40, START): (1, "bash")}
-        self.deaf: set[int] = set()        # processes that do not stop on SIGTERM
+        self.deaf: set[int] = set()  # processes that do not stop on SIGTERM
         self.cards = {0: 60, 1: 60, 2: 60, 3: 60, 4: 0, 5: 0, 6: 1, 7: 0}
         self.signalled: list[int] = []
 
@@ -70,9 +70,9 @@ def box(monkeypatch, tmp_path):
     monkeypatch.setattr(turns, "BENCH_PATTERN", "bash /pack/[b]ench.sh")
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: dict(it.cards))
     monkeypatch.setattr(company, "_container_id", lambda container: f"id-of-{container}")
-    it.clock = Clock()                  # given to each stop (company.before's ``clock``)
+    it.clock = Clock()  # given to each stop (company.before's ``clock``)
     assert company.note_base(tmp_path, "c")
-    it.start(100, "bash start.sh")                          # a wrapper the server turn's agent wrote
+    it.start(100, "bash start.sh")  # a wrapper the server turn's agent wrote
     it.start(101, "python -m vllm serve --port 8001", parent=100)
     it.start(102, "vllm worker", parent=101)
     return it
@@ -144,9 +144,11 @@ def test_a_reading_that_cannot_be_taken_holds_nothing_back(box, tmp_path, monkey
 
 # ── the agent is told ───────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_both_turns_that_could_start_work_beside_a_bench_are_told_not_to(loop_files):
     import inspect
-    source = "\n".join(loop_files.values())      # every file of the loop's package: the bench's words live in a part
+
+    source = "\n".join(loop_files.values())  # every file of the loop's package: the bench's words live in a part
     assert "{ALONE_RULE}" in inspect.getsource(claude_loop._build_agent_prompt), "the turn that proposes"
     assert source.count("{BENCH_ALONE_RULE}") == 1, "the turn that starts and watches the bench"
     assert "must have ended when your turn ends" in claude_loop.ALONE_RULE
@@ -155,19 +157,28 @@ def test_both_turns_that_could_start_work_beside_a_bench_are_told_not_to(loop_fi
 
 # ── the outcome ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_bench_that_shared_the_node_is_not_measured_and_the_agent_s():
     out = oc.classify(oc.Obs("measure", oc.BENCH_SHARED))
     assert (out.verdict, out.cause, out.by, out.streak, out.revisit) == (
-        oc.NOT_MEASURED, "bench_shared", oc.AGENT, oc.PLUS, True)
+        oc.NOT_MEASURED,
+        "bench_shared",
+        oc.AGENT,
+        oc.PLUS,
+        True,
+    )
     assert oc.WHERE[oc.BENCH_SHARED] == ("measure",) and "bench_shared" in oc.causes()
 
 
 # ── the iteration ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_an_iteration_whose_bench_would_be_shared_is_not_measured_before_any_bench_runs(tmp_path, monkeypatch):
     why = "1 of the campaign's own processes did not stop before the bench (200 python tune.py), and card 5 holds 20 GB"
     calls = []
-    monkeypatch.setattr(company, "before", lambda *a, **k: calls.append(1) or ({"shared": why} if len(calls) > 1 else {}))
+    monkeypatch.setattr(
+        company, "before", lambda *a, **k: calls.append(1) or ({"shared": why} if len(calls) > 1 else {})
+    )
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn())
     assert got == Booked(**INVALID, intent="WIN")
     assert (row["cause"], row["by"], row["reason"]) == ("bench_shared", "agent", why)
@@ -182,14 +193,21 @@ def test_another_tenant_s_company_is_on_the_row_and_the_reading_is_booked(tmp_pa
 
 # ── a change that was never built ─────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_change_that_was_never_built_is_the_agent_s_and_is_measured_at_its_revisit():
     out = oc.classify(oc.Obs("measure", oc.CHANGE_UNBUILT))
     assert (out.verdict, out.cause, out.by, out.streak, out.revisit) == (
-        oc.NOT_MEASURED, "change_unbuilt", oc.AGENT, oc.PLUS, True)
+        oc.NOT_MEASURED,
+        "change_unbuilt",
+        oc.AGENT,
+        oc.PLUS,
+        True,
+    )
 
 
 def test_an_unbuilt_change_whose_sources_the_config_names_has_its_reading_set_aside(tmp_path, monkeypatch):
     from arbor.execute import builds
+
     seen = [{"tree": "/ws/aiter", "files": ["csrc/gemm.cu"], "named": True}]
     calls = []
     monkeypatch.setattr(builds, "unbuilt", lambda *a, **k: calls.append(1) or (seen if len(calls) > 1 else []))
@@ -200,6 +218,7 @@ def test_an_unbuilt_change_whose_sources_the_config_names_has_its_reading_set_as
 
 def test_one_told_by_suffix_alone_is_on_the_row_and_its_reading_is_judged(tmp_path, monkeypatch):
     from arbor.execute import builds
+
     seen = [{"tree": "/ws/aiter", "files": ["csrc/gemm.cu"], "named": False}]
     monkeypatch.setattr(builds, "unbuilt", lambda *a, **k: seen)
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn())
@@ -209,6 +228,7 @@ def test_one_told_by_suffix_alone_is_on_the_row_and_its_reading_is_judged(tmp_pa
 
 def test_the_wait_for_a_detached_bench_ends_when_the_campaign_s_work_is_seen_beside_it(tmp_path, monkeypatch):
     import asyncio
+
     monkeypatch.setattr(claude_loop.bounds, "DONE_POLL_S", 0.01)
     monkeypatch.setattr(claude_loop.bounds, "COMPANY_POLL_S", 0.0)
     monkeypatch.setattr(claude_loop.bounds, "_detached_bench_pid", lambda bench_dir: 4242)
@@ -222,7 +242,9 @@ def test_the_wait_for_a_detached_bench_ends_when_the_campaign_s_work_is_seen_bes
         return len(asked) >= 3
 
     import time
-    waits = claude_loop._Watch(done=tmp_path / "bench_output.json", floor_minutes=None, bench_dir=tmp_path,
-                               company=company_now)
+
+    waits = claude_loop._Watch(
+        done=tmp_path / "bench_output.json", floor_minutes=None, bench_dir=tmp_path, company=company_now
+    )
     out = asyncio.run(claude_loop._until_done(turn(), waits, time.time(), wait_cap=3600))
     assert out == "the bench is running; my wait ended" and len(asked) == 3, "asked until it says so, then no more"

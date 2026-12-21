@@ -44,8 +44,9 @@ class _Stream:
 
 def _torch():
     torch = types.SimpleNamespace()
-    torch.cuda = types.SimpleNamespace(Stream=_Stream, current_stream=_Stream, stream=lambda s: _Context(),
-                                       synchronize=lambda: None)
+    torch.cuda = types.SimpleNamespace(
+        Stream=_Stream, current_stream=_Stream, stream=lambda s: _Context(), synchronize=lambda: None
+    )
     return torch
 
 
@@ -97,14 +98,19 @@ def _timed(monkeypatch, times, fns, **args):
 
     monkeypatch.setattr(kb, "replay_block", block)
     ns = types.SimpleNamespace(calls_per_graph=2, rotate=1, warmup=1, replays=4, **args)
-    res = kb.time_case({side: (lambda *a, **k: None) for side in fns},
-                       kb.Checked([_Tensor()], {}, {side: [] for side in fns}, []), ns)
+    res = kb.time_case(
+        {side: (lambda *a, **k: None) for side in fns}, kb.Checked([_Tensor()], {}, {side: [] for side in fns}, []), ns
+    )
     return res, order
 
 
 def test_a_third_arm_is_timed_in_the_same_rounds_and_each_side_says_what_the_run_resolves(monkeypatch) -> None:
     """A gain is a gain over the best arm, and only when it is larger than the run's own spread."""
-    times = {"ref": [100.0, 102.0, 101.0, 99.0], "cand": [80.0, 81.0, 79.0, 80.0], "vendor": [99.0, 100.0, 101.0, 100.0]}
+    times = {
+        "ref": [100.0, 102.0, 101.0, 99.0],
+        "cand": [80.0, 81.0, 79.0, 80.0],
+        "vendor": [99.0, 100.0, 101.0, 100.0],
+    }
     res, order = _timed(monkeypatch, times, ["ref", "cand", "vendor"], rounds=4)
     assert order == ["ref", "cand", "vendor", "vendor", "cand", "ref"] * 2, "the order turns round at each round"
     assert res["rounds"] == 4 and res["valid"]
@@ -139,6 +145,9 @@ def test_an_arm_that_did_not_capture_does_not_fail_the_case(monkeypatch) -> None
         return None
 
     ns = types.SimpleNamespace(calls_per_graph=2, rotate=1, warmup=1, replays=4, rounds=2)
-    res = kb.time_case({"ref": ref, "cand": cand, "vendor": vendor},
-                       kb.Checked([_Tensor()], {}, {"ref": [], "cand": [], "vendor": []}, []), ns)
+    res = kb.time_case(
+        {"ref": ref, "cand": cand, "vendor": vendor},
+        kb.Checked([_Tensor()], {}, {"ref": [], "cand": [], "vendor": []}, []),
+        ns,
+    )
     assert res["valid"] and res["vendor"]["graph_valid"] is False and "vendor" not in res["vs_ref"]

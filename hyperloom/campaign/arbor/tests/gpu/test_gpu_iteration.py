@@ -61,11 +61,20 @@ MARK = "MORI_ARBOR_GPU_ITERATION"
 CHANGE = "one more entry in the server's environment"
 #: What the cold-cache step may say it did (``_cold_cache``); ``warm`` is a bench on the cache as the probes left it.
 COLD = ("fresh", "flushed", "restarted")
-PACK = {"name": "gpu-iteration", "description": "One iteration on a real server.",
-        "objective": {"kind": "maximize_perf", "metric": "output_throughput", "direction": "max", "unit": "tok/s",
-                      "measurement": {"count": 1, "threshold_rel": 1.01, "noise_band_pct": 1.0}},
-        "validator": {"bench": "validator/bench.sh", "correctness": "validator/correctness.sh", "protected": []},
-        "workload": {"kind": "serving"}, "constraints": ["Keep it served."]}
+PACK = {
+    "name": "gpu-iteration",
+    "description": "One iteration on a real server.",
+    "objective": {
+        "kind": "maximize_perf",
+        "metric": "output_throughput",
+        "direction": "max",
+        "unit": "tok/s",
+        "measurement": {"count": 1, "threshold_rel": 1.01, "noise_band_pct": 1.0},
+    },
+    "validator": {"bench": "validator/bench.sh", "correctness": "validator/correctness.sh", "protected": []},
+    "workload": {"kind": "serving"},
+    "constraints": ["Keep it served."],
+}
 
 
 def _in(container: str, script: str) -> str:
@@ -92,12 +101,23 @@ def campaign(tmp_path):
     (pack / "knowledge").mkdir(parents=True)
     (pack / "pack.yaml").write_text(yaml.dump(PACK))
     (pack / "knowledge" / "how.md").write_text("# How\n")
-    _in(container, f"rm -rf {WS} {MOUNT} && mkdir -p {WS} {MOUNT} && cd {WS} && git init -q && "
-                   "git config user.email t@t && git config user.name t && echo served > README && git add -A && "
-                   "git commit -qm 'the image: the kept tree'")
+    _in(
+        container,
+        f"rm -rf {WS} {MOUNT} && mkdir -p {WS} {MOUNT} && cd {WS} && git init -q && "
+        "git config user.email t@t && git config user.name t && echo served > README && git add -A && "
+        "git commit -qm 'the image: the kept tree'",
+    )
     session = tmp_path / "sessions" / "iteration"
-    config = dict(smoke, pack=PACK["name"], identity="gpu:iteration", goal="one iteration on a real server",
-                  workspace_root=WS, session_root=str(session), session_mount=MOUNT, server_boot_s=BOOT_S)
+    config = dict(
+        smoke,
+        pack=PACK["name"],
+        identity="gpu:iteration",
+        goal="one iteration on a real server",
+        workspace_root=WS,
+        session_root=str(session),
+        session_mount=MOUNT,
+        server_boot_s=BOOT_S,
+    )
     cfg = root / "configs" / "iteration.json"
     cfg.parent.mkdir()
     cfg.write_text(json.dumps(config))
@@ -132,8 +152,12 @@ def _script(monkeypatch, config: dict, session: Path) -> FakeAgent:
 
     def bench(prompt, **kw):
         it = sorted(session.glob("iter_*"))[-1]
-        run = subprocess.run(["bash", str(it / "bench_run.sh")], capture_output=True, text=True,
-                             timeout=int(config.get("bench_timeout", 600)))
+        run = subprocess.run(
+            ["bash", str(it / "bench_run.sh")],
+            capture_output=True,
+            text=True,
+            timeout=int(config.get("bench_timeout", 600)),
+        )
         out = it / "bench_output.json"
         if not out.exists() and claude_loop._inside(container):
             # The container wrote it where it sees the session; this test's container has no such mount.
@@ -143,17 +167,22 @@ def _script(monkeypatch, config: dict, session: Path) -> FakeAgent:
             return f"BENCH_FAILED: no output ({(run.stderr or run.stdout)[-300:]})"
         return f"METRIC: {json.loads(out.read_text())['output_throughput']}"
 
-    def turn(fn):           # in a thread, as a real turn: the harness's own watchers run while it works
+    def turn(fn):  # in a thread, as a real turn: the harness's own watchers run while it works
         return lambda prompt, **kw: asyncio.to_thread(fn, prompt, **kw)
 
-    return FakeAgent(monkeypatch, agent=turn(agent), server=turn(server), bench=turn(bench),
-                     critic="DECISION: UPHOLD\nREASON: scripted")
+    return FakeAgent(
+        monkeypatch,
+        agent=turn(agent),
+        server=turn(server),
+        bench=turn(bench),
+        critic="DECISION: UPHOLD\nREASON: scripted",
+    )
 
 
 def test_a_change_that_reads_above_the_bar_is_kept_with_the_server_that_ran_it(campaign, monkeypatch):
     cfg, root, session, config = campaign
     container = config["docker_container"]
-    _bar(session, 0.001)                                   # any reading is above it
+    _bar(session, 0.001)  # any reading is above it
     turns = _script(monkeypatch, config, session)
 
     result = claude_loop.run_iteration(str(cfg), str(root), str(session), 1)
@@ -185,7 +214,7 @@ def test_a_change_that_reads_under_the_bar_is_reverted_and_the_tree_is_back(camp
     cfg, root, session, config = campaign
     container = config["docker_container"]
     before = _workspace_config(container)
-    _bar(session, 1e12)                                    # no reading reaches it
+    _bar(session, 1e12)  # no reading reaches it
     turns = _script(monkeypatch, config, session)
 
     result = claude_loop.run_iteration(str(cfg), str(root), str(session), 1)

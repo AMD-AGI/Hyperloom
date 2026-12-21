@@ -49,7 +49,7 @@ def test_the_pack_s_agentx_bench_gives_a_whole_reading_through_run_bench(tmp_pat
         began = time.monotonic()
         out = bench.run_bench(config, tmp_path / "iter_1")
         print(f"[gpu agentx] bench in {time.monotonic() - began:.0f} s: {json.dumps(out)[:1500]}")
-        if out.get("status") != "ok":                 # the bench's own words, whole: what failed is in its middle
+        if out.get("status") != "ok":  # the bench's own words, whole: what failed is in its middle
             print("[gpu agentx] the bench said:\n" + out.get("error", "")[-12000:])
         assert out.get("status") == "ok", out
         assert isinstance(out.get("total_throughput"), (int, float)) and out["total_throughput"] > 0, out

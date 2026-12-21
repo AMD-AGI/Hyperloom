@@ -39,7 +39,7 @@ from arbor.execute.workspace import run_in
 _NOT_REVISITED = "not revisited"
 
 FILE = "revisit.json"
-ATTEMPTS = 2          # passes that may start on one armed revisit before it is closed unmeasured
+ATTEMPTS = 2  # passes that may start on one armed revisit before it is closed unmeasured
 
 
 def _invalids(session_dir) -> list[dict]:
@@ -61,9 +61,10 @@ def pending(session_dir) -> list[dict]:
     one reading settled nothing (``inconclusive``), the best first reading first."""
     waiting = [e for e in _invalids(session_dir) if e.get("revisit") is None]
     unmeasured = sorted((e for e in waiting if not e.get("inconclusive")), key=lambda e: e.get("iteration") or 0)
-    unsettled = sorted((e for e in waiting if e.get("inconclusive")),
-                       key=lambda e: (-float((e["inconclusive"] or {}).get("delta_pct") or 0.0),
-                                      e.get("iteration") or 0))
+    unsettled = sorted(
+        (e for e in waiting if e.get("inconclusive")),
+        key=lambda e: (-float((e["inconclusive"] or {}).get("delta_pct") or 0.0), e.get("iteration") or 0),
+    )
     return unmeasured + unsettled
 
 
@@ -99,10 +100,11 @@ def _close_entry(session_dir, of: int, outcome: dict, also: int | None = None) -
 def time_fits(state, time_budget_min: float | None, start_time: float, now: float | None = None) -> tuple[bool, str]:
     """Whether one more iteration fits the time budget: what is left against the next iteration's estimate."""
     from arbor import component
+
     if not time_budget_min:
         return True, "no time budget"
     now = time.time() if now is None else now
-    est, basis = component.estimate(state.lessons, component.ITERATION_KIND)   # a revisit is an ordinary one
+    est, basis = component.estimate(state.lessons, component.ITERATION_KIND)  # a revisit is an ordinary one
     left = time_budget_min * 60.0 - (now - start_time)
     line = f"{left / 60:.0f} min left, the next iteration est {est / 60:.0f} min ({basis})"
     return left >= est, line
@@ -151,8 +153,13 @@ def _why(said: str, limit: int = 300) -> str:
 
 def _apply(container: str, repo: str, patch: bytes, check: bool) -> str | None:
     """None when ``patch`` applies to ``repo``'s working tree (and was applied unless ``check``), else why not."""
-    r = run_in(container, ["git", "apply", "--whitespace=nowarn", *(["--check"] if check else []), "-"],
-               workdir=repo, input=patch, capture_output=True)
+    r = run_in(
+        container,
+        ["git", "apply", "--whitespace=nowarn", *(["--check"] if check else []), "-"],
+        workdir=repo,
+        input=patch,
+        capture_output=True,
+    )
     if r.returncode == 0:
         return None
     return _why((r.stderr or r.stdout or b"").decode("utf-8", errors="replace")) or f"exit {r.returncode}"
@@ -160,15 +167,22 @@ def _apply(container: str, repo: str, patch: bytes, check: bool) -> str | None:
 
 def _map_exhausted(session_dir) -> bool:
     from arbor import directions
+
     doc, err = directions.load(session_dir)
-    return bool(doc) and not err and not directions.is_lane(doc) and doc.get("phase") == "active" \
+    return (
+        bool(doc)
+        and not err
+        and not directions.is_lane(doc)
+        and doc.get("phase") == "active"
         and directions.exhausted(doc)
+    )
 
 
 def never_closes(session_dir) -> bool:
     """True when no map round of this session will close and bring the revisit: it has no map, its map is a lane (a
     host's or a master's share of one, which is handed back or ends the session), or it stopped mapping."""
     from arbor import directions
+
     doc, err = directions.load(session_dir)
     return not doc or bool(err) or directions.is_lane(doc) or doc.get("phase") == "unmapped"
 
@@ -177,9 +191,14 @@ def left(session_dir, limit: int = 20) -> list[dict]:
     """What the queue still holds, for whoever takes the session on (the exit record, a worker's report): each
     change's iteration and text, and why it waits (``not_measured``, or ``inconclusive``: one reading close
     under the bar)."""
-    return [{"iteration": e.get("iteration"), "change": str(e.get("change") or "")[:200],
-             "why": "inconclusive" if e.get("inconclusive") else "not_measured"}
-            for e in pending(session_dir)[:limit]]
+    return [
+        {
+            "iteration": e.get("iteration"),
+            "change": str(e.get("change") or "")[:200],
+            "why": "inconclusive" if e.get("inconclusive") else "not_measured",
+        }
+        for e in pending(session_dir)[:limit]
+    ]
 
 
 def _again_or_closed(session_dir: Path, old: dict, iteration: int, state) -> dict | None:
@@ -190,10 +209,16 @@ def _again_or_closed(session_dir: Path, old: dict, iteration: int, state) -> dic
         _write(session_dir, old)
         return old
     row = next((l for l in reversed(state.lessons or []) if l.get("iteration") == old.get("iteration")), None)
-    _close_entry(session_dir, old["of"], {"iteration": old.get("iteration"),
-                                          "decision": (row or {}).get("decision") or "not finished",
-                                          "reason": (row or {}).get("reason") or "the pass did not finish"},
-                 also=old.get("iteration"))
+    _close_entry(
+        session_dir,
+        old["of"],
+        {
+            "iteration": old.get("iteration"),
+            "decision": (row or {}).get("decision") or "not finished",
+            "reason": (row or {}).get("reason") or "the pass did not finish",
+        },
+        also=old.get("iteration"),
+    )
     (session_dir / FILE).unlink(missing_ok=True)
     return None
 
@@ -232,8 +257,7 @@ def arm(where: Where, iteration: int, state, time_ok: bool, last: bool = False) 
         if again:
             return again
     tail = last and never_closes(session_dir)
-    if not time_ok or not container or not config.get("workspace_root") \
-            or not (tail or _map_exhausted(session_dir)):
+    if not time_ok or not container or not config.get("workspace_root") or not (tail or _map_exhausted(session_dir)):
         return None
     for entry in pending(session_dir):
         why = _passed_over(Where(container, config, session_dir), entry)
@@ -241,11 +265,18 @@ def arm(where: Where, iteration: int, state, time_ok: bool, last: bool = False) 
             _close_entry(session_dir, entry["iteration"], {"decision": _NOT_REVISITED, "reason": why})
             print(f"[arbor] revisit: iteration {entry['iteration']}'s change passed over: {why}")
             continue
-        doc = {"iteration": iteration, "of": entry["iteration"], "change": entry.get("change", ""),
-               "intent": entry.get("intent", "B"), "reason": entry.get("reason", ""), "attempts": 1,
-               # No map round holds this one (``hold``): it is the iteration's from the start.
-               "accepted": bool(tail), "ts": time.time(),
-               **({"inconclusive": entry["inconclusive"]} if entry.get("inconclusive") else {})}
+        doc = {
+            "iteration": iteration,
+            "of": entry["iteration"],
+            "change": entry.get("change", ""),
+            "intent": entry.get("intent", "B"),
+            "reason": entry.get("reason", ""),
+            "attempts": 1,
+            # No map round holds this one (``hold``): it is the iteration's from the start.
+            "accepted": bool(tail),
+            "ts": time.time(),
+            **({"inconclusive": entry["inconclusive"]} if entry.get("inconclusive") else {}),
+        }
         _write(session_dir, doc)
         return doc
     return None
@@ -266,17 +297,20 @@ def hold(session_dir, iteration: int) -> bool:
 def brief(doc: dict, trees: list[str]) -> str:
     """The text the agent's prompt starts with on a revisit."""
     from arbor.measure import intents
+
     intent = intents.resolve(doc.get("intent")).name
     where = "the workspace" + (f" and in {', '.join(trees)}" if trees else "")
     first = doc.get("inconclusive") or {}
-    was = (f"Iteration {doc['of']} read {first.get('delta_pct', 0):+.2f}% against the kept tree, close under the bar: "
-           f"one sample that settled nothing. This is its second sample, and the two readings' mean decides. "
-           if first else
-           f"Iteration {doc['of']} was NOT MEASURED ({doc.get('reason') or 'no reason recorded'}). ")
+    was = (
+        f"Iteration {doc['of']} read {first.get('delta_pct', 0):+.2f}% against the kept tree, close under the bar: "
+        f"one sample that settled nothing. This is its second sample, and the two readings' mean decides. "
+        if first
+        else f"Iteration {doc['of']} was NOT MEASURED ({doc.get('reason') or 'no reason recorded'}). "
+    )
     return (
         "## This iteration is a revisit\n\n"
         f"{was}Its change, "
-        f"\"{doc.get('change', '')}\", left the tree then, and it is measured again now: the map has closed every "
+        f'"{doc.get("change", "")}", left the tree then, and it is measured again now: the map has closed every '
         f"direction, or the run's last iterations have come. The change is applied again, uncommitted, in {where}.\n\n"
         f"- Measure it as it is, as iteration {doc['of']} would have been measured. Write no other change.\n"
         "- If it was not measured because of the change itself (it does not build, or the server does not start "
@@ -303,13 +337,21 @@ def apply(container: str, config: dict, session_dir, iteration: int) -> str | No
             for r, _ in patches:
                 _trees._git(container, r, "checkout", "--", ".", check=False)
                 _trees._git(container, r, "clean", "-fdq", check=False)
-            _close_entry(session_dir, doc["of"], {"iteration": iteration, "decision": _NOT_REVISITED,
-                                                  "reason": f"it did not apply in {repo}: {problem}"})
+            _close_entry(
+                session_dir,
+                doc["of"],
+                {
+                    "iteration": iteration,
+                    "decision": _NOT_REVISITED,
+                    "reason": f"it did not apply in {repo}: {problem}",
+                },
+            )
             (Path(session_dir) / FILE).unlink(missing_ok=True)
             raise RuntimeError(f"iteration {doc['of']}'s change did not apply in {repo}: {problem}")
     # The change's own libraries went when it was taken back (arbor/execute/builds.py): what stands in their place
     # is removed, so the change is measured on libraries built from it.
     from arbor.execute import builds as _builds
+
     _builds.again(container, config, session_dir, doc["of"])
     workspace = config.get("workspace_root", "")
     return brief(doc, [r for r, _ in patches if r != workspace])
@@ -320,12 +362,17 @@ def close(session_dir, iteration: int, result: dict) -> dict | None:
     doc = armed(session_dir, iteration)
     if not doc or not doc.get("accepted"):
         return None
-    outcome = {"iteration": iteration, "decision": result.get("decision"), "metric": result.get("metric"),
-               "reason": str(result.get("reason") or "")[:300]}
+    outcome = {
+        "iteration": iteration,
+        "decision": result.get("decision"),
+        "metric": result.get("metric"),
+        "reason": str(result.get("reason") or "")[:300],
+    }
     _close_entry(session_dir, doc["of"], outcome, also=iteration)
     (Path(session_dir) / FILE).unlink(missing_ok=True)
     # A kernel lane's rewrite may have joined the sub-floor bundle on this iteration's first sample: its entry
     # follows the second (arbor/stretch/). Bookkeeping, after the verdict: it never raises.
     from arbor import stretch
+
     stretch.second_sample(session_dir, doc["of"], outcome)
     return outcome

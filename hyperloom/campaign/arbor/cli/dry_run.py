@@ -38,42 +38,42 @@ def _make_local_repo(tmp: Path) -> Path:
     repo = tmp / "workspace"
     repo.mkdir()
     subprocess.run([_GIT, "init"], cwd=repo, capture_output=True, check=True)
-    subprocess.run([_GIT, "config", "user.email", "arbor-dry-run@test"],
-                   cwd=repo, capture_output=True, check=True)
-    subprocess.run([_GIT, "config", "user.name", "Arbor Dry Run"],
-                   cwd=repo, capture_output=True, check=True)
+    subprocess.run([_GIT, "config", "user.email", "arbor-dry-run@test"], cwd=repo, capture_output=True, check=True)
+    subprocess.run([_GIT, "config", "user.name", "Arbor Dry Run"], cwd=repo, capture_output=True, check=True)
     (repo / _CONFIG_DIR).mkdir()
     (repo / _CONFIG_DIR / "config.json").write_text('{"server_env": {}, "server_flags": ""}')
     subprocess.run([_GIT, "add", "-A"], cwd=repo, capture_output=True, check=True)
-    subprocess.run([_GIT, "commit", "-m", "initial"],
-                   cwd=repo, capture_output=True, check=True)
+    subprocess.run([_GIT, "commit", "-m", "initial"], cwd=repo, capture_output=True, check=True)
     return repo
 
 
 def _local_git(_container: str, workspace_dir: str, *args: str) -> str:
-    r = subprocess.run([_GIT, *args], cwd=workspace_dir,
-                       capture_output=True, text=True)
+    r = subprocess.run([_GIT, *args], cwd=workspace_dir, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
 
 
 def _mock_has_changes(_container: str, workspace_dir: str) -> bool:
-    r = subprocess.run([_GIT, "status", "--porcelain"], cwd=workspace_dir,
-                       capture_output=True, text=True)
+    r = subprocess.run([_GIT, "status", "--porcelain"], cwd=workspace_dir, capture_output=True, text=True)
     return bool(r.stdout.strip())
 
 
 def parser():
     """``arbor run --dry-run``'s parser, built without parsing (arbor/cli/payload.py makes its argv and schema)."""
     import argparse
+
     parser = argparse.ArgumentParser(prog="arbor dry-run")
     parser.add_argument("--config", required=True, help="Campaign config JSON")
     parser.add_argument("--max-iters", type=int, default=10, help="iterations on synthetic numbers")
     parser.add_argument("--cooldown", type=int, default=1, help="Seconds between iterations")
     parser.add_argument("--seed", type=int, default=42, help="the synthetic numbers' random seed")
-    parser.add_argument("--opt-objective", default=None, metavar="TEXT",
-                        help="the metric to optimize in place of the pack's, as `arbor run --opt-objective` takes it")
+    parser.add_argument(
+        "--opt-objective",
+        default=None,
+        metavar="TEXT",
+        help="the metric to optimize in place of the pack's, as `arbor run --opt-objective` takes it",
+    )
     return parser
 
 
@@ -118,13 +118,15 @@ def _synthetic_bench(rng: random.Random, state, baseline: float, keys: tuple) ->
     if rng.random() < 0.4:
         noise += 5  # 40% chance of improvement
     metric = (state.best_metric or baseline) + noise
-    bench_result = {metric_key: round(metric, 1), "status": "ok",
-                    "num_requests_successful": 100, "num_requests_total": 100}
+    bench_result = {
+        metric_key: round(metric, 1),
+        "status": "ok",
+        "num_requests_successful": 100,
+        "num_requests_total": 100,
+    }
     if secondary_key:
         # Loosely correlated with the primary, so frontier trades occur.
-        bench_result[secondary_key] = round(
-            (state.best_secondary or baseline / 2)
-            + rng.gauss(0, 2) - noise * 0.3, 1)
+        bench_result[secondary_key] = round((state.best_secondary or baseline / 2) + rng.gauss(0, 2) - noise * 0.3, 1)
     return bench_result
 
 
@@ -135,24 +137,28 @@ def _book(state, gate, i: int, change: str, places: tuple[Path, Path]) -> None:
     if gate.decision == "KEEP":
         with patch.object(workspace, _WORKSPACE_GIT, side_effect=lambda c, w, *a: _local_git(c, str(repo), *a)):
             workspace.save_patch(workspace.HOST, str(repo), str(iter_dir / "patch.diff"))
-        state.record_keep(Recorded(iteration=i, metric=gate.metric_value,
-                                   change=change, tier=state.tier,
-                                   advanced_metric=gate.booked,
-                                   secondary=gate.secondary_value,
-                                   frontier=gate.frontier))
-        shape = " [frontier]" if gate.frontier else \
-                ("" if gate.booked else " [kept, not booked]")
-        print(f"[dry-run] KEEP: {gate.metric_value:.1f} "
-              f"({gate.delta_pct:+.1f}%){shape}")
+        state.record_keep(
+            Recorded(
+                iteration=i,
+                metric=gate.metric_value,
+                change=change,
+                tier=state.tier,
+                advanced_metric=gate.booked,
+                secondary=gate.secondary_value,
+                frontier=gate.frontier,
+            )
+        )
+        shape = " [frontier]" if gate.frontier else ("" if gate.booked else " [kept, not booked]")
+        print(f"[dry-run] KEEP: {gate.metric_value:.1f} ({gate.delta_pct:+.1f}%){shape}")
     elif gate.decision == "INVALID":
-        state.record_invalid(Recorded(iteration=i, change=change, tier=state.tier,
-                                      reason=gate.reason))
+        state.record_invalid(Recorded(iteration=i, change=change, tier=state.tier, reason=gate.reason))
         print(f"[dry-run] INVALID (not measured): {gate.reason}")
     else:
         with patch.object(workspace, _WORKSPACE_GIT, side_effect=lambda c, w, *a: _local_git(c, str(repo), *a)):
             workspace.revert(workspace.HOST, str(repo))
-        state.record_revert(Recorded(iteration=i, metric=gate.metric_value,
-                                     change=change, tier=state.tier, reason=gate.reason))
+        state.record_revert(
+            Recorded(iteration=i, metric=gate.metric_value, change=change, tier=state.tier, reason=gate.reason)
+        )
         print(f"[dry-run] REVERT: {gate.reason}")
 
 
@@ -192,6 +198,7 @@ def main(argv: list[str]) -> int:
     if args.opt_objective:
         import arbor
         from arbor import objective
+
         arbor.set_by_this_run(objective.ENV, args.opt_objective)
 
     rng = random.Random(args.seed)
@@ -219,8 +226,7 @@ def main(argv: list[str]) -> int:
 
         levels = campaign.space.get("levels", [])
         metric_key = campaign.pack.objective["metric"]
-        secondary_key = campaign.pack.objective.get(
-            "measurement", {}).get("secondary_metric")
+        secondary_key = campaign.pack.objective.get("measurement", {}).get("secondary_metric")
 
         for i in range(1, args.max_iters + 1):
             state = CampaignState.load(state_path)
@@ -243,8 +249,11 @@ def main(argv: list[str]) -> int:
             correctness = {"passed": True, "score": 1.0}
 
             # Gate using real gate logic
-            gate = run_gate(campaign.pack.objective, Reading(bench_result, correctness, integrity_ok=True),
-                            Kept(state.best_metric, secondary_best=state.best_secondary))
+            gate = run_gate(
+                campaign.pack.objective,
+                Reading(bench_result, correctness, integrity_ok=True),
+                Kept(state.best_metric, secondary_best=state.best_secondary),
+            )
 
             iter_dir = session_dir / f"iter_{i}"
             iter_dir.mkdir(exist_ok=True)

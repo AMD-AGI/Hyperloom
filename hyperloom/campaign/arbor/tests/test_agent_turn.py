@@ -34,6 +34,7 @@ def _turn(label="agent", skills=None, dirs=None, owed=None, cwd="/ws", tools=("B
 
 # ── what the turn is given ────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_turn_runs_in_its_directory_with_its_tools_and_edits_accepted(monkeypatch, _no_turn_cleanup):
     sdk = FakeSDK(monkeypatch, [["DONE: x"]])
     assert _turn(cwd="/ws", tools=("Bash", "Read")) == "DONE: x"
@@ -68,6 +69,7 @@ def test_the_pinned_model_is_asked_for_when_the_sdk_can_take_it(monkeypatch):
 
 
 # ── skills ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_turn_with_skills_loads_the_project_settings_and_only_those_skills(monkeypatch):
     sdk = FakeSDK(monkeypatch, [["ok"]])
@@ -116,10 +118,13 @@ def test_a_turn_with_no_skills_owes_none_it_could_not_load(monkeypatch):
 
 # ── the output ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_each_text_block_is_its_own_line_so_an_anchored_line_stays_anchored(monkeypatch):
     """Blocks are joined with a newline: a ``CLASS: PROBE`` that starts its own block must not land mid-line."""
-    FakeSDK(monkeypatch, [[Msg("I looked at the kernel.", "CLASS: PROBE"), Msg(Tool("Bash", command="ls")),
-                           "DONE: nothing changed"]])
+    FakeSDK(
+        monkeypatch,
+        [[Msg("I looked at the kernel.", "CLASS: PROBE"), Msg(Tool("Bash", command="ls")), "DONE: nothing changed"]],
+    )
     out = _turn()
     assert out == "I looked at the kernel.\nCLASS: PROBE\nDONE: nothing changed"
     assert claude_loop._extract_class(out) == "PROBE"
@@ -133,8 +138,17 @@ def test_the_cli_s_own_error_text_is_not_the_agent_s_output(monkeypatch):
 def test_the_models_a_turn_ran_on_are_noted_and_a_model_off_the_pin_is_warned(monkeypatch, capsys):
     monkeypatch.setenv(prompts.MODEL_ENV, "opus")
     notes = claude_loop._new_turn_models()
-    FakeSDK(monkeypatch, [[Msg("a", model="claude-opus-5-5"), Msg("b", model=claude_loop.SYNTHETIC_MODEL),
-                           Msg("c", model="claude-sonnet-5-5"), Msg("d", model="claude-sonnet-5-5")]])
+    FakeSDK(
+        monkeypatch,
+        [
+            [
+                Msg("a", model="claude-opus-5-5"),
+                Msg("b", model=claude_loop.SYNTHETIC_MODEL),
+                Msg("c", model="claude-sonnet-5-5"),
+                Msg("d", model="claude-sonnet-5-5"),
+            ]
+        ],
+    )
     _turn()
     assert notes == ["claude-opus-5-5", "claude-sonnet-5-5"]
     err = capsys.readouterr().err
@@ -143,10 +157,12 @@ def test_the_models_a_turn_ran_on_are_noted_and_a_model_off_the_pin_is_warned(mo
 
 # ── a failed turn ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_turn_that_ends_on_the_cli_s_error_alone_is_a_start_that_failed(monkeypatch):
     FakeSDK(monkeypatch, [[Msg("API Error: 403", model=claude_loop.SYNTHETIC_MODEL), error_result("API Error: 403")]])
-    with pytest.raises(claude_loop.AgentLaunchError, match="the agent's turn ended in an error :: sdk: API Error: 403"
-                       ) as raised:
+    with pytest.raises(
+        claude_loop.AgentLaunchError, match="the agent's turn ended in an error :: sdk: API Error: 403"
+    ) as raised:
         _turn()
     assert raised.value.arbor_started is False
 
@@ -186,6 +202,7 @@ def test_a_crash_that_said_nothing_is_raised_as_it_was(monkeypatch):
 
 def test_the_stderr_trail_is_bounded(monkeypatch):
     """A chatty CLI cannot grow the driver's memory: 200 lines are kept, and the error names the last 12 of those."""
+
     def chatty(options):
         for n in range(500):
             options.stderr(f"l{n}")

@@ -13,15 +13,16 @@ from arbor import component, host
 
 
 def _exit(session, reason: str, outcome: str, resumable: bool) -> None:
-    (session / host.EXIT_RECORD).write_text(json.dumps({"reason": reason, "code": 0, "outcome": outcome,
-                                                         "resumable": resumable, "ts": "2027-01-15T08:00:00Z"}))
+    (session / host.EXIT_RECORD).write_text(
+        json.dumps(
+            {"reason": reason, "code": 0, "outcome": outcome, "resumable": resumable, "ts": "2027-01-15T08:00:00Z"}
+        )
+    )
 
 
 def test_a_run_after_a_refusal_is_read_by_its_exit_record(tmp_path):
-    component.refuse(["component.deadline is missing"], {"session_root": str(tmp_path), "mode": "component"},
-                     tmp_path)
+    component.refuse(["component.deadline is missing"], {"session_root": str(tmp_path), "mode": "component"}, tmp_path)
     assert host.end(tmp_path).end == "refused", "the refusal alone"
-    _exit(tmp_path, "done", "finished", False)                 # the run after the fix ended
+    _exit(tmp_path, "done", "finished", False)  # the run after the fix ended
     info = host.end(tmp_path)
     assert (info.end, info.outcome, info.resumable, info.record) == ("done", "finished", False, host.EXIT_RECORD)
-

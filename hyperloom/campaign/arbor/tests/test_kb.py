@@ -21,8 +21,10 @@ from arbor.tests.test_iteration_safety import Turn, run, stub, world
 
 HOSTED = {"mode": "component", "component": {}}
 #: Arbor's public tree leaves the copy out (.gitattributes).
-NEEDS_COPY = pytest.mark.skipif(not install.carried(), reason="this tree does not carry Hyperloom-KB's client "
-                                "(arbor/collect/kb/vendor/, left out of the public tree)")
+NEEDS_COPY = pytest.mark.skipif(
+    not install.carried(),
+    reason="this tree does not carry Hyperloom-KB's client (arbor/collect/kb/vendor/, left out of the public tree)",
+)
 GLOBAL_URL, GLOBAL_TOKEN = "https://kb.example", "global-token-value"
 
 
@@ -39,6 +41,7 @@ def shared(monkeypatch):
 
 # ── the copy Arbor carries ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 @NEEDS_COPY
 def test_the_copy_records_the_commit_it_was_taken_at():
     assert re.search(r"^commit: [0-9a-f]{40}$", (install.VENDOR / "VENDOR.md").read_text(), re.MULTILINE)
@@ -47,8 +50,13 @@ def test_the_copy_records_the_commit_it_was_taken_at():
 @NEEDS_COPY
 def test_the_copy_keeps_hyperloom_kbs_own_licence():
     assert (install.VENDOR / "LICENSE").read_text().startswith("MIT License\n")
-    said = {line for p in (install.VENDOR / "hyperloom_kb").rglob("*") if p.suffix in (".py", ".yaml")
-            for line in p.read_text().splitlines()[:3] if "SPDX-License-Identifier" in line}
+    said = {
+        line
+        for p in (install.VENDOR / "hyperloom_kb").rglob("*")
+        if p.suffix in (".py", ".yaml")
+        for line in p.read_text().splitlines()[:3]
+        if "SPDX-License-Identifier" in line
+    }
     # REUSE-IgnoreStart: this SPDX string is test data, not this file's license notice.
     assert said == {"# SPDX-License-Identifier: MIT"}
     # REUSE-IgnoreEnd
@@ -59,12 +67,20 @@ def test_arbor_imports_the_copy_it_carries_before_any_installed_one(tmp_path):
     installed = tmp_path / "site" / "hyperloom_kb"
     installed.mkdir(parents=True)
     (installed / "__init__.py").write_text("")
-    code = ("from arbor.collect.kb import install; install.add_to_path(); install.add_to_path(); "
-            "import sys, hyperloom_kb, hyperloom_kb.remote, hyperloom_kb.collect; "
-            "print(hyperloom_kb.__file__, sys.path.count(str(install.VENDOR)))")
+    code = (
+        "from arbor.collect.kb import install; install.add_to_path(); install.add_to_path(); "
+        "import sys, hyperloom_kb, hyperloom_kb.remote, hyperloom_kb.collect; "
+        "print(hyperloom_kb.__file__, sys.path.count(str(install.VENDOR)))"
+    )
 
-    loaded = subprocess.run([sys.executable, "-c", code], cwd=service.ARBOR_ROOT, capture_output=True, text=True,
-                            env={**os.environ, "PYTHONPATH": str(installed.parent)}, timeout=60)
+    loaded = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=service.ARBOR_ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(installed.parent)},
+        timeout=60,
+    )
 
     assert loaded.returncode == 0, loaded.stderr
     assert loaded.stdout.split() == [str(install.VENDOR / "hyperloom_kb" / "__init__.py"), "1"]
@@ -75,14 +91,28 @@ def test_the_copy_is_hyperloom_kbs_client_side_alone():
     package = install.VENDOR / "hyperloom_kb"
     held = {p.relative_to(package).with_suffix("").as_posix() for p in package.rglob("*.py")}
 
-    assert held == {"__init__", "config", "files", "identity", "observability", "remote", "runtime", "schema",
-                    "transitions", "collect/__init__", "collect/engine", "collect/expressions", "collect/mapping",
-                    "collect/sensitive"}, "no server, database, sync, local service, CLI, search or Distills"
+    assert held == {
+        "__init__",
+        "config",
+        "files",
+        "identity",
+        "observability",
+        "remote",
+        "runtime",
+        "schema",
+        "transitions",
+        "collect/__init__",
+        "collect/engine",
+        "collect/expressions",
+        "collect/mapping",
+        "collect/sensitive",
+    }, "no server, database, sync, local service, CLI, search or Distills"
 
 
 @NEEDS_COPY
 def test_the_copys_default_schema_is_arbors_own():
     from arbor.collect.kb import DECLARATION
+
     install.add_to_path()
     from hyperloom_kb.config import PACKAGED_DECLARATION
 
@@ -90,12 +120,15 @@ def test_the_copys_default_schema_is_arbors_own():
 
 
 def test_importing_arbor_loads_none_of_the_copy():
-    code = ("import sys, arbor.driver, arbor.master, arbor.component, arbor.triggers, arbor.cli.check, arbor.interface, "
-            "arbor.collect.kb; "
-            "print(sorted(m for m in sys.modules if m.split('.')[0] == 'hyperloom_kb'))")
+    code = (
+        "import sys, arbor.driver, arbor.master, arbor.component, arbor.triggers, arbor.cli.check, arbor.interface, "
+        "arbor.collect.kb; "
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'hyperloom_kb'))"
+    )
 
-    loaded = subprocess.run([sys.executable, "-c", code], cwd=service.ARBOR_ROOT, capture_output=True, text=True,
-                            timeout=60)
+    loaded = subprocess.run(
+        [sys.executable, "-c", code], cwd=service.ARBOR_ROOT, capture_output=True, text=True, timeout=60
+    )
 
     assert loaded.returncode == 0, loaded.stderr
     assert loaded.stdout.strip() == "[]", "only the collector's own process loads it"
@@ -103,13 +136,17 @@ def test_importing_arbor_loads_none_of_the_copy():
 
 # ── the config's kb ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("config, on", [
-    ({}, True),
-    ({"kb": False}, False),
-    ({"kb": True}, True),
-    (HOSTED, False),
-    ({**HOSTED, "kb": True}, True),
-])
+
+@pytest.mark.parametrize(
+    "config, on",
+    [
+        ({}, True),
+        ({"kb": False}, False),
+        ({"kb": True}, True),
+        (HOSTED, False),
+        ({**HOSTED, "kb": True}, True),
+    ],
+)
 def test_the_kb_is_on_unless_the_config_turns_it_off_or_a_host_gates_the_keeps(kb_on, config, on):
     assert service.enabled(config) is on
 
@@ -129,6 +166,7 @@ def test_kb_and_agent_turn_errors_are_both_reported_in_either_mode():
 
 # ── a campaign's start and end ───────────────────────────────────────────────────────────────────────────────────────
 
+
 def _started(tmp_path, monkeypatch, **config) -> tuple[int, list[str]]:
     """A one-iteration stubbed campaign: its exit code, and the commands its end started that collect into a KB."""
     cfg, session, ws = world(tmp_path)
@@ -141,8 +179,9 @@ def _started(tmp_path, monkeypatch, **config) -> tuple[int, list[str]]:
 
 
 @NEEDS_COPY
-def test_with_the_global_kb_set_the_start_says_so_and_the_end_collects_into_it(kb_on, shared, tmp_path, monkeypatch,
-                                                                               capsys):
+def test_with_the_global_kb_set_the_start_says_so_and_the_end_collects_into_it(
+    kb_on, shared, tmp_path, monkeypatch, capsys
+):
     rc, [line] = _started(tmp_path, monkeypatch)
 
     out = capsys.readouterr().out
@@ -151,7 +190,9 @@ def test_with_the_global_kb_set_the_start_says_so_and_the_end_collects_into_it(k
     assert line.startswith(f'bash -c ({service.URL}="${service.GLOBAL[0]}" {service.TOKEN}="${service.GLOBAL[1]}" ')
     assert GLOBAL_TOKEN not in line and GLOBAL_URL not in line, "the callback names the variables, never their values"
     assert " cd " not in line, "it runs where the campaign does: a relative session path still names the session"
-    assert f"-m arbor.collect kb --pack-root {tmp_path / 'arbor' / 'packs'})" in line, "the pack, wherever the session is"
+    assert f"-m arbor.collect kb --pack-root {tmp_path / 'arbor' / 'packs'})" in line, (
+        "the pack, wherever the session is"
+    )
     assert line.endswith(f"/{service.LOG} 2>&1")
 
 
@@ -160,8 +201,10 @@ def test_without_the_global_kb_the_start_says_so_and_nothing_collects(kb_on, tmp
     rc, collectors = _started(tmp_path, monkeypatch)
 
     assert rc == 0 and collectors == []
-    assert ("[arbor] kb: not shared; HYPERLOOM_GLOBAL_KB_URL and HYPERLOOM_GLOBAL_KB_TOKEN are not set"
-            in capsys.readouterr().out)
+    assert (
+        "[arbor] kb: not shared; HYPERLOOM_GLOBAL_KB_URL and HYPERLOOM_GLOBAL_KB_TOKEN are not set"
+        in capsys.readouterr().out
+    )
 
 
 def test_a_tree_without_the_copy_says_so_once_and_shares_nothing(kb_on, shared, tmp_path, monkeypatch, capsys):
@@ -173,8 +216,7 @@ def test_a_tree_without_the_copy_says_so_once_and_shares_nothing(kb_on, shared, 
 
 
 @pytest.mark.parametrize("unset", service.GLOBAL)
-def test_a_url_without_its_token_or_a_token_without_its_url_shares_nothing(kb_on, shared, unset, tmp_path,
-                                                                           monkeypatch):
+def test_a_url_without_its_token_or_a_token_without_its_url_shares_nothing(kb_on, shared, unset, tmp_path, monkeypatch):
     monkeypatch.delenv(unset)
 
     assert _started(tmp_path, monkeypatch) == (0, [])

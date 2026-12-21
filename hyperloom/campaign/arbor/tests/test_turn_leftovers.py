@@ -53,7 +53,7 @@ def test_the_server_turn_keeps_its_server():
 
 
 def test_a_server_stop_ends_what_this_arbors_server_turns_left():
-    ours, theirs = _sleeper(turns.new_tag("server")), _sleeper(f"1-server-{time.time_ns()}")    # another Arbor's
+    ours, theirs = _sleeper(turns.new_tag("server")), _sleeper(f"1-server-{time.time_ns()}")  # another Arbor's
     try:
         time.sleep(0.2)
         assert turns.end_kept("server", grace=5) == ([ours.pid], [])
@@ -79,22 +79,25 @@ def test_never_sigkill_what_ignores_sigterm():
 
 def test_held_cards_and_host_memory_stop_a_start(monkeypatch):
     from arbor.execute import watch
+
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: {0: 70, 1: 2, 2: 68, 3: 1})
     assert claude_loop._lease_held({}, "@host", [0, 1, 2, 3]) == "GPU 0 holds 70 GB, 2 holds 68 GB"
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: {0: 1, 1: 2})
     assert claude_loop._lease_held({}, "@host", [0, 1]) == ""
     monkeypatch.setattr(claude_loop.server, "_mem_available_gb", lambda container: 900.0)
     assert "host memory: 900 GB available, the server pins 1400 GB" in claude_loop._lease_held(
-        {"server_host_memory_gb": 1400}, "@host", [0, 1])
+        {"server_host_memory_gb": 1400}, "@host", [0, 1]
+    )
     assert claude_loop._lease_held({"server_host_memory_gb": 800}, "@host", [0, 1]) == ""
 
 
 def test_under_a_host_only_the_leased_cards_are_read(monkeypatch):
     from arbor.execute import watch
+
     calls = []
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: calls.append(ids) or {5: 200})
     component = {"mode": "component"}
-    assert claude_loop._lease_held(component, "@host", None) == ""      # no lease named: the host's cards are not read
+    assert claude_loop._lease_held(component, "@host", None) == ""  # no lease named: the host's cards are not read
     assert calls == []
     assert claude_loop._lease_held(component, "@host", [5]) == "GPU 5 holds 200 GB"
     assert calls == [[5]]
@@ -103,8 +106,9 @@ def test_under_a_host_only_the_leased_cards_are_read(monkeypatch):
 def test_under_a_host_the_leased_ids_are_read_through_its_masks(monkeypatch, capsys):
     """The second lease on a node (ROCR_VISIBLE_DEVICES=2,3, ids 0,1) reads cards 2 and 3, not the first lease's."""
     from arbor.execute import watch
+
     calls = []
-    node = {0: 252, 1: 252, 2: 3, 3: 3}                  # cards 0 and 1: the first lease's bench
+    node = {0: 252, 1: 252, 2: 3, 3: 3}  # cards 0 and 1: the first lease's bench
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: calls.append(ids) or {i: node[i] for i in ids or node})
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "2,3")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
@@ -125,14 +129,17 @@ def test_an_unreadable_card_holds_nothing(monkeypatch):
 
     def missing(ids=None):
         raise FileNotFoundError(2, "No such file or directory", "rocm-smi")
+
     monkeypatch.setattr(watch, "gpu_vram_used", missing)
     assert claude_loop._lease_held({}, "@host", [0]) == ""
 
 
 # ── after Arbor stops its own server, the cards are waited on while they are still being given back ──────────────────
 
+
 def _release(monkeypatch, readings, alive=None, cap=2.0, stall=0.05):
     from arbor.execute import watch
+
     seq = list(readings)
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids=None: {0: seq.pop(0) if len(seq) > 1 else seq[0]})
     monkeypatch.setattr(claude_loop.server, "_server_alive", lambda config: alive)
@@ -152,6 +159,7 @@ def test_the_last_of_a_server_s_memory_draining_a_gb_at_a_time_is_still_falling(
     """With no process on the cards, a driver gives back a stopped server's last GBs in steps of one, far apart, then
     all at once. A step of exactly one GB counts as falling: uncounted, the wait stalls just before the cards are
     free, and the next start is refused as another process's cards."""
+
     class Clock:
         t = 0.0
 
@@ -160,11 +168,14 @@ def test_the_last_of_a_server_s_memory_draining_a_gb_at_a_time_is_still_falling(
 
         def sleep(self, seconds):
             self.t += seconds
+
     clock = Clock()
 
-    def card(ids=None):     # whole GB, as the cards are read: 13, 12, 11, then 10 for a minute, then free
+    def card(ids=None):  # whole GB, as the cards are read: 13, 12, 11, then 10 for a minute, then free
         return {0: 13 if clock.t < 20 else 12 if clock.t < 50 else 11 if clock.t < 80 else 10 if clock.t < 140 else 0}
+
     from arbor.execute import watch
+
     monkeypatch.setattr(watch, "gpu_vram_used", card)
     monkeypatch.setattr(claude_loop.server, "_server_alive", lambda config: None)
     monkeypatch.setattr(claude_loop.server, "time", clock)
@@ -180,6 +191,7 @@ def test_the_last_of_a_server_s_memory_draining_a_gb_at_a_time_is_still_falling(
 
 def test_memory_that_stops_falling_is_another_process_s(monkeypatch):
     import time
+
     _release(monkeypatch, [70, 70, 70], stall=0.05)
     t = time.monotonic()
     assert claude_loop._lease_held_after_stop({}, "@host", [0]) == "GPU 0 holds 70 GB"
@@ -188,6 +200,7 @@ def test_memory_that_stops_falling_is_another_process_s(monkeypatch):
 
 def test_our_server_still_exiting_keeps_the_wait_going_up_to_the_cap(monkeypatch):
     import time
+
     _release(monkeypatch, [250, 250], alive=True, cap=0.3, stall=0.05)
     t = time.monotonic()
     assert claude_loop._lease_held_after_stop({}, "@host", [0]) == "GPU 0 holds 250 GB"

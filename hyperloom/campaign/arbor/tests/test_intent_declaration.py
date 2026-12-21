@@ -18,21 +18,25 @@ from arbor.policy.claude_loop import _extract_class, _Rejected, _synthesize_dead
 
 # ── Parsing the declaration ─────────────────────────────────────────────────
 
-@pytest.mark.parametrize("declared,expected", [
-    # New vocabulary, new keyword.
-    ("INTENT: WIN", "B"),
-    ("INTENT: FIX", "A"),
-    ("INTENT: FIX-CORRECTNESS", "A-CORRECTNESS"),
-    ("INTENT: LEARN", "PROBE"),
-    # Old vocabulary, old keyword — a resumed campaign's agent still writes it.
-    ("CLASS: B", "B"),
-    ("CLASS: A", "A"),
-    ("CLASS: A-CORRECTNESS", "A-CORRECTNESS"),
-    ("CLASS: PROBE", "PROBE"),
-    # And every crossing of the two, because nothing stops an agent mixing them.
-    ("CLASS: LEARN", "PROBE"),
-    ("INTENT: A", "A"),
-])
+
+@pytest.mark.parametrize(
+    "declared,expected",
+    [
+        # New vocabulary, new keyword.
+        ("INTENT: WIN", "B"),
+        ("INTENT: FIX", "A"),
+        ("INTENT: FIX-CORRECTNESS", "A-CORRECTNESS"),
+        ("INTENT: LEARN", "PROBE"),
+        # Old vocabulary, old keyword — a resumed campaign's agent still writes it.
+        ("CLASS: B", "B"),
+        ("CLASS: A", "A"),
+        ("CLASS: A-CORRECTNESS", "A-CORRECTNESS"),
+        ("CLASS: PROBE", "PROBE"),
+        # And every crossing of the two, because nothing stops an agent mixing them.
+        ("CLASS: LEARN", "PROBE"),
+        ("INTENT: A", "A"),
+    ],
+)
 def test_both_vocabularies_and_both_keywords(declared, expected):
     assert _extract_class(f"DONE: did a thing\n{declared}") == expected
 
@@ -55,11 +59,14 @@ def test_fix_correctness_is_matched_before_fix():
     assert _extract_class("INTENT: FIX-CORRECTNESS") == "A-CORRECTNESS"
 
 
-@pytest.mark.parametrize("line", [
-    "**INTENT: LEARN**",
-    "- INTENT: LEARN",
-    "some prose ran into INTENT: LEARN at a block boundary",
-])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "**INTENT: LEARN**",
+        "- INTENT: LEARN",
+        "some prose ran into INTENT: LEARN at a block boundary",
+    ],
+)
 def test_decorated_declarations_still_parse(line):
     """The fallback pass. Falling back because of formatting applies the
     STRICTEST bar to work that declared an evidence-gated intent — a probe
@@ -80,6 +87,7 @@ def test_last_declaration_wins():
 
 
 # ── A REVERT owes a record ──────────────────────────────────────────────────
+
 
 class _Gate:
     delta_pct = -2.5
@@ -108,9 +116,15 @@ def _ledger_records(root):
 
 def test_revert_without_a_ledger_line_gets_a_dead_end(tmp_path):
     ids = _synthesize_dead_end(
-        _Campaign(tmp_path), _Rejected(7, "honour chunk.skip_kv_gather",
-                                       "-0.5%, p90_interactivity -4.3% — regressed beyond the noise band",
-                                       _Gate(), "A"))
+        _Campaign(tmp_path),
+        _Rejected(
+            7,
+            "honour chunk.skip_kv_gather",
+            "-0.5%, p90_interactivity -4.3% — regressed beyond the noise band",
+            _Gate(),
+            "A",
+        ),
+    )
 
     assert ids == ["iter-7-reverted"]
     rec = _ledger_records(tmp_path)[0]
@@ -148,13 +162,13 @@ def test_a_correctness_failure_does_not_claim_a_measured_null(tmp_path):
     """delta_pct is 0.0 by default on an unscored REVERT. Saying "+0.00%"
     there would read as evidence the change is inert, and a later iteration
     would act on it."""
+
     class _Unscored(_Gate):
         delta_pct = 0.0
         secondary_delta_pct = None
         correctness_passed = False
 
-    _synthesize_dead_end(_Campaign(tmp_path), _Rejected(9, "x",
-                                                        "correctness failed: got 5", _Unscored(), "A"))
+    _synthesize_dead_end(_Campaign(tmp_path), _Rejected(9, "x", "correctness failed: got 5", _Unscored(), "A"))
     ev = _ledger_records(tmp_path)[0]["evidence"]
     assert "correctness failed" in ev
     assert "+0.00%" not in ev

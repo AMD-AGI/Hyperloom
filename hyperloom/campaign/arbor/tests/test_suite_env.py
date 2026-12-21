@@ -16,7 +16,9 @@ def test_a_test_gains_a_git_identity_only_where_git_has_none_and_keeps_one_it_na
     assert conftest.git_identity({}, known=False) == conftest._GIT_IDENTITY
     named = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t"}
     assert conftest.git_identity(named, known=False) == {
-        "GIT_COMMITTER_NAME": "arbor-tests", "GIT_COMMITTER_EMAIL": "arbor-tests@localhost"}
+        "GIT_COMMITTER_NAME": "arbor-tests",
+        "GIT_COMMITTER_EMAIL": "arbor-tests@localhost",
+    }
     assert conftest.git_identity({}, known=True) == {}, "an account git knows commits as itself"
 
 
@@ -25,8 +27,12 @@ def _commit(repo, env: dict) -> subprocess.CompletedProcess:
     # runner's account has, whoever runs this.
     env = {**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
     subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True, capture_output=True)
-    return subprocess.run(["git", "-C", str(repo), "-c", "user.useConfigOnly=true", "commit", "-q", "--allow-empty",
-                           "-m", "one"], env=env, capture_output=True, text=True)
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.useConfigOnly=true", "commit", "-q", "--allow-empty", "-m", "one"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_a_repository_of_an_account_with_no_identity_commits_with_what_the_suite_gives(tmp_path) -> None:

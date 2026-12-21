@@ -37,34 +37,34 @@ _DOSSIER_ROW = "dossier"
 #: What the block says (the contract's ``queries.check.makeup``).
 FIELDS: dict[str, str] = {
     "pack": "the pack: its `name`, its `path`, the `sha256` of its pack.yaml, its workload's `kind`, and the pack it "
-            "`extends` (null when it extends none; the `sha256` then covers the base's pack.yaml too)",
+    "`extends` (null when it extends none; the `sha256` then covers the base's pack.yaml too)",
     "skills": "how the pack states its skills (`stated`: `loaded`, `empty` when it states an empty list, or "
-              "`not_provided` when it says nothing), in which `form` (`lifecycle` or `skills`), the skills `loaded`, "
-              "and where each takes part: `run` and `use` by chapter, `triggers` by event. `owed`: the `use` skills "
-              "the agent must use at set turns, each with its `skill`, its `chapters` (every chapter when empty), "
-              "`when` (its conditions as its metadata writes them) and `unpaid` (`refuse` or `note`); `owed_off`: "
-              "whether the config turns them off for this run (`skills_owed: false`)",
+    "`not_provided` when it says nothing), in which `form` (`lifecycle` or `skills`), the skills `loaded`, "
+    "and where each takes part: `run` and `use` by chapter, `triggers` by event. `owed`: the `use` skills "
+    "the agent must use at set turns, each with its `skill`, its `chapters` (every chapter when empty), "
+    "`when` (its conditions as its metadata writes them) and `unpaid` (`refuse` or `note`); `owed_off`: "
+    "whether the config turns them off for this run (`skills_owed: false`)",
     "dossier": "its `name` and `path`, whether one is there already (`exists`), the skills that write it "
-               "(`written_by`) and read it (`read_by`), and `state`: `written` by this run, `read` from an earlier "
-               "one, or `none`",
+    "(`written_by`) and read it (`read_by`), and `state`: `written` by this run, `read` from an earlier "
+    "one, or `none`",
     "map": "whether map rounds run (`rounds`), and `source`: `written` by this run's map chapters, `seeded` when the "
-           "session already holds one, or `none`",
+    "session already holds one, or `none`",
     "profiler": "whether the profiler skill is `loaded`, and the `chapters` whose agent may use it",
     "knowledge": "the knowledge `skills` loaded, and the campaign's `sources` behind the search when it is loaded "
-                 "(each `id`, its `pin`, its `trust`, and `from`: Arbor's `registry`, or the launcher's `config`, its "
-                 "`knowledge.packages`)",
+    "(each `id`, its `pin`, its `trust`, and `from`: Arbor's `registry`, or the launcher's `config`, its "
+    "`knowledge.packages`)",
     "gates": "the `objective` (its metric, direction and bands), whether a new session waits for a `review` and what "
-             "said so, whether the `accuracy` gate is on, and who owns the run's `keeps`: the `campaign` (a "
-             "standalone run, or a host's with `component.keeps: \"campaign\"`) or the `host`, which gates and "
-             "merges each KEEP itself; and `keep_checks`, which of the two checks on every KEEP this run makes "
-             "(`short_prompts`, `accuracy`: both under a host unless the config's `keep_checks` turns one off, "
-             "neither in a standalone run)",
+    "said so, whether the `accuracy` gate is on, and who owns the run's `keeps`: the `campaign` (a "
+    'standalone run, or a host\'s with `component.keeps: "campaign"`) or the `host`, which gates and '
+    "merges each KEEP itself; and `keep_checks`, which of the two checks on every KEEP this run makes "
+    "(`short_prompts`, `accuracy`: both under a host unless the config's `keep_checks` turns one off, "
+    "neither in a standalone run)",
     "lacks": "what a serving campaign goes without, one line each; empty when nothing is missing",
     "plugins": "from @since(plugins): the campaign's plugins (arbor/plugins.py), in the config's order; "
-                  "empty when it names none. Each: its `name` and `version`, the `module` the config names, the "
-                  "`points` it uses (each `point`, its `grade`, and `key`, null on a point without keys), how many "
-                  "`files` it is, and their `sha256` (one hash over the module's source, or every `.py` of its "
-                  "package; null when it has no file)",
+    "empty when it names none. Each: its `name` and `version`, the `module` the config names, the "
+    "`points` it uses (each `point`, its `grade`, and `key`, null on a point without keys), how many "
+    "`files` it is, and their `sha256` (one hash over the module's source, or every `.py` of its "
+    "package; null when it has no file)",
 }
 #: How a pack states its skills (``skills.stated``): the pack schema's three words (arbor/pack/schema.py
 #: ``skills_stated``).
@@ -88,8 +88,16 @@ def _skills(campaign, arbor_root) -> dict:
     from arbor.pack.loader import agent_skills
 
     pack = campaign.pack
-    out = {"stated": NOT_PROVIDED, "form": None, "loaded": [], "run": {}, "use": {}, "triggers": {},
-           "owed": [], "owed_off": _owed.off(getattr(campaign, "config", None))}
+    out = {
+        "stated": NOT_PROVIDED,
+        "form": None,
+        "loaded": [],
+        "run": {},
+        "use": {},
+        "triggers": {},
+        "owed": [],
+        "owed_off": _owed.off(getattr(campaign, "config", None)),
+    }
     said = _pack_says(pack)
     if getattr(pack, "lifecycle", None) is not None:
         names = lifecycle.loaded(campaign) or []
@@ -101,9 +109,11 @@ def _skills(campaign, arbor_root) -> dict:
             log.debug("the pack's declared skills were not read for the make-up", exc_info=True)
             plan = None
         if plan is not None:
-            out.update(run={c: list(n) for c, n in plan.run.items() if n},
-                       use={c: list(n) for c, n in plan.use.items() if n},
-                       triggers={e: list(n) for e, n in plan.triggers.items() if n})
+            out.update(
+                run={c: list(n) for c, n in plan.run.items() if n},
+                use={c: list(n) for c, n in plan.use.items() if n},
+                triggers={e: list(n) for e, n in plan.triggers.items() if n},
+            )
         out["owed"] = _owes(names, arbor_root)
         return out
     names = agent_skills(pack)
@@ -120,6 +130,7 @@ def _skills(campaign, arbor_root) -> dict:
 def _owes(names, arbor_root) -> list[dict]:
     """What the loaded skills owe (arbor/lifecycle/owed.py ``listing``); ``[]`` when the skills cannot be read."""
     from arbor import skillcheck
+
     try:
         return _owed.listing(names, skillcheck.find(Path(arbor_root)))
     except Exception:  # the start refuses skills that do not resolve, not this table
@@ -141,6 +152,7 @@ def _pack_says(pack) -> str | None:
     import yaml
 
     from arbor.pack import schema
+
     try:
         # The pack as resolved: one that extends another states its skills in its own file or in its base's.
         doc = getattr(pack, "manifest", None) or yaml.safe_load((Path(pack.pack_dir) / _PACK_FILE).read_text())
@@ -169,8 +181,14 @@ def _dossier(campaign, arbor_root, session, skills: dict) -> dict:
     written_by = [n for n in runs if n.startswith(DOSSIER_FAMILY)] + [n for n in uses if n == FLAT_DOSSIER]
     read_by = [n for n in uses if n in (DOSSIER_READ, FLAT_DOSSIER)]
     state = _WRITTEN if written_by else "read" if exists and read_by else _NONE
-    return {"name": path.name, "path": str(path), "exists": bool(exists), "written_by": written_by,
-            "read_by": read_by, "state": state}
+    return {
+        "name": path.name,
+        "path": str(path),
+        "exists": bool(exists),
+        "written_by": written_by,
+        "read_by": read_by,
+        "state": state,
+    }
 
 
 def _map(campaign, session) -> dict:
@@ -188,14 +206,18 @@ def _knowledge(skills: dict, config: dict | None = None) -> dict:
     if SEARCH in loaded:
         try:
             from arbor.knowledge import registry
+
             found, _errors = registry.resolve(config)
-            sources = [{"id": s.id, "pin": (s.commit or s.sha256 or "")[:12] or None, "trust": s.trust,
-                        "from": s.origin} for s in registry.select(found, config)]
+            sources = [
+                {"id": s.id, "pin": (s.commit or s.sha256 or "")[:12] or None, "trust": s.trust, "from": s.origin}
+                for s in registry.select(found, config)
+            ]
         except Exception:  # noqa: BLE001 - a registry that does not load is the search's to report
             # A source's entry can hold a url with a token, and an error can quote the entry: the traceback is
             # recorded only through the engine's own redaction (which a linter does not read as recorded).
-            log.debug("the knowledge sources were not read for the make-up: %s",
-                      checkpoints.redact(traceback.format_exc()))
+            log.debug(
+                "the knowledge sources were not read for the make-up: %s", checkpoints.redact(traceback.format_exc())
+            )
             sources = []
     return {"skills": loaded, "sources": sources}
 
@@ -208,12 +230,16 @@ def _gates(campaign, review_gate) -> dict:
     measurement = objective.get("measurement") or {}
     on, said = review.decision(campaign.config, review_gate)
     from arbor import component
+
     return {
         "keeps": component.keeps_by(campaign.config),
         "keep_checks": component.keep_checks(campaign.config),
-        "objective": {"metric": objective.get("metric"), "direction": objective.get("direction"),
-                      "threshold_rel": measurement.get("threshold_rel"),
-                      "noise_band_pct": measurement.get("noise_band_pct")},
+        "objective": {
+            "metric": objective.get("metric"),
+            "direction": objective.get("direction"),
+            "threshold_rel": measurement.get("threshold_rel"),
+            "noise_band_pct": measurement.get("noise_band_pct"),
+        },
         "review": {"on": bool(on), "said_by": said},
         "accuracy": bool((getattr(pack, "policy", None) or {}).get("accuracy_gate", False)),
     }
@@ -225,14 +251,18 @@ def _lacks(kind: str | None, skills: dict, dossier: dict, map_: dict, profiler: 
         return []
     lacks: list[str] = []
     if skills["stated"] == NOT_PROVIDED:
-        lacks.append("skills: the pack says nothing about its skills (no `lifecycle:`, no `skills:`), so its agent "
-                     "gets none. Load them (`lifecycle: {load: [...]}`, as packs/serving does), or state the absence "
-                     "(`lifecycle: {load: []}`)")
+        lacks.append(
+            "skills: the pack says nothing about its skills (no `lifecycle:`, no `skills:`), so its agent "
+            "gets none. Load them (`lifecycle: {load: [...]}`, as packs/serving does), or state the absence "
+            "(`lifecycle: {load: []}`)"
+        )
     elif skills["stated"] == EMPTY:
         lacks.append("skills: none, by the pack's own statement")
     if dossier["state"] == _NONE:
-        lacks.append("dossier: no skill writes one and none is read, so the agent starts with no account of the "
-                     "model, the workload or where the time goes")
+        lacks.append(
+            "dossier: no skill writes one and none is read, so the agent starts with no account of the "
+            "model, the workload or where the time goes"
+        )
     if map_["source"] == _NONE:
         lacks.append("map: no map rounds, so the campaign has no ranked directions")
     if not profiler["loaded"]:
@@ -247,7 +277,7 @@ def of(campaign, arbor_root, review_gate: bool | None = None) -> dict:
     manifest = Path(pack.pack_dir) / _PACK_FILE
     try:
         content = manifest.read_bytes()
-        if getattr(pack, "base_dir", None):     # a pack that extends another: its base's pack.yaml is its content too
+        if getattr(pack, "base_dir", None):  # a pack that extends another: its base's pack.yaml is its content too
             content += b"\n" + (Path(pack.base_dir) / _PACK_FILE).read_bytes()
         digest = hashlib.sha256(content).hexdigest()
     except OSError:
@@ -257,13 +287,24 @@ def of(campaign, arbor_root, review_gate: bool | None = None) -> dict:
     dossier = _dossier(campaign, arbor_root, session, skills)
     map_ = _map(campaign, session)
     uses = skills["use"]
-    profiler = {"loaded": PROFILER in skills["loaded"],
-                "chapters": [c for c, names in uses.items() if PROFILER in names]}
+    profiler = {
+        "loaded": PROFILER in skills["loaded"],
+        "chapters": [c for c, names in uses.items() if PROFILER in names],
+    }
     return {
-        "pack": {"name": pack.name, "path": str(pack.pack_dir), "sha256": digest, "kind": kind,
-                 "extends": getattr(pack, "base", "") or None},
-        "skills": skills, "dossier": dossier, "map": map_, "profiler": profiler,
-        "knowledge": _knowledge(skills, campaign.config), "gates": _gates(campaign, review_gate),
+        "pack": {
+            "name": pack.name,
+            "path": str(pack.pack_dir),
+            "sha256": digest,
+            "kind": kind,
+            "extends": getattr(pack, "base", "") or None,
+        },
+        "skills": skills,
+        "dossier": dossier,
+        "map": map_,
+        "profiler": profiler,
+        "knowledge": _knowledge(skills, campaign.config),
+        "gates": _gates(campaign, review_gate),
         "lacks": _lacks(kind, skills, dossier, map_, profiler),
         "plugins": _plugins(campaign.config),
     }
@@ -272,6 +313,7 @@ def of(campaign, arbor_root, review_gate: bool | None = None) -> dict:
 def _plugins(config: dict | None) -> list[dict]:
     """The campaign's plugins that load (arbor/plugins.py); one that does not refuses the start, and is said there."""
     from arbor import plugins
+
     return plugins.of(config).records()
 
 
@@ -298,7 +340,7 @@ def _plugin_says(record: dict) -> str:
 #: Who launched a start (the invocation record's ``launch.launcher``), read from the environment: best effort.
 LAUNCHER: dict[str, str] = {
     "kind": "`host` (component mode), `agent` (a coding agent's shell), `job` (a scheduler's job), `terminal` (a "
-            "person's shell), or `unknown`; the first that applies, in that order",
+    "person's shell), or `unknown`; the first that applies, in that order",
     "agent": "the coding agent whose shell it is (`claude-code`, `cursor`), or null",
     "job": "the scheduler's job id, or null",
     "tty": "whether the start's input is a terminal",
@@ -312,23 +354,36 @@ def launcher(config: dict | None, environ=None) -> dict:
 
     env = os.environ if environ is None else environ
     agent, job, tty = caller.agent(env), caller.job(env), caller.tty()
-    kind = ("host" if component.is_component(config or {}) else "agent" if agent else "job" if job
-            else "terminal" if tty else "unknown")
+    kind = (
+        "host"
+        if component.is_component(config or {})
+        else "agent"
+        if agent
+        else "job"
+        if job
+        else "terminal"
+        if tty
+        else "unknown"
+    )
     return {"kind": kind, "agent": agent, "job": job, "tty": tty}
 
 
 def launch(campaign, arbor_root, review_gate: bool | None = None, block: dict | None = None) -> dict:
     """A start's ``launch`` block: who launched it and the makeup it started with (``block``, or read now)."""
-    return {"launcher": launcher(getattr(campaign, "config", None)),
-            "makeup": block if block is not None else of(campaign, arbor_root, review_gate)}
+    return {
+        "launcher": launcher(getattr(campaign, "config", None)),
+        "makeup": block if block is not None else of(campaign, arbor_root, review_gate),
+    }
 
 
 def warnings(block: dict) -> list[str]:
     """What a start says about the block and goes on: a serving pack that says nothing about its skills."""
     if block["pack"]["kind"] == "serving" and block["skills"]["stated"] == NOT_PROVIDED:
-        return ["this campaign has no dossier, no map and no profiler: its pack says nothing about its skills. Load "
-                "them (`lifecycle: {load: [...]}`, as packs/serving does), or state the absence "
-                "(`lifecycle: {load: []}`)"]
+        return [
+            "this campaign has no dossier, no map and no profiler: its pack says nothing about its skills. Load "
+            "them (`lifecycle: {load: [...]}`, as packs/serving does), or state the absence "
+            "(`lifecycle: {load: []}`)"
+        ]
     return []
 
 
@@ -356,16 +411,26 @@ def table(block: dict, arbor: dict | None = None) -> str:
         rows.append((_DOSSIER_ROW, f"read from {dossier['path']}"))
     else:
         rows.append((_DOSSIER_ROW, _SHOWN_NONE))
-    rows.append(("map", {"written": "written by this run", "seeded": "the session's own",
-                         "none": _SHOWN_NONE}[block["map"]["source"]]))
+    rows.append(
+        (
+            "map",
+            {"written": "written by this run", "seeded": "the session's own", "none": _SHOWN_NONE}[
+                block["map"]["source"]
+            ],
+        )
+    )
     rows.append(("profiler", "loaded" if block["profiler"]["loaded"] else "not loaded"))
     rows.append(("knowledge", ", ".join(knowledge["skills"]) or _SHOWN_NONE))
-    bands = ", ".join(f"{key} {objective[key]}" for key in ("threshold_rel", "noise_band_pct")
-                      if objective[key] is not None) or "built-in bands"
+    bands = (
+        ", ".join(
+            f"{key} {objective[key]}" for key in ("threshold_rel", "noise_band_pct") if objective[key] is not None
+        )
+        or "built-in bands"
+    )
     rows.append(("objective", f"{objective['metric']} ({objective['direction']}), {bands}"))
     rows.append(("review gate", f"{_yes(gates['review']['on'])} ({gates['review']['said_by']})"))
     rows.append(("accuracy gate", _yes(gates["accuracy"])))
-    for record in block.get("plugins") or []:        # a row each, and none for a campaign without any
+    for record in block.get("plugins") or []:  # a row each, and none for a campaign without any
         rows.append(("plugin", _plugin_says(record)))
     width = max(len(name) for name, _ in rows)
     lines = [f"  {name.ljust(width)}  {says}" for name, says in rows]

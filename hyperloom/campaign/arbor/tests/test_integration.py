@@ -54,9 +54,7 @@ def _build_test_env(tmp: Path) -> Path:
     (pack_dir / "pack.yaml").write_text(yaml.dump(PACK_YAML))
     (pack_dir / "validator" / "bench.sh").write_text("#!/bin/bash\necho ok")
     (pack_dir / "validator" / "correctness.sh").write_text("#!/bin/bash\necho ok")
-    (pack_dir / "knowledge" / "serving.md").write_text(
-        "# Serving\n\nPack-level knowledge for serving workloads."
-    )
+    (pack_dir / "knowledge" / "serving.md").write_text("# Serving\n\nPack-level knowledge for serving workloads.")
 
     # Harness knowledge
     hk = tmp / "arbor" / "knowledge"
@@ -92,6 +90,7 @@ def _build_test_env(tmp: Path) -> Path:
 # ---------------------------------------------------------------------------
 # The simulation
 # ---------------------------------------------------------------------------
+
 
 def test_full_campaign_simulation():
     """Simulate 8 iterations: 2 config KEEPs, 1 config REVERT, escalation,

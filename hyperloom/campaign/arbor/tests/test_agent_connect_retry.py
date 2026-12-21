@@ -19,8 +19,9 @@ from arbor.tests.fake_agent import OPTIONS, FakeSDK, Msg, error_result
 
 PROXY = "API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL)"
 # A gateway that answers and refuses: the CLI's line, and the notice a healthy turn's stderr carries too.
-REFUSED_403 = ("Failed to authenticate. API Error: 403 the gateway returned Forbidden. Reason: Access denied due to "
-               "network rules.")
+REFUSED_403 = (
+    "Failed to authenticate. API Error: 403 the gateway returned Forbidden. Reason: Access denied due to network rules."
+)
 TRUST_NOTICE = "Ignoring 6 permissions.allow entries from .claude/settings.json: this workspace has not been trusted."
 
 
@@ -31,21 +32,25 @@ def _says(line: str):
 
 def _exits(text: str = "Command failed with exit code 1"):
     """A step: the CLI exits with ``text``, a fresh error each time it is played."""
+
     def step(options):
         raise RuntimeError(text)
+
     return step
 
 
 EXIT_403 = f"Claude Code returned an error result: {REFUSED_403} (exit code: 1)"
 SYNTHETIC = claude_loop.SYNTHETIC_MODEL
 #: The line the CLI puts into the stream after a response cut off mid-stream, as a user's message.
-RESUME = ("Your response above was cut off mid-stream. Resume directly from where it stops, with no apology and "
-          "no recap. DONE: not the agent's")
+RESUME = (
+    "Your response above was cut off mid-stream. Resume directly from where it stops, with no apology and "
+    "no recap. DONE: not the agent's"
+)
 #: The outcomes a test's script names, as the CLI plays them; any other name is the agent's text. A message is an
 #: assistant's unless it says ``model=None``: a user's carries no model, and is how the CLI's own words arrive.
 OUTCOMES = {
-    "proxy_stderr": [_says(PROXY), _exits()],                                 # the CLI's stderr, then exit 1
-    "proxy_result": [error_result(PROXY), _exits()],                          # its own error result, then exit 1
+    "proxy_stderr": [_says(PROXY), _exits()],  # the CLI's stderr, then exit 1
+    "proxy_result": [error_result(PROXY), _exits()],  # its own error result, then exit 1
     # What the CLI really does: the API error as an assistant message of its own, from the model "<synthetic>",
     # then an error result.
     "synthetic": [Msg(PROXY, model=SYNTHETIC), error_result(PROXY), _exits()],
@@ -57,7 +62,7 @@ OUTCOMES = {
     "rate_limit": [_says("API Error: 429 rate limited, try again later"), _exits()],
     "half_then_refused": [Msg("editing serve.py"), error_result(REFUSED_403), _exits(EXIT_403)],
     "bad_model": [_says("API Error: 400 Claude Code 2.1.273 does not support this model"), _exits()],
-    "half_then_proxy": [Msg("editing serve.py"), _says(PROXY), _exits()],                     # text first: work
+    "half_then_proxy": [Msg("editing serve.py"), _says(PROXY), _exits()],  # text first: work
     # The CLI's own line as a user's message, between two of the agent's.
     "cut_then_resumed": [Msg("FINDING: the indexer"), Msg(RESUME, model=None), Msg("DONE: x")],
     # The CLI's line alone, then the call fails: the agent wrote nothing.
@@ -84,9 +89,10 @@ def sdk(monkeypatch):
     """The shared fake SDK, playing a script of outcomes by name (OUTCOMES), and no real sleeps."""
     script: list = []
     sleeps: list = []
-    fake = FakeSDK(monkeypatch, named=OUTCOMES, without=tuple(set(OPTIONS) - {"cwd", "allowed_tools",
-                                                                            "permission_mode", "stderr"}))
-    fake.turns = script          # the test sets it after the fixture: the same list
+    fake = FakeSDK(
+        monkeypatch, named=OUTCOMES, without=tuple(set(OPTIONS) - {"cwd", "allowed_tools", "permission_mode", "stderr"})
+    )
+    fake.turns = script  # the test sets it after the fixture: the same list
 
     async def fake_sleep(s):
         sleeps.append(s)
@@ -205,6 +211,7 @@ def test_a_turn_that_ends_on_the_clis_error_alone_is_a_failed_start(sdk, monkeyp
 # ── when the streak still ends the run: ABORTED.md says whether the model could be reached ──
 # A component run exits 3 on `# Model unreachable`, so the host resumes it (driver.py).
 
+
 def test_a_model_that_stays_unreachable_says_so_in_aborted_md(sdk, monkeypatch, tmp_path):
     script, calls, sleeps = sdk
     monkeypatch.setenv(claude_loop.CONNECT_WAIT_ENV, "0")
@@ -255,6 +262,7 @@ def test_a_phase_cap_that_cancels_the_wait_leaves_it_unreachable(sdk, monkeypatc
 # the run ended as a broken harness. A refusal before the turn's first word is waited for a short bound of its own,
 # and then reads as a model out of reach: the run ends `unreachable`, which the same command continues.
 
+
 def test_a_refusal_before_the_turns_first_word_is_waited_for(sdk):
     script, calls, sleeps = sdk
     script[:] = ["refused", "refused", "DONE: x"]
@@ -265,6 +273,7 @@ def test_a_refusal_before_the_turns_first_word_is_waited_for(sdk):
 
 def test_a_refusal_s_wait_is_short_and_then_the_model_is_out_of_reach(sdk, tmp_path):
     from arbor import outcome as oc
+
     script, calls, sleeps = sdk
     script[:] = ["refused"] * 10
     with pytest.raises(claude_loop.AgentLaunchError, match="API Error: 403"):
@@ -294,6 +303,7 @@ def test_the_refusal_s_bound_is_its_own_and_a_host_can_set_it(sdk, monkeypatch):
         _run()
     assert sleeps == [] and "API Error: 403" in claude_loop.turn._unreachable
     from arbor import outcome as oc
+
     assert claude_loop._agent_symptom() == oc.AGENT_UNREACHABLE, "0 does not bring the earlier behaviour back"
     # The connection's bound does not lengthen it, and its own does not shorten the connection's.
     monkeypatch.setenv(claude_loop.REFUSED_WAIT_ENV, "30")
@@ -344,9 +354,9 @@ def test_the_iterations_row_says_what_its_turns_waited(sdk):
     script[:] = ["refused", "proxy_stderr", "DONE: x"]
     assert _run() == "DONE: x"
     assert notes == {claude_loop.MODEL_WAIT: 60.0}, "the refusal's wait and the connection's, added up"
-    script[:] = ["rate_limit", "DONE: y"]           # the iteration's next turn adds to it
+    script[:] = ["rate_limit", "DONE: y"]  # the iteration's next turn adds to it
     assert _run() == "DONE: y" and notes == {"model_wait_s": 90.0}
-    claude_loop._waits_into(None)                   # outside an iteration nothing is noted
+    claude_loop._waits_into(None)  # outside an iteration nothing is noted
     script[:] = ["refused", "DONE: z"]
     assert _run() == "DONE: z" and notes == {"model_wait_s": 90.0}
 
@@ -359,7 +369,8 @@ def test_a_wait_a_phases_cap_cancels_is_still_on_the_row(sdk, monkeypatch):
 
     async def cancelled(s):
         import time
-        time.sleep(0.3)                       # what was really waited before the cap cut it, not the 30 s planned
+
+        time.sleep(0.3)  # what was really waited before the cap cut it, not the 30 s planned
         raise asyncio.CancelledError
 
     monkeypatch.setattr(claude_loop.asyncio, "sleep", cancelled)
@@ -372,14 +383,15 @@ def test_the_wait_is_on_the_row_of_the_iteration_that_waited(tmp_path, monkeypat
     import json
 
     from arbor.state import CampaignState, Recorded
+
     monkeypatch.setattr(claude_loop.turn, "_WAIT_NOTES", None)
     state = CampaignState()
-    claude_loop._waits_into(state.iteration_notes)          # an iteration's start (run_iteration)
+    claude_loop._waits_into(state.iteration_notes)  # an iteration's start (run_iteration)
     claude_loop._model_waited(30.0)
     claude_loop._model_waited(60.0)
     state.record_invalid(Recorded(iteration=1, change="x", tier="config", reason="agent did not run: API Error: 403"))
-    claude_loop._model_waited(30.0)                         # a turn between iterations: no row's
-    claude_loop._waits_into(state.iteration_notes)          # the next iteration, which waits for nothing
+    claude_loop._model_waited(30.0)  # a turn between iterations: no row's
+    claude_loop._waits_into(state.iteration_notes)  # the next iteration, which waits for nothing
     state.record_invalid(Recorded(iteration=2, change="y", tier="config", reason="r"))
     state.save(tmp_path / "s.json")
     rows = {r["iteration"]: r for r in json.loads((tmp_path / "s.json").read_text())["lessons"]}

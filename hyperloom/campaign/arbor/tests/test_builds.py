@@ -40,8 +40,12 @@ def _ensured(tmp_path, files, *packages):
     _git(ws, "commit", "-qm", "base")
     session = tmp_path / "sessions" / "s"
     session.mkdir(parents=True)
-    config = {"docker_container": HOST, "workspace_root": str(ws), "session_root": str(session),
-              "editable_packages": [{"name": "vllm", "path": str(ws)}, *packages]}
+    config = {
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(session),
+        "editable_packages": [{"name": "vllm", "path": str(ws)}, *packages],
+    }
     trees.ensure(HOST, config, session)
     return config, session
 
@@ -49,8 +53,9 @@ def _ensured(tmp_path, files, *packages):
 def _world(tmp_path):
     """A workspace and an editable package with one library built from its source, the kept point at the start."""
     ws, tree = tmp_path / "vllm", tmp_path / "aiter"
-    config, session = _ensured(tmp_path, ((ws, "serve.py"), (tree, "csrc/gemm.cu")),
-                               {"name": "aiter", "path": str(tree)})
+    config, session = _ensured(
+        tmp_path, ((ws, "serve.py"), (tree, "csrc/gemm.cu")), {"name": "aiter", "path": str(tree)}
+    )
     _build(tree, "aiter/jit/module_gemm.so", "built from base", at=1_000_000)
     kept.ensure(HOST, config, session)
     return config, ws, tree, session
@@ -105,7 +110,7 @@ def test_a_library_first_built_by_the_change_is_removed_and_one_rewritten_in_pla
     config, _ws, tree, session = _world(tmp_path)
     _change(tree, session, 1, "faster\n")
     _build(tree, "aiter/jit/module_new.so", "a module only the change has")
-    (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")     # the link changes with it
+    (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")  # the link changes with it
 
     kept.restore(HOST, config, session, 1, "not measured")
 
@@ -182,7 +187,7 @@ def test_a_library_rewritten_where_it_stood_is_left_and_the_kept_point_s_list_re
     # keeps its own entry, and the next change to the tree that is taken back removes the file, as a sweep does.
     config, _ws, tree, session = _world(tmp_path)
     listed = json.loads((session / builds.FILE).read_text())["trees"][str(tree)]
-    (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")     # the link changes with it
+    (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")  # the link changes with it
 
     kept.after_pass(HOST, config, session, 3, {"decision": "PROBE"})
 
@@ -313,6 +318,7 @@ def test_a_kept_point_moved_by_an_integration_does_not_keep_what_was_rewritten_e
     # arms are put back, and does so again when a round is taken up after a kill: no gate has just measured the
     # server on what stands then.
     from arbor.launcher import integrate
+
     config, _ws, tree, session = _world(tmp_path)
     listed = json.loads((session / builds.FILE).read_text())["trees"][str(tree)]
     (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")
@@ -375,8 +381,9 @@ def test_a_tree_the_harness_moved_keeps_its_library_when_another_s_commit_is_tak
     # since its list was made (what the harness committed between passes stays). The sweep of the first does not
     # touch the package; its sources are not the list's any more, so the library built from them is left.
     config, ws, tree, session = _world(tmp_path)
-    (session / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]}))
+    (session / "session.json").write_text(
+        json.dumps({"lessons": [{"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]})
+    )
     (ws / "serve.py").write_text("changed\n")
     _git(ws, "commit", "-qam", "iter-1: serve")
     (tree / "csrc" / "gemm.cu").write_text("integrated\n")
@@ -404,7 +411,8 @@ def test_a_list_with_no_sources_recorded_takes_what_stands_and_records_them(tmp_
     assert _lib(tree) == "built since, from who knows what"
     assert "the kept point's still" not in capsys.readouterr().out
     assert json.loads((session / builds.FILE).read_text())["sources"] == {
-        str(tree): _git(tree, "rev-parse", "HEAD^{tree}")}
+        str(tree): _git(tree, "rev-parse", "HEAD^{tree}")
+    }
     # From then on the list says what it was made from: the next library built again with no change goes back.
     _build(tree, "aiter/jit/module_gemm.so", "built again by a tool")
     kept.after_pass(HOST, config, session, 2, {"decision": "PROBE"})
@@ -417,7 +425,7 @@ def test_a_revisit_has_the_package_build_its_whole_set_not_the_one_library_that_
     config, _ws, tree, session = _world(tmp_path)
     _build(tree, "aiter/jit/module_core.so", "the core, built from base", at=1_000_000)
     kept.record(HOST, config, session)
-    _change(tree, session, 1, "faster\n", built="built from iteration 1")        # one library of two differs
+    _change(tree, session, 1, "faster\n", built="built from iteration 1")  # one library of two differs
     kept.restore(HOST, config, session, 1, "not measured")
     assert _lib(tree) == "built from base"
 
@@ -425,8 +433,15 @@ def test_a_revisit_has_the_package_build_its_whole_set_not_the_one_library_that_
 
     assert gone == {str(tree): ["aiter/jit/module_core.so", "aiter/jit/module_gemm.so"]}, "the set, not the one"
     assert not list((tree / "aiter" / "jit").glob("*.so"))
-    said = builds.prompt_rule({**config, "editable_packages": [
-        config["editable_packages"][0], {**config["editable_packages"][1], "sources": ["csrc/*"]}]})
+    said = builds.prompt_rule(
+        {
+            **config,
+            "editable_packages": [
+                config["editable_packages"][0],
+                {**config["editable_packages"][1], "sources": ["csrc/*"]},
+            ],
+        }
+    )
     assert "Remove all of them, not the one your change feeds" in said
 
 
@@ -447,8 +462,9 @@ def test_a_restore_s_own_commit_is_not_taken_for_sources_that_moved_without_a_bu
     # A restore moves a tree's HEAD to a commit of its own and leaves the files the kept ones. The next pass's start
     # said the tree's sources had moved between passes, after every REVERT of a change to an editable package.
     config, _ws, tree, session = _world(tmp_path)
-    (session / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]}))
+    (session / "session.json").write_text(
+        json.dumps({"lessons": [{"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]})
+    )
     _change(tree, session, 1, "faster\n", built="built from iteration 1")
     kept.after_pass(HOST, config, session, 1, {"decision": "REVERT"})
     capsys.readouterr()
@@ -466,8 +482,9 @@ def test_a_restore_s_own_commit_is_not_taken_for_sources_that_moved_without_a_bu
 def test_a_pass_start_that_finds_a_commit_never_kept_takes_its_library_back_too(tmp_path):
     # A crash between an iteration's commit and its restore: the next pass's start reverts the commit.
     config, _ws, tree, session = _world(tmp_path)
-    (session / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]}))
+    (session / "session.json").write_text(
+        json.dumps({"lessons": [{"iteration": 1, "decision": "REVERT", "verdict": "REVERT"}]})
+    )
     _change(tree, session, 1, "faster\n", built="built from iteration 1")
 
     moved = kept.refresh(HOST, config, session, 2)
@@ -479,8 +496,9 @@ def test_a_pass_start_that_finds_a_commit_never_kept_takes_its_library_back_too(
 def test_a_list_made_in_another_container_is_not_taken_as_this_one_s(tmp_path, capsys):
     config, _ws, tree, session = _world(tmp_path)
     doc = json.loads((session / builds.FILE).read_text())
-    (session / builds.FILE).write_text(json.dumps({**doc, "container": "another",
-                                                   "taken": {"1": {str(tree): ["aiter/jit/module_gemm.so"]}}}))
+    (session / builds.FILE).write_text(
+        json.dumps({**doc, "container": "another", "taken": {"1": {str(tree): ["aiter/jit/module_gemm.so"]}}})
+    )
     taken = builds.TakenBack([str(tree)], [2])
     assert builds.sweep(HOST, config, session, taken) == {}, "nothing is taken back on its word"
     assert "another container than the one the kept point's libraries were listed in" in capsys.readouterr().out
@@ -508,7 +526,7 @@ def test_a_new_container_is_told_which_keep_was_measured_on_a_library_that_is_no
     _moved_to_another_container(session, "another")
     capsys.readouterr()
 
-    builds.note(HOST, config, session)                      # the first note in the new container
+    builds.note(HOST, config, session)  # the first note in the new container
 
     out = capsys.readouterr().out
     assert "another container than the one the kept point's libraries were listed in" in out
@@ -516,10 +534,10 @@ def test_a_new_container_is_told_which_keep_was_measured_on_a_library_that_is_no
     assert f"({tree}: aiter/jit/module_gemm.so)" in out and "They are not in this container" in out
     doc = json.loads((session / builds.FILE).read_text())
     assert doc["container"] != "another" and doc["put_back"] == kept_there, "this container's record has it"
-    builds.note(HOST, config, session)                      # a later note here keeps it and says nothing of it
+    builds.note(HOST, config, session)  # a later note here keeps it and says nothing of it
     assert "KEEP was measured" not in capsys.readouterr().out
     assert json.loads((session / builds.FILE).read_text())["put_back"] == kept_there
-    _moved_to_another_container(session, "a third")         # and a container after this one is told again
+    _moved_to_another_container(session, "a third")  # and a container after this one is told again
     builds.note(HOST, config, session)
     assert "iteration 1's KEEP was measured, in another container" in capsys.readouterr().out
     assert json.loads((session / builds.FILE).read_text())["put_back"] == kept_there
@@ -540,28 +558,40 @@ def test_what_a_keep_kept_stays_in_the_record_when_its_point_is_noted_again_in_t
     _build(tree, lib, "the image's library")
     builds.note(HOST, config, session, same=builds.Same(1))
     assert json.loads((session / builds.FILE).read_text())["put_back"] == {
-        "1": {str(tree): {"back": [], "refused": [], "kept": [lib]}}}
+        "1": {str(tree): {"back": [], "refused": [], "kept": [lib]}}
+    }
     # Later in this container: the library is built again with no change, and iteration 1's point is recorded again.
     _build(tree, lib, "built again by a tool, in the new container")
     builds.note(HOST, config, session, same=builds.Same(1))
     assert _lib(tree) == "the image's library", "put back, as at any kept point no gate has just measured"
     assert json.loads((session / builds.FILE).read_text())["put_back"] == {
-        "1": {str(tree): {"back": [lib], "refused": [], "kept": [lib]}}}
+        "1": {str(tree): {"back": [lib], "refused": [], "kept": [lib]}}
+    }
     _moved_to_another_container(session, "a third")
     capsys.readouterr()
     builds.note(HOST, config, session)
     assert "iteration 1's KEEP was measured, in another container" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("broken", [
-    lambda tree: {"1": {tree: {"back": [], "refused": [], "kept": ["aiter/jit/module_gemm.so", 7]}}},
-    lambda tree: {"1": {tree: {"back": [], "refused": [], "kept": [{"a": 1}, "aiter/jit/module_gemm.so"]}}},
-    lambda tree: {"1": ["a list"]},
-    lambda tree: {"1": "a word"},
-    lambda tree: {"not a number": {}, "1": {}},
-    lambda tree: ["a list"],
-], ids=["a number among the kept", "a mapping among the kept", "an entry that is a list", "an entry that is a word",
-        "an iteration that is no number", "a list for the whole"])
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda tree: {"1": {tree: {"back": [], "refused": [], "kept": ["aiter/jit/module_gemm.so", 7]}}},
+        lambda tree: {"1": {tree: {"back": [], "refused": [], "kept": [{"a": 1}, "aiter/jit/module_gemm.so"]}}},
+        lambda tree: {"1": ["a list"]},
+        lambda tree: {"1": "a word"},
+        lambda tree: {"not a number": {}, "1": {}},
+        lambda tree: ["a list"],
+    ],
+    ids=[
+        "a number among the kept",
+        "a mapping among the kept",
+        "an entry that is a list",
+        "an entry that is a word",
+        "an iteration that is no number",
+        "a list for the whole",
+    ],
+)
 def test_a_record_edited_into_another_shape_does_not_stop_a_kept_point(tmp_path, capsys, broken):
     # note never raises. What stands under put_back in a shape this module does not write (a file edited by
     # hand; the reader's cases) is passed over: the library still goes back, and the record is written.
@@ -585,7 +615,8 @@ def test_a_new_container_is_told_nothing_where_no_keep_kept_a_library_built_agai
     _build(tree, "aiter/jit/module_gemm.so", "built again by a tool")
     kept.after_pass(HOST, config, session, 3, {"decision": "PROBE"})
     assert json.loads((session / builds.FILE).read_text())["put_back"] == {
-        "3": {str(tree): {"back": ["aiter/jit/module_gemm.so"], "refused": []}}}
+        "3": {str(tree): {"back": ["aiter/jit/module_gemm.so"], "refused": []}}
+    }
     _moved_to_another_container(session, "another")
     capsys.readouterr()
 
@@ -616,7 +647,7 @@ def test_an_unbuilt_change_s_revisit_removes_the_package_s_libraries_so_that_it_
     kept.restore(HOST, config, session, 1, "not measured")
     assert _lib(tree) == "built from base" and (tree / "csrc" / "gemm.cu").read_text() == "base\n"
 
-    (tree / "csrc" / "gemm.cu").write_text("faster\n")          # the revisit puts the change back
+    (tree / "csrc" / "gemm.cu").write_text("faster\n")  # the revisit puts the change back
     assert builds.again(HOST, config, session, 1) == {str(tree): ["aiter/jit/module_gemm.so"]}
     assert not (tree / "aiter" / "jit" / "module_gemm.so").exists(), "the import builds it from the change"
     _build(tree, "aiter/jit/module_gemm.so", "built from iteration 1")
@@ -629,7 +660,7 @@ def test_a_package_with_no_library_before_or_after_has_nothing_to_compare_and_is
     # Nothing built yet: no library, and no link of one (a library that only went missing goes back from its link).
     (tree / "aiter" / "jit" / "module_gemm.so").unlink()
     shutil.rmtree(tree / ".git" / builds.KEPT_DIR)
-    kept.record(HOST, config, session)                       # the kept point of a package with nothing built yet
+    kept.record(HOST, config, session)  # the kept point of a package with nothing built yet
     config["editable_packages"][1]["sources"] = ["csrc/*"]
     _change(tree, session, 1, "faster\n")
     assert _unbuilt(config, session, tree, 1) == [], "no kept binary the server could have loaded in its place"
@@ -663,6 +694,7 @@ def test_the_proposing_turn_is_told_to_build_what_it_changes_where_a_package_nam
     assert "**Build what you change.**" in said and "`aiter` (`csrc/*`, `aiter/jit/optCompilerConfig.json`)" in said
     assert "the iteration is not measured" in said
     from arbor.policy import claude_loop
+
     assert claude_loop._build_rule(config).startswith("\n**Build what you change.**")
     assert claude_loop._build_rule({}) == ""
 
@@ -671,8 +703,12 @@ def test_sources_written_as_one_string_are_not_read_letter_by_letter_and_the_con
     assert builds.source_patterns({"sources": "csrc/*"}) == [], "a `*` among its letters would name every file"
     assert builds.source_patterns({"sources": ["csrc/*", " ", 3, "hsa/*.S "]}) == ["csrc/*", "hsa/*.S"]
     assert builds.source_patterns({}) == [] and builds.source_patterns({"sources": None}) == []
-    good = {"editable_packages": [{"name": "aiter", "path": "/ws/aiter", "sources": ["csrc/*"]},
-                                  {"name": "vllm", "path": "/ws/vllm"}]}
+    good = {
+        "editable_packages": [
+            {"name": "aiter", "path": "/ws/aiter", "sources": ["csrc/*"]},
+            {"name": "vllm", "path": "/ws/vllm"},
+        ]
+    }
     assert builds.config_errors(good) == [] and builds.config_errors({}) == [] and builds.config_errors(None) == []
     for bad in ("csrc/*", ["csrc/*", ""], [3], {"a": 1}, None):
         said = builds.config_errors({"editable_packages": [{"name": "aiter", "path": "/ws/aiter", "sources": bad}]})
@@ -681,12 +717,16 @@ def test_sources_written_as_one_string_are_not_read_letter_by_letter_and_the_con
 
 # ── a package whose libraries are in another package's tree ───────────────────────────────────────────────────────
 
+
 def _wheel(tmp_path):
     """An installed wheel: ``aiter`` holds the Python and the libraries, ``aiter_meta`` what they are built from."""
     ws, lib, meta = tmp_path / "vllm", tmp_path / "aiter", tmp_path / "aiter_meta"
     config, session = _ensured(
-        tmp_path, ((ws, "serve.py"), (lib, "ops.py"), (meta, "csrc/gemm.cu")), {"name": "aiter", "path": str(lib)},
-        {"name": "aiter_meta", "path": str(meta), "sources": ["csrc/*"], "built_into": "aiter"})
+        tmp_path,
+        ((ws, "serve.py"), (lib, "ops.py"), (meta, "csrc/gemm.cu")),
+        {"name": "aiter", "path": str(lib)},
+        {"name": "aiter_meta", "path": str(meta), "sources": ["csrc/*"], "built_into": "aiter"},
+    )
     _build(lib, "jit/module_gemm.so", "built from base", at=1_000_000)
     kept.ensure(HOST, config, session)
     return config, lib, meta, session
@@ -699,8 +739,9 @@ def _meta_change(meta, session, n, text):
     trees.commit(HOST, [str(meta)], f"iter-{n}: gemm", iter_dir)
 
 
-def test_a_change_to_one_package_s_sources_takes_back_the_libraries_in_the_package_they_are_built_into(tmp_path,
-                                                                                                        capsys):
+def test_a_change_to_one_package_s_sources_takes_back_the_libraries_in_the_package_they_are_built_into(
+    tmp_path, capsys
+):
     config, lib, meta, session = _wheel(tmp_path)
     assert builds.library_tree(config, str(meta)) == str(lib) and builds.library_tree(config, str(lib)) == str(lib)
     _meta_change(meta, session, 1, "faster\n")
@@ -725,13 +766,15 @@ def test_an_unbuilt_change_is_seen_across_the_two_trees_and_its_revisit_builds_i
     assert not (lib / "jit" / "module_gemm.so").exists()
 
     _build(lib, "jit/module_gemm.so", "built from iteration 1")
-    assert builds.unbuilt(HOST, config, session, kept.load(session)["trees"],
-                          trees.committed(session / "iter_1")) == [], "built now: a library differs"
+    assert (
+        builds.unbuilt(HOST, config, session, kept.load(session)["trees"], trees.committed(session / "iter_1")) == []
+    ), "built now: a library differs"
 
 
 @pytest.mark.parametrize("decision", ["KEEP", "PROBE"])
 def test_a_change_to_one_package_s_sources_that_is_kept_keeps_the_library_built_from_it_in_the_other_s_tree(
-        tmp_path, capsys, decision):
+    tmp_path, capsys, decision
+):
     # The libraries' tree has no change of its own, and its sources are still not the list's: a package built into
     # it changed. The library built from the change is the kept point's: not put back at a kept finding, and
     # not named at a KEEP as one built again with no change.
@@ -760,7 +803,8 @@ def test_a_library_built_again_where_another_package_is_built_into_goes_back_whe
     assert (lib / "jit" / "module_gemm.so").read_text() == "built from base"
     assert "1 put back as the kept point had it" in capsys.readouterr().out
     assert json.loads((session / builds.FILE).read_text())["put_back"] == {
-        "2": {str(lib): {"back": ["jit/module_gemm.so"], "refused": []}}}
+        "2": {str(lib): {"back": ["jit/module_gemm.so"], "refused": []}}
+    }
 
 
 def test_built_into_names_another_editable_package_and_the_config_s_check_says_when_it_does_not(tmp_path):
@@ -778,8 +822,9 @@ def test_built_into_names_another_editable_package_and_the_config_s_check_says_w
 def test_a_start_says_when_a_package_s_libraries_have_their_sources_somewhere_arbor_does_not_track(tmp_path, capsys):
     # The wheel's two directories with only the first listed: its libraries, and one stray source file.
     ws, lib = tmp_path / "vllm", tmp_path / "aiter"
-    config, session = _ensured(tmp_path, ((ws, "serve.py"), (lib, "ops.py"), (lib, "jit/stub.cpp")),
-                               {"name": "aiter", "path": str(lib)})
+    config, session = _ensured(
+        tmp_path, ((ws, "serve.py"), (lib, "ops.py"), (lib, "jit/stub.cpp")), {"name": "aiter", "path": str(lib)}
+    )
     for module in ("gemm", "rmsnorm"):
         _build(lib, f"jit/module_{module}.so", "built")
     kept.ensure(HOST, config, session)
@@ -827,8 +872,12 @@ def test_a_package_named_by_a_directory_inside_a_larger_repository_is_said(tmp_p
     session = tmp_path / "sessions" / "s"
     session.mkdir(parents=True)
     package = {"name": "aiter", "path": str(repo / "aiter")}
-    config = {"docker_container": HOST, "workspace_root": str(ws), "session_root": str(session),
-              "editable_packages": [{"name": "vllm", "path": str(ws)}, package]}
+    config = {
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(session),
+        "editable_packages": [{"name": "vllm", "path": str(ws)}, package],
+    }
 
     said = builds.inside_repository(HOST, config)
 
@@ -857,7 +906,8 @@ def test_arbor_check_lists_what_a_start_would_say_of_the_packages(tmp_path, monk
     config = {"docker_container": HOST, "workspace_root": "/w", "editable_packages": [{"name": "a", "path": "/a"}]}
     monkeypatch.setattr(builds, "notes", lambda container, cfg: ["a (/a) is a directory inside ..."])
     assert check._package_notes(SimpleNamespace(config=config)) == [
-        "editable packages: a (/a) is a directory inside ..."]
+        "editable packages: a (/a) is a directory inside ..."
+    ]
     # No package beside the workspace, and a container that cannot be asked: nothing, and never an error.
     assert check._package_notes(SimpleNamespace(config={**config, "editable_packages": []})) == []
     assert check._package_notes(SimpleNamespace(config={**config, "docker_container": "no-such-container-x"})) == []

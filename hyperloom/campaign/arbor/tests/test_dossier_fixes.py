@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ── A. the map's start tier ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_direction_may_name_its_tier_and_only_a_ladder_one() -> None:
     base = {"id": "m-moe", "kind": "increment", "title": "MoE tables", "rank": 1}
     e, err = directions._entry({**base, "tier": "Kernel"}, listed=True)
@@ -30,12 +31,15 @@ def test_a_direction_may_name_its_tier_and_only_a_ladder_one() -> None:
     e, err = directions._entry(base, listed=True)
     assert err is None and "tier" not in e
     assert directions._entry({**base, "tier": "asm"}, listed=True)[1] == (
-        "m-moe: tier 'asm' is not one of config, framework, kernel, feature")
+        "m-moe: tier 'asm' is not one of config, framework, kernel, feature"
+    )
     # A host's plan keeps it, and so does a share of a split map.
     plan, errors = component.plan_entries({"component": {"plan": [{**base, "tier": "kernel"}]}})
     assert errors == [] and plan[0]["tier"] == "kernel"
-    shares = directions.split([{**base, "status": "open", "tier": "framework"},
-                               {**base, "id": "m-attn", "status": "open", "tier": "config"}], 2)
+    shares = directions.split(
+        [{**base, "status": "open", "tier": "framework"}, {**base, "id": "m-attn", "status": "open", "tier": "config"}],
+        2,
+    )
     assert sorted(s[0]["tier"] for s in shares) == ["config", "framework"]
 
 
@@ -45,9 +49,11 @@ def _map(tmp_path: Path, entries: list[dict]):
     return SimpleNamespace(session_root=str(tmp_path), config={}, pack=SimpleNamespace())
 
 
-ENTRIES = [{"id": "m-flags", "kind": "increment", "title": "launch flags", "rank": 2, "tier": "config"},
-           {"id": "m-moe", "kind": "increment", "title": "MoE tables", "rank": 1, "tier": "kernel"},
-           {"id": "m-misc", "kind": "increment", "title": "misc", "tier": "feature"}]
+ENTRIES = [
+    {"id": "m-flags", "kind": "increment", "title": "launch flags", "rank": 2, "tier": "config"},
+    {"id": "m-moe", "kind": "increment", "title": "MoE tables", "rank": 1, "tier": "kernel"},
+    {"id": "m-misc", "kind": "increment", "title": "misc", "tier": "feature"},
+]
 
 
 def test_the_round_starts_at_its_top_ranked_directions_tier_once(tmp_path: Path) -> None:
@@ -59,7 +65,7 @@ def test_the_round_starts_at_its_top_ranked_directions_tier_once(tmp_path: Path)
     assert note["decision"] == "NOTE" and note["tier"] == "kernel"
     assert "top-ranked open direction m-moe" in note["change"] and "(was config)" in note["change"]
     assert state.check_escalation() is None, "escalation runs from the map's tier by the same counters"
-    state.tier = "framework"                       # escalated later in the round
+    state.tier = "framework"  # escalated later in the round
     assert directions.start_tier(campaign, state) is None and state.tier == "framework", "once per round"
     # A resume reads the key back and does not set it again.
     state.save(tmp_path / "session.json")
@@ -76,8 +82,14 @@ def test_the_round_starts_at_its_top_ranked_directions_tier_once(tmp_path: Path)
 
 
 def test_a_rewrite_round_starts_at_the_rewrites_tier(tmp_path: Path) -> None:
-    campaign, state = _map(tmp_path, ENTRIES + [{"id": "m-attn", "kind": "rewrite", "title": "attention rewrite",
-                                                 "rank": 9, "tier": "framework"}]), CampaignState()
+    campaign, state = (
+        _map(
+            tmp_path,
+            ENTRIES
+            + [{"id": "m-attn", "kind": "rewrite", "title": "attention rewrite", "rank": 9, "tier": "framework"}],
+        ),
+        CampaignState(),
+    )
     doc, _ = directions.load(tmp_path)
     doc["rewrite"] = "m-attn"
     directions.save(tmp_path, doc)
@@ -92,28 +104,41 @@ def test_no_tier_or_one_off_the_ladder_leaves_the_tier_where_it_is(tmp_path: Pat
     campaign, state = _map(tmp_path / "b", ENTRIES), CampaignState()
     assert directions.start_tier(campaign, state, ["config", "framework"]) is None and state.tier == "config"
     assert "not on this pack's ladder" in capsys.readouterr().err
-    assert directions.start_tier(SimpleNamespace(session_root=str(tmp_path / "none"), config={}, pack=None),
-                                 CampaignState()) is None, "no map: nothing changes"
+    assert (
+        directions.start_tier(
+            SimpleNamespace(session_root=str(tmp_path / "none"), config={}, pack=None), CampaignState()
+        )
+        is None
+    ), "no map: nothing changes"
 
 
 # ── B. the code reading reads every side of a platform branch ─────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("path", [".claude/skills/dossier/discover/SKILL.md", ".claude/skills/dossier-v1/SKILL.md"])
 def test_the_code_reading_compares_platform_branches(path: str) -> None:
     text = (ROOT / path).read_text()
-    part3 = text[text.index("### 3. Code reading"):text.index("### 4. Optimization target")]
+    part3 = text[text.index("### 3. Code reading") : text.index("### 4. Optimization target")]
     assert "**Read every side of a platform branch.**" in part3
     assert "`if is_hip()`" in part3 and "compare their\n    implementations" in part3
 
 
-@pytest.mark.parametrize("path", [".claude/skills/dossier/directions/SKILL.md", ".claude/skills/dossier-v1/SKILL.md",
-                                  ".claude/skills/dossier/shared/template.md", ".claude/skills/dossier-v1/template.md"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".claude/skills/dossier/directions/SKILL.md",
+        ".claude/skills/dossier-v1/SKILL.md",
+        ".claude/skills/dossier/shared/template.md",
+        ".claude/skills/dossier-v1/template.md",
+    ],
+)
 def test_the_map_format_asks_for_the_tier(path: str) -> None:
     text = (ROOT / path).read_text()
     assert '"tier": "config|framework|kernel|feature"' in text or '"tier": "<config|framework|kernel|feature>"' in text
 
 
 # ── C. the agent model ───────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_pin_comes_from_the_config_then_the_variable(monkeypatch) -> None:
     monkeypatch.delenv(prompts.MODEL_ENV, raising=False)
@@ -127,8 +152,10 @@ def test_the_pin_comes_from_the_config_then_the_variable(monkeypatch) -> None:
     assert prompts.model_matches("claude-fable-5-2[1m]", "claude-fable-5-2")
     assert prompts.model_matches("opus[1m]", "claude-opus-5-5")
     assert not prompts.model_matches("claude-fable-5-2[1m]", "claude-opus-5-5")
-    assert prompts.provenance(SimpleNamespace(config={"agent_model": "claude-opus-5-5"}))["agent_model"] == \
-        "claude-opus-5-5"
+    assert (
+        prompts.provenance(SimpleNamespace(config={"agent_model": "claude-opus-5-5"}))["agent_model"]
+        == "claude-opus-5-5"
+    )
 
 
 def test_the_start_says_the_model_and_pins_it_for_the_turns(monkeypatch, capsys) -> None:
@@ -138,6 +165,7 @@ def test_the_start_says_the_model_and_pins_it_for_the_turns(monkeypatch, capsys)
     assert master._agent_model_line({"agent_model": "claude-opus-5-5"}) == "claude-opus-5-5"
     assert "Agent model: claude-opus-5-5 (the config's agent_model" in capsys.readouterr().out
     import os
+
     assert os.environ[prompts.MODEL_ENV] == "claude-opus-5-5"
 
 
@@ -162,8 +190,9 @@ def test_a_turn_runs_on_the_pin_and_the_row_records_what_ran(monkeypatch, capsys
     assert "WARNING" not in capsys.readouterr().err
     seen, notes = _turn(monkeypatch, ["claude-sonnet-5-5"])
     assert notes == ["claude-sonnet-5-5"]
-    assert "the agent turn ran on claude-sonnet-5-5, not the pinned agent_model claude-opus-5-5" in \
-        capsys.readouterr().err
+    assert (
+        "the agent turn ran on claude-sonnet-5-5, not the pinned agent_model claude-opus-5-5" in capsys.readouterr().err
+    )
     monkeypatch.delenv(prompts.MODEL_ENV)
     seen, notes = _turn(monkeypatch, ["claude-opus-5-5"])
     assert seen["model"] is None and notes == ["claude-opus-5-5"], "unpinned: the CLI's default, still recorded"

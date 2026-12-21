@@ -56,8 +56,12 @@ the heuristic tile.
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv(cache.ENV, str(tmp_path / "cache"))
-    for k in ("ARBOR_KNOWLEDGE_SESSION", "ARBOR_KNOWLEDGE_ITERATION", "ARBOR_KNOWLEDGE_CONFIG",
-              "ARBOR_KNOWLEDGE_REGISTRY"):
+    for k in (
+        "ARBOR_KNOWLEDGE_SESSION",
+        "ARBOR_KNOWLEDGE_ITERATION",
+        "ARBOR_KNOWLEDGE_CONFIG",
+        "ARBOR_KNOWLEDGE_REGISTRY",
+    ):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -75,29 +79,46 @@ def _registry(tmp_path: Path, entries: list[dict]) -> Path:
 
 
 def _dir_entry(sid: str, path: Path, trust="curated", **kw) -> dict:
-    return {"id": sid, "kind": "dir", "path": str(path), "adapter": "markdown", "policy": "copy", "licence": "MIT",
-            "distribution": "public", "trust": trust, **kw}
+    return {
+        "id": sid,
+        "kind": "dir",
+        "path": str(path),
+        "adapter": "markdown",
+        "policy": "copy",
+        "licence": "MIT",
+        "distribution": "public",
+        "trust": trust,
+        **kw,
+    }
 
 
 # ── the registry ──────────────────────────────────────────────────────────────
+
 
 def test_the_shipped_registry_loads_clean() -> None:
     sources, problems = registry.load()
     assert problems == []
     assert {"arbor-notes", "kernels-reference", "hardware-reference", "kernelforge"} <= {s.id for s in sources}
-    own, kernelforge = ([raw["id"] for raw in json.loads(f.read_text())["sources"]]
-                        for f in (registry.REGISTRY, registry.KERNELFORGE))
+    own, kernelforge = (
+        [raw["id"] for raw in json.loads(f.read_text())["sources"]] for f in (registry.REGISTRY, registry.KERNELFORGE)
+    )
     assert own == ["arbor-notes"], "the shipped file alone is the engine's own notes"
-    assert kernelforge == ["kernels-reference", "hardware-reference", "kernelforge"], \
+    assert kernelforge == ["kernels-reference", "hardware-reference", "kernelforge"], (
         "the sources whose pages are KernelForge's are in a file of their own, which leaves with those pages"
+    )
     assert [s.id for s in sources][:4] == own + kernelforge, "and are loaded after the engine's own, in order"
-    private = {raw["id"] for raw in json.loads(registry.PRIVATE.read_text())["sources"]} \
-        if registry.PRIVATE.is_file() else set()
-    assert {s.id for s in sources if s.opt_in} <= private, \
+    private = (
+        {raw["id"] for raw in json.loads(registry.PRIVATE.read_text())["sources"]}
+        if registry.PRIVATE.is_file()
+        else set()
+    )
+    assert {s.id for s in sources if s.opt_in} <= private, (
         "an opt-in source is a private one: a campaign gets it only when its config names it"
+    )
     assert private <= {s.id for s in sources}, "the private file's sources are loaded with the registry's own"
-    assert all(registry.VAR_RE.fullmatch(s.url) for s in sources if s.opt_in), \
+    assert all(registry.VAR_RE.fullmatch(s.url) for s in sources if s.opt_in), (
         "a private repository's address is not in this tree: the host that syncs it sets the variable"
+    )
 
 
 def test_a_tree_without_the_kernelforge_pages_file_has_the_engine_s_notes_alone(tmp_path, monkeypatch) -> None:
@@ -114,22 +135,26 @@ def test_the_shipped_registry_adds_the_private_sources_when_their_file_is_there(
     private = _registry(tmp_path, [_dir_entry("secret", tmp_path, opt_in=True)])
     monkeypatch.setattr(registry, "PRIVATE", tmp_path / "missing.json")
     public, problems = registry.load()
-    assert problems == [] and "secret" not in {s.id for s in public} and not any(s.opt_in for s in public), \
+    assert problems == [] and "secret" not in {s.id for s in public} and not any(s.opt_in for s in public), (
         "a tree without the private file has the public sources alone"
+    )
     monkeypatch.setattr(registry, "PRIVATE", private)
     assert [s.id for s in registry.load()[0]] == [s.id for s in public] + ["secret"]
     assert [s.id for s in registry.load(private)[0]] == ["secret"], "a registry named by its path is read alone"
 
 
-@pytest.mark.parametrize("change,said", [
-    ({"id": "Kernel Wiki"}, "is not lower-case words"),
-    ({"kind": "http"}, "kind 'http' is not one of"),
-    ({"kind": "git", "url": "u", "commit": "abc"}, "pinned by its full commit"),
-    ({"trust": "high"}, "trust 'high' is not one of"),
-    ({"licence": ""}, "no licence"),
-    ({"adapter": "pdf"}, "adapter 'pdf' is not one of"),
-    ({"mirror": "x"}, "unknown keys mirror"),
-])
+@pytest.mark.parametrize(
+    "change,said",
+    [
+        ({"id": "Kernel Wiki"}, "is not lower-case words"),
+        ({"kind": "http"}, "kind 'http' is not one of"),
+        ({"kind": "git", "url": "u", "commit": "abc"}, "pinned by its full commit"),
+        ({"trust": "high"}, "trust 'high' is not one of"),
+        ({"licence": ""}, "no licence"),
+        ({"adapter": "pdf"}, "adapter 'pdf' is not one of"),
+        ({"mirror": "x"}, "unknown keys mirror"),
+    ],
+)
 def test_an_entry_is_refused_for_what_is_wrong(change: dict, said: str) -> None:
     _, why = registry.entry({**_dir_entry("notes", Path("/x")), **change})
     assert any(said in w for w in why), why
@@ -140,21 +165,24 @@ def test_a_campaign_gets_the_sources_for_its_target_and_its_config_narrows_them(
     nv = registry.entry(_dir_entry("nv", Path("/n"), trust="technique-only", targets=["sm100"]))[0]
     other = registry.entry(_dir_entry("other", Path("/o"), targets=["sm100"]))[0]
     every = [amd, nv, other]
-    assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950"}})] == ["amd", "nv"], \
+    assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950"}})] == ["amd", "nv"], (
         "a technique-only source's techniques transfer; another target's numbers do not"
+    )
     assert [s.id for s in registry.select(every, {"knowledge": {"sources": ["other"]}})] == ["other"]
     assert [s.id for s in registry.select(every, {"knowledge": {"exclude": ["nv"]}})] == ["amd", "other"]
 
 
 # ── the markdown adapter ──────────────────────────────────────────────────────
 
+
 def test_pages_are_chunked_by_their_headings_with_their_lines() -> None:
     page = markdown.Page("hw/cdna4.md", "", LDS, *markdown.frontmatter(LDS))
     meta, body = markdown.frontmatter(LDS)
     assert meta["tags"] == ["lds", "gfx950"] and body == 5
     parts = markdown.chunks(page)
-    assert [c.heading for c in parts] == ["CDNA4 memory › LDS", "CDNA4 memory › HBM"], \
+    assert [c.heading for c in parts] == ["CDNA4 memory › LDS", "CDNA4 memory › HBM"], (
         "the bare title joins the section after it"
+    )
     lds = parts[0]
     lines = LDS.splitlines()
     assert lines[lds.start - 1] == "# CDNA4 memory" and "not a heading" in lds.text, "a heading inside code is code"
@@ -162,8 +190,11 @@ def test_pages_are_chunked_by_their_headings_with_their_lines() -> None:
 
 
 def test_a_section_with_little_body_joins_the_one_before_it() -> None:
-    text = ("# PR 1\n\n## Description\n\n" + "Adds gfx950 to the custom paged attention kernels. " * 6 +
-            "\n\n## Changed files\n\n- `csrc/rocm/attention.cu`\n- `vllm/platforms/rocm.py`\n")
+    text = (
+        "# PR 1\n\n## Description\n\n"
+        + "Adds gfx950 to the custom paged attention kernels. " * 6
+        + "\n\n## Changed files\n\n- `csrc/rocm/attention.cu`\n- `vllm/platforms/rocm.py`\n"
+    )
     parts = markdown.chunks(markdown.Page("prs/1.md", "PR 1", text))
     assert len(parts) == 1 and "csrc/rocm/attention.cu" in parts[0].text, "a file list is not a chunk of its own"
     assert parts[0].heading == "PR 1 › Description", "a bare title takes the heading of the section after it"
@@ -177,6 +208,7 @@ def test_a_long_section_is_split_on_lines(tmp_path) -> None:
 
 
 # ── sync, find, get ───────────────────────────────────────────────────────────
+
 
 def _world(tmp_path: Path, stale: str = "") -> tuple[Path, list]:
     """Two dir sources, ``hw`` and ``aiter``, synced; ``stale``, when given, is ``hw``'s corrections file."""
@@ -204,8 +236,11 @@ def test_find_returns_cited_snippets_from_every_source_and_get_the_cited_lines(t
     r = search.find(search.Context.from_env(registry_path=reg), "fused moe tile")
     assert r["hits"][0]["source"] == "aiter" and len(r["hits"][0]["snippet"]) <= search.SNIPPET_CHARS
 
-    citation = next(h["cite"] for h in search.find(search.Context.from_env(registry_path=reg), "LDS banks")["hits"]
-                    if h["source"] == "hw")
+    citation = next(
+        h["cite"]
+        for h in search.find(search.Context.from_env(registry_path=reg), "LDS banks")["hits"]
+        if h["source"] == "hw"
+    )
     assert cli.main(["--registry", str(reg), "get", citation]) == 0
     text = capsys.readouterr().out
     assert "160 KiB of LDS with 64 banks" in text and text.startswith(f"knowledge get: {citation}")
@@ -214,8 +249,10 @@ def test_find_returns_cited_snippets_from_every_source_and_get_the_cited_lines(t
 def test_find_stops_at_its_cap_and_says_what_was_not_searched(tmp_path) -> None:
     reg, sources = _world(tmp_path)
     big = _tree(tmp_path / "big", {f"p{n}.md": f"# Page {n}\n\nLDS LDS LDS {'y ' * 200}\n" for n in range(20)})
-    reg2 = _registry(tmp_path, [*json.loads(reg.read_text())["sources"], _dir_entry("big", big),
-                                _dir_entry("unsynced", tmp_path / "hw")])
+    reg2 = _registry(
+        tmp_path,
+        [*json.loads(reg.read_text())["sources"], _dir_entry("big", big), _dir_entry("unsynced", tmp_path / "hw")],
+    )
     cache.sync(registry.load(reg2)[0][2])
     r = search.find(search.Context.from_env(registry_path=reg2), "LDS", k=8, cap=700)
     assert 1 <= len(r["hits"]) < 8 and r["chars"] <= 700
@@ -230,17 +267,32 @@ def test_get_refuses_another_pin_a_path_outside_the_source_and_an_excluded_one(t
         search.get(ctx, cite.replace(cite.split("@")[1][:12], "000000000000"))
     with pytest.raises(ValueError, match="is not a page of"):
         search.get(ctx, cite.split(":")[0] + ":../aiter/ops/fused_moe.md#L1-3")
-    for odd in ("skip/old.md", "cdna4/../skip/old.md", "./skip/old.md", "skip//old.md"):   # under the source's exclude
+    for odd in ("skip/old.md", "cdna4/../skip/old.md", "./skip/old.md", "skip//old.md"):  # under the source's exclude
         with pytest.raises(ValueError, match="is excluded from hw"):
             search.get(ctx, cite.split(":")[0] + f":{odd}#L1-3")
         assert search.resolve(cite.split(":")[0] + f":{odd}#L1-2", sources) == (False, f"{odd} is excluded from hw")
-    assert search.get(ctx, cite.split(":")[0] + ":./cdna4/memory.md#L1-2")["cite"] == cite.split("#")[0] + "#L1-2", \
+    assert search.get(ctx, cite.split(":")[0] + ":./cdna4/memory.md#L1-2")["cite"] == cite.split("#")[0] + "#L1-2", (
         "a path comes back as the index spells it"
-    far = registry.entry({"id": "far", "kind": "git", "url": "file:///nowhere", "commit": "b" * 40, "paths": ["wiki"],
-                          "exclude": ["wiki/old"], "adapter": "markdown", "policy": "in-place", "licence": "MIT",
-                          "distribution": "internal", "trust": "curated"})[0]
-    assert search.resolve(f"far@{'b' * 12}:wiki/old/p.md#L1-2", [far]) == (False, "wiki/old/p.md is excluded from far"), \
-        "an excluded path is refused before any copy is looked for: an unsynced host says the same"
+    )
+    far = registry.entry(
+        {
+            "id": "far",
+            "kind": "git",
+            "url": "file:///nowhere",
+            "commit": "b" * 40,
+            "paths": ["wiki"],
+            "exclude": ["wiki/old"],
+            "adapter": "markdown",
+            "policy": "in-place",
+            "licence": "MIT",
+            "distribution": "internal",
+            "trust": "curated",
+        }
+    )[0]
+    assert search.resolve(f"far@{'b' * 12}:wiki/old/p.md#L1-2", [far]) == (
+        False,
+        "wiki/old/p.md is excluded from far",
+    ), "an excluded path is refused before any copy is looked for: an unsynced host says the same"
     assert search.resolve(f"far@{'b' * 12}:wiki/p.md#L1-2", [far])[0] is True
     with pytest.raises(ValueError, match="is not a citation"):
         search.get(ctx, "hw:memory.md")
@@ -269,8 +321,17 @@ def test_a_dir_source_s_pin_follows_its_pages_and_check_says_when_it_moved(tmp_p
 def test_a_file_source_is_pinned_by_its_sha256(tmp_path) -> None:
     f = tmp_path / "notes" / "one.md"
     _tree(tmp_path / "notes", {"one.md": MOE, "two.md": LDS})
-    entry = {"id": "one", "kind": "file", "path": str(f), "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
-             "adapter": "markdown", "policy": "copy", "licence": "MIT", "distribution": "public", "trust": "curated"}
+    entry = {
+        "id": "one",
+        "kind": "file",
+        "path": str(f),
+        "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+        "adapter": "markdown",
+        "policy": "copy",
+        "licence": "MIT",
+        "distribution": "public",
+        "trust": "curated",
+    }
     source = registry.entry(entry)[0]
     assert cache.sync(source)["pages"] == 1, "only that file"
     f.write_text(MOE + "changed\n")
@@ -309,9 +370,18 @@ def test_a_git_source_is_fetched_at_its_commit_and_only_its_paths(tmp_path, monk
     pinned = _git(repo, "rev-parse", "HEAD")
     (repo / "wiki" / "hw.md").write_text("# Later\n\nchanged after the pin\n")
     _git(repo, "commit", "-qam", "two")
-    entry = {"id": "wiki", "kind": "git", "url": f"file://{repo}", "commit": pinned, "paths": ["wiki"],
-             "adapter": "markdown", "policy": "in-place", "licence": "MIT", "distribution": "internal",
-             "trust": "technique-only"}
+    entry = {
+        "id": "wiki",
+        "kind": "git",
+        "url": f"file://{repo}",
+        "commit": pinned,
+        "paths": ["wiki"],
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "MIT",
+        "distribution": "internal",
+        "trust": "technique-only",
+    }
     source = registry.entry(entry)[0]
 
     m = cache.sync(source)
@@ -320,13 +390,14 @@ def test_a_git_source_is_fetched_at_its_commit_and_only_its_paths(tmp_path, monk
     assert "160 KiB" in (src / "wiki" / "hw.md").read_text(), "the pinned commit, not the branch's tip"
     assert not (src / "artifacts").exists(), "only its paths"
     assert cache.check(registry.entry({**entry, "commit": _git(repo, "rev-parse", "HEAD")})[0])[0].startswith(
-        "wiki: synced at")
+        "wiki: synced at"
+    )
 
 
 # ── the budget and the log ────────────────────────────────────────────────────
 
-def test_in_a_campaign_each_call_is_logged_and_a_call_past_the_budget_is_refused(tmp_path, monkeypatch,
-                                                                                  capsys) -> None:
+
+def test_in_a_campaign_each_call_is_logged_and_a_call_past_the_budget_is_refused(tmp_path, monkeypatch, capsys) -> None:
     reg, _ = _world(tmp_path)
     session = tmp_path / "session"
     config = tmp_path / "campaign.json"
@@ -334,7 +405,7 @@ def test_in_a_campaign_each_call_is_logged_and_a_call_past_the_budget_is_refused
     monkeypatch.setenv("ARBOR_KNOWLEDGE_SESSION", str(session))
     monkeypatch.setenv("ARBOR_KNOWLEDGE_ITERATION", "4")
     monkeypatch.setenv("ARBOR_KNOWLEDGE_CONFIG", str(config))
-    monkeypatch.delenv(search.ENV_CHAPTER, raising=False)       # what an earlier test's loop left in the environment
+    monkeypatch.delenv(search.ENV_CHAPTER, raising=False)  # what an earlier test's loop left in the environment
 
     for q in ("LDS", "HBM"):
         assert cli.main(["--registry", str(reg), "find", q]) == 0
@@ -345,7 +416,11 @@ def test_in_a_campaign_each_call_is_logged_and_a_call_past_the_budget_is_refused
 
     log = [json.loads(line) for line in (session / "knowledge" / search.LOG).read_text().splitlines()]
     assert [(r["iteration"], r["verb"], r["query"], r.get("refused", False)) for r in log] == [
-        (4, "find", "LDS", False), (4, "find", "HBM", False), (4, "find", "MoE", True), (5, "find", "MoE", False)]
+        (4, "find", "LDS", False),
+        (4, "find", "HBM", False),
+        (4, "find", "MoE", True),
+        (5, "find", "MoE", False),
+    ]
     assert log[0]["hits"] and log[0]["sources"][0].startswith("hw@")
     pins = json.loads((session / "knowledge" / "pins.json").read_text())["sources"]
     assert set(pins) == {"hw", "aiter"} and all(pins.values())
@@ -372,8 +447,10 @@ def test_a_call_says_where_it_was_made_and_each_chapter_has_a_budget_of_its_own(
 
     log = [json.loads(line) for line in (session / "knowledge" / search.LOG).read_text().splitlines()]
     assert [(r["chapter"], r["turn"], r.get("refused", False)) for r in log] == [
-        ("map.discover", "run:dossier:discover", False), ("map.discover", "run:dossier:discover", True),
-        ("map.measure", "run:dossier:measure", False)]
+        ("map.discover", "run:dossier:discover", False),
+        ("map.discover", "run:dossier:discover", True),
+        ("map.measure", "run:dossier:measure", False),
+    ]
     assert all(isinstance(r["seconds"], float) and r["seconds"] >= 0 for r in log if not r.get("refused"))
     # Without a chapter (a call by hand in a session, an earlier Arbor's line) the budget is the iteration's.
     monkeypatch.delenv(search.ENV_CHAPTER)
@@ -384,6 +461,7 @@ def test_a_call_says_where_it_was_made_and_each_chapter_has_a_budget_of_its_own(
 
 def test_a_call_that_failed_is_logged_with_why_and_counts_toward_no_budget(tmp_path, monkeypatch, capsys) -> None:
     from arbor.records import usage
+
     reg, _ = _world(tmp_path)
     session = tmp_path / "session"
     config = tmp_path / "campaign.json"
@@ -391,7 +469,7 @@ def test_a_call_that_failed_is_logged_with_why_and_counts_toward_no_budget(tmp_p
     monkeypatch.setenv("ARBOR_KNOWLEDGE_SESSION", str(session))
     monkeypatch.setenv("ARBOR_KNOWLEDGE_ITERATION", "7")
     monkeypatch.setenv("ARBOR_KNOWLEDGE_CONFIG", str(config))
-    monkeypatch.delenv(search.ENV_CHAPTER, raising=False)       # what an earlier test's loop left in the environment
+    monkeypatch.delenv(search.ENV_CHAPTER, raising=False)  # what an earlier test's loop left in the environment
     assert cli.main(["--registry", str(reg), "get", "not a citation"]) == 2
     assert cli.main(["--registry", str(reg), "find", "LDS", "--source", "nowhere"]) == 2
     capsys.readouterr()
@@ -424,10 +502,13 @@ def test_corrections_are_read_from_the_tables_rows_and_their_same_file_rows(tmp_
 
     (tmp_path / "STALE.md").write_text(STALE)
     fixes = stale.parse(tmp_path / "STALE.md")
-    assert fixes == {"cdna4/memory.md": [(9, '"160 KiB of LDS"', "999 KiB (a test's correction)"),
-                                         (19, '"about 5.6 TB/s"', "7 TB/s (a test's correction)")],
-                     "a/b.md": [(10, "two lines", "one fix"), (20, "two lines", "one fix")]}, \
-        "a header, a separator and a list's line are not corrections"
+    assert fixes == {
+        "cdna4/memory.md": [
+            (9, '"160 KiB of LDS"', "999 KiB (a test's correction)"),
+            (19, '"about 5.6 TB/s"', "7 TB/s (a test's correction)"),
+        ],
+        "a/b.md": [(10, "two lines", "one fix"), (20, "two lines", "one fix")],
+    }, "a header, a separator and a list's line are not corrections"
     assert stale.parse(tmp_path / "missing.md") == {}
 
 
@@ -471,35 +552,51 @@ def test_kernelwiki_weighs_its_pages_by_kind_and_searches_its_aliases(tmp_path) 
     from arbor.knowledge.adapters import kernelwiki
 
     body = "Multicast loads cut the L2 traffic of a GEMM's operand tiles. " * 5
-    root = _tree(tmp_path / "kw", {
-        "wiki/techniques/multicast.md": f"---\ntitle: Multicast loads\ntags: [gemm]\n---\n# Multicast\n\n"
-                                        f"The tensor memory accelerator issues them. {body}\n",
-        "sources/blogs/multicast.md": f"# A blog\n\n{body}\n",
-        "sources/prs/123.md": f"# PR 123\n\n{body}\n",
-        "data/notes.md": "# Process notes\n\nMulticast.\n",
-        "data/aliases.yaml": 'tma:\n  - "tensor memory accelerator"\n  - TMA\n  - cp.async.bulk\n'})
-    entry = _dir_entry("kw", root, adapter="kernelwiki", trust="technique-only",
-                       paths=["wiki", "sources", "data/aliases.yaml"])
+    root = _tree(
+        tmp_path / "kw",
+        {
+            "wiki/techniques/multicast.md": f"---\ntitle: Multicast loads\ntags: [gemm]\n---\n# Multicast\n\n"
+            f"The tensor memory accelerator issues them. {body}\n",
+            "sources/blogs/multicast.md": f"# A blog\n\n{body}\n",
+            "sources/prs/123.md": f"# PR 123\n\n{body}\n",
+            "data/notes.md": "# Process notes\n\nMulticast.\n",
+            "data/aliases.yaml": 'tma:\n  - "tensor memory accelerator"\n  - TMA\n  - cp.async.bulk\n',
+        },
+    )
+    entry = _dir_entry(
+        "kw", root, adapter="kernelwiki", trust="technique-only", paths=["wiki", "sources", "data/aliases.yaml"]
+    )
     source = registry.load(_registry(tmp_path, [entry]))[0][0]
     weights = {p.path: p.weight for p in kernelwiki.pages(root, source)}
-    assert weights == {"sources/blogs/multicast.md": 0.9, "sources/prs/123.md": 0.75,
-                       "wiki/techniques/multicast.md": 1.0}, "data/'s own notes are not pages"
+    assert weights == {
+        "sources/blogs/multicast.md": 0.9,
+        "sources/prs/123.md": 0.75,
+        "wiki/techniques/multicast.md": 1.0,
+    }, "data/'s own notes are not pages"
     assert kernelwiki.expand("TMA multicast in a kernel", root) == ["cp.async.bulk", "tensor memory accelerator"]
     assert kernelwiki.expand("atomics", root) == [] and kernelwiki.expand("TMA", None) == []
 
     cache.sync(source)
     hits = search.find(search.Context.from_env(registry_path=_registry(tmp_path, [entry])), "TMA")["hits"]
-    assert [h["cite"].split(":")[1].split("#")[0] for h in hits] == ["wiki/techniques/multicast.md"], \
+    assert [h["cite"].split(":")[1].split("#")[0] for h in hits] == ["wiki/techniques/multicast.md"], (
         "a page that spells the term another way is found by its alias"
+    )
 
 
 def test_frontmatter_tags_are_searched_and_an_index_page_weighs_less(tmp_path) -> None:
-    root = _tree(tmp_path / "t", {"mfma.md": "---\ntags: [mfma, gfx950]\n---\n# Matrix cores\n\n" + "Tiles. " * 40,
-                                  "INDEX.md": "# Index\n\n" + "- [Matrix cores](cores.md)\n" * 30})
+    root = _tree(
+        tmp_path / "t",
+        {
+            "mfma.md": "---\ntags: [mfma, gfx950]\n---\n# Matrix cores\n\n" + "Tiles. " * 40,
+            "INDEX.md": "# Index\n\n" + "- [Matrix cores](cores.md)\n" * 30,
+        },
+    )
     reg = _registry(tmp_path, [_dir_entry("t", root)])
     source = registry.load(reg)[0][0]
-    assert {p.path: p.weight for p in markdown.pages(root, source)} == {"INDEX.md": markdown.INDEX_WEIGHT,
-                                                                      "mfma.md": 1.0}
+    assert {p.path: p.weight for p in markdown.pages(root, source)} == {
+        "INDEX.md": markdown.INDEX_WEIGHT,
+        "mfma.md": 1.0,
+    }
     cache.sync(source)
     hits = search.find(search.Context.from_env(registry_path=reg), "mfma")["hits"]
     assert hits and hits[0]["cite"].split(":")[1].startswith("mfma.md#"), "the word is only in the page's tags"
@@ -524,10 +621,13 @@ def test_the_deny_rules_cover_the_cache_and_when_asked_the_sources_read_in_place
 
 # ── what must hold in the tree ────────────────────────────────────────────────
 
+
 def test_the_package_adds_no_page_to_every_prompt() -> None:
     """arbor/pack/render.py renders every *.md at the top of arbor/knowledge/ into every agent's program."""
     assert sorted(p.name for p in (ROOT / "arbor" / "knowledge").glob("*.md")) == [
-        "mi355x-optimization.md", "tracelens-usage.md"]
+        "mi355x-optimization.md",
+        "tracelens-usage.md",
+    ]
 
 
 def test_the_skill_checks_clean_as_a_use_skill() -> None:
@@ -544,37 +644,53 @@ def test_the_driver_tells_an_agent_s_shell_its_session_and_iteration(tmp_path, m
     from arbor.tests.test_component_mode import _fake_iterations, _world as campaign_world
 
     seen: list = []
-    for k in ("ARBOR_KNOWLEDGE_SESSION", "ARBOR_KNOWLEDGE_ITERATION", "ARBOR_KNOWLEDGE_CONFIG", "ARBOR_KNOWLEDGE_LOADED",
-              "ARBOR_SESSION_DIR"):
-        monkeypatch.setenv(k, "")          # recorded, so what the driver sets is undone after the test
+    for k in (
+        "ARBOR_KNOWLEDGE_SESSION",
+        "ARBOR_KNOWLEDGE_ITERATION",
+        "ARBOR_KNOWLEDGE_CONFIG",
+        "ARBOR_KNOWLEDGE_LOADED",
+        "ARBOR_SESSION_DIR",
+    ):
+        monkeypatch.setenv(k, "")  # recorded, so what the driver sets is undone after the test
     _fake_iterations(monkeypatch, [])
     stub = driver.run_iteration
 
     def records(config_path, arbor_root, session_dir, iteration):
         import os
-        seen.append((os.environ.get("ARBOR_KNOWLEDGE_SESSION"), os.environ.get("ARBOR_KNOWLEDGE_ITERATION"),
-                     os.environ.get("ARBOR_KNOWLEDGE_LOADED"), os.environ.get("ARBOR_SESSION_DIR")))
+
+        seen.append(
+            (
+                os.environ.get("ARBOR_KNOWLEDGE_SESSION"),
+                os.environ.get("ARBOR_KNOWLEDGE_ITERATION"),
+                os.environ.get("ARBOR_KNOWLEDGE_LOADED"),
+                os.environ.get("ARBOR_SESSION_DIR"),
+            )
+        )
         return stub(config_path, arbor_root, session_dir, iteration)
 
     monkeypatch.setattr("arbor.driver.run_iteration", records)
     cfg, _root, session, _ws = campaign_world(tmp_path, mode=None, component=None)
     assert driver.main(["--config", str(cfg), "--cooldown", "0", "--max-iters", "2", "--no-review-gate"]) == 0
     # The trace hooks' session too: a resume on another node has no pointer from init, so this is what they follow.
-    assert seen == [(str(session), "1", "0", str(session)), (str(session), "2", "0", str(session))], \
+    assert seen == [(str(session), "1", "0", str(session)), (str(session), "2", "0", str(session))], (
         "this world's pack does not load the skill"
+    )
 
 
 def test_find_takes_one_hit_per_page_and_fills_the_room_left_from_any_source(tmp_path) -> None:
     long_page = "# Tiles\n\n" + "".join(f"## Part {n}\n\n" + "tiles " * 60 + "\n\n" for n in range(6))
-    one = _tree(tmp_path / "one", {"long.md": long_page, **{f"p{n}.md": f"# P{n}\n\n" + "tiles " * (20 + n) + "\n"
-                                                            for n in range(5)}})
+    one = _tree(
+        tmp_path / "one",
+        {"long.md": long_page, **{f"p{n}.md": f"# P{n}\n\n" + "tiles " * (20 + n) + "\n" for n in range(5)}},
+    )
     reg = _registry(tmp_path, [_dir_entry("one", one)])
     cache.sync(registry.load(reg)[0][0])
     r = search.find(search.Context.from_env(registry_path=reg), "tiles", k=5, cap=100000)
     pages = [h["cite"].split(":", 1)[1].split("#")[0] for h in r["hits"]]
     assert len(pages) == 5 and len(set(pages)) == 5, "one hit per page"
-    assert all(h["source"] == "one" for h in r["hits"]), \
+    assert all(h["source"] == "one" for h in r["hits"]), (
         "past PER_SOURCE, the room goes to the only source that has hits left"
+    )
 
 
 def test_the_deny_rule_also_covers_the_folder_another_checkout_synced(tmp_path) -> None:
@@ -589,12 +705,14 @@ def test_the_deny_rule_also_covers_the_folder_another_checkout_synced(tmp_path) 
 
 # ── behind search, the campaign's sync, citations ─────────────────────────────
 
+
 def test_the_reference_trees_are_behind_search_and_only_a_folder_source_can_be() -> None:
     sources, problems = registry.load()
     assert problems == []
     assert sorted(s.id for s in sources if s.behind_search) == ["hardware-reference", "kernels-reference"]
-    _, why = registry.entry({**_dir_entry("x", Path("/x")), "kind": "git", "url": "u", "commit": "a" * 40,
-                             "behind_search": True})
+    _, why = registry.entry(
+        {**_dir_entry("x", Path("/x")), "kind": "git", "url": "u", "commit": "a" * 40, "behind_search": True}
+    )
     assert any("only a dir or file source is behind search" in w for w in why)
     _, why = registry.entry({**_dir_entry("x", Path("/x")), "behind_search": "yes"})
     assert any("behind_search is true or false" in w for w in why)
@@ -603,8 +721,9 @@ def test_the_reference_trees_are_behind_search_and_only_a_folder_source_can_be()
 def test_the_deny_rules_default_to_the_sources_behind_search_and_the_config_replaces_them(tmp_path) -> None:
     hw = _tree(tmp_path / "hw", {"cdna4/memory.md": LDS})
     aiter = _tree(tmp_path / "aiter", {"ops/fused_moe.md": MOE})
-    sources = registry.load(_registry(tmp_path, [_dir_entry("hw", hw, behind_search=True),
-                                                 _dir_entry("aiter", aiter)]))[0]
+    sources = registry.load(
+        _registry(tmp_path, [_dir_entry("hw", hw, behind_search=True), _dir_entry("aiter", aiter)])
+    )[0]
     cache_rule = f"Read(/{(tmp_path / 'cache').resolve().as_posix()}/**)"
     hw_rule, aiter_rule = (f"Read(/{p.resolve().as_posix()}/**)" for p in (hw, aiter))
     assert cache.denials(sources, {}) == [cache_rule, hw_rule], "by default, the registry's behind_search"
@@ -619,14 +738,14 @@ def test_a_folder_source_is_read_in_the_checkout_that_synced_it_last(tmp_path) -
     a = cache.sync(registry.load(_registry(tmp_path, [_dir_entry("hw", first)]))[0][0])
     b = cache.sync(registry.load(_registry(tmp_path, [_dir_entry("hw", second)]))[0][0])
     assert a["pin"] == b["pin"] and a["dir"] == b["dir"], "the same pages: one folder in the cache"
-    assert b["pages_root"] == str(second) and cache.current(registry.load(
-        _registry(tmp_path, [_dir_entry("hw", second)]))[0][0])["pages_root"] == str(second)
+    assert b["pages_root"] == str(second) and cache.current(
+        registry.load(_registry(tmp_path, [_dir_entry("hw", second)]))[0][0]
+    )["pages_root"] == str(second)
 
 
 def test_a_campaign_syncs_its_sources_and_one_that_fails_is_logged_not_raised(tmp_path) -> None:
     hw = _tree(tmp_path / "hw", {"cdna4/memory.md": LDS})
     reg = _registry(tmp_path, [_dir_entry("hw", hw), _dir_entry("gone", tmp_path / "nowhere")])
-
 
     lines: list[str] = []
     synced = cache.sync_campaign({}, log=lines.append, registry_path=reg)
@@ -646,8 +765,9 @@ def test_the_master_syncs_only_for_a_pack_that_loads_the_skill(monkeypatch) -> N
     monkeypatch.setattr(lifecycle, "declared", lambda c: lifecycle.Lifecycle(load=("profiler",)))
     assert master.sync_knowledge(campaign, "/arbor") is False and calls == []
     monkeypatch.setattr(lifecycle, "declared", lambda c: lifecycle.Lifecycle(load=("profiler", "knowledge:search")))
-    assert master.sync_knowledge(campaign, "/arbor") is True and calls == [({"knowledge": {"target": "gfx950"}},
-                                                                            Path("/arbor"))]
+    assert master.sync_knowledge(campaign, "/arbor") is True and calls == [
+        ({"knowledge": {"target": "gfx950"}}, Path("/arbor"))
+    ]
     monkeypatch.setattr(cache, "sync_campaign", lambda config, root: 1 / 0)
     assert master.sync_knowledge(campaign, "/arbor") is True, "a failed sync never stops the campaign"
 
@@ -660,32 +780,39 @@ def test_a_citation_resolves_at_the_registry_s_pin_or_one_synced_and_holds_its_l
     assert search.resolve(good, sources) == (True, "resolves")
     assert search.resolve(good.replace("#L9-10", "#L9-99"), sources)[1].startswith("lines 9-99 are not in")
     assert search.resolve(f"hw@{'0' * 12}:cdna4/memory.md#L1-2", sources)[1].startswith(
-        "pin 000000000000 is neither the registry's")
+        "pin 000000000000 is neither the registry's"
+    )
     assert search.resolve("nope@abcdef012345:x.md#L1-2", sources) == (False, "nope is not a registered source")
     assert not search.resolve(search.cite("hw", pin, "nothere.md", 1, 2), sources)[0]
 
-    (tmp_path / "hw" / "cdna4" / "memory.md").write_text(LDS + "\nA later line.\n")      # the folder moves on
+    (tmp_path / "hw" / "cdna4" / "memory.md").write_text(LDS + "\nA later line.\n")  # the folder moves on
     ok, why = search.resolve(good, sources)
     assert ok and "an older pin of hw" in why, "a pin a sync recorded still resolves"
 
 
 # ── opt-in sources, and a url from the environment ────────────────────────────
 
+
 def test_an_opt_in_source_joins_a_campaign_only_when_its_config_names_it() -> None:
     amd = registry.entry(_dir_entry("amd", Path("/a"), targets=["gfx950"]))[0]
     inner = registry.entry(_dir_entry("inner", Path("/i"), targets=["gfx950"], opt_in=True))[0]
     every = [amd, inner]
     assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950"}})] == ["amd"]
-    assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950", "opt_in": ["inner"]}})] == \
-        ["amd", "inner"]
+    assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950", "opt_in": ["inner"]}})] == [
+        "amd",
+        "inner",
+    ]
     assert [s.id for s in registry.select(every, {"knowledge": {"sources": ["inner"]}})] == ["inner"]
-    assert [s.id for s in registry.select(every, {"knowledge": {"target": "gfx950", "sources": ["amd"],
-                                                                "opt_in": ["inner"]}})] == ["amd", "inner"], \
-        "opt_in extends a sources list too"
-    assert [s.id for s in registry.select(every, {"knowledge": {"target": "sm90", "opt_in": ["inner"]}})] == [], \
+    assert [
+        s.id
+        for s in registry.select(every, {"knowledge": {"target": "gfx950", "sources": ["amd"], "opt_in": ["inner"]}})
+    ] == ["amd", "inner"], "opt_in extends a sources list too"
+    assert [s.id for s in registry.select(every, {"knowledge": {"target": "sm90", "opt_in": ["inner"]}})] == [], (
         "an opted-in source still has to apply to the target"
-    assert [s.id for s in registry.select(every, {"knowledge": {"target": "sm90", "sources": ["inner"]}})] == \
-        ["inner"], "sources names any entry, whatever its targets"
+    )
+    assert [s.id for s in registry.select(every, {"knowledge": {"target": "sm90", "sources": ["inner"]}})] == [
+        "inner"
+    ], "sources names any entry, whatever its targets"
     assert [s.id for s in registry.by_default(every)] == ["amd"]
     assert [s.id for s in registry.by_default(every, {"knowledge": {"opt_in": ["inner"]}})] == ["amd", "inner"]
     assert [s.id for s in registry.by_default(every, {"knowledge": {"sources": ["inner"]}})] == ["amd", "inner"]
@@ -720,15 +847,25 @@ def test_a_plain_sync_and_check_skip_an_opt_in_source_until_it_is_named_or_synce
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "index_version": -1}))
     assert cli.main(["--registry", reg, "check"]) == 1
     out = capsys.readouterr().out
-    assert "inner: not synced (python3 -m arbor.knowledge sync --source inner)" in out and "2 sources: 1 problems" in out, \
-        "a synced opt-in source whose index is stale is reported as any other, not skipped"
+    assert (
+        "inner: not synced (python3 -m arbor.knowledge sync --source inner)" in out and "2 sources: 1 problems" in out
+    ), "a synced opt-in source whose index is stale is reported as any other, not skipped"
 
 
 def test_a_url_from_the_environment_is_filled_at_sync_and_what_it_held_is_never_echoed(tmp_path, monkeypatch) -> None:
     repo, pinned = _upstream(tmp_path, monkeypatch, {"wiki/hw.md": LDS})
-    raw = {"id": "inner", "kind": "git", "url": "${ARBOR_TEST_INNER_URL}", "commit": pinned, "paths": ["wiki"],
-           "adapter": "markdown", "policy": "in-place", "licence": "none declared", "distribution": "internal",
-           "trust": "curated"}
+    raw = {
+        "id": "inner",
+        "kind": "git",
+        "url": "${ARBOR_TEST_INNER_URL}",
+        "commit": pinned,
+        "paths": ["wiki"],
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "none declared",
+        "distribution": "internal",
+        "trust": "curated",
+    }
     source, problems = registry.entry(raw)
     assert problems == []
     assert registry.entry({**raw, "url": "https://$HOST/x.git"})[1] == ["inner: a url names a variable as ${NAME}"]
@@ -740,17 +877,20 @@ def test_a_url_from_the_environment_is_filled_at_sync_and_what_it_held_is_never_
     with pytest.raises(cache.SyncError, match=r"inner: a url names a variable as \$\{NAME\}: \$ARBOR_TEST_INNER_URL"):
         cache.sync(source, url="$ARBOR_TEST_INNER_URL")
     with pytest.raises(cache.SyncError) as failed:
-        cache.sync(source)                                     # a token as the user, a port nothing answers on
+        cache.sync(source)  # a token as the user, a port nothing answers on
     msg = str(failed.value)
     assert "hunter2" not in msg and "127.0.0.1" not in msg and "/org/repo.git" not in msg, msg
-    assert "${ARBOR_TEST_INNER_URL}" in msg, "git's error carries the variable's name, not the address, user or path it held"
+    assert "${ARBOR_TEST_INNER_URL}" in msg, (
+        "git's error carries the variable's name, not the address, user or path it held"
+    )
     monkeypatch.setenv("ARBOR_TEST_INNER_URL", f"file://{tmp_path}/hunter2/nowhere")
     with pytest.raises(cache.SyncError) as failed:
         cache.sync(source)
-    assert "hunter2" not in str(failed.value) and "${ARBOR_TEST_INNER_URL}" in str(failed.value), \
+    assert "hunter2" not in str(failed.value) and "${ARBOR_TEST_INNER_URL}" in str(failed.value), (
         "git quotes a file: url by its path alone; the path is hidden too"
+    )
 
-    class Deny(http.server.BaseHTTPRequestHandler):           # a server that wants a credential, as a private host
+    class Deny(http.server.BaseHTTPRequestHandler):  # a server that wants a credential, as a private host
         def do_GET(self):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="inner"')
@@ -763,9 +903,11 @@ def test_a_url_from_the_environment_is_filled_at_sync_and_what_it_held_is_never_
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        for held, secrets in (("http://tok%40sec%2Fret@127.0.0.1:PORT/org/repo.git", ("tok@sec/ret", "tok%40sec")),
-                              ("http://user:pa@ssword@127.0.0.1:PORT/org/repo.git", ("ssword",)),
-                              ("http://tok[secret@127.0.0.1:PORT/org/repo.git", ("secret",))):
+        for held, secrets in (
+            ("http://tok%40sec%2Fret@127.0.0.1:PORT/org/repo.git", ("tok@sec/ret", "tok%40sec")),
+            ("http://user:pa@ssword@127.0.0.1:PORT/org/repo.git", ("ssword",)),
+            ("http://tok[secret@127.0.0.1:PORT/org/repo.git", ("secret",)),
+        ):
             monkeypatch.setenv("ARBOR_TEST_INNER_URL", held.replace("PORT", str(port)))
             with pytest.raises(cache.SyncError) as failed:
                 cache.sync(source)
@@ -784,13 +926,25 @@ def test_what_a_url_from_the_environment_held_is_in_no_file_of_the_cache(tmp_pat
     held.mkdir()
     repo, pinned = _upstream(held, monkeypatch, {"wiki/hw.md": LDS})
     monkeypatch.setenv("ARBOR_TEST_INNER_URL", f"file://{repo}")
-    raw = {"id": "inner", "kind": "git", "url": "${ARBOR_TEST_INNER_URL}", "commit": pinned, "paths": ["wiki"],
-           "adapter": "markdown", "policy": "in-place", "licence": "none declared", "distribution": "internal",
-           "trust": "curated"}
+    raw = {
+        "id": "inner",
+        "kind": "git",
+        "url": "${ARBOR_TEST_INNER_URL}",
+        "commit": pinned,
+        "paths": ["wiki"],
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "none declared",
+        "distribution": "internal",
+        "trust": "curated",
+    }
 
     def holders() -> list[str]:
-        return sorted(f.relative_to(cache.root()).as_posix() for f in cache.root().rglob("*")
-                      if f.is_file() and b"held-address-7731" in f.read_bytes())
+        return sorted(
+            f.relative_to(cache.root()).as_posix()
+            for f in cache.root().rglob("*")
+            if f.is_file() and b"held-address-7731" in f.read_bytes()
+        )
 
     m = cache.sync(registry.entry(raw)[0])
     src = Path(m["pages_root"])
@@ -807,43 +961,65 @@ def test_what_a_url_from_the_environment_held_is_in_no_file_of_the_cache(tmp_pat
 def test_git_never_waits_on_a_prompt_and_one_without_an_answer_is_a_sync_error(tmp_path, monkeypatch) -> None:
     stub = tmp_path / "bin"
     stub.mkdir()
-    (stub / "git").write_text('#!/bin/sh\nprintenv GIT_TERMINAL_PROMPT GIT_SSH_COMMAND > "$ARBOR_TEST_STUB_OUT"\nsleep 5\n')
+    (stub / "git").write_text(
+        '#!/bin/sh\nprintenv GIT_TERMINAL_PROMPT GIT_SSH_COMMAND > "$ARBOR_TEST_STUB_OUT"\nsleep 5\n'
+    )
     (stub / "git").chmod(0o755)
     monkeypatch.setenv("PATH", f"{stub}:{os.environ['PATH']}")
     monkeypatch.setenv("ARBOR_TEST_STUB_OUT", str(tmp_path / "env.txt"))
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.setattr(cache, "GIT_TIMEOUT_S", 0.5)
-    source = registry.entry({"id": "slow", "kind": "git", "url": "git@host.invalid:x/y.git", "commit": "a" * 40,
-                             "adapter": "markdown", "policy": "in-place", "licence": "MIT", "distribution": "internal",
-                             "trust": "curated"})[0]
+    source = registry.entry(
+        {
+            "id": "slow",
+            "kind": "git",
+            "url": "git@host.invalid:x/y.git",
+            "commit": "a" * 40,
+            "adapter": "markdown",
+            "policy": "in-place",
+            "licence": "MIT",
+            "distribution": "internal",
+            "trust": "curated",
+        }
+    )[0]
     with pytest.raises(cache.SyncError, match=r"git init -q: no answer in 0\.5 s"):
         cache.sync(source)
-    assert (tmp_path / "env.txt").read_text().splitlines() == ["0", "ssh -o BatchMode=yes"], \
+    assert (tmp_path / "env.txt").read_text().splitlines() == ["0", "ssh -o BatchMode=yes"], (
         "no credential prompt, no host-key prompt"
+    )
     monkeypatch.setenv("GIT_SSH", "/usr/bin/true")
     with pytest.raises(cache.SyncError):
         cache.sync(source)
     assert (tmp_path / "env.txt").read_text().splitlines() == ["0"], "a host's own ssh transport is kept"
 
 
-def test_a_remote_that_does_not_answer_is_left_out_after_its_short_limit_helpers_and_all(tmp_path,
-                                                                                         monkeypatch) -> None:
+def test_a_remote_that_does_not_answer_is_left_out_after_its_short_limit_helpers_and_all(tmp_path, monkeypatch) -> None:
     """A start syncs its sources: a remote the node cannot reach must not hold it for minutes. The stub's
     `ls-remote` starts a helper that holds the command's pipes for a minute, as git's own helper does while its
     connection waits: with git alone stopped, the wait would last as long as the helper."""
     import time
+
     stub = tmp_path / "bin"
     stub.mkdir()
-    (stub / "git").write_text('#!/bin/sh\necho "$1" >> "$ARBOR_TEST_STUB_OUT"\n'
-                               'case "$1" in ls-remote) sleep 60 & wait ;; esac\n')
+    (stub / "git").write_text(
+        '#!/bin/sh\necho "$1" >> "$ARBOR_TEST_STUB_OUT"\ncase "$1" in ls-remote) sleep 60 & wait ;; esac\n'
+    )
     (stub / "git").chmod(0o755)
     monkeypatch.setenv("PATH", f"{stub}:{os.environ['PATH']}")
     monkeypatch.setenv("ARBOR_TEST_STUB_OUT", str(tmp_path / "calls.txt"))
     monkeypatch.setenv(cache.CONTACT_ENV, "1")
     hw = _tree(tmp_path / "hw", {"cdna4/memory.md": LDS})
-    far = {"id": "far", "kind": "git", "url": "https://host.invalid/x/y.git", "commit": "a" * 40,
-           "adapter": "markdown", "policy": "in-place", "licence": "MIT", "distribution": "internal",
-           "trust": "curated"}
+    far = {
+        "id": "far",
+        "kind": "git",
+        "url": "https://host.invalid/x/y.git",
+        "commit": "a" * 40,
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "MIT",
+        "distribution": "internal",
+        "trust": "curated",
+    }
     reg = _registry(tmp_path, [far, _dir_entry("hw", hw)])
     lines: list[str] = []
     t0 = time.time()
@@ -871,11 +1047,23 @@ def test_git_config_s_own_ssh_command_is_kept(tmp_path, monkeypatch) -> None:
 
 
 def test_a_changed_exclude_rebuilds_the_index_at_the_same_pin_and_find_follows(tmp_path, monkeypatch) -> None:
-    repo, pinned = _upstream(tmp_path, monkeypatch, {
-        "wiki/hw.md": LDS, "wiki/old/legacy.md": "# Legacy\n\nLDS was 64 KiB with 32 banks on the old part.\n"})
-    raw = {"id": "wiki", "kind": "git", "url": f"file://{repo}", "commit": pinned, "paths": ["wiki"],
-           "adapter": "markdown", "policy": "in-place", "licence": "MIT", "distribution": "internal",
-           "trust": "curated"}
+    repo, pinned = _upstream(
+        tmp_path,
+        monkeypatch,
+        {"wiki/hw.md": LDS, "wiki/old/legacy.md": "# Legacy\n\nLDS was 64 KiB with 32 banks on the old part.\n"},
+    )
+    raw = {
+        "id": "wiki",
+        "kind": "git",
+        "url": f"file://{repo}",
+        "commit": pinned,
+        "paths": ["wiki"],
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "MIT",
+        "distribution": "internal",
+        "trust": "curated",
+    }
 
     def found(reg: Path) -> list[str]:
         hits = search.find(search.Context.from_env(registry_path=reg), "LDS banks")["hits"]
@@ -924,12 +1112,20 @@ def test_a_package_the_config_brings_is_named_by_that_even_when_it_is_opt_in(tmp
     assert problems == [] and [s.id for s in registry.select(sources, config)] == ["amd", "mine"]
     assert [s.id for s in registry.by_default(sources, config)] == ["amd", "mine"]
     monkeypatch.delenv("ARBOR_TEST_PKG_URL", raising=False)
-    far = {"id": "far", "kind": "git", "url": "https://${ARBOR_TEST_PKG_URL}/x.git", "commit": "a" * 40,
-           "adapter": "markdown", "policy": "in-place", "licence": "MIT", "distribution": "internal",
-           "trust": "curated"}
-    assert registry.config_errors({"knowledge": {"packages": [far]}}) == \
-        ["knowledge.packages: far: ${ARBOR_TEST_PKG_URL} in its url is not set here"], \
-        "a launcher's package whose variable is not set refuses the start, as one whose folder is not there does"
+    far = {
+        "id": "far",
+        "kind": "git",
+        "url": "https://${ARBOR_TEST_PKG_URL}/x.git",
+        "commit": "a" * 40,
+        "adapter": "markdown",
+        "policy": "in-place",
+        "licence": "MIT",
+        "distribution": "internal",
+        "trust": "curated",
+    }
+    assert registry.config_errors({"knowledge": {"packages": [far]}}) == [
+        "knowledge.packages: far: ${ARBOR_TEST_PKG_URL} in its url is not set here"
+    ], "a launcher's package whose variable is not set refuses the start, as one whose folder is not there does"
     monkeypatch.setenv("ARBOR_TEST_PKG_URL", "example.invalid")
     assert registry.config_errors({"knowledge": {"packages": [far]}}) == []
 
@@ -938,7 +1134,7 @@ def test_a_package_the_config_brings_is_named_by_that_even_when_it_is_opt_in(tmp
 
 # The tests that name the private sources (their entries, adapters and golden sets) stay with them on the internal tree
 # (arbor/knowledge/private/checks.py) and run here, with this file's fixtures; a tree without them skips one test.
-pytest.register_assert_rewrite("arbor.knowledge.private.checks")    # not a test file: its asserts say what failed too
+pytest.register_assert_rewrite("arbor.knowledge.private.checks")  # not a test file: its asserts say what failed too
 try:
     from arbor.knowledge.private.checks import *  # noqa: F403 - its __all__: test functions
 except ModuleNotFoundError as exc:
@@ -949,7 +1145,6 @@ except ModuleNotFoundError as exc:
         pytest.skip("the private sources' checks stay on the internal tree (arbor/knowledge/private/)")
 
 
-
 def test_the_loop_says_which_turn_a_call_is_made_from(tmp_path, monkeypatch) -> None:
     import asyncio
 
@@ -958,7 +1153,7 @@ def test_the_loop_says_which_turn_a_call_is_made_from(tmp_path, monkeypatch) -> 
     seen = []
 
     async def once(prompt, cwd, allowed_tools, label, asks):
-        seen.append(os.environ.get(search.ENV_TURN))        # what the turn's shell, and so a call made in it, reads
+        seen.append(os.environ.get(search.ENV_TURN))  # what the turn's shell, and so a call made in it, reads
         return "done"
 
     monkeypatch.setenv(search.ENV_TURN, "the turn before")
@@ -975,10 +1170,20 @@ def test_a_failed_fetch_raises_its_hidden_words_and_records_nothing(tmp_path, mo
     import logging
 
     _repo, pinned = _upstream(tmp_path, monkeypatch, {"wiki/hw.md": LDS})
-    source, problems = registry.entry({
-        "id": "inner", "kind": "git", "url": "${ARBOR_TEST_INNER_URL}", "commit": pinned, "paths": ["wiki"],
-        "adapter": "markdown", "policy": "in-place", "licence": "none declared", "distribution": "internal",
-        "trust": "curated"})
+    source, problems = registry.entry(
+        {
+            "id": "inner",
+            "kind": "git",
+            "url": "${ARBOR_TEST_INNER_URL}",
+            "commit": pinned,
+            "paths": ["wiki"],
+            "adapter": "markdown",
+            "policy": "in-place",
+            "licence": "none declared",
+            "distribution": "internal",
+            "trust": "curated",
+        }
+    )
     assert problems == []
     monkeypatch.setenv("ARBOR_TEST_INNER_URL", f"file://{tmp_path}/hunter2/nowhere")
 

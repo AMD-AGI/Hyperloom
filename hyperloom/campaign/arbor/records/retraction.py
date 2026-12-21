@@ -85,8 +85,11 @@ def _iteration(value) -> int | None:
 def _standing(lessons) -> tuple[set[int], set[int]]:
     """The iterations of the KEEPs on record, and of those already retracted."""
     rows = [r for r in lessons or [] if isinstance(r, dict)]
-    kept = {r["iteration"] for r in rows
-            if r.get("decision") == _KEEP and isinstance(r.get("iteration"), int) and not r.get("retracts")}
+    kept = {
+        r["iteration"]
+        for r in rows
+        if r.get("decision") == _KEEP and isinstance(r.get("iteration"), int) and not r.get("retracts")
+    }
     retracted = {r["retracts"].get("iteration") for r in rows if isinstance(r.get("retracts"), dict)}
     return kept, retracted
 
@@ -100,14 +103,21 @@ def wanted(findings, lessons) -> list[tuple[ledger.Finding, int]]:
             continue
         n = _iteration(f.retracts)
         if f.type not in RETRACTING_TYPES or n is None:
-            print(f"[arbor] Retraction: {f.id} names {f.retracts!r} in retracts, which a {f.type} cannot "
-                  f"retract — only a FACT or DEAD_END naming a KEEP's iteration does", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] Retraction: {f.id} names {f.retracts!r} in retracts, which a {f.type} cannot "
+                f"retract — only a FACT or DEAD_END naming a KEEP's iteration does",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
         if n in retracted or any(n == m for _, m in out):
             continue
         if n not in kept:
-            print(f"[arbor] Retraction: {f.id} retracts iteration {n}, which is no KEEP on record — nothing "
-                  f"to take back", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] Retraction: {f.id} retracts iteration {n}, which is no KEEP on record — nothing to take back",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
         out.append((f, n))
     return out
@@ -135,15 +145,22 @@ def _better(best, value, direction: str):
 def _keep_at(rows: list[dict], iteration: int) -> int | None:
     """Where the KEEP of ``iteration`` stands among ``rows``; None when it is not on record, or a round end's A/B
     came after it."""
-    at = next((i for i, r in enumerate(rows) if r.get("decision") == _KEEP
-               and r.get("iteration") == iteration and not r.get("retracts")), None)
+    at = next(
+        (
+            i
+            for i, r in enumerate(rows)
+            if r.get("decision") == _KEEP and r.get("iteration") == iteration and not r.get("retracts")
+        ),
+        None,
+    )
     if at is None or any(r.get("decision") == "ROUND_AB" for r in rows[at:]):
         return None
     return at
 
 
-def bar_before(lessons, iteration: int, direction: str = _MAXIMIZE,
-               secondary_direction: str = _MAXIMIZE) -> tuple[float | None, float | None]:
+def bar_before(
+    lessons, iteration: int, direction: str = _MAXIMIZE, secondary_direction: str = _MAXIMIZE
+) -> tuple[float | None, float | None]:
     """The (primary, secondary) bars as they stood before the KEEP of ``iteration``, on the scale in force now.
 
     The rows before that KEEP are replayed as CampaignState ratchets them: a BASELINE, REBASELINE or
@@ -167,8 +184,12 @@ def bar_before(lessons, iteration: int, direction: str = _MAXIMIZE,
         if decision in _SETS_BAR:
             bar = value if value is not None else bar
             secondary = value2 if value2 is not None else secondary
-        elif (decision == _KEEP and not row.get("frontier") and not row.get("retracts")
-              and row.get("iteration") not in retracted):
+        elif (
+            decision == _KEEP
+            and not row.get("frontier")
+            and not row.get("retracts")
+            and row.get("iteration") not in retracted
+        ):
             bar = _better(bar, value, direction)
             secondary = _better(secondary, value2, secondary_direction)
     now, now2 = rebaseline.current(rows)
@@ -180,14 +201,21 @@ def revert(container: str, workspace: str, iteration: int, root: str) -> list[st
     newest first, one revert commit each; their shas. Raises :class:`Conflict`, with the tree as it was,
     when there is none or one does not apply."""
     from arbor.execute.workspace import git
+
     try:
-        subjects = [line.split("\t", 1) for line in git(
-            container, workspace, "log", "--format=%H%x09%s", f"{root}..HEAD").splitlines() if "\t" in line]
+        subjects = [
+            line.split("\t", 1)
+            for line in git(container, workspace, "log", "--format=%H%x09%s", f"{root}..HEAD").splitlines()
+            if "\t" in line
+        ]
     except RuntimeError as e:
         raise Conflict(f"the workspace's history could not be read: {e}") from e
-    reverted = {s[len('Revert "'):-1] for _, s in subjects if s.startswith('Revert "') and s.endswith('"')}
-    shas = [sha for sha, s in subjects
-            if (m := component._ITER_SUBJECT.match(s)) and int(m.group(1)) == iteration and s not in reverted]
+    reverted = {s[len('Revert "') : -1] for _, s in subjects if s.startswith('Revert "') and s.endswith('"')}
+    shas = [
+        sha
+        for sha, s in subjects
+        if (m := component._ITER_SUBJECT.match(s)) and int(m.group(1)) == iteration and s not in reverted
+    ]
     if not shas:
         raise NothingToRevert(f"the tree holds no commit of iteration {iteration} to revert")
     try:
@@ -207,7 +235,8 @@ def write_conflict(session_dir, retracts: dict, why: str) -> Path:
     path.write_text(
         f"{retracts['finding']}: KEEP {retracts['keep']} (iteration {retracts['iteration']}) could not be "
         f"retracted: {why}\n\n"
-        f"The tree is as it was. The run ends with {CONFLICT_REASON}; remove this file to run it on.\n")
+        f"The tree is as it was. The run ends with {CONFLICT_REASON}; remove this file to run it on.\n"
+    )
     print(f"[arbor] Retraction: CONFLICT — {path.read_text().splitlines()[0]}", file=sys.stderr, flush=True)
     return path
 
@@ -216,6 +245,7 @@ def after_iteration(run: Run, findings, iteration: int, save: Callable[[], None]
     """Take back each KEEP that ``findings``, the iteration's ledger records, retract (the module's steps);
     the ``retracts`` of each one taken back. A conflict writes CONFLICT_FILE and stops there."""
     from arbor.execute.workspace import base_commit
+
     state, campaign, container, workspace = run.state, run.campaign, run.container, run.workspace
     done: list[dict] = []
     for finding, n in wanted(findings, state.lessons):
@@ -237,6 +267,7 @@ def _finish(run: Run, retracts: dict, iteration: int, save: Callable[[], None], 
     already written for this retraction (numbered as the next KEEP, its keep.json naming ``n``) is the one booked."""
     from arbor.execute import trees as _trees
     from arbor.execute.workspace import save_landed_patch
+
     state, campaign, session_dir = run.state, run.campaign, run.session_dir
     container, workspace, n = run.container, run.workspace, retracts["iteration"]
     # The same iteration's commits in the other editable trees (arbor/execute/trees.py), from each one's baseline.
@@ -262,32 +293,50 @@ def _finish(run: Run, retracts: dict, iteration: int, save: Callable[[], None], 
         if made and (made.get("retracts") or {}).get("iteration") == n:
             # Written before the cut: booked as it is, and LATEST names it (a cut can fall between the two).
             component._write_latest(out, component.keep_name(number))
-            print(f"[arbor] Retraction: KEEP {component.keep_name(number)}'s snapshot of it was written before the "
-                  f"cut: booked as it is", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] Retraction: KEEP {component.keep_name(number)}'s snapshot of it was written before the "
+                f"cut: booked as it is",
+                file=sys.stderr,
+                flush=True,
+            )
         else:
             try:
                 component.snapshot_keep(
-                    campaign.config, session_dir,
-                    component.Keep(number=number, iteration=iteration, metric=None, change=change,
-                                   intent="FIX-CORRECTNESS", retracts=retracts),
-                    container=container, workspace=workspace)
+                    campaign.config,
+                    session_dir,
+                    component.Keep(
+                        number=number,
+                        iteration=iteration,
+                        metric=None,
+                        change=change,
+                        intent="FIX-CORRECTNESS",
+                        retracts=retracts,
+                    ),
+                    container=container,
+                    workspace=workspace,
+                )
             except Exception as e:  # as for any KEEP: the next snapshot's `previous` shows the gap
                 _logger.debug("the retraction's snapshot was not written", exc_info=True)
                 print(f"[arbor] WARNING: the retraction's snapshot not written: {e}", file=sys.stderr, flush=True)
-    bar, secondary = bar_before(state.lessons, n, state.metric_direction or _MAXIMIZE,
-                                state.secondary_direction or _MAXIMIZE)
+    bar, secondary = bar_before(
+        state.lessons, n, state.metric_direction or _MAXIMIZE, state.secondary_direction or _MAXIMIZE
+    )
     state.record_retraction(iteration, retracts, change, bar, secondary)
     save()
-    print(f"[arbor] Retraction: {change} — the bar is back to {bar if bar is not None else 'where it was'}",
-          file=sys.stderr, flush=True)
+    print(
+        f"[arbor] Retraction: {change} — the bar is back to {bar if bar is not None else 'where it was'}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _reverted(container: str, workspace: str, root: str) -> set[int]:
     """The iterations with an ``iter-N:`` commit that ``root..HEAD`` holds a ``Revert "iter-N: ..."`` of."""
     from arbor.execute.workspace import git
+
     out: set[int] = set()
     for subject in git(container, workspace, "log", "--format=%s", f"{root}..HEAD").splitlines():
-        if subject.startswith('Revert "') and (m := component._ITER_SUBJECT.match(subject[len('Revert "'):])):
+        if subject.startswith('Revert "') and (m := component._ITER_SUBJECT.match(subject[len('Revert "') :])):
             out.add(int(m.group(1)))
     return out
 
@@ -305,6 +354,7 @@ def repair(run: Run, save: Callable[[], None]) -> list[dict]:
     not apply writes CONFLICT_FILE, as :func:`after_iteration` does. The ``retracts`` of each one booked; never
     raises (a start that cannot read the history repairs nothing, and says so)."""
     from arbor.execute.workspace import base_commit
+
     state, campaign, container, workspace = run.state, run.campaign, run.container, run.workspace
     kept, retracted = _standing(state.lessons)
     standing = kept - retracted
@@ -314,18 +364,27 @@ def repair(run: Run, save: Callable[[], None]) -> list[dict]:
         root = base_commit(container, workspace, campaign.config)
         under_way = _reverted(container, workspace, root) & standing
     except RuntimeError as e:
-        print(f"[arbor] WARNING: the workspace's history could not be read for a retraction under way: {e}",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] WARNING: the workspace's history could not be read for a retraction under way: {e}",
+            file=sys.stderr,
+            flush=True,
+        )
         return []
     if not under_way:
         return []
-    records = [f for f in ledger.load(ledger.ledger_path(campaign.session_root))
-               if f.type in RETRACTING_TYPES and _iteration(f.retracts) in under_way]
+    records = [
+        f
+        for f in ledger.load(ledger.ledger_path(campaign.session_root))
+        if f.type in RETRACTING_TYPES and _iteration(f.retracts) in under_way
+    ]
     done: list[dict] = []
     for finding, n in wanted(records, state.lessons):
         retracts = {"iteration": n, "keep": keep_number(state.lessons, n), "finding": finding.id}
-        print(f"[arbor] Retraction: iteration {n}'s retraction ({finding.id}) was cut before it was booked: "
-              f"finishing it", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] Retraction: iteration {n}'s retraction ({finding.id}) was cut before it was booked: finishing it",
+            file=sys.stderr,
+            flush=True,
+        )
         try:
             revert(container, workspace, n, root)
         except NothingToRevert:

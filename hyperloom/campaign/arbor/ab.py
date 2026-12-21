@@ -146,7 +146,7 @@ def _measured_pairs(rows: list[dict], metric: str) -> tuple[dict[int, dict], int
     for r in rows:
         if r.get("round", 0) >= 1 and r.get("status") == "ok" and isinstance(r.get(metric), (int, float)):
             if not measured(r[metric]):
-                zero += 1        # a bench that said ok and measured nothing: not a reading (the gate's rule)
+                zero += 1  # a bench that said ok and measured nothing: not a reading (the gate's rule)
                 continue
             by_round.setdefault(r["round"], {})[r["arm"]] = r
     return by_round, zero
@@ -160,8 +160,11 @@ def _secondary_means(by_round: dict[int, dict], full: list[int], secondary: str 
     cs = [by_round[k][CURRENT].get(secondary) for k in full]
     if not all(isinstance(v, (int, float)) for v in bs + cs):
         return {}
-    return {"secondary_metric": secondary, "base_secondary_mean": round(statistics.fmean(bs), _DIGITS),
-            "current_secondary_mean": round(statistics.fmean(cs), _DIGITS)}
+    return {
+        "secondary_metric": secondary,
+        "base_secondary_mean": round(statistics.fmean(bs), _DIGITS),
+        "current_secondary_mean": round(statistics.fmean(cs), _DIGITS),
+    }
 
 
 def _verdict(per: list[float], gain: float, floor: float, gsm: dict, pairs: int) -> tuple[str, str]:
@@ -174,9 +177,14 @@ def _verdict(per: list[float], gain: float, floor: float, gsm: dict, pairs: int)
         reasons.append(f"the mean gain {_PCT * gain:+.2f}% is not above the floor {_PCT * floor:.2f}%")
     if not gsm.get("passed"):
         reasons.append(f"the current arm fails the full GSM8K ({gsm.get('score')})")
-    return (NOT_CONFIRMED if reasons else "confirmed",
-            "; ".join(reasons) or (f"{_PCT * gain:+.2f}% over {pairs} pairs, ahead in each, above the "
-                                   f"{_PCT * floor:.2f}% floor; GSM8K {gsm.get('score')}"))
+    return (
+        NOT_CONFIRMED if reasons else "confirmed",
+        "; ".join(reasons)
+        or (
+            f"{_PCT * gain:+.2f}% over {pairs} pairs, ahead in each, above the "
+            f"{_PCT * floor:.2f}% floor; GSM8K {gsm.get('score')}"
+        ),
+    )
 
 
 def judge(rows: list[dict], axes: Axes, rule: Rule) -> dict:
@@ -189,16 +197,26 @@ def judge(rows: list[dict], axes: Axes, rule: Rule) -> dict:
     c = [by_round[k][CURRENT][metric] for k in full]
     out: dict = {"metric": metric, "direction": direction, "rounds": len(full), "base": b, "current": c}
     if len(full) < min_rounds:
-        return {**out, "verdict": INCOMPLETE, "reason": f"{len(full)} measured pair(s), {min_rounds} needed"
-                + (f"; {zero} reading(s) of {metric} at 0 or below are not measurements" if zero else "")}
+        return {
+            **out,
+            "verdict": INCOMPLETE,
+            "reason": f"{len(full)} measured pair(s), {min_rounds} needed"
+            + (f"; {zero} reading(s) of {metric} at 0 or below are not measurements" if zero else ""),
+        }
     bm, cm = statistics.fmean(b), statistics.fmean(c)
     per = [better(ci, bi, direction) for bi, ci in zip(b, c)]
     gain = better(cm, bm, direction)
     parts = {**floors, "base_spread": spread(b), "current_spread": spread(c)}
     floor = max(parts.values())
-    out.update(base_mean=round(bm, _DIGITS), current_mean=round(cm, _DIGITS), gain=round(gain, _DIGITS),
-               per_round_gain=[round(g, _DIGITS) for g in per], floor=round(floor, _DIGITS),
-               floor_parts={k: round(v, _DIGITS) for k, v in parts.items()}, gsm8k=gsm)
+    out.update(
+        base_mean=round(bm, _DIGITS),
+        current_mean=round(cm, _DIGITS),
+        gain=round(gain, _DIGITS),
+        per_round_gain=[round(g, _DIGITS) for g in per],
+        floor=round(floor, _DIGITS),
+        floor_parts={k: round(v, _DIGITS) for k, v in parts.items()},
+        gsm8k=gsm,
+    )
     out.update(_secondary_means(by_round, full, secondary))
     if gsm is None or gsm.get("passed") is None:
         return {**out, "verdict": INCOMPLETE, "reason": "no full GSM8K result for the current arm"}
@@ -211,11 +229,12 @@ class Workspace:
 
     def __init__(self, container: str, path: str):
         from arbor.execute.workspace import git
+
         self.container, self.path = container, path
         self._git = lambda *args: git(container, path, *args)
         self.start = self.rev(_HEAD)
-        self.moved = False          # nothing is checked out, so nothing to put back, until the first switch
-        try:                        # the branch it is on, so it goes back on it, not on a detached HEAD
+        self.moved = False  # nothing is checked out, so nothing to put back, until the first switch
+        try:  # the branch it is on, so it goes back on it, not on a detached HEAD
             self.branch = self._git("symbolic-ref", "-q", "--short", _HEAD).strip() or None
         except RuntimeError:
             self.branch = None
@@ -234,6 +253,7 @@ class Workspace:
         ``component.root`` where it names one. Not the history's first commit then: under a host that hands over a
         worktree with history behind it, that is another tree."""
         from arbor.execute.workspace import base_commit
+
         try:
             return base_commit(self.container, self.path, config)
         except RuntimeError as exc:
@@ -272,6 +292,7 @@ def _server_log(config: dict) -> str:
     from arbor.execute.workspace import HOST, run_in
     from arbor.frameworks.base import SERVER_LOG
     from arbor.measure.armcheck import LOG_TAIL_BYTES
+
     try:
         if component.server_on_host(config):
             log = component.server_paths(component.session_root(config))[1]
@@ -279,8 +300,14 @@ def _server_log(config: dict) -> str:
         container = config.get("docker_container", "")
         if not container or container == HOST:
             return ""
-        r = run_in(container, ["tail", "-c", str(LOG_TAIL_BYTES), SERVER_LOG], capture_output=True, text=True,
-                   errors="replace", timeout=120)
+        r = run_in(
+            container,
+            ["tail", "-c", str(LOG_TAIL_BYTES), SERVER_LOG],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120,
+        )
         return r.stdout if r.returncode == 0 else ""
     except Exception:  # a log kept is evidence; a log not kept decides nothing
         _logger.debug("the server's log could not be kept", exc_info=True)
@@ -336,21 +363,33 @@ def _render(s: dict) -> str:
     trees = s.get("trees") or {}
     lines.append(f"- **Trees:** base `{str(trees.get('base'))[:10]}`, current `{str(trees.get('current'))[:10]}`")
     if isinstance(s.get("gain"), (int, float)):
-        lines.append(f"- **{s.get('metric')}:** base {s.get('base_mean')}, current {s.get('current_mean')} "
-                     f"({_PCT * s['gain']:+.2f}%), {s.get('rounds')} pairs, floor {_PCT * s.get('floor', 0):.2f}%")
+        lines.append(
+            f"- **{s.get('metric')}:** base {s.get('base_mean')}, current {s.get('current_mean')} "
+            f"({_PCT * s['gain']:+.2f}%), {s.get('rounds')} pairs, floor {_PCT * s.get('floor', 0):.2f}%"
+        )
     for arm, had in (s.get("arms") or {}).items():
         said = ", ".join(f"`{Path(tree).name}` at `{str(sha)[:10]}`" for tree, sha in (had.get("trees") or {}).items())
-        lines.append(f"- **Editable packages, {arm} arm:** {said or 'none switched'}"
-                     + (f"; built for the arm: {', '.join(Path(t).name for t in had['built_anew'])}"
-                        if had.get("built_anew") else ""))
+        lines.append(
+            f"- **Editable packages, {arm} arm:** {said or 'none switched'}"
+            + (
+                f"; built for the arm: {', '.join(Path(t).name for t in had['built_anew'])}"
+                if had.get("built_anew")
+                else ""
+            )
+        )
     if s.get("untold"):
-        lines.append("- **Not the campaign's base:** " + ", ".join(f"`{t}`" for t in s["untold"])
-                     + ". Their base commit is gone, or their baselines were taken in a later container, so the "
-                       "base arm still held what the campaign kept there.")
+        lines.append(
+            "- **Not the campaign's base:** "
+            + ", ".join(f"`{t}`" for t in s["untold"])
+            + ". Their base commit is gone, or their baselines were taken in a later container, so the "
+            "base arm still held what the campaign kept there."
+        )
     if s.get("starts"):
-        lines.append(f"- **Each start of a server:** its launch, its log and how long it took, in "
-                     f"`r<round>_<arm>/{START_FILE}` ({s['starts']} starts; a `boot_s` is read on the health "
-                     f"poll's grid of {s.get('poll_s')} s)")
+        lines.append(
+            f"- **Each start of a server:** its launch, its log and how long it took, in "
+            f"`r<round>_<arm>/{START_FILE}` ({s['starts']} starts; a `boot_s` is read on the health "
+            f"poll's grid of {s.get('poll_s')} s)"
+        )
     lines.append(f"- **GSM8K (current, full):** {s.get('gsm8k')}")
     lines.append(f"- **Node:** {s.get('node')}")
     return "\n".join(lines) + "\n"
@@ -393,6 +432,7 @@ class _State:
 
 def _stop(st: _State) -> None:
     from arbor.policy import claude_loop
+
     claude_loop._stop_server(st.config, st.container, st.gpu_ids)
 
 
@@ -413,15 +453,26 @@ def _enter(st: _State, arm: str) -> dict | None:
     if not st.use_arms:
         return None
     from arbor.execute import arms as _arms
-    entered = _arms.enter(st.container, st.config, st.session_dir, arm,
-                          (st.arms.get(arm) or None) if st.arms is not None
-                          else _arms.base(st.session_dir) if arm == BASE else None)
+
+    entered = _arms.enter(
+        st.container,
+        st.config,
+        st.session_dir,
+        arm,
+        (st.arms.get(arm) or None) if st.arms is not None else _arms.base(st.session_dir) if arm == BASE else None,
+    )
     if entered and arm not in st.had:
-        st.had[arm] = {k: entered.get(k) or ([] if k != _TREES else {})
-                       for k in (_TREES, "missing", "rebased", "built_anew")}
-        log(f"{arm} arm: editable packages {st.had[arm]['trees'] or 'as they are'}"
-            + (f"; not the campaign's base: {st.had[arm]['missing'] + st.had[arm]['rebased']}"
-               if st.had[arm]["missing"] or st.had[arm]["rebased"] else ""))
+        st.had[arm] = {
+            k: entered.get(k) or ([] if k != _TREES else {}) for k in (_TREES, "missing", "rebased", "built_anew")
+        }
+        log(
+            f"{arm} arm: editable packages {st.had[arm]['trees'] or 'as they are'}"
+            + (
+                f"; not the campaign's base: {st.had[arm]['missing'] + st.had[arm]['rebased']}"
+                if st.had[arm]["missing"] or st.had[arm]["rebased"]
+                else ""
+            )
+        )
     return entered
 
 
@@ -430,20 +481,35 @@ def _start(st: _State, rnd: int, arm: str, entered: dict | None) -> float:
     not it came up, and one that did not ends the A/B."""
     from arbor import component
     from arbor.policy import claude_loop
+
     tag = st.tag(rnd, arm)
     bound = max(900, component.server_boot_s(st.config))
     t0 = time.time()
-    claude_loop._starting(f"ab {tag.name}")       # the same name as this start's directory (``record_start``)
+    claude_loop._starting(f"ab {tag.name}")  # the same name as this start's directory (``record_start``)
     started = bool(claude_loop._start_server(st.config))
     healthy = started and bool(claude_loop._wait_healthy(st.config, bound))
     boot = time.time() - t0
     # What this start was, kept whether or not it came up: the launch the live server has, its log, and
     # how long it took on the poll's grid. The container's one log is gone at the next start.
-    st.starts.append(record_start(st.config, tag, {
-        "round": rnd, "arm": arm, "tree": st.trees[arm], "started": started, "healthy": healthy,
-        "boot_s": round(boot, 1), "poll_s": claude_loop.WAIT_POLL_S, "bound_s": bound,
-        "packages": {k: (entered or {}).get(k) or ([] if k != _TREES else {})
-                     for k in (_TREES, "built_anew")} if entered else None}))
+    st.starts.append(
+        record_start(
+            st.config,
+            tag,
+            {
+                "round": rnd,
+                "arm": arm,
+                "tree": st.trees[arm],
+                "started": started,
+                "healthy": healthy,
+                "boot_s": round(boot, 1),
+                "poll_s": claude_loop.WAIT_POLL_S,
+                "bound_s": bound,
+                "packages": {k: (entered or {}).get(k) or ([] if k != _TREES else {}) for k in (_TREES, "built_anew")}
+                if entered
+                else None,
+            },
+        )
+    )
     if not started:
         raise Fail(f"{tag.name}: the server did not start")
     if not healthy:
@@ -455,23 +521,37 @@ def _bench(st: _State, rnd: int, arm: str, boot: float) -> None:
     """The arm's bench on its live server: its row in the results, and the operating point it ran at. A bench that
     divided by another GPU count than its server ran on ends the A/B."""
     from arbor.execute.bench import run_bench
+
     tag = st.tag(rnd, arm)
     metric, secondary = st.axes.metric, st.axes.secondary
     res = run_bench(st.config, tag)
     # An arm's per-GPU figures are its own only when its bench divided by the GPUs its server ran on
     # (arbor/measure/scope.py): the launch this start recorded, else the arm's own live flags.
     from arbor.measure import scope as _scope
+
     served, where = _scope.served_tp(st.config, _scope.effective_in(tag))
     off = _scope.divisor(served, res) if res.get("status") == "ok" else None
     if off:
-        res = {**res, "status": "failed", "cause": DIVISOR, "divisor": {**off, "from": where},
-               "error": _scope.divisor_said(off, where)}
+        res = {
+            **res,
+            "status": "failed",
+            "cause": DIVISOR,
+            "divisor": {**off, "from": where},
+            "error": _scope.divisor_said(off, where),
+        }
     with st.results.open("a", encoding=_UTF8) as f:
-        f.write(json.dumps({"round": rnd, "arm": arm, "tree": st.trees[arm][:10], "boot_s": round(boot, 1),
-                            **res}, default=str) + "\n")
-    log(f"{tag.name}: {metric} {res.get(metric)}" + (f", {secondary} {res.get(secondary)}" if secondary
-                                                       else "") + f", status {res.get('status')}")
-    if off or res.get("cause") == DIVISOR:          # a told layout the launch does not serve (run_bench)
+        f.write(
+            json.dumps(
+                {"round": rnd, "arm": arm, "tree": st.trees[arm][:10], "boot_s": round(boot, 1), **res}, default=str
+            )
+            + "\n"
+        )
+    log(
+        f"{tag.name}: {metric} {res.get(metric)}"
+        + (f", {secondary} {res.get(secondary)}" if secondary else "")
+        + f", status {res.get('status')}"
+    )
+    if off or res.get("cause") == DIVISOR:  # a told layout the launch does not serve (run_bench)
         raise Fail(f"{tag.name}: {res['error']}", cause=DIVISOR)
     if res.get("status") == "ok":
         st.points[arm] = _scope.point_of(res)
@@ -481,6 +561,7 @@ def _full_gsm8k(st: _State, tag: Path) -> dict:
     """The full GSM8K against the arm's live server: whether it passed and its score, or neither where the check did
     not run to a score."""
     from arbor.execute.bench import run_correctness
+
     r = run_correctness(st.config, tag, extra_env={"GSM8K_LIMIT": str(FULL_GSM8K)})
     g = {"passed": r.get("passed"), "score": r.get("score")}
     if r.get("capped") or (r.get("error") and not r.get("score")):
@@ -501,10 +582,11 @@ def _run_arm(st: _State, rnd: int, arm: str, full_gsm8k: bool) -> dict | None:
     boot = _start(st, rnd, arm, entered)
     _bench(st, rnd, arm, boot)
     g = _full_gsm8k(st, tag) if full_gsm8k else None
-    _keep(tag / END_LOG, _server_log(st.config))      # before the stop: the next start overwrites it
+    _keep(tag / END_LOG, _server_log(st.config))  # before the stop: the next start overwrites it
     _stop(st)
     if st.use_arms:
         from arbor.execute import arms as _arms
+
         _arms.leave(st.container, st.config, st.session_dir, arm)
     return g
 
@@ -516,16 +598,25 @@ def _one_reading(st: _State, summary: dict, deadline: float, pair_minutes: float
     if time.time() + _MINUTE_S * pair_minutes * 0.65 > deadline:
         raise Fail("not enough time before the deadline for one reading")
     _run_arm(st, 1, CURRENT, False)
-    got = [r for r in _rows(st) if r.get("arm") == CURRENT and r.get("status") == "ok"
-           and isinstance(r.get(metric), (int, float))]
+    got = [
+        r
+        for r in _rows(st)
+        if r.get("arm") == CURRENT and r.get("status") == "ok" and isinstance(r.get(metric), (int, float))
+    ]
     if not got:
         raise Fail("the reading did not measure")
     if not measured(got[-1][metric]):
         raise Fail(f"the reading did not measure ({metric} {got[-1][metric]})")
     last = got[-1]
-    summary.update(verdict="reading", metric=metric, direction=direction, rounds=1,
-                   current=[last[metric]], current_mean=last[metric],
-                   reason=f"one more reading of the kept tree: {metric} {last[metric]}")
+    summary.update(
+        verdict="reading",
+        metric=metric,
+        direction=direction,
+        rounds=1,
+        current=[last[metric]],
+        current_mean=last[metric],
+        reason=f"one more reading of the kept tree: {metric} {last[metric]}",
+    )
     if secondary and isinstance(last.get(secondary), (int, float)):
         summary.update(secondary_metric=secondary, current_secondary_mean=last[secondary])
 
@@ -547,7 +638,7 @@ def _measure_pairs(st: _State, deadline: float, rounds: int, pair_minutes: float
             break
         t1 = time.time()
         try:
-            for arm in ((BASE, CURRENT) if rnd % 2 else (CURRENT, BASE)):
+            for arm in (BASE, CURRENT) if rnd % 2 else (CURRENT, BASE):
                 _run_arm(st, rnd, arm, False)
         except Exception as exc:  # the pairs already measured still count
             _logger.debug("a round failed", exc_info=True)
@@ -563,21 +654,30 @@ def _say_untold(st: _State, summary: dict) -> None:
     of_base = st.had.get(BASE) or {}
     # With the arms named by the caller the base arm is the caller's, not the campaign's start: only a commit
     # that is gone is untold.
-    untold = sorted({Path(t).name for t in (of_base.get("missing") or [])
-                     + ((of_base.get("rebased") or []) if st.arms is None else [])})
+    untold = sorted(
+        {
+            Path(t).name
+            for t in (of_base.get("missing") or []) + ((of_base.get("rebased") or []) if st.arms is None else [])
+        }
+    )
     if not untold:
         return
     summary["untold"] = untold
-    said = (f"the base arm's editable packages are not the campaign's base ({', '.join(untold)}: a base "
-            "commit that is gone, or baselines taken in a later container)")
+    said = (
+        f"the base arm's editable packages are not the campaign's base ({', '.join(untold)}: a base "
+        "commit that is gone, or baselines taken in a later container)"
+    )
     mean = summary.get("current_mean")
     if summary.get("verdict") == NOT_CONFIRMED and isinstance(mean, (int, float)):
         # Nothing was compared with the campaign's base, so nothing is refuted: the current arm's mean
         # stands as one more reading of the kept tree (arbor/launcher/rounds.py books it so, and stops nothing).
-        summary.update(verdict="reading", judged=NOT_CONFIRMED,
-                       reason=f"{said}, so nothing was compared with the base: the current arm's mean, "
-                              f"{mean}, stands as one more reading of the kept tree. Against that base "
-                              f"arm: {summary.get('reason')}")
+        summary.update(
+            verdict="reading",
+            judged=NOT_CONFIRMED,
+            reason=f"{said}, so nothing was compared with the base: the current arm's mean, "
+            f"{mean}, stands as one more reading of the kept tree. Against that base "
+            f"arm: {summary.get('reason')}",
+        )
     elif summary.get("verdict") == "confirmed":
         summary["reason"] = f"{summary.get('reason')}; {said}, so the gain is understated"
 
@@ -606,11 +706,15 @@ def _put_back(st: _State, summary: dict) -> int:
         except Exception as exc:  # whatever failed, the summary says so
             _logger.debug("the workspace could not be put back", exc_info=True)
             log(f"RESTORE FAILED: {exc}")
-            summary.update(verdict=INCOMPLETE, restore_failed=True,
-                           reason=f"restore failed: {exc}; " + str(summary.get("reason", "")))
+            summary.update(
+                verdict=INCOMPLETE,
+                restore_failed=True,
+                reason=f"restore failed: {exc}; " + str(summary.get("reason", "")),
+            )
             rc = EXIT_RESTORE
     if st.use_arms:
         from arbor.execute import arms as _arms
+
         try:
             left = _arms.restore(st.container, st.config, st.session_dir)
         except Exception as exc:  # whatever failed, the summary says so
@@ -618,9 +722,14 @@ def _put_back(st: _State, summary: dict) -> int:
             left = [str(exc)]
         if left:
             log(f"RESTORE FAILED (editable packages): {'; '.join(left)}")
-            summary.update(verdict=INCOMPLETE, restore_failed=True,
-                           reason=(f"the editable packages could not be put back: {'; '.join(left)[:300]}; "
-                                   + str(summary.get("reason", ""))))
+            summary.update(
+                verdict=INCOMPLETE,
+                restore_failed=True,
+                reason=(
+                    f"the editable packages could not be put back: {'; '.join(left)[:300]}; "
+                    + str(summary.get("reason", ""))
+                ),
+            )
             rc = EXIT_RESTORE
     return rc
 
@@ -628,10 +737,13 @@ def _put_back(st: _State, summary: dict) -> int:
 def _judged_on(obj: dict) -> tuple[Axes, dict[str, float]]:
     """What a campaign's objective has an A/B judged on, and the two noise floors it states."""
     meas = obj.get("measurement", {}) or {}
-    axes = Axes(obj.get("metric", "output_throughput"), obj.get("direction", "max"),
-                meas.get("secondary_metric") or None)
-    floors = {"threshold_rel": max(0.0, float(meas.get("threshold_rel", 1.0)) - 1.0),
-              "noise_band_pct": float(meas.get("noise_band_pct", 0.0)) / 100.0}
+    axes = Axes(
+        obj.get("metric", "output_throughput"), obj.get("direction", "max"), meas.get("secondary_metric") or None
+    )
+    floors = {
+        "threshold_rel": max(0.0, float(meas.get("threshold_rel", 1.0)) - 1.0),
+        "noise_band_pct": float(meas.get("noise_band_pct", 0.0)) / 100.0,
+    }
     return axes, floors
 
 
@@ -690,20 +802,31 @@ def run(config_path: str, out: Path, deadline: float, asked: Asked = PLAIN) -> t
     # An arm is the workspace's commit and each editable package's (arbor/execute/arms.py): the base arm has
     # the packages at the campaign's start, with the libraries built from them. Not for one reading (it serves
     # the tree as it stands), and not with a base named by hand, whose packages' commits nobody gave.
-    st = _State(config=config, out=out, axes=axes, session_dir=component.session_root(config),
-                container=config.get("docker_container", ""), gpu_ids=config.get("gpu_ids"),
-                use_arms=not reading and (base is None or arms is not None), arms=arms)
+    st = _State(
+        config=config,
+        out=out,
+        axes=axes,
+        session_dir=component.session_root(config),
+        container=config.get("docker_container", ""),
+        gpu_ids=config.get("gpu_ids"),
+        use_arms=not reading and (base is None or arms is not None),
+        arms=arms,
+    )
     rc = 0
     try:
         st.ws = Workspace(st.container, config["workspace_root"])
         dirty = st.ws.dirty()
         if dirty:
             raise Fail(f"the workspace has uncommitted changes ({len(dirty)} paths), which a checkout would lose")
-        st.trees = {BASE: st.ws.rev(base) if base else st.ws.base(config),
-                    CURRENT: st.ws.rev(current) if current else st.ws.start}
+        st.trees = {
+            BASE: st.ws.rev(base) if base else st.ws.base(config),
+            CURRENT: st.ws.rev(current) if current else st.ws.start,
+        }
         summary["trees"] = {**st.trees, "start": st.ws.start}
-        log(f"base {st.trees[BASE][:10]} against current {st.trees[CURRENT][:10]} on {summary['node']}, judged on "
-            f"{axes.metric} ({axes.direction}); deadline {time.strftime('%H:%M:%S', time.localtime(deadline))}")
+        log(
+            f"base {st.trees[BASE][:10]} against current {st.trees[CURRENT][:10]} on {summary['node']}, judged on "
+            f"{axes.metric} ({axes.direction}); deadline {time.strftime('%H:%M:%S', time.localtime(deadline))}"
+        )
         if reading:
             _one_reading(st, summary, deadline, pair_minutes)
             raise _Done
@@ -725,26 +848,41 @@ def run(config_path: str, out: Path, deadline: float, asked: Asked = PLAIN) -> t
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.ab",
-                                 description="A same-node A/B of two trees of a campaign's workspace, for any pack: "
-                                             "a round end's hook, or an integration's A/B.")
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.ab",
+        description="A same-node A/B of two trees of a campaign's workspace, for any pack: "
+        "a round end's hook, or an integration's A/B.",
+    )
     ap.add_argument("--config", required=True, help="the campaign's config")
     ap.add_argument("--out", required=True, help="this A/B's directory (a round end's {out})")
     ap.add_argument("--deadline", type=float, required=True, help="epoch s by which the last pair must end")
-    ap.add_argument("--base", default=None, help="the base tree (a commit); default the campaign's start (a host's "
-                                                  "component.root, else the workspace's first commit)")
+    ap.add_argument(
+        "--base",
+        default=None,
+        help="the base tree (a commit); default the campaign's start (a host's "
+        "component.root, else the workspace's first commit)",
+    )
     ap.add_argument("--current", default=None, help="the current tree (a commit); default the workspace's HEAD")
-    ap.add_argument("--rounds", type=int, default=ROUNDS,
-                    help=f"measured rounds after the warm-up round (default {ROUNDS})")
+    ap.add_argument(
+        "--rounds", type=int, default=ROUNDS, help=f"measured rounds after the warm-up round (default {ROUNDS})"
+    )
     ap.add_argument("--min-rounds", type=int, default=2, help="measured pairs a verdict needs (default 2)")
     ap.add_argument("--pair-minutes", type=float, default=20.0, help="the time a measured pair needs (default 20)")
-    ap.add_argument("--no-gsm8k", action="store_true", help="skip the current arm's full GSM8K (a pack with no "
-                                                            "accuracy check)")
-    ap.add_argument("--reading", action="store_true", help="one more reading of the current tree and no A/B: a "
-                                                           "round end at a closed map (arbor/launcher/rounds.py)")
+    ap.add_argument(
+        "--no-gsm8k", action="store_true", help="skip the current arm's full GSM8K (a pack with no accuracy check)"
+    )
+    ap.add_argument(
+        "--reading",
+        action="store_true",
+        help="one more reading of the current tree and no A/B: a round end at a closed map (arbor/launcher/rounds.py)",
+    )
     a = ap.parse_args(argv)
-    _summary, rc = run(a.config, Path(a.out), a.deadline, Asked(
-        a.base, a.current, a.rounds, a.min_rounds, a.pair_minutes, not a.no_gsm8k, reading=a.reading))
+    _summary, rc = run(
+        a.config,
+        Path(a.out),
+        a.deadline,
+        Asked(a.base, a.current, a.rounds, a.min_rounds, a.pair_minutes, not a.no_gsm8k, reading=a.reading),
+    )
     return rc
 
 

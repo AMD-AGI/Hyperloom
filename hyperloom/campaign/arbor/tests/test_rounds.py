@@ -29,10 +29,19 @@ from arbor.tests.test_rebaseline import CHAIN
 
 REPO = Path(__file__).resolve().parents[2]
 
-CONFIRMED = {"verdict": "confirmed", "metric": "output_throughput", "node": "n1", "rounds": 3,
-             "base_mean": 146.0, "current_mean": 181.0, "gain": 181.0 / 146.0 - 1,
-             "secondary_metric": "p90_interactivity", "base_secondary_mean": 38.0,
-             "current_secondary_mean": 46.5, "gsm8k": {"passed": True, "score": 0.95}}
+CONFIRMED = {
+    "verdict": "confirmed",
+    "metric": "output_throughput",
+    "node": "n1",
+    "rounds": 3,
+    "base_mean": 146.0,
+    "current_mean": 181.0,
+    "gain": 181.0 / 146.0 - 1,
+    "secondary_metric": "p90_interactivity",
+    "base_secondary_mean": 38.0,
+    "current_secondary_mean": 46.5,
+    "gsm8k": {"passed": True, "score": 0.95},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -48,11 +57,12 @@ def _with_hook(c, cmd="true"):
 
 # ── the state machine ─────────────────────────────────────────────────────────
 
+
 def test_a_confirmed_ab_is_the_bar_the_baseline_and_the_next_target(tmp_path):
     c, s = _with_hook(_campaign(tmp_path)), _state(46, CHAIN)
     s.best_metric, s.best_secondary, s.baseline = 215.0, 52.0, 150.0
     assert rounds.request(tmp_path, s, "target", "target 210.0 reached") is True
-    assert rounds.request(tmp_path, s, "map", "every direction closed") is False   # the first stands
+    assert rounds.request(tmp_path, s, "map", "every direction closed") is False  # the first stands
     assert rounds.pending(tmp_path)["trigger"] == "target"
     assert s.lessons[-1]["decision"] == "ROUND_END" and s.lessons[-1]["phase"] == "requested"
     assert rebaseline.current(s.lessons)[0] != 1.0
@@ -69,8 +79,16 @@ def test_a_confirmed_ab_is_the_bar_the_baseline_and_the_next_target(tmp_path):
     assert doc["ends"][0]["trigger"] == "target" and doc["ends"][0]["bar_after"] == 181.0
 
     # A later chunk on a slower node chains from the A/B node, not the first node.
-    s.lessons.append({"iteration": 50, "decision": "REBASELINE", "metric": 172.0, "secondary": 44.0,
-                      "bar_before": 181.0, "secondary_before": 46.5})
+    s.lessons.append(
+        {
+            "iteration": 50,
+            "decision": "REBASELINE",
+            "metric": 172.0,
+            "secondary": 44.0,
+            "bar_before": 181.0,
+            "secondary_before": 46.5,
+        }
+    )
     assert rebaseline.current(s.lessons)[0] == pytest.approx(181.0 / 172.0)
 
 
@@ -78,8 +96,17 @@ def test_an_unconfirmed_ab_stops_for_the_operator_and_stays_pending(tmp_path):
     c, s = _with_hook(_campaign(tmp_path)), _state(46)
     s.best_metric = 215.0
     rounds.request(tmp_path, s, "map", "map round 2 closed every direction")
-    out = rounds.apply(c, s, tmp_path, {**CONFIRMED, "verdict": "not_confirmed", "gain": 0.004,
-                                        "reason": "the mean gain +0.40% is not above the floor 1.00%"})
+    out = rounds.apply(
+        c,
+        s,
+        tmp_path,
+        {
+            **CONFIRMED,
+            "verdict": "not_confirmed",
+            "gain": 0.004,
+            "reason": "the mean gain +0.40% is not above the floor 1.00%",
+        },
+    )
     assert out == "stop" and s.best_metric == 215.0
     assert (tmp_path / "STOP").read_text().startswith("round-stop:")
     text = (tmp_path / rounds.STOP_FILE).read_text()
@@ -115,8 +142,16 @@ def test_an_ab_whose_bench_divides_by_another_count_is_not_tried_again(tmp_path)
     """The config says it, so each further attempt was a boot and a replay for each arm, to the same end."""
     c, s = _with_hook(_campaign(tmp_path)), _state(10)
     rounds.request(tmp_path, s, "target", "t")
-    out = rounds.apply(c, s, tmp_path, {"verdict": "incomplete", "cause": "bench_divisor",
-                                        "reason": "the bench divided by TP 4 and the server ran TP 8"})
+    out = rounds.apply(
+        c,
+        s,
+        tmp_path,
+        {
+            "verdict": "incomplete",
+            "cause": "bench_divisor",
+            "reason": "the bench divided by TP 4 and the server ran TP 8",
+        },
+    )
     assert out == "stop"
     text = (tmp_path / rounds.STOP_FILE).read_text()
     assert "cannot be measured, and another attempt would end the same" in text and "TP 4" in text
@@ -126,17 +161,23 @@ def test_an_ab_whose_bench_divides_by_another_count_is_not_tried_again(tmp_path)
 def test_a_tree_that_was_not_put_back_stops_at_once(tmp_path):
     c, s = _with_hook(_campaign(tmp_path)), _state(10)
     rounds.request(tmp_path, s, "target", "t")
-    out = rounds.apply(c, s, tmp_path, {"verdict": "incomplete", "restore_failed": True,
-                                        "reason": "restore failed: the workspace is not back at abc"})
+    out = rounds.apply(
+        c,
+        s,
+        tmp_path,
+        {"verdict": "incomplete", "restore_failed": True, "reason": "restore failed: the workspace is not back at abc"},
+    )
     assert out == "stop" and "could not put the campaign's tree back" in (tmp_path / "STOP").read_text()
 
 
 def test_run_ab_formats_the_hook_and_reads_its_summary(tmp_path):
     hook = tmp_path / "hook.py"
-    hook.write_text("import json, sys, pathlib\n"
-                    "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-                    "dl = float(sys.argv[sys.argv.index('--deadline') + 1])\n"
-                    "(out / 'summary.json').write_text(json.dumps({'verdict': 'confirmed', 'deadline': dl}))\n")
+    hook.write_text(
+        "import json, sys, pathlib\n"
+        "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        "dl = float(sys.argv[sys.argv.index('--deadline') + 1])\n"
+        "(out / 'summary.json').write_text(json.dumps({'verdict': 'confirmed', 'deadline': dl}))\n"
+    )
     c, s = _with_hook(_campaign(tmp_path), f"{sys.executable} {hook} --out {{out}} --deadline {{deadline}}"), _state(5)
     rounds.request(tmp_path, s, "target", "t")
     got = rounds.run_ab(c, tmp_path, deadline=1234.9)
@@ -144,13 +185,13 @@ def test_run_ab_formats_the_hook_and_reads_its_summary(tmp_path):
     assert Path(got["out"]) == tmp_path / "rounds" / "end_1" / "ab" / "local.r0.a1"
 
     # The same attempt again (never booked): the first one's summary is set aside, not read.
-    c.config["round_ab"]["command"] = f"{sys.executable} -c pass"          # writes no summary
+    c.config["round_ab"]["command"] = f"{sys.executable} -c pass"  # writes no summary
     assert rounds.run_ab(c, tmp_path, deadline=time.time() + 60)["verdict"] == "incomplete"
     assert len(list((tmp_path / "rounds" / "end_1" / "ab").glob("local.r0.a1.stale-*"))) == 1
-    c.config["round_ab"]["command"] = "echo {nope}"                 # not a placeholder: kept as written, and said
+    c.config["round_ab"]["command"] = "echo {nope}"  # not a placeholder: kept as written, and said
     got = rounds.run_ab(c, tmp_path, deadline=time.time() + 60)
     assert got["verdict"] == "incomplete" and "no summary.json (rc 0)" in got["reason"]
-    c.config["round_ab"]["command"] = "echo 'unclosed"                  # not a command
+    c.config["round_ab"]["command"] = "echo 'unclosed"  # not a command
     assert "is not a command" in rounds.run_ab(c, tmp_path, deadline=time.time() + 60)["reason"]
     runs = [e for e in host.events(tmp_path) if e.get("kind") == "command" and e["name"] == "round_ab"]
     assert [(e["form"], e["rc"], e["timed_out"]) for e in runs] == [("string", 0, False)] * 3, "each run journaled"
@@ -158,6 +199,7 @@ def test_run_ab_formats_the_hook_and_reads_its_summary(tmp_path):
 
 
 # ── the map: an explored map ends the round the way a reached target does ────
+
 
 def _mapped(tmp_path, c, s):
     d.advance(c, s, tmp_path)
@@ -168,9 +210,13 @@ def _mapped(tmp_path, c, s):
 
 
 def _close_all(tmp_path, c, s, it):
-    d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-a", "status": "done", "why": "it 2 KEEP"}\n'
-                             'DIRECTION: {"id": "m-b", "status": "killed", "why": "it 3"}\n'
-                             'DIRECTION: {"id": "m-r", "status": "plan", "why": "plan-r.md"}', it)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-a", "status": "done", "why": "it 2 KEEP"}\n'
+        'DIRECTION: {"id": "m-b", "status": "killed", "why": "it 3"}\n'
+        'DIRECTION: {"id": "m-r", "status": "plan", "why": "plan-r.md"}',
+        it,
+    )
     s.iteration = it
 
 
@@ -182,7 +228,7 @@ def test_an_explored_map_runs_the_ab_before_its_update_round(tmp_path):
     doc, _ = d.load(tmp_path)
     assert doc["phase"] == "verifying" and doc["rounds"][-1]["ended_by"] == "map"
     assert rounds.pending(tmp_path)["trigger"] == "map" and rounds.pending(tmp_path)["map_round"] == 1
-    assert d.advance(c, s, tmp_path) == "round_end"                       # still waiting on the A/B
+    assert d.advance(c, s, tmp_path) == "round_end"  # still waiting on the A/B
     assert not d.waives_learn_cap(doc, c, s)
 
     assert rounds.apply(c, s, tmp_path, CONFIRMED) == "next"
@@ -218,18 +264,21 @@ def test_a_cleared_round_end_lets_a_verifying_map_update(tmp_path):
     _close_all(tmp_path, c, s, 3)
     d.advance(c, s, tmp_path)
     doc = rounds.load(tmp_path)
-    doc["pending"] = None                                                 # the operator's call
+    doc["pending"] = None  # the operator's call
     rounds.save(tmp_path, doc)
     assert d.advance(c, s, tmp_path) is None and d.load(tmp_path)[0]["phase"] == "updating"
 
 
 # ── the driver ────────────────────────────────────────────────────────────────
 
+
 def _fake_ab(tmp_path: Path, summary: dict) -> str:
     hook = tmp_path / "fake_ab.py"
-    hook.write_text("import json, sys, pathlib\n"
-                    "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-                    f"(out / 'summary.json').write_text(json.dumps({summary!r}))\n")
+    hook.write_text(
+        "import json, sys, pathlib\n"
+        "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        f"(out / 'summary.json').write_text(json.dumps({summary!r}))\n"
+    )
     return f"{sys.executable} {hook} --out {{out}} --deadline {{deadline}}"
 
 
@@ -250,6 +299,7 @@ def _driver_env(tmp: Path, monkeypatch, iterations: list[int]) -> Path:
         s.save(p)
         iterations.append(iteration)
         return {"decision": "REVERT", "change": "x", "metric": None}
+
     monkeypatch.setattr("arbor.driver.run_iteration", fake_iteration)
     return cfg_path
 
@@ -270,6 +320,7 @@ def _target_env(tmp_path, monkeypatch, its, summary: dict | None):
 
 def test_driver_without_a_hook_still_exits_at_the_target(tmp_path, monkeypatch):
     from arbor import driver
+
     its: list[int] = []
     cfg, session = _target_env(tmp_path, monkeypatch, its, None)
     assert driver.main(["--config", str(cfg), "--cooldown", "0"]) == 0
@@ -278,10 +329,11 @@ def test_driver_without_a_hook_still_exits_at_the_target(tmp_path, monkeypatch):
 
 def test_driver_runs_the_ab_at_the_target_and_goes_on(tmp_path, monkeypatch):
     from arbor import driver
+
     its: list[int] = []
     cfg, session = _target_env(tmp_path, monkeypatch, its, CONFIRMED)
     assert driver.main(["--config", str(cfg), "--max-iters", "47", "--cooldown", "0"]) == 0
-    assert its == [47]                                    # the next round's first iteration
+    assert its == [47]  # the next round's first iteration
     s = CampaignState.load(session / "session.json")
     assert (s.best_metric, s.baseline) == (181.0, 146.0)
     assert [l["decision"] for l in s.lessons][-2:] == ["ROUND_END", "ROUND_AB"]
@@ -292,6 +344,7 @@ def test_driver_runs_the_ab_at_the_target_and_goes_on(tmp_path, monkeypatch):
 
 def test_driver_stops_when_the_ab_does_not_confirm(tmp_path, monkeypatch):
     from arbor import driver
+
     its: list[int] = []
     cfg, session = _target_env(tmp_path, monkeypatch, its, {**CONFIRMED, "verdict": "not_confirmed"})
     assert driver.main(["--config", str(cfg), "--cooldown", "0"]) == 0
@@ -300,6 +353,7 @@ def test_driver_stops_when_the_ab_does_not_confirm(tmp_path, monkeypatch):
 
 def test_driver_stops_a_pending_round_end_it_has_no_hook_for(tmp_path, monkeypatch):
     from arbor import driver
+
     its: list[int] = []
     cfg, session = _target_env(tmp_path, monkeypatch, its, None)
     s = CampaignState.load(session / "session.json")
@@ -310,6 +364,7 @@ def test_driver_stops_a_pending_round_end_it_has_no_hook_for(tmp_path, monkeypat
 
 
 # ── the A/B's verdict (round_ab.py, an internal campaign script) ──────────────
+
 
 def _round_ab():
     f = next(iter(sorted(REPO.glob("scripts/*/round_ab.py"))), None)
@@ -324,8 +379,10 @@ def _round_ab():
 def _rows(base, cur, conc=32, metric="output_throughput"):
     out = [{"round": 0, "arm": a, "concurrency": conc, "status": "ok", metric: 1.0} for a in ("base", "current")]
     for i, (b, c) in enumerate(zip(base, cur), 1):
-        out += [{"round": i, "arm": "base", "concurrency": conc, "status": "ok", metric: b, "p90_interactivity": 38.0},
-                {"round": i, "arm": "current", "concurrency": conc, "status": "ok", metric: c, "p90_interactivity": 46.0}]
+        out += [
+            {"round": i, "arm": "base", "concurrency": conc, "status": "ok", metric: b, "p90_interactivity": 38.0},
+            {"round": i, "arm": "current", "concurrency": conc, "status": "ok", metric: c, "p90_interactivity": 46.0},
+        ]
     return out
 
 
@@ -351,12 +408,14 @@ esac
 
 def _git(repo: Path, *args: str) -> str:
     import subprocess
+
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _ab_world(tmp_path: Path, monkeypatch):
     """A fake docker, an AITER the campaign patched, and a vLLM workspace with one KEEP."""
     import os
+
     ab = _round_ab()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -417,14 +476,23 @@ def test_the_ab_switches_both_arms_and_puts_the_tree_back(tmp_path, monkeypatch)
 
 def test_the_ab_end_to_end_with_fake_servers(tmp_path, monkeypatch):
     from arbor.tests.test_integration import _build_test_env
+
     ab, pkg, ws, head = _ab_world(tmp_path, monkeypatch)
     cfg_path = _build_test_env(tmp_path)
     cfg = json.loads(cfg_path.read_text())
-    cfg.update(docker_container="c", workspace_root=str(ws), concurrency=32, num_prompts=320, port=8000,
-               server_env={"A": "0"}, server_flags="",
-               editable_packages=[{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(pkg)}])
+    cfg.update(
+        docker_container="c",
+        workspace_root=str(ws),
+        concurrency=32,
+        num_prompts=320,
+        port=8000,
+        server_env={"A": "0"},
+        server_flags="",
+        editable_packages=[{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(pkg)}],
+    )
     cfg_path.write_text(json.dumps(cfg))
     import yaml
+
     pack = tmp_path / "packs" / "test-serving" / "pack.yaml"
     y = yaml.safe_load(pack.read_text())
     y["objective"].setdefault("measurement", {})["secondary_metric"] = "p90_interactivity"
@@ -432,34 +500,63 @@ def test_the_ab_end_to_end_with_fake_servers(tmp_path, monkeypatch):
     session, sessions = Path(cfg["session_root"]), tmp_path / "sessions"
     # As the KEEP writes it: the served tree's pathspec (arbor/execute/workspace.py).
     (session / "landed.patch").write_text(
-        _git(ws, "diff", "--binary", f"{head}~1", head, "--", *landed_pathspec()) + "\n")
+        _git(ws, "diff", "--binary", f"{head}~1", head, "--", *landed_pathspec()) + "\n"
+    )
     monkeypatch.setenv("ARBOR_ROOT", str(tmp_path))
 
     served: list[tuple] = []
     monkeypatch.setattr(ab.bm, "stop_server", lambda c: None)
 
     def start(c, cfg_, log_path):
-        served.append(((ws / "layer.py").read_text().strip(), "patched" in (pkg / "fused_moe.py").read_text(),
-                       cfg_["server_flags"], cfg_["server_env"].get("A")))
+        served.append(
+            (
+                (ws / "layer.py").read_text().strip(),
+                "patched" in (pkg / "fused_moe.py").read_text(),
+                cfg_["server_flags"],
+                cfg_["server_env"].get("A"),
+            )
+        )
         return 1.0
+
     monkeypatch.setattr(ab.bm, "start_server", start)
 
     def run_script(c, cfg_, script, extra):
         cur = (ws / "layer.py").read_text().strip() == "v1"
         if "BENCH_OUTPUT" in extra:
             v = (181.0 if cur else 146.0) * (1 + 0.001 * len(served)) * (0.5 if extra["CONCURRENCY"] == 8 else 1)
-            Path(extra["BENCH_OUTPUT"]).write_text(json.dumps(
-                {"status": "ok", "output_throughput": v, "p90_interactivity": 46.0 if cur else 38.0}))
+            Path(extra["BENCH_OUTPUT"]).write_text(
+                json.dumps({"status": "ok", "output_throughput": v, "p90_interactivity": 46.0 if cur else 38.0})
+            )
         else:
             Path(extra["CORRECTNESS_OUTPUT"]).write_text(json.dumps({"passed": cur, "score": 0.95}))
         return 0
+
     monkeypatch.setattr(ab.bm, "run_script", run_script)
 
     out = sessions / "test" / "rounds" / "end_1" / "ab" / "local.r0.a1"
-    monkeypatch.setattr(sys, "argv", ["round_ab.py", "--container", "c", "--config", str(cfg_path),
-                                      "--session", str(session), "--sessions", str(sessions),
-                                      "--sessions-mount", str(sessions), "--out", str(out),
-                                      "--deadline", str(time.time() + 3600), "--points", "8:80"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "round_ab.py",
+            "--container",
+            "c",
+            "--config",
+            str(cfg_path),
+            "--session",
+            str(session),
+            "--sessions",
+            str(sessions),
+            "--sessions-mount",
+            str(sessions),
+            "--out",
+            str(out),
+            "--deadline",
+            str(time.time() + 3600),
+            "--points",
+            "8:80",
+        ],
+    )
     assert ab.main() == 0
     s = json.loads((out / "summary.json").read_text())
     assert s["verdict"] == "confirmed", s["reason"]
@@ -481,8 +578,16 @@ def test_the_ab_verdict():
     ab = _round_ab()
     floors = {"threshold_rel": 0.005, "noise_band_pct": 0.01}
     good = {"passed": True, "score": 0.95}
-    v = ab.judge(_rows([146.0, 145.5, 146.2], [181.0, 180.4, 181.3]), 32, "output_throughput", "max",
-                 "p90_interactivity", floors, good, 2)
+    v = ab.judge(
+        _rows([146.0, 145.5, 146.2], [181.0, 180.4, 181.3]),
+        32,
+        "output_throughput",
+        "max",
+        "p90_interactivity",
+        floors,
+        good,
+        2,
+    )
     assert v["verdict"] == "confirmed" and v["rounds"] == 3 and v["gain"] > 0.2
     assert v["base_secondary_mean"] == 38.0 and v["current_secondary_mean"] == 46.0
     v = ab.judge(_rows([146.0, 145.5], [147.0, 145.0]), 32, "output_throughput", "max", None, floors, good, 2)
@@ -490,8 +595,16 @@ def test_the_ab_verdict():
     assert "not above the floor" in v["reason"]
     v = ab.judge(_rows([146.0], [181.0]), 32, "output_throughput", "max", None, floors, good, 2)
     assert v["verdict"] == "incomplete"
-    v = ab.judge(_rows([146.0, 146.0], [181.0, 181.0]), 32, "output_throughput", "max", None, floors,
-                 {"passed": False, "score": 0.5}, 2)
+    v = ab.judge(
+        _rows([146.0, 146.0], [181.0, 181.0]),
+        32,
+        "output_throughput",
+        "max",
+        None,
+        floors,
+        {"passed": False, "score": 0.5},
+        2,
+    )
     assert v["verdict"] == "not_confirmed" and "GSM8K" in v["reason"]
     v = ab.judge(_rows([146.0, 146.0], [181.0, 181.0]), 32, "output_throughput", "max", None, floors, None, 2)
     assert v["verdict"] == "incomplete"

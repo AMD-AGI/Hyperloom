@@ -62,14 +62,24 @@ def _judge_switches(case: _Judged, seen: _Gathered, ruling: _Ruling) -> _Ruling 
     # Off by default, served on with the accuracy check, no JIT while serving, a
     # dispatch line from every rank. Before the short-prompt check, whose second
     # launch serves the tree as kept again. A document workload serves nothing.
-    if (ruling.decision == _KEEP and seen.served
-            and (getattr(campaign.pack, "workload", None) or {}).get("kind") != _DOCUMENT):
+    if (
+        ruling.decision == _KEEP
+        and seen.served
+        and (getattr(campaign.pack, "workload", None) or {}).get("kind") != _DOCUMENT
+    ):
         refusal, unmeasured = _check_switches(at, work, seen.git_diff, seen.pair)
         if unmeasured:
             # Not the change's: nothing is booked for or against it, and it is measured again.
-            return _settle(_outcome(state, _AT_JUDGE, unmeasured[0]), at,
-                           _Said(change, unmeasured[1] if unmeasured[0] == oc.SERVER_STUCK else f"S4: {unmeasured[1]}",
-                                 claim_class, ruling.finding_ids))
+            return _settle(
+                _outcome(state, _AT_JUDGE, unmeasured[0]),
+                at,
+                _Said(
+                    change,
+                    unmeasured[1] if unmeasured[0] == oc.SERVER_STUCK else f"S4: {unmeasured[1]}",
+                    claim_class,
+                    ruling.finding_ids,
+                ),
+            )
         if refusal and oc.booked(_outcome(state, _AT_JUDGE, oc.RULE)) == oc.REVERT:
             return replace(ruling, decision=_REVERT, reason=f"S4: {refusal}")
     return ruling
@@ -89,11 +99,15 @@ def _judge_short_prompts(case: _Judged, ruling: _Ruling) -> _Ruling:
     # its KEEPs it is noted. The config's `keep_checks` turns it off (component.keep_checks).
     if ruling.decision == _KEEP and component.keep_checks(campaign.config)["short_prompts"]:
         from arbor.measure import short_prompts as _sp
+
         try:
             sp = _sp.check_keep(
-                campaign.config, session_dir_p, iter_dir,
+                campaign.config,
+                session_dir_p,
+                iter_dir,
                 relaunch=lambda: _relaunch_own_server(campaign.config),
-                probe_seconds=lambda: component.phase_seconds(campaign.config, _SHORT_PROMPTS))
+                probe_seconds=lambda: component.phase_seconds(campaign.config, _SHORT_PROMPTS),
+            )
         except Exception as e:  # a check that fails is recorded as not run
             _logger.debug("the short-prompts check failed", exc_info=True)
             sp = {"verdict": "not_run", "reason": f"the check failed: {e}"}
@@ -102,13 +116,12 @@ def _judge_short_prompts(case: _Judged, ruling: _Ruling) -> _Ruling:
         if (iter_dir / "short_prompts_2.json").is_file() and log.is_file():
             try:
                 import shutil
+
                 shutil.copyfile(log, iter_dir / "server_2.log")
             except OSError as e:
-                print(f"[arbor] WARNING: second launch's server log not kept: {e}",
-                      file=sys.stderr, flush=True)
+                print(f"[arbor] WARNING: second launch's server log not kept: {e}", file=sys.stderr, flush=True)
         state.iteration_notes["short_prompts"] = _sp.brief(sp)
-        print(f"[arbor] Short prompts at KEEP: {sp['verdict']} — {sp.get('reason', '')}",
-              file=sys.stderr, flush=True)
+        print(f"[arbor] Short prompts at KEEP: {sp['verdict']} — {sp.get('reason', '')}", file=sys.stderr, flush=True)
         if sp["verdict"] == "defect" and oc.booked(_outcome(state, _AT_JUDGE, oc.RULE)) == oc.REVERT:
             return replace(ruling, decision=_REVERT, reason=f"short prompts: {sp['reason']}")
     return ruling
@@ -134,12 +147,14 @@ def _judge_revert_record(case: _Judged, seen: _Gathered, ruling: _Ruling) -> _Ru
     elif decision == _REVERT and not finding_ids:
         try:
             finding_ids = _synthesize_dead_end(
-                campaign, _Rejected(iteration, change, reason, gate, claim_class), seen.scope,
-                bundle=seen.claimed_bundle)
+                campaign,
+                _Rejected(iteration, change, reason, gate, claim_class),
+                seen.scope,
+                bundle=seen.claimed_bundle,
+            )
         except Exception as e:  # bookkeeping after a verdict: the verdict stands
             _logger.debug("no dead end was written for a REVERT", exc_info=True)
-            print(f"[arbor] DEAD_END synthesis failed: {e}",
-                  file=sys.stderr, flush=True)
+            print(f"[arbor] DEAD_END synthesis failed: {e}", file=sys.stderr, flush=True)
     return replace(ruling, finding_ids=finding_ids)
 
 
@@ -167,14 +182,12 @@ def _judge_archive(case: _Judged, ruling: _Ruling) -> _Ruling:
     except Exception as e:  # bookkeeping after a verdict: the verdict stands, and its reason says what failed
         _logger.debug("the iteration's patch was not archived", exc_info=True)
         print(f"[arbor] WARNING: save_patch failed: {e}", file=sys.stderr)
-        print(f"[arbor] keeping {decision} — patch archival does not affect the verdict",
-              file=sys.stderr)
+        print(f"[arbor] keeping {decision} — patch archival does not affect the verdict", file=sys.stderr)
         reason = f"{reason} [patch not archived: {e}]"
     # The agent's scratch (arbor/eval/ probes and evaluators) beside landed.patch,
     # which no longer carries it: both verdicts keep the commit that holds it.
     try:
-        save_scratch_patch(container, workspace,
-                           str(session_dir_p / "scratch.patch"), campaign.config)
+        save_scratch_patch(container, workspace, str(session_dir_p / "scratch.patch"), campaign.config)
     except Exception as e:  # bookkeeping after a verdict: the verdict stands
         _logger.debug("scratch.patch was not written", exc_info=True)
         print(f"[arbor] WARNING: scratch.patch not written: {e}", file=sys.stderr)
@@ -193,32 +206,39 @@ def _judge_land(case: _Judged) -> None:
     # node-local and dies with the container; without this, every KEEP dies
     # with it. Same rule as above — bookkeeping never overturns a verdict.
     try:
-        save_landed_patch(container, workspace,
-                          str(session_dir_p / "landed.patch"), campaign.config)
+        save_landed_patch(container, workspace, str(session_dir_p / "landed.patch"), campaign.config)
     except Exception as e:  # bookkeeping after a verdict: the verdict stands
         _logger.debug("landed.patch was not written", exc_info=True)
-        print(f"[arbor] WARNING: landed.patch not written: {e} — the landed "
-              f"tree is NOT recoverable if this container dies",
-              file=sys.stderr)
+        print(
+            f"[arbor] WARNING: landed.patch not written: {e} — the landed "
+            f"tree is NOT recoverable if this container dies",
+            file=sys.stderr,
+        )
     # The other editable packages (AITER) beside it: landed.patch is the workspace
     # only, and a KEEP's AITER edit the agent never wrote into landed_aiter.py would die
     # with its container (arbor/execute/packages.py). Bookkeeping too.
     try:
         from arbor.execute import packages as _packages
+
         kept = _packages.capture(container, campaign.config, session_dir_p)
         if kept:
-            print("[arbor] landed packages: " + ", ".join(
-                f"{n} {len(v['files'])} file(s)" for n, v in kept.items()), flush=True)
+            print(
+                "[arbor] landed packages: " + ", ".join(f"{n} {len(v['files'])} file(s)" for n, v in kept.items()),
+                flush=True,
+            )
     except Exception as e:  # bookkeeping after a verdict: the verdict stands
         _logger.debug("the landed packages were not captured", exc_info=True)
-        print(f"[arbor] WARNING: landed packages not captured: {e} — an edit outside "
-              f"the workspace is NOT recoverable if this container dies", file=sys.stderr)
+        print(
+            f"[arbor] WARNING: landed packages not captured: {e} — an edit outside "
+            f"the workspace is NOT recoverable if this container dies",
+            file=sys.stderr,
+        )
     # What the served tree links to outside itself (AITER's JIT modules, for one) and how it
     # is rebuilt: recorded, never stored (arbor/execute/outside.py). Bookkeeping too.
     try:
         from arbor.execute import outside as _outside
-        doc = _outside.record(container, workspace, campaign.config,
-                              session_dir_p / _outside.RECORD)
+
+        doc = _outside.record(container, workspace, campaign.config, session_dir_p / _outside.RECORD)
         if doc["counts"]["links"]:
             print(f"[arbor] outside the tree: {doc['counts']}", flush=True)
     except Exception as e:  # bookkeeping after a verdict: the verdict stands
@@ -243,14 +263,25 @@ def _judge_book_keep(case: _Judged, seen: _Gathered, ruling: _Ruling, metric_val
         # and the verdict stands; the next snapshot's `previous` shows the gap.
         try:
             component.snapshot_keep(
-                campaign.config, session_dir_p,
-                component.Keep(number=component.keep_count(state.lessons) + 1, iteration=iteration,
-                               metric=metric_value, change=change, intent=resolve(claim_class).name),
-                container=container, workspace=workspace)
+                campaign.config,
+                session_dir_p,
+                component.Keep(
+                    number=component.keep_count(state.lessons) + 1,
+                    iteration=iteration,
+                    metric=metric_value,
+                    change=change,
+                    intent=resolve(claim_class).name,
+                ),
+                container=container,
+                workspace=workspace,
+            )
         except Exception as e:  # bookkeeping after a verdict: the verdict stands
             _logger.debug("the KEEP's snapshot was not written", exc_info=True)
-            print(f"[arbor] WARNING: KEEP snapshot not written: {e} — the host reads this "
-                  f"KEEP from the live workspace", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] WARNING: KEEP snapshot not written: {e} — the host reads this KEEP from the live workspace",
+                file=sys.stderr,
+                flush=True,
+            )
     # Did this KEEP actually move the metric, or did it ship on evidence? The gate distinguishes these; only a real
     # advance resets the escalation counter.
     # The gate already decided whether this cleared the BOOKING bar; do not re-derive it here against a different
@@ -259,14 +290,19 @@ def _judge_book_keep(case: _Judged, seen: _Gathered, ruling: _Ruling, metric_val
     # The kept tree's readings of a host's guards (arbor/measure/guards.py), for the next candidate.
     state.guard_ref = {**state.guard_ref, **_guards.reading(measurement_block, bench_output)}
     state.request_ref = _request_ref(iter_dir, bench_output, measurement_block, len(state.lessons))
-    state.record_keep(Recorded(
-        iteration=iteration, metric=metric_value,
-        change=change, tier=state.tier,
-        claim_class=claim_class, findings=finding_ids,
-        advanced_metric=gate.booked,
-        secondary=gate.secondary_value,
-        frontier=gate.frontier,
-    ))
+    state.record_keep(
+        Recorded(
+            iteration=iteration,
+            metric=metric_value,
+            change=change,
+            tier=state.tier,
+            claim_class=claim_class,
+            findings=finding_ids,
+            advanced_metric=gate.booked,
+            secondary=gate.secondary_value,
+            frontier=gate.frontier,
+        )
+    )
 
 
 def _judge_book_probe(case: _Judged, seen: _Gathered, ruling: _Ruling, metric_value) -> None:
@@ -281,10 +317,16 @@ def _judge_book_probe(case: _Judged, seen: _Gathered, ruling: _Ruling, metric_va
     if bench_output.get("status") == "ok":
         state.guard_ref = {**state.guard_ref, **_guards.reading(measurement_block, bench_output)}
         state.request_ref = _request_ref(iter_dir, bench_output, measurement_block, len(state.lessons))
-    state.record_probe(Recorded(
-        iteration=iteration, change=change, tier=state.tier,
-        findings=finding_ids, reason=reason, metric=metric_value,
-    ))
+    state.record_probe(
+        Recorded(
+            iteration=iteration,
+            change=change,
+            tier=state.tier,
+            findings=finding_ids,
+            reason=reason,
+            metric=metric_value,
+        )
+    )
 
 
 def _judge_book_revert(case: _Judged, ruling: _Ruling, metric_value) -> None:
@@ -298,27 +340,39 @@ def _judge_book_revert(case: _Judged, ruling: _Ruling, metric_value) -> None:
         # Its second sample comes from the revisit queue, after the NOT MEASURED changes: noted now, while its
         # commit is still the tree's head.
         from arbor.execute import kept as _kept
+
         try:
-            _kept.note_invalid(container, campaign.config, session_dir_p, _kept.Invalid(
-                iteration, {"change": change, "claim_class": claim_class, "reason": reason},
-                extra={"inconclusive": {**gate.inconclusive, "metric": metric_value}}))
+            _kept.note_invalid(
+                container,
+                campaign.config,
+                session_dir_p,
+                _kept.Invalid(
+                    iteration,
+                    {"change": change, "claim_class": claim_class, "reason": reason},
+                    extra={"inconclusive": {**gate.inconclusive, "metric": metric_value}},
+                ),
+            )
         except Exception as e:  # bookkeeping: the verdict stands
             _logger.debug("the change was not noted for its second sample", exc_info=True)
-            print(f"[arbor] WARNING: the change was not noted for its second sample: {e}", file=sys.stderr,
-                  flush=True)
-    state.record_revert(Recorded(
-        iteration=iteration, metric=metric_value,
-        change=change, tier=state.tier, reason=reason,
-        claim_class=claim_class, findings=finding_ids,
-        # Only the GATE's own reading counts toward the suspect streak. A
-        # critic override is a judgement about the diff, not a measurement
-        # of the second axis, so it must not accumulate evidence against
-        # the incumbent.
-        secondary_decided=(gate.secondary_decided
-                           and gate.verdict == _REVERT),
-    ))
+            print(f"[arbor] WARNING: the change was not noted for its second sample: {e}", file=sys.stderr, flush=True)
+    state.record_revert(
+        Recorded(
+            iteration=iteration,
+            metric=metric_value,
+            change=change,
+            tier=state.tier,
+            reason=reason,
+            claim_class=claim_class,
+            findings=finding_ids,
+            # Only the GATE's own reading counts toward the suspect streak. A
+            # critic override is a judgement about the diff, not a measurement
+            # of the second axis, so it must not accumulate evidence against
+            # the incumbent.
+            secondary_decided=(gate.secondary_decided and gate.verdict == _REVERT),
+        )
+    )
     state.save(session_dir_p / _SESSION_FILE)
-    if gate.revert_tree and not restored:       # a control put the kept tree back already
+    if gate.revert_tree and not restored:  # a control put the kept tree back already
         _safe_revert(container, workspace, campaign.config)
 
 
@@ -357,24 +411,32 @@ def _judge_retractions(case: _Judged, finding_ids: list) -> list[dict]:
     if finding_ids and campaign.session_root:
         from arbor.knowledge import ledger as _ledger
         from arbor.records import retraction
+
         mine: list = []
         try:
             ids = set(finding_ids)
-            mine = [f for f in _ledger.load(_ledger.ledger_path(campaign.session_root))
-                    if f.iteration == iteration and f.id in ids]
+            mine = [
+                f
+                for f in _ledger.load(_ledger.ledger_path(campaign.session_root))
+                if f.iteration == iteration and f.id in ids
+            ]
             retracted = retraction.after_iteration(
                 retraction.Run(state, campaign, container=container, workspace=workspace, session_dir=session_dir_p),
-                findings=mine, iteration=iteration,
-                save=lambda: state.save(session_dir_p / _SESSION_FILE))
+                findings=mine,
+                iteration=iteration,
+                save=lambda: state.save(session_dir_p / _SESSION_FILE),
+            )
         except Exception as e:  # the verdict stands; what the retraction still owes is said below
             _logger.debug("the retraction step failed", exc_info=True)
             print(f"[arbor] WARNING: the retraction step failed: {e}", file=sys.stderr, flush=True)
             wanted = retraction.wanted(mine, state.lessons)
             if wanted:
                 f, n = wanted[0]
-                retraction.write_conflict(session_dir_p, {
-                    "iteration": n, "keep": retraction.keep_number(state.lessons, n), "finding": f.id},
-                    f"the retraction failed: {e}")
+                retraction.write_conflict(
+                    session_dir_p,
+                    {"iteration": n, "keep": retraction.keep_number(state.lessons, n), "finding": f.id},
+                    f"the retraction failed: {e}",
+                )
     return retracted
 
 

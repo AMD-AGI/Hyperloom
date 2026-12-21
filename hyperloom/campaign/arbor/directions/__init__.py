@@ -333,14 +333,18 @@ def start_tier(campaign, state, levels=None) -> str | None:
         return None
     pos = {d["id"]: k for k, d in enumerate(live)}
     top = next((d for d in live if d["id"] == doc.get("rewrite")), None) or min(
-        live, key=lambda d: (d["rank"] if isinstance(d.get("rank"), int) else _UNRANKED, pos[d["id"]]))
+        live, key=lambda d: (d["rank"] if isinstance(d.get("rank"), int) else _UNRANKED, pos[d["id"]])
+    )
     tier = top.get("tier")
     if not tier:
         return None
     ladder = list(levels or TIERS)
     if tier not in ladder:
-        print(f"[arbor] map: {top['id']}'s tier {tier!r} is not on this pack's ladder ({', '.join(ladder)}); the "
-              f"tier stays {state.tier}", file=sys.stderr)
+        print(
+            f"[arbor] map: {top['id']}'s tier {tier!r} is not on this pack's ladder ({', '.join(ladder)}); the "
+            f"tier stays {state.tier}",
+            file=sys.stderr,
+        )
         return None
     state.apply_map_tier(tier, top["id"], key)
     return tier
@@ -350,6 +354,7 @@ def _profile_held(campaign, state, root, doc: dict) -> str | None:
     """Why the set map waits for a profile of the served config (arbor/profile_gate.py), or None when it may start.
     A hold is said once per pass, as a map event."""
     from arbor import profile_gate
+
     held = profile_gate.hold(campaign, state, root, doc)
     if held:
         it = int(getattr(state, "iteration", 0) or 0)
@@ -367,8 +372,11 @@ def activate(campaign, state) -> bool:
         doc, err = load(root)
         if err or not doc or is_lane(doc):
             return False
-        if doc.get("pending") and _profile_held(campaign, state, root, doc) is None \
-                and _start_set(campaign, state, root, doc, state.iteration + 1) == _STOP:
+        if (
+            doc.get("pending")
+            and _profile_held(campaign, state, root, doc) is None
+            and _start_set(campaign, state, root, doc, state.iteration + 1) == _STOP
+        ):
             return False
         reconcile(doc, state.lessons, knob(_WORKED_FLAG_KNOB, campaign, state))
         save(root, doc)
@@ -390,6 +398,7 @@ def advance(campaign, state, root) -> str | None:
         doc, err = load(root)
         if is_lane(doc):
             from arbor import stretch
+
             if not stretch.running(doc):
                 return _advance_lane(campaign, state, Path(root), doc)
             # A kernel stretch (arbor/stretch/): the lane is the campaign's own for a few iterations. It settles
@@ -409,8 +418,11 @@ def advance(campaign, state, root) -> str | None:
         if doc["phase"] == "stopped":
             _resume_stopped(doc, state)
 
-        if doc.get("pending") and _profile_held(campaign, state, root, doc) is None \
-                and _start_set(campaign, state, root, doc, nxt) == _STOP:
+        if (
+            doc.get("pending")
+            and _profile_held(campaign, state, root, doc) is None
+            and _start_set(campaign, state, root, doc, nxt) == _STOP
+        ):
             return _STOP
 
         reconcile(doc, state.lessons, flag_at)
@@ -441,6 +453,7 @@ def advance(campaign, state, root) -> str | None:
 
 # ── the command line ──────────────────────────────────────────────────────────
 
+
 def _taken(argv: list[str], flag: str) -> tuple[bool, str | None]:
     """``flag`` and the value after it, taken out of ``argv``: whether the flag was given, and its value. The
     value is None when nothing follows the flag, and ``argv`` is then left as it was."""
@@ -450,7 +463,7 @@ def _taken(argv: list[str], flag: str) -> tuple[bool, str | None]:
     if i + 1 >= len(argv):
         return True, None
     value = argv[i + 1]
-    del argv[i:i + 2]
+    del argv[i : i + 2]
     return True, value
 
 
@@ -462,8 +475,10 @@ def _check_said(p: Parsed, want: str | None, dossier: Path | None) -> int:
     bad = 0
     if p.new_map is not None:
         kinds = ", ".join(f"{sum(1 for d in p.new_map if d['kind'] == k)} {k}s" for k in KINDS)
-        print(f"OK: a map of {len(p.new_map)} directions ({kinds}); "
-              f"{sum(1 for d in p.new_map if d['status'] == OPEN)} open")
+        print(
+            f"OK: a map of {len(p.new_map)} directions ({kinds}); "
+            f"{sum(1 for d in p.new_map if d['status'] == OPEN)} open"
+        )
         if want is not None:
             note = length_note(p.new_map, want)
             if note:
@@ -497,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
     # generate and split take their parameters as a payload too (arbor/cli/payload.py): action, then its keys.
     if any(a == "--payload" or a.startswith("--payload=") for a in argv):
         from arbor.cli import payload
+
         expanded = payload.run_expanded(["directions", *argv], "python3 -m arbor.directions")
         if isinstance(expanded, int):
             return expanded
@@ -505,9 +521,10 @@ def main(argv: list[str] | None = None) -> int:
         return _split_main(argv[1:])
     if argv and argv[0] == "generate":
         from arbor.directions import mapgen
+
         return mapgen.main(argv[1:])
     if not argv or argv[0] != "check":
-        print(__doc__[__doc__.index("    python3 -m arbor.directions"):].rstrip())
+        print(__doc__[__doc__.index("    python3 -m arbor.directions") :].rstrip())
         return 2
     return _check_main(argv)
 
@@ -515,9 +532,11 @@ def main(argv: list[str] | None = None) -> int:
 def split_parser():
     """``python3 -m arbor.directions split``'s parser, built without parsing (arbor/cli/payload.py)."""
     import argparse
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.directions split",
-                                 description="One map's open directions in N disjoint shares, "
-                                             "one component.plan each.")
+
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.directions split",
+        description="One map's open directions in N disjoint shares, one component.plan each.",
+    )
     ap.add_argument("map", help="directions.json, a JSON list, or a DIRECTIONS line or list ('-': stdin)")
     ap.add_argument("--shares", type=int, required=True, help="how many Arbors")
     ap.add_argument("--out", help="write DIR/share-K.json; without it, JSON on stdout")
@@ -526,6 +545,7 @@ def split_parser():
 
 def _split_main(argv: list[str]) -> int:
     from arbor import component
+
     args = split_parser().parse_args(argv)
     dirs, errors = load_map(args.map)
     for e in errors:
@@ -538,7 +558,7 @@ def _split_main(argv: list[str]) -> int:
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
-    for k, share in enumerate(shares, 1):     # each must be a plan Arbor accepts
+    for k, share in enumerate(shares, 1):  # each must be a plan Arbor accepts
         bad = component.plan_entries({"component": {"plan": share}})[1]
         if bad:
             print(f"share {k}: " + "; ".join(bad), file=sys.stderr)

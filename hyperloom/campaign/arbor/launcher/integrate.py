@@ -49,7 +49,7 @@ KEPT, DROPPED, CONFLICT, UNMEASURED = "kept", "dropped", "conflict", "unmeasured
 #: An addition with a package's change, before the master could integrate one: its patches are on the record, and
 #: nothing here applies them. Measured without them it would be half a change, kept or dropped on half's numbers.
 NOT_INTEGRATED = "not_integrated"
-NOT_INTEGRATED_WHY = "a KEEP in a package does not cross to the master yet"       # what 2.82 and 2.83 wrote
+NOT_INTEGRATED_WHY = "a KEEP in a package does not cross to the master yet"  # what 2.82 and 2.83 wrote
 #: Why the master cannot integrate an addition's package at all (the entry's ``because``): nothing here builds its
 #: libraries; the worker's patch starts from another tree than this round's kept tree for the package; or the
 #: master's config tracks no such package.
@@ -99,17 +99,19 @@ def merge(container: str, root: str, add: dict, message: str) -> str | dict:
     before = ws.git(container, root, *_HEAD)
     patch = Path(add["patch"]).read_bytes() if add.get("patch") else b""
     if patch.strip():
-        r = ws.run_in(container, list(_APPLY), workdir=root, input=patch,
-                      capture_output=True)
+        r = ws.run_in(container, list(_APPLY), workdir=root, input=patch, capture_output=True)
         if r.returncode != 0:
-            unmerged = ws.run_in(container, list(_UNMERGED), workdir=root,
-                                 capture_output=True, text=True).stdout.split()
+            unmerged = ws.run_in(
+                container, list(_UNMERGED), workdir=root, capture_output=True, text=True
+            ).stdout.split()
             _back(container, root, before)
             detail = (r.stderr or r.stdout or b"").decode(errors=_REPLACE).strip().splitlines()
             return {"paths": unmerged, "detail": " | ".join(detail[-3:])[:400]}
-    flags = merge_flag_sets(flags_from_workspace(add.get("base_config") or {}),
-                            flags_from_workspace(ws.read_workspace_config(container, root)),
-                            flags_from_workspace(add.get("config") or {}))
+    flags = merge_flag_sets(
+        flags_from_workspace(add.get("base_config") or {}),
+        flags_from_workspace(ws.read_workspace_config(container, root)),
+        flags_from_workspace(add.get("config") or {}),
+    )
     if isinstance(flags, FlagConflict):
         _back(container, root, before)
         return {"keys": list(flags.keys), "detail": "the server flags or env clash"}
@@ -142,15 +144,22 @@ def _read_wrong(source: dict, where_: str) -> tuple[str, str] | None:
     differ from it. (the cause, the reason)"""
     got = source.get("commit")
     if not got:
-        return SOURCE_UNPINNED, (f"{where_} is no git checkout where the worker read it, so nothing says which "
-                                 f"content its candidate was made on. Make it a checkout at a commit, or take it out "
-                                 f"of the config's `pinned_sources`")
+        return SOURCE_UNPINNED, (
+            f"{where_} is no git checkout where the worker read it, so nothing says which "
+            f"content its candidate was made on. Make it a checkout at a commit, or take it out "
+            f"of the config's `pinned_sources`"
+        )
     if source.get("clean") is not True:
-        how = ("had tracked files that differ from its commit" if source.get("clean") is False
-               else "could not be compared with its commit")
-        return SOURCE_CHANGED, (f"{where_} {how} ({str(got)[:10]}) where "
-                                f"the worker read it: its candidate was made on content that is in no commit. "
-                                f"Commit it there, or put the checkout back at its commit, and deal the round again")
+        how = (
+            "had tracked files that differ from its commit"
+            if source.get("clean") is False
+            else "could not be compared with its commit"
+        )
+        return SOURCE_CHANGED, (
+            f"{where_} {how} ({str(got)[:10]}) where "
+            f"the worker read it: its candidate was made on content that is in no commit. "
+            f"Commit it there, or put the checkout back at its commit, and deal the round again"
+        )
     return None
 
 
@@ -159,18 +168,24 @@ def _base_wrong(source: dict, where_: str, recorded: dict) -> tuple[str, str] | 
     recorded no commit, another one, or changed files. (the cause, the reason)"""
     got, want = source.get("commit"), recorded.get("commit")
     if not want:
-        return SOURCE_UNRECORDED, (f"the round's base recorded no commit for {where_}: the master's config and the "
-                                   f"slot's disagree about the pinned sources, or the master's copy is no checkout. "
-                                   f"Name it in the campaign's config and deal the round again")
+        return SOURCE_UNRECORDED, (
+            f"the round's base recorded no commit for {where_}: the master's config and the "
+            f"slot's disagree about the pinned sources, or the master's copy is no checkout. "
+            f"Name it in the campaign's config and deal the round again"
+        )
     if want != got:
-        return SOURCE_MOVED, (f"{where_} stood at {str(got)[:10]} where the worker read it, and at "
-                              f"{str(want)[:10]} in the round's base: the candidate was made on another commit "
-                              f"than the master would measure it on. Bring the two to one commit and deal the "
-                              f"round again")
+        return SOURCE_MOVED, (
+            f"{where_} stood at {str(got)[:10]} where the worker read it, and at "
+            f"{str(want)[:10]} in the round's base: the candidate was made on another commit "
+            f"than the master would measure it on. Bring the two to one commit and deal the "
+            f"round again"
+        )
     if recorded.get("clean") is False:
-        return SOURCE_CHANGED, (f"{where_} had tracked files that differ from its commit ({str(want)[:10]}) in the "
-                                f"round's base: the master's copy held content that is in no commit. Commit it "
-                                f"there, or put the checkout back at its commit, and deal the round again")
+        return SOURCE_CHANGED, (
+            f"{where_} had tracked files that differ from its commit ({str(want)[:10]}) in the "
+            f"round's base: the master's copy held content that is in no commit. Commit it "
+            f"there, or put the checkout back at its commit, and deal the round again"
+        )
     return None
 
 
@@ -180,15 +195,19 @@ def _now_wrong(source: dict, where_: str, stands: dict) -> tuple[str, str] | Non
     got = source.get("commit")
     if stands.get("commit") != got:
         at = str(stands["commit"])[:10] if stands.get("commit") else "no commit"
-        return SOURCE_MOVED, (f"{where_} stood at {str(got)[:10]} where the worker read it, and stands at {at} "
-                              f"in the master's container now, as the addition would be measured: the A/B would "
-                              f"serve another commit than the candidate was made on. Put the checkout back at "
-                              f"{str(got)[:10]} and start the integration again, or deal the round again")
+        return SOURCE_MOVED, (
+            f"{where_} stood at {str(got)[:10]} where the worker read it, and stands at {at} "
+            f"in the master's container now, as the addition would be measured: the A/B would "
+            f"serve another commit than the candidate was made on. Put the checkout back at "
+            f"{str(got)[:10]} and start the integration again, or deal the round again"
+        )
     if stands.get("clean") is not True:
-        return SOURCE_CHANGED, (f"{where_} has tracked files that differ from its commit ({str(got)[:10]}) in the "
-                                f"master's container now, or cannot be compared with it: the A/B would serve "
-                                f"content that is in no commit. Put the checkout back at its commit and start the "
-                                f"integration again")
+        return SOURCE_CHANGED, (
+            f"{where_} has tracked files that differ from its commit ({str(got)[:10]}) in the "
+            f"master's container now, or cannot be compared with it: the A/B would serve "
+            f"content that is in no commit. Put the checkout back at its commit and start the "
+            f"integration again"
+        )
     return None
 
 
@@ -210,8 +229,11 @@ def cannot_for_sources(base: dict, add: dict, now: dict | None = None) -> dict |
     for source in add.get("sources") or []:
         name = str(source.get("name"))
         where_ = f"the pinned source {name!r} ({source.get('path')})"
-        wrong = (_read_wrong(source, where_) or _base_wrong(source, where_, recorded.get(name) or {})
-                 or (_now_wrong(source, where_, now.get(name) or {}) if now is not None else None))
+        wrong = (
+            _read_wrong(source, where_)
+            or _base_wrong(source, where_, recorded.get(name) or {})
+            or (_now_wrong(source, where_, now.get(name) or {}) if now is not None else None)
+        )
         if wrong:
             return {"because": wrong[0], "source": name, "reason": wrong[1]}
     return None
@@ -230,8 +252,12 @@ def _moved_since(read: list[dict], now: dict) -> dict | None:
     for source in read or []:
         stands = now.get(str(source.get("name"))) or {}
         if stands.get("commit") != source.get("commit") or stands.get("clean") is not True:
-            return {"name": source.get("name"), "was": source.get("commit"), "is": stands.get("commit"),
-                    "clean": stands.get("clean")}
+            return {
+                "name": source.get("name"),
+                "was": source.get("commit"),
+                "is": stands.get("commit"),
+                "clean": stands.get("clean"),
+            }
     return None
 
 
@@ -264,35 +290,50 @@ def cannot(config: dict, session_dir, round_no: int, add: dict, now: dict | None
         name = str(entry.get("name"))
         package = tracked.get(name)
         if package is None:
-            return {"because": UNTRACKED, "package": name,
-                    "reason": f"the worker kept a change in the package {name!r}, and the master's config tracks no "
-                              f"such package. The master's `editable_packages` and the slot's disagree: name the "
-                              f"package in the campaign's config, or take it out of the slots'"}
+            return {
+                "because": UNTRACKED,
+                "package": name,
+                "reason": f"the worker kept a change in the package {name!r}, and the master's config tracks no "
+                f"such package. The master's `editable_packages` and the slot's disagree: name the "
+                f"package in the campaign's config, or take it out of the slots'",
+            }
         want, got = kept_trees.get(name), entry.get("base_tree")
         if not want or not got:
             # A record from before the check existed. A three-way merge that applies is no proof of the base it
             # was made against, and a kept patch cannot be taken back by a later round: not integrated, once.
-            return {"because": UNCHECKED, "package": name,
-                    "reason": f"the worker's change to the package {name!r} cannot be held to this round's base: "
-                              + ("the addition's record has no `base_tree`" if not got else
-                                 "the round's base record has no `kept_tree` for it")
-                              + ", so it was written before `arbor.host` 2.83. Deal the round again with this "
-                                "version on both sides"}
+            return {
+                "because": UNCHECKED,
+                "package": name,
+                "reason": f"the worker's change to the package {name!r} cannot be held to this round's base: "
+                + (
+                    "the addition's record has no `base_tree`"
+                    if not got
+                    else "the round's base record has no `kept_tree` for it"
+                )
+                + ", so it was written before `arbor.host` 2.83. Deal the round again with this "
+                "version on both sides",
+            }
         if want != got:
-            return {"because": OTHER_TREE, "package": name,
-                    "reason": f"the worker's change to the package {name!r} starts from another tree "
-                              f"({str(got)[:10]}) than this round's kept tree for it ({str(want)[:10]}): it was "
-                              f"made against another base than this round's. Deal the round again from this base"}
+            return {
+                "because": OTHER_TREE,
+                "package": name,
+                "reason": f"the worker's change to the package {name!r} starts from another tree "
+                f"({str(got)[:10]}) than this round's kept tree for it ({str(want)[:10]}): it was "
+                f"made against another base than this round's. Deal the round again from this base",
+            }
         if package.get("rebuild"):
             built_from = slots._compiled(package, _changed(_patch_of(entry) or b""))
             if built_from:
-                return {"because": NO_BUILDER, "package": name,
-                        "reason": f"the package {name!r} has a `rebuild` command, and the worker's change touches "
-                                  f"what its libraries are built from ({', '.join(built_from[:3])}"
-                                  f"{', ...' if len(built_from) > 3 else ''}): nothing in Arbor runs that command, "
-                                  f"so the change would be measured on the kept libraries. State the package's "
-                                  f"`sources` and `built_into` and drop `rebuild`, if it builds what is missing "
-                                  f"at its first use; or run this package's work without dealt workers"}
+                return {
+                    "because": NO_BUILDER,
+                    "package": name,
+                    "reason": f"the package {name!r} has a `rebuild` command, and the worker's change touches "
+                    f"what its libraries are built from ({', '.join(built_from[:3])}"
+                    f"{', ...' if len(built_from) > 3 else ''}): nothing in Arbor runs that command, "
+                    f"so the change would be measured on the kept libraries. State the package's "
+                    f"`sources` and `built_into` and drop `rebuild`, if it builds what is missing "
+                    f"at its first use; or run this package's work without dealt workers",
+                }
     return None
 
 
@@ -322,11 +363,11 @@ def merge_packages(container: str, config: dict, add: dict, message: str) -> dic
             return {"paths": [], "tree": name, "detail": f"its patch cannot be read ({entry.get('patch')})"}
         if not patch.strip():
             continue
-        r = ws.run_in(container, list(_APPLY), workdir=path, input=patch,
-                      capture_output=True)
+        r = ws.run_in(container, list(_APPLY), workdir=path, input=patch, capture_output=True)
         if r.returncode != 0:
-            unmerged = ws.run_in(container, list(_UNMERGED), workdir=path,
-                                 capture_output=True, text=True).stdout.split()
+            unmerged = ws.run_in(
+                container, list(_UNMERGED), workdir=path, capture_output=True, text=True
+            ).stdout.split()
             _git(container, path, *_HARD_RESET, before)
             _git(container, path, *_CLEAN)
             undo()
@@ -366,8 +407,10 @@ def _settle_packages(container: str, config: dict, order: str, made: dict, keep:
             log.debug("a kept package's libraries could not be removed", exc_info=True)
             for path, at in made.items():
                 _git(container, path, *_HARD_RESET, at["before"], check=False)
-            return (f"the libraries of {lib} could not be removed ({str(exc)[:160]}): they are built from the "
-                    f"earlier sources")
+            return (
+                f"the libraries of {lib} could not be removed ({str(exc)[:160]}): they are built from the "
+                f"earlier sources"
+            )
     return None
 
 
@@ -405,23 +448,33 @@ def _move_kept(container: str, config: dict, session_dir, round_no: int, entry: 
     moves (``kept.ensure`` makes it). Neither failing undoes the keep, as for a pass that cannot capture."""
     from arbor.execute import kept as _kept
     from arbor.execute import packages as _packages
+
     try:
         if _kept.load(session_dir) is not None:
             # Moved, not recorded as a gate's verdict: the A/B's arms are put back by now, and this is done
             # again when a round is taken up after a kill, so no gate has just measured what stands here.
-            _kept.move(container, config, session_dir,
-                       _kept.Point(int(entry.get("iteration") or 0), "KEEP",
-                                   f"integrate round {round_no}, order {entry['order']}"))
+            _kept.move(
+                container,
+                config,
+                session_dir,
+                _kept.Point(
+                    int(entry.get("iteration") or 0), "KEEP", f"integrate round {round_no}, order {entry['order']}"
+                ),
+            )
     except Exception as exc:  # the next pass's refresh moves it
         log.debug("the kept record could not be moved to an integrated order's commits", exc_info=True)
-        print(f"[arbor] Integrate: the kept record could not be moved to order {entry['order']}'s commits "
-              f"({str(exc)[:160]}): the master's next pass moves it")
+        print(
+            f"[arbor] Integrate: the kept record could not be moved to order {entry['order']}'s commits "
+            f"({str(exc)[:160]}): the master's next pass moves it"
+        )
     try:
         _packages.capture(container, config, session_dir)
     except Exception as exc:  # the keep stands; the next capture takes it
         log.debug("the kept packages' files could not be captured for the next container", exc_info=True)
-        print(f"[arbor] Integrate: the kept packages' files could not be captured for the next container "
-              f"({str(exc)[:200]}): the next KEEP's capture takes them")
+        print(
+            f"[arbor] Integrate: the kept packages' files could not be captured for the next container "
+            f"({str(exc)[:200]}): the next KEEP's capture takes them"
+        )
 
 
 def _unsettle(session_dir, add: dict, why: str) -> list[str]:
@@ -434,11 +487,16 @@ def _unsettle(session_dir, add: dict, why: str) -> list[str]:
         return []
     marked = []
     for d in doc.get("directions") or []:
-        if d.get("id") in (add.get("directions") or []) and d.get("status") != directions.OPEN \
-                and d.get("closed_by") == add.get("order"):
+        if (
+            d.get("id") in (add.get("directions") or [])
+            and d.get("status") != directions.OPEN
+            and d.get("closed_by") == add.get("order")
+        ):
             d["unsettled"] = True
-            d["why"] = (f"{d.get('why') or ''} [its addition was not measured at the integration ({why}): the next "
-                        f"map may deal it again]").strip()
+            d["why"] = (
+                f"{d.get('why') or ''} [its addition was not measured at the integration ({why}): the next "
+                f"map may deal it again]"
+            ).strip()
             marked.append(d["id"])
     if marked:
         directions.save(session_dir, doc)
@@ -453,18 +511,24 @@ def _book(session_dir, entry: dict, add: dict) -> None:
     state = CampaignState.load(path)
     # Booked once. A run can stop between the record's outcome and this row, or between this row and the record's
     # iteration: either way the next run finds the outcome and comes here again, and the row that is there stands.
-    was = next((r for r in state.lessons if isinstance(r, dict)
-                and (r.get("integration") or {}).get("order") == add["order"]), None)
+    was = next(
+        (r for r in state.lessons if isinstance(r, dict) and (r.get("integration") or {}).get("order") == add["order"]),
+        None,
+    )
     if was is not None:
         if was.get("decision") != "NOTE":
             entry["iteration"] = was.get("iteration")
         return
     n = state.iteration + 1
     cites = ", ".join(add.get("directions") or [])
-    change = (f"integrate order {add['order']} ({cites})"
-              + (f": {'; '.join(add['keeps'])}" if add.get("keeps") else ""))[:400]
-    note = {k: entry.get(k) for k in ("order", "outcome", "commit", "verdict", "ab", "because", "package", "source")
-            if entry.get(k) is not None}
+    change = (
+        f"integrate order {add['order']} ({cites})" + (f": {'; '.join(add['keeps'])}" if add.get("keeps") else "")
+    )[:400]
+    note = {
+        k: entry.get(k)
+        for k in ("order", "outcome", "commit", "verdict", "ab", "because", "package", "source")
+        if entry.get(k) is not None
+    }
     said = Recorded(iteration=n, change=change, tier=state.tier)
     if entry["outcome"] == KEPT:
         state.iteration_notes = {"integration": note}
@@ -475,6 +539,7 @@ def _book(session_dir, entry: dict, add: dict) -> None:
     elif entry["outcome"] == UNMEASURED:
         # The measurement failed, not the addition (arbor/outcome.py): nothing is booked against it.
         from arbor import outcome
+
         out = outcome.classify(outcome.Obs("measure", outcome.BENCH_FAILED, liveness=outcome.UNASKED))
         state.iteration_notes = {"integration": note, "cause": out.cause, "by": out.by}
         state.record_invalid(replace(said, reason=f"{entry['outcome']}: {entry['reason']}"))
@@ -484,9 +549,16 @@ def _book(session_dir, entry: dict, add: dict) -> None:
         state.record_revert(replace(said, metric=entry["metric"], reason=f"{entry['outcome']}: {entry['reason']}"))
         entry["iteration"] = n
     else:
-        state.lessons.append({"iteration": state.iteration, "decision": "NOTE", "change": change,
-                              "reason": f"{entry['outcome']}: {entry['reason']}", "integration": note,
-                              "ts": time.time()})
+        state.lessons.append(
+            {
+                "iteration": state.iteration,
+                "decision": "NOTE",
+                "change": change,
+                "reason": f"{entry['outcome']}: {entry['reason']}",
+                "integration": note,
+                "ts": time.time(),
+            }
+        )
     state.save(path)
 
 
@@ -495,6 +567,7 @@ class Measuring:
     """How a round's additions are measured: ``deadline``, by when; ``ab_run``, what stands in for ``arbor.ab.run``
     (its signature: the config's path, the folder it writes to, the deadline, and one ``arbor.ab.Asked``);
     ``rounds``, the measured pairs of each A/B, its default when None."""
+
     deadline: float
     ab_run: object = None
     rounds: int | None = None
@@ -504,6 +577,7 @@ class Measuring:
 class _Round:
     """One integration as its steps see it: the config and where it was read from, the master's session, the
     round, the record being written (``doc``, changed in place) and how the additions are measured."""
+
     config_path: object
     config: dict
     session_dir: object
@@ -525,6 +599,7 @@ class _Merged:
     """What merging an addition gave: the workspace's commit (``made``: a dict says why it does not merge, None
     that it was not tried), each package's tree it went on (``in_trees``), the pinned sources as the master's
     container held them just before (``now``), and why the master cannot integrate it at all (``unable``)."""
+
     made: object
     in_trees: dict
     now: dict | None
@@ -536,7 +611,7 @@ def _booked_before(r: _Round, entry: dict, add: dict) -> None:
     booked now if a stop came between the two."""
     _book(r.session_dir, entry, add)
     if entry.get("outcome") == KEPT and entry.get("packages"):
-        _move_kept(r.container, r.config, r.session_dir, r.round_no, entry)     # cut before it was
+        _move_kept(r.container, r.config, r.session_dir, r.round_no, entry)  # cut before it was
     _save(r.session_dir, r.round_no, r.doc)
 
 
@@ -545,10 +620,10 @@ def _entry_of(r: _Round, add: dict) -> dict:
     before = ws.git(r.container, r.root, *_HEAD)
     entry = {"order": add["order"], "directions": add.get("directions") or [], "before": before}
     stale = next((e for e in r.doc["additions"] if e["order"] == add["order"]), None)
-    if stale and stale.get("commit") == before:          # a run that stopped mid-A/B: from the tree before it
+    if stale and stale.get("commit") == before:  # a run that stopped mid-A/B: from the tree before it
         _back(r.container, r.root, stale["before"])
         if add.get("packages"):
-            _packages_back(r.container, r.config, r.session_dir)     # or inside the packages' merge
+            _packages_back(r.container, r.config, r.session_dir)  # or inside the packages' merge
         entry["before"] = stale["before"]
     r.doc["additions"] = [e for e in r.doc["additions"] if e["order"] != add["order"]] + [entry]
     return entry
@@ -558,8 +633,7 @@ def _as_the_one_before(r: _Round, entry: dict, add: dict, same_end: str) -> None
     """An earlier addition's A/B found the bench dividing by another GPU count than its server ran on. That is the
     config's, not an addition's: this one's A/B would boot, replay and end the same. Its reason says so; the
     record's entry keeps its fields (its schema is the contract's)."""
-    entry.update(outcome=UNMEASURED, metric=None,
-                 reason=f"not measured, as the addition before it: {same_end}")
+    entry.update(outcome=UNMEASURED, metric=None, reason=f"not measured, as the addition before it: {same_end}")
     _unsettle(r.session_dir, add, entry["reason"])
     _save(r.session_dir, r.round_no, r.doc)
     _book(r.session_dir, entry, add)
@@ -575,8 +649,9 @@ def _merged(r: _Round, add: dict, entry: dict) -> _Merged:
     # A pinned source is read again here, in the master's container, just before the merge: the base's record
     # and the addition's are both of the past, and the A/B serves whatever the checkout holds now.
     now = _sources_now(r.config, r.container) if add.get("sources") else None
-    unable = (cannot(r.config, r.session_dir, r.round_no, add, now)
-              if add.get("packages") or add.get("sources") else None)
+    unable = (
+        cannot(r.config, r.session_dir, r.round_no, add, now) if add.get("packages") or add.get("sources") else None
+    )
     made = None if unable else merge(r.container, r.root, add, message)
     in_trees: dict = {}
     if made is not None and not isinstance(made, dict) and add.get("packages"):
@@ -589,7 +664,7 @@ def _merged(r: _Round, add: dict, entry: dict) -> _Merged:
         if "trees" in got:
             in_trees = got["trees"]
         else:
-            _back(r.container, r.root, entry["before"])            # the workspace's part comes off with it
+            _back(r.container, r.root, entry["before"])  # the workspace's part comes off with it
             entry.pop("commit", None)
             made = got
     return _Merged(made, in_trees, now, unable)
@@ -600,13 +675,22 @@ def _not_measured(r: _Round, add: dict, entry: dict, merged: _Merged) -> None:
     merge."""
     unable, made = merged.unable, merged.made
     if unable:
-        entry.update(outcome=NOT_INTEGRATED, metric=None, reason=unable["reason"], because=unable["because"],
-                     **{k: unable[k] for k in ("package", "source") if k in unable})
+        entry.update(
+            outcome=NOT_INTEGRATED,
+            metric=None,
+            reason=unable["reason"],
+            because=unable["because"],
+            **{k: unable[k] for k in ("package", "source") if k in unable},
+        )
         _unsettle(r.session_dir, add, entry["reason"])
     else:
-        entry.update(outcome=CONFLICT, conflict=made, metric=None,
-                     reason=f"does not merge{' in the package ' + made['tree'] if made.get('tree') else ''}: "
-                            f"{', '.join(made.get('paths') or made.get('keys') or [])} ({made['detail']})")
+        entry.update(
+            outcome=CONFLICT,
+            conflict=made,
+            metric=None,
+            reason=f"does not merge{' in the package ' + made['tree'] if made.get('tree') else ''}: "
+            f"{', '.join(made.get('paths') or made.get('keys') or [])} ({made['detail']})",
+        )
 
 
 def _ab_of(r: _Round, k: int, add: dict, entry: dict, merged: _Merged) -> tuple[dict, int]:
@@ -617,26 +701,44 @@ def _ab_of(r: _Round, k: int, add: dict, entry: dict, merged: _Merged) -> tuple[
     made, in_trees, now = merged.made, merged.in_trees, merged.now
     entry["commit"] = made
     if in_trees:
-        entry["packages"] = [{"name": at["name"], "path": path, "before": at["before"],
-                              "commit": at["commit"]} for path, at in in_trees.items()]
+        entry["packages"] = [
+            {"name": at["name"], "path": path, "before": at["before"], "commit": at["commit"]}
+            for path, at in in_trees.items()
+        ]
     if add.get("sources"):
         # What the candidate read and no patch carries: the commit of each as the master's container held
         # it just before the merge, which the check above held to the worker's and to the round's base.
-        entry["sources"] = [{"name": s["name"], "path": s.get("path"),
-                             "commit": (now.get(str(s["name"])) or {}).get("commit")}
-                            for s in add["sources"]]
+        entry["sources"] = [
+            {"name": s["name"], "path": s.get("path"), "commit": (now.get(str(s["name"])) or {}).get("commit")}
+            for s in add["sources"]
+        ]
     _save(r.session_dir, r.round_no, r.doc)
     out = where(r.session_dir, r.round_no) / f"{k:02d}-{add['order']}"
     # Each arm is the workspace's commit and every package's: the base arm at the kept point, with the
     # libraries built from it; the candidate arm at the addition's commits, built once (execute/arms.py).
-    arms = {"arms": {"base": {path: at["before"] for path, at in in_trees.items()},
-                     "current": {path: at["commit"] for path, at in in_trees.items()}}} if in_trees else {}
+    arms = (
+        {
+            "arms": {
+                "base": {path: at["before"] for path, at in in_trees.items()},
+                "current": {path: at["commit"] for path, at in in_trees.items()},
+            }
+        }
+        if in_trees
+        else {}
+    )
     rounds = r.measuring.rounds
-    summary, rc = (r.measuring.ab_run or ab.run)(str(r.config_path), out, r.measuring.deadline, ab.Asked(
-        base=entry["before"], current=made, **({"rounds": int(rounds)} if rounds else {}), **arms))
-    entry.update(ab=str(out), verdict=summary.get("verdict"), metric=summary.get("current_mean"),
-                 reason=f"{summary.get('verdict')}, gain {summary.get('gain')} "
-                        f"({summary.get('reason', '')})".replace(" ()", ""))
+    summary, rc = (r.measuring.ab_run or ab.run)(
+        str(r.config_path),
+        out,
+        r.measuring.deadline,
+        ab.Asked(base=entry["before"], current=made, **({"rounds": int(rounds)} if rounds else {}), **arms),
+    )
+    entry.update(
+        ab=str(out),
+        verdict=summary.get("verdict"),
+        metric=summary.get("current_mean"),
+        reason=f"{summary.get('verdict')}, gain {summary.get('gain')} ({summary.get('reason', '')})".replace(" ()", ""),
+    )
     return summary, rc
 
 
@@ -652,14 +754,19 @@ def _moved_while(r: _Round, entry: dict, summary: dict) -> dict:
     """The A/B's summary, made ``incomplete`` when a pinned source moved while it ran: its arms did not all serve
     the commit the entry names, so the verdict is of no one tree. The addition is not measured, whatever the A/B
     said."""
-    moved = (_moved_since(entry.get("sources"), _sources_now(r.config, r.container))
-             if entry.get("sources") and summary.get("verdict") != _INCOMPLETE else None)
+    moved = (
+        _moved_since(entry.get("sources"), _sources_now(r.config, r.container))
+        if entry.get("sources") and summary.get("verdict") != _INCOMPLETE
+        else None
+    )
     if not moved:
         return summary
     at = str(moved["is"])[:10] if moved.get("is") else "no commit"
-    said = (f"the pinned source {moved['name']!r} moved while the A/B ran (from {str(moved['was'])[:10]} "
-            f"to {at}{'' if moved.get('clean') is not False else ', with changed tracked files'}): its "
-            f"verdict ({summary.get('verdict')}) is of no one tree")
+    said = (
+        f"the pinned source {moved['name']!r} moved while the A/B ran (from {str(moved['was'])[:10]} "
+        f"to {at}{'' if moved.get('clean') is not False else ', with changed tracked files'}): its "
+        f"verdict ({summary.get('verdict')}) is of no one tree"
+    )
     entry.update(verdict=_INCOMPLETE, reason=f"incomplete ({said})")
     return {**summary, "verdict": _INCOMPLETE, "reason": said}
 
@@ -695,15 +802,20 @@ def _measured(r: _Round, k: int, add: dict, entry: dict, merged: _Merged) -> tup
         return True, None
     summary = _moved_while(r, entry, summary)
     if merged.in_trees:
-        broken = _settle_packages(r.container, r.config, add["order"], merged.in_trees,
-                                  keep=summary.get("verdict") == "confirmed")
+        broken = _settle_packages(
+            r.container, r.config, add["order"], merged.in_trees, keep=summary.get("verdict") == "confirmed"
+        )
         if broken:
             # The A/B confirmed it and the keep could not be completed: nothing of it stays, and the run
             # stops, as when a tree cannot be put back. Measuring on would be on that package's old
             # libraries.
             _back(r.container, r.root, entry["before"])
-            _stopped(r, entry, f"confirmed by the A/B, and the keep could not be completed: "
-                               f"{broken}. The addition was taken off again")
+            _stopped(
+                r,
+                entry,
+                f"confirmed by the A/B, and the keep could not be completed: "
+                f"{broken}. The addition was taken off again",
+            )
             return True, None
     return False, _outcome(r, add, entry, summary)
 
@@ -725,11 +837,10 @@ def run(config_path, session_dir, round_no: int, additions: list[dict], measurin
     in for ``arbor.ab.run``, and the measured pairs of each A/B."""
     config = json.loads(Path(config_path).read_text(encoding=_UTF8))
     container, root = config.get("docker_container", ""), config.get("workspace_root", "")
-    doc = load(session_dir, round_no) or {"round": round_no, "base": ws.git(container, root, *_HEAD),
-                                          "additions": []}
+    doc = load(session_dir, round_no) or {"round": round_no, "base": ws.git(container, root, *_HEAD), "additions": []}
     r = _Round(config_path, config, session_dir, round_no, doc, measuring)
     done = {e["order"]: e for e in doc["additions"] if e.get("outcome")}
-    same_end = None      # why every A/B of this run ends the same, once one has said so (a bench's GPU count)
+    same_end = None  # why every A/B of this run ends the same, once one has said so (a bench's GPU count)
     for k, add in enumerate(additions, 1):
         if add["order"] in done:
             _booked_before(r, done[add["order"]], add)

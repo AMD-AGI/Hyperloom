@@ -59,6 +59,7 @@ def _find_arbor_root(start: Path) -> Path:
 
 def _load(config_path: str):
     from arbor.pack import load_campaign
+
     config_path = Path(config_path).resolve()
     arbor_root = _find_arbor_root(config_path)
     campaign = load_campaign(str(config_path), str(arbor_root))
@@ -68,6 +69,7 @@ def _load(config_path: str):
 def _require_state(session_dir: Path):
     """Load state, raising if session.json doesn't exist (missing = misconfigured path)."""
     from arbor.state import CampaignState
+
     p = session_dir / _SESSION_FILE
     if not p.exists():
         raise RuntimeError(
@@ -124,6 +126,7 @@ def _trace_mark(arbor_root: Path, args: list[str]) -> None:
     shared storage, against ten), and only a debug record said so. A mark that has not ended in time is left to
     end by itself (the tracer waits for the trace file's lock); its row carries the time the mark was made, not
     the time it was written."""
+
     def mark() -> None:
         try:
             tracer = _tracer(arbor_root)
@@ -145,8 +148,9 @@ def _seed_workspace(campaign, container: str, workspace: str) -> None:
     from arbor.execute.workspace import commit, has_changes, write_workspace_config
 
     write_workspace_config(
-        container, workspace,
-        component.seed_env(campaign.config),   # no GPU masks in component mode
+        container,
+        workspace,
+        component.seed_env(campaign.config),  # no GPU masks in component mode
         campaign.config.get("server_flags", ""),
     )
     if has_changes(container, workspace):
@@ -154,12 +158,10 @@ def _seed_workspace(campaign, container: str, workspace: str) -> None:
             commit(container, workspace, "chore: seed arbor/config.json baseline")
         except RuntimeError as e:
             if "nothing to commit" in str(e) or "no changes added" in str(e):
-                print("[arbor] No real changes to commit (submodule noise) — continuing",
-                      file=sys.stderr)
+                print("[arbor] No real changes to commit (submodule noise) — continuing", file=sys.stderr)
             else:
                 raise
-    print(f"[arbor] Seeded workspace config: {workspace}/arbor/config.json",
-          file=sys.stderr)
+    print(f"[arbor] Seeded workspace config: {workspace}/arbor/config.json", file=sys.stderr)
 
 
 def _pin_validators(campaign, state, session_dir: Path, container: str) -> None:
@@ -173,11 +175,14 @@ def _pin_validators(campaign, state, session_dir: Path, container: str) -> None:
     state.validator_digests = snapshot_digests(container, paths)
     try:
         from arbor.cli import repin
+
         repin.keep(session_dir, container, state.validator_digests)
     except Exception as exc:  # the pins are the digests; the copies only serve a later diff
         log.debug("the pinned validators' content was not kept", exc_info=True)
-        print(f"[arbor] the pinned validators' content was not kept ({exc}): a repin shows digests, no diff",
-              file=sys.stderr)
+        print(
+            f"[arbor] the pinned validators' content was not kept ({exc}): a repin shows digests, no diff",
+            file=sys.stderr,
+        )
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -189,7 +194,8 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     state = CampaignState.from_campaign(campaign)
     from arbor.cli import review
-    state.review = review.summary(session_dir)   # the approval, when the review gate ran
+
+    state.review = review.summary(session_dir)  # the approval, when the review gate ran
 
     container = campaign.config.get("docker_container", "")
     workspace = campaign.config.get("workspace_root", "")
@@ -200,6 +206,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     is_fresh = not (session_dir / _SESSION_FILE).exists()
     if container and workspace and is_fresh:
         from arbor.execute.workspace import recover_orphaned_commit
+
         recover_orphaned_commit(container, workspace, recorded_iteration=0)
 
     if container and workspace:
@@ -211,11 +218,16 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     state.save(session_dir / _SESSION_FILE)
 
-    _trace_mark(arbor_root, [
-        "session-start",
-        _SESSION_DIR_FLAG, str(session_dir),
-        _CONFIG_FLAG, str(args.config),
-    ])
+    _trace_mark(
+        arbor_root,
+        [
+            "session-start",
+            _SESSION_DIR_FLAG,
+            str(session_dir),
+            _CONFIG_FLAG,
+            str(args.config),
+        ],
+    )
 
     print(f"[arbor] Campaign initialized: {campaign.identity}", file=sys.stderr)
     print(f"[arbor] Session dir: {session_dir}", file=sys.stderr)
@@ -258,19 +270,23 @@ def _escalate(args: argparse.Namespace, campaign, state, session_dir: Path, arbo
     key_before = state.map_tier_key
     started = directions.start_tier(campaign, state, levels or None)
     if started:
-        print(f"[arbor] Map: the round starts at tier {state.tier}, its top-ranked open direction's",
-              file=sys.stderr)
+        print(f"[arbor] Map: the round starts at tier {state.tier}, its top-ranked open direction's", file=sys.stderr)
     if started or state.map_tier_key != key_before:
         state.save(session_dir / _SESSION_FILE)
     escalation = state.check_escalation(levels)
     if escalation:
         state.apply_escalation(escalation)
         state.save(session_dir / _SESSION_FILE)  # save before anything that can raise
-        _trace_mark(arbor_root, [
-            "escalation",
-            _ITER_FLAG, str(args.iter or state.iteration),
-            "--null-streak", str(state.null_streak),
-        ])
+        _trace_mark(
+            arbor_root,
+            [
+                "escalation",
+                _ITER_FLAG,
+                str(args.iter or state.iteration),
+                "--null-streak",
+                str(state.null_streak),
+            ],
+        )
         print(f"[arbor] Escalation: {state.tier} (forced)", file=sys.stderr)
     return escalation
 
@@ -299,6 +315,7 @@ def cmd_begin(args: argparse.Namespace) -> int:
     # The map first (arbor/directions/): a new map round resets the streaks
     # escalation reads, and a map that stops the campaign stops it here.
     from arbor import directions
+
     if _map_ends_begin(directions.advance(campaign, state, session_dir), state, session_dir):
         return 0
 
@@ -312,9 +329,10 @@ def cmd_begin(args: argparse.Namespace) -> int:
         state.save(session_dir / _SESSION_FILE)
 
     print(program)
-    print(f"[arbor] iter={state.iteration} tier={state.tier} "
-          f"best={state.best_metric} null_streak={state.null_streak}",
-          file=sys.stderr)
+    print(
+        f"[arbor] iter={state.iteration} tier={state.tier} best={state.best_metric} null_streak={state.null_streak}",
+        file=sys.stderr,
+    )
     return 0
 
 
@@ -322,6 +340,7 @@ def _cause(state, seen):
     """The row about to be recorded says its cause and whose fault it is: ``seen`` is the observation, or the outcome
     the gate already has for it (arbor/outcome.py). The outcome."""
     from arbor import outcome as oc
+
     out = oc.classify(seen) if isinstance(seen, oc.Obs) else seen
     state.iteration_notes["cause"], state.iteration_notes["by"] = out.cause, out.by
     return out
@@ -329,8 +348,7 @@ def _cause(state, seen):
 
 def _answer_revert(state, reason: str, said: str) -> None:
     """A REVERT that the gate never judged: its answer for the caller, and the line a person reads."""
-    out = {"decision": _REVERT, "metric_value": 0.0, "delta_pct": 0.0,
-           "reason": reason, "best": state.best_metric}
+    out = {"decision": _REVERT, "metric_value": 0.0, "delta_pct": 0.0, "reason": reason, "best": state.best_metric}
     print(json.dumps(out))
     print(f"[arbor] REVERT: {said}", file=sys.stderr)
 
@@ -342,6 +360,7 @@ def _no_change(args: argparse.Namespace, state, session_dir: Path, arbor_root: P
     from arbor import outcome as oc
     from arbor.execute.workspace import git as _git
     from arbor.state import Recorded
+
     try:
         last_msg = _git(args.container, args.workspace, "log", "-1", "--format=%s")
     except RuntimeError:
@@ -354,20 +373,35 @@ def _no_change(args: argparse.Namespace, state, session_dir: Path, arbor_root: P
         return False
     metric_for_revert = state.best_metric if state.best_metric is not None else 0.0
     _cause(state, oc.Obs("propose", oc.NO_CHANGE, candidate=False))
-    state.record_revert(Recorded(
-        iteration=args.iter, metric=metric_for_revert,
-        change=args.change, tier=tier,
-        reason="no changes in workspace — agent made no diff", no_candidate=True,
-    ))
+    state.record_revert(
+        Recorded(
+            iteration=args.iter,
+            metric=metric_for_revert,
+            change=args.change,
+            tier=tier,
+            reason="no changes in workspace — agent made no diff",
+            no_candidate=True,
+        )
+    )
     state.save(session_dir / _SESSION_FILE)
-    _trace_mark(arbor_root, [
-        _GATE, _ITER_FLAG, str(args.iter),
-        "--decision", _REVERT,
-        "--metric-value", str(metric_for_revert),
-        "--delta-pct", "0",
-        "--correctness", "pass",
-        _CHANGE_FLAG, args.change,
-    ])
+    _trace_mark(
+        arbor_root,
+        [
+            _GATE,
+            _ITER_FLAG,
+            str(args.iter),
+            "--decision",
+            _REVERT,
+            "--metric-value",
+            str(metric_for_revert),
+            "--delta-pct",
+            "0",
+            "--correctness",
+            "pass",
+            _CHANGE_FLAG,
+            args.change,
+        ],
+    )
     _answer_revert(state, "no changes", "no changes in workspace")
     return True
 
@@ -389,10 +423,15 @@ def _out_of_scope(args: argparse.Namespace, state, session_dir: Path, tier: str)
     metric_for_revert = state.best_metric if state.best_metric is not None else 0.0
     reason = f"scope violation — edits outside workspace: {', '.join(escaped)}"
     _cause(state, oc.Obs("admit", oc.RULE))
-    state.record_revert(Recorded(
-        iteration=args.iter, metric=metric_for_revert,
-        change=args.change, tier=tier, reason=reason,
-    ))
+    state.record_revert(
+        Recorded(
+            iteration=args.iter,
+            metric=metric_for_revert,
+            change=args.change,
+            tier=tier,
+            reason=reason,
+        )
+    )
     state.save(session_dir / _SESSION_FILE)
     revert(args.container, args.workspace)
     _answer_revert(state, reason, reason)
@@ -414,7 +453,10 @@ def _gate_or_revert(args: argparse.Namespace, campaign, state, session_dir: Path
 
     try:
         return run_full_gate(
-            campaign, state, str(session_dir), args.iter,
+            campaign,
+            state,
+            str(session_dir),
+            args.iter,
             reported_metric=reported_metric,
         )
     except Exception as gate_exc:
@@ -438,12 +480,19 @@ def _book_keep(args: argparse.Namespace, state, result, iter_dir: Path, tier: st
         save_patch(args.container, args.workspace, str(iter_dir / "patch.diff"))
     except Exception as patch_exc:  # archiving the patch never overturns the verdict
         log.debug("the kept change's patch was not archived", exc_info=True)
-        print(f"[arbor] WARNING: save_patch failed: {patch_exc} — keeping KEEP; patch archival does not affect "
-              f"the verdict", file=sys.stderr)
-    state.record_keep(Recorded(
-        iteration=args.iter, metric=result.metric_value,
-        change=args.change, tier=tier,
-    ))
+        print(
+            f"[arbor] WARNING: save_patch failed: {patch_exc} — keeping KEEP; patch archival does not affect "
+            f"the verdict",
+            file=sys.stderr,
+        )
+    state.record_keep(
+        Recorded(
+            iteration=args.iter,
+            metric=result.metric_value,
+            change=args.change,
+            tier=tier,
+        )
+    )
 
 
 def _book_invalid(args: argparse.Namespace, state, result, out, tier: str) -> None:
@@ -454,10 +503,14 @@ def _book_invalid(args: argparse.Namespace, state, result, out, tier: str) -> No
     from arbor.state import Recorded
 
     streak = state.invalid_streak
-    state.record_invalid(Recorded(
-        iteration=args.iter, change=args.change, tier=tier,
-        reason=result.reason,
-    ))
+    state.record_invalid(
+        Recorded(
+            iteration=args.iter,
+            change=args.change,
+            tier=tier,
+            reason=result.reason,
+        )
+    )
     if out.streak == oc.HOLD:
         state.invalid_streak = streak
 
@@ -467,10 +520,15 @@ def _book_revert(args: argparse.Namespace, state, result, iter_dir: Path, tier: 
     from arbor.execute.workspace import revert, save_patch
     from arbor.state import Recorded
 
-    state.record_revert(Recorded(
-        iteration=args.iter, metric=result.metric_value,
-        change=args.change, tier=tier, reason=result.reason,
-    ))
+    state.record_revert(
+        Recorded(
+            iteration=args.iter,
+            metric=result.metric_value,
+            change=args.change,
+            tier=tier,
+            reason=result.reason,
+        )
+    )
     if result.revert_tree:
         # Archive the diff BEFORE reverting. The revert itself is safe — `git revert` keeps the original commit in
         # history — but that history lives only in the container, and a container lives only on one node whose
@@ -479,24 +537,29 @@ def _book_revert(args: argparse.Namespace, state, result, iter_dir: Path, tier: 
         # Best-effort on purpose: a REVERT must still revert even if the archive fails, so this never raises into
         # the control flow.
         try:
-            save_patch(args.container, args.workspace,
-                       str(iter_dir / "rejected.patch"))
+            save_patch(args.container, args.workspace, str(iter_dir / "rejected.patch"))
         except Exception as rej_exc:  # the revert goes on without the archive  # pragma: no cover
             log.debug("the rejected change's patch was not archived", exc_info=True)
-            print(f"[arbor] could not archive rejected patch: {rej_exc}",
-                  file=sys.stderr)
+            print(f"[arbor] could not archive rejected patch: {rej_exc}", file=sys.stderr)
         revert(args.container, args.workspace)
 
 
 def _mark_verdict(arbor_root: Path, args: argparse.Namespace, result) -> None:
     """The session tracer's mark of the gate's verdict."""
     mark_args = [
-        _GATE, _ITER_FLAG, str(args.iter),
-        "--decision", result.decision,
-        "--metric-value", str(result.metric_value),
-        "--delta-pct", str(result.delta_pct),
-        "--correctness", "pass" if result.correctness_passed else "fail",
-        _CHANGE_FLAG, args.change,
+        _GATE,
+        _ITER_FLAG,
+        str(args.iter),
+        "--decision",
+        result.decision,
+        "--metric-value",
+        str(result.metric_value),
+        "--delta-pct",
+        str(result.delta_pct),
+        "--correctness",
+        "pass" if result.correctness_passed else "fail",
+        _CHANGE_FLAG,
+        args.change,
     ]
     _trace_mark(arbor_root, mark_args)
 
@@ -583,8 +646,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace", required=True, help="the served tree (a git repository), as the container sees it")
     p.add_argument(_ITER_FLAG, type=int, required=True, help=ITER_HELP)
     p.add_argument(_CHANGE_FLAG, required=True, help="what the iteration changed, in one line: its commit's subject")
-    p.add_argument("--reported-metric", type=float, default=None,
-                   help="Metric value reported by the agent (skips reading bench_output.json)")
+    p.add_argument(
+        "--reported-metric",
+        type=float,
+        default=None,
+        help="Metric value reported by the agent (skips reading bench_output.json)",
+    )
     return parser
 
 

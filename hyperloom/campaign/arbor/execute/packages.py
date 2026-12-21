@@ -68,16 +68,25 @@ editable = trees.editable
 
 def image_sums(container: str):
     """A reader of the container's image: its .py digests under a path, from a throwaway container."""
-    image = subprocess.run([_DOCKER, "inspect", "--format", "{{.Image}}", container],
-                           capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    image = subprocess.run(
+        [_DOCKER, "inspect", "--format", "{{.Image}}", container],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout.strip()
 
     def read(path: str) -> dict[str, str]:
-        p = subprocess.run([_DOCKER, "run", "--rm", "--entrypoint", _BASH, image, "-c",
-                            f"cd {shlex.quote(path)} && {PY_SUMS}"],
-                           capture_output=True, text=True, timeout=900)
+        p = subprocess.run(
+            [_DOCKER, "run", "--rm", "--entrypoint", _BASH, image, "-c", f"cd {shlex.quote(path)} && {PY_SUMS}"],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
         if p.returncode != 0:
             raise RuntimeError(f"could not list the image's {path}: {p.stderr.strip()[-300:]}")
         return _sums(p.stdout)
+
     read.image = image
     return read
 
@@ -103,8 +112,11 @@ def _current(container: str, session: Path, path: str, kept: dict | None) -> dic
         listed = _sh(container, f"cd {shlex.quote(path)} && git diff --name-only --diff-filter=AMR {base} HEAD")
         more = [f"./{f}" for f in listed.splitlines() if f.strip() and f"./{f}" not in cur]
         if more:
-            cur.update(_sums(_sh(container, f"cd {shlex.quote(path)} && sha256sum -- "
-                                            + " ".join(shlex.quote(f) for f in more))))
+            cur.update(
+                _sums(
+                    _sh(container, f"cd {shlex.quote(path)} && sha256sum -- " + " ".join(shlex.quote(f) for f in more))
+                )
+            )
     # And what an earlier capture holds that is neither: a file that is not Python, kept in an earlier
     # container. A restore laid it here before this container's baseline was made (the baseline is the tree as
     # the restore left it), so the diff above no longer lists it, and the image's listing is of Python alone.
@@ -112,17 +124,28 @@ def _current(container: str, session: Path, path: str, kept: dict | None) -> dic
     # table that was kept two containers ago. One that is gone from the tree is not carried on.
     held = [f for f in ((kept or {}).get("files") or {}) if f not in cur and not f.endswith(".py")]
     if held:
-        cur.update(_sums(_sh(container, f"cd {shlex.quote(path)} && sha256sum -- "
-                                        + " ".join(shlex.quote(f) for f in held) + " 2>/dev/null; true")))
+        cur.update(
+            _sums(
+                _sh(
+                    container,
+                    f"cd {shlex.quote(path)} && sha256sum -- "
+                    + " ".join(shlex.quote(f) for f in held)
+                    + " 2>/dev/null; true",
+                )
+            )
+        )
     return cur
 
 
 def _copy_out(container: str, name: str, path: str, files: list[str], out: Path) -> None:
     """Copy ``files`` of the package ``name``, at ``path`` in the container, into the new folder ``out``."""
     out.mkdir(parents=True)
-    data = run_in(container, [_BASH, "-c", f"cd {shlex.quote(path)} && tar -cf - "
-                              + " ".join(shlex.quote(f) for f in files)],
-                  capture_output=True, timeout=CALL_SECONDS)
+    data = run_in(
+        container,
+        [_BASH, "-c", f"cd {shlex.quote(path)} && tar -cf - " + " ".join(shlex.quote(f) for f in files)],
+        capture_output=True,
+        timeout=CALL_SECONDS,
+    )
     if data.returncode != 0:
         raise RuntimeError(f"{name}: could not read {len(files)} file(s) from the container")
     subprocess.run([_TAR, "-C", str(out), "-xf", "-"], input=data.stdout, check=True, timeout=CALL_SECONDS)
@@ -151,8 +174,12 @@ def capture(container: str, config: dict, session: str | Path, pristine=None) ->
         files = sorted(f for f in cur if img.get(f) != cur[f])
         if files:
             _copy_out(container, name, path, files, tmp / name)
-        manifest[name] = {"path": path, "image": getattr(pristine, "image", None),
-                          "files": {f: cur[f] for f in files}, "added": [f for f in files if f not in img]}
+        manifest[name] = {
+            "path": path,
+            "image": getattr(pristine, "image", None),
+            "files": {f: cur[f] for f in files},
+            "added": [f for f in files if f not in img],
+        }
     shutil.rmtree(session / FILES, ignore_errors=True)
     if tmp.exists():
         os.replace(tmp, session / FILES)
@@ -176,19 +203,30 @@ def restore(container: str, session: str | Path) -> dict[str, list[str]]:
         def differ() -> list[str]:
             got = _sums(_sh(container, f"cd {shlex.quote(path)} && sha256sum -- {listed} 2>/dev/null; true"))
             return [f for f in files if got.get(f) != files[f]]
+
         bad = differ()
         if not bad:
             continue
-        data = subprocess.run([_TAR, "-C", str(session / FILES / name), "-cf", "-", *bad],
-                              capture_output=True, check=True, timeout=CALL_SECONDS).stdout
+        data = subprocess.run(
+            [_TAR, "-C", str(session / FILES / name), "-cf", "-", *bad],
+            capture_output=True,
+            check=True,
+            timeout=CALL_SECONDS,
+        ).stdout
         tar = [_TAR, "-C", path, "-xf", "-"]
-        p = subprocess.run(tar if container == HOST else [_DOCKER, "exec", "-i", container, *tar],
-                           input=data, capture_output=True, timeout=CALL_SECONDS)
+        p = subprocess.run(
+            tar if container == HOST else [_DOCKER, "exec", "-i", container, *tar],
+            input=data,
+            capture_output=True,
+            timeout=CALL_SECONDS,
+        )
         if p.returncode != 0:
             raise RuntimeError(f"{name}: could not write {len(bad)} file(s): {p.stderr.decode()[-300:]}")
         # A stale bytecode cache must not outlive its source.
-        pyc = " ".join(f"{shlex.quote(os.path.dirname(f) or '.')}/__pycache__/"
-                       f"{shlex.quote(os.path.basename(f)[:-3])}.*.pyc" for f in bad)
+        pyc = " ".join(
+            f"{shlex.quote(os.path.dirname(f) or '.')}/__pycache__/{shlex.quote(os.path.basename(f)[:-3])}.*.pyc"
+            for f in bad
+        )
         _sh(container, f"cd {shlex.quote(path)} && rm -f {pyc}")
         still = differ()
         if still:
@@ -219,8 +257,10 @@ def main(argv: list[str] | None = None) -> int:
         for name, v in manifest.items():
             n = len(v.get("files") or {})
             if put.get(name):
-                print(f"packages: WARNING: {name}: {len(put[name])} of {n} file(s) were not as the last KEEP "
-                      f"measured, restored: {', '.join(put[name][:8])} (landed_aiter.py does not rebuild them)")
+                print(
+                    f"packages: WARNING: {name}: {len(put[name])} of {n} file(s) were not as the last KEEP "
+                    f"measured, restored: {', '.join(put[name][:8])} (landed_aiter.py does not rebuild them)"
+                )
             else:
                 print(f"packages: {name}: {n} file(s) as the last KEEP measured")
         return 0

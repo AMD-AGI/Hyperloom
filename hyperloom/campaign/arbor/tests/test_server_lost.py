@@ -22,11 +22,14 @@ LOST = {"probe": [0, 0, 0], "alive": True, "signals": ["Watchdog caught collecti
 OK_BENCH = {"status": "ok", "tput": 100.0}
 
 
-@pytest.mark.parametrize("bench, correctness, what", [
-    (OK_BENCH, {"passed": False, "error": "smoke request: HTTP 000"}, "correctness: smoke request: HTTP 000"),
-    ({"status": "failed", "error": "replay stalled"}, {"passed": True}, "bench: replay stalled"),
-    ({"status": "ok", "tput": 0.0, "num_requests_successful": 0}, {"passed": True}, "bench: tput=0.0"),
-])
+@pytest.mark.parametrize(
+    "bench, correctness, what",
+    [
+        (OK_BENCH, {"passed": False, "error": "smoke request: HTTP 000"}, "correctness: smoke request: HTTP 000"),
+        ({"status": "failed", "error": "replay stalled"}, {"passed": True}, "bench: replay stalled"),
+        ({"status": "ok", "tput": 0.0, "num_requests_successful": 0}, {"passed": True}, "bench: tput=0.0"),
+    ],
+)
 def test_a_lost_server_is_the_changes_failure(bench, correctness, what) -> None:
     res = run_gate(OBJ, Reading(bench, correctness, True), Kept(90.0), Claim(claim_class="B"), Evidence(lost=LOST))
     assert res.verdict == REVERT and res.revert_tree
@@ -53,27 +56,43 @@ def _probe(monkeypatch, codes: list[int]):
 
 def test_the_server_is_asked_for_one_token_only_after_a_failure_it_explains(monkeypatch) -> None:
     calls = _probe(monkeypatch, [0, 0, 0])
-    lost = claude_loop._server_lost({}, "c", claude_loop._Results({"status": "failed", "error": "x"},
-                                                                  {"passed": True}, "tput"))
+    lost = claude_loop._server_lost(
+        {}, "c", claude_loop._Results({"status": "failed", "error": "x"}, {"passed": True}, "tput")
+    )
     assert lost == {"probe": [0, 0, 0], "alive": None, "signals": ["GPU Hang detected"]} and len(calls) == 3
     calls = _probe(monkeypatch, [0, 200, 0])
-    assert claude_loop._server_lost({}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "HTTP 000"},
-                                                                  "tput")) is None
+    assert (
+        claude_loop._server_lost(
+            {}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "HTTP 000"}, "tput")
+        )
+        is None
+    )
     assert len(calls) == 2, "an answer ends the probe: the server is there"
     calls = _probe(monkeypatch, [404, 0, 0])
-    assert claude_loop._server_lost({}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "HTTP 404"},
-                                                                  "tput")) is None, \
-        "another served name: the harness's case, as before"
+    assert (
+        claude_loop._server_lost(
+            {}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "HTTP 404"}, "tput")
+        )
+        is None
+    ), "another served name: the harness's case, as before"
     calls = _probe(monkeypatch, [0, 0, 0])
-    assert claude_loop._server_lost({}, "c", claude_loop._Results(OK_BENCH, {"passed": True}, "tput")) is None \
-        and calls == [], "nothing failed: nothing asked"
-    assert claude_loop._server_lost({}, "c", claude_loop._Results(
-        OK_BENCH, {"passed": False, "error": "wrong answer"}, "tput")) is None, \
-        "a real correctness failure is a REVERT already"
-    assert claude_loop._server_lost({}, "c", claude_loop._Results({"status": "skipped"}, None, "tput")) is None, \
+    assert (
+        claude_loop._server_lost({}, "c", claude_loop._Results(OK_BENCH, {"passed": True}, "tput")) is None
+        and calls == []
+    ), "nothing failed: nothing asked"
+    assert (
+        claude_loop._server_lost(
+            {}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "wrong answer"}, "tput")
+        )
+        is None
+    ), "a real correctness failure is a REVERT already"
+    assert claude_loop._server_lost({}, "c", claude_loop._Results({"status": "skipped"}, None, "tput")) is None, (
         "a read-only probe"
-    assert claude_loop._server_lost({}, "c", claude_loop._Results({"status": "failed"}, None, "tput"),
-                                    timed_out=True) is not None
+    )
+    assert (
+        claude_loop._server_lost({}, "c", claude_loop._Results({"status": "failed"}, None, "tput"), timed_out=True)
+        is not None
+    )
 
 
 def test_a_log_that_cannot_be_read_still_gives_the_evidence_and_is_said_at_debug(monkeypatch, caplog) -> None:
@@ -86,8 +105,9 @@ def test_a_log_that_cannot_be_read_still_gives_the_evidence_and_is_said_at_debug
 
     monkeypatch.setattr(claude_loop.control, "_server_log_tail", unreadable)
     with caplog.at_level(logging.DEBUG, logger=claude_loop.__name__):
-        lost = claude_loop._server_lost({}, "c", claude_loop._Results({"status": "failed", "error": "x"},
-                                                                      {"passed": True}, "tput"))
+        lost = claude_loop._server_lost(
+            {}, "c", claude_loop._Results({"status": "failed", "error": "x"}, {"passed": True}, "tput")
+        )
     assert lost == {"probe": [0, 0, 0], "alive": None, "signals": []}
     said = [r for r in caplog.records if r.getMessage() == "the server's log was not read after it stopped answering"]
     assert len(said) == 1 and said[0].levelno == logging.DEBUG and said[0].exc_info
@@ -126,8 +146,9 @@ def test_a_bench_turn_past_its_cap_on_a_lost_server_is_booked_revert(tmp_path: P
     monkeypatch.setattr(claude_loop.control, "_stop_server", lambda *a, **k: done.append("stop"))
     monkeypatch.setattr(claude_loop.control, "_safe_revert", lambda *a, **k: done.append("revert"))
     state = CampaignState()
-    out = claude_loop._lost_revert(claude_loop._Pass(state, {}, "c", tmp_path, 4), "SWITCH=1", "/ws", "the server hung",
-                                   LOST)
+    out = claude_loop._lost_revert(
+        claude_loop._Pass(state, {}, "c", tmp_path, 4), "SWITCH=1", "/ws", "the server hung", LOST
+    )
     assert out["decision"] == "REVERT" and done == ["stop", "revert"]
     row = state.lessons[-1]
     assert row["decision"] == "REVERT" and row["reason"] == "the server hung" and row["server_lost"] == LOST

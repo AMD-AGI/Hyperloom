@@ -67,8 +67,7 @@ def _after_wrong(item: dict, where: str) -> list[str]:
     found: list[str] = []
     extra = sorted(set(item) - {AFTER, STREAK})
     if extra:
-        found.append(f"{where}: an {AFTER} condition takes {AFTER} and {STREAK} only, not "
-                     f"{', '.join(map(str, extra))}")
+        found.append(f"{where}: an {AFTER} condition takes {AFTER} and {STREAK} only, not {', '.join(map(str, extra))}")
     if item[AFTER] not in OUTCOMES:
         found.append(f"{where}: {AFTER}: unknown outcome {item[AFTER]!r} (outcomes: {', '.join(OUTCOMES)})")
     if STREAK in item and not _count(item[STREAK]):
@@ -80,8 +79,9 @@ def _every_wrong(item: dict, where: str) -> list[str]:
     """What is wrong with a condition that names how many turns apart."""
     found: list[str] = []
     if set(item) != {EVERY}:
-        found.append(f"{where}: an {EVERY} condition takes {EVERY} only, not "
-                     f"{', '.join(sorted(map(str, set(item) - {EVERY})))}")
+        found.append(
+            f"{where}: an {EVERY} condition takes {EVERY} only, not {', '.join(sorted(map(str, set(item) - {EVERY})))}"
+        )
     if not _count(item[EVERY]):
         found.append(f"{where}: {EVERY} must be a whole number of 1 or more: {item[EVERY]!r}")
     return found
@@ -91,11 +91,12 @@ def _before_wrong(item: dict, where: str) -> list[str]:
     """What is wrong with a condition that names what the skill is owed before."""
     found: list[str] = []
     if set(item) != {BEFORE}:
-        found.append(f"{where}: a {BEFORE} condition takes {BEFORE} only, not "
-                     f"{', '.join(sorted(map(str, set(item) - {BEFORE})))}")
+        found.append(
+            f"{where}: a {BEFORE} condition takes {BEFORE} only, not "
+            f"{', '.join(sorted(map(str, set(item) - {BEFORE})))}"
+        )
     if item[BEFORE] != READ:
-        found.append(f"{where}: {BEFORE}: {item[BEFORE]!r} is not {READ}, the one thing a skill can be owed "
-                     f"before")
+        found.append(f"{where}: {BEFORE}: {item[BEFORE]!r} is not {READ}, the one thing a skill can be owed before")
     return found
 
 
@@ -148,8 +149,11 @@ def said(condition: dict) -> str:
     if condition["when"] == AFTER:
         times, outcome = condition["streak"], condition["outcome"]
         if outcome == BARREN:
-            return (f"after {times} iterations in a row that did not KEEP" if times > 1
-                    else "after an iteration that did not KEEP")
+            return (
+                f"after {times} iterations in a row that did not KEEP"
+                if times > 1
+                else "after an iteration that did not KEEP"
+            )
         return f"after {times} {outcome.upper()}s in a row" if times > 1 else f"after one {outcome.upper()}"
     if condition["when"] == BEFORE:
         return "before a turn reads the code"
@@ -215,8 +219,14 @@ def listing(names, found: dict) -> list[dict]:
         meta = getattr(skill, _META_ATTR, None) or {}
         if skill is None or "use" not in getattr(skill, "modes", ()) or not conditions(meta.get(KEY)):
             continue
-        out.append({"skill": name, "chapters": list(meta.get("chapters") or []), "when": list(meta[KEY]),
-                    "unpaid": unpaid(meta)})
+        out.append(
+            {
+                "skill": name,
+                "chapters": list(meta.get("chapters") or []),
+                "when": list(meta[KEY]),
+                "unpaid": unpaid(meta),
+            }
+        )
     return out
 
 
@@ -226,6 +236,7 @@ def never_paid(names, found: dict) -> list[dict]:
     skill runs in it (arbor/lifecycle/__init__.py ``place``). A skill used in every chapter (no ``chapters``) is always
     payable: every campaign iterates."""
     from arbor import lifecycle
+
     names = [n for n in names or () if isinstance(n, str)]
     plan, _ = lifecycle.place(names, found)
     turns = {lifecycle.ITERATE} | {chapter for chapter, skills in plan.run.items() if skills}
@@ -245,12 +256,16 @@ def config_errors(config: dict | None) -> list[str]:
         return []
     errors = []
     if SWITCH in config and config[SWITCH] is not False:
-        errors.append(f"config: {SWITCH} takes only false (every owed skill is off for this run); a skill's own "
-                      f"metadata says when it is owed: {config[SWITCH]!r}")
+        errors.append(
+            f"config: {SWITCH} takes only false (every owed skill is off for this run); a skill's own "
+            f"metadata says when it is owed: {config[SWITCH]!r}"
+        )
     block = config.get("knowledge")
     if isinstance(block, dict) and "lookups" in block and block["lookups"] not in ("owed", "off"):
-        errors.append(f"config: knowledge.lookups takes \"owed\" or \"off\" (whether a kernel lane owes its "
-                      f"knowledge lookups): {block['lookups']!r}")
+        errors.append(
+            f'config: knowledge.lookups takes "owed" or "off" (whether a kernel lane owes its '
+            f"knowledge lookups): {block['lookups']!r}"
+        )
     return errors
 
 
@@ -298,8 +313,11 @@ def _verdict_rows(rows, since: int) -> list[dict]:
     last: dict[int, dict] = {}
     for row in _round(rows, since):
         number = row.get("iteration")
-        if isinstance(number, int) and not isinstance(number, bool) \
-                and str(row.get("decision") or "") not in ANNOTATIONS:
+        if (
+            isinstance(number, int)
+            and not isinstance(number, bool)
+            and str(row.get("decision") or "") not in ANNOTATIONS
+        ):
             last[number] = row
     return [last[number] for number in sorted(last)]
 
@@ -378,9 +396,9 @@ OWN_DIR = "arbor"
 
 def _under(path: str, root: str) -> bool:
     """Whether ``path`` is ``root`` or in it, Arbor's own folder there aside."""
-    if not path.startswith(root) or path[len(root):len(root) + 1] not in ("", "/"):
+    if not path.startswith(root) or path[len(root) : len(root) + 1] not in ("", "/"):
         return False
-    rest = path[len(root):].strip("/")
+    rest = path[len(root) :].strip("/")
     return rest != OWN_DIR and not rest.startswith(OWN_DIR + "/")
 
 
@@ -390,10 +408,10 @@ def _names_root(command: str, root: str) -> bool:
     start = command.find(root)
     while start != -1:
         end = start + len(root)
-        before, after = command[start - 1:start] if start else "", command[end:end + 1]
+        before, after = command[start - 1 : start] if start else "", command[end : end + 1]
         if after in ("", "/", " ", "'", '"', ";", ")", "&", "|", NEWLINE) and not (before.isalnum() or before in "_-."):
             rest = command[end:].lstrip("/")
-            own = rest.startswith(OWN_DIR) and rest[len(OWN_DIR):len(OWN_DIR) + 1] in ("", "/", " ", "'", '"', ";")
+            own = rest.startswith(OWN_DIR) and rest[len(OWN_DIR) : len(OWN_DIR) + 1] in ("", "/", " ", "'", '"', ";")
             if not own:
                 return True
         start = command.find(root, end)
@@ -424,9 +442,11 @@ def blocks(entry: dict, tool: str, given: dict | None) -> bool:
 def denial(entry: dict) -> str:
     """What a call that waits for the skill is told."""
     where = ", ".join(entry.get("roots") or ()) or "the workspace"
-    return (f"This call reads the campaign's code ({where}), and the skill `/{entry['skill']}` is owed before a "
-            f"turn reads it. Use the skill first (invoke it with the Skill tool and follow what it says about "
-            f"reading the code), then make this call again.")
+    return (
+        f"This call reads the campaign's code ({where}), and the skill `/{entry['skill']}` is owed before a "
+        f"turn reads it. Use the skill first (invoke it with the Skill tool and follow what it says about "
+        f"reading the code), then make this call again."
+    )
 
 
 def _named(value) -> str:
@@ -453,8 +473,11 @@ def pays(entry: dict, calls) -> bool:
     return False
 
 
-_WHY_SAID = {FIRST: "this is the first turn of the round", EVERY: "it is owed at regular turns",
-             LANE: "this is the first turn of a kernel lane's stretch"}
+_WHY_SAID = {
+    FIRST: "this is the first turn of the round",
+    EVERY: "it is owed at regular turns",
+    LANE: "this is the first turn of a kernel lane's stretch",
+}
 
 
 def section(entries: list[dict]) -> str:
@@ -463,20 +486,29 @@ def section(entries: list[dict]) -> str:
         return ""
     lines = ["## Skills owed this turn", ""]
     if any(entry.get("at") != AT_READ for entry in entries):
-        lines += ["Before you design your change, use each of these skills: invoke it with the Skill tool, read what "
-                  "it says, and let it shape what you do. The harness checks this turn's tool calls, and the turn is "
-                  "not taken as finished until each has been used.", ""]
+        lines += [
+            "Before you design your change, use each of these skills: invoke it with the Skill tool, read what "
+            "it says, and let it shape what you do. The harness checks this turn's tool calls, and the turn is "
+            "not taken as finished until each has been used.",
+            "",
+        ]
     for entry in entries:
         if entry.get("at") == AT_READ:
             where = ", ".join(entry.get("roots") or ()) or "the workspace"
-            lines.append(f"- `/{entry['skill']}`: owed before you read the campaign's code ({where}). Invoke it "
-                         f"with the Skill tool first; a call that reads the code is refused until you have.")
+            lines.append(
+                f"- `/{entry['skill']}`: owed before you read the campaign's code ({where}). Invoke it "
+                f"with the Skill tool first; a call that reads the code is refused until you have."
+            )
             continue
         why_said = _WHY_SAID.get(entry["why"]) or (
-            "the iterations before did not KEEP" if entry["why"] == f"{AFTER}_{BARREN}"
-            else f"the iterations before ended {entry['why'].split('_', 1)[1].upper()}")
-        lines.append(f"- `/{entry['skill']}`: owed because {why_said}."
-                     + ("" if entry.get("unpaid") == NOTE else " A turn that ends without it is not taken."))
+            "the iterations before did not KEEP"
+            if entry["why"] == f"{AFTER}_{BARREN}"
+            else f"the iterations before ended {entry['why'].split('_', 1)[1].upper()}"
+        )
+        lines.append(
+            f"- `/{entry['skill']}`: owed because {why_said}."
+            + ("" if entry.get("unpaid") == NOTE else " A turn that ends without it is not taken.")
+        )
     return "\n".join(lines) + "\n"
 
 

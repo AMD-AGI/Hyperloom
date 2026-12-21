@@ -44,9 +44,11 @@ def reserve_says(kept: dict) -> str:
     if kept.get("reserve_from") != DEFAULT:
         return ""
     ab = kept["ab_s"] / _MINUTE_S
-    return (f". The reserve is one A/B of {ab:.0f} min for each slot"
-            + (", a default nothing of this campaign states" if kept.get("ab_from") == DEFAULT else "")
-            + f": `{KEY}.reserve_minutes` in the config states another")
+    return (
+        f". The reserve is one A/B of {ab:.0f} min for each slot"
+        + (", a default nothing of this campaign states" if kept.get("ab_from") == DEFAULT else "")
+        + f": `{KEY}.reserve_minutes` in the config states another"
+    )
 
 
 def worker_rows(session_dir) -> list[dict]:
@@ -77,17 +79,27 @@ def floor_says(floor: dict) -> str:
     reserve_min = floor["reserve_s"] / _MINUTE_S
     if floor.get("iteration_from") != MEASURED:
         return f"the integration's reserve ({reserve_min:.0f} min)"
-    return (f"the round's floor ({floor['floor_s'] / _MINUTE_S:.0f} min: the integration's reserve of {reserve_min:.0f} "
-            f"min and one worker iteration of {floor['iteration_s'] / _MINUTE_S:.0f} min, as this run's workers measured)")
+    return (
+        f"the round's floor ({floor['floor_s'] / _MINUTE_S:.0f} min: the integration's reserve of {reserve_min:.0f} "
+        f"min and one worker iteration of {floor['iteration_s'] / _MINUTE_S:.0f} min, as this run's workers measured)"
+    )
 
 
 def _named_slots(b: dict, workspace: str) -> list[Slot]:
     """The slots the config's block names one by one (``slots``)."""
-    return [Slot(k, str(s.get("docker_container") or ""), str(s.get("workspace_root") or workspace),
-                 tuple(component.gpu_list(s.get("gpu_ids")) or ()), int(s.get("port") or 0),
-                 tuple(sorted((str(n), str(p).rstrip("/")) for n, p in s[PACKAGES].items()))
-                 if isinstance(s.get(PACKAGES), dict) else ())
-            for k, s in enumerate(b["slots"], 1)]
+    return [
+        Slot(
+            k,
+            str(s.get("docker_container") or ""),
+            str(s.get("workspace_root") or workspace),
+            tuple(component.gpu_list(s.get("gpu_ids")) or ()),
+            int(s.get("port") or 0),
+            tuple(sorted((str(n), str(p).rstrip("/")) for n, p in s[PACKAGES].items()))
+            if isinstance(s.get(PACKAGES), dict)
+            else (),
+        )
+        for k, s in enumerate(b["slots"], 1)
+    ]
 
 
 def _counted_slots(config: dict, b: dict, tp: int) -> list[Slot]:
@@ -95,11 +107,14 @@ def _counted_slots(config: dict, b: dict, tp: int) -> list[Slot]:
     container, workspace = config.get("docker_container", ""), config.get("workspace_root", "")
     pool = component.gpu_list(b.get("gpu_ids")) or list(range(8))
     count = len(pool) // tp if b.get("count") is None else int(b["count"])
-    step, pattern = int(b.get("port_step") or DEFAULTS["port_step"]), str(b.get("container")
-                                                                          or DEFAULTS["container"])
+    step, pattern = int(b.get("port_step") or DEFAULTS["port_step"]), str(b.get("container") or DEFAULTS["container"])
     base = int(config.get("port", 8888))
-    return [Slot(k, pattern.format(container=container, k=k), workspace,
-                 tuple(pool[(k - 1) * tp:k * tp]), base + step * k) for k in range(1, count + 1)]
+    return [
+        Slot(
+            k, pattern.format(container=container, k=k), workspace, tuple(pool[(k - 1) * tp : k * tp]), base + step * k
+        )
+        for k in range(1, count + 1)
+    ]
 
 
 def _slot_faults(out: list[Slot], tp: int, master: tuple[str, str]) -> list[str]:
@@ -115,8 +130,11 @@ def _slot_faults(out: list[Slot], tp: int, master: tuple[str, str]) -> list[str]
             why.append(f"workers: slot {s.name} has cards {list(s.gpu_ids)}, not tp {tp}")
         if not s.port:
             why.append(f"workers: slot {s.name} has no port")
-    for what, values in (("container", [(s.container, s.workspace) for s in out]), ("port", [s.port for s in out]),
-                         ("card", [g for s in out for g in s.gpu_ids])):
+    for what, values in (
+        ("container", [(s.container, s.workspace) for s in out]),
+        ("port", [s.port for s in out]),
+        ("card", [g for s in out for g in s.gpu_ids]),
+    ):
         if len(set(values)) != len(values):
             why.append(f"workers: two slots share a {what}")
     if container and workspace and any((s.container, s.workspace) == (container, workspace) for s in out):
@@ -138,6 +156,7 @@ def plan(config: dict) -> list[Slot]:
 
 # ── an order's session and config ─────────────────────────────────────────────
 
+
 def order_dir(session_dir, order_id: str) -> Path:
     return Path(session_dir) / KEY / order_id
 
@@ -157,17 +176,27 @@ def worker_config(config: dict, slot: Slot, where: Path, base_config: dict) -> d
     from arbor import stretch
 
     out = {k: v for k, v in config.items() if k != KEY}
-    out["policy"] = {**(config.get("policy") if isinstance(config.get("policy"), dict) else {}),
-                     stretch.KNOB: stretch.OFF}
-    out.update(docker_container=slot.container, workspace_root=slot.workspace, port=slot.port,
-               gpu_ids=",".join(map(str, slot.gpu_ids)), session_root=str(where / _SESSION_DIR),
-               dossier=str(where / "dossier"), review_gate=False)
+    out["policy"] = {
+        **(config.get("policy") if isinstance(config.get("policy"), dict) else {}),
+        stretch.KNOB: stretch.OFF,
+    }
+    out.update(
+        docker_container=slot.container,
+        workspace_root=slot.workspace,
+        port=slot.port,
+        gpu_ids=",".join(map(str, slot.gpu_ids)),
+        session_root=str(where / _SESSION_DIR),
+        dossier=str(where / "dossier"),
+        review_gate=False,
+    )
     if slot.packages and isinstance(config.get("editable_packages"), list):
-        theirs = dict(slot.packages)                     # where this slot's container holds each package
-        out["editable_packages"] = [{**p, "path": theirs.get(p.get("name"), p.get("path"))} if isinstance(p, dict)
-                                    else p for p in config["editable_packages"]]
+        theirs = dict(slot.packages)  # where this slot's container holds each package
+        out["editable_packages"] = [
+            {**p, "path": theirs.get(p.get("name"), p.get("path"))} if isinstance(p, dict) else p
+            for p in config["editable_packages"]
+        ]
     mount = str(config.get("session_mount") or SESSION_MOUNT).rstrip("/")
-    master = Path(where).parent.parent                   # <master session>/workers/<order id>
+    master = Path(where).parent.parent  # <master session>/workers/<order id>
     out["session_mount"] = f"{mount}/{master.name}/{KEY}/{Path(where).name}"
     if base_config:
         out["server_env"] = component.strip_masks(base_config.get("server_env") or {})

@@ -9,7 +9,6 @@ rest of the client it needs the Python standard library alone and imports nothin
 from __future__ import annotations
 
 
-
 #: An exit's reason and its outcome, as the contract's exit table names them.
 _REFUSED = "refused"
 _RESUMABLE = "resumable"
@@ -40,14 +39,29 @@ KINDS = ("stop", "pause", "cancel", "note", "verdict", "deadline", "review", "co
 FINAL = ("applied", "refused", "expired")
 #: The outcomes that end the campaign itself (an ``end`` with another outcome ends one command of it).
 CAMPAIGN_ENDS = ("finished", "broken", "needs_person")
-EXIT_CODES = {"ended": 0, "refused": 2, "unreachable": 3, "stuck": 70, "lease_held": 73, "handed_off": 75,
-              "paused": 76, "roll_config": 78}
+EXIT_CODES = {
+    "ended": 0,
+    "refused": 2,
+    "unreachable": 3,
+    "stuck": 70,
+    "lease_held": 73,
+    "handed_off": 75,
+    "paused": 76,
+    "roll_config": 78,
+}
 #: The ends that write no exit record, by their code: (end, outcome, resumable).
-UNRECORDED: dict[int, tuple[str, str, bool]] = {70: ("stuck", _RESUMABLE, True), 73: ("lease_held", _RESUMABLE, True),
-                                                78: ("roll_config", _REFUSED, False)}
+UNRECORDED: dict[int, tuple[str, str, bool]] = {
+    70: ("stuck", _RESUMABLE, True),
+    73: ("lease_held", _RESUMABLE, True),
+    78: ("roll_config", _REFUSED, False),
+}
 #: An end whose record is missing, by its code; any other code (or none) is a crash's.
-BY_CODE: dict[int, tuple[str, str, bool]] = {2: (_REFUSED, _REFUSED, False), 3: ("unreachable", _RESUMABLE, True),
-                                             75: ("handed_off", "handed_over", False), 76: ("paused", "paused", True)}
+BY_CODE: dict[int, tuple[str, str, bool]] = {
+    2: (_REFUSED, _REFUSED, False),
+    3: ("unreachable", _RESUMABLE, True),
+    75: ("handed_off", "handed_over", False),
+    76: ("paused", "paused", True),
+}
 CRASH: tuple[str, str, bool] = ("crash", _RESUMABLE, True)
 #: How often the heartbeat's thread rewrites it; twice that without a write, and the process is gone.
 HEARTBEAT_S = 300

@@ -61,8 +61,9 @@ def test_the_server_s_wait_says_exited_when_its_process_is_gone_and_timeout_at_i
     port, pid = _free_port(), tmp_path / "server.pid"
     proc = _sleeper()
     pid.write_text(f"{proc.pid}\n")
-    text = waits.server_script(port, process=waits.Process(pid_file=pid),
-                                pace=waits.Pace(bound_s=30, every_s=0.2, grace_s=0))
+    text = waits.server_script(
+        port, process=waits.Process(pid_file=pid), pace=waits.Pace(bound_s=30, every_s=0.2, grace_s=0)
+    )
     threading.Timer(1.0, lambda: (proc.terminate(), proc.wait())).start()
     t0 = time.monotonic()
     assert _run(tmp_path, waits.SERVER, text) == [waits.EXITED, waits.DONE]
@@ -72,17 +73,28 @@ def test_the_server_s_wait_says_exited_when_its_process_is_gone_and_timeout_at_i
     proc = _sleeper()
     pid.write_text(f"{proc.pid}\n")
     try:
-        said = _run(tmp_path, waits.SERVER, waits.server_script(
-            port, process=waits.Process(pid_file=pid), pace=waits.Pace(bound_s=1, every_s=0.2, grace_s=0)))
+        said = _run(
+            tmp_path,
+            waits.SERVER,
+            waits.server_script(
+                port, process=waits.Process(pid_file=pid), pace=waits.Pace(bound_s=1, every_s=0.2, grace_s=0)
+            ),
+        )
     finally:
         proc.terminate()
         proc.wait()
     assert said == [waits.TIMEOUT, waits.DONE]
     # A launch needs a moment to be there: within the grace a missing PID file is not an exit.
     (tmp_path / "none.pid").unlink(missing_ok=True)
-    said = _run(tmp_path, waits.SERVER, waits.server_script(
-        port, process=waits.Process(pid_file=tmp_path / "none.pid"),
-        pace=waits.Pace(bound_s=1, every_s=0.2, grace_s=60)))
+    said = _run(
+        tmp_path,
+        waits.SERVER,
+        waits.server_script(
+            port,
+            process=waits.Process(pid_file=tmp_path / "none.pid"),
+            pace=waits.Pace(bound_s=1, every_s=0.2, grace_s=60),
+        ),
+    )
     assert said == [waits.TIMEOUT, waits.DONE]
     assert "Traceback" not in text and "grep" not in text, "no log is read"
 
@@ -126,8 +138,9 @@ def test_only_a_process_twice_not_there_is_gone(tmp_path):
         return {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
 
     port = _free_port()
-    text = waits.server_script(port, process=waits.Process(pattern="[n]o such server"),
-                                pace=waits.Pace(bound_s=2, every_s=0.2, grace_s=0))
+    text = waits.server_script(
+        port, process=waits.Process(pattern="[n]o such server"), pace=waits.Pace(bound_s=2, every_s=0.2, grace_s=0)
+    )
     # Every look fails: never an exit.
     assert _run(tmp_path, waits.SERVER, text, env=pgrep("exit 3")) == [waits.TIMEOUT, waits.DONE]
     # Not there, at every look: gone at the second.
@@ -147,12 +160,15 @@ def test_the_bench_s_wait_says_written_ended_or_timeout(tmp_path):
         assert _run(tmp_path, waits.BENCH, waits.bench_script(out, pid, every_s=0.2)) == [waits.WRITTEN, waits.DONE]
         out.unlink()
         assert _run(tmp_path, waits.BENCH, waits.bench_script(out, pid, every_s=0.2, bound_s=1)) == [
-            waits.TIMEOUT, waits.DONE]
+            waits.TIMEOUT,
+            waits.DONE,
+        ]
     finally:
         proc.terminate()
         proc.wait()
     assert _run(tmp_path, waits.BENCH, waits.bench_script(out, pid, every_s=0.2)) == [waits.ENDED, waits.DONE], (
-        "the bench's process is gone and it wrote nothing")
+        "the bench's process is gone and it wrote nothing"
+    )
     # The host's command whose result the turn reads itself: the process alone.
     assert _run(tmp_path, waits.BENCH, waits.bench_script(None, pid, every_s=0.2)) == [waits.ENDED, waits.DONE]
 
@@ -197,16 +213,23 @@ def test_a_process_that_ended_and_was_not_reaped_is_gone(tmp_path):
     port, pid = _free_port(), tmp_path / "server.pid"
     proc = _sleeper()
     pid.write_text(f"{proc.pid}\n")
-    proc.terminate()                      # ended, and this test does not wait for it yet: a zombie
+    proc.terminate()  # ended, and this test does not wait for it yet: a zombie
     time.sleep(0.5)
     try:
         assert os.path.exists(f"/proc/{proc.pid}"), "still in the table"
         t0 = time.monotonic()
-        said = _run(tmp_path, waits.SERVER, waits.server_script(
-            port, process=waits.Process(pid_file=pid), pace=waits.Pace(bound_s=20, every_s=0.2, grace_s=0)))
+        said = _run(
+            tmp_path,
+            waits.SERVER,
+            waits.server_script(
+                port, process=waits.Process(pid_file=pid), pace=waits.Pace(bound_s=20, every_s=0.2, grace_s=0)
+            ),
+        )
         assert said == [waits.EXITED, waits.DONE] and time.monotonic() - t0 < 10
         out = tmp_path / "bench_output.json"
         assert _run(tmp_path, waits.BENCH, waits.bench_script(out, pid, every_s=0.2, bound_s=20)) == [
-            waits.ENDED, waits.DONE]
+            waits.ENDED,
+            waits.DONE,
+        ]
     finally:
         proc.wait()

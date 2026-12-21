@@ -40,6 +40,7 @@ from arbor.slots.layout import (
 
 # ── trees across workspaces ───────────────────────────────────────────────────
 
+
 def export_base(config: dict, out: Path, session_dir=None) -> dict:
     """The master's tree, for a round's workers: ``out/base.patch`` (the served files, its first commit to HEAD), its
     ``arbor/config.json``, and its HEAD. With the master's ``session_dir``, each editable package's part too
@@ -49,8 +50,10 @@ def export_base(config: dict, out: Path, session_dir=None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     patch = out / "base.patch"
     ws.save_landed_patch(container, root, patch, config)
-    served = ws.read_workspace_config(container, root) or {      # unseeded: what init would seed
-        "server_env": component.seed_env(config), "server_flags": config.get("server_flags", "")}
+    served = ws.read_workspace_config(container, root) or {  # unseeded: what init would seed
+        "server_env": component.seed_env(config),
+        "server_flags": config.get("server_flags", ""),
+    }
     doc = {"commit": ws.git(container, root, _REV_PARSE, _HEAD), "patch": str(patch), "config": served}
     if session_dir is not None:
         doc[PACKAGES] = base_packages(config, out, session_dir)
@@ -75,7 +78,7 @@ def pinned(config: dict) -> list[dict]:
         name = str(entry.get("name") or "") if isinstance(entry, dict) else ""
         path = str(entry.get("path") or "").rstrip("/") if isinstance(entry, dict) else ""
         if not name or not path:
-            raise ValueError(f"`{PINNED}`: each entry is {{\"name\", \"path\"}}, and {entry!r} lacks one of them")
+            raise ValueError(f'`{PINNED}`: each entry is {{"name", "path"}}, and {entry!r} lacks one of them')
         if any(f["name"] == name for f in found):
             raise ValueError(f"`{PINNED}`: the name {name!r} is given twice")
         found.append({"name": name, "path": path})
@@ -100,15 +103,19 @@ def sources(config: dict, container: str) -> list[dict]:
             # `--show-prefix` is empty at a checkout's top and the path below it anywhere else; it does not
             # depend on how the path is spelled (a mount, a link), where comparing `--show-toplevel` would.
             inside = trees._git(container, source["path"], *look, _REV_PARSE, "--show-prefix")
-            commit = None if inside else (trees._git(container, source["path"], *look, _REV_PARSE, "--verify",
-                                                     _HEAD) or None)
+            commit = (
+                None
+                if inside
+                else (trees._git(container, source["path"], *look, _REV_PARSE, "--verify", _HEAD) or None)
+            )
         except RuntimeError:
             commit = None
         clean = None
         if commit:
             try:
-                clean = not trees._git(container, source["path"], *look, "status", "--porcelain",
-                                       "--untracked-files=no")
+                clean = not trees._git(
+                    container, source["path"], *look, "status", "--porcelain", "--untracked-files=no"
+                )
             except RuntimeError:
                 clean = None
         found.append({**source, "commit": commit, "clean": clean})
@@ -116,6 +123,7 @@ def sources(config: dict, container: str) -> list[dict]:
 
 
 # ── editable packages across workspaces ───────────────────────────────────────
+
 
 def tracked(config: dict) -> list[dict]:
     """The config's editable packages whose trees Arbor tracks (arbor/execute/trees.py): the ones a KEEP commits
@@ -148,8 +156,9 @@ def _image_of(container: str) -> str | None:
     if not container or container == ws.HOST:
         return None
     try:
-        r = subprocess.run(["docker", "inspect", "--format", "{{.Image}}", container], capture_output=True,
-                           text=True, timeout=60)
+        r = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Image}}", container], capture_output=True, text=True, timeout=60
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() or None
@@ -228,19 +237,35 @@ def base_packages(config: dict, out: Path, session_dir) -> list[dict]:
         listing = archive.with_suffix(".files")
         if not (archive.is_file() and listing.is_file()):
             store.mkdir(parents=True, exist_ok=True)
-            data = ws.run_in(container, [_GIT, "archive", "--format=tar", head], workdir=tree, capture_output=True,
-                             timeout=900)
+            data = ws.run_in(
+                container, [_GIT, "archive", "--format=tar", head], workdir=tree, capture_output=True, timeout=900
+            )
             if data.returncode != 0:
-                raise RuntimeError(f"the kept tree of package {package['name']} could not be archived: "
-                                   f"{(data.stderr or b'').decode(errors=_REPLACE)[-300:]}")
-            for path, content in ((listing, (_list_tree(container, tree, head) + "\n").encode(_UTF8)),
-                                  (archive, data.stdout)):
+                raise RuntimeError(
+                    f"the kept tree of package {package['name']} could not be archived: "
+                    f"{(data.stderr or b'').decode(errors=_REPLACE)[-300:]}"
+                )
+            for path, content in (
+                (listing, (_list_tree(container, tree, head) + "\n").encode(_UTF8)),
+                (archive, data.stdout),
+            ):
                 tmp = path.with_name(path.name + ".tmp")
                 tmp.write_bytes(content)
-                tmp.replace(path)                       # the archive last: a pair is there when the archive is
-        found.append({"name": package["name"], "path": tree, "tree": _tree(container, tree, base), "commit": head,
-                      "patch": str(patch), "image": image, "kept_tree": kept_tree, "archive": str(archive),
-                      "files": str(listing), SUBMODULES: _recorded_submodules(session_dir, tree)})
+                tmp.replace(path)  # the archive last: a pair is there when the archive is
+        found.append(
+            {
+                "name": package["name"],
+                "path": tree,
+                "tree": _tree(container, tree, base),
+                "commit": head,
+                "patch": str(patch),
+                "image": image,
+                "kept_tree": kept_tree,
+                "archive": str(archive),
+                "files": str(listing),
+                SUBMODULES: _recorded_submodules(session_dir, tree),
+            }
+        )
     return found
 
 
@@ -302,14 +327,18 @@ def _package_in_slot(look: _Check, name: str) -> tuple[dict, str]:
     slot, c, by_name = look.slot, look.slot.container, look.by_name
     package = by_name.get(name)
     if package is None:
-        raise Refused(f"the round's base carries package {name!r}, which the config's `editable_packages` does "
-                      f"not name any more", _KEY_EDITABLE_PACKAGES)
+        raise Refused(
+            f"the round's base carries package {name!r}, which the config's `editable_packages` does not name any more",
+            _KEY_EDITABLE_PACKAGES,
+        )
     tree = slot_path(slot, package)
     if ws.run_in(c, ["test", "-d", tree], capture_output=True).returncode != 0:
-        raise Refused(f"slot {slot.name}'s container ({c}) does not hold package {name!r} at {tree}: a worker "
-                      f"there could not serve the master's tree. Give the slot its own path for it "
-                      f"(`{KEY}.slots[].{PACKAGES}`: {{\"{name}\": \"<path>\"}}), or use an image that has it",
-                      _KEY_EDITABLE_PACKAGES)
+        raise Refused(
+            f"slot {slot.name}'s container ({c}) does not hold package {name!r} at {tree}: a worker "
+            f"there could not serve the master's tree. Give the slot its own path for it "
+            f'(`{KEY}.slots[].{PACKAGES}`: {{"{name}": "<path>"}}), or use an image that has it',
+            _KEY_EDITABLE_PACKAGES,
+        )
     return package, tree
 
 
@@ -322,23 +351,30 @@ def _base_changes(slot: Slot, entry: dict, tree: str, first_commit: str) -> tupl
     if by_content:
         mine = _image_of(c)
         if entry.get("image") and mine and mine != entry["image"]:
-            raise Refused(f"slot {slot.name}'s container ({c}) runs another image than the master's "
-                          f"({mine[:19]} and {str(entry['image'])[:19]}): a worker there would be another "
-                          f"arm, with its own built libraries, framework and wheels, whatever the files of "
-                          f"package {name!r} are. Nothing was reset. Start the slot's container from the "
-                          f"master's image", _KEY_EDITABLE_PACKAGES)
-        theirs, kept = _listing(_list_tree(c, tree, first_commit)), _listing(Path(entry["files"]).read_text(
-            encoding=_UTF8))
+            raise Refused(
+                f"slot {slot.name}'s container ({c}) runs another image than the master's "
+                f"({mine[:19]} and {str(entry['image'])[:19]}): a worker there would be another "
+                f"arm, with its own built libraries, framework and wheels, whatever the files of "
+                f"package {name!r} are. Nothing was reset. Start the slot's container from the "
+                f"master's image",
+                _KEY_EDITABLE_PACKAGES,
+            )
+        theirs, kept = (
+            _listing(_list_tree(c, tree, first_commit)),
+            _listing(Path(entry["files"]).read_text(encoding=_UTF8)),
+        )
         changes = sorted(f for f in theirs.keys() | kept.keys() if theirs.get(f) != kept.get(f))
         patch = b""
     else:
         # A base written by 2.82: a patch against the master's baseline, which must be the slot's first commit.
         if _tree(c, tree, first_commit) != entry.get("tree"):
-            raise Refused(f"package {name!r} in slot {slot.name} ({tree}) is not the master's: the slot's tree "
-                          f"at its first commit and the master's baseline differ, so the base's change to it, "
-                          f"made against the master's, does not belong on it (another image or wheel, or a "
-                          f"tree that was changed before Arbor first saw it). Nothing was reset",
-                          _KEY_EDITABLE_PACKAGES)
+            raise Refused(
+                f"package {name!r} in slot {slot.name} ({tree}) is not the master's: the slot's tree "
+                f"at its first commit and the master's baseline differ, so the base's change to it, "
+                f"made against the master's, does not belong on it (another image or wheel, or a "
+                f"tree that was changed before Arbor first saw it). Nothing was reset",
+                _KEY_EDITABLE_PACKAGES,
+            )
         patch = Path(entry["patch"]).read_bytes() if entry.get("patch") else b""
         changes = _patch_files(patch)
     return changes, patch, by_content
@@ -357,14 +393,19 @@ def _libraries(look: _Check, package: dict, name: str, changes: list) -> tuple[s
     compiled = _compiled(package, changes)
     stale = bool(compiled) or now != was
     if stale and package.get("rebuild"):
-        why = (f"the round's base changes files its libraries are built from ({', '.join(compiled[:4])})"
-               if compiled else "an earlier order's worker built libraries in the slot's tree")
-        raise Refused(f"package {name!r} has a `rebuild` command, and {why}: nothing in Arbor runs that "
-                      f"command, so a worker in slot {slot.name} would serve libraries that were not built "
-                      f"from the base's sources. Nothing was reset. The ways on: state the package's "
-                      f"`sources` and `built_into` and drop `rebuild`, if the package builds what is missing "
-                      f"when it is loaded; or run this package's work without dealt workers",
-                      _KEY_EDITABLE_PACKAGES)
+        why = (
+            f"the round's base changes files its libraries are built from ({', '.join(compiled[:4])})"
+            if compiled
+            else "an earlier order's worker built libraries in the slot's tree"
+        )
+        raise Refused(
+            f"package {name!r} has a `rebuild` command, and {why}: nothing in Arbor runs that "
+            f"command, so a worker in slot {slot.name} would serve libraries that were not built "
+            f"from the base's sources. Nothing was reset. The ways on: state the package's "
+            f"`sources` and `built_into` and drop `rebuild`, if the package builds what is missing "
+            f"when it is loaded; or run this package's work without dealt workers",
+            _KEY_EDITABLE_PACKAGES,
+        )
     return libraries, stale
 
 
@@ -403,9 +444,19 @@ def check_packages(config: dict, slot: Slot, base: dict, state: Path) -> list[di
         changes, patch, by_content = _base_changes(slot, entry, tree, first_commit)
         _held_as_recorded(c, slot, name, tree, entry.get(SUBMODULES))
         libraries, stale = _libraries(look, package, name, changes)
-        todo.append({"name": name, "path": tree, "tree": entry.get("tree"), "first": first_commit, "patch": patch,
-                     "libraries": libraries, "stale": stale, "kept_tree": entry.get("kept_tree"),
-                     "archive": entry.get("archive") if by_content else None})
+        todo.append(
+            {
+                "name": name,
+                "path": tree,
+                "tree": entry.get("tree"),
+                "first": first_commit,
+                "patch": patch,
+                "libraries": libraries,
+                "stale": stale,
+                "kept_tree": entry.get("kept_tree"),
+                "archive": entry.get("archive") if by_content else None,
+            }
+        )
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(json.dumps(first, indent=1) + "\n", encoding=_UTF8)
     return todo
@@ -414,8 +465,10 @@ def check_packages(config: dict, slot: Slot, base: dict, state: Path) -> list[di
 # Lay an archive of a kept tree over the tracked files of the tree it is run in (the archive on stdin): every
 # tracked path that is not a directory is removed first, so a file the kept tree dropped is gone. A tracked path
 # that is a directory is a submodule's; a link to a directory is a link, and goes.
-_LAY = ("set -e; git ls-files -z | xargs -0 -r sh -ec "
-        "'for p; do if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then :; else rm -f -- \"$p\"; fi; done' _; tar -xpf -")
+_LAY = (
+    "set -e; git ls-files -z | xargs -0 -r sh -ec "
+    '\'for p; do if [ -d "$p" ] && [ ! -L "$p" ]; then :; else rm -f -- "$p"; fi; done\' _; tar -xpf -'
+)
 
 
 def _held_as_recorded(c: str, slot: Slot, name: str, tree: str, recorded: dict | None) -> None:
@@ -429,9 +482,12 @@ def _held_as_recorded(c: str, slot: Slot, name: str, tree: str, recorded: dict |
     try:
         held = trees.submodules(c, tree, strict=True)
     except (RuntimeError, OSError) as exc:
-        raise Refused(f"the submodules of package {name!r} in slot {slot.name} ({tree}) could not be looked at "
-                      f"({str(exc).strip()[-200:]}): a slot that cannot be looked at is not known to hold what the "
-                      f"master's tree does. Nothing was reset", _KEY_EDITABLE_PACKAGES) from None
+        raise Refused(
+            f"the submodules of package {name!r} in slot {slot.name} ({tree}) could not be looked at "
+            f"({str(exc).strip()[-200:]}): a slot that cannot be looked at is not known to hold what the "
+            f"master's tree does. Nothing was reset",
+            _KEY_EDITABLE_PACKAGES,
+        ) from None
     off = sorted(p for p in held.keys() | recorded.keys() if held.get(p) != recorded.get(p))
     if not off:
         return
@@ -443,12 +499,15 @@ def _held_as_recorded(c: str, slot: Slot, name: str, tree: str, recorded: dict |
         else:
             said.append(f"{path} (as its commit has it here, and not in the master's tree)")
     more = f", and {len(off) - 4} more" if len(off) > 4 else ""
-    raise Refused(f"package {name!r} in slot {slot.name} ({tree}) does not hold its submodules as the master's tree "
-                  f"does: {'; '.join(said)}{more}. A submodule's content is in no commit, so no KEEP carries it and "
-                  f"`prepare` cannot put it back: an earlier order's worker left it there, the slot's container is "
-                  f"not from the master's image, or the master's tree was prepared in a way the slot's was not. A "
-                  f"worker there would be measured with it. Nothing was reset. Start the slot's container again "
-                  f"from the master's image, or prepare the slot's tree as the master's was", _KEY_EDITABLE_PACKAGES)
+    raise Refused(
+        f"package {name!r} in slot {slot.name} ({tree}) does not hold its submodules as the master's tree "
+        f"does: {'; '.join(said)}{more}. A submodule's content is in no commit, so no KEEP carries it and "
+        f"`prepare` cannot put it back: an earlier order's worker left it there, the slot's container is "
+        f"not from the master's image, or the master's tree was prepared in a way the slot's was not. A "
+        f"worker there would be measured with it. Nothing was reset. Start the slot's container again "
+        f"from the master's image, or prepare the slot's tree as the master's was",
+        _KEY_EDITABLE_PACKAGES,
+    )
 
 
 def apply_packages(slot: Slot, todo: list[dict], label: str) -> list[dict]:
@@ -469,37 +528,51 @@ def apply_packages(slot: Slot, todo: list[dict], label: str) -> list[dict]:
             # history is. Libraries and caches are in no tree and stay (the library rule below). A submodule is
             # tracked as its directory: it is not a file to remove, the archive holds it as an empty directory, and
             # its content, which is the image's and in no tree of this package, stays as it is.
-            laid = ws.run_in(c, ["bash", "-c", _LAY], workdir=tree, input=Path(item["archive"]).read_bytes(),
-                             capture_output=True, timeout=900)
+            laid = ws.run_in(
+                c,
+                ["bash", "-c", _LAY],
+                workdir=tree,
+                input=Path(item["archive"]).read_bytes(),
+                capture_output=True,
+                timeout=900,
+            )
             if laid.returncode != 0:
                 # Files were removed before it failed: the slot's tree is whole again, at its first commit.
                 ws.run_in(c, [_GIT, _GIT_RESET, "-q", _HARD, item["first"]], workdir=tree, capture_output=True)
-                raise RuntimeError(f"the kept tree of package {item['name']} could not be laid in slot {slot.name} "
-                                   f"({tree}): {(laid.stderr or b'').decode(errors=_REPLACE)[-300:]}")
+                raise RuntimeError(
+                    f"the kept tree of package {item['name']} could not be laid in slot {slot.name} "
+                    f"({tree}): {(laid.stderr or b'').decode(errors=_REPLACE)[-300:]}"
+                )
             trees._git(c, tree, _GIT_ADD, "-A")
             if trees._git(c, tree, *ws.STATUS):
                 trees._git(c, tree, _GIT_COMMIT, "-q", "-m", f"{BASE_PREFIX} {label}")
             got = _tree(c, tree, _HEAD)
             if got != item["kept_tree"]:
-                raise RuntimeError(f"package {item['name']} in slot {slot.name} ({tree}) is not the master's kept "
-                                   f"tree after the base was laid ({got[:10]}, not {str(item['kept_tree'])[:10]}): "
-                                   f"a file the master tracks is ignored or cannot be written there")
+                raise RuntimeError(
+                    f"package {item['name']} in slot {slot.name} ({tree}) is not the master's kept "
+                    f"tree after the base was laid ({got[:10]}, not {str(item['kept_tree'])[:10]}): "
+                    f"a file the master tracks is ignored or cannot be written there"
+                )
         elif item["patch"].strip():
             ok, err = _apply(c, tree, item["patch"])
             if not ok:
-                raise RuntimeError(f"the base's change to package {item['name']} does not apply in slot "
-                                   f"{slot.name} ({tree}): {err}")
+                raise RuntimeError(
+                    f"the base's change to package {item['name']} does not apply in slot {slot.name} ({tree}): {err}"
+                )
             trees._git(c, tree, _GIT_ADD, "-A")
             trees._git(c, tree, _GIT_COMMIT, "-q", "--allow-empty", "-m", f"{BASE_PREFIX} {label}")
         if item["stale"]:
             gone = sorted(builds.built(c, item["libraries"]))
             if gone:
                 builds._act(c, item["libraries"], [], gone)
-                print(f"[arbor] Slots: {slot.name}: {len(gone)} built libraries of {item['name']} removed "
-                      f"({item['libraries']}): the worker's server builds them from the base's sources",
-                      file=sys.stderr)
-        done.append({"name": item["name"], "path": tree, "tree": item["tree"],
-                     "base": trees._git(c, tree, _REV_PARSE, _HEAD)})
+                print(
+                    f"[arbor] Slots: {slot.name}: {len(gone)} built libraries of {item['name']} removed "
+                    f"({item['libraries']}): the worker's server builds them from the base's sources",
+                    file=sys.stderr,
+                )
+        done.append(
+            {"name": item["name"], "path": tree, "tree": item["tree"], "base": trees._git(c, tree, _REV_PARSE, _HEAD)}
+        )
         done[-1]["base_tree"] = _tree(c, tree, done[-1]["base"])
     return done
 
@@ -527,9 +600,18 @@ def package_additions(slot: Slot, prepared: list[dict], where: Path, session_dir
         ws._write_diff(c, tree, out, _BINARY, base, head)
         at = trees._git(c, tree, _REV_PARSE, _HEAD)
         left = {"kept": head, "package": at} if _tree(c, tree, at) != _tree(c, tree, head) else None
-        found.append({"name": item["name"], "path": tree, "tree": item["tree"], "base": base,
-                      "base_tree": item.get("base_tree") or _tree(c, tree, base), "head": head,
-                      "patch": str(out), **({"left": left} if left else {})})
+        found.append(
+            {
+                "name": item["name"],
+                "path": tree,
+                "tree": item["tree"],
+                "base": base,
+                "base_tree": item.get("base_tree") or _tree(c, tree, base),
+                "head": head,
+                "patch": str(out),
+                **({"left": left} if left else {}),
+            }
+        )
     return found
 
 

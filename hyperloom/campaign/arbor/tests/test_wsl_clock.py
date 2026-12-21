@@ -28,8 +28,9 @@ WSL_RELEASE = "6.6.87.2-microsoft-standard-WSL2"
 
 
 def _git(ws, *args: str) -> str:
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=ws, check=True,
-                          capture_output=True, text=True).stdout
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=ws, check=True, capture_output=True, text=True
+    ).stdout
 
 
 def test_an_edit_in_the_second_of_gits_last_look_is_seen(tmp_path):
@@ -50,11 +51,11 @@ def test_an_edit_in_the_second_of_gits_last_look_is_seen(tmp_path):
     # dates the index back from wherever it stands.
     later = second + 13 * 10**8
     os.utime(ws / ".git" / "index", ns=(later, later))
-    serve.write_text("x = 2\n")                     # the same size, in the same file
+    serve.write_text("x = 2\n")  # the same size, in the same file
     back = second + (seen.st_mtime_ns + 4 * 10**8) % 10**9
-    os.utime(serve, ns=(back, back))                # in the snapshot's second, as after a step back of the clock
-    assert _git(ws, "status", "--porcelain") == ""                  # git on its own misses the edit
-    assert workspace.has_changes(workspace.HOST, str(ws)) is True    # Arbor's git, under the suite's guard, sees it
+    os.utime(serve, ns=(back, back))  # in the snapshot's second, as after a step back of the clock
+    assert _git(ws, "status", "--porcelain") == ""  # git on its own misses the edit
+    assert workspace.has_changes(workspace.HOST, str(ws)) is True  # Arbor's git, under the suite's guard, sees it
 
 
 def test_no_git_of_the_suite_starts_its_own_maintenance(tmp_path):
@@ -63,9 +64,10 @@ def test_no_git_of_the_suite_starts_its_own_maintenance(tmp_path):
     _git(tmp_path, "init", "-q")
     assert _git(tmp_path, "config", "--get", "maintenance.auto").strip() == "false"
     assert _git(tmp_path, "config", "--get", "gc.auto").strip() == "0"
-    assert _git(tmp_path, "config", "--local", "--list").count("maintenance.auto") == 0     # nothing written to it
-    arbors = workspace.run_in(workspace.HOST, ["git", "config", "--get", "maintenance.auto"], str(tmp_path),
-                              capture_output=True, text=True)
+    assert _git(tmp_path, "config", "--local", "--list").count("maintenance.auto") == 0  # nothing written to it
+    arbors = workspace.run_in(
+        workspace.HOST, ["git", "config", "--get", "maintenance.auto"], str(tmp_path), capture_output=True, text=True
+    )
     assert arbors.returncode == 0 and arbors.stdout.strip() == "false"
 
 
@@ -73,17 +75,25 @@ def test_the_guard_keeps_the_settings_an_environment_already_holds(tmp_path):
     """The guard's two settings come after the ones an environment already makes through ``GIT_CONFIG_COUNT``, and
     take none away; a count that is no number is read as none."""
     from arbor.tests.conftest import git_maintenance_off
+
     own = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": "11"}
     added = git_maintenance_off(own)
-    assert added == {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false",
-                     "GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0"}
+    assert added == {
+        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_KEY_1": "maintenance.auto",
+        "GIT_CONFIG_VALUE_1": "false",
+        "GIT_CONFIG_KEY_2": "gc.auto",
+        "GIT_CONFIG_VALUE_2": "0",
+    }
     assert git_maintenance_off({"GIT_CONFIG_COUNT": "many"})["GIT_CONFIG_COUNT"] == "2"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")} | own | added
     _git(tmp_path, "init", "-q")
 
     def reads(key):
-        return subprocess.run(["git", "config", "--get", key], cwd=tmp_path, env=env, check=True,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            ["git", "config", "--get", key], cwd=tmp_path, env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
     assert (reads("core.abbrev"), reads("maintenance.auto"), reads("gc.auto")) == ("11", "false", "0")
 
 
@@ -100,7 +110,7 @@ def test_arbor_warns_under_wsl_in_one_line_and_only_there(monkeypatch, capsys):
     assert preflight.warn_wsl() is True
     out = capsys.readouterr().out
     assert out.startswith(f"[arbor] WARNING: running under WSL ({WSL_RELEASE})") and out.count("\n") == 1
-    assert "\033[" not in out and "native Linux" in out           # not a terminal here: no color
+    assert "\033[" not in out and "native Linux" in out  # not a terminal here: no color
     monkeypatch.setenv("FORCE_COLOR", "1")
     preflight.warn_wsl()
     out = capsys.readouterr().out

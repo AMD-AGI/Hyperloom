@@ -78,9 +78,11 @@ class Point:
 
 
 #: What a listener at a lifecycle event is given.
-EVENT_SAYS = ("one argument, a dict: the event's journal entry (arbor/lifecycle/__init__.py: `seq`, `at`, `name`, "
-              "`iteration` and the event's own fields), with `session`, the session's directory. Its return is "
-              "ignored")
+EVENT_SAYS = (
+    "one argument, a dict: the event's journal entry (arbor/lifecycle/__init__.py: `seq`, `at`, `name`, "
+    "`iteration` and the event's own fields), with `session`, the session's directory. Its return is "
+    "ignored"
+)
 
 #: Every point there is. A plugin that names another is refused.
 POINTS: dict[str, Point] = {name: Point(name, LISTEN, says=EVENT_SAYS) for name in lifecycle.EVENT_NAMES}
@@ -109,6 +111,7 @@ class Plugin:
         def register(function):
             self.uses.append(Use(str(point), grade, function, None if key is None else str(key)))
             return function
+
         return register
 
     def listen(self, point: str):
@@ -136,9 +139,14 @@ class Active:
 
     def record(self) -> dict:
         """What a start's make-up says of it (arbor/lifecycle/makeup.py ``FIELDS``)."""
-        return {"name": self.plugin.name, "version": self.plugin.version, "module": self.module,
-                "points": [{"point": u.point, "grade": u.grade, "key": u.key} for u in self.plugin.uses],
-                "files": len(self.files), "sha256": self.sha256}
+        return {
+            "name": self.plugin.name,
+            "version": self.plugin.version,
+            "module": self.module,
+            "points": [{"point": u.point, "grade": u.grade, "key": u.key} for u in self.plugin.uses],
+            "files": len(self.files),
+            "sha256": self.sha256,
+        }
 
 
 @dataclass
@@ -150,8 +158,7 @@ class Loaded:
 
     def listeners(self, point: str) -> list[tuple[Active, object]]:
         """The functions listening at ``point``, each with its plugin, in the config's order."""
-        return [(a, u.function) for a in self.plugins for u in a.plugin.uses
-                if u.grade == LISTEN and u.point == point]
+        return [(a, u.function) for a in self.plugins for u in a.plugin.uses if u.grade == LISTEN and u.point == point]
 
     def records(self) -> list[dict]:
         return [a.record() for a in self.plugins]
@@ -159,24 +166,34 @@ class Loaded:
 
 def entries(config: dict | None) -> tuple[list[tuple[str, dict]], list[str]]:
     """The config's plugins as (module, options) in its order, and what is wrong with the key."""
-    old = ([f"`{OLD_KEY}` is `{KEY}` now: rename the key (the campaign would run without what it names)"]
-           if OLD_KEY in (config or {}) else [])
+    old = (
+        [f"`{OLD_KEY}` is `{KEY}` now: rename the key (the campaign would run without what it names)"]
+        if OLD_KEY in (config or {})
+        else []
+    )
     named = (config or {}).get(KEY)
     if named is None:
         return [], old
     if not isinstance(named, list):
-        return [], old + [f"`{KEY}` must be a list of module paths (or of {{\"module\": path, \"options\": "
-                          f"{{...}}}}), not {type(named).__name__}"]
+        return [], old + [
+            f'`{KEY}` must be a list of module paths (or of {{"module": path, "options": '
+            f"{{...}}}}), not {type(named).__name__}"
+        ]
     found: list[tuple[str, dict]] = []
     wrong: list[str] = list(old)
     for i, entry in enumerate(named):
-        module, options = (entry, {}) if isinstance(entry, str) else (
-            (entry.get("module"), entry.get("options", {})) if isinstance(entry, dict) else (None, None))
+        module, options = (
+            (entry, {})
+            if isinstance(entry, str)
+            else ((entry.get("module"), entry.get("options", {})) if isinstance(entry, dict) else (None, None))
+        )
         if not isinstance(module, str) or not module.strip() or not isinstance(options, dict):
-            wrong.append(f"`{KEY}[{i}]` must be a module path, or {{\"module\": path, \"options\": {{...}}}}")
+            wrong.append(f'`{KEY}[{i}]` must be a module path, or {{"module": path, "options": {{...}}}}')
         elif isinstance(entry, dict) and set(entry) - {"module", "options"}:
-            wrong.append(f"`{KEY}[{i}]` ({module}) has keys Arbor does not read: "
-                         f"{', '.join(sorted(set(entry) - {'module', 'options'}))}")
+            wrong.append(
+                f"`{KEY}[{i}]` ({module}) has keys Arbor does not read: "
+                f"{', '.join(sorted(set(entry) - {'module', 'options'}))}"
+            )
         else:
             found.append((module.strip(), options))
     return found, wrong
@@ -214,8 +231,10 @@ def _use_problems(module: str, plugin: Plugin, table: dict[str, Point]) -> list[
         point = table.get(use.point)
         where = f"plugin {plugin.name} ({module})"
         if point is None:
-            wrong.append(f"{where} names the point `{use.point}`, which this Arbor does not have "
-                         f"(`python3 -m arbor version --json` lists them under `plugin_points`)")
+            wrong.append(
+                f"{where} names the point `{use.point}`, which this Arbor does not have "
+                f"(`python3 -m arbor version --json` lists them under `plugin_points`)"
+            )
         elif point.grade != use.grade:
             wrong.append(f"{where} would {use.grade} at `{use.point}`, which is a {point.grade} point")
         elif point.keyed and use.key is None:
@@ -267,8 +286,9 @@ def load(config: dict | None, table: dict[str, Point] | None = None) -> Loaded:
             if use.grade == REPLACE and not wrong:
                 if slot in taken:
                     at = f"`{use.point}`" + (f" for `{use.key}`" if use.key is not None else "")
-                    wrong.append(f"plugin {plugin.name} ({module}) and plugin {taken[slot]} both replace {at}: "
-                                 f"one of them only")
+                    wrong.append(
+                        f"plugin {plugin.name} ({module}) and plugin {taken[slot]} both replace {at}: one of them only"
+                    )
                 else:
                     taken[slot] = f"{plugin.name} ({module})"
         if wrong:
@@ -301,7 +321,7 @@ _STARTED: list[str] = []
 
 
 def _key(config: dict | None) -> str:
-    named, old = (config or {}).get(KEY), OLD_KEY in (config or {})     # the old key refuses, so it is in the key
+    named, old = (config or {}).get(KEY), OLD_KEY in (config or {})  # the old key refuses, so it is in the key
     try:
         return json.dumps([named, old], sort_keys=True, default=str)
     except (TypeError, ValueError):
@@ -332,7 +352,7 @@ def tell(config: dict | None, point: str, entry: dict, session_dir=None) -> int:
     The listeners are those of the config the process started with (the last one ``refusals`` was asked of: the
     reviewed config, after a review), whatever ``config`` says now."""
     loaded = _CACHE[_STARTED[0]] if _STARTED and _STARTED[0] in _CACHE else of(config)
-    if loaded.refused:      # a start with these was refused; a process that got here some other way tells nobody
+    if loaded.refused:  # a start with these was refused; a process that got here some other way tells nobody
         return 0
     told = 0
     for active, function in loaded.listeners(point):
@@ -348,9 +368,17 @@ def tell(config: dict | None, point: str, entry: dict, session_dir=None) -> int:
             try:
                 # The kind is written out, as every journal entry's is: a test holds the journal's kinds
                 # (lifecycle.KINDS) to the literals the code writes. It is ``JOURNAL_KIND``.
-                lifecycle.record(session_dir, "plugin", active.plugin.name, point=point, grade=LISTEN,
-                                 status=status, seq_of=(entry or {}).get("seq"),
-                                 iteration=(entry or {}).get("iteration"), **({"error": error} if error else {}))
+                lifecycle.record(
+                    session_dir,
+                    "plugin",
+                    active.plugin.name,
+                    point=point,
+                    grade=LISTEN,
+                    status=status,
+                    seq_of=(entry or {}).get("seq"),
+                    iteration=(entry or {}).get("iteration"),
+                    **({"error": error} if error else {}),
+                )
             except OSError:
                 pass
     return told

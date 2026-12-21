@@ -46,10 +46,74 @@ SEQUENTIAL, BATCHED = "sequential", "batched"
 # MB's lengths (Hyperloom hl-short-prompts/1): single tokens, every odd length to 33, and the
 # lengths around the block sizes a prefill kernel tiles by.
 LENGTHS = {
-    SEQUENTIAL: (1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 17, 19, 21, 23, 25, 27, 29,
-                 31, 32, 33, 35, 40, 47, 48, 55, 63, 64),
-    BATCHED: (1, 2, 3, 5, 7, 9, 11, 12, 14, 17, 18, 20, 22, 24, 26, 28, 30, 31, 33, 34, 36, 37,
-              39, 41, 43, 45, 49, 51, 57, 59, 61, 64),
+    SEQUENTIAL: (
+        1,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        13,
+        15,
+        16,
+        17,
+        19,
+        21,
+        23,
+        25,
+        27,
+        29,
+        31,
+        32,
+        33,
+        35,
+        40,
+        47,
+        48,
+        55,
+        63,
+        64,
+    ),
+    BATCHED: (
+        1,
+        2,
+        3,
+        5,
+        7,
+        9,
+        11,
+        12,
+        14,
+        17,
+        18,
+        20,
+        22,
+        24,
+        26,
+        28,
+        30,
+        31,
+        33,
+        34,
+        36,
+        37,
+        39,
+        41,
+        43,
+        45,
+        49,
+        51,
+        57,
+        59,
+        61,
+        64,
+    ),
 }
 MAX_TOKENS = 32
 #: How many prompts a probe sends: one of each length.
@@ -79,9 +143,11 @@ class ProbeError(Exception):
 
 # ── the server's HTTP ───────────────────────────────────────────────────────────
 
+
 def _post(url: str, body: dict, timeout: float) -> dict:
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), method="POST", headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
@@ -97,17 +163,19 @@ def served_model(base: str, timeout: float = _CALL_S) -> str:
 
 def tokenizer(base: str, model: str, timeout: float = _CALL_S) -> Callable[[str], list[int]]:
     """The server's own tokenizer, through /tokenize, with no special tokens."""
+
     def tokenize(text: str) -> list[int]:
-        out = _post(f"{base}/tokenize", {"model": model, "prompt": text, "add_special_tokens": False},
-                    timeout)
+        out = _post(f"{base}/tokenize", {"model": model, "prompt": text, "add_special_tokens": False}, timeout)
         ids = out.get("tokens")
         if not isinstance(ids, list) or not ids:
             raise ProbeError(f"{base}/tokenize returned no tokens")
         return [int(t) for t in ids]
+
     return tokenize
 
 
 # ── the prompt set ──────────────────────────────────────────────────────────────
+
 
 def build_prompts(tokenize: Callable[[str], list[int]], seed: int = 0) -> list[dict]:
     """64 prompts of MB's lengths, each starting with a token no other prompt starts with.
@@ -131,8 +199,7 @@ def build_prompts(tokenize: Callable[[str], list[int]], seed: int = 0) -> list[d
                 if len(ids) >= length and ids[0] not in used:
                     break
             used.add(ids[0])
-            out.append({"id": f"{mode[0]}{i:02d}", "mode": mode, "length": length,
-                        "tokens": ids[:length]})
+            out.append({"id": f"{mode[0]}{i:02d}", "mode": mode, "length": length, "tokens": ids[:length]})
     return out
 
 
@@ -151,9 +218,16 @@ def session_prompts(session_dir, base: str, model: str) -> list[dict]:
 
 # ── the probe ───────────────────────────────────────────────────────────────────
 
+
 def _complete(base: str, model: str, p: dict, timeout: float) -> dict:
-    body = {"model": model, "prompt": p["tokens"], "max_tokens": MAX_TOKENS, "temperature": 0,
-            "logprobs": 1, "return_tokens_as_token_ids": True}
+    body = {
+        "model": model,
+        "prompt": p["tokens"],
+        "max_tokens": MAX_TOKENS,
+        "temperature": 0,
+        "logprobs": 1,
+        "return_tokens_as_token_ids": True,
+    }
     try:
         choice = _post(f"{base}/v1/completions", body, timeout)["choices"][0]
     except Exception as e:  # one prompt's failure is that prompt's, not the probe's
@@ -176,8 +250,9 @@ def probe(base: str, prompts: list[dict], seconds: float, model: str | None = No
 
     outputs = []
     for p in (p for p in prompts if p["mode"] == SEQUENTIAL):
-        outputs.append(_complete(base, model, p, left()) if time.time() < end
-                       else {"id": p["id"], "error": "no time left"})
+        outputs.append(
+            _complete(base, model, p, left()) if time.time() < end else {"id": p["id"], "error": "no time left"}
+        )
     batched = [p for p in prompts if p["mode"] == BATCHED]
     if batched and time.time() < end:
         with ThreadPoolExecutor(max_workers=len(batched)) as pool:
@@ -185,8 +260,14 @@ def probe(base: str, prompts: list[dict], seconds: float, model: str | None = No
     else:
         outputs += [{"id": p["id"], "error": "no time left"} for p in batched]
     done = sum("error" not in o for o in outputs)
-    return {"generator": GENERATOR, "model": model, "prompts": len(prompts), "answered": done,
-            "complete": done == len(prompts), "outputs": outputs}
+    return {
+        "generator": GENERATOR,
+        "model": model,
+        "prompts": len(prompts),
+        "answered": done,
+        "complete": done == len(prompts),
+        "outputs": outputs,
+    }
 
 
 def compare(a: dict, b: dict) -> dict:
@@ -200,14 +281,19 @@ def compare(a: dict, b: dict) -> dict:
     by_ids = all(oa[i].get("tokens") is not None and ob[i].get("tokens") is not None for i in both)
     differ = {}
     for i in both:
-        x, y = ((oa[i]["tokens"], ob[i]["tokens"]) if by_ids else (oa[i]["text"], ob[i]["text"]))
+        x, y = (oa[i]["tokens"], ob[i]["tokens"]) if by_ids else (oa[i]["text"], ob[i]["text"])
         if x != y:
             differ[i] = next((k for k, (u, v) in enumerate(zip(x, y)) if u != v), min(len(x), len(y)))
-    return {"compared": len(both), "by": "token ids" if by_ids else "text", "differ": len(differ),
-            "first_difference": differ}
+    return {
+        "compared": len(both),
+        "by": "token ids" if by_ids else "text",
+        "differ": len(differ),
+        "first_difference": differ,
+    }
 
 
 # ── the harness's two uses ──────────────────────────────────────────────────────
+
 
 def _write(path: Path, doc: dict) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
@@ -234,8 +320,7 @@ def _second_probe(base: str, prompts: list[dict], seconds: float, model: str | N
         return probe(base, prompts, seconds, model)
     except Exception as e:  # a second probe that cannot run is recorded as incomplete
         log.debug("check_keep: the second probe failed", exc_info=True)
-        return {"complete": False, "answered": 0, "prompts": len(prompts),
-                "error": f"{type(e).__name__}: {e}"[:400]}
+        return {"complete": False, "answered": 0, "prompts": len(prompts), "error": f"{type(e).__name__}: {e}"[:400]}
 
 
 def _compared(first: dict, second: dict, prompts: list[dict], session_dir: Path, iteration: str) -> dict:
@@ -256,26 +341,41 @@ def _compared(first: dict, second: dict, prompts: list[dict], session_dir: Path,
     batched = f"{found['batched']} of {cmp['compared'] - n_seq} batched differ (recorded only)"
     if floor_doc is None:
         floor_path.parent.mkdir(parents=True, exist_ok=True)
-        _write(floor_path, {"floor": len(seq), "batched": found["batched"], "iteration": iteration,
-                            "ts": time.time()})
-        found.update(verdict="floor", floor=len(seq),
-                     reason=f"the session's first KEEP: its two processes disagree on {len(seq)} of "
-                            f"{n_seq} prompts sent one at a time, the floor from here on; {batched}")
+        _write(floor_path, {"floor": len(seq), "batched": found["batched"], "iteration": iteration, "ts": time.time()})
+        found.update(
+            verdict="floor",
+            floor=len(seq),
+            reason=f"the session's first KEEP: its two processes disagree on {len(seq)} of "
+            f"{n_seq} prompts sent one at a time, the floor from here on; {batched}",
+        )
     elif len(seq) > floor_doc["floor"]:
         firsts = sorted(((i, cmp["first_difference"][i]) for i in seq), key=lambda kv: kv[1])[:8]
-        found.update(verdict="defect", floor=floor_doc["floor"],
-                     reason=f"the tree's two processes disagree on {len(seq)} of {n_seq} short prompts "
-                            f"sent one at a time (floor {floor_doc['floor']}); first differences at "
-                            + ", ".join(f"{i}@{k}" for i, k in firsts) + f"; {batched}")
+        found.update(
+            verdict="defect",
+            floor=floor_doc["floor"],
+            reason=f"the tree's two processes disagree on {len(seq)} of {n_seq} short prompts "
+            f"sent one at a time (floor {floor_doc['floor']}); first differences at "
+            + ", ".join(f"{i}@{k}" for i, k in firsts)
+            + f"; {batched}",
+        )
     else:
-        found.update(verdict="ok", floor=floor_doc["floor"],
-                     reason=f"{len(seq)} of {n_seq} prompts sent one at a time differ, within the floor "
-                            f"{floor_doc['floor']}; {batched}")
+        found.update(
+            verdict="ok",
+            floor=floor_doc["floor"],
+            reason=f"{len(seq)} of {n_seq} prompts sent one at a time differ, within the floor "
+            f"{floor_doc['floor']}; {batched}",
+        )
     return found
 
 
-def check_keep(config: dict, session_dir, iter_dir, *, relaunch: Callable[[], bool | str],
-               probe_seconds: Callable[[], float | None]) -> dict:
+def check_keep(
+    config: dict,
+    session_dir,
+    iter_dir,
+    *,
+    relaunch: Callable[[], bool | str],
+    probe_seconds: Callable[[], float | None],
+) -> dict:
     """At a KEEP: a second process of the tree, probed and compared with the first.
 
     ``relaunch`` stops the server Arbor runs and boots the tree again, True once healthy; else
@@ -294,21 +394,26 @@ def check_keep(config: dict, session_dir, iter_dir, *, relaunch: Callable[[], bo
     # processes disagree on short prompts whatever the tree: the comparison could only refuse good KEEPs. The
     # iteration's own probe stays recorded; no second boot is spent.
     from arbor.measure.accuracy import simulated_acceptance
+
     simulated = simulated_acceptance(config.get("server_env"), str(config.get("server_flags") or ""))
     if simulated:
-        rec["reason"] = (f"the launch simulates speculative acceptance ({simulated}): its outputs are not the "
-                         f"model's own, so the check records the iteration's probe and refuses nothing")
+        rec["reason"] = (
+            f"the launch simulates speculative acceptance ({simulated}): its outputs are not the "
+            f"model's own, so the check records the iteration's probe and refuses nothing"
+        )
         _write(out, rec)
         return rec
     if not first.get("complete"):
         rec["reason"] = "the iteration's own probe did not finish: " + str(
-            first.get("error") or f"{first.get('answered', 0)} of {first.get('prompts', _PROMPTS)} answered")
+            first.get("error") or f"{first.get('answered', 0)} of {first.get('prompts', _PROMPTS)} answered"
+        )
         _write(out, rec)
         return rec
     booted = relaunch()
     if booted is not True:
-        rec["reason"] = booted if isinstance(booted, str) and booted else \
-            "the second launch of the tree did not come up healthy"
+        rec["reason"] = (
+            booted if isinstance(booted, str) and booted else "the second launch of the tree did not come up healthy"
+        )
         _write(out, rec)
         return rec
     seconds = probe_seconds()
@@ -317,14 +422,17 @@ def check_keep(config: dict, session_dir, iter_dir, *, relaunch: Callable[[], bo
         _write(out, rec)
         return rec
     from arbor import component
-    component.phase(NAME, seconds or 600)        # the heartbeat's: the second probe's bound
+
+    component.phase(NAME, seconds or 600)  # the heartbeat's: the second probe's bound
     base = f"http://127.0.0.1:{config.get('port', 8888)}"
     prompts = json.loads((session_dir / NAME / "prompts.json").read_text())["prompts"]
     second = _second_probe(base, prompts, seconds or 600, first.get("model"))
     _write(iter_dir / "short_prompts_2.json", second)
     if not second.get("complete"):
-        rec["reason"] = (f"the second probe did not finish ({second.get('answered', 0)} of "
-                         f"{second.get('prompts', len(prompts))} answered)")
+        rec["reason"] = (
+            f"the second probe did not finish ({second.get('answered', 0)} of "
+            f"{second.get('prompts', len(prompts))} answered)"
+        )
         _write(out, rec)
         return rec
     rec.update(_compared(first, second, prompts, session_dir, iter_dir.name))
@@ -334,5 +442,6 @@ def check_keep(config: dict, session_dir, iter_dir, *, relaunch: Callable[[], bo
 
 def brief(rec: dict) -> dict:
     """What the gate row and keep.json carry."""
-    return {k: rec[k] for k in ("verdict", "sequential", "batched", "differ", "compared", "floor",
-                                "reason") if k in rec}
+    return {
+        k: rec[k] for k in ("verdict", "sequential", "batched", "differ", "compared", "floor", "reason") if k in rec
+    }

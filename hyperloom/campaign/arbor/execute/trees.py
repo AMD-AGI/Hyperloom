@@ -54,8 +54,8 @@ from arbor.execute.workspace import GIT_EXCLUDE_PATTERNS, HOST, has_changes, run
 
 _logger = logging.getLogger(__name__)
 
-FILE = "trees.json"           # <session>/: each tree's baseline, for the container it was taken in
-ITER_FILE = "trees.json"      # iter_N/: the trees this iteration committed, {path: sha}
+FILE = "trees.json"  # <session>/: each tree's baseline, for the container it was taken in
+ITER_FILE = "trees.json"  # iter_N/: the trees this iteration committed, {path: sha}
 # A pattern with a slash inside matches from the repository's root only; ``**/`` matches it under a package
 # directory too (AITER's tree is /sgl-workspace/aiter/aiter, its repository /sgl-workspace/aiter).
 EXCLUDES = (*GIT_EXCLUDE_PATTERNS, "*.so", "*.o", "**/jit/build/", "**/jit/flydsl_cache/")
@@ -67,13 +67,17 @@ def editable(config: dict) -> list[dict]:
     """The config's editable packages other than the workspace (which landed.patch carries). Here rather than in
     arbor/execute/packages.py, which imports this module, so the two do not import each other."""
     ws = str(config.get("workspace_root") or "").rstrip("/")
-    return [p for p in config.get("editable_packages") or []
-            if p.get("name") and p.get("path") and str(p["path"]).rstrip("/") != ws]
+    return [
+        p
+        for p in config.get("editable_packages") or []
+        if p.get("name") and p.get("path") and str(p["path"]).rstrip("/") != ws
+    ]
 
 
 def paths(config: dict) -> list[str]:
     """The editable packages other than the workspace, which this module tracks: none under a host."""
     from arbor import component
+
     if component.server_on_host(config):
         return []
     return [str(p["path"]).rstrip("/") for p in editable(config)]
@@ -91,8 +95,10 @@ def _container_id(container: str) -> str:
         return HOST
     try:
         import subprocess
-        r = subprocess.run(["docker", "inspect", "--format", "{{.Id}}", container],
-                           capture_output=True, text=True, timeout=60)
+
+        r = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Id}}", container], capture_output=True, text=True, timeout=60
+        )
         return r.stdout.strip() or container
     except (OSError, ValueError):
         return container
@@ -102,6 +108,7 @@ def node_id(container: str) -> str:
     """What tells one node from another: the host's name with the container's id. A container of the same name on
     another host is another node, and so is the host itself, which a component run uses as its container."""
     import socket
+
     return f"{socket.gethostname()}/{_container_id(container)}"
 
 
@@ -120,8 +127,9 @@ def _baseline(container: str, tree: str, known: dict[str, str]) -> str | None:
     return known.get(tree) or _git(container, tree, _REV_PARSE, _HEAD)
 
 
-def _submodules_at_start(container: str, record: dict, baselines: dict[str, str],
-                         taken: dict | None) -> dict[str, dict[str, str]]:
+def _submodules_at_start(
+    container: str, record: dict, baselines: dict[str, str], taken: dict | None
+) -> dict[str, dict[str, str]]:
     """Each tree's submodules whose own content differs from their commit, said: the kept record's (``taken``) for a
     tree it knew, a fresh look otherwise."""
     subs: dict[str, dict[str, str]] = {}
@@ -134,10 +142,13 @@ def _submodules_at_start(container: str, record: dict, baselines: dict[str, str]
             subs[tree] = found
     for tree, found in subs.items():
         for path in found:
-            print(f"[arbor] trees: {tree}: the submodule {path} holds content its commit does not (the image's, or an "
-                  f"earlier run's). Arbor tracks no submodule's content: it is in no commit, no revert takes it out "
-                  f"and no KEEP carries it to another container. A change of it during an iteration ends the run "
-                  f"at that iteration", flush=True)
+            print(
+                f"[arbor] trees: {tree}: the submodule {path} holds content its commit does not (the image's, or an "
+                f"earlier run's). Arbor tracks no submodule's content: it is in no commit, no revert takes it out "
+                f"and no KEEP carries it to another container. A change of it during an iteration ends the run "
+                f"at that iteration",
+                flush=True,
+            )
     return subs
 
 
@@ -177,13 +188,18 @@ def ensure(container: str, config: dict, session_dir: str | Path, hold_submodule
     # run is stopped on a submodule's content (``hold_submodules``): a fresh look would take the content that stopped
     # the run for content the image shipped, and it would go quiet. Otherwise a new container gets a fresh look, and
     # so does a tree the record did not know.
-    taken = record.get(SUBMODULES) if SUBMODULES in record and (record.get("container") == cid
-                                                                 or hold_submodules) else None
+    taken = (
+        record.get(SUBMODULES) if SUBMODULES in record and (record.get("container") == cid or hold_submodules) else None
+    )
     subs = _submodules_at_start(container, record, baselines, taken)
     # The key is written when empty too: a start reads from it that the submodules were looked at.
-    record_path.write_text(json.dumps({"container": cid, "trees": baselines,
-                                       **({STARTED_IN: started} if started else {}),
-                                       SUBMODULES: subs}, indent=1) + "\n")
+    record_path.write_text(
+        json.dumps(
+            {"container": cid, "trees": baselines, **({STARTED_IN: started} if started else {}), SUBMODULES: subs},
+            indent=1,
+        )
+        + "\n"
+    )
     return baselines
 
 
@@ -207,6 +223,7 @@ def submodules(container: str, tree: str, strict: bool = False) -> dict[str, str
     ``strict``: raise where git cannot be asked, for a caller that must not take "could not look" for "nothing
     differs"."""
     import hashlib
+
     try:
         top = _git(container, tree, _REV_PARSE, _SHOW_TOPLEVEL)
         # Asked at the top: a status prints its paths from where it is asked, and a tree may be a directory inside.
@@ -224,10 +241,19 @@ def submodules(container: str, tree: str, strict: bool = False) -> dict[str, str
         path = parts[8]
         where = f"{top}/{path}"
         try:
-            diff = run_in(container, ["bash", "-c", "git diff HEAD | sha256sum | cut -c1-16"], workdir=where,
-                          capture_output=True, text=True, timeout=900).stdout.strip()
-            names = [n for n in _git(container, where, "ls-files", "--others", "--exclude-standard").splitlines()
-                     if not n.endswith(_BUILT) and "__pycache__/" not in n]
+            diff = run_in(
+                container,
+                ["bash", "-c", "git diff HEAD | sha256sum | cut -c1-16"],
+                workdir=where,
+                capture_output=True,
+                text=True,
+                timeout=900,
+            ).stdout.strip()
+            names = [
+                n
+                for n in _git(container, where, "ls-files", "--others", "--exclude-standard").splitlines()
+                if not n.endswith(_BUILT) and "__pycache__/" not in n
+            ]
         except (RuntimeError, OSError):
             if strict:
                 raise
@@ -235,7 +261,7 @@ def submodules(container: str, tree: str, strict: bool = False) -> dict[str, str
         if strict and not diff:
             raise RuntimeError(f"the content of the submodule {path} of {tree} could not be read")
         if diff == _NO_DIFF and not names:
-            continue                      # only what a build left: its content is its commit's
+            continue  # only what a build left: its content is its commit's
         out[path] = hashlib.sha256((diff + "\n" + "\n".join(sorted(names))).encode()).hexdigest()[:16]
     return out
 
@@ -247,8 +273,11 @@ def submodule_files(container: str, tree: str, path: str, limit: int = 8) -> lis
     try:
         where = f"{_git(container, tree, _REV_PARSE, _SHOW_TOPLEVEL)}/{path}"
         changed_ = _git(container, where, _DIFF, _HEAD, "--name-only").splitlines()
-        added = [n for n in _git(container, where, "ls-files", "--others", "--exclude-standard").splitlines()
-                 if not n.endswith(_BUILT) and "__pycache__/" not in n]
+        added = [
+            n
+            for n in _git(container, where, "ls-files", "--others", "--exclude-standard").splitlines()
+            if not n.endswith(_BUILT) and "__pycache__/" not in n
+        ]
         return (sorted(changed_) + sorted(added))[:limit]
     except (RuntimeError, OSError):
         return []
@@ -266,7 +295,7 @@ def submodule_moves(container: str, config: dict, session_dir: str | Path) -> li
     cannot look, and the record is then left as it is (a look that failed is not a submodule gone clean)."""
     try:
         if not (Path(session_dir) / FILE).is_file():
-            return []       # no record: a session with no editable tree writes none, and has nothing to look at
+            return []  # no record: a session with no editable tree writes none, and has nothing to look at
         return submodule_look(container, config, session_dir)
     except Exception:  # a look that fails must not end an iteration
         _logger.debug("submodule_moves: the look failed", exc_info=True)
@@ -281,8 +310,14 @@ def _tree_moves(container: str, tree: str, before: dict[str, str], found: dict[s
         if found.get(path) == before.get(path):
             continue
         change = _NEW if path not in before else _CLEAN if path not in found else _EDITED
-        moves.append({"tree": tree, "submodule": path, "change": change,
-                      **({"files": submodule_files(container, tree, path)} if change != _CLEAN else {})})
+        moves.append(
+            {
+                "tree": tree,
+                "submodule": path,
+                "change": change,
+                **({"files": submodule_files(container, tree, path)} if change != _CLEAN else {}),
+            }
+        )
     return moves
 
 
@@ -323,8 +358,11 @@ def submodule_settle(container: str, config: dict, session_dir: str | Path) -> d
     who accepts what it holds. The record written, ``{tree: {submodule: fingerprint}}``."""
     record_path = Path(session_dir) / FILE
     record = json.loads(record_path.read_text())
-    now = {tree: found for tree in paths(config) if tree in (record.get("trees") or {})
-           and (found := submodules(container, tree))}
+    now = {
+        tree: found
+        for tree in paths(config)
+        if tree in (record.get("trees") or {}) and (found := submodules(container, tree))
+    }
     record_path.write_text(json.dumps({**record, SUBMODULES: now}, indent=1) + "\n")
     return now
 
@@ -332,13 +370,18 @@ def submodule_settle(container: str, config: dict, session_dir: str | Path) -> d
 def submodule_said(move: dict) -> str:
     """One move, in a sentence that is the same at every look (no iteration in it): a failure that repeats is counted
     as the same failure by its words."""
-    what = {"edited": "holds other content than Arbor recorded", "new": "holds content its commit does not",
-            "clean": "no longer holds content its commit does not"}[move["change"]]
+    what = {
+        "edited": "holds other content than Arbor recorded",
+        "new": "holds content its commit does not",
+        "clean": "no longer holds content its commit does not",
+    }[move["change"]]
     files = move.get("files") or []
-    return (f"the submodule {move['submodule']} of {move['tree']} {what}"
-            + (f" (among its files: {', '.join(files)})" if files else "")
-            + ". Arbor tracks no submodule's content: it is in no commit, no verdict keeps it or takes it out, and it "
-              "stays under every later iteration")
+    return (
+        f"the submodule {move['submodule']} of {move['tree']} {what}"
+        + (f" (among its files: {', '.join(files)})" if files else "")
+        + ". Arbor tracks no submodule's content: it is in no commit, no verdict keeps it or takes it out, and it "
+        "stays under every later iteration"
+    )
 
 
 def submodule_refusal(moves: list[dict]) -> str | None:
@@ -348,10 +391,12 @@ def submodule_refusal(moves: list[dict]) -> str | None:
     if not held:
         return None
     where = "; ".join(f"{m['submodule']} of {m['tree']}" for m in held)
-    return (f"the content of a submodule of an editable tree changed ({where}), which no commit can hold: it cannot "
-            f"be kept, and Arbor cannot take it out. Put the submodule back as it was and remove what was built from "
-            f"it; or, to work in that library, give the campaign a checkout of its own that no outer repository "
-            f"tracks as a submodule, named as an editable package of its own")
+    return (
+        f"the content of a submodule of an editable tree changed ({where}), which no commit can hold: it cannot "
+        f"be kept, and Arbor cannot take it out. Put the submodule back as it was and remove what was built from "
+        f"it; or, to work in that library, give the campaign a checkout of its own that no outer repository "
+        f"tracks as a submodule, named as an editable package of its own"
+    )
 
 
 def submodule_stop(moves: list[dict]) -> str | None:
@@ -361,12 +406,14 @@ def submodule_stop(moves: list[dict]) -> str | None:
     if not why:
         return None
     files = sorted({name for m in moves if m["change"] in (_EDITED, _NEW) for name in m.get("files") or []})
-    return (f"{why}. The run ends at this iteration: served on, that content would be under every later reading and "
-            f"credited to whatever was measured next"
-            + (f". Among the files that differ: {', '.join(files[:8])}" if files else "")
-            + ". Start the same command when it is done: the stop is set aside by itself once no submodule holds "
-              "other content than Arbor recorded, and a `clear` message is refused. If the files are what a build "
-              "leaves and no edit, that is a list Arbor is missing: report them")
+    return (
+        f"{why}. The run ends at this iteration: served on, that content would be under every later reading and "
+        f"credited to whatever was measured next"
+        + (f". Among the files that differ: {', '.join(files[:8])}" if files else "")
+        + ". Start the same command when it is done: the stop is set aside by itself once no submodule holds "
+        "other content than Arbor recorded, and a `clear` message is refused. If the files are what a build "
+        "leaves and no edit, that is a list Arbor is missing: report them"
+    )
 
 
 #: ``<session>/trees.json``: the container the trees' first baselines were taken in.
@@ -387,9 +434,11 @@ def rebased(session_dir: str | Path) -> bool | None:
 
 def _excludes(container: str, tree: str) -> None:
     """Bytecode and JIT outputs stay out of every commit (``.git/info/exclude``, beside the tree's own ignores)."""
-    script = (f"cd {shlex.quote(tree)} && f=$(git rev-parse --git-path info/exclude) && mkdir -p \"$(dirname \"$f\")\" "
-              f"&& touch \"$f\" && for p in {' '.join(shlex.quote(p) for p in EXCLUDES)}; do "
-              f"grep -qxF \"$p\" \"$f\" || printf '%s\\n' \"$p\" >> \"$f\"; done")
+    script = (
+        f'cd {shlex.quote(tree)} && f=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$f")" '
+        f'&& touch "$f" && for p in {" ".join(shlex.quote(p) for p in EXCLUDES)}; do '
+        f'grep -qxF "$p" "$f" || printf \'%s\\n\' "$p" >> "$f"; done'
+    )
     run_in(container, ["bash", "-c", script], capture_output=True)
 
 
@@ -409,7 +458,7 @@ def changed(container: str, config: dict) -> list[str]:
             if has_changes(container, tree):
                 out.append(tree)
         except RuntimeError:
-            continue          # not a repository (not ensured): nothing to commit there
+            continue  # not a repository (not ensured): nothing to commit there
     return out
 
 
@@ -421,8 +470,9 @@ def commit(container: str, trees: list[str], message: str, iter_dir: str | Path 
     for tree in trees:
         _git(container, tree, "add", "-A")
         if run_in(container, ["git", "-C", tree, _DIFF, "--cached", "--quiet"], capture_output=True).returncode == 0:
-            print(f"[arbor] trees: {tree} has nothing a commit can hold; no commit there for this iteration",
-                  flush=True)
+            print(
+                f"[arbor] trees: {tree} has nothing a commit can hold; no commit there for this iteration", flush=True
+            )
             continue
         _git(container, tree, "commit", "-q", "-m", message)
         done[tree] = _git(container, tree, _REV_PARSE, _HEAD)
@@ -445,8 +495,9 @@ def diff(container: str, iter_dir: str | Path) -> str:
     for tree, sha in committed(iter_dir).items():
         name = Path(tree).name
         try:
-            parts.append(_git(container, tree, _DIFF, f"--src-prefix=a/{name}/", f"--dst-prefix=b/{name}/",
-                              f"{sha}~1", sha))
+            parts.append(
+                _git(container, tree, _DIFF, f"--src-prefix=a/{name}/", f"--dst-prefix=b/{name}/", f"{sha}~1", sha)
+            )
         except RuntimeError:
             parts.append(f"(could not read the diff of {tree})")
     return "\n".join(p for p in parts if p)

@@ -23,13 +23,33 @@ def _learned(session, order_id: str) -> list[str]:
     path = ledger.ledger_path(slots.order_dir(session, order_id) / "session")
     path.unlink(missing_ok=True)
     ledger.append(path, ledger.Finding("f-shape", "FACT", "the kernel is bound by its reads", iteration=2, ts=11.0))
-    ledger.append(path, ledger.Finding("d-async", "DEAD_END", "async copy loses 3 %", iteration=3, ts=12.0, retracts=1,
-                                       scope={"image": "img:1", "concurrency": 64}))
+    ledger.append(
+        path,
+        ledger.Finding(
+            "d-async",
+            "DEAD_END",
+            "async copy loses 3 %",
+            iteration=3,
+            ts=12.0,
+            retracts=1,
+            scope={"image": "img:1", "concurrency": 64},
+        ),
+    )
     ledger.append(path, ledger.Finding("a-guess", "ASSUMPTION", "the batch is 64", iteration=3, ts=13.0))
     with path.open("a") as fh:
-        fh.write(json.dumps({"id": "f-older", "type": "FACT", "claim": "from a round before", "iteration": 0,
-                             "ts": 5.0, slots.CARRIED_FROM: {"order": "x", "session": "workers/x/session",
-                                                             "iteration": 4}}) + "\n")
+        fh.write(
+            json.dumps(
+                {
+                    "id": "f-older",
+                    "type": "FACT",
+                    "claim": "from a round before",
+                    "iteration": 0,
+                    "ts": 5.0,
+                    slots.CARRIED_FROM: {"order": "x", "session": "workers/x/session", "iteration": 4},
+                }
+            )
+            + "\n"
+        )
     return path.read_text().splitlines()
 
 
@@ -39,14 +59,29 @@ def _dealt_again(tmp_path, monkeypatch, capsys):
     cfg, session, first, _ready = _ran(tmp_path, monkeypatch, capsys)
     assert _ask(capsys, "addition", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order-id", first)[0] == 0
     master = roles.read_order(session / roles.ORDER_FILE)
-    held = {d["id"] for d in json.loads((slots.order_dir(session, first) / roles.ORDER_FILE).read_text())["map"]["directions"]}
+    held = {
+        d["id"]
+        for d in json.loads((slots.order_dir(session, first) / roles.ORDER_FILE).read_text())["map"]["directions"]
+    }
     again = roles.deal({**master, "id": "the-next-round", "round": 2}, [], [], 1)
     assert {d["id"] for d in again["map"]["directions"]} == held, "the same direction, dealt again"
     dealt = tmp_path / "dealt-2.json"
     dealt.write_text(json.dumps(again))
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "2")[0] == 0
-    code, ready = _ask(capsys, "prepare", "--config", str(cfg), "--round", "2", "--slot", "w1", "--order", str(dealt),
-                       "--deadline", "none")
+    code, ready = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "2",
+        "--slot",
+        "w1",
+        "--order",
+        str(dealt),
+        "--deadline",
+        "none",
+    )
     assert code == 0 and ready["order"] != first, ready
     return cfg, session, first, ready
 
@@ -61,19 +96,32 @@ def test_carry_lays_the_earlier_order_s_facts_and_dead_ends_into_the_new_order_s
 
     code, doc = _carry(capsys, cfg, ready["order"])
 
-    assert code == 0 and interface.check_record("slots_carried", doc) == [], interface.check_record("slots_carried", doc)
+    assert code == 0 and interface.check_record("slots_carried", doc) == [], interface.check_record(
+        "slots_carried", doc
+    )
     mine = ledger.ledger_path(slots.order_dir(session, ready["order"]) / "session")
-    assert doc == {"schema": "arbor.slots_carried/3", "round": 2, "slot": "w1", "order": ready["order"], "records": 2,
-                   "from": [{"order": first, "round": 1, "records": 2}], "ledger": str(mine)}
+    assert doc == {
+        "schema": "arbor.slots_carried/3",
+        "round": 2,
+        "slot": "w1",
+        "order": ready["order"],
+        "records": 2,
+        "from": [{"order": first, "round": 1, "records": 2}],
+        "ledger": str(mine),
+    }
     assert slots.SCHEMAS["carry"] == interface.ROLE_SCHEMAS["slots_carried"]
     rows = [json.loads(line) for line in mine.read_text().splitlines()]
     assert [(r["id"], r["type"], r["iteration"]) for r in rows] == [("f-shape", "FACT", 0), ("d-async", "DEAD_END", 0)]
     assert [r[slots.CARRIED_FROM] for r in rows] == [
         {"order": first, "session": f"workers/{first}/session", "iteration": 2},
-        {"order": first, "session": f"workers/{first}/session", "iteration": 3}]
+        {"order": first, "session": f"workers/{first}/session", "iteration": 3},
+    ]
     assert all("retracts" not in r for r in rows), "a carried record names no KEEP of the session it is laid into"
     assert (rows[0]["claim"], rows[0]["ts"], rows[1]["scope"]) == (
-        "the kernel is bound by its reads", 11.0, {"image": "img:1", "concurrency": 64}), "as it was written"
+        "the kernel is bound by its reads",
+        11.0,
+        {"image": "img:1", "concurrency": 64},
+    ), "as it was written"
     # The loop reads the file as any ledger: two records, none of the current iteration, none that retracts.
     found = ledger.load(mine)
     assert [(f.id, f.iteration, f.retracts) for f in found] == [("f-shape", 0, None), ("d-async", 0, None)]
@@ -117,8 +165,20 @@ def test_carry_is_refused_once_the_worker_has_started_and_for_another_order(tmp_
 def test_carry_with_no_earlier_order_for_the_directions_lays_nothing(tmp_path, monkeypatch, capsys):
     cfg, session, _ws, _order, dealt = _mapped(tmp_path, monkeypatch)
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "1")[0] == 0
-    code, ready = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", str(dealt),
-                       "--deadline", "none")
+    code, ready = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(dealt),
+        "--deadline",
+        "none",
+    )
     assert code == 0
 
     code, doc = _carry(capsys, cfg, ready["order"], round_no=1)
@@ -151,9 +211,20 @@ def test_a_record_that_was_carried_is_not_counted_by_the_session_it_was_laid_int
     seen = []
     owners = type("Owners", (), {"by_iteration": lambda self, iteration, ts: (seen.append(iteration), "owner")[1]})()
     (tmp_path / "ledger.jsonl").write_text(
-        json.dumps({"id": "f-own", "type": "FACT", "claim": "its own", "iteration": 1, "ts": 2.0}) + "\n"
-        + json.dumps({"id": "f-shape", "type": "FACT", "claim": "carried", "iteration": 0, "ts": 1.0,
-                      slots.CARRIED_FROM: {"order": "o", "session": "workers/o/session", "iteration": 2}}) + "\n")
+        json.dumps({"id": "f-own", "type": "FACT", "claim": "its own", "iteration": 1, "ts": 2.0})
+        + "\n"
+        + json.dumps(
+            {
+                "id": "f-shape",
+                "type": "FACT",
+                "claim": "carried",
+                "iteration": 0,
+                "ts": 1.0,
+                slots.CARRIED_FROM: {"order": "o", "session": "workers/o/session", "iteration": 2},
+            }
+        )
+        + "\n"
+    )
     s = type("S", (), {})()
     s.session, s.owners, s.dir = {"lessons": []}, owners, tmp_path
     s.own_lessons, s.own_ledger = {"owner": []}, {"owner": []}
@@ -191,7 +262,8 @@ def test_a_launch_with_continue_asks_for_the_earlier_ledger_before_each_worker_s
     assert "round 1: w1 starts with 3 ledger record(s) of order o-old" in world.said
     assert "round 1: w2 starts without earlier ledger records (its worker has started)" in world.said
     assert [order for _slot, order, _ in world.prepared] == ["o-d1", "o-d2"] and len(world.launched) == 2, (
-        "a refusal costs the worker nothing: it starts")
+        "a refusal costs the worker nothing: it starts"
+    )
 
 
 def test_a_record_superseded_under_its_id_by_another_type_is_not_laid(tmp_path, monkeypatch, capsys):
@@ -207,18 +279,31 @@ def test_a_record_superseded_under_its_id_by_another_type_is_not_laid(tmp_path, 
     theirs = slots.order_dir(session, first) / "session"
     path = ledger.ledger_path(theirs)
     path.unlink(missing_ok=True)
-    ledger.append(path, ledger.Finding("d-async", "DEAD_END", "async copy loses 0.8 %", iteration=3, ts=11.0,
-                                       revisit_if="the copy is batched"))
+    ledger.append(
+        path,
+        ledger.Finding(
+            "d-async", "DEAD_END", "async copy loses 0.8 %", iteration=3, ts=11.0, revisit_if="the copy is batched"
+        ),
+    )
     ledger.append(path, ledger.Finding("f-bound", "FACT", "the kernel is bound by its reads", iteration=3, ts=12.0))
     ledger.append(path, ledger.Finding("d-turned", "DEAD_END", "a wider tile loses", iteration=4, ts=13.0))
     ledger.append(path, ledger.Finding("f-stays", "FACT", "the batch is 64", iteration=4, ts=14.0))
-    filed = claude_loop._open_leads(SimpleNamespace(session_root=theirs), ["d-async"],
-                                    {"delta_pct": -0.8, "band_pct": 1.5, "bar_pct": 1.0})
-    ledger.append(path, ledger.Finding("f-bound", "ASSUMPTION", "bound by its reads, not measured", iteration=5, ts=15.0))
-    ledger.append(path, ledger.Finding("d-turned", "FACT", "a wider tile wins once the copy is async", iteration=6, ts=16.0))
+    filed = claude_loop._open_leads(
+        SimpleNamespace(session_root=theirs), ["d-async"], {"delta_pct": -0.8, "band_pct": 1.5, "bar_pct": 1.0}
+    )
+    ledger.append(
+        path, ledger.Finding("f-bound", "ASSUMPTION", "bound by its reads, not measured", iteration=5, ts=15.0)
+    )
+    ledger.append(
+        path, ledger.Finding("d-turned", "FACT", "a wider tile wins once the copy is async", iteration=6, ts=16.0)
+    )
     assert filed == ["d-async"]
     assert {f.id: f.type for f in ledger.current(ledger.load(path))} == {
-        "d-async": "UNKNOWN", "f-bound": "ASSUMPTION", "d-turned": "FACT", "f-stays": "FACT"}
+        "d-async": "UNKNOWN",
+        "f-bound": "ASSUMPTION",
+        "d-turned": "FACT",
+        "f-stays": "FACT",
+    }
 
     code, doc = _carry(capsys, cfg, ready["order"])
 
@@ -227,7 +312,8 @@ def test_a_record_superseded_under_its_id_by_another_type_is_not_laid(tmp_path, 
     rows = [json.loads(line) for line in mine.read_text().splitlines()]
     assert [(r["id"], r["type"]) for r in rows] == [("d-turned", "DEAD_END"), ("f-stays", "FACT"), ("d-turned", "FACT")]
     assert {f.id: f.type for f in ledger.current(ledger.load(mine))} == {"d-turned": "FACT", "f-stays": "FACT"}, (
-        "what the earlier session held open, or only assumed, is not closed for the next worker")
+        "what the earlier session held open, or only assumed, is not closed for the next worker"
+    )
 
 
 def test_a_later_order_s_record_supersedes_an_earlier_order_s_under_the_same_id(tmp_path, monkeypatch, capsys):
@@ -287,16 +373,31 @@ def test_a_record_whose_id_cannot_be_a_key_is_passed_over_and_the_others_are_lai
     path.unlink(missing_ok=True)
     ledger.append(path, ledger.Finding("f-bound", "FACT", "the kernel is bound by its reads", iteration=2, ts=11.0))
     with path.open("a") as fh:
-        fh.write(json.dumps({"id": ["f-a", "f-b"], "type": "FACT", "claim": "two ids in one record",
-                             "iteration": 2, "ts": 12.0}) + "\n")
-        fh.write(json.dumps({"id": {"name": "d-x"}, "type": "DEAD_END", "claim": "an id that is a mapping",
-                             "iteration": 3, "ts": 13.0}) + "\n")
-        fh.write(json.dumps({"id": 7, "type": "FACT", "claim": "a number for an id", "iteration": 3,
-                             "ts": 13.5}) + "\n")
+        fh.write(
+            json.dumps(
+                {"id": ["f-a", "f-b"], "type": "FACT", "claim": "two ids in one record", "iteration": 2, "ts": 12.0}
+            )
+            + "\n"
+        )
+        fh.write(
+            json.dumps(
+                {
+                    "id": {"name": "d-x"},
+                    "type": "DEAD_END",
+                    "claim": "an id that is a mapping",
+                    "iteration": 3,
+                    "ts": 13.0,
+                }
+            )
+            + "\n"
+        )
+        fh.write(
+            json.dumps({"id": 7, "type": "FACT", "claim": "a number for an id", "iteration": 3, "ts": 13.5}) + "\n"
+        )
     ledger.append(path, ledger.Finding("d-async", "DEAD_END", "async copy loses 3 %", iteration=3, ts=14.0))
     assert len(ledger.load(path)) == 5, "the ledger's own reading takes all five"
     with pytest.raises(TypeError):
-        ledger.current(ledger.load(path))                      # what the writing session's own loop meets
+        ledger.current(ledger.load(path))  # what the writing session's own loop meets
 
     code, doc = _carry(capsys, cfg, ready["order"])
 

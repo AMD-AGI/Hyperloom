@@ -57,16 +57,16 @@ def test_the_records_say_null_and_nothing_but_a_hand_off_bounds_the_run(tmp_path
     run2.start()
     bound, name = component.bound_of(session)
     assert name == component.HANDOFF and abs(bound - soon) < 1
-    assert component.phase_seconds({**config, "component": {**config["component"], "handoff": soon}}, "agent",
-                                   session) < 3600
+    assert (
+        component.phase_seconds({**config, "component": {**config["component"], "handoff": soon}}, "agent", session)
+        < 3600
+    )
 
 
-def test_the_start_says_what_none_changes_for_a_budget_and_for_a_phase_without_a_cap(tmp_path, capsys,
-                                                                                 monkeypatch):
+def test_the_start_says_what_none_changes_for_a_budget_and_for_a_phase_without_a_cap(tmp_path, capsys, monkeypatch):
     session = tmp_path / "s"
     block = {"host": "h", "deadline": "none", "phase_minutes": {"agent": -1, "bench": 45}}
-    config = {"mode": "component", "component": block, "session_root": str(session),
-              "docker_container": "@host"}
+    config = {"mode": "component", "component": block, "session_root": str(session), "docker_container": "@host"}
     assert component.uncapped_phases(config) == ["agent"]
     run = component.Run(config, session)
     monkeypatch.setattr(run, "_start_heartbeat", lambda s: None)
@@ -115,11 +115,20 @@ def test_the_plan_says_nothing_bounds_the_run(tmp_path):
     assert "no_deadline" in plan.FIELDS["bounds"]
 
 
-def test_a_round_end_that_does_not_fit_the_schedulers_job_hands_over_where_the_host_gives_no_bound(tmp_path,
-                                                                                                 monkeypatch):
+def test_a_round_end_that_does_not_fit_the_schedulers_job_hands_over_where_the_host_gives_no_bound(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(master.passes, "_round_end", lambda *a, **k: "exit")
     monkeypatch.setattr(component, "bound_of", lambda s: (None, None))
-    s = SimpleNamespace(campaign=None, session_dir=tmp_path, state_path=tmp_path / "x", roll=None, comp=object(),
-                        exit_reason="done", exit_detail="", fire=lambda *a, **k: None)
+    s = SimpleNamespace(
+        campaign=None,
+        session_dir=tmp_path,
+        state_path=tmp_path / "x",
+        roll=None,
+        comp=object(),
+        exit_reason="done",
+        exit_detail="",
+        fire=lambda *a, **k: None,
+    )
     assert master.round_end(s, 2).kind == "exit"
     assert s.exit_reason == component.HANDED_OFF and "this job's own time" in s.exit_detail

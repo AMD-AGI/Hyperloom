@@ -20,8 +20,12 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
 
 @pytest.fixture(autouse=True)
 def _identity(monkeypatch):
-    for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
-                 ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):
+    for k, v in (
+        ("GIT_AUTHOR_NAME", "t"),
+        ("GIT_AUTHOR_EMAIL", "t@t"),
+        ("GIT_COMMITTER_NAME", "t"),
+        ("GIT_COMMITTER_EMAIL", "t@t"),
+    ):
         monkeypatch.setenv(k, v)
 
 
@@ -78,15 +82,27 @@ def test_an_invalid_change_leaves_the_tree_and_is_noted_for_a_revisit(tmp_path):
     kept.after_pass(HOST, config, session, 1, {"decision": "KEEP"})
     assert kept.load(session)["iteration"] == 1
     sha = _iteration(ws, 2, "fp8 o-proj", {"oproj.py": "fp8\n"})
-    line = kept.after_pass(HOST, config, session, 2, {"decision": "INVALID", "change": "fp8 o-proj",
-                                                      "claim_class": "B", "reason": "bench never ran"})
+    line = kept.after_pass(
+        HOST,
+        config,
+        session,
+        2,
+        {"decision": "INVALID", "change": "fp8 o-proj", "claim_class": "B", "reason": "bench never ran"},
+    )
     assert "noted for a revisit" in line and "restored the kept tree" in line
     assert _files(ws) == {"norm.py": "fused\n", "serve.py": "base\n"}
     assert _git(ws, "log", "-1", "--format=%s") == "Restore the kept tree of iter-1 after iteration 2 (not measured)"
     [entry] = json.loads((session / kept.INVALIDS).read_text())
-    assert entry == {"iteration": 2, "change": "fp8 o-proj", "intent": "B", "reason": "bench never ran",
-                     "workspace": sha, "trees": {}, "revisit": None,
-                     "patches": {str(ws): "revisit/0002/0.patch"}}
+    assert entry == {
+        "iteration": 2,
+        "change": "fp8 o-proj",
+        "intent": "B",
+        "reason": "bench never ran",
+        "workspace": sha,
+        "trees": {},
+        "revisit": None,
+        "patches": {str(ws): "revisit/0002/0.patch"},
+    }
     assert "+fp8" in (session / "revisit/0002/0.patch").read_text(), "the change itself, kept in the session"
     # The orphan walk stops at the restore: it is not an iteration's commit.
     assert recover_orphaned_commit(HOST, str(ws), 2) is False
@@ -102,16 +118,16 @@ def test_a_revert_takes_out_what_its_own_revert_left(tmp_path):
     was reverted."""
     config, ws, session = _world(tmp_path)
     kept.ensure(HOST, config, session)
-    _iteration(ws, 1, "fp8 o-proj", {"oproj.py": "fp8\n"})        # booked INVALID before this fix: left in
-    _iteration(ws, 2, "re-measure", {})                             # an empty marker, REVERTed
+    _iteration(ws, 1, "fp8 o-proj", {"oproj.py": "fp8\n"})  # booked INVALID before this fix: left in
+    _iteration(ws, 2, "re-measure", {})  # an empty marker, REVERTed
     claude_loop._safe_revert(HOST, str(ws), config)
-    assert "oproj.py" in _files(ws)                                 # git alone keeps the leftover
+    assert "oproj.py" in _files(ws)  # git alone keeps the leftover
     kept.after_pass(HOST, config, session, 2, {"decision": "REVERT"})
     assert _files(ws) == {"serve.py": "base\n"}
     _iteration(ws, 3, "fp8 o-proj again", {"oproj.py": "fp8\n"})
     _iteration(ws, 4, "control without it", {"oproj.py": None})
     claude_loop._safe_revert(HOST, str(ws), config)
-    assert "oproj.py" in _files(ws)                                 # the control's revert put it back
+    assert "oproj.py" in _files(ws)  # the control's revert put it back
     kept.after_pass(HOST, config, session, 4, {"decision": "REVERT"})
     assert _files(ws) == {"serve.py": "base\n"}
 
@@ -124,7 +140,7 @@ def test_a_keep_a_probe_and_a_retraction_move_the_kept_point(tmp_path):
     assert kept.load(session)["workspace"] == _git(ws, "rev-parse", "HEAD")
     _iteration(ws, 2, "a", {"a.py": "a\n"})
     kept.after_pass(HOST, config, session, 2, {"decision": "KEEP"})
-    _git(ws, "revert", "--no-edit", "HEAD")                         # a retraction takes iteration 2 back
+    _git(ws, "revert", "--no-edit", "HEAD")  # a retraction takes iteration 2 back
     kept.after_pass(HOST, config, session, 3, {"decision": "REVERT", "retracted": [{"iteration": 2}]})
     doc = kept.load(session)
     assert doc["workspace"] == _git(ws, "rev-parse", "HEAD") and doc["verdict"] == "revert"
@@ -135,7 +151,7 @@ def test_a_commit_between_passes_is_kept_from_the_next_pass(tmp_path):
     """The master's integration commits its workers' KEEPs outside any iteration; a later REVERT keeps them."""
     config, ws, session = _world(tmp_path)
     kept.ensure(HOST, config, session)
-    assert kept.refresh(HOST, config, session, 1) is None              # nothing moved
+    assert kept.refresh(HOST, config, session, 1) is None  # nothing moved
     (ws / "m_attn.py").write_text("worker's\n")
     _git(ws, "add", "-A")
     _git(ws, "commit", "-qm", "arbor integrate: m-attn")
@@ -144,11 +160,13 @@ def test_a_commit_between_passes_is_kept_from_the_next_pass(tmp_path):
     _iteration(ws, 3, "x", {"x.py": "x\n"})
     kept.after_pass(HOST, config, session, 3, {"decision": "INVALID"})
     assert _files(ws) == {"m_attn.py": "worker's\n", "serve.py": "base\n"}
-    assert _git(ws, "log", "-1", "--format=%s") == \
-        "Restore the kept tree of iteration 3's start after iteration 3 (not measured)"
+    assert (
+        _git(ws, "log", "-1", "--format=%s")
+        == "Restore the kept tree of iteration 3's start after iteration 3 (not measured)"
+    )
     shutil.rmtree(session)
     session.mkdir()
-    assert kept.refresh(HOST, config, session, 4) is None              # an older session: no record, none made
+    assert kept.refresh(HOST, config, session, 4) is None  # an older session: no record, none made
 
 
 def test_a_change_in_an_editable_tree_goes_too(tmp_path):
@@ -165,20 +183,20 @@ def test_a_change_in_an_editable_tree_goes_too(tmp_path):
     kept.after_pass(HOST, config, session, 1, {"decision": "INVALID", "change": "tuned table"})
     assert not (aiter / "configs" / "tuned.csv").exists()
     assert json.loads((session / kept.INVALIDS).read_text())[0]["trees"] == done
-    (aiter / "configs" / "left.csv").write_text("1\n")              # a turn that never reached its commit
+    (aiter / "configs" / "left.csv").write_text("1\n")  # a turn that never reached its commit
     assert kept.after_pass(HOST, config, session, 2, {"decision": "INVALID"}) == ""
     assert not (aiter / "configs" / "left.csv").exists()
-    assert len(json.loads((session / kept.INVALIDS).read_text())) == 1   # nothing committed: nothing to revisit
+    assert len(json.loads((session / kept.INVALIDS).read_text())) == 1  # nothing committed: nothing to revisit
 
 
 def test_a_start_commits_what_a_launcher_restored_and_a_resume_keeps_its_point(tmp_path):
     config, ws, session = _world(tmp_path)
-    (ws / "landed.py").write_text("restored\n")                     # a launcher's restore, uncommitted
+    (ws / "landed.py").write_text("restored\n")  # a launcher's restore, uncommitted
     doc = kept.ensure(HOST, config, session)
     assert _git(ws, "log", "-1", "--format=%s") == kept.START and doc["workspace"] == _git(ws, "rev-parse", "HEAD")
     _iteration(ws, 1, "x", {"x.py": "x\n"})
     kept.after_pass(HOST, config, session, 1, {"decision": "KEEP"})
-    assert kept.ensure(HOST, config, session)["iteration"] == 1     # the same container: the record stands
+    assert kept.ensure(HOST, config, session)["iteration"] == 1  # the same container: the record stands
     _iteration(ws, 2, "y", {"y.py": "y\n"})
     kept.after_pass(HOST, config, session, 2, {"decision": "INVALID"})
     assert _files(ws) == {"landed.py": "restored\n", "serve.py": "base\n", "x.py": "x\n"}
@@ -234,7 +252,7 @@ def test_a_start_in_another_container_on_a_tree_nobody_restored_is_refused_and_r
 def test_a_start_in_another_container_on_the_restored_tree_goes_on_committed_or_not(tmp_path):
     config, ws, session = _kept_session(tmp_path)
     new, fresh = _moved_to_a_new_container(tmp_path, config, session)
-    subprocess.run([*GIT, "-C", str(fresh), "apply", str(session / "landed.patch")], check=True)   # a launcher's
+    subprocess.run([*GIT, "-C", str(fresh), "apply", str(session / "landed.patch")], check=True)  # a launcher's
     assert workspace.has_changes(HOST, str(fresh)), "restored, and not committed yet"
     doc = kept.ensure(HOST, new, session)
     assert doc["verdict"] == "start" and doc["container"] == HOST
@@ -274,9 +292,12 @@ def test_arbor_check_says_what_a_start_would_refuse(tmp_path):
 
     cfg, _root, session, _ws = _standalone(tmp_path, mode=None, component=None)
     session.mkdir(parents=True)
-    (session / kept.FILE).write_text(json.dumps({"workspace": "0" * 40, "trees": {}, "iteration": 3,
-                                                 "verdict": "KEEP", "container": "the container before"}))
+    (session / kept.FILE).write_text(
+        json.dumps(
+            {"workspace": "0" * 40, "trees": {}, "iteration": 3, "verdict": "KEEP", "container": "the container before"}
+        )
+    )
     (session / "landed.patch").write_text("diff --git a/norm.py b/norm.py\n")
     assert any("does not hold the tree this session kept" in r for r in check.check(cfg)["refused"])
-    (session / "landed.patch").write_bytes(b"")          # the kept tree is the base, which this workspace is
+    (session / "landed.patch").write_bytes(b"")  # the kept tree is the base, which this workspace is
     assert not any("does not hold the tree" in r for r in check.check(cfg)["refused"])

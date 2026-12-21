@@ -32,7 +32,7 @@ def test_in_this_tree_the_default_is_the_present_adapter_and_the_lane_states_its
 
 
 def test_the_default_is_the_first_adapter_whose_file_a_tree_holds(tmp_path):
-    assert forge_adapters.default_name(tmp_path) == "kernelforge"   # none there: the first, which fails where it starts
+    assert forge_adapters.default_name(tmp_path) == "kernelforge"  # none there: the first, which fails where it starts
     (tmp_path / "kernel_agents.py").write_text("")
     assert forge_adapters.default_name(tmp_path) == "kernel_agents"
     (tmp_path / "kernelforge.py").write_text("")
@@ -47,7 +47,7 @@ def test_a_gate_s_flags_and_measures_are_asked_of_the_default_adapter():
 
 
 #: What the lane says of its default adapter in a tree, and which adapters' modules that reading imported.
-WHAT_THE_LANE_SAYS = r'''
+WHAT_THE_LANE_SAYS = r"""
 import json, sys
 from arbor import forge, stages
 
@@ -66,7 +66,7 @@ print(json.dumps({
     "turn_measure": stages.forge_turn_measure({"stage": "S3", "gate": {"measure": "gap_share", "min": 0.5}}),
     "imported": sorted(name.rsplit(".", 1)[1] for name in sys.modules if name.startswith("arbor.forge_adapters.")),
 }))
-'''
+"""
 
 
 def said_in_a_tree_without(adapter: str, tmp_path: Path) -> dict:
@@ -74,9 +74,14 @@ def said_in_a_tree_without(adapter: str, tmp_path: Path) -> dict:
     it gives the same tree)."""
     shutil.copytree(PACKAGE, tmp_path / "arbor", ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (tmp_path / "arbor" / "forge_adapters" / f"{adapter}.py").unlink(missing_ok=True)
-    done = subprocess.run([sys.executable, "-c", WHAT_THE_LANE_SAYS], cwd=tmp_path,
-                          env={"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
-                          timeout=300)
+    done = subprocess.run(
+        [sys.executable, "-c", WHAT_THE_LANE_SAYS],
+        cwd=tmp_path,
+        env={"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout.strip().splitlines()[-1])
 

@@ -30,8 +30,7 @@ from arbor.execute import bench, watch
 from arbor.policy import claude_loop
 
 CONFIG = os.environ.get("ARBOR_GPU_EXTENDED_CONFIG", "")
-pytestmark = [pytest.mark.gpu,
-              pytest.mark.skipif(not CONFIG, reason="ARBOR_GPU_EXTENDED_CONFIG names no config")]
+pytestmark = [pytest.mark.gpu, pytest.mark.skipif(not CONFIG, reason="ARBOR_GPU_EXTENDED_CONFIG names no config")]
 
 BOOT_S = float(os.environ.get("ARBOR_GPU_SMOKE_BOOT_S", "900"))
 
@@ -66,7 +65,7 @@ def test_two_servers_side_by_side_serve_on_their_own_cards_and_stop_alone(extend
         print(f"\n[gpu extended] both serving: {used}")
         assert all(used[card] >= claude_loop.HELD_GB for card in _cards(a) + _cards(b)), used
 
-        with ThreadPoolExecutor(2) as pool:          # both at once, as two slots bench
+        with ThreadPoolExecutor(2) as pool:  # both at once, as two slots bench
             outs = list(pool.map(lambda c: bench.run_bench(c, tmp_path / c["docker_container"] / "iter_1"), (a, b)))
         print(f"[gpu extended] benches: {outs}")
         assert all(o.get("status") == "ok" and o.get("output_throughput", 0) > 0 for o in outs), outs

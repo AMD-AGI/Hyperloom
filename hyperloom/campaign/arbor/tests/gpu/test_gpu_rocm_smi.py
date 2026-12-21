@@ -39,12 +39,16 @@ pytestmark = [pytest.mark.gpu, pytest.mark.skipif(not CONFIG, reason="ARBOR_GPU_
 
 def _json_vram(prefix: list[str]) -> dict[int, int]:
     """Each card's used VRAM in GB from rocm-smi's JSON (``card<n>``: ``VRAM Total Used Memory (B)``)."""
-    r = subprocess.run([*prefix, "rocm-smi", "--showmeminfo", "vram", "--json"], capture_output=True, text=True,
-                       timeout=60)
+    r = subprocess.run(
+        [*prefix, "rocm-smi", "--showmeminfo", "vram", "--json"], capture_output=True, text=True, timeout=60
+    )
     assert r.returncode == 0, r.stderr[-500:]
     doc = json.loads(r.stdout)
-    return {int(card.removeprefix("card")): int(v["VRAM Total Used Memory (B)"]) // (1024**3)
-            for card, v in doc.items() if card.startswith("card")}
+    return {
+        int(card.removeprefix("card")): int(v["VRAM Total Used Memory (B)"]) // (1024**3)
+        for card, v in doc.items()
+        if card.startswith("card")
+    }
 
 
 def _close(text: dict[int, int], truth: dict[int, int]) -> bool:

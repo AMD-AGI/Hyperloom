@@ -59,19 +59,25 @@ def _own_server_processes(config: dict, container: str) -> list[str]:
     dead."""
     if component.server_on_host(config):
         from arbor.execute import preflight
+
         pid_file = component.server_paths(component.session_root(config))[0]
         pgid = preflight._pid_of(pid_file)
         if pgid is None or not preflight.group_alive(pgid):
             return []
         if _server_alive(config):
             return [f"{pgid} (the server in {pid_file.name})"]
-        return [f"{pgid} (the process group of the server in {pid_file.name}: its leader has exited, and a member "
-                f"of the group still runs)"]
+        return [
+            f"{pgid} (the process group of the server in {pid_file.name}: its leader has exited, and a member "
+            f"of the group still runs)"
+        ]
     from arbor.execute.workspace import run_in
+
     found: dict[str, str] = {}
     for pattern in (*frameworks.union("stop_patterns"), *frameworks.union("post_grace_patterns")):
         try:
-            r = run_in(container, ["pgrep", "-af", _not_itself(pattern)], capture_output=True, text=True, timeout=_PGREP_S)
+            r = run_in(
+                container, ["pgrep", "-af", _not_itself(pattern)], capture_output=True, text=True, timeout=_PGREP_S
+            )
         except Exception:  # a process list that cannot be read shows none
             _logger.debug("a process list was not read in the container", exc_info=True)
             continue
@@ -87,7 +93,7 @@ def _not_itself(pattern: str) -> str:
     processes, and not a command line that holds the pattern as written, such as another run's ``pgrep`` for its own
     server on the same machine (standalone on ``@host``), which read as a server of Arbor's that did not stop."""
     at = next((i for i, c in enumerate(pattern) if c.isalnum()), None)
-    return pattern if at is None else f"{pattern[:at]}[{pattern[at]}]{pattern[at + 1:]}"
+    return pattern if at is None else f"{pattern[:at]}[{pattern[at]}]{pattern[at + 1 :]}"
 
 
 def _own_server_runs(config: dict, container: str) -> bool:
@@ -101,11 +107,13 @@ def _stuck(config: dict, container: str, held: str) -> str | None:
     running = _own_server_processes(config, container)
     if not running:
         return None
-    return (f"a server Arbor started {STUCK_MARK} ({held}). Arbor never sends SIGKILL: killing a server that way "
-            f"skips its cleanup, and the cards' memory can stay held after it exits, so a person decides how to clear "
-            f"it. Still running: "
-            f"{'; '.join(running[:6])}. Once no server of Arbor's runs and the cards are free, start the same "
-            f"command again: it goes on from here.")
+    return (
+        f"a server Arbor started {STUCK_MARK} ({held}). Arbor never sends SIGKILL: killing a server that way "
+        f"skips its cleanup, and the cards' memory can stay held after it exits, so a person decides how to clear "
+        f"it. Still running: "
+        f"{'; '.join(running[:6])}. Once no server of Arbor's runs and the cards are free, start the same "
+        f"command again: it goes on from here."
+    )
 
 
 #: Memory a card may hold with our server stopped: above it, another process holds the card.
@@ -124,6 +132,7 @@ def _lease_vram(config: dict, gpu_ids) -> dict[int, int]:
     On the node this was read, they do: ``rocm-smi --showbus`` and ``amd-smi list`` give the same PCI address for
     every card of the same number, under SPX and under DPX."""
     from arbor.execute import watch
+
     if not component.server_on_host(config):
         return watch.gpu_vram_used(gpu_ids)
     if not gpu_ids:
@@ -132,9 +141,12 @@ def _lease_vram(config: dict, gpu_ids) -> dict[int, int]:
     if cards is None:
         if str(gpu_ids) not in _UNMAPPED:
             _UNMAPPED.add(str(gpu_ids))
-            print(f"[arbor] The lease's GPUs {gpu_ids} cannot be mapped to the node's cards through the host's masks "
-                  f"(ROCR_VISIBLE_DEVICES, HIP_VISIBLE_DEVICES): their memory is not read before a server start",
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] The lease's GPUs {gpu_ids} cannot be mapped to the node's cards through the host's masks "
+                f"(ROCR_VISIBLE_DEVICES, HIP_VISIBLE_DEVICES): their memory is not read before a server start",
+                file=sys.stderr,
+                flush=True,
+            )
         return {}
     return watch.gpu_vram_used(cards)
 
@@ -200,8 +212,12 @@ def _lease_held_after_stop(config: dict, container: str, gpu_ids) -> str:
         cap = max(0.0, min(cap, phase))
     start = last_move = time.monotonic()
     last = _held_reading(config, container, gpu_ids)
-    print(f"[arbor] The cards are not free yet ({held}): waiting while the stopped server lets go "
-          f"(up to {cap / _MINUTE_WHOLE_S:.0f} min)", file=sys.stderr, flush=True)
+    print(
+        f"[arbor] The cards are not free yet ({held}): waiting while the stopped server lets go "
+        f"(up to {cap / _MINUTE_WHOLE_S:.0f} min)",
+        file=sys.stderr,
+        flush=True,
+    )
     while time.monotonic() - start < cap:
         time.sleep(LEASE_POLL_S)
         held = _lease_held(config, container, gpu_ids)
@@ -220,6 +236,7 @@ def _lease_held_after_stop(config: dict, container: str, gpu_ids) -> str:
 def _mem_available_gb(container: str) -> float | None:
     """``MemAvailable`` where the server runs, in GB; None when it cannot be read."""
     from arbor.execute.workspace import run_in
+
     try:
         out = run_in(container, [_CAT, "/proc/meminfo"], capture_output=True, text=True, timeout=_QUICK_CMD_S).stdout
     except Exception:  # what cannot be read is None
@@ -233,8 +250,8 @@ def _mem_available_gb(container: str) -> float | None:
 
 # ── Server lifecycle (harness-owned) ────────────────────────────────────────
 
-def _server_launch_cmd(config: dict, server_flags: str | None = None,
-                       server_env: dict | None = None) -> str:
+
+def _server_launch_cmd(config: dict, server_flags: str | None = None, server_env: dict | None = None) -> str:
     """Build the framework-appropriate server launch command.
 
     The framework is declared in the config (`"framework": "vllm"`, say); honour
@@ -262,6 +279,7 @@ def _server_launch_cmd(config: dict, server_flags: str | None = None,
     that group and nothing else.
     """
     from arbor.execute.bench import _live_env, _live_flags
+
     if server_flags is None:
         server_flags = _live_flags(config)
     if server_env is None:
@@ -271,7 +289,8 @@ def _server_launch_cmd(config: dict, server_flags: str | None = None,
         # On this host the server is Arbor's own child, or the server agent's: it is started without the
         # variables that hold a credential (arbor/secret_env.py), which a container never gets.
         return secret_env.unset_words(secret_env.config_names(config)) + frameworks.get(config).launch_cmd(
-            config, component.strip_masks(server_env), server_flags, log_path=str(log), pid_file=str(pid_file))
+            config, component.strip_masks(server_env), server_flags, log_path=str(log), pid_file=str(pid_file)
+        )
     return frameworks.get(config).launch_cmd(config, server_env, server_flags)
 
 
@@ -334,10 +353,20 @@ def _launch_server(config: dict, extra_env: dict | None = None) -> int:
     launch_cmd = _server_launch_cmd(config, server_flags, env)
 
     r = subprocess.run(
-        [_BASH, "-c", launch_cmd] if comp
-        else [_DOCKER, "exec", *secret_env.docker_flags(secret_env.config_names(config)), container, _BASH, "-c",
-              launch_cmd],
-        capture_output=True, text=True, timeout=_QUICK_CMD_S,
+        [_BASH, "-c", launch_cmd]
+        if comp
+        else [
+            _DOCKER,
+            "exec",
+            *secret_env.docker_flags(secret_env.config_names(config)),
+            container,
+            _BASH,
+            "-c",
+            launch_cmd,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=_QUICK_CMD_S,
     )
     pid_str = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "0"
     try:
@@ -383,6 +412,7 @@ def _container_server_alive(config: dict) -> bool | None:
     if not pid or not container:
         return None
     from arbor.execute.workspace import run_in
+
     try:
         r = run_in(container, [_CAT, f"/proc/{pid}/stat"], capture_output=True, text=True, timeout=_QUICK_CMD_S)
     except Exception:  # a container that cannot be asked says nothing
@@ -416,8 +446,11 @@ def _container_server_alive(config: dict) -> bool | None:
 def _any_running(container: str, pids: list[str]) -> bool:
     """Whether any of ``pids`` in the container is a process that is not a zombie; True when that cannot be read."""
     from arbor.execute.workspace import run_in
+
     try:
-        r = run_in(container, [_CAT, *(f"/proc/{p}/stat" for p in pids)], capture_output=True, text=True, timeout=_QUICK_CMD_S)
+        r = run_in(
+            container, [_CAT, *(f"/proc/{p}/stat" for p in pids)], capture_output=True, text=True, timeout=_QUICK_CMD_S
+        )
     except Exception:  # what cannot be read is not called dead
         _logger.debug("the processes' states were not read in the container", exc_info=True)
         return True
@@ -425,8 +458,7 @@ def _any_running(container: str, pids: list[str]) -> bool:
     return any(state not in ("Z", "") for state in states) or (not states and r.returncode == 0)
 
 
-def _collect_kv_trace(container: str, iter_dir: Path, arbor_root: str,
-                      local: Path | None = None) -> None:
+def _collect_kv_trace(container: str, iter_dir: Path, arbor_root: str, local: Path | None = None) -> None:
     """Copy KV trace from container after bench, run analyzer, save results.
 
     ``local``: component mode's trace, a file in the session on this host (no docker).
@@ -437,11 +469,13 @@ def _collect_kv_trace(container: str, iter_dir: Path, arbor_root: str,
             if not Path(local).is_file():
                 return
             import shutil
+
             shutil.copyfile(local, trace_path)
         else:
             r = subprocess.run(
                 [_DOCKER, "cp", f"{container}:/tmp/kv_trace.jsonl", str(trace_path)],
-                capture_output=True, timeout=_QUICK_CMD_S,
+                capture_output=True,
+                timeout=_QUICK_CMD_S,
             )
             if r.returncode != 0:
                 return
@@ -455,7 +489,9 @@ def _collect_kv_trace(container: str, iter_dir: Path, arbor_root: str,
             analysis_path = iter_dir / "kv_trace_analysis.json"
             r = subprocess.run(
                 [sys.executable, str(analyzer), str(trace_path), "--json", str(analysis_path)],
-                capture_output=True, text=True, timeout=_QUICK_CMD_S,
+                capture_output=True,
+                text=True,
+                timeout=_QUICK_CMD_S,
             )
             if r.returncode == 0 and analysis_path.exists():
                 print(f"[arbor] KV trace analysis saved to {analysis_path}", file=sys.stderr, flush=True)
@@ -479,6 +515,7 @@ def _curl(config: dict, args: list[str], timeout: float, **kwargs) -> subprocess
     connection alone, so a campaign whose port answers here is probed as it always was. ``timeout`` bounds each."""
     r = subprocess.run(["curl", *args], timeout=timeout, **kwargs)
     from arbor.execute.workspace import HOST, run_in
+
     container = config.get("docker_container") or ""
     if getattr(r, "returncode", 0) != CURL_NO_CONNECT or not container or container == HOST:
         return r
@@ -501,9 +538,9 @@ def _server_alive(config: dict) -> bool | None:
         pid = int(pid_file.read_text().split()[0])
     except (OSError, ValueError, IndexError):
         return None
-    try:                                    # a command's name may hold any byte: the state is after its ")"
+    try:  # a command's name may hold any byte: the state is after its ")"
         state = _proc_state(Path(f"/proc/{pid}/stat").read_text(errors=_REPLACE))
-    except OSError:                         # no /proc, or the process is gone: asked below
+    except OSError:  # no /proc, or the process is gone: asked below
         state = ""
     if state in ("Z", "X"):
         return False
@@ -552,11 +589,18 @@ def _note_wait(config: dict, began: float, timeout: float, healthy: bool) -> Non
         try:
             iteration = json.loads((session / _SESSION_FILE).read_text(encoding=_UTF8)).get("iteration")
         except (OSError, ValueError):
-            iteration = 0                   # before the session's first save: its root
-        line = {"ts": round(time.time(), 1), "what": what, "iteration": iteration, "healthy": bool(healthy),
-                "waited_s": round(now - began, 1),
-                "boot_s": round(now - launched, 1) if launched is not None else None,
-                "poll_s": WAIT_POLL_S, "bound_s": timeout, "port": port}
+            iteration = 0  # before the session's first save: its root
+        line = {
+            "ts": round(time.time(), 1),
+            "what": what,
+            "iteration": iteration,
+            "healthy": bool(healthy),
+            "waited_s": round(now - began, 1),
+            "boot_s": round(now - launched, 1) if launched is not None else None,
+            "poll_s": WAIT_POLL_S,
+            "bound_s": timeout,
+            "port": port,
+        }
         with open(session / SERVER_STARTS, "a", encoding=_UTF8) as f:
             f.write(json.dumps(line) + "\n")
     except Exception:  # a log line is never worth a run
@@ -570,7 +614,7 @@ def _wait_healthy(config: dict, timeout: float | None = None) -> bool:
     server Arbor itself started in a container; a server the agent started is waited for as before. Every wait
     leaves a line in the session's ``server_starts.jsonl`` (``_note_wait``)."""
     if timeout is None:
-        timeout = component.server_boot_s(config)      # resolved here, so the line says the bound that applied
+        timeout = component.server_boot_s(config)  # resolved here, so the line says the bound that applied
     began = time.monotonic()
     ok = _poll_healthy(config, timeout)
     _note_wait(config, began, timeout, ok)
@@ -592,8 +636,12 @@ def _poll_healthy(config: dict, timeout: float) -> bool:
         gone = gone + 1 if _server_alive(config) is False else 0
         if gone >= 2:
             tail = _server_log_tail(config, config.get("docker_container", ""))
-            print(f"[arbor] the server exited before it was healthy: not waiting out the {timeout} s cap"
-                  + (f"; its log ends:\n{tail}" if tail else ""), file=sys.stderr, flush=True)
+            print(
+                f"[arbor] the server exited before it was healthy: not waiting out the {timeout} s cap"
+                + (f"; its log ends:\n{tail}" if tail else ""),
+                file=sys.stderr,
+                flush=True,
+            )
             return False
         time.sleep(WAIT_POLL_S)
     return False
@@ -611,10 +659,14 @@ def _arm_check(state, config: dict, iter_dir, prior: dict | None = None) -> dict
     could not read the server at all. Bookkeeping: it never raises.
     """
     from arbor.measure import armcheck
+
     mode = state.policy.arm_check
     if mode not in armcheck.MODES:
-        print(f"[arbor] policy arm_check {mode!r} is not one of {armcheck.MODES}; "
-              f"using 'record'", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] policy arm_check {mode!r} is not one of {armcheck.MODES}; using 'record'",
+            file=sys.stderr,
+            flush=True,
+        )
         state.policy.arm_check = mode = "record"
     if mode == "off":
         return None
@@ -630,8 +682,7 @@ def _arm_check(state, config: dict, iter_dir, prior: dict | None = None) -> dict
         arm = {"status": _ARM_UNKNOWN, "reason": f"arm check failed: {e}"}
     if arm["status"] == _ARM_UNKNOWN and prior and prior.get("status") != _ARM_UNKNOWN:
         return prior
-    print(f"[arbor] Arm check ({mode}): {arm['status']} — {arm.get('reason', '')}"[:600],
-          file=sys.stderr, flush=True)
+    print(f"[arbor] Arm check ({mode}): {arm['status']} — {arm.get('reason', '')}"[:600], file=sys.stderr, flush=True)
     return arm
 
 
@@ -649,12 +700,13 @@ def _stop_server(config: dict, container: str, gpu_ids, **kw) -> None:
     server ("'in <string>' requires string as left operand, not int").
     """
     from arbor.execute import preflight
-    _forget_start(config.get("port", _DEFAULT_PORT))       # whatever was started there is going: no later wait reads it
+
+    _forget_start(config.get("port", _DEFAULT_PORT))  # whatever was started there is going: no later wait reads it
     try:
         if component.server_on_host(config):
             preflight.stop_own_server(component.server_paths(component.session_root(config))[0])
             return
-        _started.pop(_server_key(config), None)       # whatever serves there next is not the one Arbor started
+        _started.pop(_server_key(config), None)  # whatever serves there next is not the one Arbor started
         preflight.stop_server(container, gpu_ids=component.gpu_list(gpu_ids), **kw)
     finally:
         _end_server_turns()
@@ -664,6 +716,7 @@ def _end_server_turns() -> None:
     """Stop what this Arbor's server turns left running beyond the server itself, such as a server the agent
     started by hand: with the server, so that a card held after a stop is another process's."""
     from arbor.execute import turns
+
     try:
         stopped, running = turns.end_kept(_SERVER)
     except Exception as e:  # what cannot be ended is said, and the stop goes on
@@ -671,8 +724,12 @@ def _end_server_turns() -> None:
         print(f"[arbor] server turns' processes: {e}", file=sys.stderr, flush=True)
         return
     if stopped:
-        print(f"[arbor] stopped {len(stopped)} process(es) the server turns left: {stopped[:8]}"
-              + (f"; still running after SIGTERM: {running[:8]}" if running else ""), file=sys.stderr, flush=True)
+        print(
+            f"[arbor] stopped {len(stopped)} process(es) the server turns left: {stopped[:8]}"
+            + (f"; still running after SIGTERM: {running[:8]}" if running else ""),
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _server_log_tail(config: dict, container: str, lines: int = _LOG_TAIL_LINES) -> str:
@@ -687,8 +744,10 @@ def _server_log_tail(config: dict, container: str, lines: int = _LOG_TAIL_LINES)
     try:
         r = subprocess.run(
             [_DOCKER, "exec", container, "tail", f"-{lines}", "/tmp/server.log"],
-            capture_output=True, text=True, timeout=_LOG_TAIL_CMD_S,
+            capture_output=True,
+            text=True,
+            timeout=_LOG_TAIL_CMD_S,
         )
-    except subprocess.TimeoutExpired:      # evidence for a row or a prompt, never worth a hang
+    except subprocess.TimeoutExpired:  # evidence for a row or a prompt, never worth a hang
         return ""
     return r.stdout

@@ -58,10 +58,14 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "answer": {"type": _STRING},
-        "claims": {"type": _ARRAY, "items": {
-            "type": "object",
-            "properties": {"text": {"type": _STRING}, "cite": {"type": _STRING}, "quote": {"type": _STRING}},
-            "required": ["text", "cite", "quote"]}},
+        "claims": {
+            "type": _ARRAY,
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": _STRING}, "cite": {"type": _STRING}, "quote": {"type": _STRING}},
+                "required": ["text", "cite", "quote"],
+            },
+        },
         "not_found": {"type": _ARRAY, "items": {"type": _STRING}},
         "caveats": {"type": _ARRAY, "items": {"type": _STRING}},
     },
@@ -91,9 +95,18 @@ def retrieve(ctx: search.Context, question: str, n: int = ASK_CHUNKS) -> tuple[l
         if len(picked) >= n:
             break
     text = index.texts(where, [h.chunk for h in picked])
-    return [{"cite": search.cite(h.source, h.pin, h.path, h.start, h.end), "source": h.source,
-             "trust": synced[h.source][0].trust, "title": h.title, "heading": h.heading,
-             "text": text.get(h.chunk, "")[:EXCERPT_CHARS], "caveat": h.caveat} for h in picked], synced
+    return [
+        {
+            "cite": search.cite(h.source, h.pin, h.path, h.start, h.end),
+            "source": h.source,
+            "trust": synced[h.source][0].trust,
+            "title": h.title,
+            "heading": h.heading,
+            "text": text.get(h.chunk, "")[:EXCERPT_CHARS],
+            "caveat": h.caveat,
+        }
+        for h in picked
+    ], synced
 
 
 def prompt(question: str, chunks: list[dict], roots: dict[str, str]) -> str:
@@ -101,7 +114,9 @@ def prompt(question: str, chunks: list[dict], roots: dict[str, str]) -> str:
     lines = [
         "You answer one question for an engineer's agent, from the knowledge excerpts below and the pages they come "
         "from, and from nothing else. The agent never reads the pages: your answer is what it gets.",
-        "", f"QUESTION: {question}", "",
+        "",
+        f"QUESTION: {question}",
+        "",
         "RULES",
         f"- Answer in at most {ANSWER_CHARS} characters, plainly, with the numbers and names the sources give.",
         f"- Give at most {CLAIMS} claims. Each cites where it comes from: an excerpt's citation as given, or a "
@@ -163,10 +178,15 @@ def run_reader(text: str, cwd: Path, dirs: list[str], model: str, budget_usd: fl
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 
     options = ClaudeAgentOptions(
-        cwd=str(cwd), add_dirs=list(dirs), model=model, max_turns=READER_TURNS, max_budget_usd=budget_usd,
+        cwd=str(cwd),
+        add_dirs=list(dirs),
+        model=model,
+        max_turns=READER_TURNS,
+        max_budget_usd=budget_usd,
         allowed_tools=["Read", "Grep", "Glob"],
         disallowed_tools=["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"],
-        output_format={"type": "json_schema", "schema": SCHEMA})
+        output_format={"type": "json_schema", "schema": SCHEMA},
+    )
 
     async def go() -> dict:
         out = {"output": None, "cost_usd": None, "turns": None, "error": ""}
@@ -214,7 +234,7 @@ def verify(claims: list, synced: dict) -> tuple[list[dict], list[dict]]:
                 lines = page.read_text(encoding="utf-8", errors="replace").splitlines()
                 start = max(1, int(m["start"]) - QUOTE_SLACK)
                 end = min(len(lines), int(m["end"] or m["start"]) + QUOTE_SLACK)
-                if _norm(quote) not in _norm("\n".join(lines[start - 1:end])):
+                if _norm(quote) not in _norm("\n".join(lines[start - 1 : end])):
                     why = "its quote is not in the cited lines"
         if why:
             dropped.append({"cite": cite, "why": why})
@@ -229,7 +249,7 @@ def _cut(text: str, limit: int) -> str:
         return text
     cut = text[:limit]
     stop = max(cut.rfind(". "), cut.rfind(".\n"))
-    return (cut[:stop + 1] if stop > limit // 2 else cut.rstrip()) + " …"
+    return (cut[: stop + 1] if stop > limit // 2 else cut.rstrip()) + " …"
 
 
 @dataclass(frozen=True)
@@ -237,6 +257,7 @@ class Asking:
     """How the reader is asked: its ``model`` and its budget for the call (each the config's, then the default,
     when None); ``reader``, which stands in for ``run_reader`` (its signature); and ``fresh``, which asks the reader
     even when the answer cache holds the question (the golden set's runs)."""
+
     model: str | None = None
     budget_usd: float | None = None
     reader: object = None
@@ -257,20 +278,29 @@ def _answer(question: str, chunks: list[dict], synced: dict, how: Asking, pins: 
     read = (how.reader or run_reader)(text, cache.root(), sorted(set(roots.values())), model, how.budget_usd)
     out = read.get("output") or {}
     claims, dropped = verify(out.get("claims") or [], synced)
-    result = {"question": question, "answer": _cut(str(out.get("answer") or ""), ANSWER_CHARS),
-              "claims": claims, "dropped": dropped, "corrections": corrections(claims, synced),
-              "not_found": [str(x)[:200] for x in out.get("not_found") or []][:5],
-              "caveats": [str(x)[:200] for x in out.get("caveats") or []][:5],
-              "model": model, "sources": pins, "excerpts": len(chunks), "cost_usd": read.get("cost_usd"),
-              "turns": read.get("turns"),
-              "error": read.get("error") or ("" if out else "the reader gave no answer")}
+    result = {
+        "question": question,
+        "answer": _cut(str(out.get("answer") or ""), ANSWER_CHARS),
+        "claims": claims,
+        "dropped": dropped,
+        "corrections": corrections(claims, synced),
+        "not_found": [str(x)[:200] for x in out.get("not_found") or []][:5],
+        "caveats": [str(x)[:200] for x in out.get("caveats") or []][:5],
+        "model": model,
+        "sources": pins,
+        "excerpts": len(chunks),
+        "cost_usd": read.get("cost_usd"),
+        "turns": read.get("turns"),
+        "error": read.get("error") or ("" if out else "the reader gave no answer"),
+    }
     if result["answer"] and not claims:
         result.update(answer="", error="no claim's citation checked out: the answer is withheld")
     return result
 
 
-def ask(ctx: search.Context, question: str, how: Asking = AS_CONFIGURED,
-        within: search.Within = search.EVERYWHERE) -> dict:
+def ask(
+    ctx: search.Context, question: str, how: Asking = AS_CONFIGURED, within: search.Within = search.EVERYWHERE
+) -> dict:
     """The reader's checked answer to ``question``, asked as ``how`` says. ``within`` narrows the sources the reader
     is given excerpts from, as it narrows ``find``; the answer is then cached for those sources."""
     ctx.admit("ask", question)
@@ -280,16 +310,25 @@ def ask(ctx: search.Context, question: str, how: Asking = AS_CONFIGURED,
     budget_usd = float(how.budget_usd or block.get("reader_budget_usd") or READER_BUDGET_USD)
     chunks, synced = retrieve(ctx, question)
     pins = sorted(f"{sid}@{m['pin']}" for sid, (_, m) in synced.items())
-    fixed = sorted(f"{sid}+{m.get('stale', '')}" for sid, (_, m) in synced.items())       # a new correction: a new answer
+    fixed = sorted(f"{sid}+{m.get('stale', '')}" for sid, (_, m) in synced.items())  # a new correction: a new answer
     key = hashlib.sha256("\n".join([_norm(question), model, *pins, *fixed]).encode()).hexdigest()[:20]
     stored = cache.root() / "answers" / f"{key}.json"
     t0 = time.time()
     if stored.is_file() and not how.fresh:
         result = {**json.loads(stored.read_text()), "cached": True}
     elif not chunks:
-        result = {"question": question, "answer": "", "claims": [], "dropped": [], "not_found": [question],
-                  "caveats": [], "model": model, "sources": pins, "error": "nothing in the sources matches",
-                  "cost_usd": 0.0}
+        result = {
+            "question": question,
+            "answer": "",
+            "claims": [],
+            "dropped": [],
+            "not_found": [question],
+            "caveats": [],
+            "model": model,
+            "sources": pins,
+            "error": "nothing in the sources matches",
+            "cost_usd": 0.0,
+        }
     else:
         result = _answer(question, chunks, synced, replace(how, model=model, budget_usd=budget_usd), pins)
         if result["answer"] and not result["error"]:
@@ -298,10 +337,21 @@ def ask(ctx: search.Context, question: str, how: Asking = AS_CONFIGURED,
     result["seconds"] = round(time.time() - t0, 1)
     _fit(result)
     result["chars"] = len(render_ask(result))
-    ctx.log({"verb": "ask", "query": question, "model": model, "sources": pins, "cached": bool(result.get("cached")),
-             "claims": [c["cite"] for c in result["claims"]], "dropped": len(result["dropped"]),
-             "cost_usd": 0.0 if result.get("cached") else result.get("cost_usd"), "seconds": result["seconds"],
-             "chars": result["chars"], "error": result.get("error", "")})
+    ctx.log(
+        {
+            "verb": "ask",
+            "query": question,
+            "model": model,
+            "sources": pins,
+            "cached": bool(result.get("cached")),
+            "claims": [c["cite"] for c in result["claims"]],
+            "dropped": len(result["dropped"]),
+            "cost_usd": 0.0 if result.get("cached") else result.get("cost_usd"),
+            "seconds": result["seconds"],
+            "chars": result["chars"],
+            "error": result.get("error", ""),
+        }
+    )
     return result
 
 
@@ -319,7 +369,7 @@ def render_ask(r: dict) -> str:
         return f"{head}\nno answer: {r['error']}"
     lines = [head, r["answer"]]
     for n, c in enumerate(r["claims"], 1):
-        lines.append(f"[{n}] {c['cite']}: \"{' '.join(c['quote'].split())}\"")
+        lines.append(f'[{n}] {c["cite"]}: "{" ".join(c["quote"].split())}"')
     for x in r.get("corrections") or []:
         lines.append(f"CORRECTION: {x}")
     if r.get("not_found"):
@@ -327,6 +377,9 @@ def render_ask(r: dict) -> str:
     if r.get("caveats"):
         lines.append("Caveats: " + "; ".join(r["caveats"]))
     if r.get("dropped"):
-        lines.append(f"({len(r['dropped'])} of the reader's claims dropped: "
-                     + "; ".join(sorted({d['why'] for d in r['dropped']})) + ")")
+        lines.append(
+            f"({len(r['dropped'])} of the reader's claims dropped: "
+            + "; ".join(sorted({d["why"] for d in r["dropped"]}))
+            + ")"
+        )
     return "\n".join(lines)

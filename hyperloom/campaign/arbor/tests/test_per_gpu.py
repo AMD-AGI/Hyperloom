@@ -18,10 +18,23 @@ KEY = "total_token_throughput"
 def _report(iter_dir: Path, num_gpus: int = 4, per_gpu: float = 1000.46) -> None:
     client = iter_dir / "host_bench" / "client"
     client.mkdir(parents=True)
-    (client / "inferencex_result.json").write_text(json.dumps({
-        "num_gpus": num_gpus, "tp": num_gpus,
-        "request_metrics": {"throughput": {"per_gpu": {"total_tput_tps": per_gpu, "output_tput_tps": 10.0,
-                                                       "input_tput_tps": per_gpu - 10.0}}}}))
+    (client / "inferencex_result.json").write_text(
+        json.dumps(
+            {
+                "num_gpus": num_gpus,
+                "tp": num_gpus,
+                "request_metrics": {
+                    "throughput": {
+                        "per_gpu": {
+                            "total_tput_tps": per_gpu,
+                            "output_tput_tps": 10.0,
+                            "input_tput_tps": per_gpu - 10.0,
+                        }
+                    }
+                },
+            }
+        )
+    )
     (iter_dir / "bench_output.json").write_text("{}")
 
 

@@ -48,15 +48,16 @@ def _num(v) -> bool:
 
 # ── the plan's ITEMS block ────────────────────────────────────────────────────
 
+
 def _blocks(text: str) -> list[tuple[object, str | None]]:
     """Every ``ITEMS: [...]`` block in ``text``: (its JSON value, None) or (None, why it does not parse)."""
     out = []
     dec = json.JSONDecoder()
     for m in _ITEMS_HEAD.finditer(text or ""):
-        rest = text[m.end():]
+        rest = text[m.end() :]
         start = directions._JSON_START.match(rest).end()
         if start >= len(rest) or rest[start] != "[":
-            continue   # "ITEMS:" in prose
+            continue  # "ITEMS:" in prose
         try:
             out.append((dec.raw_decode(rest[start:])[0], None))
         except ValueError as exc:
@@ -81,8 +82,9 @@ def _rule(raw, what: str, keys: tuple[str, ...], iid: str) -> tuple[dict | None,
         return None, f"{iid}: {what} names the measure its {numeric[0]} applies to"
     if "tolerance_pct" in raw and "reference" not in raw:
         return None, f"{iid}: {what}.tolerance_pct needs a reference"
-    if "require" in raw and (not isinstance(raw["require"], list)
-                             or not all(isinstance(x, str) and x.strip() for x in raw["require"])):
+    if "require" in raw and (
+        not isinstance(raw["require"], list) or not all(isinstance(x, str) and x.strip() for x in raw["require"])
+    ):
         return None, f"{iid}: {what}.require is a list of flag names"
     return dict(raw), None
 
@@ -127,9 +129,16 @@ def _item(raw) -> tuple[dict | None, str | None]:
         return None, f"{iid}: attempts is a whole number of at least 1"
     if not isinstance(raw.get("stops_plan", False), bool):
         return None, f"{iid}: stops_plan is true or false"
-    return {"id": iid, "stage": stage, "title": str(raw.get("title") or "").strip()[:160], "after": after,
-            "gate": gate or {}, "stop": stop, "stops_plan": bool(raw.get("stops_plan")),
-            "attempts": attempts}, None
+    return {
+        "id": iid,
+        "stage": stage,
+        "title": str(raw.get("title") or "").strip()[:160],
+        "after": after,
+        "gate": gate or {},
+        "stop": stop,
+        "stops_plan": bool(raw.get("stops_plan")),
+        "attempts": attempts,
+    }, None
 
 
 def validate_items(raw) -> tuple[list[dict], list[str]]:
@@ -147,8 +156,9 @@ def validate_items(raw) -> tuple[list[dict], list[str]]:
             seen.add(it["id"])
             items.append(it)
     if not errs:
-        errs = [f"{it['id']} comes after {a}, which is not an item" for it in items for a in it["after"]
-                if a not in seen]
+        errs = [
+            f"{it['id']} comes after {a}, which is not an item" for it in items for a in it["after"] if a not in seen
+        ]
     if not errs:
         cyc = directions._cycle([{"id": it["id"], "depends_on": it["after"]} for it in items])
         if cyc:
@@ -168,6 +178,7 @@ def parse_items(text: str) -> tuple[list[dict], list[str]]:
 
 
 # ── the agent's STAGE lines ───────────────────────────────────────────────────
+
 
 def _declaration(raw) -> tuple[dict | None, str | None]:
     if not isinstance(raw, dict):
@@ -202,7 +213,7 @@ def parse_stage_lines(output: str) -> tuple[list[dict], list[str]]:
     dec = json.JSONDecoder()
     text = output or ""
     for m in _STAGE_HEAD.finditer(text):
-        rest = text[m.end():]
+        rest = text[m.end() :]
         start = directions._JSON_START.match(rest).end()
         if start >= len(rest) or rest[start] != "{":
             errs.append("STAGE: no JSON object after the colon")
@@ -218,6 +229,7 @@ def parse_stage_lines(output: str) -> tuple[list[dict], list[str]]:
 
 
 # ── the file ──────────────────────────────────────────────────────────────────
+
 
 def load(root) -> dict | None:
     p = Path(root) / FILE
@@ -249,14 +261,15 @@ def plan_items(root, doc: dict) -> dict[str, dict]:
     sha = hashlib.sha256(data).hexdigest()
     pinned = lane.get("plan_sha256") or ""
     if sha != pinned:
-        raise ValueError(f"the lane's plan {path.name} changed since it was pinned (sha256 {sha[:12]}, "
-                         f"pinned {pinned[:12]}): nothing is judged until the lane is seeded again")
+        raise ValueError(
+            f"the lane's plan {path.name} changed since it was pinned (sha256 {sha[:12]}, "
+            f"pinned {pinned[:12]}): nothing is judged until the lane is seeded again"
+        )
     items, errs = parse_items(data.decode(_UTF8, errors=_REPLACE))
     if errs:
         raise ValueError(f"the lane's plan has no valid ITEMS: {'; '.join(errs[:3])}")
     pre = f"{lane.get('direction')}."
-    return {pre + it["id"]: {**it, "after": [pre + a for a in it["after"]], "index": k}
-            for k, it in enumerate(items)}
+    return {pre + it["id"]: {**it, "after": [pre + a for a in it["after"]], "index": k} for k, it in enumerate(items)}
 
 
 def rewrite_snr_db(specs) -> float | None:
@@ -282,31 +295,53 @@ def rewrite_snr_db(specs) -> float | None:
 
 # ── capture: after the agent ──────────────────────────────────────────────────
 
+
 def capture(root, output: str, iteration: int) -> list[dict]:
     """Keep this iteration's STAGE lines for ``settle``; return what happened, as map events. Never raises."""
     try:
         st = load(root)
         decls, errs = parse_stage_lines(output)
         if st is None:
-            return ([{"iteration": iteration, "ok": False,
-                      "error": "STAGE: this lane has no stage items (no stages.json); close items with DIRECTION"}]
-                    if decls or errs else [])
+            return (
+                [
+                    {
+                        "iteration": iteration,
+                        "ok": False,
+                        "error": "STAGE: this lane has no stage items (no stages.json); close items with DIRECTION",
+                    }
+                ]
+                if decls or errs
+                else []
+            )
         events = [{"iteration": iteration, "ok": False, "error": e} for e in errs]
-        last: dict[str, dict] = {}   # one declaration per item per iteration: the last
+        last: dict[str, dict] = {}  # one declaration per item per iteration: the last
         for d in decls:
             if d["item"] in st["items"]:
                 last[d["item"]] = d
             else:
-                events.append({"iteration": iteration, "ok": False, "id": d["item"],
-                               "error": f"{d['item']} is not an item of this lane"})
+                events.append(
+                    {
+                        "iteration": iteration,
+                        "ok": False,
+                        "id": d["item"],
+                        "error": f"{d['item']} is not an item of this lane",
+                    }
+                )
         if last:
             now = time.time()
-            st["pending"] = (st.get("pending") or []) + [{**d, "iteration": iteration, "ts": now}
-                                                         for d in last.values()]
+            st["pending"] = (st.get("pending") or []) + [
+                {**d, "iteration": iteration, "ts": now} for d in last.values()
+            ]
             save(root, st)
-        events += [{"iteration": iteration, "ok": True, "id": d["item"],
-                    "note": f"STAGE {d['result']}, judged once iteration {iteration} has its verdict"}
-                   for d in last.values()]
+        events += [
+            {
+                "iteration": iteration,
+                "ok": True,
+                "id": d["item"],
+                "note": f"STAGE {d['result']}, judged once iteration {iteration} has its verdict",
+            }
+            for d in last.values()
+        ]
         return events
     except Exception as exc:  # a stage record must not cost the iteration
         _logger.debug("the turn's STAGE lines were not recorded", exc_info=True)
@@ -315,10 +350,12 @@ def capture(root, output: str, iteration: int) -> list[dict]:
 
 # ── settle: at the next advance ───────────────────────────────────────────────
 
+
 def _intent(row: dict | None) -> str:
     if not row:
         return ""
     from arbor.measure.intents import resolve
+
     return resolve(row.get("intent") or row.get("claim_class")).name
 
 

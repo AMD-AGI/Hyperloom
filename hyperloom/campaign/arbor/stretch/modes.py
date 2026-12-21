@@ -133,14 +133,17 @@ def pack_off(campaign, deals: bool | None = None) -> str | None:
     the pack does not ask for it, or the config states the knob itself. ``deals``: whether the run's master deals
     its map, for a caller that is not that run (``arbor check --split workers``); this process's own when None."""
     from arbor import component
+
     if config_mode(campaign) is not None or pack_mode(campaign) != TURNS:
         return None
     # Who owns the KEEPs decides, not who drives the run (``component.host_gates``): a host that gates and merges
     # every KEEP decided nothing about a lane, while a launcher under which the campaign's KEEPs are its own
     # drives a person's campaign, which the pack's default is for.
     if component.host_gates(campaign):
-        return (f"the pack's kernel lane is off: this run's host gates every KEEP, and there a lane is asked for "
-                f"in the config's own policy (`{KNOB}: {TURNS}`)")
+        return (
+            f"the pack's kernel lane is off: this run's host gates every KEEP, and there a lane is asked for "
+            f"in the config's own policy (`{KNOB}: {TURNS}`)"
+        )
     if _DEALS[0] if deals is None else deals:
         return "the pack's kernel lane is off: this master deals its map to workers of their own"
     return None
@@ -159,10 +162,12 @@ def refusal(campaign, deals: bool = False) -> str | None:
     session. Refused only when the campaign's own config asks for the lane: a pack's default is off for such a run
     (``pack_off``)."""
     if not deals or config_mode(campaign) != TURNS:
-        return None      # a pack's default is not a request of this run's: with a dealing master it is off
-    return (f"policy `{KNOB}: {TURNS}` with a master that deals its map to workers of their own: a kernel lane's "
-            f"stages are judged in the campaign's own session, and a dealt worker has none of them. Run without "
-            f"`--deal` (the loop, `--split processes`, or a launcher with one worker), or set `{KNOB}: {OFF}`")
+        return None  # a pack's default is not a request of this run's: with a dealing master it is off
+    return (
+        f"policy `{KNOB}: {TURNS}` with a master that deals its map to workers of their own: a kernel lane's "
+        f"stages are judged in the campaign's own session, and a dealt worker has none of them. Run without "
+        f"`--deal` (the loop, `--split processes`, or a launcher with one worker), or set `{KNOB}: {OFF}`"
+    )
 
 
 #: In the campaign map's record: the rewrites that take their stages before the tree together (``_members``).
@@ -174,6 +179,7 @@ GROUP_STAGES = ("S1", "S2", "S3")
 def _forge_mode(campaign) -> str:
     """Whether the lane's S2 and S3 are a forge's (arbor/forge.py): the policy's ``kernel_forge``, ``off`` or ``auto``."""
     from arbor import forge
+
     return forge.mode(campaign)
 
 

@@ -163,73 +163,91 @@ def simulate_trace(events: list[dict], config: CacheConfig) -> SimState:
 
 
 def print_result(config: CacheConfig, state: SimState, label: str = ""):
-    print(f"\n{'─'*50}")
+    print(f"\n{'─' * 50}")
     if label:
         print(f"  {label}")
-    print(f"  GPU: {config.gpu_tokens/MILLION:.1f}M tokens  Host: {config.host_tokens/MILLION:.1f}M tokens")
+    print(f"  GPU: {config.gpu_tokens / MILLION:.1f}M tokens  Host: {config.host_tokens / MILLION:.1f}M tokens")
     print(f"  BW: ↓{config.gpu_to_host_bw_gbps:.0f} GB/s  ↑{config.host_to_gpu_bw_gbps:.0f} GB/s")
-    print(f"{'─'*50}")
-    print(f"  GPU hit rate:       {state.gpu_hit_rate*PERCENT:.1f}%")
-    print(f"  Combined hit rate:  {state.combined_hit_rate*PERCENT:.1f}%")
+    print(f"{'─' * 50}")
+    print(f"  GPU hit rate:       {state.gpu_hit_rate * PERCENT:.1f}%")
+    print(f"  Combined hit rate:  {state.combined_hit_rate * PERCENT:.1f}%")
     print(f"  Cold misses:        {state.misses:,} tokens")
     print(f"  Evictions:          {state.eviction_count:,}")
     print(f"  Transfers:          {state.transfer_count:,}")
     print(f"  Backup stall:       {state.total_backup_stall_ms:.1f} ms total")
     print(f"  LoadBack stall:     {state.total_loadback_stall_ms:.1f} ms total")
-    print(f"  Total BW used:      ↓{state.total_backup_bytes/1e9:.2f} GB  ↑{state.total_loadback_bytes/1e9:.2f} GB")
+    print(f"  Total BW used:      ↓{state.total_backup_bytes / 1e9:.2f} GB  ↑{state.total_loadback_bytes / 1e9:.2f} GB")
 
 
 def _larger_host_configs(base_config: CacheConfig) -> list[tuple[str, CacheConfig]]:
     """The first three configs a sweep tries, each with its label: a host cache 1.5, 2 and 3 times the GPU's."""
     return [
-        ("baseline (1.5x ratio)", CacheConfig(
-            gpu_tokens=base_config.gpu_tokens,
-            host_tokens=int(base_config.gpu_tokens * 1.5),
-            gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
-            host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
-        ("2x host ratio", CacheConfig(
-            gpu_tokens=base_config.gpu_tokens,
-            host_tokens=int(base_config.gpu_tokens * 2.0),
-            gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
-            host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
-        ("3x host ratio", CacheConfig(
-            gpu_tokens=base_config.gpu_tokens,
-            host_tokens=int(base_config.gpu_tokens * 3.0),
-            gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
-            host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
+        (
+            "baseline (1.5x ratio)",
+            CacheConfig(
+                gpu_tokens=base_config.gpu_tokens,
+                host_tokens=int(base_config.gpu_tokens * 1.5),
+                gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
+                host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
+        (
+            "2x host ratio",
+            CacheConfig(
+                gpu_tokens=base_config.gpu_tokens,
+                host_tokens=int(base_config.gpu_tokens * 2.0),
+                gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
+                host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
+        (
+            "3x host ratio",
+            CacheConfig(
+                gpu_tokens=base_config.gpu_tokens,
+                host_tokens=int(base_config.gpu_tokens * 3.0),
+                gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
+                host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
     ]
 
 
 def _other_configs(base_config: CacheConfig) -> list[tuple[str, CacheConfig]]:
     """The last three configs a sweep tries: a smaller host cache, none, and a GPU cache twice the size."""
     return [
-        ("0.5x host (less CPU)", CacheConfig(
-            gpu_tokens=base_config.gpu_tokens,
-            host_tokens=int(base_config.gpu_tokens * 0.5),
-            gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
-            host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
-        ("no host cache", CacheConfig(
-            gpu_tokens=base_config.gpu_tokens,
-            host_tokens=0,
-            gpu_to_host_bw_gbps=0,
-            host_to_gpu_bw_gbps=0,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
-        ("2x GPU (bigger GPU cache)", CacheConfig(
-            gpu_tokens=int(base_config.gpu_tokens * 2),
-            host_tokens=base_config.host_tokens,
-            gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
-            host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
-            bytes_per_token=base_config.bytes_per_token,
-        )),
+        (
+            "0.5x host (less CPU)",
+            CacheConfig(
+                gpu_tokens=base_config.gpu_tokens,
+                host_tokens=int(base_config.gpu_tokens * 0.5),
+                gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
+                host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
+        (
+            "no host cache",
+            CacheConfig(
+                gpu_tokens=base_config.gpu_tokens,
+                host_tokens=0,
+                gpu_to_host_bw_gbps=0,
+                host_to_gpu_bw_gbps=0,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
+        (
+            "2x GPU (bigger GPU cache)",
+            CacheConfig(
+                gpu_tokens=int(base_config.gpu_tokens * 2),
+                host_tokens=base_config.host_tokens,
+                gpu_to_host_bw_gbps=base_config.gpu_to_host_bw_gbps,
+                host_to_gpu_bw_gbps=base_config.host_to_gpu_bw_gbps,
+                bytes_per_token=base_config.bytes_per_token,
+            ),
+        ),
     ]
 
 
@@ -237,9 +255,9 @@ def sweep(events: list[dict], base_config: CacheConfig):
     """Try multiple configs and compare."""
     configs = _larger_host_configs(base_config) + _other_configs(base_config)
 
-    print(f"\n{'='*RULE_WIDTH}")
+    print(f"\n{'=' * RULE_WIDTH}")
     print(f"  KV Cache Config Sweep — {len(configs)} configs")
-    print(f"{'='*RULE_WIDTH}")
+    print(f"{'=' * RULE_WIDTH}")
 
     results = []
     for label, cfg in configs:
@@ -247,13 +265,15 @@ def sweep(events: list[dict], base_config: CacheConfig):
         print_result(cfg, state, label)
         results.append((label, cfg, state))
 
-    print(f"\n{'='*RULE_WIDTH}")
+    print(f"\n{'=' * RULE_WIDTH}")
     print("  Summary Comparison")
-    print(f"{'='*RULE_WIDTH}")
+    print(f"{'=' * RULE_WIDTH}")
     print(f"  {'Config':<28s} {'GPU Hit%':>10s} {'Combined%':>10s} {'Misses':>10s} {'Stall ms':>10s}")
     for label, cfg, state in results:
         stall = state.total_backup_stall_ms + state.total_loadback_stall_ms
-        print(f"  {label:<28s} {state.gpu_hit_rate*PERCENT:>9.1f}% {state.combined_hit_rate*PERCENT:>9.1f}% {state.misses:>10,} {stall:>10.1f}")
+        print(
+            f"  {label:<28s} {state.gpu_hit_rate * PERCENT:>9.1f}% {state.combined_hit_rate * PERCENT:>9.1f}% {state.misses:>10,} {stall:>10.1f}"
+        )
 
 
 def load_trace(path: str) -> list[dict]:

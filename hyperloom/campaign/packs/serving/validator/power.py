@@ -55,8 +55,7 @@ def _stop(_signum, _frame) -> None:
 def _xcd_sum(v):
     """A per-XCD counter summed over its dies, with the count: amd-smi nests them under ``xcp_N``."""
     if isinstance(v, dict) and any(str(k).startswith("xcp") for k in v):
-        nums = [n for part in v.values() if isinstance(part, list)
-                for n in (_num(x) for x in part) if n is not None]
+        nums = [n for part in v.values() if isinstance(part, list) for n in (_num(x) for x in part) if n is not None]
         return (sum(nums), len(nums)) if nums else (None, 0)
     n = _num(v)
     return (n, 1) if n is not None else (None, 0)
@@ -93,14 +92,16 @@ def sample(ids: set[int] | None) -> list[dict]:
             continue
         th = g.get("throttle", {})
         low, xcds = _xcd_sum(th.get("low_utilization_accumulated"))
-        rows.append({
-            "gpu": gpu,
-            "power_w": _num(g.get("power", {}).get("socket_power")),
-            "acc": _num(th.get("accumulation_counter")),
-            "ppt_acc": _num(th.get("ppt_accumulated")),
-            "low_acc": low,
-            "xcds": xcds,
-        })
+        rows.append(
+            {
+                "gpu": gpu,
+                "power_w": _num(g.get("power", {}).get("socket_power")),
+                "acc": _num(th.get("accumulation_counter")),
+                "ppt_acc": _num(th.get("ppt_accumulated")),
+                "low_acc": low,
+                "xcds": xcds,
+            }
+        )
     return rows
 
 
@@ -156,12 +157,17 @@ def _idle_pct(cards: list[int], window: Window) -> float | None:
 def _the_wrong_cards(cards: list[int], idle_pct: float, result: dict) -> dict:
     """Keep the evidence, drop the verdict: no power metric a guard could read."""
     cards_s = ",".join(str(c) for c in cards)
-    return {"power_error": (
-        f"the sampled card(s) {cards_s} were {idle_pct:.1f}% idle for the whole window, so they are "
-        f"not the cards this bench ran on -- check that gpu_ids names the cards amd-smi numbers, not the "
-        f"server's own device numbers (ROCR_VISIBLE_DEVICES remaps them)"),
-        "gpu_idle_pct": round(idle_pct, 2), "power_num_gpus": len(cards),
-        "power_window_s": result["power_window_s"], "power_samples": result["power_samples"]}
+    return {
+        "power_error": (
+            f"the sampled card(s) {cards_s} were {idle_pct:.1f}% idle for the whole window, so they are "
+            f"not the cards this bench ran on -- check that gpu_ids names the cards amd-smi numbers, not the "
+            f"server's own device numbers (ROCR_VISIBLE_DEVICES remaps them)"
+        ),
+        "gpu_idle_pct": round(idle_pct, 2),
+        "power_num_gpus": len(cards),
+        "power_window_s": result["power_window_s"],
+        "power_samples": result["power_samples"],
+    }
 
 
 def summarise(window: Window, seconds: float) -> dict:
@@ -173,8 +179,8 @@ def summarise(window: Window, seconds: float) -> dict:
     means = [total[c] / n[c] for c in cards]
     avg_per_gpu = sum(means) / len(means)
     result = {
-        "avg_power_w": round(avg_per_gpu, 1),                    # per GPU: what --max-power-w caps
-        "peak_power_w": round(max(peak[c] for c in cards), 1),   # per GPU, sampled: a lower bound
+        "avg_power_w": round(avg_per_gpu, 1),  # per GPU: what --max-power-w caps
+        "peak_power_w": round(max(peak[c] for c in cards), 1),  # per GPU, sampled: a lower bound
         "total_power_w": round(sum(means), 1),
         "power_num_gpus": len(cards),
         "power_window_s": round(seconds, 1),

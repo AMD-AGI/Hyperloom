@@ -31,8 +31,12 @@ def _world(tmp_path):
     (aiter / "jit" / "flydsl_cache" / "k.bin").write_bytes(b"0")
     session = tmp_path / "sessions" / "s"
     session.mkdir(parents=True)
-    config = {"docker_container": HOST, "workspace_root": str(ws), "session_root": str(session),
-              "editable_packages": [{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(aiter)}]}
+    config = {
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(session),
+        "editable_packages": [{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(aiter)}],
+    }
     return config, ws, aiter, session
 
 
@@ -42,7 +46,7 @@ def _git(tree, *args):
 
 def test_a_package_becomes_a_tracked_tree_without_its_jit_outputs(tmp_path):
     config, ws, aiter, session = _world(tmp_path)
-    assert trees.paths(config) == [str(aiter)]                         # the workspace is not one of them
+    assert trees.paths(config) == [str(aiter)]  # the workspace is not one of them
     base = trees.ensure(HOST, config, session)
     assert list(base) == [str(aiter)]
     tracked = _git(aiter, "ls-files").splitlines()
@@ -51,15 +55,16 @@ def test_a_package_becomes_a_tracked_tree_without_its_jit_outputs(tmp_path):
     assert trees.changed(HOST, config) == []
     assert json.loads((session / trees.FILE).read_text())["trees"] == base
     (aiter / "configs" / "model_configs" / "glm.csv").write_text("cu_num,token\n1,2\n")
-    assert trees.ensure(HOST, config, session) == base                 # a resume keeps the baseline
+    assert trees.ensure(HOST, config, session) == base  # a resume keeps the baseline
 
 
 def test_a_change_confined_to_a_tree_is_committed_shown_and_reverted(tmp_path):
     from arbor.policy import claude_loop
+
     config, ws, aiter, session = _world(tmp_path)
     trees.ensure(HOST, config, session)
     table = aiter / "configs" / "model_configs" / "mm3_tuned_fmoe.csv"
-    table.write_text("cu_num,token,_tag\n256,1,decode\n")              # untracked, as the agent left it
+    table.write_text("cu_num,token,_tag\n256,1,decode\n")  # untracked, as the agent left it
     assert trees.changed(HOST, config) == [str(aiter)]
     iter_dir = session / "iter_9"
     iter_dir.mkdir()
@@ -68,7 +73,7 @@ def test_a_change_confined_to_a_tree_is_committed_shown_and_reverted(tmp_path):
     assert trees.committed(iter_dir) == done
     shown = trees.diff(HOST, iter_dir)
     assert "b/aiter/configs/model_configs/mm3_tuned_fmoe.csv" in shown and "256,1,decode" in shown
-    claude_loop._safe_revert(HOST, str(ws), config)                    # the iteration's REVERT
+    claude_loop._safe_revert(HOST, str(ws), config)  # the iteration's REVERT
     assert not table.exists()
     assert _git(aiter, "log", "-1", "--format=%s") == 'Revert "iter-9: tuned table"'
     assert _git(ws, "log", "-1", "--format=%s") == 'Revert "iter-9: tuned table"'
@@ -91,13 +96,15 @@ def test_a_keep_captures_every_file_a_tree_changed_not_only_python(tmp_path):
     sums = {}
     for p in aiter.rglob("*.py"):
         import hashlib
+
         sums["./" + p.relative_to(aiter).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
 
-    def image(path):     # the image holds the .py files as they are
+    def image(path):  # the image holds the .py files as they are
         return dict(sums) if path == str(aiter) else {}
 
-    manifest = packages.capture(HOST, {**config, "editable_packages": config["editable_packages"][1:]}, session,
-                                pristine=image)
+    manifest = packages.capture(
+        HOST, {**config, "editable_packages": config["editable_packages"][1:]}, session, pristine=image
+    )
     assert list(manifest["aiter"]["files"]) == ["./configs/model_configs/mm3_tuned_fmoe.csv"]
     assert (session / packages.FILES / "aiter" / "configs" / "model_configs" / "mm3_tuned_fmoe.csv").exists()
 
@@ -140,8 +147,12 @@ def _with_submodule(tmp_path):
     session = tmp_path / "sessions" / "s"
     session.mkdir(parents=True)
     tree = repo / "aiter"
-    config = {"docker_container": HOST, "workspace_root": str(ws), "session_root": str(session),
-              "editable_packages": [{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(tree)}]}
+    config = {
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(session),
+        "editable_packages": [{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(tree)}],
+    }
     return config, repo, tree, session
 
 
@@ -167,23 +178,23 @@ def test_content_an_image_ships_in_a_submodule_is_not_the_tree_s_change_and_fail
 
 def test_an_edit_in_a_submodule_shipped_dirty_is_reported_at_every_look_until_it_is_settled(tmp_path):
     """Content in the tree and in no commit would be served under every later iteration: it must not go quiet."""
-    config, repo, tree, session = _with_submodule(tmp_path)              # shipped with changed content
+    config, repo, tree, session = _with_submodule(tmp_path)  # shipped with changed content
     trees.ensure(HOST, config, session)
-    assert trees.submodule_moves(HOST, config, session) == []           # what the image shipped is not a move
+    assert trees.submodule_moves(HOST, config, session) == []  # what the image shipped is not a move
     assert trees.submodule_refusal([]) is None
-    (repo / SUB / "fmha.o").write_bytes(b"\x7fELF")                     # a build's output is not an edit
+    (repo / SUB / "fmha.o").write_bytes(b"\x7fELF")  # a build's output is not an edit
     assert trees.submodule_moves(HOST, config, session) == []
     (repo / SUB / "fmha.hpp").write_text("an agent's kernel edit\n")
     edited = [{"tree": str(tree), "submodule": SUB, "change": "edited"}]
     found = trees.submodule_moves(HOST, config, session)
-    assert _plain(found) == edited                                       # not silent as "already dirty"
+    assert _plain(found) == edited  # not silent as "already dirty"
     assert found[0]["files"] == ["fmha.hpp"] and "among its files: fmha.hpp" in trees.submodule_said(found[0])
-    assert _plain(trees.submodule_moves(HOST, config, session)) == edited   # and again at the next look
+    assert _plain(trees.submodule_moves(HOST, config, session)) == edited  # and again at the next look
     why = trees.submodule_refusal(edited)
     assert f"{SUB} of {tree}" in why and "no commit can hold" in why and "editable package of its own" in why
     assert why == trees.submodule_refusal(trees.submodule_moves(HOST, config, session)), "the same words each look"
     assert "stays under every later iteration" in trees.submodule_said(edited[0])
-    assert trees.changed(HOST, config) == []                            # never the tree's change
+    assert trees.changed(HOST, config) == []  # never the tree's change
     # Put back as it was shipped: nothing to report, with no settling.
     (repo / SUB / "fmha.hpp").write_text("as the image ships it\n")
     assert trees.submodule_moves(HOST, config, session) == []
@@ -201,7 +212,7 @@ def test_a_submodule_that_is_its_commit_s_again_settles_by_itself_and_a_new_one_
     _git(repo / SUB, "checkout", "--", ".")
     assert [m["change"] for m in trees.submodule_moves(HOST, config, session)] == ["clean"]
     assert trees.submodule_refusal([{"tree": str(tree), "submodule": SUB, "change": "clean"}]) is None
-    assert trees.submodule_moves(HOST, config, session) == []           # settled by itself
+    assert trees.submodule_moves(HOST, config, session) == []  # settled by itself
     assert json.loads((session / trees.FILE).read_text())[trees.SUBMODULES] == {}, "looked at, and none differs"
     (repo / SUB / "fmha.hpp").write_text("an edit where nothing was shipped\n")
     new = [{"tree": str(tree), "submodule": SUB, "change": "new"}]
@@ -214,11 +225,12 @@ def test_the_iteration_stops_before_its_commit_on_content_no_commit_can_hold():
     """The loop's own lines: the look, then the stop booked before anything is persisted or committed."""
     import inspect
     from arbor.policy import claude_loop
+
     src = inspect.getsource(claude_loop._iter_commit)
     look, commit_at = src.index("_trees.submodule_stop(moved)"), src.index('sha = commit(container, workspace, f"iter-')
     assert src.index("_trees.changed(container, config)") < look < src.index("_persist_findings(campaign, agent_output")
-    assert look < commit_at and "oc.CHANGE_UNCARRIED" in src[src.index("_trees.submodule_moves("):look]
-    assert "raise RuntimeError" not in src[src.index("_trees.submodule_moves("):look]
+    assert look < commit_at and "oc.CHANGE_UNCARRIED" in src[src.index("_trees.submodule_moves(") : look]
+    assert "raise RuntimeError" not in src[src.index("_trees.submodule_moves(") : look]
 
 
 def test_a_submodule_told_to_ignore_its_content_is_still_looked_at(tmp_path):
@@ -240,12 +252,12 @@ def test_a_submodule_whose_commit_moved_is_the_tree_s_change(tmp_path):
 
 def test_a_look_that_cannot_be_made_says_nothing(tmp_path):
     config, repo, tree, session = _with_submodule(tmp_path)
-    assert trees.submodule_moves(HOST, config, session) == []           # no record yet: not ensured
+    assert trees.submodule_moves(HOST, config, session) == []  # no record yet: not ensured
     assert trees.submodules(HOST, str(tmp_path / "nowhere")) == {}
 
 
-
 # ── the record across starts, and a look that cannot be made ─────────────────────────────────────────────────────────
+
 
 def _edited(tree):
     return [{"tree": str(tree), "submodule": SUB, "change": "edited"}]
@@ -258,7 +270,7 @@ def test_a_restart_does_not_take_the_content_that_stopped_the_run_for_the_image_
     trees.ensure(HOST, config, session)
     (repo / SUB / "fmha.hpp").write_text("an agent's kernel edit\n")
     assert _plain(trees.submodule_moves(HOST, config, session)) == _edited(tree)
-    trees.ensure(HOST, config, session)                                  # the same container, started again
+    trees.ensure(HOST, config, session)  # the same container, started again
     assert _plain(trees.submodule_moves(HOST, config, session)) == _edited(tree), "still the record it stopped with"
 
     # Another container (the tree on storage both mount), with the run stopped on that content: the record is held.
@@ -282,7 +294,7 @@ def test_a_record_from_before_the_look_gets_a_fresh_one(tmp_path):
     config, repo, tree, session = _with_submodule(tmp_path)
     trees.ensure(HOST, config, session)
     record = json.loads((session / trees.FILE).read_text())
-    record.pop(trees.SUBMODULES)                                         # a session started before submodules were read
+    record.pop(trees.SUBMODULES)  # a session started before submodules were read
     (session / trees.FILE).write_text(json.dumps(record))
     trees.ensure(HOST, config, session, hold_submodules=True)
     assert list(json.loads((session / trees.FILE).read_text())[trees.SUBMODULES][str(tree)]) == [SUB]
@@ -303,12 +315,12 @@ def test_a_look_that_fails_is_not_a_submodule_gone_clean(tmp_path, monkeypatch):
         return real(container, where, *args, **kw)
 
     monkeypatch.setattr(trees, "_git", unanswered)
-    assert trees.submodule_moves(HOST, config, session) == []           # it says nothing
-    assert (session / trees.FILE).read_text() == before                 # and the record stands
+    assert trees.submodule_moves(HOST, config, session) == []  # it says nothing
+    assert (session / trees.FILE).read_text() == before  # and the record stands
     with pytest.raises(RuntimeError, match="did not answer"):
-        trees.submodule_look(HOST, config, session)                      # the start that must know is told
+        trees.submodule_look(HOST, config, session)  # the start that must know is told
     monkeypatch.setattr(trees, "_git", real)
-    assert trees.submodule_moves(HOST, config, session) == []           # the shipped content is still no move
+    assert trees.submodule_moves(HOST, config, session) == []  # the shipped content is still no move
 
 
 def test_the_stop_s_words_name_the_files_and_the_way_on(tmp_path):

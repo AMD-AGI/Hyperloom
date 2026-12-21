@@ -229,8 +229,15 @@ def _merge_turn(prompt: str, label: str, arbor_root, session_dir) -> str:
     from arbor.records import turn_metrics
 
     with turn_metrics.metered(session_dir):
-        return asyncio.run(_run_claude(prompt, arbor_root, allowed_tools=["Bash", "Read", "Edit"], label=label,
-                                       asks=_Asks(skills=[], plugins=[])))
+        return asyncio.run(
+            _run_claude(
+                prompt,
+                arbor_root,
+                allowed_tools=["Bash", "Read", "Edit"],
+                label=label,
+                asks=_Asks(skills=[], plugins=[]),
+            )
+        )
 
 
 def _start_campaign(start: Start) -> int | None:
@@ -245,20 +252,25 @@ def _start_campaign(start: Start) -> int | None:
     session_dir = campaign.session_root
     _group_umask(session_dir)
     if args.allow_pack_results and (campaign.pack.pack_dir / PACK_RESULTS_DIR).is_dir():
-        print(f"[arbor] WARNING: {PACK_RESULTS_FLAG}: keeping {campaign.pack.pack_dir / PACK_RESULTS_DIR}/ "
-              f"inside the pack. {PACK_RESULTS_CONCERNS[0].upper()}{PACK_RESULTS_CONCERNS[1:]}.",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] WARNING: {PACK_RESULTS_FLAG}: keeping {campaign.pack.pack_dir / PACK_RESULTS_DIR}/ "
+            f"inside the pack. {PACK_RESULTS_CONCERNS[0].upper()}{PACK_RESULTS_CONCERNS[1:]}.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     refused, warnings = start_refusals(campaign, session_dir, args.allow_pack_results)
     # A kernel lane (arbor/stretch/) runs where the worker's passes run in the master's session. A master that
     # deals its map has workers with sessions of their own, where a stretch's items would run without their gates.
     from arbor import stretch as _stretch
+
     _stretch.dealing(bool(getattr(args, _DEAL_OPTION, False)))
     dealt = _stretch.refusal(campaign, deals=bool(getattr(args, _DEAL_OPTION, False)))
     if dealt and dealt not in refused:
         refused.append(dealt)
     # A policy other than the loop is experimental and the one process's only (arbor/policy/__init__.py).
     from arbor import policy as _policies
+
     wrong_policy = _policies.refusal(campaign.config, deals=bool(getattr(args, _DEAL_OPTION, False)))
     if wrong_policy and wrong_policy not in refused:
         refused.append(wrong_policy)
@@ -287,18 +299,29 @@ def _start_conflicts(start: Start) -> int | None:
     # lets an agent merge them without a pause; under a host, nothing waits for a person. Under a
     # host, the run starts before a merge's agent turn, as before the review gate's wait, so the
     # host's clock, heartbeat and SIGTERM cover it.
-    if (component.is_component(campaign) and held.get("comp") is None
-            and conflicts.check(campaign, arbor_root, session_dir)):
+    if (
+        component.is_component(campaign)
+        and held.get("comp") is None
+        and conflicts.check(campaign, arbor_root, session_dir)
+    ):
         held["comp"] = component.Run(campaign.config, session_dir)
         held["comp"].start(campaign.config.get("time_budget_minutes"))
     waiting = held.get("comp")
-    outcome, reasons = conflicts.gate(campaign, arbor_root, session_dir, conflicts.Gate(
-        cli=args.skill_conflicts, hosted=component.is_component(campaign),
-        run_agent=lambda prompt, label: _merge_turn(prompt, label, arbor_root, session_dir),
-        waiting=conflicts.Waiting(
-            deadline=(lambda: _bound(waiting, session_dir)[0]) if waiting else None,
-            margin=component.DEADLINE_MARGIN_S,
-            on_poll=_while_waiting(campaign, config_path, arbor_root, session_dir, waiting))))
+    outcome, reasons = conflicts.gate(
+        campaign,
+        arbor_root,
+        session_dir,
+        conflicts.Gate(
+            cli=args.skill_conflicts,
+            hosted=component.is_component(campaign),
+            run_agent=lambda prompt, label: _merge_turn(prompt, label, arbor_root, session_dir),
+            waiting=conflicts.Waiting(
+                deadline=(lambda: _bound(waiting, session_dir)[0]) if waiting else None,
+                margin=component.DEADLINE_MARGIN_S,
+                on_poll=_while_waiting(campaign, config_path, arbor_root, session_dir, waiting),
+            ),
+        ),
+    )
     if outcome == "refuse":
         return component.refuse(reasons, campaign.config, session_dir)
     if outcome != "go":
@@ -328,23 +351,29 @@ def _start_state(start: Start) -> int | None:
         state = CampaignState.load(state_path)
         if state.mode in component.MODES:
             held["changed_from"] = state.mode
-            took = (f"a host ({component.block(campaign.config).get('host') or 'unnamed'}) takes it over; its "
-                    "time is the host's deadline from here" if component.is_component(campaign) else
-                    "a standalone run takes it over; its time budget counts from this start")
-            print(f"[arbor] This session changes hands: it was last run in {state.mode} mode, and {took}. The "
-                  "campaign owns its KEEPs before and after; the map, the kept tree and a pending round end "
-                  "carry over.")
+            took = (
+                f"a host ({component.block(campaign.config).get('host') or 'unnamed'}) takes it over; its "
+                "time is the host's deadline from here"
+                if component.is_component(campaign)
+                else "a standalone run takes it over; its time budget counts from this start"
+            )
+            print(
+                f"[arbor] This session changes hands: it was last run in {state.mode} mode, and {took}. The "
+                "campaign owns its KEEPs before and after; the map, the kept tree and a pending round end "
+                "carry over."
+            )
         state.mode = campaign.mode
         state.save(state_path)
     # The kept point a REVERT or a NOT MEASURED iteration goes back to (arbor/execute/kept.py): this container's
     # record, or the tree as it stands at this start, after the seed commit and any restored KEEP.
     if campaign.config.get("docker_container") and campaign.config.get("workspace_root"):
         from arbor.execute import kept as _kept
+
         try:
             _kept.ensure(campaign.config["docker_container"], campaign.config, session_dir)
-        except _kept.Foreign as exc:   # a new container whose tree is not the kept one: found once it was committed
+        except _kept.Foreign as exc:  # a new container whose tree is not the kept one: found once it was committed
             return component.refuse([str(exc)], campaign.config, session_dir)
-        except Exception as exc:   # without it, a REVERT reverts its own commit, as before
+        except Exception as exc:  # without it, a REVERT reverts its own commit, as before
             _logger.debug("no kept point was recorded at the start", exc_info=True)
             print(f"[arbor] WARNING: no kept point recorded ({exc})", file=sys.stderr, flush=True)
     return None
@@ -372,14 +401,14 @@ def _start_clock(start: Start) -> int | None:
 
     # Component mode: the host's deadline is the clock (component.json keeps the first
     # launch's, so a resume does not restart it), and time_budget_minutes is not read.
-    comp = held.get("comp")      # started already when the review gate waited
+    comp = held.get("comp")  # started already when the review gate waited
     if component.is_component(campaign):
         if comp is None:
             standalone = held.pop("standalone", None)
             if standalone is not None:
-                standalone.close()    # reviewed into component mode: the host's run takes over
+                standalone.close()  # reviewed into component mode: the host's run takes over
             comp = held["comp"] = component.Run(campaign.config, session_dir)
-            comp.start(time_budget)   # the deadline, the heartbeat, the SIGTERM handler
+            comp.start(time_budget)  # the deadline, the heartbeat, the SIGTERM handler
         time_budget = None
     start.start_time, start.metric_name, start.config_target = start_time, metric_name, config_target
     start.direction, start.time_budget, start.unit, start.comp = direction, time_budget, unit, comp
@@ -397,39 +426,53 @@ def _start_clearings(start: Start) -> int | None:
         st = CampaignState.load(state_path)
         st.invalid_streak = 0
         st.save(state_path)
-        print(f"[arbor] Resumed after the model could not be reached: ABORTED.md is now "
-              f"{moved}, and the not-measured streak starts again")
+        print(
+            f"[arbor] Resumed after the model could not be reached: ABORTED.md is now "
+            f"{moved}, and the not-measured streak starts again"
+        )
     # A run that a moved validator ended, started again with every pinned file as it was pinned (a person restored
     # it): the stop is over, as after `arbor repin`. One still moved keeps the stop, and the run ends again at once.
     from arbor.cli import repin as _repin
+
     restored = _repin.clear_restored(session_dir, campaign.config.get("docker_container", ""))
     if restored:
         print(f"[arbor] Every pinned validator matches again: ABORTED.md is now {restored}, and the run goes on")
     # A run that ended on a server of its own that did not stop, started again after a person cleared it.
     cleared = clear_stuck_server(campaign, session_dir)
     if cleared:
-        print(f"[arbor] No server of Arbor's runs and the cards are free: ABORTED.md is now {cleared}, and the run "
-              f"goes on")
+        print(
+            f"[arbor] No server of Arbor's runs and the cards are free: ABORTED.md is now {cleared}, and the run "
+            f"goes on"
+        )
     # The same for a kernel lane's forge that did not stop.
     cleared = clear_stuck_forge(campaign, session_dir)
     if cleared:
-        print(f"[arbor] No forge of this session runs and the cards are free: ABORTED.md is now {cleared}, and the "
-              f"run goes on")
+        print(
+            f"[arbor] No forge of this session runs and the cards are free: ABORTED.md is now {cleared}, and the "
+            f"run goes on"
+        )
     # And for a run that ended on content a turn left in a submodule of an editable tree.
     cleared = clear_uncarried(campaign, session_dir)
     if cleared:
-        print(f"[arbor] No submodule holds other content than Arbor recorded: ABORTED.md is now {cleared}, and the "
-              f"run goes on")
+        print(
+            f"[arbor] No submodule holds other content than Arbor recorded: ABORTED.md is now {cleared}, and the "
+            f"run goes on"
+        )
     # A run that stopped because of its node (the kept tree did not serve there, or its cards were held), started
     # again on another one: the stop is that node's, and the run goes on here. On the same node it ends again.
     from arbor.execute import trees as _node_trees
-    elsewhere = component.clear_other_node(session_dir, _node_trees.node_id(campaign.config.get("docker_container", "")))
+
+    elsewhere = component.clear_other_node(
+        session_dir, _node_trees.node_id(campaign.config.get("docker_container", ""))
+    )
     if elsewhere:
         st = CampaignState.load(state_path)
         st.invalid_streak = 0
         st.save(state_path)
-        print(f"[arbor] This is another node than the one the run stopped on: ABORTED.md is now {elsewhere}, and "
-              f"the not-measured streak starts again")
+        print(
+            f"[arbor] This is another node than the one the run stopped on: ABORTED.md is now {elsewhere}, and "
+            f"the not-measured streak starts again"
+        )
     return None
 
 
@@ -458,28 +501,39 @@ def _start_lines(start: Start) -> int | None:
     print(f"[arbor] Metric: {campaign.pack.objective.get('metric')} ({direction}) {unit}")
     round_target = rounds.target(session_dir, metric_name)
     if comp and component.host_gates(campaign) and (round_target is not None or config_target is not None):
-        print(f"[arbor] Target: {round_target if round_target is not None else config_target} {unit}, "
-              f"not read in component mode: the host gates and merges")
+        print(
+            f"[arbor] Target: {round_target if round_target is not None else config_target} {unit}, "
+            f"not read in component mode: the host gates and merges"
+        )
     elif round_target is not None:
-        print(f"[arbor] Target: {round_target} {unit} (set by the last round-end A/B; "
-              f"the config's is {config_target})")
+        print(f"[arbor] Target: {round_target} {unit} (set by the last round-end A/B; the config's is {config_target})")
     elif config_target is not None:
         print(f"[arbor] Target: {config_target} {unit}")
     elif _target_gain(campaign.config.get("target")) is not None:
         gain = _target_gain(campaign.config.get("target"))
-        gained = _resolve_target(campaign.config.get("target"), metric_name,
-                                 CampaignState.load(state_path).baseline, direction)
+        gained = _resolve_target(
+            campaign.config.get("target"), metric_name, CampaignState.load(state_path).baseline, direction
+        )
         how = f"the baseline {'lowered' if direction == _MINIMIZE else 'raised'} by {gain:g} %"
         # The number first, where there is one: a reader of this line takes what follows "Target: " for it.
-        print(f"[arbor] Target: {gained:.6g} {unit} ({how})" if gained is not None else
-              f"[arbor] Target: {how}, a number once the baseline is measured")
+        print(
+            f"[arbor] Target: {gained:.6g} {unit} ({how})"
+            if gained is not None
+            else f"[arbor] Target: {how}, a number once the baseline is measured"
+        )
     if rounds.hook(campaign):
-        print("[arbor] Round ends: a reached target or an explored map runs a same-node A/B, "
-              "then the next round (arbor/launcher/rounds.py)"
-              + (f": Arbor's own. A closed map takes one more reading of the kept tree, about "
-                 f"{rounds.ab_minutes(campaign, 'map'):.0f} min; a reached target the full A/B, about "
-                 f"{rounds.ab_minutes(campaign, 'target'):.0f} min (\"round_ab\": false in the config turns both "
-                 "off, \"full\" asks for the A/B at both)" if rounds.is_builtin(campaign) else ""))
+        print(
+            "[arbor] Round ends: a reached target or an explored map runs a same-node A/B, "
+            "then the next round (arbor/launcher/rounds.py)"
+            + (
+                f": Arbor's own. A closed map takes one more reading of the kept tree, about "
+                f"{rounds.ab_minutes(campaign, 'map'):.0f} min; a reached target the full A/B, about "
+                f'{rounds.ab_minutes(campaign, "target"):.0f} min ("round_ab": false in the config turns both '
+                'off, "full" asks for the A/B at both)'
+                if rounds.is_builtin(campaign)
+                else ""
+            )
+        )
     if time_budget is not None:
         print(f"[arbor] Time budget: {time_budget} min")
     print(f"[arbor] Stop: touch {session_dir}/STOP")
@@ -502,35 +556,70 @@ def _start_session(start: Start) -> int | None:
     if paused.is_file() and state_path.exists():
         try:
             rec = json.loads(paused.read_text(encoding=_UTF8))
-            print(f"[arbor] Resuming a session paused after iteration {rec.get('iteration')} "
-                  f"(checkpoint {rec.get('checkpoint') or 'not written'}; {paused})")
+            print(
+                f"[arbor] Resuming a session paused after iteration {rec.get('iteration')} "
+                f"(checkpoint {rec.get('checkpoint') or 'not written'}; {paused})"
+            )
         except (OSError, ValueError):
             pass
 
     exit_reason, exit_detail = _DONE_REASON, ""
-    s = Session(args=args, held=held, config_path=config_path, arbor_root=arbor_root, campaign=campaign,
-                session_dir=session_dir, state_path=state_path, roll=roll, comp=comp, start_time=start_time,
-                metric_name=metric_name, config_target=config_target, direction=direction,
-                time_budget=time_budget, unit=unit, exit_reason=exit_reason, exit_detail=exit_detail)
-    held["session"] = s      # a SIGTERM from here on fires `end` too (arbor/driver.py)
+    s = Session(
+        args=args,
+        held=held,
+        config_path=config_path,
+        arbor_root=arbor_root,
+        campaign=campaign,
+        session_dir=session_dir,
+        state_path=state_path,
+        roll=roll,
+        comp=comp,
+        start_time=start_time,
+        metric_name=metric_name,
+        config_target=config_target,
+        direction=direction,
+        time_budget=time_budget,
+        unit=unit,
+        exit_reason=exit_reason,
+        exit_detail=exit_detail,
+    )
+    held["session"] = s  # a SIGTERM from here on fires `end` too (arbor/driver.py)
     # Which Arbor this start runs, and the contract it speaks; under a host, the one the host said it speaks, and the
     # warning when this Arbor does not serve it (``start_refusals`` printed it).
     from arbor import interface
+
     spoken = component.block(campaign.config).get("interface") if component.is_component(campaign) else None
     said = _interface_warning(campaign)
     s.changed_from = held.get("changed_from")
-    s.fire("session_start", mode=campaign.mode, arbor=version.provenance(), interface=interface.ID,
-           **({"changed_from": s.changed_from} if s.changed_from else {}),
-           **({"host_interface": str(spoken)} if spoken is not None else {}),
-           **({"interface_warning": said} if said else {}))
+    s.fire(
+        "session_start",
+        mode=campaign.mode,
+        arbor=version.provenance(),
+        interface=interface.ID,
+        **({"changed_from": s.changed_from} if s.changed_from else {}),
+        **({"host_interface": str(spoken)} if spoken is not None else {}),
+        **({"interface_warning": said} if said else {}),
+    )
     start.session = s
     return None
 
 
 #: The start's stages, in the order they run. A stage takes the ``Start`` and answers an exit code when the run
 #: ends there (a refusal, the review, a conflict, a lease another driver holds; the code may be 0), else None.
-START = (_start_campaign, _start_hold, _start_trees, _start_review, _start_reviewed, _start_conflicts,
-         _start_state, _start_clock, _start_clearings, _start_root, _start_lines, _start_session)
+START = (
+    _start_campaign,
+    _start_hold,
+    _start_trees,
+    _start_review,
+    _start_reviewed,
+    _start_conflicts,
+    _start_state,
+    _start_clock,
+    _start_clearings,
+    _start_root,
+    _start_lines,
+    _start_session,
+)
 
 
 def prepare(args: argparse.Namespace, held: dict) -> Session | int:

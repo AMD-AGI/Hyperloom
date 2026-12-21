@@ -136,8 +136,10 @@ def test_each_of_two_ids_with_one_file_name_keeps_its_own_answer_and_a_second_co
     for n, msg_id in enumerate(("run/7:stop", "run_7_stop")):
         inbox.send(tmp_path, inbox.STOP, envelope=inbox.Envelope(msg_id=msg_id, now=T0 + 2 * n))
         inbox.process(tmp_path, handlers, now=T0 + 2 * n + 1)
-    assert [inbox.done(tmp_path, i)["answer"]["why"] for i in ("run/7:stop", "run_7_stop")] == ["run/7:stop",
-                                                                                               "run_7_stop"]
+    assert [inbox.done(tmp_path, i)["answer"]["why"] for i in ("run/7:stop", "run_7_stop")] == [
+        "run/7:stop",
+        "run_7_stop",
+    ]
     for n, msg_id in enumerate(("run_7_stop", "run/7:stop")):
         inbox.send(tmp_path, inbox.STOP, envelope=inbox.Envelope(msg_id=msg_id, now=T0 + 10 + n))
     out = inbox.process(tmp_path, handlers, now=T0 + 20)

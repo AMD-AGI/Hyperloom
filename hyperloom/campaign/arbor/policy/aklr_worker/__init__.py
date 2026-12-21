@@ -213,7 +213,9 @@ def _ensure_aklr_source(config: dict, session_dir: str) -> str:
     clone_dir.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         ["git", "clone", "--depth=1", "--branch", branch, repo, str(clone_dir)],
-        capture_output=True, text=True, timeout=300,
+        capture_output=True,
+        text=True,
+        timeout=300,
     )
     if result.returncode != 0:
         _log(f"AKLR clone failed: {result.stderr.strip()}")
@@ -227,7 +229,9 @@ def _pin_aklr_sha(clone_dir: Path, sha_file: Path) -> None:
     try:
         r = subprocess.run(
             ["git", "-C", str(clone_dir), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=_QUICK_CMD_S,
+            capture_output=True,
+            text=True,
+            timeout=_QUICK_CMD_S,
         )
         if r.returncode == 0 and r.stdout.strip():
             sha_file.write_text(r.stdout.strip(), encoding=_UTF8)
@@ -244,7 +248,10 @@ def _read_pinned(sha_file: Path) -> str:
 
 
 def run_iteration(
-    config_path: str, arbor_root: str, session_dir: str, iteration: int,
+    config_path: str,
+    arbor_root: str,
+    session_dir: str,
+    iteration: int,
 ) -> dict:
     config = json.loads(Path(config_path).read_text(encoding=_UTF8))
     config.setdefault("session_root", session_dir)
@@ -255,8 +262,7 @@ def run_iteration(
     if not container:
         return _error(iteration, "no docker_container in config", session_dir)
     if not aklr_src:
-        return _error(iteration, "aklr_source not configured and auto-clone failed",
-                      session_dir)
+        return _error(iteration, "aklr_source not configured and auto-clone failed", session_dir)
 
     max_attempts = config.get("max_attempts", 3)
     state = _load_state(session_dir)
@@ -272,8 +278,7 @@ def run_iteration(
 
     attempt = kernel.get("attempt", 0) + 1
     kernel["attempt"] = attempt
-    _log(f"kernel: {kernel['name']} (attempt {attempt}/{max_attempts}, "
-         f"priority: {kernel.get('priority', '?')})")
+    _log(f"kernel: {kernel['name']} (attempt {attempt}/{max_attempts}, priority: {kernel.get('priority', '?')})")
     job = _IntegrationJob(config, container, session_dir, iteration, aklr_src)
     return _run_integration(job, state, kernel)
 
@@ -284,7 +289,10 @@ def run_iteration(
 
 
 def _run_discovery(
-    config: dict, container: str, session_dir: str, iteration: int,
+    config: dict,
+    container: str,
+    session_dir: str,
+    iteration: int,
     aklr_src: str,
 ) -> dict:
     sd = _state_dir(session_dir)
@@ -305,8 +313,7 @@ def _run_discovery(
     manifest = _find_manifest(sd, container, output)
 
     if not manifest:
-        return _error(iteration, "discovery produced no kernel manifest",
-                      session_dir)
+        return _error(iteration, "discovery produced no kernel manifest", session_dir)
 
     _save_json(sd / "discovery.json", {"kernels": manifest})
     _log(f"discovered {len(manifest)} kernels: {[k['name'] for k in manifest]}")
@@ -326,8 +333,7 @@ def _run_discovery(
 
     summary = f"Discovered {len(manifest)} kernels to integrate natively."
     _log(summary)
-    return {"iteration": iteration, "decision": "DISCOVERY",
-            "metric": None, "change": summary}
+    return {"iteration": iteration, "decision": "DISCOVERY", "metric": None, "change": summary}
 
 
 def _default_kernel_fields(manifest: list[dict]) -> None:
@@ -431,7 +437,11 @@ def _agent_stage(job: _IntegrationJob, state: dict, kernel: dict, places: _Attem
 
     # ── 3. Build the detailed integration prompt ──────────────────────────
     prompt = _build_integration_prompt(
-        kernel, config, aklr_ref, container, plugin_dir,
+        kernel,
+        config,
+        aklr_ref,
+        container,
+        plugin_dir,
     )
     (iter_dir / "agent_prompt.txt").write_text(prompt, encoding=_UTF8)
 
@@ -460,13 +470,16 @@ def _agent_stage(job: _IntegrationJob, state: dict, kernel: dict, places: _Attem
     _log(f"new files: {new_files}")
 
     if not new_files:
-        return _revert_kernel(session_dir, state, kernel, iteration,
-                              "agent created no plugin files")
+        return _revert_kernel(session_dir, state, kernel, iteration, "agent created no plugin files")
     return new_files
 
 
 def _load_stage(
-    job: _IntegrationJob, state: dict, kernel: dict, places: _AttemptPlaces, new_files: list[str],
+    job: _IntegrationJob,
+    state: dict,
+    kernel: dict,
+    places: _AttemptPlaces,
+    new_files: list[str],
 ) -> dict | list[str]:
     """An attempt's stage 6: the new files must load, with one retry by the agent. The new files as that retry
     left them, or the attempt's result when they still do not load."""
@@ -491,14 +504,17 @@ def _load_stage(
         ok, err = _verify_plugin_loads(container, plugin_dir, new_files)
         if not ok:
             _revert_plugins(container, plugin_dir, new_files)
-            return _revert_kernel(session_dir, state, kernel, iteration,
-                                  f"plugin load error: {err[:200]}")
+            return _revert_kernel(session_dir, state, kernel, iteration, f"plugin load error: {err[:200]}")
 
     return new_files
 
 
 def _firing_stage(
-    job: _IntegrationJob, state: dict, kernel: dict, places: _AttemptPlaces, new_files: list[str],
+    job: _IntegrationJob,
+    state: dict,
+    kernel: dict,
+    places: _AttemptPlaces,
+    new_files: list[str],
 ) -> dict | list[str]:
     """An attempt's stage 7: the server restarts with the plugin and the kernel must fire, with one retry by the
     agent. The new files as that retry left them, or the attempt's result when the server does not come up at
@@ -512,8 +528,7 @@ def _firing_stage(
         if not _restart_server(config, container):
             if attempt == 2:
                 _revert_plugins(container, plugin_dir, new_files)
-                return _revert_kernel(session_dir, state, kernel, iteration,
-                                      "server crash with plugin")
+                return _revert_kernel(session_dir, state, kernel, iteration, "server crash with plugin")
             continue
 
         firing = _verify_firing(config, container, kernel)
@@ -526,27 +541,37 @@ def _firing_stage(
         if attempt < 2:
             _log("not firing — agent retry")
             retry = _build_firing_retry_prompt(
-                kernel, config, container, firing, plugin_dir,
+                kernel,
+                config,
+                container,
+                firing,
+                plugin_dir,
             )
             try:
                 out = _invoke_agent(retry, aklr_src)
                 (iter_dir / "agent_retry_fire.txt").write_text(out, encoding=_UTF8)
             except Exception:  # noqa: BLE001 - the retry is one attempt: the firing check decides
-                _LOGGER.debug("the retry for a kernel that did not fire failed: %s",
-                              checkpoints.redact(traceback.format_exc()))
+                _LOGGER.debug(
+                    "the retry for a kernel that did not fire failed: %s", checkpoints.redact(traceback.format_exc())
+                )
             files_after = _list_container_dir(container, plugin_dir)
             new_files = [f for f in files_after if f not in files_before]
             kernel["plugin_files"] = new_files
     else:
         _revert_plugins(container, plugin_dir, new_files)
-        return _revert_kernel(session_dir, state, kernel, iteration,
-                              f"kernel never fired ({firing.get('n_trace_lines', 0)} trace lines)")
+        return _revert_kernel(
+            session_dir, state, kernel, iteration, f"kernel never fired ({firing.get('n_trace_lines', 0)} trace lines)"
+        )
 
     return new_files
 
 
 def _bench_stage(
-    job: _IntegrationJob, state: dict, kernel: dict, places: _AttemptPlaces, new_files: list[str],
+    job: _IntegrationJob,
+    state: dict,
+    kernel: dict,
+    places: _AttemptPlaces,
+    new_files: list[str],
 ) -> dict:
     """An attempt's stages 8 and 9: the bench, its gate and the decision, a kept plugin committed. The attempt's
     result."""
@@ -557,13 +582,11 @@ def _bench_stage(
     if not config.get("bench_script"):
         _log("no bench_script — reverting (cannot validate without measurement)")
         _revert_plugins(container, plugin_dir, new_files)
-        return _revert_kernel(session_dir, state, kernel, iteration,
-                              "no bench_script configured — cannot validate")
+        return _revert_kernel(session_dir, state, kernel, iteration, "no bench_script configured — cannot validate")
 
     _log("benchmarking...")
     bench = _run_bench(config, container, iter_dir)
-    kernel["bench_result"] = {k: v for k, v in bench.items()
-                              if k != "raw_output"}
+    kernel["bench_result"] = {k: v for k, v in bench.items() if k != "raw_output"}
     _save_json(iter_dir / "bench_result.json", bench)
 
     if bench.get("completed"):
@@ -577,17 +600,21 @@ def _bench_stage(
     # ── 9. Final decision ────────────────────────────────────────────────
     if bench_decision == _REVERT:
         _revert_plugins(container, plugin_dir, new_files)
-        return _revert_kernel(session_dir, state, kernel, iteration,
-                              bench.get("gate_reason", "bench regression"))
+        return _revert_kernel(session_dir, state, kernel, iteration, bench.get("gate_reason", "bench regression"))
 
     # KEEP — but only if the commit succeeds (the plugin must be tracked)
     committed = _commit_kept_plugin(
-        container, plugin_dir, new_files, kernel["name"], config,
+        container,
+        plugin_dir,
+        new_files,
+        kernel["name"],
+        config,
     )
     if not committed:
         _revert_plugins(container, plugin_dir, new_files)
-        return _revert_kernel(session_dir, state, kernel, iteration,
-                              "commit failed — plugin would be lost on next revert")
+        return _revert_kernel(
+            session_dir, state, kernel, iteration, "commit failed — plugin would be lost on next revert"
+        )
 
     kernel["status"] = "kept"
     state["kernels_kept"] += 1
@@ -597,8 +624,7 @@ def _bench_stage(
     reason = f"{kernel['name']} fires and passed bench"
     _log(f"KEEP: {reason}")
     _record_lesson(session_dir, iteration, _KEEP, change=reason)
-    return {"iteration": iteration, "decision": _KEEP,
-            "metric": None, "change": reason}
+    return {"iteration": iteration, "decision": _KEEP, "metric": None, "change": reason}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -607,7 +633,10 @@ def _bench_stage(
 
 
 def _run_summary(
-    config: dict, container: str, session_dir: str, state: dict,
+    config: dict,
+    container: str,
+    session_dir: str,
+    state: dict,
     iteration: int,
 ) -> dict:
     state["phase"] = "complete"
@@ -627,24 +656,24 @@ def _run_summary(
         "",
     ]
     for k in kept:
-        lines.append(f"  + {k['name']} (attempt {k.get('attempt', '?')}): "
-                      f"{k.get('description', '')}")
+        lines.append(f"  + {k['name']} (attempt {k.get('attempt', '?')}): {k.get('description', '')}")
     for k in abandoned:
-        lines.append(f"  - {k['name']} ({k.get('attempt', '?')} attempts): "
-                      f"{k.get('error', 'unknown')}")
+        lines.append(f"  - {k['name']} ({k.get('attempt', '?')} attempts): {k.get('error', 'unknown')}")
 
     summary = "\n".join(lines)
     _log(summary)
-    _save_json(_state_dir(session_dir) / "summary.json", {
-        "kept": [k["name"] for k in kept],
-        "abandoned": [k["name"] for k in abandoned],
-        "kept_plugins": {k["name"]: k.get("plugin_files", []) for k in kept},
-    })
+    _save_json(
+        _state_dir(session_dir) / "summary.json",
+        {
+            "kept": [k["name"] for k in kept],
+            "abandoned": [k["name"] for k in abandoned],
+            "kept_plugins": {k["name"]: k.get("plugin_files", []) for k in kept},
+        },
+    )
 
     reason = f"Complete: {len(kept)}/{total} kernels kept."
     (Path(session_dir) / "STOP").write_text(f"aklr: {reason}\n", encoding=_UTF8)
-    return {"iteration": iteration, "decision": "STOPPED",
-            "metric": None, "change": reason}
+    return {"iteration": iteration, "decision": "STOPPED", "metric": None, "change": reason}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -662,8 +691,9 @@ async def _invoke_agent_async(prompt: str, cwd: str) -> str:
     text_parts: list[str] = []
     # The user's own settings only: cwd is a clone of another repository, whose settings, hooks, MCP servers and
     # CLAUDE.md must not apply to this agent (an SDK without the option gets the options as before).
-    sources = ({"setting_sources": ["user"]}
-               if "setting_sources" in inspect.signature(ClaudeAgentOptions).parameters else {})
+    sources = (
+        {"setting_sources": ["user"]} if "setting_sources" in inspect.signature(ClaudeAgentOptions).parameters else {}
+    )
     options = ClaudeAgentOptions(
         cwd=cwd,
         allowed_tools=["Bash", "Read", "Edit", "Write"],
@@ -679,20 +709,21 @@ async def _invoke_agent_async(prompt: str, cwd: str) -> str:
                     _log(f"agent: {block.text[:300]}")
                 elif hasattr(block, "name"):
                     inp = getattr(block, "input", {})
-                    detail = (inp.get("command") or inp.get("file_path")
-                              or str(inp)[:120])
+                    detail = inp.get("command") or inp.get("file_path") or str(inp)[:120]
                     _log(f"agent TOOL: {block.name} — {str(detail)[:200]}")
                 elif hasattr(block, "content") and block.content:
-                    content = (block.content if isinstance(block.content, str)
-                               else str(block.content))
+                    content = block.content if isinstance(block.content, str) else str(block.content)
                     _log(f"agent RESULT: {content[:200]}")
 
     return "\n".join(text_parts)
 
 
 def _revert_kernel(
-    session_dir: str, state: dict, kernel: dict,
-    iteration: int, reason: str,
+    session_dir: str,
+    state: dict,
+    kernel: dict,
+    iteration: int,
+    reason: str,
 ) -> dict:
     """Revert this attempt but keep the kernel ACTIVE for the next iteration.
 
@@ -703,14 +734,16 @@ def _revert_kernel(
     attempt = kernel.get("attempt", 1)
 
     # Record this attempt in history so the next iteration's prompt includes it
-    kernel.setdefault("attempts_history", []).append({
-        "attempt": attempt,
-        "iteration": iteration,
-        "outcome": _REVERT,
-        "reason": reason,
-        "plugin_files": kernel.get("plugin_files", []),
-        "agent_output_snippet": (kernel.get("agent_output") or "")[:500],
-    })
+    kernel.setdefault("attempts_history", []).append(
+        {
+            "attempt": attempt,
+            "iteration": iteration,
+            "outcome": _REVERT,
+            "reason": reason,
+            "plugin_files": kernel.get("plugin_files", []),
+            "agent_output_snippet": (kernel.get("agent_output") or "")[:500],
+        }
+    )
 
     # Keep status "active" — the kernel gets another chance next iteration
     kernel["status"] = _ACTIVE
@@ -721,20 +754,26 @@ def _revert_kernel(
     change = f"{kernel['name']}: REVERT attempt {attempt} — {reason}"
     _log(change)
     _record_lesson(session_dir, iteration, _REVERT, change=change)
-    return {"iteration": iteration, "decision": _REVERT,
-            "metric": None, "change": change}
+    return {"iteration": iteration, "decision": _REVERT, "metric": None, "change": change}
 
 
 def _record_lesson(
-    session_dir: str, iteration: int, decision: str, **extra,
+    session_dir: str,
+    iteration: int,
+    decision: str,
+    **extra,
 ) -> None:
     path = Path(session_dir) / "session.json"
     try:
         sess = json.loads(path.read_text(encoding=_UTF8))
-        sess.setdefault("lessons", []).append({
-            "iteration": iteration, "decision": decision,
-            "ts": time.time(), **extra,
-        })
+        sess.setdefault("lessons", []).append(
+            {
+                "iteration": iteration,
+                "decision": decision,
+                "ts": time.time(),
+                **extra,
+            }
+        )
         sess["iteration"] = iteration
         path.write_text(json.dumps(sess, indent=2), encoding=_UTF8)
     except Exception as e:  # a lesson that cannot be written is said, and the worker goes on

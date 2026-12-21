@@ -24,17 +24,21 @@ from arbor.measure.intents import (
 
 # ── Resolution ──────────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("name", ["WIN", "FIX", "FIX-CORRECTNESS", "LEARN"])
 def test_resolves_by_new_name(name):
     assert resolve(name).name == name
 
 
-@pytest.mark.parametrize("alias,expected", [
-    ("B", "WIN"),
-    ("A", "FIX"),
-    ("A-CORRECTNESS", "FIX-CORRECTNESS"),
-    ("PROBE", "LEARN"),
-])
+@pytest.mark.parametrize(
+    "alias,expected",
+    [
+        ("B", "WIN"),
+        ("A", "FIX"),
+        ("A-CORRECTNESS", "FIX-CORRECTNESS"),
+        ("PROBE", "LEARN"),
+    ],
+)
 def test_resolves_by_legacy_alias(alias, expected):
     assert resolve(alias).name == expected
 
@@ -64,6 +68,7 @@ def test_resolve_accepts_an_intent_unchanged():
 
 # ── The rows themselves ─────────────────────────────────────────────────────
 
+
 def test_only_a_metric_claim_requires_the_bar():
     assert [i.name for i in REGISTRY if i.requires_bar] == ["WIN"]
 
@@ -85,8 +90,7 @@ def test_correctness_fix_is_the_only_one_with_a_wider_tolerance():
     assert fix_c.tolerance_key == "correctness_regression_cap_pct"
     assert fix_c.tolerance_default > fix.tolerance_default
     # Identical in every other respect.
-    assert (fix.requires_bar, fix.books, fix.server) == \
-           (fix_c.requires_bar, fix_c.books, fix_c.server)
+    assert (fix.requires_bar, fix.books, fix.server) == (fix_c.requires_bar, fix_c.books, fix_c.server)
 
 
 def test_names_and_aliases_are_unique():
@@ -114,10 +118,10 @@ def test_all_names_puts_longer_prefixes_first():
 
 # ── Tolerance lookup ────────────────────────────────────────────────────────
 
+
 def test_tolerance_reads_the_packs_measurement():
     assert tolerance(resolve("FIX"), {"noise_band_pct": 3.0}) == 3.0
-    assert tolerance(resolve("FIX-CORRECTNESS"),
-                     {"correctness_regression_cap_pct": 7.5}) == 7.5
+    assert tolerance(resolve("FIX-CORRECTNESS"), {"correctness_regression_cap_pct": 7.5}) == 7.5
 
 
 def test_tolerance_falls_back_to_the_default():
@@ -138,6 +142,7 @@ def test_a_zero_tolerance_is_honoured():
 
 
 # ── Legacy compatibility ────────────────────────────────────────────────────
+
 
 def test_a_passing_probe_is_still_written_as_PROBE():
     """Readers of session.json count l["decision"] == "KEEP" straight out
@@ -211,6 +216,7 @@ def test_judgement_rows_are_not_history_rows(decision):
 
 
 # ── Rendering: the prompts interpolate the registry, they do not restate it ──
+
 
 def test_shared_doc_in_sync():
     """`packs/_shared/intents.md` is generated. If this fails, run

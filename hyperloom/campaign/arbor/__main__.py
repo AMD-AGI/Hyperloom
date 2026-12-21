@@ -48,6 +48,7 @@ Documentation: README.md and docs/ in this repository (docs/cli.md: every comman
 # A payload (arbor/cli/payload.py) becomes the command's own flags before anything reads them.
 if any(a == "--payload" or a.startswith("--payload=") for a in sys.argv[1:]):
     from arbor.cli.payload import run_expanded
+
     _expanded = run_expanded(sys.argv[1:])
     if isinstance(_expanded, int):
         sys.exit(_expanded)
@@ -61,6 +62,7 @@ if sys.argv[1] in ("-h", "--help", "help"):
     sys.exit(0)
 if sys.argv[1] in ("-V", "--version"):
     from arbor.version import line
+
     print(line())
     sys.exit(0)
 
@@ -68,94 +70,117 @@ cmd = sys.argv[1]
 
 if cmd == "version":
     from arbor.version import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "run":
     if "--dry-run" in sys.argv:
         from arbor.cli.dry_run import main
+
         rest = [a for a in sys.argv[2:] if a != "--dry-run"]
         sys.exit(main(rest))
     from arbor.driver import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "restore":
     from arbor.checkpoints import main_restore
+
     sys.exit(main_restore(sys.argv[2:]))
 
 if cmd == "pause":
     from arbor.checkpoints import main_pause
+
     sys.exit(main_pause(sys.argv[2:]))
 
 if cmd == "checkpoint":
     from arbor.checkpoints import main as main_checkpoint
+
     sys.exit(main_checkpoint(sys.argv[2:]))
 
 if cmd == "master":
     from arbor.driver import main_master
+
     sys.exit(main_master(sys.argv[2:]))
 
 if cmd == "worker":
     from arbor.driver import main_worker
+
     sys.exit(main_worker(sys.argv[2:]))
 
 if cmd == "review":
     from arbor.cli.review import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "conflicts":
     from arbor.lifecycle.conflicts import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "iterate":
     from arbor.cli.iterate import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "schema":
     from arbor.cli.payload import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "directions":
     from arbor.directions import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "interface":
     from arbor.interface import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "send":
     from arbor.records.inbox import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "check":
     from arbor.cli.check import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "status":
     from arbor.cli.status import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "usage":
     from arbor.records.usage import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "metrics":
     from arbor.metrics import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "slots":
     from arbor.slots import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "repin":
     from arbor.cli.repin import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "pack":
     from arbor.pack.__main__ import main
+
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "launch":
     from arbor.launcher import main
+
     sys.exit(main(sys.argv[2:]))
 
 print(f"Unknown command: {cmd}", file=sys.stderr)

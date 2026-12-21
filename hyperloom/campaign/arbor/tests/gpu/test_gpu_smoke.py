@@ -149,8 +149,9 @@ def test_the_cache_counter_rises_and_a_used_server_is_flushed_not_restarted(serv
     assert first is not None, "the counter Arbor reads is not on /metrics (--enable-metrics, or its name changed)"
     assert claude_loop._one_token(config) == 200
     assert claude_loop._served_prompt_tokens(config) > first
-    mode, why = claude_loop._cold_cache(dict(config, bench_cache_fresh_tokens=1), config["docker_container"],
-                                        config["gpu_ids"])
+    mode, why = claude_loop._cold_cache(
+        dict(config, bench_cache_fresh_tokens=1), config["docker_container"], config["gpu_ids"]
+    )
     assert mode == "flushed", (mode, why)
     assert claude_loop._one_token(config) == 200, "the server serves after the flush"
 

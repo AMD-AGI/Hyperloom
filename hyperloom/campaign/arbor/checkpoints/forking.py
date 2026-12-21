@@ -46,6 +46,7 @@ from arbor.checkpoints.restoring import restore_into
 
 # ── fork ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _state_copied(objects: Path, dst: Path, doc: dict, left_out: list[str]) -> None:
     """The checkpoint's state files into ``dst``, each from the object the checkpoint names. One that is the
     parent's run (``FORK_LEAVES_STATE``) is named in ``left_out`` instead."""
@@ -96,9 +97,15 @@ def _evidence_copied(entry: Path, dst: Path, number: int, cutoff: float) -> bool
         shutil.copytree(entry, dst / name, symlinks=True)
         return True
     if entry.is_dir():
+
         def _ignore(directory, items, _cut=cutoff):
-            return [i for i in items if os.path.isfile(os.path.join(directory, i))
-                    and os.path.getmtime(os.path.join(directory, i)) > _cut + 60]
+            return [
+                i
+                for i in items
+                if os.path.isfile(os.path.join(directory, i))
+                and os.path.getmtime(os.path.join(directory, i)) > _cut + 60
+            ]
+
         shutil.copytree(entry, dst / name, symlinks=True, ignore=_ignore)
     elif entry.is_file():
         if entry.stat().st_mtime > cutoff + 60:
@@ -120,6 +127,7 @@ def _copy_session(src: Path, dst: Path, doc: dict, number: int) -> dict:
     _state_copied(src / DIR / OBJECTS, dst, doc, left_out)
     _logs_copied(src, dst, doc)
     import calendar
+
     cutoff = calendar.timegm(time.strptime(doc.get("at", "1970-01-01T00:00:00Z"), _ISO_UTC))
     keep = set(doc.get("state") or {}) | set(doc.get("logs") or {})
     for entry in sorted(src.iterdir()):
@@ -128,8 +136,13 @@ def _copy_session(src: Path, dst: Path, doc: dict, number: int) -> dict:
             continue
         if not _evidence_copied(entry, dst, number, cutoff):
             skipped.append(name)
-    return {"skipped": skipped, "left_out": sorted(left_out), "first_start": _own_first_start(dst),
-            "forge": _mark_carried_forges(src, dst, number), "hands": _whose_keeps(src, dst)}
+    return {
+        "skipped": skipped,
+        "left_out": sorted(left_out),
+        "first_start": _own_first_start(dst),
+        "forge": _mark_carried_forges(src, dst, number),
+        "hands": _whose_keeps(src, dst),
+    }
 
 
 #: The names in ``TRANSIENT`` that are a launcher's, a role's or a host's record of the parent's run: a fork says
@@ -191,8 +204,15 @@ def _mark_carried_forges(src: Path, dst: Path, number: int) -> list[str]:
     except OSError:
         return marked
     for home in homes:
-        _write_json(home / FORGE_CARRIED, {"schema": FORGE_CARRIED_SCHEMA, "parent": str(src), "checkpoint": number,
-                                           "at": time.strftime(_ISO_UTC, time.gmtime())})
+        _write_json(
+            home / FORGE_CARRIED,
+            {
+                "schema": FORGE_CARRIED_SCHEMA,
+                "parent": str(src),
+                "checkpoint": number,
+                "at": time.strftime(_ISO_UTC, time.gmtime()),
+            },
+        )
         marked.append(home.name)
     return marked
 
@@ -202,8 +222,9 @@ def _apply_policy(dst: Path, policy: str, directions_file, resets: list[str]) ->
     done: dict = {"policy": policy, "resets": {}, "directions": None}
     if policy == _POLICY_EXACT:
         if directions_file or resets:
-            raise Refused("an exact fork keeps the map and the counters: --directions and --reset need "
-                          "--fork-policy exploratory")
+            raise Refused(
+                "an exact fork keeps the map and the counters: --directions and --reset need --fork-policy exploratory"
+            )
         return done
     state_path = dst / _SESSION_FILE
     state = json.loads(state_path.read_text(encoding=_UTF8))
@@ -223,14 +244,18 @@ def _apply_policy(dst: Path, policy: str, directions_file, resets: list[str]) ->
         if not isinstance(parsed, dict) or not isinstance(parsed.get("directions"), list):
             raise Refused(f"--directions {directions_file}: a map is an object with a `directions` list")
         old = dst / "directions.json"
-        done["directions"] = {"file": str(Path(directions_file).resolve()),
-                              "was": _SHA256_PREFIX + hashlib.sha256(old.read_bytes()).hexdigest() if old.exists() else None,
-                              "now": _SHA256_PREFIX + hashlib.sha256(new).hexdigest()}
+        done["directions"] = {
+            "file": str(Path(directions_file).resolve()),
+            "was": _SHA256_PREFIX + hashlib.sha256(old.read_bytes()).hexdigest() if old.exists() else None,
+            "now": _SHA256_PREFIX + hashlib.sha256(new).hexdigest(),
+        }
         old.write_bytes(new)
         # Measure before map: a map handed in is a set map, and waits for a profile of what the fork serves.
         from arbor import directions
+
         done["directions"]["waits_for_profile"] = directions.hand_in(
-            dst, f"fork --directions {Path(directions_file).name}", int(state.get("iteration") or 0))
+            dst, f"fork --directions {Path(directions_file).name}", int(state.get("iteration") or 0)
+        )
     return done
 
 
@@ -238,8 +263,9 @@ def _note(dst: Path, iteration: int, text: str, extra: dict) -> None:
     """A NOTE row on the fork's history, as the dealer and the integration write theirs."""
     path = dst / _SESSION_FILE
     state = json.loads(path.read_text(encoding=_UTF8))
-    state.setdefault("lessons", []).append({"iteration": int(iteration), "decision": "NOTE", "ts": time.time(),
-                                            "change": text, "fork": extra})
+    state.setdefault("lessons", []).append(
+        {"iteration": int(iteration), "decision": "NOTE", "ts": time.time(), "change": text, "fork": extra}
+    )
     path.write_text(json.dumps(state, indent=2) + "\n", encoding=_UTF8)
 
 
@@ -297,24 +323,32 @@ def _fork_from(source_session, ref, config_path, force: bool) -> _Fork:
         raise Refused("the fork's session_root is the parent's: a fork needs a session of its own")
     if dst.exists() and any(p.name != LOCK for p in dst.iterdir()):
         raise Refused(f"the fork's session {dst} is not empty: a fork starts a new session")
-    parent_cfg = json.loads(_get(src / DIR / OBJECTS, ((doc.get("prompts") or {}).get("files") or {})
-                                 .get("config.json")) or b"{}")
+    parent_cfg = json.loads(
+        _get(src / DIR / OBJECTS, ((doc.get("prompts") or {}).get("files") or {}).get("config.json")) or b"{}"
+    )
     same_ws = (config.get("docker_container"), config.get("workspace_root")) == (
-        parent_cfg.get("docker_container"), parent_cfg.get("workspace_root"))
+        parent_cfg.get("docker_container"),
+        parent_cfg.get("workspace_root"),
+    )
     if same_ws and config.get("docker_container") and not force:
-        raise Refused("the fork's container and workspace are the parent's: each branch needs its own, so neither "
-                      "edits the other's tree. --force if the parent will not run again")
+        raise Refused(
+            "the fork's container and workspace are the parent's: each branch needs its own, so neither "
+            "edits the other's tree. --force if the parent will not run again"
+        )
     return _Fork(src, number, doc, campaign, dst, arbor_root, parent_cfg)
 
 
 def _own_dossier(made: _Fork, force: bool) -> Path:
     """Where the fork's dossier is. Raises Refused when that is the parent's place and the fork is not forced."""
     from arbor import chapters
+
     place = Path(chapters.places(made.campaign, made.dst, made.arbor_root)["dossier"])
     parent_place = (made.doc.get("dossier") or {}).get("path")
     if parent_place and place.resolve() == Path(parent_place).resolve() and not force:
-        raise Refused(f"the fork's dossier is the parent's ({place}): give the fork its own `dossier` name, so the "
-                      "two never write the same files. --force shares it")
+        raise Refused(
+            f"the fork's dossier is the parent's ({place}): give the fork its own `dossier` name, so the "
+            "two never write the same files. --force shares it"
+        )
     return place
 
 
@@ -323,6 +357,7 @@ def _profile_into(prompt_profile, dst: Path) -> None:
     if not prompt_profile:
         return
     from arbor.policy import prompts
+
     prof = Path(prompt_profile)
     if not prof.is_dir():
         raise Refused(f"--prompt-profile {prompt_profile} is not a directory")
@@ -356,34 +391,49 @@ def _lineage(made: _Fork, asked: Asked, branch: str, copied: dict, changes: dict
     carried, what its policy changed, its prompt, and the Arbor that made it."""
     from arbor import version
     from arbor.policy import prompts
+
     doc, prompt_profile = made.doc, asked.prompt_profile
-    lineage = {"schema": FORK_SCHEMA, "branch_id": branch,
-               "parent": {"session": str(made.src), "checkpoint": made.number, "checkpoint_id": doc.get("id"),
-                          "identity": made.parent_cfg.get("identity"), "iteration": doc.get("iteration"),
-                          **({"first_start": copied["first_start"]} if copied["first_start"] is not None
-                             else {}),
-                          # Whose the parent's KEEPs were: all the fork keeps of the host's record
-                          # (``_whose_keeps``), so that it may change hands as its parent may.
-                          **copied["hands"]},
-               # What of the parent's run the fork did not take, and which forge directories it carried as
-               # the parent has them now (no forge starts from one: arbor/forge.py ``carried``).
-               "left_out": copied["left_out"], "carried": {"forge": copied["forge"]},
-               "policy": asked.policy, "resets": changes["resets"], "directions": changes["directions"],
-               "prompt": {"profile": str(Path(prompt_profile).resolve()) if prompt_profile else None,
-                          "digest": prompts.prompt_digest(made.campaign.config, made.dst,
-                                                          prompts.base_dir(made.campaign))},
-               "skipped": copied["skipped"],
-               "forked_at": time.strftime(_ISO_UTC, time.gmtime())}
+    lineage = {
+        "schema": FORK_SCHEMA,
+        "branch_id": branch,
+        "parent": {
+            "session": str(made.src),
+            "checkpoint": made.number,
+            "checkpoint_id": doc.get("id"),
+            "identity": made.parent_cfg.get("identity"),
+            "iteration": doc.get("iteration"),
+            **({"first_start": copied["first_start"]} if copied["first_start"] is not None else {}),
+            # Whose the parent's KEEPs were: all the fork keeps of the host's record
+            # (``_whose_keeps``), so that it may change hands as its parent may.
+            **copied["hands"],
+        },
+        # What of the parent's run the fork did not take, and which forge directories it carried as
+        # the parent has them now (no forge starts from one: arbor/forge.py ``carried``).
+        "left_out": copied["left_out"],
+        "carried": {"forge": copied["forge"]},
+        "policy": asked.policy,
+        "resets": changes["resets"],
+        "directions": changes["directions"],
+        "prompt": {
+            "profile": str(Path(prompt_profile).resolve()) if prompt_profile else None,
+            "digest": prompts.prompt_digest(made.campaign.config, made.dst, prompts.base_dir(made.campaign)),
+        },
+        "skipped": copied["skipped"],
+        "forked_at": time.strftime(_ISO_UTC, time.gmtime()),
+    }
     lineage["arbor"] = {"version": version.VERSION, "git": version.git_describe()}
     return lineage
 
 
 def _fork_words(made: _Fork, asked: Asked, branch: str, changes: dict) -> str:
     """The fork in a sentence, for its NOTE row and its first checkpoint's reason."""
-    return (f"fork {branch}: from {made.src.name} checkpoint {made.number:04d} ({asked.policy}"
-            + (f"; reset {', '.join(changes['resets'])}" if changes["resets"] else "")
-            + ("; a new map" if changes["directions"] else "")
-            + ("; its own prompt profile" if asked.prompt_profile else "") + ")")
+    return (
+        f"fork {branch}: from {made.src.name} checkpoint {made.number:04d} ({asked.policy}"
+        + (f"; reset {', '.join(changes['resets'])}" if changes["resets"] else "")
+        + ("; a new map" if changes["directions"] else "")
+        + ("; its own prompt profile" if asked.prompt_profile else "")
+        + ")"
+    )
 
 
 def fork(source_session, ref, config_path, asked: Asked = AS_IT_IS) -> dict:
@@ -409,10 +459,18 @@ def fork(source_session, ref, config_path, asked: Asked = AS_IT_IS) -> dict:
         at = int(doc.get("iteration") or made.number)
         _note(dst, at, text, {"branch_id": branch, "parent": lineage["parent"], "policy": policy})
         write(of, at, name=_FORK, reason=text, tree_from=doc)
-        done = {"branch_id": branch, "session": str(dst), "parent": lineage["parent"], "policy": policy,
-                "resets": changes["resets"], "directions": changes["directions"], "skipped": copied["skipped"],
-                "left_out": copied["left_out"], "carried": {"forge": copied["forge"]},
-                "next_iteration": at + 1}
+        done = {
+            "branch_id": branch,
+            "session": str(dst),
+            "parent": lineage["parent"],
+            "policy": policy,
+            "resets": changes["resets"],
+            "directions": changes["directions"],
+            "skipped": copied["skipped"],
+            "left_out": copied["left_out"],
+            "carried": {"forge": copied["forge"]},
+            "next_iteration": at + 1,
+        }
         if asked.restore and config.get("docker_container") and config.get("workspace_root"):
             try:
                 done["restore"] = restore_into(of, _FORK, force=asked.force)
@@ -429,17 +487,25 @@ def fork_says(done: dict) -> list[str]:
     if left:
         parent = done.get("parent") or {}
         kept = [k for k in FORK_KEEPS_OF_HOST if k in parent]
-        out.append(f"left out, as the parent's run and not the checkpoint's: {', '.join(left)}. The fork starts as "
-                   "a new campaign does, and its time counts from its own first start"
-                   + (f". Of component.json it keeps whose the session's KEEPs were ({', '.join(kept)}), so it may "
-                      f"be taken up by the runs its parent may be taken up by" if kept else ""))
+        out.append(
+            f"left out, as the parent's run and not the checkpoint's: {', '.join(left)}. The fork starts as "
+            "a new campaign does, and its time counts from its own first start"
+            + (
+                f". Of component.json it keeps whose the session's KEEPs were ({', '.join(kept)}), so it may "
+                f"be taken up by the runs its parent may be taken up by"
+                if kept
+                else ""
+            )
+        )
     homes = ((done.get("carried") or {}).get("forge")) or []
     if homes:
         session = done.get("session") or "<the fork's session>"
         paths = " ".join(f"{session}/{FORGE_DIR}/{name}" for name in homes)
-        out.append(f"carried {len(homes)} forge director{'y' if len(homes) == 1 else 'ies'} as the parent has "
-                   f"{'it' if len(homes) == 1 else 'them'} now, not as at the checkpoint ({', '.join(homes)}): no "
-                   f"forge starts from one, and the agent does that rewrite's forged stages. To forge afresh from "
-                   f"the reference stage's task, remove {'it' if len(homes) == 1 else 'them'} before the fork "
-                   f"runs: rm -rf {paths}")
+        out.append(
+            f"carried {len(homes)} forge director{'y' if len(homes) == 1 else 'ies'} as the parent has "
+            f"{'it' if len(homes) == 1 else 'them'} now, not as at the checkpoint ({', '.join(homes)}): no "
+            f"forge starts from one, and the agent does that rewrite's forged stages. To forge afresh from "
+            f"the reference stage's task, remove {'it' if len(homes) == 1 else 'them'} before the fork "
+            f"runs: rm -rf {paths}"
+        )
     return out

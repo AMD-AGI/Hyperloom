@@ -122,14 +122,22 @@ class Roll:
             return self.submitted
         rec = {"at": _iso(self.clock()), "why": why, "code": None, "output": ""}
         try:
-            done = self.run(self.successor, shell=True, capture_output=True, text=True, timeout=SUCCESSOR_S,
-                            stdin=subprocess.DEVNULL)
+            done = self.run(
+                self.successor,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=SUCCESSOR_S,
+                stdin=subprocess.DEVNULL,
+            )
             rec.update(code=done.returncode, output=((done.stdout or "") + (done.stderr or "")).strip()[-KEPT:])
         except (OSError, subprocess.TimeoutExpired) as exc:
             rec["output"] = f"{type(exc).__name__}: {exc}"[:KEPT]
         self.submitted = rec
-        self.say(f"the successor ({why}): exit {rec['code']}" + (f": {rec['output'].splitlines()[-1][:160]}"
-                                                                  if rec["output"] else ""))
+        self.say(
+            f"the successor ({why}): exit {rec['code']}"
+            + (f": {rec['output'].splitlines()[-1][:160]}" if rec["output"] else "")
+        )
         if rec["code"] != 0:
             self.say("the successor's command did not succeed: nothing will continue this campaign by itself")
         return rec
@@ -140,17 +148,30 @@ def hand_over(session, launch: int, handoff: str | None, roll: Roll | None, say)
     and what became of the successor. The record."""
     session = Path(session)
     if roll is not None and roll.successor:
-        roll.submit("the hand-over")                       # at the latest: once only
+        roll.submit("the hand-over")  # at the latest: once only
     cp = host.checkpoint(session)
-    doc = {"schema": HANDOVER_SCHEMA, "launch": launch, "at": _iso(),
-           "handoff": handoff or (_iso(roll.until) if roll is not None else None),
-           "checkpoint": ({"iteration": cp.iteration, "id": cp.id, "at": cp.at, "current": cp.current,
-                           "has_tree": cp.has_tree} if cp is not None else None),
-           "successor": roll.submitted if roll is not None else None}
+    doc = {
+        "schema": HANDOVER_SCHEMA,
+        "launch": launch,
+        "at": _iso(),
+        "handoff": handoff or (_iso(roll.until) if roll is not None else None),
+        "checkpoint": (
+            {"iteration": cp.iteration, "id": cp.id, "at": cp.at, "current": cp.current, "has_tree": cp.has_tree}
+            if cp is not None
+            else None
+        ),
+        "successor": roll.submitted if roll is not None else None,
+    }
     _write(session / DIR / HANDOVER, doc)
-    say("handed over" + (f" at checkpoint {cp.iteration}" if cp is not None else ": the session has no checkpoint")
-        + ("; the next job's launch continues from it" if doc["successor"] and doc["successor"]["code"] == 0
-           else "; start the same `arbor launch` command in the next job to continue"))
+    say(
+        "handed over"
+        + (f" at checkpoint {cp.iteration}" if cp is not None else ": the session has no checkpoint")
+        + (
+            "; the next job's launch continues from it"
+            if doc["successor"] and doc["successor"]["code"] == 0
+            else "; start the same `arbor launch` command in the next job to continue"
+        )
+    )
     return doc
 
 
@@ -206,23 +227,29 @@ def wait(session, say, *, clock=time.time, sleep=time.sleep) -> str | None:
     def killed() -> bool:
         silent = gone(session, prior, clock())
         if silent is not None:
-            say(f"launch {prior.get('n')} of this campaign has no end in its record, and its command has written "
+            say(
+                f"launch {prior.get('n')} of this campaign has no end in its record, and its command has written "
                 f"no heartbeat for {silent / 60:.0f} min: it was killed, and hands nothing over. Going on as after "
                 "any run that was killed: the start is checked, and a workspace that does not hold the session's "
-                "tree is refused until `python3 -m arbor restore` puts it back")
+                "tree is refused until `python3 -m arbor restore` puts it back"
+            )
         return silent is not None
 
     if killed():
         return None
-    say(f"launch {prior.get('n')} of this campaign still runs and hands over at {prior['until']}: waiting for its "
-        "hand-over")
+    say(
+        f"launch {prior.get('n')} of this campaign still runs and hands over at {prior['until']}: waiting for its "
+        "hand-over"
+    )
     while clock() < give_up:
         now = running(session)
         if (session / DIR / HANDOVER).exists() or now is None or now.get("n") != prior.get("n") or killed():
             return None
         sleep(WAIT_POLL_S)
-    return (f"launch {prior.get('n')} was to hand over at {prior['until']} and has neither handed over nor ended "
-            f"{WAIT_PAST_S / 60:.0f} min after it: its job may have died")
+    return (
+        f"launch {prior.get('n')} was to hand over at {prior['until']} and has neither handed over nor ended "
+        f"{WAIT_PAST_S / 60:.0f} min after it: its job may have died"
+    )
 
 
 #: What the launcher adds to its line for each answer the restore gives on the dossier.
@@ -251,15 +278,19 @@ def owed(session) -> int | None:
 def _waited(path: Path, n: int, say, clock, sleep) -> str | None:
     """Wait for a hand-over the last launch's record names and this node does not see yet: None once its file is
     there, else why the launcher gives up."""
-    say(f"launch {n} of this campaign handed over, and its hand-over is not in this node's view of the session "
-        f"yet: waiting for {path.name}")
+    say(
+        f"launch {n} of this campaign handed over, and its hand-over is not in this node's view of the session "
+        f"yet: waiting for {path.name}"
+    )
     give_up = clock() + SEEN_S
     while not path.exists():
         if clock() >= give_up:
-            return (f"launch {n}'s record says it handed over, and {path} cannot be read here {SEEN_S:.0f} s "
-                    "later: the session's storage does not show this node what the last job wrote")
+            return (
+                f"launch {n}'s record says it handed over, and {path} cannot be read here {SEEN_S:.0f} s "
+                "later: the session's storage does not show this node what the last job wrote"
+            )
         try:
-            os.listdir(path.parent)      # a listing asks the storage again, where a lookup may answer from memory
+            os.listdir(path.parent)  # a listing asks the storage again, where a lookup may answer from memory
         except OSError:
             pass
         sleep(SEEN_POLL_S)
@@ -279,11 +310,15 @@ def _fits(session: Path, path: Path):
         return f"the session was handed over and has no checkpoint that reads ({session / host.CHECKPOINTS})"
     handed = rec.get("checkpoint") if isinstance(rec.get("checkpoint"), dict) else {}
     if not cp.current:
-        return (f"the latest checkpoint is of iteration {cp.iteration}, which is not the session's own iteration: "
-                "a pass's checkpoint failed to write, or the run was killed before it")
+        return (
+            f"the latest checkpoint is of iteration {cp.iteration}, which is not the session's own iteration: "
+            "a pass's checkpoint failed to write, or the run was killed before it"
+        )
     if handed.get("iteration") != cp.iteration:
-        return (f"the session was handed over at checkpoint {handed.get('iteration')} and its latest is "
-                f"{cp.iteration}: something ran on it since")
+        return (
+            f"the session was handed over at checkpoint {handed.get('iteration')} and its latest is "
+            f"{cp.iteration}: something ran on it since"
+        )
     if cp.tree_error:
         return f"checkpoint {cp.iteration} holds no tree, so it cannot be restored: {cp.tree_error}"
     return rec, cp
@@ -299,14 +334,20 @@ def _laid_in(prepared: Prepared, rec: dict, cp, say) -> str | None:
         if not restored.ok:
             return f"`arbor restore` did not lay checkpoint {cp.iteration} in: {restored.refused}"
         if restored.dossier == "kept":
-            return (f"checkpoint {cp.iteration} is laid in, and the checkout's dossier differs from the "
-                    f"checkpoint's and was kept: {(restored.done or {}).get('dossier') or 'the restore says no more'}")
+            return (
+                f"checkpoint {cp.iteration} is laid in, and the checkout's dossier differs from the "
+                f"checkpoint's and was kept: {(restored.done or {}).get('dossier') or 'the restore says no more'}"
+            )
         action = (restored.done or {}).get("action") or "restored"
-        say(f"continuing the campaign launch {rec.get('launch')} handed over: checkpoint {cp.iteration}, {action}"
-            + DOSSIER_SAID.get(restored.dossier, ""))
+        say(
+            f"continuing the campaign launch {rec.get('launch')} handed over: checkpoint {cp.iteration}, {action}"
+            + DOSSIER_SAID.get(restored.dossier, "")
+        )
     else:
-        say(f"continuing the campaign launch {rec.get('launch')} handed over: checkpoint {cp.iteration}; the "
-            "campaign has no workspace, so nothing is restored")
+        say(
+            f"continuing the campaign launch {rec.get('launch')} handed over: checkpoint {cp.iteration}; the "
+            "campaign has no workspace, so nothing is restored"
+        )
     return None
 
 

@@ -72,19 +72,35 @@ def world(tmp_path, monkeypatch):
     script = tmp_path / "forge.sh"
     script.write_text(SCRIPT)
     monkeypatch.setattr(forge, "POLL_S", 0.05)
-    item = {"id": "m-attn.s2", "stage": "S2", "gate": {"measure": "snr_db", "min": 30, "require": ["negative_control_fired"]},
-            "forge_task": {"reference": "m-attn.s1", "iteration": 3, "dir": str(session / "iter_3"),
-                           "artifacts": ["iter_3/attn_kernel.py", "iter_3/driver.py"]}}
+    item = {
+        "id": "m-attn.s2",
+        "stage": "S2",
+        "gate": {"measure": "snr_db", "min": 30, "require": ["negative_control_fired"]},
+        "forge_task": {
+            "reference": "m-attn.s1",
+            "iteration": 3,
+            "dir": str(session / "iter_3"),
+            "artifacts": ["iter_3/attn_kernel.py", "iter_3/driver.py"],
+        },
+    }
 
     def config(mode):
-        return {"docker_container": HOST,
-                "forge": {"command": f"bash {script} {mode} {{task}} {{workspace}} {{item}} {{report}}", "minutes": 1}}
+        return {
+            "docker_container": HOST,
+            "forge": {"command": f"bash {script} {mode} {{task}} {{workspace}} {{item}} {{report}}", "minutes": 1},
+        }
 
     def run(mode, iteration=4, bound_s=30.0, **changes):
         return forge.run(forge.Pass(config(mode), session, iteration), {**item, **changes}, card=5, bound_s=bound_s)
 
-    return types.SimpleNamespace(run=run, session=session, item=item, config=config,
-                                 home=session / "forge" / "m-attn.s1", mine=session / "forge" / "m-attn.s2")
+    return types.SimpleNamespace(
+        run=run,
+        session=session,
+        item=item,
+        config=config,
+        home=session / "forge" / "m-attn.s1",
+        mine=session / "forge" / "m-attn.s2",
+    )
 
 
 def test_a_forge_that_ends_well_leaves_a_pinned_report_and_what_the_turn_is_told(world):
@@ -115,11 +131,14 @@ def test_what_the_forge_says_it_cost_is_kept_with_the_pinned_report(world):
     assert "cost" not in world.run("good", iteration=5) and "cost" not in forge.record(world.session, "m-attn.s2")
 
 
-@pytest.mark.parametrize("mode,why", [
-    ("bad", "the forge exited 3: boom from the forge"),
-    ("mute", "left no report Arbor reads"),
-    ("junk", "left no report Arbor reads"),
-])
+@pytest.mark.parametrize(
+    "mode,why",
+    [
+        ("bad", "the forge exited 3: boom from the forge"),
+        ("mute", "left no report Arbor reads"),
+        ("junk", "left no report Arbor reads"),
+    ],
+)
 def test_a_forge_that_fails_pins_nothing(world, mode, why):
     out = world.run(mode)
 
@@ -130,11 +149,14 @@ def test_a_forge_that_fails_pins_nothing(world, mode, why):
 
 def test_whether_the_forge_can_start_from_what_the_reference_stage_left(world):
     task, default = world.item["forge_task"], {"docker_container": HOST}
-    own = world.config("good")                      # a command of the config's own is taken at its word
+    own = world.config("good")  # a command of the config's own is taken at its word
 
-    assert forge.startable(default, world.session, task) is None            # a kernel file and driver.py
-    assert forge.startable(default, world.session, None) == forge.startable(own, world.session, {"artifacts": []}) \
+    assert forge.startable(default, world.session, task) is None  # a kernel file and driver.py
+    assert (
+        forge.startable(default, world.session, None)
+        == forge.startable(own, world.session, {"artifacts": []})
         == "the reference stage left no file for the forge to start from"
+    )
     # The reference stage's own evaluator is no task of the default forge's; any file starts a command of one's own.
     (world.session / "iter_3" / "eval_attn_region.py").write_text("...\n")
     evaluator = {**task, "artifacts": ["iter_3/eval_attn_region.py", "iter_3/missing.json"]}
@@ -145,17 +167,18 @@ def test_whether_the_forge_can_start_from_what_the_reference_stage_left(world):
     both = {**task, "artifacts": [*task["artifacts"], "iter_3/eval_attn_region.py"]}
     assert forge.startable(default, world.session, both) is None
     (world.session / "iter_3" / "mlp_kernel.py").write_text("...\n")
-    assert "one kernel file" in forge.startable(default, world.session,
-                                                {**task, "artifacts": [*task["artifacts"], "iter_3/mlp_kernel.py"]})
+    assert "one kernel file" in forge.startable(
+        default, world.session, {**task, "artifacts": [*task["artifacts"], "iter_3/mlp_kernel.py"]}
+    )
     assert "found none" in forge.startable(default, world.session, {**task, "artifacts": ["iter_3/driver.py"]})
 
 
 def test_how_many_cases_the_forge_s_task_times_from_the_driver_s_own_bench_output(world):
     task, default = world.item["forge_task"], {"docker_container": HOST}
     step = world.session / "iter_3"
-    cite = lambda *names: {**task, "artifacts": [*task["artifacts"], *(f"iter_3/{n}" for n in names)]}   # noqa: E731
+    cite = lambda *names: {**task, "artifacts": [*task["artifacts"], *(f"iter_3/{n}" for n in names)]}  # noqa: E731
 
-    assert forge.task_cases(default, world.session, task) is None           # no bench output cited: it cannot tell
+    assert forge.task_cases(default, world.session, task) is None  # no bench output cited: it cannot tell
     assert forge.task_cases(default, world.session, None) is None
     # One case: the forge would optimise that shape alone.
     (step / "driver_bench.txt").write_text("warmup done\ncase_ms: r64_ctx1025 3.892\nmedian_ms: 3.892\n")
@@ -165,7 +188,8 @@ def test_how_many_cases_the_forge_s_task_times_from_the_driver_s_own_bench_outpu
     # Several: distinct names count once, whichever cited file has the most; other lines and files do not count.
     (step / "bench_spread.txt").write_text(
         "case_ms: r8_ctx128 0.5\ncase_ms: r64_ctx1025 3.9\n  case_ms: r128_ctx2047 7.1e0\ncase_ms: r64_ctx1025 3.8\n"
-        "case_ms: broken\ncase_snr: r64_ctx1025 43.5\n")
+        "case_ms: broken\ncase_snr: r64_ctx1025 43.5\n"
+    )
     (step / "weights.pt").write_bytes(b"\x00" * 64)
     assert forge.task_cases(default, world.session, cite("driver_bench.txt", "bench_spread.txt", "weights.pt")) == 3
     # The driver's source may spell the line in a string: a .py file is not a bench's output.
@@ -177,14 +201,18 @@ def test_how_many_cases_the_forge_s_task_times_from_the_driver_s_own_bench_outpu
 
 def test_a_failed_forge_s_reason_is_its_last_lines_not_the_end_of_one_long_line(tmp_path):
     log = tmp_path / "forge.log"
-    log.write_text("[forge adapter] running: " + "--flag /a/very/long/path " * 60 + "\n"
-                   "Error: could not infer the kernel backend\n\n  [git] Switched to a new branch\n"
-                   "[forge adapter] KernelForge exited 1\n")
+    log.write_text(
+        "[forge adapter] running: " + "--flag /a/very/long/path " * 60 + "\n"
+        "Error: could not infer the kernel backend\n\n  [git] Switched to a new branch\n"
+        "[forge adapter] KernelForge exited 1\n"
+    )
 
     said = forge._tail(log)
 
-    assert ("Error: could not infer the kernel backend | [git] Switched to a new branch | "
-            "[forge adapter] KernelForge exited 1") in said and len(said) <= 600
+    assert (
+        "Error: could not infer the kernel backend | [git] Switched to a new branch | "
+        "[forge adapter] KernelForge exited 1"
+    ) in said and len(said) <= 600
     assert said.startswith("[forge adapter] running: --flag") and " ... " in said
     assert forge._tail(tmp_path / "none.log") == ""
 
@@ -215,14 +243,14 @@ def test_a_forge_that_does_not_stop_is_stuck(world, monkeypatch):
         pid = world.home / "workspace" / "pid"
         if pid.exists():
             try:
-                os.killpg(int(pid.read_text()), signal.SIGKILL)       # the test's own stand-in, which holds no card
+                os.killpg(int(pid.read_text()), signal.SIGKILL)  # the test's own stand-in, which holds no card
             except ProcessLookupError:
                 pass
 
 
 def test_a_stop_from_outside_stops_the_forge_too(world, monkeypatch):
     pid_file = world.home / "workspace" / "pid"
-    real_sleep = _stop_once_started(monkeypatch, [pid_file])      # the run is told to stop while the forge works
+    real_sleep = _stop_once_started(monkeypatch, [pid_file])  # the run is told to stop while the forge works
 
     with pytest.raises(KeyboardInterrupt):
         world.run("slow", bound_s=60)
@@ -239,19 +267,21 @@ def test_the_same_iteration_entered_again_does_not_forge_again_and_a_later_one_d
     assert again["status"] == "done" and again["why"] == "forged earlier in this iteration"
     assert (world.home / "workspace" / "runs.log").read_text().split() == ["run"]
 
-    world.run("good", iteration=6)                         # a later attempt of the item is a new forge
+    world.run("good", iteration=6)  # a later attempt of the item is a new forge
     assert (world.home / "workspace" / "runs.log").read_text().split() == ["run", "run"]
     assert forge.record(world.session, "m-attn.s2")["iteration"] == 6
 
 
 def test_the_knob_is_the_policy_s_and_the_block_is_checked_at_a_start():
     def campaign(config_policy=None, pack_policy=None):
-        return types.SimpleNamespace(config={"policy": config_policy} if config_policy is not None else {},
-                                     pack=types.SimpleNamespace(policy=pack_policy or {}))
+        return types.SimpleNamespace(
+            config={"policy": config_policy} if config_policy is not None else {},
+            pack=types.SimpleNamespace(policy=pack_policy or {}),
+        )
 
     assert not forge.wanted(campaign())
     assert forge.wanted(campaign(pack_policy={"kernel_forge": "auto"}))
-    assert not forge.wanted(campaign({"kernel_forge": "off"}, {"kernel_forge": "auto"}))      # the config's own wins
+    assert not forge.wanted(campaign({"kernel_forge": "off"}, {"kernel_forge": "auto"}))  # the config's own wins
     assert not forge.wanted(campaign({"kernel_forge": "always"}))
 
     assert forge.settings({}) == {"command": forge.DEFAULT_COMMAND, "minutes": 120.0}
@@ -271,7 +301,7 @@ def test_the_knob_is_the_policy_s_and_the_block_is_checked_at_a_start():
 
 def test_the_command_is_told_less_than_its_bound_so_it_can_end_and_report():
     assert forge.command_minutes(120 * 60) == 110 and forge.command_minutes(45 * 60) == 35
-    assert forge.command_minutes(15 * 60) == 7 and forge.command_minutes(30) == 1      # a short bound: half of it
+    assert forge.command_minutes(15 * 60) == 7 and forge.command_minutes(30) == 1  # a short bound: half of it
 
 
 def test_the_least_a_forge_starts_with_is_the_config_s_or_the_default_command_s_own():
@@ -281,7 +311,8 @@ def test_the_least_a_forge_starts_with_is_the_config_s_or_the_default_command_s_
     assert forge.least_minutes({}) == forge.ADAPTER_LEAST_MINUTES == 60.0
     assert forge.least_minutes({"forge": {"command": cmd + " --kb-warmstart"}}) == 60.0
     assert forge.least_minutes({"forge": {"command": cmd + " --profiling", "minutes": 200}}) == 121.0, (
-        "a profiled call of two hours or less is another forge than the one asked for")
+        "a profiled call of two hours or less is another forge than the one asked for"
+    )
     assert forge.least_minutes({"forge": {"command": own}}) == 0.0
     assert forge.least_minutes({"forge": {"command": own, "least_minutes": 20}}) == 20.0
     assert forge.least_minutes({"forge": {"least_minutes": 90}}) == 90.0, "the config's word wins"
@@ -314,6 +345,7 @@ def test_a_start_refuses_minutes_whose_command_could_never_be_told_its_least():
 def test_a_start_refuses_an_agent_phase_whose_cap_could_never_give_a_forge_its_least():
     """A forge runs inside the agent's phase, and that phase's own cap is every job's: a profiled forge under a cap
     of 90 minutes was told 80 each time and ran static-only. Said at the start, with the forge on, under a host."""
+
     def host(cap=None, **more):
         block = {"host": "h", **({"phase_minutes": {"agent": cap}} if cap is not None else {})}
         return {"mode": "component", "policy": {"kernel_forge": "auto"}, "component": block, **more}
@@ -342,6 +374,7 @@ def test_no_forge_starts_from_a_directory_a_fork_carried_from_its_parent(tmp_pat
     """No checkpoint records a forge's workspace: a fork holds the parent's as it was when the fork was made, cut
     by file date, with a `.git` that is no repository. A forge started there exited at once."""
     from arbor import checkpoints
+
     session = tmp_path / "s"
     home = session / forge.DIR / "m-x.s1"
     (home / "workspace").mkdir(parents=True)
@@ -369,7 +402,8 @@ def test_no_forge_starts_from_a_directory_a_fork_carried_from_its_parent(tmp_pat
     (home / checkpoints.FORGE_CARRIED).write_text("not json")
     assert forge.carried(session, task) is None, "a mark that does not read holds nothing back"
     assert (checkpoints.FORGE_DIR, checkpoints.FORGE_WORKSPACE) == (forge.DIR, "workspace"), (
-        "the fork marks the directories the forge works in")
+        "the fork marks the directories the forge works in"
+    )
 
 
 def test_in_a_container_the_command_sees_the_session_through_its_mount(tmp_path):
@@ -377,16 +411,21 @@ def test_in_a_container_the_command_sees_the_session_through_its_mount(tmp_path)
     path = session / "forge" / "m-attn.s2" / "out" / "report.json"
 
     assert forge.seen({"docker_container": HOST}, session, path) == str(path)
-    assert forge.seen({"docker_container": "box"}, session, path) == \
-        "/workspace/sessions/serve/forge/m-attn.s2/out/report.json"
+    assert (
+        forge.seen({"docker_container": "box"}, session, path)
+        == "/workspace/sessions/serve/forge/m-attn.s2/out/report.json"
+    )
     assert forge.seen({"docker_container": "box", "session_mount": "/s/"}, session, path).startswith("/s/serve/forge/")
 
 
 # ── several rewrites at once ─────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _items(world, names):
-    return [{**world.item, "id": f"{n}.s2", "forge_task": {**world.item["forge_task"], "reference": f"{n}.s1"}}
-            for n in names]
+    return [
+        {**world.item, "id": f"{n}.s2", "forge_task": {**world.item["forge_task"], "reference": f"{n}.s1"}}
+        for n in names
+    ]
 
 
 def test_a_wave_forges_several_rewrites_at_once_one_card_each(world):
@@ -396,19 +435,25 @@ def test_a_wave_forges_several_rewrites_at_once_one_card_each(world):
     took = time.time() - t0
 
     # One forge a card, together; the third rewrite is the next wave's, not a second batch under the same bound.
-    assert {k: v["status"] for k, v in out.items()} == {"m-attn.s2": "done", "m-moe.s2": "done",
-                                                        "m-norm.s2": "deferred"}
+    assert {k: v["status"] for k, v in out.items()} == {
+        "m-attn.s2": "done",
+        "m-moe.s2": "done",
+        "m-norm.s2": "deferred",
+    }
     assert "forged in the next wave" in out["m-norm.s2"]["why"] and took < 1.9, took
-    cards = {n: (world.session / "forge" / f"{n}.s1" / "workspace" / "cards").read_text().strip()
-             for n in ("m-attn", "m-moe")}
+    cards = {
+        n: (world.session / "forge" / f"{n}.s1" / "workspace" / "cards").read_text().strip()
+        for n in ("m-attn", "m-moe")
+    }
     assert cards == {"m-attn": "5/0", "m-moe": "6/0"}
     assert not (world.session / "forge" / "m-norm.s1").exists()
     # Each rewrite's later turn finds its forge pinned.
     assert forge.fresh(world.session, "m-moe.s2", 4)["measured"] == {"snr_db": 40.0}
     assert forge.fresh(world.session, "m-moe.s2", 5) is None and forge.fresh(world.session, "m-norm.s2", 0) is None
 
-    out = forge.run_wave(forge.Pass(world.config("nap"), world.session, 5), items[2:], cards=[5, 6],
-                         bound_s=60)   # the next wave
+    out = forge.run_wave(
+        forge.Pass(world.config("nap"), world.session, 5), items[2:], cards=[5, 6], bound_s=60
+    )  # the next wave
     assert out["m-norm.s2"]["status"] == "done"
 
 
@@ -416,9 +461,16 @@ def test_a_stuck_forge_does_not_stop_the_wave_s_others(world, monkeypatch):
     monkeypatch.setattr(forge, "STOP_WAIT_S", 0.5)
     items = _items(world, ["m-deaf", "m-attn"])
     script = world.config("good")["forge"]["command"].split()[1]
-    config = {"docker_container": HOST, "forge": {"minutes": 1, "command": (
-        f"bash -c 'case {{item}} in *m-deaf*) exec bash {script} deaf {{task}} {{workspace}} {{item}} {{report}} ;; "
-        f"*) exec bash {script} nap {{task}} {{workspace}} {{item}} {{report}} ;; esac'")}}
+    config = {
+        "docker_container": HOST,
+        "forge": {
+            "minutes": 1,
+            "command": (
+                f"bash -c 'case {{item}} in *m-deaf*) exec bash {script} deaf {{task}} {{workspace}} {{item}} {{report}} ;; "
+                f"*) exec bash {script} nap {{task}} {{workspace}} {{item}} {{report}} ;; esac'"
+            ),
+        },
+    }
     try:
         out = forge.run_wave(forge.Pass(config, world.session, 4), items, cards=[5, 6], bound_s=4)
 
@@ -428,7 +480,7 @@ def test_a_stuck_forge_does_not_stop_the_wave_s_others(world, monkeypatch):
         pid = world.session / "forge" / "m-deaf.s1" / "workspace" / "pid"
         if pid.exists():
             try:
-                os.killpg(int(pid.read_text()), signal.SIGKILL)       # the test's own stand-in, which holds no card
+                os.killpg(int(pid.read_text()), signal.SIGKILL)  # the test's own stand-in, which holds no card
             except ProcessLookupError:
                 pass
 
@@ -436,8 +488,7 @@ def test_a_stuck_forge_does_not_stop_the_wave_s_others(world, monkeypatch):
 def test_a_wave_forges_one_stage_of_a_rewrite_and_says_so_for_the_other(world):
     s3 = {**world.item, "id": "m-attn.s3", "stage": "S3"}
 
-    out = forge.run_wave(forge.Pass(world.config("good"), world.session, 4), [world.item, s3], cards=[5, 6],
-                         bound_s=30)
+    out = forge.run_wave(forge.Pass(world.config("good"), world.session, 4), [world.item, s3], cards=[5, 6], bound_s=30)
 
     assert out["m-attn.s2"]["status"] == "done"
     assert out["m-attn.s3"]["status"] == "deferred" and "another stage of the same rewrite" in out["m-attn.s3"]["why"]
@@ -448,8 +499,12 @@ def test_a_stop_from_outside_stops_every_forge_of_a_wave(world, monkeypatch):
     real_sleep = _stop_once_started(monkeypatch, pid_files)
 
     with pytest.raises(KeyboardInterrupt):
-        forge.run_wave(forge.Pass(world.config("slow"), world.session, 4), _items(world, ["m-attn", "m-moe"]),
-                       cards=[5, 6], bound_s=60)
+        forge.run_wave(
+            forge.Pass(world.config("slow"), world.session, 4),
+            _items(world, ["m-attn", "m-moe"]),
+            cards=[5, 6],
+            bound_s=60,
+        )
     monkeypatch.setattr(forge.time, "sleep", real_sleep)
 
     for pid_file in pid_files:
@@ -457,8 +512,9 @@ def test_a_stop_from_outside_stops_every_forge_of_a_wave(world, monkeypatch):
             os.kill(_pid(pid_file), 0)
 
 
-@pytest.mark.parametrize("broken", [SystemExit("a further stop, in the record"),
-                                    RuntimeError("a log handler of the host's raised")])
+@pytest.mark.parametrize(
+    "broken", [SystemExit("a further stop, in the record"), RuntimeError("a log handler of the host's raised")]
+)
 def test_a_stop_cut_short_is_written_down_and_writing_it_cannot_end_the_stopping(world, monkeypatch, broken):
     """A wave's cleanup after a stop from outside: the first forge's stop is cut short by a second stop, and writing
     that down fails too, by a further stop that lands in the record or by a log handler the host set. The second
@@ -486,8 +542,12 @@ def test_a_stop_cut_short_is_written_down_and_writing_it_cannot_end_the_stopping
     forge.log.addHandler(handler)
     try:
         with pytest.raises(KeyboardInterrupt) as first:
-            forge.run_wave(forge.Pass(world.config("slow"), world.session, 4), _items(world, ["m-attn", "m-moe"]),
-                           cards=[5, 6], bound_s=60)
+            forge.run_wave(
+                forge.Pass(world.config("slow"), world.session, 4),
+                _items(world, ["m-attn", "m-moe"]),
+                cards=[5, 6],
+                bound_s=60,
+            )
     finally:
         forge.log.removeHandler(handler)
         monkeypatch.setattr(forge.time, "sleep", real_sleep)
@@ -508,15 +568,17 @@ def test_a_forge_under_a_host_s_masks_runs_on_a_card_of_its_lease():
     assert env["ROCR_VISIBLE_DEVICES"] == "2" and env["HIP_VISIBLE_DEVICES"] == "0"
 
     def rocr(card, lease, **masks):
-        _argv, _cwd, env = forge.launch_argv(HOST, "/w", "true", card,
-                                             forge.Launch({"PATH": "/bin", **masks}, lease=lease))
+        _argv, _cwd, env = forge.launch_argv(
+            HOST, "/w", "true", card, forge.Launch({"PATH": "/bin", **masks}, lease=lease)
+        )
         assert env["HIP_VISIBLE_DEVICES"] == "0"
         return env["ROCR_VISIBLE_DEVICES"]
 
     assert [rocr(c, [0, 1], ROCR_VISIBLE_DEVICES="2,3") for c in (0, 1)] == ["2", "3"]
     assert rocr(3, [2, 3], ROCR_VISIBLE_DEVICES="2,3") == "3", "a lease given as the cards' own numbers stays as it is"
-    assert [rocr(c, [0, 1], ROCR_VISIBLE_DEVICES="4,5,6,7", HIP_VISIBLE_DEVICES="2,3") for c in (0, 1)] == ["6", "7"], \
+    assert [rocr(c, [0, 1], ROCR_VISIBLE_DEVICES="4,5,6,7", HIP_VISIBLE_DEVICES="2,3") for c in (0, 1)] == ["6", "7"], (
         "the inner mask picks among the outer's"
+    )
     assert rocr(5, [5]) == "5", "without masks the number is the card's"
     # A lease whose device numbers overlap the cards' own: ROCR_VISIBLE_DEVICES=1,2 with gpu_ids 0,1 is the node's
     # cards 1 and 2. Whether the numbers are the cards' own is a fact of the whole list: mapped alone, card 1 is
@@ -531,8 +593,13 @@ def test_a_forge_under_a_host_s_masks_runs_on_a_card_of_its_lease():
     assert forge.physical_card(5, {"ROCR_VISIBLE_DEVICES": "2,3"}) is None
     assert forge.physical_card(0, {"ROCR_VISIBLE_DEVICES": "2,3"}) == 2 and forge.physical_card(4, {}) == 4
     # The host's inner mask numbered the host's list: it is not left beside the forge's one card.
-    _argv, _cwd, env = forge.launch_argv(HOST, "/w", "true", 0, forge.Launch(
-        {"PATH": "/bin", "ROCR_VISIBLE_DEVICES": "2,3", "CUDA_VISIBLE_DEVICES": "0,1"}, lease=[0, 1]))
+    _argv, _cwd, env = forge.launch_argv(
+        HOST,
+        "/w",
+        "true",
+        0,
+        forge.Launch({"PATH": "/bin", "ROCR_VISIBLE_DEVICES": "2,3", "CUDA_VISIBLE_DEVICES": "0,1"}, lease=[0, 1]),
+    )
     assert env["ROCR_VISIBLE_DEVICES"] == "2" and "CUDA_VISIBLE_DEVICES" not in env
 
 
@@ -542,8 +609,9 @@ def test_where_no_host_owns_the_masks_a_forge_s_card_is_the_number_as_written(wo
     forge mapped through it ran beside a server that was not, and two of ``kf_loop``'s tasks shared a card."""
     assert forge.lease_of({"gpu_ids": [0, 1]}, 0) is None, "standalone"
     assert forge.lease_of({"docker_container": HOST, "gpu_ids": [0, 1]}, 0) is None, "standalone, on this host"
-    assert forge.lease_of({"mode": "component", "docker_container": "box", "gpu_ids": [0, 1]}, 0) is None, \
+    assert forge.lease_of({"mode": "component", "docker_container": "box", "gpu_ids": [0, 1]}, 0) is None, (
         "a host's run that names a container: its server is given gpu_ids as written too"
+    )
     assert forge.lease_of({"mode": "component", "gpu_ids": "0,1"}, 0) == "0,1"
     assert forge.lease_of({"mode": "component", "docker_container": HOST}, 3) == [3], "no list: the card alone"
     # A caller that names no lease (kf_loop's two calls): the card as written, whatever the shell had set.
@@ -555,13 +623,15 @@ def test_where_no_host_owns_the_masks_a_forge_s_card_is_the_number_as_written(wo
     assert "ROCR_VISIBLE_DEVICES=0" in argv and "HIP_VISIBLE_DEVICES=0" in argv
     # The harness, standalone, under a shell's mask: the forge runs, on the card the campaign named.
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    out = forge.run(forge.Pass({**world.config("good"), "gpu_ids": [0, 1, 2, 3]}, world.session, 4), world.item,
-                    card=0, bound_s=60)
+    out = forge.run(
+        forge.Pass({**world.config("good"), "gpu_ids": [0, 1, 2, 3]}, world.session, 4), world.item, card=0, bound_s=60
+    )
     assert out["status"] == "done" and (world.home / "workspace" / "cards").read_text().strip() == "0/0", out
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
-    out = forge.run(forge.Pass({**world.config("good"), "gpu_ids": [4, 5, 6, 7]}, world.session, 5), world.item,
-                    card=4, bound_s=60)
+    out = forge.run(
+        forge.Pass({**world.config("good"), "gpu_ids": [4, 5, 6, 7]}, world.session, 5), world.item, card=4, bound_s=60
+    )
     assert out["status"] == "done" and (world.home / "workspace" / "cards").read_text().strip() == "4/0", out
 
 
@@ -575,8 +645,11 @@ def test_a_host_s_forge_is_mapped_as_one_of_the_lease_s_cards(world, monkeypatch
     alone, and the forge lands on the lease's card."""
     asked = []
     real = forge.physical_card
-    monkeypatch.setattr(forge, "physical_card", lambda card, environ=None, gpu_ids=None: (
-        asked.append((card, gpu_ids)), real(card, environ, gpu_ids))[1])
+    monkeypatch.setattr(
+        forge,
+        "physical_card",
+        lambda card, environ=None, gpu_ids=None: (asked.append((card, gpu_ids)), real(card, environ, gpu_ids))[1],
+    )
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,2")
     out = forge.run(forge.Pass(_hosted(world, gpu_ids=[0, 1]), world.session, 4), world.item, card=1, bound_s=60)
     assert asked and all(got == (1, [0, 1]) for got in asked), asked

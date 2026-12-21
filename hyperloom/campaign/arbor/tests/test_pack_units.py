@@ -42,6 +42,7 @@ def _pack(root: Path, name: str, doc: dict, files: dict[str, str] | None = None)
 
 # ── the command ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_pack_is_named_under_packs_or_given_by_its_directory(tmp_path, monkeypatch):
     assert pack_cli.resolve("serving") == ROOT / "packs" / "serving"
     assert pack_cli.resolve("serving", root=tmp_path) == tmp_path / "packs" / "serving"
@@ -56,54 +57,91 @@ def test_a_pack_is_named_under_packs_or_given_by_its_directory(tmp_path, monkeyp
 def test_a_report_with_nothing_found_is_one_line():
     report = schema.Report(pack="p", dir="/p")
     assert pack_cli.text(report, schema.STANDALONE) == (
-        f"p: no schema stated (read as {schema.NAME}/{schema.UNSTATED}); this Arbor reads {schema.ID}: nothing found\n")
+        f"p: no schema stated (read as {schema.NAME}/{schema.UNSTATED}); this Arbor reads {schema.ID}: nothing found\n"
+    )
 
 
 def test_a_report_lists_the_most_severe_first_with_the_mode_s_answer_and_the_fix():
-    report = schema.Report(pack="p", dir="/p", stated="arbor.pack/3", base="serving", findings=[
-        schema.Finding("schema.older", "an older schema", fix="state arbor.pack/3"),
-        schema.Finding("yaml.broken", "pack.yaml is not a mapping"),
-        schema.Finding("dir.results", "results/ in the pack")])
+    report = schema.Report(
+        pack="p",
+        dir="/p",
+        stated="arbor.pack/3",
+        base="serving",
+        findings=[
+            schema.Finding("schema.older", "an older schema", fix="state arbor.pack/3"),
+            schema.Finding("yaml.broken", "pack.yaml is not a mapping"),
+            schema.Finding("dir.results", "results/ in the pack"),
+        ],
+    )
     assert pack_cli.text(report, schema.COMPONENT).splitlines() == [
         f"p: arbor.pack/3; this Arbor reads {schema.ID}; extends serving",
         "  [unreadable: refused] pack.yaml is not a mapping",
         "  [unsafe: refused] results/ in the pack",
         "  [stale: warning] an older schema",
-        "      -> state arbor.pack/3"]
+        "      -> state arbor.pack/3",
+    ]
     assert "  [unsafe: warning] results/ in the pack" in pack_cli.text(report, schema.STANDALONE)
 
 
 @pytest.fixture
 def derived(tmp_path) -> Path:
-    _pack(tmp_path, "base", {"name": "base", "objective": {"metric": "tput", "direction": "max"},
-                             "constraints": ["a", "b"], "extra": 1}, {"knowledge/k.md": "k\n"})
-    return _pack(tmp_path, "derived", {"name": "derived", "extends": "base", "objective": {"metric": "lat"},
-                                       "constraints": {"add": ["c"]}, "extra": None}, {"notes.md": "n\n"})
+    _pack(
+        tmp_path,
+        "base",
+        {"name": "base", "objective": {"metric": "tput", "direction": "max"}, "constraints": ["a", "b"], "extra": 1},
+        {"knowledge/k.md": "k\n"},
+    )
+    return _pack(
+        tmp_path,
+        "derived",
+        {
+            "name": "derived",
+            "extends": "base",
+            "objective": {"metric": "lat"},
+            "constraints": {"add": ["c"]},
+            "extra": None,
+        },
+        {"notes.md": "n\n"},
+    )
 
 
 def test_show_says_what_a_derived_pack_takes_edits_and_removes_from_its_base(derived):
     lines = pack_cli.shown(derived).splitlines()
-    assert lines[:5] == ["# derived, which extends base",
-                         "# from derived: name, objective.metric",
-                         "# lists of the base's it edits: constraints",
-                         "# taken out of the base: extra",
-                         "# every other key is base's"]
-    assert yaml.safe_load("\n".join(lines[5:lines.index("# files")])) == {
-        "name": "derived", "objective": {"metric": "lat", "direction": "max"}, "constraints": ["a", "b", "c"]}
-    assert lines[lines.index("# files") + 1:] == ["#   knowledge/k.md   (base)", "#   notes.md   (derived)"]
+    assert lines[:5] == [
+        "# derived, which extends base",
+        "# from derived: name, objective.metric",
+        "# lists of the base's it edits: constraints",
+        "# taken out of the base: extra",
+        "# every other key is base's",
+    ]
+    assert yaml.safe_load("\n".join(lines[5 : lines.index("# files")])) == {
+        "name": "derived",
+        "objective": {"metric": "lat", "direction": "max"},
+        "constraints": ["a", "b", "c"],
+    }
+    assert lines[lines.index("# files") + 1 :] == ["#   knowledge/k.md   (base)", "#   notes.md   (derived)"]
 
 
 def test_show_as_json_carries_each_key_s_origin(derived):
     doc = json.loads(pack_cli.shown(derived, as_json=True))
     assert (doc["pack"], doc["extends"], doc["removed"]) == ("derived", "base", ["extra"])
-    assert doc["keys"] == {"name": "derived", "objective.metric": "derived", "objective.direction": "base",
-                           "constraints": "base, edited by derived"}
+    assert doc["keys"] == {
+        "name": "derived",
+        "objective.metric": "derived",
+        "objective.direction": "base",
+        "constraints": "base, edited by derived",
+    }
 
 
 def test_show_of_a_pack_that_extends_nothing_says_so(tmp_path):
     own = _pack(tmp_path, "solo", {"name": "solo", "constraints": ["a"]})
-    assert pack_cli.shown(own).splitlines() == ["# solo: it extends nothing; this is its own pack.yaml",
-                                                "name: solo", "constraints:", "- a", "# files"]
+    assert pack_cli.shown(own).splitlines() == [
+        "# solo: it extends nothing; this is its own pack.yaml",
+        "name: solo",
+        "constraints:",
+        "- a",
+        "# files",
+    ]
 
 
 def test_the_table_has_every_finding_in_type_order_then_the_types_with_their_counts():
@@ -157,6 +195,7 @@ def test_check_exits_2_when_a_start_is_refused_and_prints_one_json_document_per_
 
 # ── the launch line ──────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_env_in_front_is_sorted_quoted_and_leaves_notes_and_redacted_values_off():
     env = {"ZED": "1", "A_B": "x y", "_note": "for people", "TOKEN": {"sha256": "ab" * 32}}
     assert fw_base.env_prefix(env) == "env A_B='x y' ZED=1 "
@@ -178,7 +217,8 @@ def test_component_mode_s_launch_is_its_own_group_whose_shell_writes_the_pid_fir
     serve = adapter.serve_cmd(VLLM, "")
     inner = f"echo $$ > '/s/server/server pid'; exec env K=v {serve}"
     assert adapter.launch_cmd(VLLM, {"K": "v"}, "", log_path="/s/server/log", pid_file="/s/server/server pid") == (
-        f"setsid bash -c {shlex.quote(inner)} > /s/server/log 2>&1 < /dev/null & echo $!")
+        f"setsid bash -c {shlex.quote(inner)} > /s/server/log 2>&1 < /dev/null & echo $!"
+    )
     assert adapter.launch_cmd(VLLM, {}, "", pid_file="/p").endswith("> /tmp/server.log 2>&1 < /dev/null & echo $!")
 
 
@@ -201,17 +241,27 @@ def test_the_host_s_entrypoint_is_the_server_s_command():
 def test_the_cards_go_to_rocr_and_hip_counts_them_from_zero():
     adapter = frameworks.get(VLLM)
     assert adapter.device_env({"A": "1", "HIP_VISIBLE_DEVICES": "4"}, "4, 5,6") == {
-        "A": "1", "ROCR_VISIBLE_DEVICES": "4,5,6", "HIP_VISIBLE_DEVICES": "0,1,2"}
+        "A": "1",
+        "ROCR_VISIBLE_DEVICES": "4,5,6",
+        "HIP_VISIBLE_DEVICES": "0,1,2",
+    }
     assert adapter.device_env({"A": "1"}, None) == {"A": "1"}
 
 
-@pytest.mark.parametrize("flags,quoted,found", [
-    ('--a {"x": [1, 2]} --b 1', "--a '{\"x\": [1, 2]}' --b 1", ['{"x": [1, 2]}']),          # spaces inside
-    ('--a=[1,2]', "--a='[1,2]'", ["[1,2]"]),                                                    # after an =
-    ('--a x{1} --b \'{"k":1}\'', '--a x{1} --b \'{"k":1}\'', []),                               # mid-word, quoted
-    ('--a "say \\"{x}\\"" {"q":"a b"}', '--a "say \\"{x}\\"" \'{"q":"a b"}\'', ['{"q":"a b"}']),  # escapes, quotes in
-    ('--a \\{x} [1]', "--a \\{x} '[1]'", ["[1]"]),                                              # an escaped brace
-    ('{"a":{"b":[1]}}x --c', "'{\"a\":{\"b\":[1]}}x' --c", ['{"a":{"b":[1]}}x']),               # runs to a space
-])
+@pytest.mark.parametrize(
+    "flags,quoted,found",
+    [
+        ('--a {"x": [1, 2]} --b 1', "--a '{\"x\": [1, 2]}' --b 1", ['{"x": [1, 2]}']),  # spaces inside
+        ("--a=[1,2]", "--a='[1,2]'", ["[1,2]"]),  # after an =
+        ("--a x{1} --b '{\"k\":1}'", "--a x{1} --b '{\"k\":1}'", []),  # mid-word, quoted
+        (
+            '--a "say \\"{x}\\"" {"q":"a b"}',
+            '--a "say \\"{x}\\"" \'{"q":"a b"}\'',
+            ['{"q":"a b"}'],
+        ),  # escapes, quotes in
+        ("--a \\{x} [1]", "--a \\{x} '[1]'", ["[1]"]),  # an escaped brace
+        ('{"a":{"b":[1]}}x --c', '\'{"a":{"b":[1]}}x\' --c', ['{"a":{"b":[1]}}x']),  # runs to a space
+    ],
+)
 def test_a_bare_json_value_is_single_quoted_whole_and_anything_quoted_is_left(flags, quoted, found):
     assert fw_base.quote_bare_json(flags) == (quoted, found)

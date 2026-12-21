@@ -211,6 +211,7 @@ _KILL, _TERM = "kill", "-TERM"
 
 def _docker(container: str, argv: list[str], timeout: int = 60):
     import subprocess
+
     try:
         return subprocess.run(["docker", "exec", container, *argv], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
@@ -228,13 +229,16 @@ def container_procs(container: str) -> dict[tuple[int, str], tuple[int, str]] | 
         if len(parts) < _PS_FIELDS or not parts[0].isdigit() or not parts[1].isdigit() or parts[2].startswith("Z"):
             continue
         out[(int(parts[0]), " ".join(parts[3:_PS_FIELDS]))] = (
-            int(parts[1]), parts[_PS_FIELDS] if len(parts) > _PS_FIELDS else "")
+            int(parts[1]),
+            parts[_PS_FIELDS] if len(parts) > _PS_FIELDS else "",
+        )
     return out
 
 
 def _started(start: str) -> int | None:
     """A listing's start time as seconds, or None when it does not read as ``Sat Nov  8 01:00:00 2026``."""
     import calendar
+
     try:
         return calendar.timegm(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
     except ValueError:
@@ -256,8 +260,11 @@ def _listed(key: tuple[int, str], keys) -> bool:
 
 def _new(before: dict, now: dict) -> dict[int, tuple[int, str]]:
     """The processes in ``now`` that were not in ``before``, but for the listing itself: ``{pid: (parent, command)}``."""
-    return {pid: (ppid, cmd) for (pid, start), (ppid, cmd) in now.items()
-            if not _listed((pid, start), before) and not cmd.startswith(" ".join(_PS))}
+    return {
+        pid: (ppid, cmd)
+        for (pid, start), (ppid, cmd) in now.items()
+        if not _listed((pid, start), before) and not cmd.startswith(" ".join(_PS))
+    }
 
 
 def server_tree(new: dict[int, tuple[int, str]], pattern: str | None) -> set[int]:
@@ -266,6 +273,7 @@ def server_tree(new: dict[int, tuple[int, str]], pattern: str | None) -> set[int
     if not pattern:
         return set()
     import re
+
     needle = re.sub(r"\[(.)\]", r"\1", pattern)
     tree = {pid for pid, (_, cmd) in new.items() if needle in cmd}
     grew = True
@@ -276,8 +284,9 @@ def server_tree(new: dict[int, tuple[int, str]], pattern: str | None) -> set[int
     return tree
 
 
-def end_container_turn(before: dict | None, container: str | None, label: str,
-                       grace: float = GRACE_S) -> tuple[list[int], list[int]]:
+def end_container_turn(
+    before: dict | None, container: str | None, label: str, grace: float = GRACE_S
+) -> tuple[list[int], list[int]]:
     """Stop, inside ``container``, what started there during the turn whose start listing is ``before``: SIGTERM to the
     roots (whose parent is not new too) first, then to the rest after up to ``grace`` seconds; never SIGKILL. The
     container's pids stopped, and those still running. Nothing for a kept turn, or one that could not be listed. A turn
@@ -316,8 +325,9 @@ def end_container_turn(before: dict | None, container: str | None, label: str,
     return roots + rest, alive
 
 
-def stop_container_tree(container: str | None, pattern: str | None,
-                        grace: float = GRACE_S) -> tuple[list[int], list[int]]:
+def stop_container_tree(
+    container: str | None, pattern: str | None, grace: float = GRACE_S
+) -> tuple[list[int], list[int]]:
     """Stop, inside ``container``, every process whose command matches ``pattern`` and all descended from them,
     whenever they started: SIGTERM to the roots, then to the rest once the roots are gone (or after ``grace``
     seconds); never SIGKILL. The container's pids stopped, and those still running. The tree is read before the
@@ -332,7 +342,7 @@ def stop_container_tree(container: str | None, pattern: str | None,
     tree = server_tree(procs, pattern)
     if not tree:
         return [], []
-    snap = {key for key in listing if key[0] in tree}          # (pid, start): a reused pid is not the bench
+    snap = {key for key in listing if key[0] in tree}  # (pid, start): a reused pid is not the bench
 
     def left() -> list[int]:
         return sorted(pid for (pid, start) in (container_procs(container) or {}) if _listed((pid, start), snap))

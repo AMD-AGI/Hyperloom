@@ -67,8 +67,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-FILE = "switches.json"          # <session>/: every switch a KEEP landed
-ITER_FILE = "switches.json"     # iter_N/: this KEEP's check
+FILE = "switches.json"  # <session>/: every switch a KEEP landed
+ITER_FILE = "switches.json"  # iter_N/: this KEEP's check
 OFF_VALUES = ("", "0", "false", "off", "no", "none", "disabled")
 DEFAULT_ON = "1"
 #: Two of a check's verdicts.
@@ -83,11 +83,13 @@ _READS = re.compile(
     rf"""(?:os\.environ\.get|os\.getenv|environ\.get|getenv)\(\s*["']{_NAME}["']"""
     rf"""|environ\[\s*["']{_NAME}["']\s*\]"""
     rf"""|["']{_NAME}["']\s+(?:not\s+)?in\s+os\.environ"""
-    rf"""|\benvs\.{_NAME}\b""")
+    rf"""|\benvs\.{_NAME}\b"""
+)
 # A read that names its default: a string, or a bare number or constant.
 _DEFAULT = re.compile(
     rf"""(?:os\.environ\.get|os\.getenv|environ\.get|getenv)\(\s*["']{_NAME}["']\s*,\s*"""
-    r"""(?:["']([^"']*)["']|(True|False|None|-?\d+))""")
+    r"""(?:["']([^"']*)["']|(True|False|None|-?\d+))"""
+)
 # Paths whose Python is not the served tree: the harness's scratch, tests, benchmarks.
 _NOT_SERVED = re.compile(r"(^|/)(arbor|tests?|benchmarks?|eval)/|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$")
 _RANK = re.compile(r"(?<![A-Za-z])TP[ _-]?(\d+)\b|(?<![A-Za-z])rank[ _=:-]*(\d+)\b", re.IGNORECASE)
@@ -135,15 +137,26 @@ def existed_in(run_in, container: str, workspace: str, packages=()) -> Callable[
     others = [str(p) for p in packages if p and str(p).rstrip("/") != str(workspace).rstrip("/")]
 
     def existed(name: str) -> bool:
-        r = run_in(container, ["git", "grep", "-q", "-F", "-e", name, "HEAD~1", "--"],
-                   workdir=workspace, capture_output=True, text=True)
+        r = run_in(
+            container,
+            ["git", "grep", "-q", "-F", "-e", name, "HEAD~1", "--"],
+            workdir=workspace,
+            capture_output=True,
+            text=True,
+        )
         if r.returncode != 1:
             return True
         if not others:
             return False
-        p = run_in(container, ["grep", "-rqsF", "--include=*.py", "-e", name, *others],
-                   capture_output=True, text=True, timeout=300)
+        p = run_in(
+            container,
+            ["grep", "-rqsF", "--include=*.py", "-e", name, *others],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
         return p.returncode == 0
+
     return existed
 
 
@@ -176,8 +189,9 @@ def code_defaults(git_diff: str) -> dict[str, str]:
     return out
 
 
-def landed(output: str, git_diff: str, settings: dict, launch_env: dict,
-           existed: Callable[[str], bool]) -> tuple[dict[str, str], list[str]]:
+def landed(
+    output: str, git_diff: str, settings: dict, launch_env: dict, existed: Callable[[str], bool]
+) -> tuple[dict[str, str], list[str]]:
     """The switches this change lands, ``{NAME: on value}``, and why the KEEP cannot stand as it
     is: a new variable it reads that it leaves unset and does not declare, and whose code
     default is off. ``settings`` are the arm's (knobs.settings, after its commit),
@@ -188,19 +202,21 @@ def landed(output: str, git_diff: str, settings: dict, launch_env: dict,
     refusals = []
     for name in sorted(env_reads(git_diff) - set(switches) - declared_default_on(output)):
         if name in settings or name in (launch_env or {}) or not is_off(defaults.get(name)):
-            continue   # a setting the arm or the launch gives, or a path the arm served
+            continue  # a setting the arm or the launch gives, or a path the arm served
         if existed(name):
-            continue   # one the tree, or another editable package, already read
+            continue  # one the tree, or another editable package, already read
         refusals.append(
             f"the change starts to read {name}, which the tree did not name and the arm leaves "
             f"unset: a switch that defaults off. Declare it with `SWITCH: {name}=<on value>` so "
             f"the harness serves it on, or set it in the arm; if leaving it unset runs the new "
-            f"path, declare `DEFAULT_ON: {name}`")
+            f"path, declare `DEFAULT_ON: {name}`"
+        )
     return switches, refusals
 
 
-def default_on(switches: dict[str, str], settings: dict, launch_env: dict,
-               defaults: dict[str, str] | None = None) -> list[str]:
+def default_on(
+    switches: dict[str, str], settings: dict, launch_env: dict, defaults: dict[str, str] | None = None
+) -> list[str]:
     """Why a switch is not off by default: the arm or the campaign's launch sets it on, or the
     code turns it on when it is unset (``code_defaults``)."""
     why = []
@@ -211,8 +227,7 @@ def default_on(switches: dict[str, str], settings: dict, launch_env: dict,
                 break
         else:
             if not is_off((defaults or {}).get(name)):
-                why.append(f"{name} is not off by default: the code reads it as "
-                           f"{defaults[name]!r} when it is unset")
+                why.append(f"{name} is not off by default: the code reads it as {defaults[name]!r} when it is unset")
     return why
 
 
@@ -231,7 +246,7 @@ def jit_roots(env: dict) -> list[str]:
 def jit_command(roots: list[str]) -> str:
     """A shell command that prints every file under ``roots``. Two listings are compared, not
     mtimes against a clock: a cache on NFS is stamped by the server's clock, not this host's."""
-    quoted = " ".join(f'"{r}"' for r in roots)   # "$HOME/..." expands; a root absent is skipped
+    quoted = " ".join(f'"{r}"' for r in roots)  # "$HOME/..." expands; a root absent is skipped
     return f'for d in {quoted}; do [ -d "$d" ] && find "$d" -type f 2>/dev/null; done; true'
 
 
@@ -240,7 +255,7 @@ def kernel_name(path: str) -> str | None:
     group prefix. None for a name that is only a hash, which says nothing of whose it is."""
     stem = str(path).replace(chr(92), "/").rsplit("/", 1)[-1].split(".", 1)[0]
     if stem.startswith(_GROUP):
-        stem = stem[len(_GROUP):]
+        stem = stem[len(_GROUP) :]
     if not stem or (_HASHED.fullmatch(stem) and any(c.isdigit() for c in stem) and "_" not in stem):
         return None
     return stem
@@ -315,6 +330,7 @@ def check(config: dict, iter_dir, switches: dict[str, str], rule: Rule, harness:
     switches, ...}`` with a verdict of pass, fail or not_run. Each phase keeps component mode's
     cap and deadline."""
     from arbor import component
+
     start, healthy, stop, run = harness.start, harness.healthy, harness.stop, harness.run
     jit_files, read_log, clock = harness.jit_files, harness.read_log, harness.clock
     out = Path(iter_dir) / _SWITCHES
@@ -340,16 +356,19 @@ def check(config: dict, iter_dir, switches: dict[str, str], rule: Rule, harness:
             rec["reasons"].append("no time is left for the accuracy check")
             return rec
         from arbor.execute.bench import correctness_seconds
+
         component.phase(_CORRECTNESS, correctness_seconds(config, cap))
         failed, unread = _evaluate(config, out, switches, _Eval(rule, run, cap), rec)
         new, tree, unnamed = attribute(jit_files(config) - warm, warm)
         rec["jit"] = new[:JIT_LISTED]
         for key, files in (("jit_tree", tree), ("jit_unnamed", unnamed)):
-            if files:        # recorded, never refused: not a kernel the switch brought
+            if files:  # recorded, never refused: not a kernel the switch brought
                 rec[key] = {"files": len(files), "first": files[0]}
         if new:
-            failed.append(f"{len(new)} file(s) of a kernel no cache held before compiled into a JIT cache while "
-                          f"serving with {on}, e.g. {new[0]}: warm the kernel before the server is healthy")
+            failed.append(
+                f"{len(new)} file(s) of a kernel no cache held before compiled into a JIT cache while "
+                f"serving with {on}, e.g. {new[0]}: warm the kernel before the server is healthy"
+            )
         log = read_log(config)
         tp = int(config.get("tp") or 1)
         rec["dispatch"] = {}
@@ -372,11 +391,17 @@ def check(config: dict, iter_dir, switches: dict[str, str], rule: Rule, harness:
 def _evaluate(config: dict, out: Path, switches: dict, ev: _Eval, rec: dict) -> tuple[list[str], list[str]]:
     """The accuracy check on the switch-on server: (what failed, what could not be read)."""
     from arbor.measure import accuracy
+
     gsm8k, tolerance, run, cap = ev.rule.gsm8k, ev.rule.tolerance, ev.run, ev.cap
     on = ", ".join(sorted(switches))
     if gsm8k:
-        acc = accuracy.measure(config, out, [f"switch {n} on" for n in sorted(switches)], tolerance,
-                               accuracy.How(out_dir=out / "accuracy", run=run, cap=cap))
+        acc = accuracy.measure(
+            config,
+            out,
+            [f"switch {n} on" for n in sorted(switches)],
+            tolerance,
+            accuracy.How(out_dir=out / "accuracy", run=run, cap=cap),
+        )
         rec["accuracy"] = accuracy.brief(acc)
         verdict, why = accuracy.reading(acc)
         if verdict == FAIL:
@@ -409,8 +434,12 @@ def remember(session_dir, iteration: int, rec: dict) -> None:
     """Add a KEEP's switches to ``<session>/switches.json``."""
     doc = load(session_dir)
     for name, value in (rec.get("switches") or {}).items():
-        doc[name] = {"on": value, "iteration": iteration, "verdict": rec.get("verdict"),
-                     "reasons": rec.get("reasons") or []}
+        doc[name] = {
+            "on": value,
+            "iteration": iteration,
+            "verdict": rec.get("verdict"),
+            "reasons": rec.get("reasons") or [],
+        }
     _write(Path(session_dir) / FILE, doc)
 
 
@@ -418,8 +447,21 @@ def brief(rec: dict | None) -> dict | None:
     """The row's and the KEEP snapshot's record."""
     if not rec:
         return None
-    return {k: rec[k] for k in (_SWITCHES, "verdict", "reasons", "accuracy", _CORRECTNESS, "jit", "jit_tree",
-                                "jit_unnamed", "dispatch") if k in rec}
+    return {
+        k: rec[k]
+        for k in (
+            _SWITCHES,
+            "verdict",
+            "reasons",
+            "accuracy",
+            _CORRECTNESS,
+            "jit",
+            "jit_tree",
+            "jit_unnamed",
+            "dispatch",
+        )
+        if k in rec
+    }
 
 
 def _write(path: Path, doc: dict) -> None:

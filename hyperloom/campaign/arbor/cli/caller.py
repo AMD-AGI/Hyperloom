@@ -37,22 +37,22 @@ WALK = 64
 #: The record's keys (the contract's ``caller``).
 FIELDS: dict[str, str] = {
     "user": "the login name of the user id the command ran as, from the system's account database, not from the "
-            "environment; null where the system has none for it. Where there is no such database (not POSIX), the "
-            "environment's",
+    "environment; null where the system has none for it. Where there is no such database (not POSIX), the "
+    "environment's",
     "host": "the machine's name, as the command's process sees it (a container's, inside one)",
     "cwd": "the directory the command was run in",
     "tty": "whether the command's input is a terminal: a person's shell has one; an agent's shell, a job and a host "
-           "have none",
+    "have none",
     "agent": "the coding agent whose shell it is (`claude-code`, `cursor`), from the variables it sets; null when "
-             "none is seen, which is not proof that none ran it: `parents` names what did",
+    "none is seen, which is not proof that none ran it: `parents` names what did",
     "job": "the scheduler's job id, or null",
     "parents": "the names of the processes above the command, nearest first: a shell, then what ran the shell (a "
-               "terminal, an agent's CLI, a job's script, a host). At most eight names: of a longer chain the five "
-               "nearest and the three topmost, with `...` between, so both what typed the command and what the "
-               "session hangs from are there. Each is the name the kernel holds for the process (15 characters, and "
-               "a process can set its own): Arbor reads no argument; null where the system does not say (no /proc)",
+    "terminal, an agent's CLI, a job's script, a host). At most eight names: of a longer chain the five "
+    "nearest and the three topmost, with `...` between, so both what typed the command and what the "
+    "session hangs from are there. Each is the name the kernel holds for the process (15 characters, and "
+    "a process can set its own): Arbor reads no argument; null where the system does not say (no /proc)",
     "named": f"what the caller says of itself, the environment's `{NAMED_ENV}`, cut at {NAMED_MAX} characters: free "
-             "text, never checked; null when unset",
+    "text, never checked; null when unset",
 }
 
 
@@ -81,7 +81,7 @@ def parents(pid: int | None = None, limit: int = PARENTS, proc: str = "/proc") -
     if names is None or len(names) <= limit:
         return names
     near = min(NEAREST, limit - 1)
-    return [*names[:near], CUT, *names[len(names) - (limit - near):]]
+    return [*names[:near], CUT, *names[len(names) - (limit - near) :]]
 
 
 def _chain(pid: int | None, proc: str) -> list[str] | None:
@@ -94,7 +94,7 @@ def _chain(pid: int | None, proc: str) -> list[str] | None:
             with open(f"{proc}/{at}/stat", encoding="utf-8", errors="replace") as fh:
                 stat = fh.read()
             # The command's name is in brackets and may hold spaces and brackets: the fields follow the last one.
-            at = int(stat[stat.rindex(")") + 2:].split()[1])
+            at = int(stat[stat.rindex(")") + 2 :].split()[1])
     except (OSError, ValueError, IndexError):
         return names or None
     return names
@@ -104,15 +104,16 @@ def _user() -> str | None:
     """The account's name for the user id, not the environment's word for it (``LOGNAME=x`` would be believed)."""
     try:
         import pwd
-    except ImportError:                         # not POSIX: there the environment is what says
+    except ImportError:  # not POSIX: there the environment is what says
         try:
             import getpass
+
             return getpass.getuser()
-        except (ImportError, KeyError, OSError):    # no name in the environment and no password database
+        except (ImportError, KeyError, OSError):  # no name in the environment and no password database
             return None
     try:
         return pwd.getpwuid(os.getuid()).pw_name
-    except (KeyError, OSError):                 # a container whose uid has no name
+    except (KeyError, OSError):  # a container whose uid has no name
         return None
 
 
@@ -121,6 +122,7 @@ def who(environ=None) -> dict:
     env = os.environ if environ is None else environ
     try:
         import socket
+
         host = socket.gethostname()
     except OSError:
         host = None
@@ -129,5 +131,13 @@ def who(environ=None) -> dict:
     except OSError:
         cwd = None
     named = str(env.get(NAMED_ENV) or "").strip()[:NAMED_MAX] or None
-    return {"user": _user(), "host": host, "cwd": cwd, "tty": tty(), "agent": agent(env), "job": job(env),
-            "parents": parents(), "named": named}
+    return {
+        "user": _user(),
+        "host": host,
+        "cwd": cwd,
+        "tty": tty(),
+        "agent": agent(env),
+        "job": job(env),
+        "parents": parents(),
+        "named": named,
+    }

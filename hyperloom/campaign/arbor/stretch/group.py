@@ -41,11 +41,11 @@ def _grouped(state, rewrite: dict, items: list[dict], root=None) -> bool:
     directory). A rewrite whose stage went back to the agent designs a kernel: it takes a
     stretch of its own, as without a forge. So does one past S3, which keeps the lane until it is judged."""
     from arbor import stages
+
     item = turn_item(rewrite, items)
     if item is None or item["stage"] not in GROUP_STAGES:
         return False
-    return (item["stage"] not in stages.FORGED_STAGES
-            or stages.forge_does(state, root, item["id"], view(rewrite, items)))
+    return item["stage"] not in stages.FORGED_STAGES or stages.forge_does(state, root, item["id"], view(rewrite, items))
 
 
 def _members(run: Run, doc: dict, found: list, nxt: int) -> list[tuple[dict, list[dict]]]:
@@ -59,7 +59,7 @@ def _members(run: Run, doc: dict, found: list, nxt: int) -> list[tuple[dict, lis
     grp = dict(record.get(GROUP) or {})
     ids = [i for i in grp.get("rewrites") or [] if i in by_id and _grouped(state, *by_id[i], root)]
     if len(ids) < 2:
-        ids = [d["id"] for d, items in found if _grouped(state, d, items, root)][:group_size(campaign, state)]
+        ids = [d["id"] for d, items in found if _grouped(state, d, items, root)][: group_size(campaign, state)]
         if len(ids) < 2:
             if GROUP in record:
                 del record[GROUP]
@@ -104,6 +104,7 @@ def _next(campaign, state, root, doc: dict, nxt: int) -> tuple[dict | None, bool
     # that is a stage behind has then passed its reference stage when the round's first forged turn forms the
     # wave, which takes it along (``wave_peers``). In the group's order otherwise.
     from arbor import stages
+
     items_of = {d["id"]: items for d, items in members}
     waiting.sort(key=lambda d: (turn_item(d, items_of[d["id"]]) or {}).get("stage") in stages.FORGED_STAGES)
     rewrite = waiting[0]
@@ -121,6 +122,7 @@ def forge_waits(run: Run, doc: dict, rewrite: dict | None = None, lane: dict | N
     job would end with hours unused, at every wave: Arbor starts no iteration whose estimate ends after the bound.
     ``rewrite``: the one a stretch would start on; ``lane``: a stretch in progress. ``doc``: the campaign's map."""
     from arbor import component, stages
+
     campaign, state, root = run.campaign, run.state, run.root
     try:
         if not forge_on(campaign, state) or directions.exhausted(doc):
@@ -136,12 +138,16 @@ def forge_waits(run: Run, doc: dict, rewrite: dict | None = None, lane: dict | N
             entries = view(rewrite, found[rewrite["id"]])
         # A stage the agent does itself is a turn, not a forge: one the forge gave up, and, in a fork, one whose
         # forge directory was carried from the parent. Taken for a forge, it waited for a job long enough for one.
-        if (not item or item.get("stage") not in stages.FORGED_STAGES
-                or not stages.forge_does(state, root, item["id"], entries)):
+        if (
+            not item
+            or item.get("stage") not in stages.FORGED_STAGES
+            or not stages.forge_does(state, root, item["id"], entries)
+        ):
             return None
         if stages.forge_pinned(root, item["id"], attempts):
             return None
         from arbor import forge
+
         reads = getattr(forge, _READS_ATTR, None)
         if reads and reads(getattr(campaign, _CONFIG_ATTR, None) or {}, root, item):
             return None
@@ -149,13 +155,16 @@ def forge_waits(run: Run, doc: dict, rewrite: dict | None = None, lane: dict | N
         if bound is None:
             return None
         left = bound - time.time() - component.DEADLINE_MARGIN_S
-        a_forge = component.estimate(getattr(state, _LESSONS_ATTR, []), component.FORGE_KIND,
-                                     getattr(campaign, _CONFIG_ATTR, None))[0]
+        a_forge = component.estimate(
+            getattr(state, _LESSONS_ATTR, []), component.FORGE_KIND, getattr(campaign, _CONFIG_ATTR, None)
+        )[0]
         a_turn = component.estimate(getattr(state, _LESSONS_ATTR, []), component.ITERATION_KIND)[0]
         if a_turn <= left < a_forge:
-            return (f"{item['id']} is a forge of about {a_forge / _MINUTE_S:.0f} min, and {left / _MINUTE_S:.0f} min are left "
-                    f"before the {'hand-off time' if name == component.HANDOFF else 'deadline'}: it waits for the "
-                    f"next job, and the increments run")
+            return (
+                f"{item['id']} is a forge of about {a_forge / _MINUTE_S:.0f} min, and {left / _MINUTE_S:.0f} min are left "
+                f"before the {'hand-off time' if name == component.HANDOFF else 'deadline'}: it waits for the "
+                f"next job, and the increments run"
+            )
     except Exception:  # a rule that cannot be read holds nothing back
         _logger.debug("the rule that holds a forge for the next job was not read", exc_info=True)
         return None
@@ -172,11 +181,19 @@ def next_forge(campaign, state, root, doc: dict, nxt: int) -> dict | None:
     import copy
 
     from arbor import stages
+
     try:
-        if (mode(campaign, state) != TURNS or not doc or doc.get("phase") != _ACTIVE or directions.is_lane(doc)
-                or not forge_on(campaign, state) or not has_bar(state)):
+        if (
+            mode(campaign, state) != TURNS
+            or not doc
+            or doc.get("phase") != _ACTIVE
+            or directions.is_lane(doc)
+            or not forge_on(campaign, state)
+            or not has_bar(state)
+        ):
             return None
         from arbor.directions import revisit
+
         if revisit.armed(root, nxt):
             return None
         doc = copy.deepcopy(doc)
@@ -185,12 +202,16 @@ def next_forge(campaign, state, root, doc: dict, nxt: int) -> dict | None:
             return None
         found = {d["id"]: items for d, items in _ready(campaign, root, doc)}
         item = turn_item(rewrite, found[rewrite["id"]])
-        if (not item or item["stage"] not in stages.FORGED_STAGES
-                or not stages.forge_does(state, root, item["id"], view(rewrite, found[rewrite["id"]]))):
+        if (
+            not item
+            or item["stage"] not in stages.FORGED_STAGES
+            or not stages.forge_does(state, root, item["id"], view(rewrite, found[rewrite["id"]]))
+        ):
             return None
         if stages.forge_pinned(root, item["id"], item.get("attempts")):
             return None
         from arbor import forge
+
         reads = getattr(forge, _READS_ATTR, None)
         if reads and reads(getattr(campaign, _CONFIG_ATTR, None) or {}, root, item):
             return None
@@ -205,6 +226,7 @@ def _forge_reads():
     ``reads``); None where no forge is there."""
     try:
         from arbor import forge
+
         return getattr(forge, _READS_ATTR, None)
     except ImportError:
         return None
@@ -215,28 +237,35 @@ def _peer_item(state, root, entries: list[dict], grp: dict, rid: str) -> dict | 
     the forge still does, and not one whose own forged turn ran in this round (it is among the group's ``turned``).
     None otherwise."""
     from arbor import stages
+
     item = stages.next_item({"directions": entries})
     # Not one whose stage is the agent's: the forge gave it up, or a fork carried its forge directory from the
     # parent, where no forge starts.
-    if (not item or item["stage"] not in stages.FORGED_STAGES
-            or not stages.forge_does(state, root, item["id"], entries)):
+    if not item or item["stage"] not in stages.FORGED_STAGES or not stages.forge_does(state, root, item["id"], entries):
         return None
-    if rid in (grp.get("turned") or []) and (item["stage"] != stages.FORGED_STAGES[0]
-                                             or stages.forge_tried(state, item["id"])):
-        return None        # its turn in this round was a forge's own: it is not forged twice in a round
+    if rid in (grp.get("turned") or []) and (
+        item["stage"] != stages.FORGED_STAGES[0] or stages.forge_tried(state, item["id"])
+    ):
+        return None  # its turn in this round was a forge's own: it is not forged twice in a round
     return item
 
 
 def _peer_card(item: dict, entries: list[dict], task) -> dict:
     """What a forge is given of a peer's item: the item with its plan's gate and its ``forge_task``."""
     from arbor import stages
+
     spec = item["spec"]
     # With the rewrite's first SNR bar, as its own turn's forge is given it (arbor/stages/ ``rewrite_snr_db``).
     carried = stages.rewrite_snr_db([e.get("spec") for e in entries if isinstance(e.get("spec"), dict)])
-    return {"id": item["id"], "stage": item["stage"], "after": item["after"], "title": spec.get("title"),
-            **{k: spec[k] for k in ("gate", "stop", "attempts") if spec.get(k) is not None},
-            **({} if carried is None else {"rewrite_snr_db": carried}),
-            "forge_task": task}
+    return {
+        "id": item["id"],
+        "stage": item["stage"],
+        "after": item["after"],
+        "title": spec.get("title"),
+        **{k: spec[k] for k in ("gate", "stop", "attempts") if spec.get(k) is not None},
+        **({} if carried is None else {"rewrite_snr_db": carried}),
+        "forge_task": task,
+    }
 
 
 def wave_peers(campaign, state, root, lane: dict, config: dict | None = None) -> list[dict]:
@@ -249,6 +278,7 @@ def wave_peers(campaign, state, root, lane: dict, config: dict | None = None) ->
     left to its own turn: it needs no card ahead of time. Each is what a forge is given: the item with its plan's
     gate and its ``forge_task``. [] outside a group's turn."""
     from arbor import stages
+
     will_read = _forge_reads()
     config = config if config is not None else (getattr(campaign, _CONFIG_ATTR, None) or {})
     parked = (lane or {}).get("parked") or {}
@@ -293,6 +323,7 @@ def keeps_lane(campaign, state, rewrite: dict, items: list[dict] | None) -> bool
     one designs a kernel over many turns, as without a forge. A rewrite's first turn is not the cadence's
     (``_due``): it is due in the round its plan was written."""
     from arbor import stages
+
     state_of = rewrite.get("lane_state") or {}
     if not state_of or not forge_on(campaign, state):
         return False
@@ -308,9 +339,13 @@ def keeps_lane(campaign, state, rewrite: dict, items: list[dict] | None) -> bool
     # A plan with no S3 (a forged S2, then the tree stage or the A/B): what the forge left is as unread and
     # unserved there, and the stage after it is no more the agent's to design.
     item = turn_item(rewrite, items)
-    return (item is not None and item["stage"] not in GROUP_STAGES
-            and any(isinstance(e, dict) and e.get("stage") in stages.FORGED_STAGES and e.get("status") == _DONE
-                    for e in entries))
+    return (
+        item is not None
+        and item["stage"] not in GROUP_STAGES
+        and any(
+            isinstance(e, dict) and e.get("stage") in stages.FORGED_STAGES and e.get("status") == _DONE for e in entries
+        )
+    )
 
 
 def _due(campaign, state, doc: dict, rewrite: dict, items: list[dict] | None = None) -> tuple[bool, int | None]:
@@ -321,11 +356,11 @@ def _due(campaign, state, doc: dict, rewrite: dict, items: list[dict] | None = N
         return True, None
     limit = count(ITERATIONS, campaign, state)
     if past_s3(((rewrite.get("lane_state") or {}).get("directions") or {}).values()):
-        limit = None              # past S3: until its items are judged
+        limit = None  # past S3: until its items are judged
     if not rewrite.get("lane_state"):
-        return True, limit        # the round the plan was written in: its first item is its census
+        return True, limit  # the round the plan was written in: its first item is its census
     if keeps_lane(campaign, state, rewrite, items):
-        return True, limit        # a forge's rewrite, once started, is not paced
+        return True, limit  # a forge's rewrite, once started, is not paced
     last = record.get("last_end")
     since = state.iteration - int(last) if isinstance(last, int) else count(EVERY, campaign, state)
     return since >= count(EVERY, campaign, state), limit

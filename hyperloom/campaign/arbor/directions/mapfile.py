@@ -36,21 +36,38 @@ _logger = logging.getLogger("arbor.directions")
 
 # ── the file ──────────────────────────────────────────────────────────────────
 
+
 def map_path(root) -> Path:
     return Path(root) / FILE
 
 
 def new_doc() -> dict:
-    return {"version": VERSION, "map_round": 0, "phase": _BOOTSTRAP, "phase_iters": 0,
-            "round_started": None, "added_this_round": 0, "pending": None,
-            "directions": [], "rounds": [], "events": [], "unmapped_ids": [], "stop": None,
-            # Wall clocks: the round's and the phase's start (epoch seconds), and the
-            # iterations' own wall time in this round (each gate row's wall_s).
-            "round_started_ts": None, "phase_started_ts": time.time(), "round_wall_s": 0.0,
-            # "lane": one direction's plan, run as a lane of its own (the module's docstring), with
-            # its run, round and plan in "lane"; what its agent adds goes to "proposals",
-            # and its DIRECTION closes wait in "pending_closes" for their iteration's verdict.
-            "scope": "campaign", "lane": None, "proposals": [], "pending_closes": []}
+    return {
+        "version": VERSION,
+        "map_round": 0,
+        "phase": _BOOTSTRAP,
+        "phase_iters": 0,
+        "round_started": None,
+        "added_this_round": 0,
+        "pending": None,
+        "directions": [],
+        "rounds": [],
+        "events": [],
+        "unmapped_ids": [],
+        "stop": None,
+        # Wall clocks: the round's and the phase's start (epoch seconds), and the
+        # iterations' own wall time in this round (each gate row's wall_s).
+        "round_started_ts": None,
+        "phase_started_ts": time.time(),
+        "round_wall_s": 0.0,
+        # "lane": one direction's plan, run as a lane of its own (the module's docstring), with
+        # its run, round and plan in "lane"; what its agent adds goes to "proposals",
+        # and its DIRECTION closes wait in "pending_closes" for their iteration's verdict.
+        "scope": "campaign",
+        "lane": None,
+        "proposals": [],
+        "pending_closes": [],
+    }
 
 
 def is_lane(doc: dict | None) -> bool:
@@ -107,9 +124,19 @@ def deal_into_lane(root, doc: dict, entries: list[dict], at: int) -> list[str]:
     have = {d.get("id") for d in doc.get("directions") or []}
     new = [e for e in entries if e.get("id") not in have]
     for e in new:
-        doc["directions"].append({**e, "status": OPEN, "why": e.get("why", ""), "added_at": at, "closed_at": None,
-                                  **first_seen(e["id"], at, doc.get("map_round")),
-                                  "worked": [], "keeps": [], "flagged": False})
+        doc["directions"].append(
+            {
+                **e,
+                "status": OPEN,
+                "why": e.get("why", ""),
+                "added_at": at,
+                "closed_at": None,
+                **first_seen(e["id"], at, doc.get("map_round")),
+                "worked": [],
+                "keeps": [],
+                "flagged": False,
+            }
+        )
     if new:
         lane = doc.get("lane") or {}
         lane["direction"] = f"{len(doc['directions'])} directions"
@@ -176,9 +203,11 @@ def save(root, doc: dict) -> None:
 def policy_value(name: str, campaign=None, state=None, cast=int, default=None):
     """A policy knob: the live config's policy, then the pack's, then the session's, then ``default``. A value
     ``cast`` cannot read is skipped."""
-    for src in ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy"),
-                getattr(getattr(campaign, "pack", None), "policy", None),
-                getattr(state, "policy", None)):
+    for src in (
+        (getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy"),
+        getattr(getattr(campaign, "pack", None), "policy", None),
+        getattr(state, "policy", None),
+    ):
         v = src.get(name) if isinstance(src, dict) else getattr(src, name, None)
         if v is not None:
             try:
@@ -200,6 +229,7 @@ def enabled(campaign, state=None) -> bool:
     try:
         from arbor import lifecycle
         from arbor.pack.loader import agent_skills
+
         pack = campaign.pack
         plan = lifecycle.declared(campaign)
         if plan is not None:
@@ -222,11 +252,12 @@ def current(campaign, state=None) -> dict | None:
         return None
     doc, _ = load(root)
     if is_lane(doc):
-        return doc   # seeded on purpose: on whatever the pack's skills and workload
+        return doc  # seeded on purpose: on whatever the pack's skills and workload
     return doc if enabled(campaign, state) else None
 
 
 # ── the state of the map ──────────────────────────────────────────────────────
+
 
 def exhausted(doc: dict) -> bool:
     dirs = doc.get("directions") or []

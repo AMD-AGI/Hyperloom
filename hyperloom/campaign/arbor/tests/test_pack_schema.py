@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import re
@@ -32,7 +33,7 @@ def _pack(tmp_path: Path, edit=None, first: str | None = None) -> Path:
     if not (root / ".claude" / "skills").exists():
         (root / ".claude" / "skills").symlink_to(ROOT / ".claude" / "skills", target_is_directory=True)
     doc = yaml.safe_load((target / "pack.yaml").read_text())
-    doc.pop(schema.SCHEMA_KEY, None)    # the copy states no schema until ``first`` gives it one
+    doc.pop(schema.SCHEMA_KEY, None)  # the copy states no schema until ``first`` gives it one
     if edit:
         edit(doc)
     if first is not None:
@@ -46,6 +47,7 @@ def _kinds(report: schema.Report) -> list[str]:
 
 
 # ── one list of keys ─────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_loader_reads_no_key_the_definition_lacks():
     source = (ROOT / "arbor" / "pack" / "loader.py").read_text()
@@ -70,14 +72,56 @@ def test_no_module_reads_a_measurement_key_the_definition_lacks():
     assert read and not missing, f"give arbor/pack/schema.py a Key for {missing}"
 
 
+def _named_problems(source: str) -> set[str]:
+    """The kind of every problem a loader's source names: the first element of each tuple it appends, lists or
+    builds a list of (``x.append(("kind", ...))``, ``[("kind", ...)]``, ``[("kind", ...) for ...]``). Read from the
+    syntax tree and not from the text: how a call is laid over its lines is not what is held here."""
+    named = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "append":
+            held = node.args
+        elif isinstance(node, ast.List):
+            held = node.elts
+        elif isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+            held = [node.elt]
+        else:
+            continue
+        for each in held:
+            first = each.elts[0] if isinstance(each, ast.Tuple) and each.elts else None
+            if (
+                isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and re.fullmatch(r"[a-z_.]+", first.value)
+            ):
+                named.add(first.value)
+    return named
+
+
+def test_a_problem_is_read_from_the_loader_however_its_call_is_laid():
+    """A made loader: a kind appended, listed and built into a list, each on one line and over several."""
+    made = (
+        'problems.append(("one.a", message))\n'
+        "problems.append(\n    (\n        'one.b',\n        message,\n    )\n)\n"
+        'found = [("two.a", m)]\n'
+        'found += [\n    ("two.b", m),\n    ("two.c", m),\n]\n'
+        'shape = [("three.a", e) for e in errors]\n'
+        'shape = [\n    (\n        "three.b",\n        e,\n    )\n    for e in errors\n]\n'
+        'table = {"not.a": ("not.b", 1)}\n'
+        'other = ("not.c", 2)\n'
+    )
+    assert _named_problems(made) == {"one.a", "one.b", "two.a", "two.b", "two.c", "three.a", "three.b"}
+
+
 def test_every_problem_the_loader_names_is_a_kind_and_every_kind_has_a_type():
-    source = (ROOT / "arbor" / "pack" / "loader.py").read_text()
-    named = set(re.findall(r"""(?:\(\(|\[\()\s*["']([a-z_.]+)["'],""", source))   # append(("kind", ... and [("kind", ...
-    assert {"knowledge.dir", "dir.results", "retired.plugins", "lifecycle.skill"} <= named
+    named = _named_problems((ROOT / "arbor" / "pack" / "loader.py").read_text(encoding="utf-8"))
+    # One of each form the loader writes a problem in: appended, listed, built into a list.
+    assert {"knowledge.dir", "dir.results", "retired.plugins", "lifecycle.skill", "component.unknown"} <= named
     assert not named - set(schema.KINDS), sorted(named - set(schema.KINDS))
     assert all(kind.type in schema.TYPES for kind in schema.KINDS.values())
-    assert all(set(kind.answers()) | set(kind.today) <= {schema.REFUSED, schema.WARNING, schema.SILENT, schema.ERROR}
-               for kind in schema.KINDS.values())
+    assert all(
+        set(kind.answers()) | set(kind.today) <= {schema.REFUSED, schema.WARNING, schema.SILENT, schema.ERROR}
+        for kind in schema.KINDS.values()
+    )
 
 
 def test_validate_pack_says_what_pack_problems_says(tmp_path):
@@ -94,20 +138,24 @@ def test_validate_pack_says_what_pack_problems_says(tmp_path):
 
 # ── the stated schema ────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_pack_that_states_the_current_schema_first_and_lacks_nothing_has_no_finding(tmp_path):
     report = schema.check(_pack(tmp_path, first=schema.ID))
     assert report.findings == [] and report.stated == schema.ID and report.read_as == schema.CURRENT
     assert report.doc()["ok"] == {schema.COMPONENT: True, schema.STANDALONE: True}
 
 
-@pytest.mark.parametrize("stated, kind, answer", [
-    (None, "schema.missing", schema.WARNING),
-    (f"{schema.NAME}/{schema.CURRENT - 1}", "schema.older", schema.WARNING),
-    (f"{schema.NAME}/{schema.CURRENT + 1}", "schema.future", schema.REFUSED),
-    ("3", "schema.malformed", schema.REFUSED),
-    (3, "schema.malformed", schema.REFUSED),
-    ("arbor.pack/v3", "schema.malformed", schema.REFUSED),
-])
+@pytest.mark.parametrize(
+    "stated, kind, answer",
+    [
+        (None, "schema.missing", schema.WARNING),
+        (f"{schema.NAME}/{schema.CURRENT - 1}", "schema.older", schema.WARNING),
+        (f"{schema.NAME}/{schema.CURRENT + 1}", "schema.future", schema.REFUSED),
+        ("3", "schema.malformed", schema.REFUSED),
+        (3, "schema.malformed", schema.REFUSED),
+        ("arbor.pack/v3", "schema.malformed", schema.REFUSED),
+    ],
+)
 def test_the_stated_schema_gets_one_of_three_answers(tmp_path, stated, kind, answer):
     report = schema.check(_pack(tmp_path, first=stated))
     found = [f for f in report.findings if f.kind.startswith("schema.")]
@@ -122,6 +170,7 @@ def test_a_schema_that_is_not_the_first_key_is_said(tmp_path):
 
 
 # ── keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_key_arbor_does_not_know_is_a_warning_with_the_nearest_name(tmp_path):
     def edit(doc):
@@ -140,9 +189,18 @@ def test_a_key_arbor_does_not_know_is_a_warning_with_the_nearest_name(tmp_path):
     assert all(f.answer(mode) == schema.WARNING for f in found.values() for mode in schema.MODES)
 
 
-@pytest.mark.parametrize("path", ["description", "objective.unit", "objective.measurement.threshold_rel",
-                                  "objective.measurement.noise_band_pct", "validator.protected", "constraints",
-                                  "policy.accuracy_gate"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "description",
+        "objective.unit",
+        "objective.measurement.threshold_rel",
+        "objective.measurement.noise_band_pct",
+        "validator.protected",
+        "constraints",
+        "policy.accuracy_gate",
+    ],
+)
 def test_each_critical_key_missing_is_a_warning_that_says_what_arbor_does_without_it(tmp_path, path):
     def edit(doc):
         here = doc
@@ -162,11 +220,12 @@ def test_a_pack_that_says_nothing_about_its_skills_is_refused_once_it_states_its
     def nothing(doc):
         doc.pop("skills", None)
         doc.pop("lifecycle", None)
-        doc["policy"]["accuracy_gate"] = False      # an explicit false is a statement: no finding for it
+        doc["policy"]["accuracy_gate"] = False  # an explicit false is a statement: no finding for it
 
     stamped = schema.check(_pack(tmp_path / "a", nothing, first=schema.ID))
     assert [(f.kind, f.type, f.key) for f in stamped.findings] == [
-        ("skills.not_provided", schema.UNDECIDED, "lifecycle.load")]
+        ("skills.not_provided", schema.UNDECIDED, "lifecycle.load")
+    ]
     assert all(stamped.refused(mode) for mode in schema.MODES)
     assert "lifecycle: {load: []}" in stamped.findings[0].fix, "the two ways out: load them, or state the absence"
     assert schema.skills_stated({}) == schema.NOT_PROVIDED
@@ -200,12 +259,13 @@ def test_the_accuracy_gate_is_critical_for_a_serving_workload_only(tmp_path):
 
 
 def test_keys_and_files_nothing_reads_are_said(tmp_path):
-    pack = _pack(tmp_path, lambda doc: doc["objective"]["measurement"].update(noise_floor="measured"),
-                 first=schema.ID)
+    pack = _pack(tmp_path, lambda doc: doc["objective"]["measurement"].update(noise_floor="measured"), first=schema.ID)
     (pack / "roadmap.yaml").write_text("directions: []\n")
     report = schema.check(pack)
     assert sorted((f.kind, f.key) for f in report.findings) == [
-        ("file.unread", "roadmap.yaml"), ("key.unread", "objective.measurement.noise_floor")]
+        ("file.unread", "roadmap.yaml"),
+        ("key.unread", "objective.measurement.noise_floor"),
+    ]
     assert {f.type for f in report.findings} == {schema.UNREAD}
 
 
@@ -216,11 +276,13 @@ def test_count_is_an_alias_of_bench_repeats_which_wins_and_the_config_comes_befo
     assert schema.bench_repeats({"count": 3}, {"bench_repeats": 4}) == 4, "a config's repeats before a pack's alias"
     assert schema.bench_repeats({"bench_repeats": 2}, {"bench_repeats": 4}) == 2
     assert schema.bench_repeats({"count": "x", "bench_repeats": 0}) == 1
-    same = _pack(tmp_path / "a", lambda doc: doc["objective"]["measurement"].update(count=2, bench_repeats=2),
-                 first=schema.ID)
+    same = _pack(
+        tmp_path / "a", lambda doc: doc["objective"]["measurement"].update(count=2, bench_repeats=2), first=schema.ID
+    )
     assert _kinds(schema.check(same)) == []
-    differ = _pack(tmp_path / "b", lambda doc: doc["objective"]["measurement"].update(count=2, bench_repeats=1),
-                   first=schema.ID)
+    differ = _pack(
+        tmp_path / "b", lambda doc: doc["objective"]["measurement"].update(count=2, bench_repeats=1), first=schema.ID
+    )
     found = schema.check(differ).findings
     assert [(f.kind, f.key) for f in found] == [("key.alias", "objective.measurement.count")]
     assert "which wins" in found[0].message and found[0].answer(schema.STANDALONE) == schema.WARNING
@@ -228,8 +290,11 @@ def test_count_is_an_alias_of_bench_repeats_which_wins_and_the_config_comes_befo
 
 def test_a_tool_is_a_path_in_the_pack_that_must_be_there_or_a_command(tmp_path):
     def edit(doc):
-        doc["tools"] = {"bench": "validator/bench.sh", "gone": "eval/none.py",
-                        "profile": "python3 -m some.module --flag"}
+        doc["tools"] = {
+            "bench": "validator/bench.sh",
+            "gone": "eval/none.py",
+            "profile": "python3 -m some.module --flag",
+        }
 
     found = schema.check(_pack(tmp_path, edit, first=schema.ID)).findings
     assert [(f.kind, f.key) for f in found] == [("tools.missing", "tools.gone")]
@@ -237,12 +302,12 @@ def test_a_tool_is_a_path_in_the_pack_that_must_be_there_or_a_command(tmp_path):
 
 def test_a_start_is_refused_or_warned_by_the_finding_s_type_in_its_mode(tmp_path):
     def edit(doc):
-        doc["objective"]["kind"] = "guess"          # unrunnable
-        doc["mystery"] = 1                          # unknown
-        doc["component"] = {"later": True}          # a component key that is not built
+        doc["objective"]["kind"] = "guess"  # unrunnable
+        doc["mystery"] = 1  # unknown
+        doc["component"] = {"later": True}  # a component key that is not built
 
-    pack = _pack(tmp_path, edit)                    # and it states no schema
-    (pack / "notes").mkdir()                        # a directory Arbor does not know
+    pack = _pack(tmp_path, edit)  # and it states no schema
+    (pack / "notes").mkdir()  # a directory Arbor does not know
     for mode in schema.MODES:
         refused, warnings = schema.start(pack, mode)
         assert refused == ["unknown objective.kind: 'guess'"], mode
@@ -264,8 +329,14 @@ def test_the_start_asks_the_pack_s_check_in_both_modes(tmp_path, monkeypatch):
 
     pack = _pack(tmp_path, edit, first=schema.ID)
     (pack / "notes").mkdir()
-    campaign = loader.Campaign(pack=loader.load_pack(pack), config={"pack": "probe"}, identity="", goal="",
-                               space={}, session_root=tmp_path / "session")
+    campaign = loader.Campaign(
+        pack=loader.load_pack(pack),
+        config={"pack": "probe"},
+        identity="",
+        goal="",
+        space={},
+        session_root=tmp_path / "session",
+    )
     refused, warnings = master._pack_answers(campaign)
     assert refused == ["bench script not found: validator/none.sh"], "standalone refuses what cannot run"
     assert any("notes/" in w for w in warnings)
@@ -332,7 +403,7 @@ def test_a_link_to_a_pack_is_its_second_name_and_not_a_second_pack(tmp_path):
     for name in ("b-pack", "a-pack"):
         (tmp_path / "packs" / name).mkdir(parents=True)
         (tmp_path / "packs" / name / schema.MANIFEST).write_text("name: x\n")
-    (tmp_path / "packs" / "notes").mkdir()                      # no manifest: not a pack
+    (tmp_path / "packs" / "notes").mkdir()  # no manifest: not a pack
     try:
         (tmp_path / "packs" / "a_pack").symlink_to("a-pack", target_is_directory=True)
     except OSError:
@@ -350,7 +421,9 @@ def test_every_pack_in_the_tree_can_be_checked_and_none_is_unreadable():
         assert all(f.kind in schema.KINDS for f in report.findings), pack.name
         assert not [f for f in report.findings if f.type == schema.UNREADABLE], pack.name
         assert not [f for f in report.findings if f.kind in ("key.unknown", "key.type")], (
-            pack.name, [f.message for f in report.findings if f.kind in ("key.unknown", "key.type")])
+            pack.name,
+            [f.message for f in report.findings if f.kind in ("key.unknown", "key.type")],
+        )
 
 
 def test_the_command_prints_the_findings_as_text_and_as_json_and_the_table_lists_every_kind():

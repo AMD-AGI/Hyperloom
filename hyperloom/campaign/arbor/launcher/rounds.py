@@ -104,7 +104,7 @@ _TARGET_DECIMALS = 5
 
 FILE = "round_end.json"
 STOP_FILE = "ROUND_STOP.md"
-STOP_PREFIX = "round-stop:"   # never "chunk-timer": a cluster launcher's chunk library deletes those
+STOP_PREFIX = "round-stop:"  # never "chunk-timer": a cluster launcher's chunk library deletes those
 ENV_HOOK = "ARBOR_ROUND_AB"
 TRIGGERS = (_TARGET, "map")
 #: A round end's own reading of the kept tree (Arbor's own, at a closed map): no base arm, nothing to confirm.
@@ -114,10 +114,10 @@ VERDICTS = (_CONFIRMED, "not_confirmed", _INCOMPLETE, READING)
 FULL = "full"
 
 KNOBS = {
-    "round_target_ratio": 1.40,   # the next target, as a ratio over the A/B bar
-    "round_ab_minutes": 150,      # time an A/B needs; less left before a chunk's switch hands off
-    "round_ab_attempts": _THREE,       # incomplete A/Bs before the round end stops for the operator
-    "round_reading_band_pct": 25.0,   # a reading better than the bar by more than this is no second reading of it
+    "round_target_ratio": 1.40,  # the next target, as a ratio over the A/B bar
+    "round_ab_minutes": 150,  # time an A/B needs; less left before a chunk's switch hands off
+    "round_ab_attempts": _THREE,  # incomplete A/Bs before the round end stops for the operator
+    "round_reading_band_pct": 25.0,  # a reading better than the bar by more than this is no second reading of it
 }
 
 #: Why a round end's measurement was set aside and moved no bar (the ``ROUND_AB`` row's and the end's ``aside``):
@@ -174,8 +174,10 @@ def log(msg: str) -> None:
 
 
 def knob(name: str, campaign=None) -> float:
-    for src in ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
-                (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {})):
+    for src in (
+        (getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
+        (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {}),
+    ):
         if isinstance(src, dict) and name in src:
             try:
                 return float(src[name])
@@ -207,7 +209,7 @@ def off(campaign=None) -> bool:
 def _pair_minutes(campaign) -> float | None:
     """The time one measured pair of the built-in A/B takes, from the bench time the pack declares
     (``measurement.bench_minutes``): two arms, each a server start and a bench. None when the pack declares none."""
-    meas = ((getattr(getattr(campaign, _PACK_ATTR, None), "objective", None) or {}).get("measurement") or {})
+    meas = (getattr(getattr(campaign, _PACK_ATTR, None), "objective", None) or {}).get("measurement") or {}
     bench = meas.get("bench_minutes")
     if isinstance(bench, bool) or not isinstance(bench, (int, float)) or bench <= 0:
         return None
@@ -225,7 +227,8 @@ def builtin(campaign=None) -> list[str] | None:
     if not (path and config.get("workspace_root") and config.get("bench_script")):
         return None
     from arbor import component
-    if component.server_on_host(config):     # Arbor's own A/B serves in a container (arbor/ab.py)
+
+    if component.server_on_host(config):  # Arbor's own A/B serves in a container (arbor/ab.py)
         return None
     cmd = [sys.executable, "-m", "arbor.ab", "--config", str(path), "--out", "{out}", "--deadline", "{deadline}"]
     pair = _pair_minutes(campaign)
@@ -234,8 +237,10 @@ def builtin(campaign=None) -> list[str] | None:
     from types import SimpleNamespace
 
     from arbor.measure import accuracy
-    policy = SimpleNamespace(accuracy_gate=bool((getattr(campaign.pack, _POLICY_ATTR, None) or {})
-                                                .get("accuracy_gate", False)))
+
+    policy = SimpleNamespace(
+        accuracy_gate=bool((getattr(campaign.pack, _POLICY_ATTR, None) or {}).get("accuracy_gate", False))
+    )
     if not accuracy.gsm8k_workload(config, policy)[0]:
         cmd.append("--no-gsm8k")
     return cmd
@@ -251,6 +256,7 @@ def hook(campaign=None):
     node. None too when the config says ``"round_ab": false``.
     """
     from arbor import component
+
     if campaign is not None and component.host_gates(campaign):
         return None
     if off(campaign):
@@ -286,8 +292,10 @@ def ab_minutes(campaign=None, trigger: str | None = None) -> float:
     arm, half a pair of a pack that declares its bench time, else a third of the A/B's."""
     reading = form(campaign, trigger) == READING
     pair = _pair_minutes(campaign) if is_builtin(campaign) else None
-    for src in ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
-                (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {})):
+    for src in (
+        (getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
+        (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {}),
+    ):
         if isinstance(src, dict) and "round_ab_minutes" in src:
             return knob(_AB_MINUTES_KNOB, campaign) / (_READING_THIRD if reading else 1)
     if reading:
@@ -300,14 +308,17 @@ def ab_from(campaign=None) -> str:
     """Where ``ab_minutes`` has an A/B's time from: ``stated`` (``round_ab_minutes`` in the config's or the pack's
     policy), ``declared`` (the bench time the pack declares, for Arbor's own A/B), or ``default`` (the knob's
     default, which nothing of this campaign states or measured: a guess)."""
-    for src in ((getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
-                (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {})):
+    for src in (
+        (getattr(campaign, _CONFIG_ATTR, None) or {}).get("policy") or {},
+        (getattr(getattr(campaign, _PACK_ATTR, None), _POLICY_ATTR, None) or {}),
+    ):
         if isinstance(src, dict) and "round_ab_minutes" in src:
             return "stated"
     return "declared" if is_builtin(campaign) and _pair_minutes(campaign) else "default"
 
 
 # ── state ──────────────────────────────────────────────────────────────────────
+
 
 def path(root) -> Path:
     return Path(root) / FILE
@@ -357,8 +368,15 @@ def request(root, state, trigger: str, detail: str, map_round: int | None = None
     if doc.get("pending"):
         return False
     n = len(doc["ends"]) + 1
-    doc["pending"] = {"end": n, "trigger": trigger, "detail": detail, "map_round": map_round,
-                      "requested_at": state.iteration, "ts": time.time(), "attempts": []}
+    doc["pending"] = {
+        "end": n,
+        "trigger": trigger,
+        "detail": detail,
+        "map_round": map_round,
+        "requested_at": state.iteration,
+        "ts": time.time(),
+        "attempts": [],
+    }
     doc["stop"] = None
     save(root, doc)
     _annotate(state, n, "requested", f"round end {n} ({trigger}): {detail}")
@@ -367,12 +385,22 @@ def request(root, state, trigger: str, detail: str, map_round: int | None = None
 
 
 def _annotate(state, n: int, phase: str, change: str, **extra) -> None:
-    state.lessons.append({"iteration": state.iteration, "decision": "ROUND_END", "round_end": n,
-                          "phase": phase, "change": change, "tier": getattr(state, _TIER_ATTR, None),
-                          "ts": time.time(), **extra})
+    state.lessons.append(
+        {
+            "iteration": state.iteration,
+            "decision": "ROUND_END",
+            "round_end": n,
+            "phase": phase,
+            "change": change,
+            "tier": getattr(state, _TIER_ATTR, None),
+            "ts": time.time(),
+            **extra,
+        }
+    )
 
 
 # ── the A/B ────────────────────────────────────────────────────────────────────
+
 
 def out_dir(root, n: int, attempt: int = 1) -> Path:
     job = os.environ.get("SLURM_JOB_ID", "local")
@@ -388,6 +416,7 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
     (kind ``command``, ``round_ab``).
     """
     from arbor.measure import commands
+
     doc = load(root)
     pend = doc.get("pending")
     if not pend:
@@ -402,12 +431,17 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
     out.mkdir(parents=True)
     t0 = time.time()
     if form(campaign, pend.get("trigger")) == READING:
-        cmd = [*cmd, "--reading"]            # Arbor's own, at a closed map: the kept tree once more, no base arm
+        cmd = [*cmd, "--reading"]  # Arbor's own, at a closed map: the kept tree once more, no base arm
     values = {"out": str(out), "deadline": int(deadline)}
     filled = commands.fill_hook(cmd, values, say=log)
     if filled is None:
-        return {"verdict": _INCOMPLETE, "reason": f"the hook {cmd!r} is not a command (arbor/measure/commands.py FORMS)",
-                "out": str(out), "rc": None, "minutes": 0.0}
+        return {
+            "verdict": _INCOMPLETE,
+            "reason": f"the hook {cmd!r} is not a command (arbor/measure/commands.py FORMS)",
+            "out": str(out),
+            "rc": None,
+            "minutes": 0.0,
+        }
     left = commands.unfilled(filled, values)
     if left:
         log(f"the hook has {', '.join(left)}, not one of its placeholders ({', '.join(values)}): kept as written")
@@ -417,8 +451,12 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
         # Arbor's own A/B is this Arbor's: found wherever the campaign was started from.
         here = str(Path(__file__).resolve().parent.parent.parent)
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (here, os.environ.get("PYTHONPATH")) if p)}
-    ran = commands.run(filled, name="round_ab", session=root, process=commands.Process(
-        timeout=timeout_s or max(60.0, deadline - time.time() + 900), env=env))
+    ran = commands.run(
+        filled,
+        name="round_ab",
+        session=root,
+        process=commands.Process(timeout=timeout_s or max(60.0, deadline - time.time() + 900), env=env),
+    )
     rc = ran.rc
     if rc is None:
         rc, summary = -1, {"verdict": _INCOMPLETE, "reason": f"hook failed: {ran.error}"}
@@ -428,22 +466,28 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
         except (OSError, ValueError) as exc:
             summary = {"verdict": _INCOMPLETE, "reason": f"no summary.json (rc {rc}): {exc}"}
     if summary.get("verdict") not in VERDICTS:
-        summary = {**summary, "verdict": _INCOMPLETE,
-                   "reason": f"verdict {summary.get('verdict')!r} is not one of {VERDICTS}"}
+        summary = {
+            **summary,
+            "verdict": _INCOMPLETE,
+            "reason": f"verdict {summary.get('verdict')!r} is not one of {VERDICTS}",
+        }
     summary.update(out=str(out), rc=rc, minutes=round((time.time() - t0) / 60, 1))
     return summary
 
 
 def _attempt(summary: dict) -> dict:
     """What a pending round end keeps of one attempt's summary."""
-    return {k: summary.get(k) for k in ("verdict", "reason", "cause", _OUT, "rc", "minutes",
-                                        _ROUNDS, _GAIN, _NODE, "restore_failed")}
+    return {
+        k: summary.get(k)
+        for k in ("verdict", "reason", "cause", _OUT, "rc", "minutes", _ROUNDS, _GAIN, _NODE, "restore_failed")
+    }
 
 
 def _unmeasured(summary: dict, verdict) -> str | None:
     """What of a confirmed A/B or of a reading did not measure, in words; None when it measured, or when the
     verdict claims no measurement."""
     from arbor.ab import measured
+
     if verdict in (_CONFIRMED, READING) and not measured(summary.get("current_mean")):
         return "reading" if verdict == READING else "A/B's current mean"
     return None
@@ -476,8 +520,11 @@ def _no_booking_words(end: _End, which: str, limit: int) -> tuple[bool, str, str
     summary's own reason, which the caller puts between them."""
     n = end.pend["end"]
     if which == _TREE_NOT_BACK:
-        return True, f"round end {n}'s A/B could not put the campaign's tree back (", (
-            "); the container is not the session's tree")
+        return (
+            True,
+            f"round end {n}'s A/B could not put the campaign's tree back (",
+            ("); the container is not the session's tree"),
+        )
     if which == _SAME_AGAIN:
         return True, f"round end {n}'s A/B cannot be measured, and another attempt would end the same: ", ""
     if which == _AT_LIMIT:
@@ -513,13 +560,25 @@ def _confirmed_lesson(end: _End, c: _Confirmed, change: str) -> dict:
     """The state's row of a confirmed round end."""
     state, pend, summary = end.state, end.pend, end.summary
     return {
-        "iteration": state.iteration, "decision": _ROUND_AB, "round_end": pend["end"],
-        "trigger": pend["trigger"], "metric": c.new, "secondary": c.new_sec,
-        "bar_before": c.old, "secondary_before": c.old_sec, "base_mean": c.base,
-        "base_secondary_mean": c.base_sec, "baseline_before": c.old_base, "scale": 1.0,
-        "secondary_scale": 1.0, "gain": summary.get("gain"), "verdict": summary.get("verdict"),
+        "iteration": state.iteration,
+        "decision": _ROUND_AB,
+        "round_end": pend["end"],
+        "trigger": pend["trigger"],
+        "metric": c.new,
+        "secondary": c.new_sec,
+        "bar_before": c.old,
+        "secondary_before": c.old_sec,
+        "base_mean": c.base,
+        "base_secondary_mean": c.base_sec,
+        "baseline_before": c.old_base,
+        "scale": 1.0,
+        "secondary_scale": 1.0,
+        "gain": summary.get("gain"),
+        "verdict": summary.get("verdict"),
         "node": summary.get("node"),
-        "record": summary.get("out"), "target_after": c.target, "tier": getattr(state, _TIER_ATTR, None),
+        "record": summary.get("out"),
+        "target_after": c.target,
+        "tier": getattr(state, _TIER_ATTR, None),
         "ts": time.time(),
         "change": change,
     }
@@ -528,10 +587,31 @@ def _confirmed_lesson(end: _End, c: _Confirmed, change: str) -> dict:
 def _confirmed_record(end: _End, c: _Confirmed) -> dict:
     """The round ends' document's entry of a confirmed round end."""
     summary = end.summary
-    return {**end.pend, "verdict": summary.get("verdict"), "ab": {k: summary.get(k) for k in (
-        _METRIC, "base_mean", _CURRENT_MEAN, _GAIN, _ROUNDS, _NODE, _SECONDARY_METRIC,
-        "base_secondary_mean", _CURRENT_SECONDARY_MEAN, "gsm8k", _OUT, "digest")},
-        "bar_before": c.old, "bar_after": c.new, "target_after": c.target, "closed_ts": time.time()}
+    return {
+        **end.pend,
+        "verdict": summary.get("verdict"),
+        "ab": {
+            k: summary.get(k)
+            for k in (
+                _METRIC,
+                "base_mean",
+                _CURRENT_MEAN,
+                _GAIN,
+                _ROUNDS,
+                _NODE,
+                _SECONDARY_METRIC,
+                "base_secondary_mean",
+                _CURRENT_SECONDARY_MEAN,
+                "gsm8k",
+                _OUT,
+                "digest",
+            )
+        },
+        "bar_before": c.old,
+        "bar_after": c.new,
+        "target_after": c.target,
+        "closed_ts": time.time(),
+    }
 
 
 def apply(campaign, state, root, summary: dict) -> str:
@@ -547,8 +627,11 @@ def apply(campaign, state, root, summary: dict) -> str:
         # half it halved the bar. A confirmed A/B whose current mean is missing, None or not a number has nothing
         # to set the bar to (booking it raised, and nothing was saved). Either is an A/B that did not complete,
         # attempted again within the limit.
-        summary = {**summary, "verdict": _INCOMPLETE,
-                   "reason": f"the {what} did not measure ({summary.get('metric')} {summary.get('current_mean')})"}
+        summary = {
+            **summary,
+            "verdict": _INCOMPLETE,
+            "reason": f"the {what} did not measure ({summary.get('metric')} {summary.get('current_mean')})",
+        }
         verdict = _INCOMPLETE
     pend["attempts"].append(_attempt(summary))
     end = _End(state, root, doc, pend, summary, campaign)
@@ -572,19 +655,28 @@ def apply(campaign, state, root, summary: dict) -> str:
 
     metric = summary.get("metric")
     gain = summary.get("gain")
-    text = (f"A/B on {summary.get('node')} ({summary.get('rounds')} measured rounds): {metric} base "
-            f"{summary.get('base_mean')} vs current {summary.get('current_mean')} "
-            f"({100 * gain:+.2f}%)" if isinstance(gain, (int, float)) else f"A/B: {summary}")
+    text = (
+        f"A/B on {summary.get('node')} ({summary.get('rounds')} measured rounds): {metric} base "
+        f"{summary.get('base_mean')} vs current {summary.get('current_mean')} "
+        f"({100 * gain:+.2f}%)"
+        if isinstance(gain, (int, float))
+        else f"A/B: {summary}"
+    )
     if verdict == "not_confirmed":
         save(root, doc)
-        return stop(state, root, f"round end {n}'s A/B did not confirm the gain: {text}; "
-                                 f"{summary.get('reason', '')}".rstrip("; "))
+        return stop(
+            state,
+            root,
+            f"round end {n}'s A/B did not confirm the gain: {text}; {summary.get('reason', '')}".rstrip("; "),
+        )
 
     c = _raise_bars(end)
-    change = (f"round end {n} ({pend['trigger']}) confirmed. {text}. On this node the bar "
-              f"is now the current tree's A/B mean {c.new} (was {c.old}) and the baseline the "
-              f"base tree's {c.base} (was {c.old_base}); the chained scale restarts here. "
-              f"Next target {c.target.get(metric)} ({c.ratio:g}x).")
+    change = (
+        f"round end {n} ({pend['trigger']}) confirmed. {text}. On this node the bar "
+        f"is now the current tree's A/B mean {c.new} (was {c.old}) and the baseline the "
+        f"base tree's {c.base} (was {c.old_base}); the chained scale restarts here. "
+        f"Next target {c.target.get(metric)} ({c.ratio:g}x)."
+    )
     state.lessons.append(_confirmed_lesson(end, c, change))
     doc["ends"].append(_confirmed_record(end, c))
     doc["pending"] = None
@@ -602,12 +694,14 @@ def campaign_point(lessons, campaign=None) -> dict:
     With the campaign, also ``num_prompts``: what its benches are told (arbor/execute/bench.py ``point_env``),
     since no row keeps it."""
     from arbor.measure import scope as _scope
+
     point: dict = {}
     config = getattr(campaign, _CONFIG_ATTR, None)
     if isinstance(config, dict):
         try:
             from arbor import secret_env
             from arbor.execute.bench import point_env
+
             told = _scope._int(point_env(config, secret_env.plain(config.get("server_env") or {})).get("NUM_PROMPTS"))
             if told:
                 point["num_prompts"] = told
@@ -618,7 +712,7 @@ def campaign_point(lessons, campaign=None) -> dict:
             continue
         read = row.get("metric")
         if isinstance(read, bool) or not isinstance(read, (int, float)) or not read > 0:
-            continue                     # its bench did not run: its scope is the config's word, not a bench's
+            continue  # its bench did not run: its scope is the config's word, not a bench's
         for key in _scope.POINT:
             if key not in point and row["scope"].get(key) is not None:
                 point[key] = row["scope"][key]
@@ -657,6 +751,7 @@ def aside(state, summary: dict, campaign=None) -> tuple[str, str] | None:
       the bar by more than ``round_reading_band_pct``, which two readings of one tree are not. One that is worse
       still joins: a bar its own tree cannot reproduce read high."""
     from arbor.measure import scope as _scope
+
     lessons = getattr(state, "lessons", None) or []
     off = _scope.point_differs(summary.get("point"), campaign_point(lessons, campaign))
     if off:
@@ -667,15 +762,19 @@ def aside(state, summary: dict, campaign=None) -> tuple[str, str] | None:
     if not isinstance(old, (int, float)) or isinstance(old, bool) or not old or not isinstance(reading, (int, float)):
         return None
     if not bar_is_kept_tree(lessons):
-        return BAR_NOT_KEPT_TREE, (f"the bar, {old}, is not a reading of the kept tree: the KEEPs since it was set "
-                                   "were frontier points, which move no bar")
+        return BAR_NOT_KEPT_TREE, (
+            f"the bar, {old}, is not a reading of the kept tree: the KEEPs since it was set "
+            "were frontier points, which move no bar"
+        )
     band = knob("round_reading_band_pct", campaign)
     better = (old - reading) if getattr(state, "metric_direction", "max") == "min" else (reading - old)
     pct = 100.0 * better / abs(old)
     if band > 0 and pct > band:
-        return OUT_OF_BAND, (f"it is {pct:.1f}% better than the bar, {old}: more than the {band:g}% two readings of "
-                             "one tree differ by (`round_reading_band_pct`), so it is not a second reading of what "
-                             "the bar measured")
+        return OUT_OF_BAND, (
+            f"it is {pct:.1f}% better than the bar, {old}: more than the {band:g}% two readings of "
+            "one tree differ by (`round_reading_band_pct`), so it is not a second reading of what "
+            "the bar measured"
+        )
     return None
 
 
@@ -699,25 +798,60 @@ def _aside_lesson(end: _End, code: str, stood: _Standing, target_after, said: st
     state, pend, summary = end.state, end.pend, end.summary
     judged = summary.get("verdict")
     return {
-        "iteration": state.iteration, "decision": _ROUND_AB, "round_end": pend["end"], "trigger": pend["trigger"],
-        "metric": stood.bar, "secondary": stood.secondary, "reading": summary.get("current_mean"),
+        "iteration": state.iteration,
+        "decision": _ROUND_AB,
+        "round_end": pend["end"],
+        "trigger": pend["trigger"],
+        "metric": stood.bar,
+        "secondary": stood.secondary,
+        "reading": summary.get("current_mean"),
         "secondary_reading": summary.get("current_secondary_mean"),
-        "bar_before": stood.bar, "secondary_before": stood.secondary, "scale": stood.scale,
+        "bar_before": stood.bar,
+        "secondary_before": stood.secondary,
+        "scale": stood.scale,
         "secondary_scale": stood.secondary_scale,
-        "verdict": READING, "aside": code, **({"judged": judged} if judged != READING else {}),
+        "verdict": READING,
+        "aside": code,
+        **({"judged": judged} if judged != READING else {}),
         **({"point": summary["point"]} if summary.get("point") else {}),
-        "node": summary.get("node"), "record": summary.get("out"), "target_after": target_after,
-        "tier": getattr(state, _TIER_ATTR, None), "ts": time.time(), "change": said,
+        "node": summary.get("node"),
+        "record": summary.get("out"),
+        "target_after": target_after,
+        "tier": getattr(state, _TIER_ATTR, None),
+        "ts": time.time(),
+        "change": said,
     }
 
 
 def _aside_record(end: _End, code: str, why: str, bar, target_after) -> dict:
     """The round ends' document's entry of a round end whose measurement was set aside."""
     summary = end.summary
-    return {**end.pend, "verdict": READING, "aside": code, "why": why, "ab": {k: summary.get(k) for k in (
-        _METRIC, _CURRENT_MEAN, "base_mean", _GAIN, _ROUNDS, _NODE, _SECONDARY_METRIC,
-        _CURRENT_SECONDARY_MEAN, _OUT, "point") if summary.get(k) is not None},
-        "bar_before": bar, "bar_after": bar, "target_after": target_after, "closed_ts": time.time()}
+    return {
+        **end.pend,
+        "verdict": READING,
+        "aside": code,
+        "why": why,
+        "ab": {
+            k: summary.get(k)
+            for k in (
+                _METRIC,
+                _CURRENT_MEAN,
+                "base_mean",
+                _GAIN,
+                _ROUNDS,
+                _NODE,
+                _SECONDARY_METRIC,
+                _CURRENT_SECONDARY_MEAN,
+                _OUT,
+                "point",
+            )
+            if summary.get(k) is not None
+        },
+        "bar_before": bar,
+        "bar_after": bar,
+        "target_after": target_after,
+        "closed_ts": time.time(),
+    }
 
 
 def _set_aside(end: _End, code: str, why: str) -> str:
@@ -726,6 +860,7 @@ def _set_aside(end: _End, code: str, why: str) -> str:
     the measurement says nothing against the campaign. At a reached target the next target is set from the bar
     as it stands, since the same target would ask for a round end again at once."""
     from arbor.measure import rebaseline
+
     state, doc, pend, summary = end.state, end.doc, end.pend, end.summary
     n, metric = pend["end"], summary.get("metric")
     reading = summary.get("current_mean")
@@ -733,12 +868,17 @@ def _set_aside(end: _End, code: str, why: str) -> str:
     scale, scale_sec = rebaseline.current(state.lessons)
     target_after = _target_after(end, old, old_sec if isinstance(old_sec, (int, float)) else None)
     judged = summary.get("verdict")
-    said = (f"round end {n} ({pend['trigger']}): the "
-            + ("kept tree read" if judged == READING else f"A/B ({judged}) read the current tree at")
-            + f" {reading} on {summary.get('node')}, and it is set aside: {why}. The bar stays {old}; the baseline "
-              "and the scale stay."
-            + (f" Next target {target_after.get(metric)}." if pend.get("trigger") == _TARGET and target_after
-               else " The target stays."))
+    said = (
+        f"round end {n} ({pend['trigger']}): the "
+        + ("kept tree read" if judged == READING else f"A/B ({judged}) read the current tree at")
+        + f" {reading} on {summary.get('node')}, and it is set aside: {why}. The bar stays {old}; the baseline "
+        "and the scale stay."
+        + (
+            f" Next target {target_after.get(metric)}."
+            if pend.get("trigger") == _TARGET and target_after
+            else " The target stays."
+        )
+    )
     state.lessons.append(_aside_lesson(end, code, _Standing(old, old_sec, scale, scale_sec), target_after, said))
     doc["ends"].append(_aside_record(end, code, why, old, target_after))
     doc["pending"] = None
@@ -759,13 +899,24 @@ def _reading_lesson(end: _End, stood: _Standing, after: tuple, target_after, sai
     axis's as they are now."""
     state, pend, summary = end.state, end.pend, end.summary
     return {
-        "iteration": state.iteration, "decision": _ROUND_AB, "round_end": pend["end"], "trigger": pend["trigger"],
-        "metric": after[0], "secondary": after[1], "reading": summary["current_mean"],
+        "iteration": state.iteration,
+        "decision": _ROUND_AB,
+        "round_end": pend["end"],
+        "trigger": pend["trigger"],
+        "metric": after[0],
+        "secondary": after[1],
+        "reading": summary["current_mean"],
         "secondary_reading": summary.get("current_secondary_mean"),
-        "bar_before": stood.bar, "secondary_before": stood.secondary, "scale": stood.scale,
+        "bar_before": stood.bar,
+        "secondary_before": stood.secondary,
+        "scale": stood.scale,
         "secondary_scale": stood.secondary_scale,
-        "verdict": READING, "node": summary.get("node"), "record": summary.get("out"),
-        "target_after": target_after, "tier": getattr(state, _TIER_ATTR, None), "ts": time.time(),
+        "verdict": READING,
+        "node": summary.get("node"),
+        "record": summary.get("out"),
+        "target_after": target_after,
+        "tier": getattr(state, _TIER_ATTR, None),
+        "ts": time.time(),
         "change": said,
     }
 
@@ -773,10 +924,19 @@ def _reading_lesson(end: _End, stood: _Standing, after: tuple, target_after, sai
 def _reading_record(end: _End, old, new, target_after) -> dict:
     """The round ends' document's entry of a round end's one more reading that joined the bar."""
     summary = end.summary
-    return {**end.pend, "verdict": READING, "ab": {k: summary.get(k) for k in (
-        _METRIC, _CURRENT_MEAN, _ROUNDS, _NODE, _SECONDARY_METRIC, _CURRENT_SECONDARY_MEAN, _OUT)},
-        "bar_before": old, "bar_after": new, "target_after": target_after, "closed_ts": time.time(),
-        **({"untold": summary["untold"]} if summary.get("untold") else {})}
+    return {
+        **end.pend,
+        "verdict": READING,
+        "ab": {
+            k: summary.get(k)
+            for k in (_METRIC, _CURRENT_MEAN, _ROUNDS, _NODE, _SECONDARY_METRIC, _CURRENT_SECONDARY_MEAN, _OUT)
+        },
+        "bar_before": old,
+        "bar_after": new,
+        "target_after": target_after,
+        "closed_ts": time.time(),
+        **({"untold": summary["untold"]} if summary.get("untold") else {}),
+    }
 
 
 def _apply_reading(end: _End) -> str:
@@ -787,6 +947,7 @@ def _apply_reading(end: _End) -> str:
     a reached target asked for that round end, the next target is set from the new bar, as a confirmed A/B sets
     it: left where it was, the same target would ask for a round end again at once."""
     from arbor.measure import rebaseline
+
     state, doc, pend, summary = end.state, end.doc, end.pend, end.summary
     n, metric = pend["end"], summary.get("metric")
     reading, reading_sec = summary["current_mean"], summary.get("current_secondary_mean")
@@ -798,16 +959,26 @@ def _apply_reading(end: _End) -> str:
     scale, scale_sec = rebaseline.current(state.lessons)
     target_after = _target_after(end, new, new_sec)
     off_pct = (100.0 * (reading - old) / abs(old)) if isinstance(old, (int, float)) and old else None
-    said = (f"round end {n} ({pend['trigger']}): the kept tree read {reading} once more on {summary.get('node')}"
-            + (f" ({off_pct:+.2f}% from the bar it was booked at)" if off_pct is not None else "")
-            + f". The bar is now the mean of its readings, {new} (was {old}); the baseline and the scale stay: "
-              "nothing was compared with the base."
-            + (f" The base arm's editable packages were not the campaign's base ({', '.join(summary['untold'])}), "
-               "so the A/B could not tell." if summary.get("untold") else "")
-            + (f" Next target {target_after.get(metric)}." if pend.get("trigger") == _TARGET and target_after
-               else " The target stays."))
-    state.lessons.append(_reading_lesson(end, _Standing(old, old_sec, scale, scale_sec), (new, new_sec),
-                                         target_after, said))
+    said = (
+        f"round end {n} ({pend['trigger']}): the kept tree read {reading} once more on {summary.get('node')}"
+        + (f" ({off_pct:+.2f}% from the bar it was booked at)" if off_pct is not None else "")
+        + f". The bar is now the mean of its readings, {new} (was {old}); the baseline and the scale stay: "
+        "nothing was compared with the base."
+        + (
+            f" The base arm's editable packages were not the campaign's base ({', '.join(summary['untold'])}), "
+            "so the A/B could not tell."
+            if summary.get("untold")
+            else ""
+        )
+        + (
+            f" Next target {target_after.get(metric)}."
+            if pend.get("trigger") == _TARGET and target_after
+            else " The target stays."
+        )
+    )
+    state.lessons.append(
+        _reading_lesson(end, _Standing(old, old_sec, scale, scale_sec), (new, new_sec), target_after, said)
+    )
     doc["ends"].append(_reading_record(end, old, new, target_after))
     doc["pending"] = None
     save(end.root, doc)
@@ -821,8 +992,14 @@ def stop(state, root, reason: str) -> str:
     doc = load(root)
     doc["stop"] = {"reason": reason, "iteration": state.iteration, "ts": time.time()}
     save(root, doc)
-    ends = "\n".join(f"| {e['end']} | {e['trigger']} | {e.get('verdict')} | "
-                     f"{(e.get('ab') or {}).get('gain')} | {e.get('bar_after')} |" for e in doc["ends"]) or "| – | | | | |"
+    ends = (
+        "\n".join(
+            f"| {e['end']} | {e['trigger']} | {e.get('verdict')} | "
+            f"{(e.get('ab') or {}).get('gain')} | {e.get('bar_after')} |"
+            for e in doc["ends"]
+        )
+        or "| – | | | | |"
+    )
     tries = "\n".join(f"- {json.dumps(a)}" for a in (doc.get("pending") or {}).get("attempts", [])) or "- none"
     (root / STOP_FILE).write_text(
         f"# The round end stopped the campaign\n\n**Why:** {reason}.\n\n"
@@ -832,7 +1009,8 @@ def stop(state, root, reason: str) -> str:
         f"## To resume\n\nReview the round's KEEPs against the A/B evidence (each attempt's directory "
         f"holds results.jsonl and summary.md). Then remove `STOP` and, in a rolling chain, "
         f"`chain/CHAIN_STOP`, and launch again: the pending round end runs its A/B again first, unless "
-        f"you clear `pending` in {FILE}.\n")
+        f"you clear `pending` in {FILE}.\n"
+    )
     (root / "STOP").write_text(f"{STOP_PREFIX} {reason}\n")
     n = (doc.get("pending") or {}).get("end", 0)
     _annotate(state, n, "stop", reason)

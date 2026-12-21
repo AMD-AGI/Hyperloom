@@ -130,8 +130,10 @@ def refusals(campaign) -> list[str]:
     if asked is not False:
         return [f"{KEY} is {asked!r}: true or false"]
     if not reason:
-        return [f"{KEY}: false needs {REASON}, saying why this campaign maps without a profile "
-                "(measure before map, unless a pack cannot profile)"]
+        return [
+            f"{KEY}: false needs {REASON}, saying why this campaign maps without a profile "
+            "(measure before map, unless a pack cannot profile)"
+        ]
     return []
 
 
@@ -157,6 +159,7 @@ def _scope(session_dir: Path, iteration: int, config: dict) -> dict:
     op, image = {}, None
     try:
         from arbor.measure import scope
+
         op = scope.operating_point(config)
         image = scope.image_of(config)
     except Exception:  # an unreadable operating point is unknown, not an error
@@ -166,6 +169,7 @@ def _scope(session_dir: Path, iteration: int, config: dict) -> dict:
 
 def _heads(session_dir: Path) -> dict | None:
     from arbor.execute import kept
+
     doc = kept.load(session_dir)
     if not doc:
         return None
@@ -183,8 +187,12 @@ def served(campaign, state, session_dir) -> dict:
     session_dir = Path(session_dir)
     config = getattr(campaign, "config", None) or {}
     iteration = _iteration(state)
-    return {"scope": _scope(session_dir, iteration, config), "heads": _heads(session_dir),
-            "launch": launch_hash(config), "tree": bool(config.get("workspace_root"))}
+    return {
+        "scope": _scope(session_dir, iteration, config),
+        "heads": _heads(session_dir),
+        "launch": launch_hash(config),
+        "tree": bool(config.get("workspace_root")),
+    }
 
 
 def difference(stamp: dict, now: dict) -> tuple[str, str] | None:
@@ -243,17 +251,23 @@ def content_problem(stamp: dict, tree: bool | None = None) -> str | None:
         return "its capture record does not say how many requests were in flight inside the window"
     if _num(steady) and steady > 0:
         if run < STEADY_MIN * steady:
-            return (f"its window held {run:g} requests in flight against {steady:g} at steady state (under "
-                    f"{STEADY_MIN:.0%}): it caught the ramp, not the measured load")
+            return (
+                f"its window held {run:g} requests in flight against {steady:g} at steady state (under "
+                f"{STEADY_MIN:.0%}): it caught the ramp, not the measured load"
+            )
     elif not str(cap.get("steady_reason") or "").strip():
-        return ("its capture record gives neither the requests in flight at steady state (--steady-running) nor "
-                "why the window is steady (--steady-reason)")
+        return (
+            "its capture record gives neither the requests in flight at steady state (--steady-running) nor "
+            "why the window is steady (--steady-reason)"
+        )
     # The capture itself passes. Whether its tree was the served one must be known too.
     has_tree = stamp["tree"] if isinstance(stamp.get("tree"), bool) else (True if tree is None else tree)
     if stamp.get("candidate") is None and has_tree:
-        return ("it cannot be told whether the tree had changes that were not kept when its capture was recorded "
-                "(git did not reach the workspace): record it where the campaign's container and workspace are "
-                "reachable")
+        return (
+            "it cannot be told whether the tree had changes that were not kept when its capture was recorded "
+            "(git did not reach the workspace): record it where the campaign's container and workspace are "
+            "reachable"
+        )
     return None
 
 
@@ -279,9 +293,14 @@ def stamp_new(campaign, state, session_dir) -> list[str]:
             if (p / STAMP).exists():
                 continue
             now = now or served(campaign, state, session_dir)
-            doc = dict(now, schema=SCHEMA, source="found", iteration=_iteration(state),
-                       ts=time.time(), note="the served config when Arbor first found this profile; it has no "
-                                            "capture record yet")
+            doc = dict(
+                now,
+                schema=SCHEMA,
+                source="found",
+                iteration=_iteration(state),
+                ts=time.time(),
+                note="the served config when Arbor first found this profile; it has no capture record yet",
+            )
             (p / STAMP).write_text(json.dumps(doc, indent=1) + "\n")
             done.append(p.name)
     except OSError:
@@ -298,20 +317,25 @@ def _candidate(config: dict, session_dir) -> bool | None:
         return False
     try:
         from arbor.execute import kept, workspace
+
         container = config.get("docker_container", "")
         if workspace.git(container, ws, *workspace.STATUS, "--untracked-files=no").strip():
             return True
         point = kept.load(session_dir) or {}
-        return bool(point.get("workspace")) and \
-            workspace.git(container, ws, "rev-parse", "HEAD").strip() != point.get("workspace")
+        return bool(point.get("workspace")) and workspace.git(container, ws, "rev-parse", "HEAD").strip() != point.get(
+            "workspace"
+        )
     except Exception:  # unknown, not a candidate
         log.debug("whether the workspace holds a candidate could not be told", exc_info=True)
         return None
 
 
 #: REPORT.md's header, as birdeye writes it for a report cut with --window.
-_REPORT_WINDOW = re.compile(r"the (\d+) steps that start in the window .{0,80}?\(\s*(-?[\d.]+(?:e[-+]?\d+)?) to "
-                            r"(-?[\d.]+(?:e[-+]?\d+)?) s after the\s+first engine step\)", re.S | re.I)
+_REPORT_WINDOW = re.compile(
+    r"the (\d+) steps that start in the window .{0,80}?\(\s*(-?[\d.]+(?:e[-+]?\d+)?) to "
+    r"(-?[\d.]+(?:e[-+]?\d+)?) s after the\s+first engine step\)",
+    re.S | re.I,
+)
 
 
 def birdeye_window(path) -> dict:
@@ -321,7 +345,7 @@ def birdeye_window(path) -> dict:
     report's birdeye wrote one), else from what the command printed, saved as ``birdeye.out``, else from
     ``REPORT.md``'s header. ValueError when none holds a window: a report over the whole capture has none."""
     p = Path(path)
-    for c in ([p / "birdeye.json", p / "birdeye.out", p / "REPORT.md"] if p.is_dir() else [p]):
+    for c in [p / "birdeye.json", p / "birdeye.out", p / "REPORT.md"] if p.is_dir() else [p]:
         try:
             text = c.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -335,13 +359,19 @@ def birdeye_window(path) -> dict:
             w = doc.get("window") if isinstance(doc, dict) else None
             span = w.get("from_first_step_s") if isinstance(w, dict) else None
             if isinstance(span, list) and len(span) == 2 and all(_num(x) for x in span):
-                return {"window_s": [float(span[0]), float(span[1])], "steps_in_window": w.get("steps_in_window"),
-                        "steps": w.get("steps"), "from": c.name}
+                return {
+                    "window_s": [float(span[0]), float(span[1])],
+                    "steps_in_window": w.get("steps_in_window"),
+                    "steps": w.get("steps"),
+                    "from": c.name,
+                }
         m = _REPORT_WINDOW.search(text)
         if m:
             return {"window_s": [float(m[2]), float(m[3])], "steps_in_window": int(m[1]), "from": c.name}
-    raise ValueError(f"no window in {path}: the report covers the whole capture, or is not birdeye's. Read the "
-                     "measured window with birdeye's --window, or give --window START:END")
+    raise ValueError(
+        f"no window in {path}: the report covers the whole capture, or is not birdeye's. Read the "
+        "measured window with birdeye's --window, or give --window START:END"
+    )
 
 
 @dataclass(frozen=True)
@@ -373,8 +403,13 @@ def record(session_dir, config: dict, name: str, capture: Capture, iteration: in
     p.mkdir(parents=True, exist_ok=True)
     doc = _stamp(p)
     if doc is None:
-        doc = dict(served(SimpleNamespace(config=config), SimpleNamespace(iteration=iteration), session_dir),
-                   schema=SCHEMA, source="profiler", iteration=iteration, ts=time.time())
+        doc = dict(
+            served(SimpleNamespace(config=config), SimpleNamespace(iteration=iteration), session_dir),
+            schema=SCHEMA,
+            source="profiler",
+            iteration=iteration,
+            ts=time.time(),
+        )
     else:
         doc.update(schema=SCHEMA, source=f"{doc.get('source') or 'found'}, then recorded")
         doc.pop("note", None)
@@ -401,21 +436,26 @@ def unrecorded(stamp: dict, config: dict) -> str | None:
     """What a stamp does not record that the gate will ask for, where the config says it could have been read: the
     image of a campaign that serves from a container. None when nothing is missing."""
     from arbor.execute.workspace import HOST
+
     container = config.get("docker_container", "")
     if container and container != HOST and (stamp.get("scope") or {}).get("image") is None:
-        return (f"its stamp does not record the image it measured (docker could not read container {container}), "
-                "so a gate that reads it will not count this profile: record where docker reaches the container")
+        return (
+            f"its stamp does not record the image it measured (docker could not read container {container}), "
+            "so a gate that reads it will not count this profile: record where docker reaches the container"
+        )
     return None
 
 
 def _host_profile(campaign, doc: dict, session_dir) -> bool:
     """The host's profile stands for the root's: the first map, while the kept point has no KEEP after it."""
     from arbor import component
+
     if not component.is_component(campaign) or not component.block(campaign).get("profile"):
         return False
     if int(doc.get("map_round") or 0) > 0:
         return False
     from arbor.execute import kept
+
     point = kept.load(session_dir) or {}
     return point.get("verdict") in (None, "start") or not point.get("iteration")
 
@@ -431,9 +471,11 @@ def _judge(session_dir, now: dict) -> tuple[str | None, list[str]]:
         diff = difference(stamp, now)
         if diff is not None:
             if diff[0] == _UNKNOWN:
-                problems.append(f"profile `{p.name}` cannot be told to be of this config: its stamp does not record "
-                                f"{diff[1]} (capture again where the campaign's container and session are "
-                                "reachable)")
+                problems.append(
+                    f"profile `{p.name}` cannot be told to be of this config: its stamp does not record "
+                    f"{diff[1]} (capture again where the campaign's container and session are "
+                    "reachable)"
+                )
             continue
         why = content_problem(stamp, now.get("tree"))
         if why is None:
@@ -468,14 +510,21 @@ def hold(campaign, state, root, doc: dict) -> str | None:
             return None
         reason = "the set map waits for a profile of what is served now: " + describe(now) + ". "
         if problems:
-            reason += ("; ".join(problems) + f". Record its capture (`{RECORD_SYNTAX}`), or capture again inside "
-                       "the measured phase; the map starts at the next pass that finds it")
+            reason += (
+                "; ".join(problems) + f". Record its capture (`{RECORD_SYNTAX}`), or capture again inside "
+                "the measured phase; the map starts at the next pass that finds it"
+            )
         else:
-            reason += (f"Profile it with the profiler skill (its report goes to <session>/{PROFILES}/<name>/{REPORT}) "
-                       f"and record the capture (`{RECORD_SYNTAX}`); the map starts at the next pass that finds both")
+            reason += (
+                f"Profile it with the profiler skill (its report goes to <session>/{PROFILES}/<name>/{REPORT}) "
+                f"and record the capture (`{RECORD_SYNTAX}`); the map starts at the next pass that finds both"
+            )
         before = doc.get("profile_gate") or {}
-        doc["profile_gate"] = {"held": reason, "since": before.get("since") or _iteration(state),
-                               "passes": int(before.get("passes") or 0) + 1}
+        doc["profile_gate"] = {
+            "held": reason,
+            "since": before.get("since") or _iteration(state),
+            "passes": int(before.get("passes") or 0) + 1,
+        }
         return reason
     except Exception as exc:  # the map must never stop an iteration by accident
         log.debug("the profile gate could not check", exc_info=True)
@@ -518,8 +567,12 @@ def arrived(campaign, state, root, doc: dict) -> str | None:
         on = (doc.get("profile_gate") or {}).get("profile")
         for p in profiles(root):
             stamp = _stamp(p)
-            if stamp is None or p.name == on or not matches(stamp, now) \
-                    or content_problem(stamp, now.get("tree")) is not None:
+            if (
+                stamp is None
+                or p.name == on
+                or not matches(stamp, now)
+                or content_problem(stamp, now.get("tree")) is not None
+            ):
                 continue
             when = max(float(stamp.get("ts") or 0), float((stamp.get("capture") or {}).get("recorded_ts") or 0))
             if when >= since:
@@ -532,10 +585,14 @@ def arrived(campaign, state, root, doc: dict) -> str | None:
 def describe(now: dict) -> str:
     sc = now.get("scope") or {}
     from arbor.measure.scope import describe as scope_describe
+
     heads = now.get("heads") or {}
     head = (heads.get("workspace") or "")[:9]
-    return (scope_describe(sc) or "the configured operating point") + (f", tree {head}" if head else "") + \
-        f", launch {now.get('launch')}"
+    return (
+        (scope_describe(sc) or "the configured operating point")
+        + (f", tree {head}" if head else "")
+        + f", launch {now.get('launch')}"
+    )
 
 
 def _not_of(stamp: dict, now: dict) -> str | None:
@@ -556,6 +613,7 @@ def status(campaign) -> dict:
 
 # ── the command: record a capture, show a session's profiles ──────────────────
 
+
 def _session_config(args) -> tuple[Path, dict, int]:
     """The session, the campaign's config as a run loads it, and the session's iteration; SystemExit with the reason
     when either cannot be found."""
@@ -566,6 +624,7 @@ def _session_config(args) -> tuple[Path, dict, int]:
     if not config_path:
         raise SystemExit("no config: give --config, the campaign's config file")
     from arbor.pack import load_campaign
+
     campaign = load_campaign(str(config_path), str(Path(__file__).resolve().parent.parent))
     try:
         iteration = int(json.loads((Path(session) / "session.json").read_text()).get("iteration") or 0)
@@ -585,28 +644,36 @@ def _window(text: str) -> tuple[float, float]:
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.profile_gate",
-                                 description="A profile's capture record, which a direction map waits for.")
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.profile_gate", description="A profile's capture record, which a direction map waits for."
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, text in ((_RECORD_CMD, "record a profile's capture: its window and the requests in flight inside it"),
-                       ("show", "the session's profiles, and whether each counts for what is served now")):
+    for name, text in (
+        (_RECORD_CMD, "record a profile's capture: its window and the requests in flight inside it"),
+        ("show", "the session's profiles, and whether each counts for what is served now"),
+    ):
         sp = sub.add_parser(name, help=text, description=text)
         sp.add_argument("--session", help="the session directory (default: $ARBOR_SESSION_DIR)")
         sp.add_argument("--config", help="the campaign's config (default: the running pass's)")
         if name == _RECORD_CMD:
             sp.add_argument("name", help=f"the profile's directory under <session>/{PROFILES}/")
-            sp.add_argument("--window", type=_window,
-                            help="the capture's window, START:END in seconds on the client's phase clock")
-            sp.add_argument("--birdeye", metavar="DIR",
-                            help="take the window from a birdeye report cut with --window: its directory, or a file "
-                                 f"holding what the command printed (default: <session>/{PROFILES}/<name>/birdeye, "
-                                 "when --window is not given)")
-            sp.add_argument("--running", required=True, type=float,
-                            help="the mean number of requests in flight inside the window")
-            sp.add_argument("--steady-running", type=float,
-                            help="the same in the measured phase of an untraced run")
-            sp.add_argument("--steady-reason", default="",
-                            help="why the window is steady, where no steady count can be had")
+            sp.add_argument(
+                "--window", type=_window, help="the capture's window, START:END in seconds on the client's phase clock"
+            )
+            sp.add_argument(
+                "--birdeye",
+                metavar="DIR",
+                help="take the window from a birdeye report cut with --window: its directory, or a file "
+                f"holding what the command printed (default: <session>/{PROFILES}/<name>/birdeye, "
+                "when --window is not given)",
+            )
+            sp.add_argument(
+                "--running", required=True, type=float, help="the mean number of requests in flight inside the window"
+            )
+            sp.add_argument("--steady-running", type=float, help="the same in the measured phase of an untraced run")
+            sp.add_argument(
+                "--steady-reason", default="", help="why the window is steady, where no steady count can be had"
+            )
             sp.add_argument("--mode", default="", help="how it was captured (the profiler's route)")
     return ap
 
@@ -614,20 +681,30 @@ def parser() -> argparse.ArgumentParser:
 def _cmd_record(args, session: Path, config: dict, iteration: int, now: dict) -> int:
     """``record``: write a profile's capture record, and say whether it counts for a map of what is served now."""
     if args.steady_running is None and not args.steady_reason.strip():
-        print("give --steady-running (the requests in flight in an untraced run's measured phase), or "
-              "--steady-reason saying why the window is steady", file=sys.stderr)
+        print(
+            "give --steady-running (the requests in flight in an untraced run's measured phase), or "
+            "--steady-reason saying why the window is steady",
+            file=sys.stderr,
+        )
         return 2
     if args.steady_running is not None and not args.steady_running > 0:
-        print("--steady-running is a count of requests in flight, above 0; where no steady count can be had, "
-              "leave it out and give --steady-reason", file=sys.stderr)
+        print(
+            "--steady-running is a count of requests in flight, above 0; where no steady count can be had, "
+            "leave it out and give --steady-reason",
+            file=sys.stderr,
+        )
         return 2
     seen = None
     if args.window is None:
         try:
             seen = birdeye_window(args.birdeye or session / PROFILES / args.name / "birdeye")
         except ValueError as exc:
-            print(str(exc) if args.birdeye else "give --window START:END, or --birdeye DIR (a birdeye report "
-                  "cut with --window)", file=sys.stderr)
+            print(
+                str(exc)
+                if args.birdeye
+                else "give --window START:END, or --birdeye DIR (a birdeye report cut with --window)",
+                file=sys.stderr,
+            )
             return 2
     elif args.birdeye:
         print("give --window or --birdeye, not both", file=sys.stderr)
@@ -635,8 +712,10 @@ def _cmd_record(args, session: Path, config: dict, iteration: int, now: dict) ->
     capture = Capture(args.window, args.running, args.steady_running, args.steady_reason, args.mode, birdeye=seen)
     doc = record(session, config, args.name, capture, iteration)
     if seen:
-        print(f"window {seen['window_s'][0]:g} to {seen['window_s'][1]:g} s after the first engine step, "
-              f"{seen.get('steps_in_window')} steps, from {seen['from']}")
+        print(
+            f"window {seen['window_s'][0]:g} to {seen['window_s'][1]:g} s after the first engine step, "
+            f"{seen.get('steps_in_window')} steps, from {seen['from']}"
+        )
     path = session / PROFILES / args.name
     print(f"recorded {path / STAMP}")
     if not (path / REPORT).is_file():
@@ -652,8 +731,11 @@ def _cmd_show(session: Path, now: dict) -> int:
     listed = profiles(session)
     for p in listed:
         stamp = _stamp(p)
-        why = ("it has no stamp yet (Arbor stamps it at the next pass)" if stamp is None
-               else _not_of(stamp, now) or content_problem(stamp, now.get("tree")))
+        why = (
+            "it has no stamp yet (Arbor stamps it at the next pass)"
+            if stamp is None
+            else _not_of(stamp, now) or content_problem(stamp, now.get("tree"))
+        )
         print(f"  {p.name}: " + ("counts" if why is None else f"does not count: {why}"))
     if not listed:
         print(f"  no profile (a directory under {session / PROFILES} with a {REPORT})")

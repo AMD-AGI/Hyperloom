@@ -73,8 +73,9 @@ class Owners:
     """
 
     def __init__(self, lessons: list[dict], end_times: list[float]):
-        self.gated = sorted({r["iteration"] for r in lessons
-                             if r.get("decision") in GATE and isinstance(r.get("iteration"), int)})
+        self.gated = sorted(
+            {r["iteration"] for r in lessons if r.get("decision") in GATE and isinstance(r.get("iteration"), int)}
+        )
         last: dict[int, float] = {}
         for row in lessons:
             ts, it = epoch(row.get("ts")), row.get("iteration")
@@ -125,7 +126,8 @@ def _apply_keep(state: Bars, row: dict, directions: tuple[str, str]) -> None:
         state.best, state.set_by = metric, row.get("iteration")
     if secondary is not None:
         sec_better = state.best_secondary is None or (
-            secondary < state.best_secondary if directions[1] == "min" else secondary > state.best_secondary)
+            secondary < state.best_secondary if directions[1] == "min" else secondary > state.best_secondary
+        )
         state.best_secondary = secondary if sec_better else state.best_secondary
 
 
@@ -308,8 +310,11 @@ class Session:
     def iteration_links(self, iteration: int, rels: tuple[str, ...]) -> list[Link]:
         """Links to those of ``rels`` the iteration holds, placed where a rebuilt session directory puts them."""
 
-        return [Link(self.path(iteration, rel), f"iter_{iteration}/{rel}") for rel in rels
-                if self.path(iteration, rel).is_file()]
+        return [
+            Link(self.path(iteration, rel), f"iter_{iteration}/{rel}")
+            for rel in rels
+            if self.path(iteration, rel).is_file()
+        ]
 
     def effective_flags(self, iteration: int) -> dict | None:
         """The server flags the iteration ran (effective_config.json), else the nearest earlier iteration's."""
@@ -326,8 +331,11 @@ class Session:
         eval_dir = self.dir / EVAL_DIR
         if not eval_dir.is_dir():
             return []
-        return [Link(p, p.relative_to(self.dir).as_posix(), "eval") for p in sorted(eval_dir.rglob("*"))
-                if p.is_file() and p.name in names_in and window[0] < p.stat().st_mtime <= window[1]]
+        return [
+            Link(p, p.relative_to(self.dir).as_posix(), "eval")
+            for p in sorted(eval_dir.rglob("*"))
+            if p.is_file() and p.name in names_in and window[0] < p.stat().st_mtime <= window[1]
+        ]
 
     def transcripts(self, iteration: int) -> list[Link]:
         """The Claude transcripts of the sessions the iteration owns, and their subagents', when this host can read
@@ -460,8 +468,10 @@ def load(session_dir: Path, campaign_logs: list[Path]) -> Session | str:
 
     fmt = session_format(session_dir)
     if fmt not in READS_SESSION_FORMATS:
-        return (f"session format {fmt} is not one this exporter reads "
-                f"({', '.join(map(str, READS_SESSION_FORMATS))}); update arbor/collect/kb/session.py")
+        return (
+            f"session format {fmt} is not one this exporter reads "
+            f"({', '.join(map(str, READS_SESSION_FORMATS))}); update arbor/collect/kb/session.py"
+        )
     session = read_json(session_dir / "session.json")
     if not isinstance(session, dict) or not isinstance(session.get("lessons"), list):
         return "session.json is missing or holds no lessons"
@@ -474,12 +484,25 @@ def load(session_dir: Path, campaign_logs: list[Path]) -> Session | str:
     # can be resumed (its outcome) is not the campaign's (arbor.interface.campaign_ended). Only the event itself: the
     # journal's callback and event_error entries are named for the event too, and carry no outcome. end_time reads a
     # whole-second stamp as covering its second.
-    ends = [t for t in (end_time(r.get("at")) for r in lifecycle
-                        if r.get("kind", "event") == "event" and r.get("name") == "end" and campaign_ended(r))
-            if t is not None]
+    ends = [
+        t
+        for t in (
+            end_time(r.get("at"))
+            for r in lifecycle
+            if r.get("kind", "event") == "event" and r.get("name") == "end" and campaign_ended(r)
+        )
+        if t is not None
+    ]
     start = number(session.get("start_epoch")) or 0.0
-    s = Session(dir=session_dir, session=session, meta=meta, lessons=lessons, owners=Owners(lessons, ends),
-                run_id=f"{session.get('identity') or session_dir.name}@{int(start)}", format=fmt)
+    s = Session(
+        dir=session_dir,
+        session=session,
+        meta=meta,
+        lessons=lessons,
+        owners=Owners(lessons, ends),
+        run_id=f"{session.get('identity') or session_dir.name}@{int(start)}",
+        format=fmt,
+    )
     _own_rows(s)
     _own_trace(s)
     directions = as_dict(read_json(session_dir / "directions.json")).get("directions") or []
@@ -495,8 +518,8 @@ def _own_rows(s: Session) -> None:
             if owner is not None:
                 s.own_lessons[owner].append({"index": index, "row": row})
     for line, _, row in read_jsonl(s.dir / "ledger.jsonl"):
-        if row.get("carried_from"):        # laid in from an earlier order's session (arbor slots carry), which
-            continue                       # exports it: counted here too, it would be exported twice
+        if row.get("carried_from"):  # laid in from an earlier order's session (arbor slots carry), which
+            continue  # exports it: counted here too, it would be exported twice
         owner = s.owners.by_iteration(row.get("iteration"), epoch(row.get("ts")))
         if owner is not None:
             s.own_ledger[owner].append({"line": line, "row": row})
@@ -551,7 +574,9 @@ def find_pack(name: str, session_dir: Path, pack_roots: list[Path]) -> Path | No
     return next((root / name for root in roots if name and (root / name / "pack.yaml").is_file()), None)
 
 
-def pack_links(pack: Path, digests: Any, validator_roots: list[Path] | None = None) -> tuple[list[Link], str, list[str]]:
+def pack_links(
+    pack: Path, digests: Any, validator_roots: list[Path] | None = None
+) -> tuple[list[Link], str, list[str]]:
     """The pack copy's files when every validator file the session pinned matches it; else why not. And the pinned
     paths found in a validator root.
 
@@ -573,8 +598,11 @@ def pack_links(pack: Path, digests: Any, validator_roots: list[Path] | None = No
         rel = pinned.split(marker, 1)[1]
         if not (pack / rel).is_file() or sha256_file(pack / rel) != sha:
             return [], f"the pack copy {pack} does not hold {pinned} as the session pinned it", []
-    links = [Link(p, f"{pack.name}/{p.relative_to(pack).as_posix()}", "pack") for p in sorted(pack.rglob("*"))
-             if p.is_file() and "__pycache__" not in p.parts]
+    links = [
+        Link(p, f"{pack.name}/{p.relative_to(pack).as_posix()}", "pack")
+        for p in sorted(pack.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts
+    ]
     links += [Link(found, f"validators/{found.name}", "pack") for _, found in sorted(outside)]
     return links, "", [pinned for pinned, _ in sorted(outside)]
 

@@ -15,23 +15,36 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _env_after_import(tmp_path, settings: str | None, **env) -> dict:
     base = {k: v for k, v in os.environ.items() if not k.startswith("ARBOR_")}
-    base["HOME"] = str(tmp_path)                      # no ~/.arbor/settings.env but the one written here
+    base["HOME"] = str(tmp_path)  # no ~/.arbor/settings.env but the one written here
     if settings is not None:
         (tmp_path / ".arbor").mkdir(exist_ok=True)
         (tmp_path / ".arbor" / "settings.env").write_text(settings)
     base.update(env)
-    out = subprocess.run([sys.executable, "-c", "import arbor, json, os; "
-                          "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))"],
-                         cwd=ROOT, env=base, capture_output=True, text=True, check=True)
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import arbor, json, os; "
+            "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))",
+        ],
+        cwd=ROOT,
+        env=base,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     return json.loads(out.stdout)
 
 
 def test_the_file_sets_what_the_environment_does_not(tmp_path):
-    got = _env_after_import(tmp_path, "# the site's values\nARBOR_SHARE_ROOT=/data/arbor\n"
-                                      "export ARBOR_PROJECTS='/data/projects.json'\nPATH=/nowhere\nnot a line\n",
-                            ARBOR_SHARE_HOST="mine")
+    got = _env_after_import(
+        tmp_path,
+        "# the site's values\nARBOR_SHARE_ROOT=/data/arbor\n"
+        "export ARBOR_PROJECTS='/data/projects.json'\nPATH=/nowhere\nnot a line\n",
+        ARBOR_SHARE_HOST="mine",
+    )
     assert got["ARBOR_SHARE_ROOT"] == "/data/arbor" and got["ARBOR_PROJECTS"] == "/data/projects.json"
-    assert got["ARBOR_SHARE_HOST"] == "mine"                    # the environment's own
+    assert got["ARBOR_SHARE_HOST"] == "mine"  # the environment's own
     assert "PATH" not in got
 
 
@@ -65,11 +78,13 @@ def _env_after_load(tmp_path, mode: str, settings: str | None, **env) -> tuple[d
     base.update(env)
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"pack": "serving", "mode": mode, "component": {"host": "test"}}))
-    code = ("import arbor, json, os\n"
-            "from arbor.pack.loader import load_campaign\n"
-            f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
-            f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
-            "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))\n")
+    code = (
+        "import arbor, json, os\n"
+        "from arbor.pack.loader import load_campaign\n"
+        f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
+        f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
+        "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))\n"
+    )
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=base, capture_output=True, text=True, check=True)
     return json.loads(out.stdout), out.stderr
 
@@ -77,8 +92,8 @@ def _env_after_load(tmp_path, mode: str, settings: str | None, **env) -> tuple[d
 def test_component_mode_takes_back_the_users_own_file(tmp_path):
     got, err = _env_after_load(tmp_path, "component", _USER_FILE, ARBOR_SHARE_HOST="mine")
     assert not {"ARBOR_REVIEW_GATE", "ARBOR_OPT_OBJECTIVE", "ARBOR_SHARE_ROOT"} & got.keys()
-    assert got["ARBOR_SHARE_HOST"] == "mine"                            # the environment's own stays
-    assert err.count("not using ARBOR_OPT_OBJECTIVE, ARBOR_REVIEW_GATE, ARBOR_SHARE_ROOT") == 1   # said once
+    assert got["ARBOR_SHARE_HOST"] == "mine"  # the environment's own stays
+    assert err.count("not using ARBOR_OPT_OBJECTIVE, ARBOR_REVIEW_GATE, ARBOR_SHARE_ROOT") == 1  # said once
 
 
 def test_standalone_keeps_the_users_own_file(tmp_path):
@@ -102,11 +117,13 @@ def test_component_mode_keeps_what_the_run_set_itself(tmp_path):
     (tmp_path / ".arbor" / "settings.env").write_text(_USER_FILE)
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"pack": "serving", "mode": "component", "component": {"host": "test"}}))
-    code = ("import arbor, json, os\n"
-            "from arbor.pack.loader import load_campaign\n"
-            "arbor.set_by_this_run('ARBOR_OPT_OBJECTIVE', 'output_throughput')\n"
-            f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
-            "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))\n")
+    code = (
+        "import arbor, json, os\n"
+        "from arbor.pack.loader import load_campaign\n"
+        "arbor.set_by_this_run('ARBOR_OPT_OBJECTIVE', 'output_throughput')\n"
+        f"load_campaign({str(config)!r}, {str(ROOT)!r})\n"
+        "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))\n"
+    )
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=base, capture_output=True, text=True, check=True)
     got = json.loads(out.stdout)
     assert got["ARBOR_OPT_OBJECTIVE"] == "output_throughput"

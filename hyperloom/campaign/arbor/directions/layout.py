@@ -75,9 +75,9 @@ _MINUTE_S = 60
 _HOUR_MIN = 60
 
 FILE = "directions.json"
-HARNESS_COPY = ".directions.harness.json"   # save()'s own copy: a FILE that differs was edited by hand
+HARNESS_COPY = ".directions.harness.json"  # save()'s own copy: a FILE that differs was edited by hand
 STOP_FILE = "MAP_STOP.md"
-STOP_PREFIX = "map-stop:"   # never "chunk-timer": a cluster launcher's chunk library deletes those
+STOP_PREFIX = "map-stop:"  # never "chunk-timer": a cluster launcher's chunk library deletes those
 LANE_FILE = "LANE_CLOSED.json"
 LANE_STOP_PREFIX = "lane-closed:"
 VERSION = 2
@@ -108,12 +108,12 @@ _JSON_START = re.compile(r"[\s`]*(?:json\b)?[\s`]*", re.I)
 # The knobs, with their defaults (overridable in the pack's or the config's
 # `policy`, and persisted in session.json's policy by arbor/state.py).
 KNOBS = {
-    "map_rounds": 1,             # 0 turns map rounds off
-    "map_worked_flag": 4,        # an open direction worked this often is flagged
-    "map_update_max_iters": _EIGHT,   # an update round that yields no map by then stops
-    "map_fresh_max_iters": 10,   # likewise a fresh start, which reads the code again whole
-    "map_bootstrap_waiver": 2,   # LEARN-cap waiver for writing the first map
-    "map_round_additions": 3,    # directions the agent may add inside a round
+    "map_rounds": 1,  # 0 turns map rounds off
+    "map_worked_flag": 4,  # an open direction worked this often is flagged
+    "map_update_max_iters": _EIGHT,  # an update round that yields no map by then stops
+    "map_fresh_max_iters": 10,  # likewise a fresh start, which reads the code again whole
+    "map_bootstrap_waiver": 2,  # LEARN-cap waiver for writing the first map
+    "map_round_additions": 3,  # directions the agent may add inside a round
     "map_profile_wait_iters": _EIGHT,  # a set map that has waited this many passes for a profile stops the campaign
 }
 
@@ -136,13 +136,18 @@ def length_text(campaign=None) -> str:
     name = length(campaign)
     low, high = LENGTHS[name]
     value = (getattr(campaign, _CONFIG_ATTR, None) or {}).get("directions_length")
-    odd = (f" The config's `{value}` is not one of them, so {name} applies."
-           if value is not None and str(value).strip().lower() != name else "")
+    odd = (
+        f" The config's `{value}` is not one of them, so {name} applies."
+        if value is not None and str(value).strip().lower() != name
+        else ""
+    )
     others = "; ".join(f"{k} {a} to {b}" for k, (a, b) in LENGTHS.items() if k != name)
-    return (f"**Map length: {name}, {low} to {high} open directions** (the config's `directions_length`; "
-            f"{others}).{odd} Directions set aside (below the floor, killed, done) are listed as well and do not "
-            "count. The dossier's directions part says how to reach the length without padding: fewer, with "
-            "what is missing named, beats a filler direction.")
+    return (
+        f"**Map length: {name}, {low} to {high} open directions** (the config's `directions_length`; "
+        f"{others}).{odd} Directions set aside (below the floor, killed, done) are listed as well and do not "
+        "count. The dossier's directions part says how to reach the length without padding: fewer, with "
+        "what is missing named, beats a filler direction."
+    )
 
 
 #: Where a pack ships the spec of the upstream look (dossier:directions) and survey (upstream-survey).
@@ -160,24 +165,30 @@ def upstream_spec(campaign=None) -> Path | None:
 def upstream_text(campaign=None) -> str:
     """What a map chapter's brief says of the upstream look; ``""`` when the pack ships no spec, so it is off."""
     spec = upstream_spec(campaign)
-    return (f"**The upstream look is on:** the pack's spec is `{spec}`, the `--spec` of the directions part's "
-            "\"Then look upstream\"." if spec else "")
+    return (
+        f"**The upstream look is on:** the pack's spec is `{spec}`, the `--spec` of the directions part's "
+        '"Then look upstream".'
+        if spec
+        else ""
+    )
 
 
 def _lane_text(campaign=None) -> str:
     """What the map's chapters are told of a kernel lane (arbor/stretch/ ``lane_text``), after the map's length;
     ``""`` when no lane runs."""
     from arbor import stretch
+
     said = stretch.lane_text(campaign)
     return " " + said if said else ""
 
 
 # ── parsing what the agent wrote ──────────────────────────────────────────────
 
+
 @dataclass
 class Parsed:
-    closes: list[dict] = field(default_factory=list)   # DIRECTION entries, in order
-    new_map: list[dict] | None = None                  # the last valid DIRECTIONS list
+    closes: list[dict] = field(default_factory=list)  # DIRECTION entries, in order
+    new_map: list[dict] | None = None  # the last valid DIRECTIONS list
     source: str = ""
     errors: list[str] = field(default_factory=list)
 

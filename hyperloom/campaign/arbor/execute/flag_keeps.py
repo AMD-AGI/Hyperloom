@@ -10,6 +10,7 @@ puts the mirror back, unless the operator changed the seed meanwhile.
 
 Every run in a container uses this, rolling or not (arbor/driver.py after a KEEP, arbor/master/ at a start).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -54,6 +55,7 @@ def mirror_workspace_config(config: dict, session: Path, job: str = "", clock=ti
         return
     try:
         from arbor.execute.workspace import read_workspace_config
+
         ws = read_workspace_config(container, workspace)
     except Exception as exc:
         # Bookkeeping after a verdict: whatever the container answers, the KEEP stands, and the line says so.
@@ -61,9 +63,13 @@ def mirror_workspace_config(config: dict, session: Path, job: str = "", clock=ti
         _say(f"could not read arbor/config.json to mirror it: {exc}")
         return
     if ws:
-        _atomic_write(Path(session) / "workspace_config.json",
-                      json.dumps({"workspace_config": ws, "seed_digest": seed_digest(config),
-                                  "job": job, "at": clock()}, indent=1) + "\n")
+        _atomic_write(
+            Path(session) / "workspace_config.json",
+            json.dumps(
+                {"workspace_config": ws, "seed_digest": seed_digest(config), "job": job, "at": clock()}, indent=1
+            )
+            + "\n",
+        )
 
 
 def restore_workspace_config(config: dict, session: Path) -> bool:
@@ -73,11 +79,14 @@ def restore_workspace_config(config: dict, session: Path) -> bool:
     if not m or not container or not workspace:
         return False
     if m.get("seed_digest") != seed_digest(config):
-        _say("workspace_config.json predates a change to the config's server_env/server_flags -- "
-            "the operator's edit wins, not restoring it")
+        _say(
+            "workspace_config.json predates a change to the config's server_env/server_flags -- "
+            "the operator's edit wins, not restoring it"
+        )
         return False
     try:
         from arbor.execute.workspace import git, read_workspace_config, write_workspace_config
+
         cur = read_workspace_config(container, workspace)
         seed = {"server_env": config.get("server_env", {}), "server_flags": config.get("server_flags", "")}
         want = m.get("workspace_config") or {}

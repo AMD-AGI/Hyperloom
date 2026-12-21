@@ -45,15 +45,18 @@ def length_note(dirs: list[dict], want: str) -> str:
     if low <= n <= high:
         return ""
     side = "fewer" if n < low else "more"
-    return (f"NOTE: {n} open directions, {side} than {want} asks ({low} to {high}). "
-            + ("Look again for what parts 7 and 9 support, by the directions skill's rules; if they support no "
-               "more, say so in part 11, with what is missing." if n < low else
-               "Keep the best-ranked; set the rest aside with the reason, or ask for a longer map."))
+    return f"NOTE: {n} open directions, {side} than {want} asks ({low} to {high}). " + (
+        "Look again for what parts 7 and 9 support, by the directions skill's rules; if they support no "
+        "more, say so in part 11, with what is missing."
+        if n < low
+        else "Keep the best-ranked; set the rest aside with the reason, or ask for a longer map."
+    )
 
 
 def _check_lanes(dirs: list[dict], dossier: Path) -> int:
     """Each direction's lane, its plan checked against the dossier, and the order; the failures."""
     from arbor import stages
+
     bad = 0
     for d in dirs:
         line = f"  {d['id']}: {lane_of(d)} lane, {d.get('status', OPEN)}"
@@ -81,8 +84,22 @@ def _check_lanes(dirs: list[dict], dossier: Path) -> int:
 # ── a host's shares: one map, several Arbors ──────────────────────────────────
 
 # What a share keeps of a direction: what component.plan reads; status and closing fields go.
-SHARE_KEYS = ("id", _KIND, _TITLE, _WHY, _RANK, _CEILING, _LANE, _PLAN, "depends_on",
-              "nodes", _UPSTREAM_KEY, "ops", "tier", "measured")
+SHARE_KEYS = (
+    "id",
+    _KIND,
+    _TITLE,
+    _WHY,
+    _RANK,
+    _CEILING,
+    _LANE,
+    _PLAN,
+    "depends_on",
+    "nodes",
+    _UPSTREAM_KEY,
+    "ops",
+    "tier",
+    "measured",
+)
 
 
 def split(dirs: list[dict], shares: int) -> list[list[dict]]:
@@ -121,12 +138,15 @@ def split(dirs: list[dict], shares: int) -> list[list[dict]]:
         return d["rank"] if isinstance(d.get("rank"), int) else _UNRANKED
 
     # A group no direction of which was ranked on measured evidence goes after the measured ones.
-    order = sorted(groups.values(),
-                   key=lambda g: (all(unmeasured(d) for d in g), min(rank(d) for d in g),
-                                  min(pos[d["id"]] for d in g)))
+    order = sorted(
+        groups.values(),
+        key=lambda g: (all(unmeasured(d) for d in g), min(rank(d) for d in g), min(pos[d["id"]] for d in g)),
+    )
     if len(order) < shares:
-        raise ValueError(f"{len(live)} open directions in {len(order)} independent group(s) "
-                         f"cannot fill {shares} shares: each share needs a group of its own")
+        raise ValueError(
+            f"{len(live)} open directions in {len(order)} independent group(s) "
+            f"cannot fill {shares} shares: each share needs a group of its own"
+        )
     out: list[list[dict]] = [[] for _ in range(shares)]
     for g in order:
         out[min(range(shares), key=lambda k: (len(out[k]), k))].extend(g)
@@ -139,6 +159,7 @@ def hand_in(root, source: str, iteration: int = 0) -> bool:
     until then the session has no active map. True when it was made to wait. A lane, a map with no open direction and
     one that is not active are left as they are; so is every map while the suite has the gate off."""
     from arbor import profile_gate
+
     if not profile_gate.ENFORCE:
         return False
     doc, err = load(root)
@@ -147,15 +168,33 @@ def hand_in(root, source: str, iteration: int = 0) -> bool:
     dirs = doc.get("directions") or []
     if not any(x.get("status", OPEN) == OPEN for x in dirs):
         return False
-    keep = ("id", _KIND, _TITLE, _RANK, _CEILING, "status", _WHY, _EVIDENCE,
-            "first_added_at", "first_round") + LANE_KEYS
+    keep = (
+        "id",
+        _KIND,
+        _TITLE,
+        _RANK,
+        _CEILING,
+        "status",
+        _WHY,
+        _EVIDENCE,
+        "first_added_at",
+        "first_round",
+    ) + LANE_KEYS
     # The map is emptied below, so each entry takes where it was first seen with it; one written before those keys
     # existed counts from this map, as it would through an update round.
     known = doc.get("map_round")
-    doc["pending"] = {"directions": [{**{k: x[k] for k in keep if k in x},
-                                      **first_seen(x["id"], x.get("added_at"), known, [x], known_round=known)}
-                                     for x in dirs],
-                      "source": source, "iteration": iteration, "from": "handed-in"}
+    doc["pending"] = {
+        "directions": [
+            {
+                **{k: x[k] for k in keep if k in x},
+                **first_seen(x["id"], x.get("added_at"), known, [x], known_round=known),
+            }
+            for x in dirs
+        ],
+        "source": source,
+        "iteration": iteration,
+        "from": "handed-in",
+    }
     doc.update(directions=[], phase=_UNMAPPED, phase_iters=0, phase_started_ts=time.time())
     doc.pop("profile_gate", None)
     doc.pop("rerank", None)
@@ -168,17 +207,43 @@ def seed_lane(root, entries: list[dict], lane: dict) -> dict:
     plan (``component.plan``) or a worker's share of a map (a work order, arbor/roles.py). ``lane`` says whose. The
     gate is the map's maker's, and the lane records who that is (``profile_gate.lane_note``)."""
     from arbor import profile_gate
+
     now = time.time()
     doc = new_doc()
-    doc.update(scope=_LANE_SCOPE, phase=_ACTIVE, map_round=1, round_started=1, round_started_ts=now,
-               phase_started_ts=now,
-               lane={"run": None, "round": 1, "lane": None, "direction": f"{len(entries)} directions",
-                     "kind": None, "plan": None, "plan_sha256": None, "source": None, **lane},
-               directions=[{**e, "status": OPEN, "why": e.get("why", ""), "added_at": 1,
-                            "closed_at": None, **first_seen(e["id"], 1, 1),
-                            "worked": [], "keeps": [], "flagged": False}
-                           for e in entries],
-               profile_gate=profile_gate.lane_note(str(lane.get("kind") or "")))
+    doc.update(
+        scope=_LANE_SCOPE,
+        phase=_ACTIVE,
+        map_round=1,
+        round_started=1,
+        round_started_ts=now,
+        phase_started_ts=now,
+        lane={
+            "run": None,
+            "round": 1,
+            "lane": None,
+            "direction": f"{len(entries)} directions",
+            "kind": None,
+            "plan": None,
+            "plan_sha256": None,
+            "source": None,
+            **lane,
+        },
+        directions=[
+            {
+                **e,
+                "status": OPEN,
+                "why": e.get("why", ""),
+                "added_at": 1,
+                "closed_at": None,
+                **first_seen(e["id"], 1, 1),
+                "worked": [],
+                "keeps": [],
+                "flagged": False,
+            }
+            for e in entries
+        ],
+        profile_gate=profile_gate.lane_note(str(lane.get("kind") or "")),
+    )
     save(root, doc)
     return doc
 

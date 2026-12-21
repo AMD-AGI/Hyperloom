@@ -38,8 +38,8 @@ def _window(cards: dict[int, tuple[list[float], float, float]], seconds: float =
 def test_the_mean_is_per_gpu_not_per_node() -> None:
     """``--max-power-w`` caps a card, so the guard's metric must be one card's draw."""
     out = _window({0: ([800.0, 900.0], 0, 1000), 1: ([700.0, 800.0], 0, 1000)})
-    assert out["avg_power_w"] == 800.0          # the mean of the two cards' means
-    assert out["total_power_w"] == 1600.0       # the node's draw is its own field
+    assert out["avg_power_w"] == 800.0  # the mean of the two cards' means
+    assert out["total_power_w"] == 1600.0  # the node's draw is its own field
     assert out["peak_power_w"] == 900.0
     assert out["power_num_gpus"] == 2
 
@@ -55,15 +55,21 @@ def test_a_binding_cap_shows_in_the_counter_not_the_mean() -> None:
 
 def test_a_card_the_campaign_does_not_own_is_not_averaged_in() -> None:
     """Seven idle cards of eight would understate a one-card campaign eightfold."""
-    gpu_data = {"gpu_data": [{"gpu": i, "power_w": 0, "power": {"socket_power": 900.0 if i == 0 else 140.0},
-                              "throttle": {}} for i in range(8)]}
+    gpu_data = {
+        "gpu_data": [
+            {"gpu": i, "power_w": 0, "power": {"socket_power": 900.0 if i == 0 else 140.0}, "throttle": {}}
+            for i in range(8)
+        ]
+    }
 
     def fake_run(*_a, **_k):
         class R:
             stdout = json.dumps(gpu_data)
+
         return R()
 
     import subprocess
+
     real, subprocess.run = subprocess.run, fake_run
     try:
         assert [r["gpu"] for r in power.sample({0})] == [0]
@@ -93,8 +99,9 @@ def test_the_gate_reverts_a_keep_that_broke_the_watt_cap() -> None:
 
 def test_a_cap_without_a_unit_still_reads_as_a_percentage() -> None:
     """Every guard written before this change keeps its message exactly."""
-    out = guards.check({"guards": [{"metric": "request_error_rate", "max_pct": 2.0}]},
-                       {"request_error_rate": 5.0}, {}, None)
+    out = guards.check(
+        {"guards": [{"metric": "request_error_rate", "max_pct": 2.0}]}, {"request_error_rate": 5.0}, {}, None
+    )
     assert out["broken"] == ["request_error_rate 5.00 % against the 2 % cap"]
 
 
@@ -107,16 +114,28 @@ def test_a_power_metric_the_bench_never_reported_is_not_checked() -> None:
 
 # ── through the gate: a watt cap must REVERT a change that cleared the bar ──────────
 
-OBJ = {"kind": "maximize_perf", "metric": "tput", "direction": "max",
-       "measurement": {"threshold_rel": 1.01, "noise_band_pct": 1.0,
-                       "guards": [{"metric": "avg_power_w", "max_pct": 900.0, "unit": "W"}]}}
+OBJ = {
+    "kind": "maximize_perf",
+    "metric": "tput",
+    "direction": "max",
+    "measurement": {
+        "threshold_rel": 1.01,
+        "noise_band_pct": 1.0,
+        "guards": [{"metric": "avg_power_w", "max_pct": 900.0, "unit": "W"}],
+    },
+}
 
 
 def _gate(bench):
     """The gate as the loop calls it, with the guards already checked (arbor/policy/claude_loop/)."""
     from arbor.measure.gate import Evidence, Kept, Reading, run_gate
-    return run_gate(OBJ, Reading(bench, {"passed": True}, True), Kept(100.0),
-                    evidence=Evidence(guards=guards.check(OBJ["measurement"], bench, {}, None)))
+
+    return run_gate(
+        OBJ,
+        Reading(bench, {"passed": True}, True),
+        Kept(100.0),
+        evidence=Evidence(guards=guards.check(OBJ["measurement"], bench, {}, None)),
+    )
 
 
 def test_a_gain_bought_with_watts_is_reverted() -> None:
@@ -155,8 +174,12 @@ def test_the_measured_idle_and_load_readings_are_told_apart() -> None:
 def test_a_card_at_its_ceiling_is_caught_though_its_average_is_in_budget() -> None:
     """The average is not enough. At 650 W under a 700 W budget the watt guard holds,
     and the card is still spending 8% of its ticks wanting more power than it has."""
-    both = {"guards": [{"metric": "avg_power_w", "max_pct": 700.0, "unit": "W"},
-                       {"metric": "ppt_limited_pct", "max_pct": 5.0, "unit": "%"}]}
+    both = {
+        "guards": [
+            {"metric": "avg_power_w", "max_pct": 700.0, "unit": "W"},
+            {"metric": "ppt_limited_pct", "max_pct": 5.0, "unit": "%"},
+        ]
+    }
     out = guards.check(both, {"status": "ok", **LOAD}, {}, None)
     assert out["held"] == ["avg_power_w 650.00 W against the 700 W cap"]
     assert out["broken"] == ["ppt_limited_pct 8.00 % against the 5 % cap"]
@@ -169,11 +192,11 @@ def test_a_card_at_its_ceiling_is_caught_though_its_average_is_in_budget() -> No
 # told "card 0" read an idle card's watts through a whole bench, and every watt cap would
 # have passed on it forever without a word.
 
+
 def _two_windows(idle_ticks: int, total: int = 1000, xcds: int = 8):
     """A one-card window whose low-utilisation counter advanced ``idle_ticks`` of ``total``."""
     first = {0: {"gpu": 0, "acc": 0.0, "ppt_acc": 0.0, "low_acc": 0.0, "xcds": xcds}}
-    last = {0: {"gpu": 0, "acc": float(total), "ppt_acc": 0.0,
-                "low_acc": float(idle_ticks * xcds), "xcds": xcds}}
+    last = {0: {"gpu": 0, "acc": float(total), "ppt_acc": 0.0, "low_acc": float(idle_ticks * xcds), "xcds": xcds}}
     return power.summarise(power.Window(first, last, {0: 205.0}, {0: 2000.0}, {0: 10}), 100.0)
 
 
@@ -187,7 +210,7 @@ def test_a_card_idle_through_the_whole_bench_reports_no_power_at_all() -> None:
 
 
 def test_a_working_card_reports_its_power_as_before() -> None:
-    out = _two_windows(idle_ticks=30)          # 3% idle: a card at work
+    out = _two_windows(idle_ticks=30)  # 3% idle: a card at work
     assert out["avg_power_w"] == 200.0 and out["gpu_idle_pct"] == 3.0
     assert "power_error" not in out
 
@@ -202,8 +225,13 @@ def test_an_idle_reading_leaves_the_guard_unchecked_rather_than_passing_it() -> 
 
 # A reading of the shape arbor.execute.bench.run_bench gives against a live server (made-up
 # figures): the full path's fields, not a simulation's.
-SERVED = {"avg_power_w": 800.0, "peak_power_w": 1000.0, "ppt_limited_pct": 2.0,
-          "gpu_idle_pct": 0.1, "j_per_output_token": 0.12}
+SERVED = {
+    "avg_power_w": 800.0,
+    "peak_power_w": 1000.0,
+    "ppt_limited_pct": 2.0,
+    "gpu_idle_pct": 0.1,
+    "j_per_output_token": 0.12,
+}
 
 
 def test_the_served_reading_decides_a_watt_budget_both_ways() -> None:
@@ -215,6 +243,7 @@ def test_the_served_reading_decides_a_watt_budget_both_ways() -> None:
 
 
 # ── off unless asked for ───────────────────────────────────────────────────────────
+
 
 def test_the_pack_samples_no_power_unless_a_campaign_asks() -> None:
     """A campaign that did not ask for power must get the bench it had: no second process
@@ -232,24 +261,38 @@ def test_the_pack_samples_no_power_unless_a_campaign_asks() -> None:
 # drops keys it does not carry. A watt budget that only works when the guard is hand-built is a
 # watt budget nobody can turn on, and every test here passed while that was true.
 
-DOCUMENTED = {"metric": "output_throughput", "direction": "max", "bar_pct": 3.0,
-              "guards": [{"metric": "avg_power_w", "max_pct": 900, "unit": "W"},
-                         {"metric": "ppt_limited_pct", "max_pct": 10}]}
+DOCUMENTED = {
+    "metric": "output_throughput",
+    "direction": "max",
+    "bar_pct": 3.0,
+    "guards": [{"metric": "avg_power_w", "max_pct": 900, "unit": "W"}, {"metric": "ppt_limited_pct", "max_pct": 10}],
+}
 
 
 def test_the_documented_config_is_accepted_as_written() -> None:
     from arbor import objective
+
     out = objective.structured(DOCUMENTED)
     assert out["metric"] == "output_throughput" and out["direction"] == "max"
-    assert out["guards"] == [{"metric": "avg_power_w", "max_pct": 900.0, "unit": "W"},
-                             {"metric": "ppt_limited_pct", "max_pct": 10.0}]
+    assert out["guards"] == [
+        {"metric": "avg_power_w", "max_pct": 900.0, "unit": "W"},
+        {"metric": "ppt_limited_pct", "max_pct": 10.0},
+    ]
 
 
 def test_every_power_field_the_bench_writes_may_be_named_by_a_guard() -> None:
     """A guard on any of them, or the objective itself, must resolve: the bench writes them all."""
     from arbor import objective
-    for key in ("avg_power_w", "peak_power_w", "total_power_w", "energy_kwh",
-                "j_per_output_token", "ppt_limited_pct", "gpu_idle_pct"):
+
+    for key in (
+        "avg_power_w",
+        "peak_power_w",
+        "total_power_w",
+        "energy_kwh",
+        "j_per_output_token",
+        "ppt_limited_pct",
+        "gpu_idle_pct",
+    ):
         metric, direction, unit = objective.resolve(key)
         assert metric == key and direction == "min", key
         assert unit, key
@@ -258,16 +301,20 @@ def test_every_power_field_the_bench_writes_may_be_named_by_a_guard() -> None:
 def test_a_cap_carries_its_metric_s_unit_without_being_told() -> None:
     """`unit` is for a metric Arbor does not know; one it knows brings its own."""
     from arbor import objective
-    out = objective.structured({"metric": "output_throughput", "bar_pct": 1.0,
-                                "guards": [{"metric": "avg_power_w", "max_pct": 900}]})
+
+    out = objective.structured(
+        {"metric": "output_throughput", "bar_pct": 1.0, "guards": [{"metric": "avg_power_w", "max_pct": 900}]}
+    )
     assert out["guards"] == [{"metric": "avg_power_w", "max_pct": 900.0, "unit": "W"}]
 
 
 def test_a_percentage_cap_keeps_its_line_as_it_was() -> None:
     """Carrying no unit for a percentage is what keeps every guard written before this byte-identical."""
     from arbor import objective
-    out = objective.structured({"metric": "output_throughput", "bar_pct": 1.0,
-                                "guards": [{"metric": "request_error_rate", "max_pct": 10}]})
+
+    out = objective.structured(
+        {"metric": "output_throughput", "bar_pct": 1.0, "guards": [{"metric": "request_error_rate", "max_pct": 10}]}
+    )
     assert out["guards"] == [{"metric": "request_error_rate", "max_pct": 10.0}]
 
 
@@ -275,13 +322,18 @@ def test_the_parsed_objective_gates_the_measured_reading_both_ways() -> None:
     """End to end: parse the documented config, then judge a reading with what it built."""
     from arbor import objective
     from arbor.measure.gate import Evidence, Kept, Reading, run_gate
+
     parsed = objective.structured(DOCUMENTED)
     m = {"threshold_rel": 1.0 + parsed["bar_pct"] / 100, "noise_band_pct": 1.0, "guards": parsed["guards"]}
     obj = {"kind": "maximize_perf", "metric": "output_throughput", "direction": "max", "measurement": m}
 
     inside = {"status": "ok", "output_throughput": 7000.0, **SERVED}
-    g = run_gate(obj, Reading(inside, {"passed": True}, True), Kept(6000.0),
-                 evidence=Evidence(guards=guards.check(m, inside, {}, None)))
+    g = run_gate(
+        obj,
+        Reading(inside, {"passed": True}, True),
+        Kept(6000.0),
+        evidence=Evidence(guards=guards.check(m, inside, {}, None)),
+    )
     assert g.decision == "KEEP"
 
     over = {**inside, "avg_power_w": 950.0}
@@ -293,6 +345,7 @@ def test_the_parsed_objective_gates_the_measured_reading_both_ways() -> None:
 
 # ── what the agent is told the guards are ──────────────────────────────────────────
 
+
 def test_the_program_gives_a_watt_budget_its_own_unit(tmp_path) -> None:
     """The guards are rendered into the program the agent reads. Printing every cap as a
     percentage told it `avg_power_w at most 900 %`, which is a budget it cannot act on."""
@@ -303,11 +356,18 @@ def test_the_program_gives_a_watt_budget_its_own_unit(tmp_path) -> None:
 
     raw = _make_campaign(tmp_path)
     campaign = load_campaign(raw, tmp_path)
-    parsed = objective.structured({
-        "metric": "output_throughput", "direction": "max", "bar_pct": 3.0,
-        "guards": [{"metric": "avg_power_w", "max_pct": 900, "unit": "W"},
-                   {"metric": "request_error_rate", "max_pct": 10},
-                   {"metric": "p90_interactivity", "band_pct": 5}]})
+    parsed = objective.structured(
+        {
+            "metric": "output_throughput",
+            "direction": "max",
+            "bar_pct": 3.0,
+            "guards": [
+                {"metric": "avg_power_w", "max_pct": 900, "unit": "W"},
+                {"metric": "request_error_rate", "max_pct": 10},
+                {"metric": "p90_interactivity", "band_pct": 5},
+            ],
+        }
+    )
     campaign.pack.objective["measurement"]["guards"] = parsed["guards"]
 
     doc = render_program(campaign, CampaignState(), tmp_path)
@@ -327,8 +387,12 @@ def test_a_power_guard_with_the_sampler_off_is_said_at_the_start(tmp_path) -> No
 
     raw = _make_campaign(tmp_path)
     cfg = json.loads(Path(raw).read_text())
-    cfg["opt_objective"] = {"metric": "output_throughput", "direction": "max", "bar_pct": 3.0,
-                            "guards": [{"metric": "avg_power_w", "max_pct": 900, "unit": "W"}]}
+    cfg["opt_objective"] = {
+        "metric": "output_throughput",
+        "direction": "max",
+        "bar_pct": 3.0,
+        "guards": [{"metric": "avg_power_w", "max_pct": 900, "unit": "W"}],
+    }
     cfg.setdefault("server_env", {})
 
     def warnings_for(server_env):

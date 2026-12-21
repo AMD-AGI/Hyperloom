@@ -47,9 +47,15 @@ def out_of_time(report: dict) -> bool:
 
 def unreported(dealt: dict, why: str) -> dict:
     """A report for an order whose worker wrote none: its directions come back open."""
-    return {"schema": roles.REPORT_SCHEMA, "order": dealt["id"], "ended": why, "iterations": [None, None],
-            "keeps": [], "summary": f"no report: {why}",
-            "directions": {"closed": [], "open": list(dealt["map"]["open"]), "added": [], "proposals": []}}
+    return {
+        "schema": roles.REPORT_SCHEMA,
+        "order": dealt["id"],
+        "ended": why,
+        "iterations": [None, None],
+        "keeps": [],
+        "summary": f"no report: {why}",
+        "directions": {"closed": [], "open": list(dealt["map"]["open"]), "added": [], "proposals": []},
+    }
 
 
 def book_stretch(session_dir, report: dict, dealt: dict, added: bool, more: dict | None = None) -> bool:
@@ -63,11 +69,22 @@ def book_stretch(session_dir, report: dict, dealt: dict, added: bool, more: dict
         return False
     state.iteration += 1
     cites = ", ".join(dealt["map"]["open"])
-    state.lessons.append({
-        "iteration": state.iteration, "decision": "NOTE", "ts": time.time(),
-        "change": f"worker order {dealt['id']} ({cites}): {report.get('summary', '')}"[:600],
-        "worker": {"order": dealt["id"], "ended": report.get("ended"), "session": report.get("session"),
-                   "keeps": len(report.get("keeps") or []), "addition": bool(added), **(more or {})}})
+    state.lessons.append(
+        {
+            "iteration": state.iteration,
+            "decision": "NOTE",
+            "ts": time.time(),
+            "change": f"worker order {dealt['id']} ({cites}): {report.get('summary', '')}"[:600],
+            "worker": {
+                "order": dealt["id"],
+                "ended": report.get("ended"),
+                "session": report.get("session"),
+                "keeps": len(report.get("keeps") or []),
+                "addition": bool(added),
+                **(more or {}),
+            },
+        }
+    )
     state.save(path)
     return True
 
@@ -76,6 +93,7 @@ def book_stretch(session_dir, report: dict, dealt: dict, added: bool, more: dict
 class Reported:
     """What a dealt round reported, for the steps that close it: the master's ``order``, its workers' ``reports``
     and the round's number (``round_no``)."""
+
     order: dict
     reports: list
     round_no: int
@@ -100,9 +118,13 @@ def close_left(session_dir, reported: Reported, crashed, timed_out: bool) -> lis
             left.append(d["id"])
             continue
         n = state["returned"].get(d["id"], 0)
-        why = (f"handed back open by {n} workers: not settled in round {round_no}" if n else
-               f"waits on {', '.join(d.get('depends_on') or [])}, which no worker settled in round {round_no}"
-               if d.get("depends_on") else f"never dealt in round {round_no}")
+        why = (
+            f"handed back open by {n} workers: not settled in round {round_no}"
+            if n
+            else f"waits on {', '.join(d.get('depends_on') or [])}, which no worker settled in round {round_no}"
+            if d.get("depends_on")
+            else f"never dealt in round {round_no}"
+        )
         d.update(status="killed", why=why, closed_at=order["start_iteration"], unsettled=True)
         closed.append(d["id"])
     if closed:
@@ -119,11 +141,23 @@ def round_report(session_dir, reported: Reported, additions, doc: dict, ended: s
     order, reports, round_no = reported.order, reported.reports, reported.round_no
     state = CampaignState.load(Path(session_dir) / _SESSION_FILE)
     kept = len(doc.get("kept") or [])
-    report = roles.worker_report(state, session_dir, order, ended,
-                                 f"{len(reports)} worker stretches, {len(additions)} additions, "
-                                 f"{kept} kept by the integration")
-    report["workers"] = [{"order": r.get("order"), "ended": r.get("ended"), "session": r.get("session"),
-                          "keeps": len(r.get("keeps") or []), "summary": r.get("summary")} for r in reports]
+    report = roles.worker_report(
+        state,
+        session_dir,
+        order,
+        ended,
+        f"{len(reports)} worker stretches, {len(additions)} additions, {kept} kept by the integration",
+    )
+    report["workers"] = [
+        {
+            "order": r.get("order"),
+            "ended": r.get("ended"),
+            "session": r.get("session"),
+            "keeps": len(r.get("keeps") or []),
+            "summary": r.get("summary"),
+        }
+        for r in reports
+    ]
     report["integration"] = str(integrate.where(session_dir, round_no) / "integration.json")
     report["summary"] = roles.summary(report)
     roles.write_report(session_dir, report)
@@ -141,16 +175,18 @@ SCHEMA_FILE = Path(__file__).resolve().parent.parent.parent / "docs" / "schema" 
 #: Why the launcher stopped dealing the round. ``drained`` is the only one after which the directions the round left
 #: open are closed by the round's rule: with any other, nobody tried them.
 DRAINED = "drained"
-ENDED = (DRAINED, "deadline", "handoff", "no_slot", "stopped")      # the known ones; any other leaves open too
+ENDED = (DRAINED, "deadline", "handoff", "no_slot", "stopped")  # the known ones; any other leaves open too
 TAKING, TAKEN = "taking", "taken"
 #: A round's workers were given their time and none came back with a report: the cause of a run that ends on
 #: ``UNREPORTED_ROUNDS`` such rounds in a row. Otherwise a broken node, or a worker that cannot start, is dealt to
 #: for as long as the campaign has time.
 WORKERS_UNREPORTED, UNREPORTED_ROUNDS = "workers_unreported", 3
 #: The causes that end a run and are no iteration's outcome, for the contract (``attribution.round_causes``).
-ROUND_CAUSES = {WORKERS_UNREPORTED: f"{UNREPORTED_ROUNDS} dealt rounds in a row whose workers were given their time "
-                                    "and left no report; by `environment` when no worker of them ever started, "
-                                    "else by `harness`. On ABORTED.md and the exit record"}
+ROUND_CAUSES = {
+    WORKERS_UNREPORTED: f"{UNREPORTED_ROUNDS} dealt rounds in a row whose workers were given their time "
+    "and left no report; by `environment` when no worker of them ever started, "
+    "else by `harness`. On ABORTED.md and the exit record"
+}
 #: After these values of ``ended`` a round with no report counts: the dealing was not cut short from outside.
 NO_SLOT = "no_slot"
 COUNTED_ENDS = (DRAINED, NO_SLOT)
@@ -288,15 +324,22 @@ def refusals(session_dir, path) -> list[str]:
     rec = load_record(session, n)
     if rec is not None:
         if rec.get("sha256") != _sha(path):
-            return [f"round {n} was given to the master with other deliveries (sha256 "
-                    f"{str(rec.get('sha256'))[:12]}, {rec.get('state')}): a delivery is final"]
+            return [
+                f"round {n} was given to the master with other deliveries (sha256 "
+                f"{str(rec.get('sha256'))[:12]}, {rec.get('state')}): a delivery is final"
+            ]
         if rec.get("state") == TAKEN:
             return []
     order = roles.open_order(session)
     if order is None:
         # Cut between the round's report and the record's last write: nothing is left to check against.
-        return [] if rec is not None else [f"no work order of this session waits for its round: round {n} was "
-                                           f"not dealt from it, or it is answered"]
+        return (
+            []
+            if rec is not None
+            else [
+                f"no work order of this session waits for its round: round {n} was not dealt from it, or it is answered"
+            ]
+        )
     if order.get("round") != n:
         return [f"the deliveries are round {n}'s, and the order that waits is round {order.get('round')}'s"]
     problems, seen = [], set()
@@ -348,15 +391,18 @@ def _addition_problems(session: Path, d: dict, named: dict, fault: str | None) -
         return [f"order {oid}: its addition ({d[_ADDITION]}) is not an {slots.ADDITION_SCHEMA} record: {fault}"]
     if named.get("patch") and not (_inside(session, named["patch"]) or Path()).is_file():
         return [f"order {oid}: its addition's patch ({named['patch']}) is not in the session"]
-    return [f"order {oid}: its addition's patch for the package {p.get('name')} ({p['patch']}) is not in the session"
-            for p in named.get("packages") or []
-            if p.get("patch") and not (_inside(session, p["patch"]) or Path()).is_file()]
+    return [
+        f"order {oid}: its addition's patch for the package {p.get('name')} ({p['patch']}) is not in the session"
+        for p in named.get("packages") or []
+        if p.get("patch") and not (_inside(session, p["patch"]) or Path()).is_file()
+    ]
 
 
 def _not_an_addition(doc: dict) -> str | None:
     """What is wrong with an addition's record by its schema, the first fault (it names the field); None when it
     validates."""
     from arbor import interface, slots
+
     faults = interface.check_record(slots.ADDITION, doc)
     return str(faults[0]) if faults else None
 
@@ -368,8 +414,12 @@ def pending(session_dir) -> dict | None:
     found = []
     for path in sorted(integrate.where(session_dir, 0).parent.glob(f"round-*/{RECORD}")):
         rec = _json(path)
-        if rec and rec.get("state") == TAKING and isinstance(rec.get("round"), int) \
-                and isinstance(rec.get("deliveries"), str):
+        if (
+            rec
+            and rec.get("state") == TAKING
+            and isinstance(rec.get("round"), int)
+            and isinstance(rec.get("deliveries"), str)
+        ):
             found.append(rec)
     if not found:
         return None
@@ -413,8 +463,7 @@ def _dropped_says(marks: dict) -> str:
     return "; ".join(f"{oid} by {m['by'] or 'a person'}, {m['at']}" for oid, m in marks.items())
 
 
-def book_undelivered(session_dir, round_no: int, order: dict, orders: list[str],
-                     marks: dict | None = None) -> bool:
+def book_undelivered(session_dir, round_no: int, order: dict, orders: list[str], marks: dict | None = None) -> bool:
     """A NOTE row for the orders of ``round_no`` that were dealt and not delivered. Booked once a round.
     ``marks``: the ones a person dropped with the round, by id (``dropped``). Their work was set aside by a
     decision and is not owed; the others were dealt and never handed in, which is the case to look at."""
@@ -425,21 +474,32 @@ def book_undelivered(session_dir, round_no: int, order: dict, orders: list[str],
     marks = {oid: m for oid, m in (marks or {}).items() if oid in orders}
     rest = [oid for oid in orders if oid not in marks]
     one = len(orders) == 1
-    said = (f"round {round_no}: {len(orders)} dealt order{' is' if one else 's are'} in no delivery "
-            f"({', '.join(orders)}): nothing of {'it' if one else 'theirs'} was folded or integrated. ")
+    said = (
+        f"round {round_no}: {len(orders)} dealt order{' is' if one else 's are'} in no delivery "
+        f"({', '.join(orders)}): nothing of {'it' if one else 'theirs'} was folded or integrated. "
+    )
     if marks:
         which = ("it" if one else "them") if not rest else f"{len(marks)} of them"
-        said += (f"A person dropped {which} with the round's work (`arbor launch --drop-round`: "
-                 f"{_dropped_says(marks)}): that work was set aside and is not owed. ")
+        said += (
+            f"A person dropped {which} with the round's work (`arbor launch --drop-round`: "
+            f"{_dropped_says(marks)}): that work was set aside and is not owed. "
+        )
     if rest:
-        said += ((f"{', '.join(rest)} {'was' if len(rest) == 1 else 'were'} dealt and never handed in. "
-                  if marks else "")
-                 + f"What {'it' if len(rest) == 1 else 'one of them'} kept is in its slot's addition "
-                   f"(workers/<order id>/) and in no tree of the master's")
+        said += (
+            (f"{', '.join(rest)} {'was' if len(rest) == 1 else 'were'} dealt and never handed in. " if marks else "")
+            + f"What {'it' if len(rest) == 1 else 'one of them'} kept is in its slot's addition "
+            f"(workers/<order id>/) and in no tree of the master's"
+        )
     state.iteration += 1
-    state.lessons.append({
-        "iteration": state.iteration, "decision": "NOTE", "ts": time.time(), "change": said.strip()[:600],
-        "undelivered": {"round": round_no, "orders": list(orders), "dropped": list(marks)}})
+    state.lessons.append(
+        {
+            "iteration": state.iteration,
+            "decision": "NOTE",
+            "ts": time.time(),
+            "change": said.strip()[:600],
+            "undelivered": {"round": round_no, "orders": list(orders), "dropped": list(marks)},
+        }
+    )
     state.save(path)
     return True
 
@@ -458,6 +518,7 @@ class Bounds:
     takes; ``rounds``, the rounds of that A/B; ``reserve_s``, the time the round's dealing left for the
     integration; ``may_wait``, a next job can take the round in (the bound is a job's hand-off time, not the
     campaign's deadline)."""
+
     left: float | None = None
     ab_s: float | None = None
     rounds: int | None = None
@@ -489,11 +550,13 @@ def _folded(session: Path, doc: dict, order: dict) -> tuple[list, set, list]:
             add = _as_addition(session, took, dealt, report)
             additions.append(add)
             if took.get("left"):
-                more["left"] = took["left"]      # the workspace was left at another tree than the one it kept
+                more["left"] = took["left"]  # the workspace was left at another tree than the one it kept
         book_stretch(session, report, dealt, bool(add), more)
-        print(f"[arbor] Master: order {dealt['id']} ({report.get('ended')}): {report.get('summary', '')}"
-              + (f"; closed {', '.join(folded['closed'])}" if folded["closed"] else "")
-              + ("; an addition for the integration" if add else ""))
+        print(
+            f"[arbor] Master: order {dealt['id']} ({report.get('ended')}): {report.get('summary', '')}"
+            + (f"; closed {', '.join(folded['closed'])}" if folded["closed"] else "")
+            + ("; an addition for the integration" if add else "")
+        )
     return reports, crashed, additions
 
 
@@ -501,12 +564,20 @@ def _as_addition(session: Path, took: dict, dealt: dict, report: dict) -> dict:
     """A delivered addition as the integration takes it: its patches resolved inside the session, its order, its
     directions and their best rank, and what its worker kept."""
     ranks = [x.get("rank") for x in dealt["map"]["directions"] if isinstance(x.get("rank"), int)]
-    return {**took, "patch": str(_inside(session, took["patch"])) if took.get("patch") else None,
-            # A package's patch is named as the workspace's is, relative to the session.
-            "packages": [{**p, "patch": str(_inside(session, p["patch"])) if p.get("patch") else None}
-                         for p in took.get("packages") or [] if isinstance(p, dict)],
-            "order": dealt["id"], "directions": list(dealt["map"]["open"]), "rank": min(ranks or [999]),
-            "keeps": [str(k.get("change") or "")[:120] for k in report.get("keeps") or []]}
+    return {
+        **took,
+        "patch": str(_inside(session, took["patch"])) if took.get("patch") else None,
+        # A package's patch is named as the workspace's is, relative to the session.
+        "packages": [
+            {**p, "patch": str(_inside(session, p["patch"])) if p.get("patch") else None}
+            for p in took.get("packages") or []
+            if isinstance(p, dict)
+        ],
+        "order": dealt["id"],
+        "directions": list(dealt["map"]["open"]),
+        "rank": min(ranks or [999]),
+        "keeps": [str(k.get("change") or "")[:120] for k in report.get("keeps") or []],
+    }
 
 
 def _undelivered_open(session: Path, order: dict, doc: dict) -> set:
@@ -518,11 +589,16 @@ def _undelivered_open(session: Path, order: dict, doc: dict) -> set:
     left_out = undelivered(session, order, doc)
     marks = {oid: mark for oid in left_out if (mark := dropped(session, oid, n))}
     if left_out and book_undelivered(session, n, order, left_out, marks):
-        print(f"[arbor] Master: round {n}: dealt and in no delivery: {', '.join(left_out)}. Nothing of theirs is "
-              f"taken in" + (f" ({', '.join(marks)} dropped by a person)" if marks else ""), file=sys.stderr)
+        print(
+            f"[arbor] Master: round {n}: dealt and in no delivery: {', '.join(left_out)}. Nothing of theirs is "
+            f"taken in" + (f" ({', '.join(marks)} dropped by a person)" if marks else ""),
+            file=sys.stderr,
+        )
     held = set()
     for oid in left_out:
-        held.update((roles.load(slots.order_dir(session, oid), roles.ORDER_FILE) or {}).get("map", {}).get("open") or [])
+        held.update(
+            (roles.load(slots.order_dir(session, oid), roles.ORDER_FILE) or {}).get("map", {}).get("open") or []
+        )
     return held
 
 
@@ -534,9 +610,11 @@ def _integration_waits(session: Path, n: int, additions: list, bounds: Bounds) -
     needs = [x for x in (bounds.ab_s * len(todo) if bounds.ab_s else None, bounds.reserve_s) if x]
     need = min(needs) if needs else None
     if todo and bounds.may_wait and bounds.left is not None and need and bounds.left < need:
-        return (f"round {n}'s integration waits: {len(todo)} additions to measure, about {need / 60:.0f} "
-                f"min, and {max(0.0, bounds.left) / 60:.0f} min are left. The reserve was short; the same deliveries "
-                f"are taken in at the next start")
+        return (
+            f"round {n}'s integration waits: {len(todo)} additions to measure, about {need / 60:.0f} "
+            f"min, and {max(0.0, bounds.left) / 60:.0f} min are left. The reserve was short; the same deliveries "
+            f"are taken in at the next start"
+        )
     return None
 
 
@@ -549,12 +627,15 @@ def _unreported_end(session: Path, n: int, by: str | None) -> dict:
     # The node's when every round of the streak is; the harness's when any worker started and left nothing.
     whose = _ENVIRONMENT if all(r["unreported"] == _ENVIRONMENT for r in streak) else "harness"
     rounds_said = ", ".join(str(r["round"]) for r in reversed(streak))
-    return {"unreported": {
-        "by": whose, "rounds": [r["round"] for r in reversed(streak)],
-        "why": f"{len(streak)} rounds in a row (rounds {rounds_said}) whose workers left no report: "
-               + ("no worker could be started" if whose == _ENVIRONMENT else
-                  "their workers started and wrote none")
-               + ". Each order's row says how its worker ended"}}
+    return {
+        "unreported": {
+            "by": whose,
+            "rounds": [r["round"] for r in reversed(streak)],
+            "why": f"{len(streak)} rounds in a row (rounds {rounds_said}) whose workers left no report: "
+            + ("no worker could be started" if whose == _ENVIRONMENT else "their workers started and wrote none")
+            + ". Each order's row says how its worker ended",
+        }
+    }
 
 
 def _record_taken(session: Path, rec: dict, doc: dict, reported: int) -> str | None:
@@ -562,8 +643,13 @@ def _record_taken(session: Path, rec: dict, doc: dict, reported: int) -> str | N
     (``unreported_round``), else None."""
     rec.pop("pending", None)
     by = unreported_round(doc)
-    rec.update(state=TAKEN, reported=reported, orders=len(doc["orders"]), taken=time.time(),
-               **({"unreported": by} if by else {}))
+    rec.update(
+        state=TAKEN,
+        reported=reported,
+        orders=len(doc["orders"]),
+        taken=time.time(),
+        **({"unreported": by} if by else {}),
+    )
     _save_record(session, rec)
     return by
 
@@ -591,19 +677,27 @@ def take(config_path, session_dir, path, bounds: Bounds | None = None, ab_run=No
     reported = sum(1 for d in doc["orders"] if d.get("report"))
     out = {"round": n, "ended": ended, "reported": reported, "orders": len(doc["orders"])}
     rec = load_record(session, n) or {
-        "schema": RECORD_SCHEMA, "round": n, "state": TAKING, "ended": ended, "sha256": _sha(path),
-        "deliveries": Path(path).resolve().relative_to(session.resolve()).as_posix(), "began": time.time()}
+        "schema": RECORD_SCHEMA,
+        "round": n,
+        "state": TAKING,
+        "ended": ended,
+        "sha256": _sha(path),
+        "deliveries": Path(path).resolve().relative_to(session.resolve()).as_posix(),
+        "began": time.time(),
+    }
     if rec.get("state") == TAKEN:
         print(f"[arbor] Master: round {n} is taken in ({rec.get('reported')} of {rec.get('orders')} orders reported)")
         return {**out, "state": TAKEN, "again": True}
     order = roles.open_order(session)
-    if order is None:       # cut after the round's report: only the record's last write was missing
+    if order is None:  # cut after the round's report: only the record's last write was missing
         rec.update(state=TAKEN, reported=reported, orders=len(doc["orders"]), taken=time.time())
         _save_record(session, rec)
         return {**out, "state": TAKEN, "again": True}
     _save_record(session, rec)
-    print(f"[arbor] Master: taking round {n} in: {len(doc['orders'])} orders, {reported} reported, dealing ended "
-          f"`{ended}`")
+    print(
+        f"[arbor] Master: taking round {n} in: {len(doc['orders'])} orders, {reported} reported, dealing ended "
+        f"`{ended}`"
+    )
     reports, crashed, additions = _folded(session, doc, order)
     crashed.update(_undelivered_open(session, order, doc))
     reported_round = Reported(order, reports, n)
@@ -615,13 +709,19 @@ def take(config_path, session_dir, path, bounds: Bounds | None = None, ab_run=No
         print(f"[arbor] Master: {why}")
         return {**out, "state": TAKING, "pending": why}
     left = bounds.left
-    result = integrate.run(config_path, session, n, sorted(additions, key=lambda a: (a["rank"], a["order"])),
-                           integrate.Measuring(
-                               time.time() + left if left is not None else time.time() + 365 * 86400,
-                               ab_run=ab_run, rounds=bounds.rounds))
+    result = integrate.run(
+        config_path,
+        session,
+        n,
+        sorted(additions, key=lambda a: (a["rank"], a["order"])),
+        integrate.Measuring(
+            time.time() + left if left is not None else time.time() + 365 * 86400, ab_run=ab_run, rounds=bounds.rounds
+        ),
+    )
     # What the round booked in this session (each stretch, each integration's verdict) is saved by now: written to
     # the session's metrics, once (arbor/records/row_metrics.py).
     from arbor.records import row_metrics
+
     row_metrics.emit_rows(session)
     if result.get("restore_failed"):
         return {**out, "state": TAKING, "restore_failed": True}

@@ -47,6 +47,7 @@ def applies(campaign, session=None) -> tuple[bool, str]:
     if not root:
         return False, "no session"
     from arbor import directions
+
     path = Path(root) / directions.FILE
     doc = None
     if path.is_file():
@@ -86,12 +87,13 @@ def _ratio(before, after) -> float:
 def steps(lesson: dict) -> tuple[float, float]:
     """A REBASELINE lesson's (primary, secondary) factor from its node to the one before."""
     if "bar_before" in lesson:
-        return (_ratio(lesson.get("bar_before"), lesson.get("metric")),
-                _ratio(lesson.get("secondary_before"), lesson.get("secondary")))
+        return (
+            _ratio(lesson.get("bar_before"), lesson.get("metric")),
+            _ratio(lesson.get("secondary_before"), lesson.get("secondary")),
+        )
     text = lesson.get("change") or ""
     m, m2 = _PRIMARY.search(text), _SECONDARY.search(text)
-    return (_ratio(m.group(1), m.group(2)) if m else 1.0,
-            _ratio(m2.group(1), m2.group(2)) if m2 else 1.0)
+    return (_ratio(m.group(1), m.group(2)) if m else 1.0, _ratio(m2.group(1), m2.group(2)) if m2 else 1.0)
 
 
 def scales(lessons) -> list[tuple[float, float]]:
@@ -102,8 +104,9 @@ def scales(lessons) -> list[tuple[float, float]]:
         if isinstance(lesson, dict) and lesson.get("decision") == "REBASELINE":
             f, f2 = steps(lesson)
             s, s2 = s * f, s2 * f2
-        elif (isinstance(lesson, dict) and lesson.get("decision") == "ROUND_AB"
-              and lesson.get("verdict") != "reading"):       # a round end's one more reading keeps the scale
+        elif (
+            isinstance(lesson, dict) and lesson.get("decision") == "ROUND_AB" and lesson.get("verdict") != "reading"
+        ):  # a round end's one more reading keeps the scale
             s = s2 = 1.0
         out.append((s, s2))
     return out

@@ -37,8 +37,17 @@ from arbor.launcher import DIR, RECORD, RECORD_SCHEMA
 from arbor.launcher.ask import Gate, Typed
 from arbor.launcher import roll as rolling
 from arbor.launcher import round as dealt
-from arbor.launcher.prepare import (SPLIT_ENV, TAKEOVER, LauncherError, Prepared, prepare, rebudget, session_of,
-                                    take_over, taken_over)
+from arbor.launcher.prepare import (
+    SPLIT_ENV,
+    TAKEOVER,
+    LauncherError,
+    Prepared,
+    prepare,
+    rebudget,
+    session_of,
+    take_over,
+    taken_over,
+)
 
 #: Named so because a function here has a ``log`` of its own (a command's log file).
 _logger = logging.getLogger(__name__)
@@ -113,57 +122,102 @@ def _iso(epoch: float | None = None) -> str:
 
 def _job_arguments(p: argparse.ArgumentParser) -> None:
     """The campaign's time and a job's: the budget, the restarts, a hand-off time, the successor."""
-    p.add_argument("--minutes", type=float, default=None,
-                   help="the campaign's time budget, its deadline from its first start; the config's "
-                        "time_budget_minutes by default")
-    p.add_argument("--restarts", type=int, default=RESTARTS, metavar="N",
-                   help="how many times in a row a command that ended resumable (the model could not be reached, a "
-                        f"phase hung, a crash) is started again, after a pause (default {RESTARTS}; 0: never)")
-    p.add_argument("--until", default=None, metavar="TIME",
-                   help="this job's hand-off time, for a campaign that goes from job to job: epoch seconds, or ISO "
-                        "8601 with a timezone. No iteration starts that would end after it, and the launch then ends "
-                        "handed over (exit 75); the next job's launch continues it")
-    p.add_argument("--job-minutes", type=float, default=None, metavar="N",
-                   help="the same, as minutes from now (give one of the two)")
-    p.add_argument("--successor", default=None, metavar="COMMAND",
-                   help="the command that submits the next job, run once when three quarters of this job have "
-                        "passed; needs a hand-off time")
+    p.add_argument(
+        "--minutes",
+        type=float,
+        default=None,
+        help="the campaign's time budget, its deadline from its first start; the config's "
+        "time_budget_minutes by default",
+    )
+    p.add_argument(
+        "--restarts",
+        type=int,
+        default=RESTARTS,
+        metavar="N",
+        help="how many times in a row a command that ended resumable (the model could not be reached, a "
+        f"phase hung, a crash) is started again, after a pause (default {RESTARTS}; 0: never)",
+    )
+    p.add_argument(
+        "--until",
+        default=None,
+        metavar="TIME",
+        help="this job's hand-off time, for a campaign that goes from job to job: epoch seconds, or ISO "
+        "8601 with a timezone. No iteration starts that would end after it, and the launch then ends "
+        "handed over (exit 75); the next job's launch continues it",
+    )
+    p.add_argument(
+        "--job-minutes",
+        type=float,
+        default=None,
+        metavar="N",
+        help="the same, as minutes from now (give one of the two)",
+    )
+    p.add_argument(
+        "--successor",
+        default=None,
+        metavar="COMMAND",
+        help="the command that submits the next job, run once when three quarters of this job have "
+        "passed; needs a hand-off time",
+    )
 
 
 def _run_arguments(p: argparse.ArgumentParser) -> None:
     """How the commands run and what is shown: the split, a dropped round, the review's text, the output, a check."""
-    p.add_argument("--split", choices=SPLITS, default=None,
-                   help="loop: one worker at a time (the default); workers: the master deals its map to several "
-                        "workers at once, one in each slot of the config's `workers` block, and takes each "
-                        "round in (also ARBOR_SPLIT)")
-    p.add_argument("--continue", dest="carry", action="store_true",
-                   help="with --split workers: a direction that is dealt again goes on from what its earlier "
-                        "workers learned. Every dealt order's session starts with the FACT and DEAD_END records "
-                        "the earlier orders that held its directions wrote in their own ledgers, each marked "
-                        "with where it came from (`arbor slots carry`). The round is a new round in every "
-                        "record; without this a dealt worker starts with an empty ledger")
-    p.add_argument("--drop-round", type=int, default=None, metavar="N",
-                   help="with --split workers: drop round N's dealt work, whose deliveries the master refused. The "
-                        "file is kept under <session>/launcher/, the master is started without it, and the round "
-                        "is dealt again. Without this a refused round is given again at every start")
-    p.add_argument("--full-review", action=_STORE_TRUE,
-                   help="at the review gate, print the whole review document, not its first two sections (the "
-                        "campaign, and the plan before the first iteration)")
-    p.add_argument("--quiet", action=_STORE_TRUE,
-                   help="do not copy the commands' output here: it is in <session>/launcher/NNNN-<command>.log")
-    p.add_argument("--check", action=_STORE_TRUE,
-                   help="write the config Arbor would run (<session>/launcher/config.json) and check the start: what "
-                        "would refuse it, what it warns of, what it would wait for. Nothing is started; exit 0 "
-                        "when the start would go ahead, 2 when it would be refused")
+    p.add_argument(
+        "--split",
+        choices=SPLITS,
+        default=None,
+        help="loop: one worker at a time (the default); workers: the master deals its map to several "
+        "workers at once, one in each slot of the config's `workers` block, and takes each "
+        "round in (also ARBOR_SPLIT)",
+    )
+    p.add_argument(
+        "--continue",
+        dest="carry",
+        action="store_true",
+        help="with --split workers: a direction that is dealt again goes on from what its earlier "
+        "workers learned. Every dealt order's session starts with the FACT and DEAD_END records "
+        "the earlier orders that held its directions wrote in their own ledgers, each marked "
+        "with where it came from (`arbor slots carry`). The round is a new round in every "
+        "record; without this a dealt worker starts with an empty ledger",
+    )
+    p.add_argument(
+        "--drop-round",
+        type=int,
+        default=None,
+        metavar="N",
+        help="with --split workers: drop round N's dealt work, whose deliveries the master refused. The "
+        "file is kept under <session>/launcher/, the master is started without it, and the round "
+        "is dealt again. Without this a refused round is given again at every start",
+    )
+    p.add_argument(
+        "--full-review",
+        action=_STORE_TRUE,
+        help="at the review gate, print the whole review document, not its first two sections (the "
+        "campaign, and the plan before the first iteration)",
+    )
+    p.add_argument(
+        "--quiet",
+        action=_STORE_TRUE,
+        help="do not copy the commands' output here: it is in <session>/launcher/NNNN-<command>.log",
+    )
+    p.add_argument(
+        "--check",
+        action=_STORE_TRUE,
+        help="write the config Arbor would run (<session>/launcher/config.json) and check the start: what "
+        "would refuse it, what it warns of, what it would wait for. Nothing is started; exit 0 "
+        "when the start would go ahead, 2 when it would be refused",
+    )
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="arbor launch",
         description="Run a campaign under Arbor's default launcher: the master, then each worker, in turn, each a "
-                    "command of its own, as a host runs them. Every flag this command does not name is the "
-                    "commands' own (`arbor master`: --max-iters, --cooldown, --no-review-gate, ...) and is passed "
-                    "on.")
+        "command of its own, as a host runs them. Every flag this command does not name is the "
+        "commands' own (`arbor master`: --max-iters, --cooldown, --no-review-gate, ...) and is passed "
+        "on.",
+    )
     p.add_argument("--config", required=True, help="the campaign's config (JSON)")
     _job_arguments(p)
     _run_arguments(p)
@@ -178,11 +232,25 @@ class _Record:
     def __init__(self, prepared: Prepared, flags: list[str]):
         self.path = prepared.session / DIR / RECORD
         before = self._read()
-        self.launch = {"n": len(before["launches"]) + 1, "pid": os.getpid(), "flags": list(flags),
-                       "started": _iso(), "ended": None, "code": None, "stopped_by": None}
-        self.doc = {"schema": RECORD_SCHEMA, "config": str(prepared.source), "runs": str(prepared.config),
-                    "session": str(prepared.session), "derived": prepared.derived, "seconds": prepared.seconds,
-                    "launches": [*before["launches"], self.launch], "commands": before["commands"]}
+        self.launch = {
+            "n": len(before["launches"]) + 1,
+            "pid": os.getpid(),
+            "flags": list(flags),
+            "started": _iso(),
+            "ended": None,
+            "code": None,
+            "stopped_by": None,
+        }
+        self.doc = {
+            "schema": RECORD_SCHEMA,
+            "config": str(prepared.source),
+            "runs": str(prepared.config),
+            "session": str(prepared.session),
+            "derived": prepared.derived,
+            "seconds": prepared.seconds,
+            "launches": [*before["launches"], self.launch],
+            "commands": before["commands"],
+        }
 
     def _read(self) -> dict:
         """The record an earlier launch left: its launches and commands, or none when it does not read as one."""
@@ -191,8 +259,10 @@ class _Record:
         except (OSError, ValueError):
             doc = None
         ok = isinstance(doc, dict) and doc.get("schema") == RECORD_SCHEMA
-        return {key: [e for e in doc.get(key) or [] if isinstance(e, dict)] if ok and isinstance(doc.get(key), list)
-                else [] for key in ("launches", "commands")}
+        return {
+            key: [e for e in doc.get(key) or [] if isinstance(e, dict)] if ok and isinstance(doc.get(key), list) else []
+            for key in ("launches", "commands")
+        }
 
     def next(self) -> int:
         """The next command's number: one past the last the session has, or the highest numbered log's."""
@@ -215,7 +285,7 @@ class _Record:
             tmp = self.path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(self.doc, indent=1) + "\n", encoding=_UTF8)
             os.replace(tmp, self.path)
-        except OSError as exc:       # the record is the launcher's own: the campaign goes on without it
+        except OSError as exc:  # the record is the launcher's own: the campaign goes on without it
             print(f"[launcher] WARNING: {self.path} not written: {exc}", file=sys.stderr, flush=True)
 
 
@@ -253,8 +323,7 @@ def _asked_gate(gate: Gate, run, say) -> Gate | None:
     except Exception as exc:  # the gate is a courtesy: the command waits by itself
         _logger.debug("the review gate could not be read while a command ran", exc_info=True)
         if say:
-            say(f"the gate could not be read ({type(exc).__name__}: {exc}); the command says how to "
-                "answer it")
+            say(f"the gate could not be read ({type(exc).__name__}: {exc}); the command says how to answer it")
         return None
     return gate
 
@@ -365,16 +434,22 @@ def _start_prepared(it: _Launch) -> int | None:
         say(f"refused: {exc}")
         return EXIT_REFUSED
     if prepared.derived:
-        clock = ("no deadline: nothing bounds the run but a STOP, a pause, the iteration limit and a job's hand-off "
-                 "time" if prepared.no_deadline else
-                 f"the deadline: {prepared.deadline}, set when the launcher took this session over from a run in "
-                 f"one process" if prepared.deadline else
-                 f"the deadline: {prepared.seconds} s from its first start" if prepared.seconds else
-                 "the deadline: the config's own")
+        clock = (
+            "no deadline: nothing bounds the run but a STOP, a pause, the iteration limit and a job's hand-off time"
+            if prepared.no_deadline
+            else f"the deadline: {prepared.deadline}, set when the launcher took this session over from a run in "
+            f"one process"
+            if prepared.deadline
+            else f"the deadline: {prepared.seconds} s from its first start"
+            if prepared.seconds
+            else "the deadline: the config's own"
+        )
         say(f"the campaign {prepared.source} runs as a host's: {prepared.config} ({clock})")
         if prepared.keeps == "campaign":
-            say("the campaign owns its KEEPs: its target and round ends are read, no KEEP snapshot is written, and "
-                "your settings.env applies")
+            say(
+                "the campaign owns its KEEPs: its target and round ends are read, no KEEP snapshot is written, and "
+                "your settings.env applies"
+            )
     took = taken_over(prepared.session) if prepared.derived else None
     it.earlier, it.prepared, it.took = earlier, prepared, took
     return None
@@ -394,9 +469,11 @@ def _start_budget(it: _Launch) -> int | None:
         except LauncherError as exc:
             say(f"refused: {exc}")
             return EXIT_REFUSED
-        say(f"--minutes {minutes:g} is this session's budget now: less the {took['spent_s'] / _MINUTE_S:.0f} minutes it "
+        say(
+            f"--minutes {minutes:g} is this session's budget now: less the {took['spent_s'] / _MINUTE_S:.0f} minutes it "
             f"had spent in one process, counted from the take-over ({took['at']}), its deadline is "
-            f"{took['deadline']}")
+            f"{took['deadline']}"
+        )
     it.prepared, it.took = prepared, took
     return None
 
@@ -408,14 +485,18 @@ def _start_restored(it: _Launch) -> int | None:
     # start is checked. The campaign owns its KEEPs, so the check refuses a workspace that does not hold the tree the
     # session kept, and a new job's does not until the restore.
     if not check_only:
-        waited = earlier is not None and Path(earlier) == prepared.session      # above, before anything was written
-        held = (None if waited else rolling.wait(prepared.session, say)) or rolling.take(prepared.session, prepared, say)
+        waited = earlier is not None and Path(earlier) == prepared.session  # above, before anything was written
+        held = (None if waited else rolling.wait(prepared.session, say)) or rolling.take(
+            prepared.session, prepared, say
+        )
         if held:
             say(f"not continuing by itself: {held}")
             return EXIT_REFUSED
     elif (prepared.session / DIR / rolling.HANDOVER).exists():
-        say("a hand-over waits in this session: a start restores its checkpoint into this node's workspace first. "
-            "The check below reads the workspace as it is now")
+        say(
+            "a hand-over waits in this session: a start restores its checkpoint into this node's workspace first. "
+            "The check below reads the workspace as it is now"
+        )
     return None
 
 
@@ -432,8 +513,10 @@ def _start_checked(it: _Launch) -> int | None:
         spent = bounds.get("spent_s")
         budget_s = prepared.budget_s or (took or {}).get("budget_s")
         if prepared.no_deadline or not budget_s:
-            say("this session changes hands: it was last run in one process (standalone)"
-                + ("; it has no deadline, as its config says" if prepared.no_deadline else ""))
+            say(
+                "this session changes hands: it was last run in one process (standalone)"
+                + ("; it has no deadline, as its config says" if prepared.no_deadline else "")
+            )
         else:
             try:
                 took = take_over(prepared.session, budget_s, spent)
@@ -442,9 +525,11 @@ def _start_checked(it: _Launch) -> int | None:
             except LauncherError as exc:
                 say(f"refused: {exc}")
                 return EXIT_REFUSED
-            say(f"this session changes hands: it was last run in one process (standalone) and has spent "
+            say(
+                f"this session changes hands: it was last run in one process (standalone) and has spent "
                 f"{took['spent_s'] / _MINUTE_S:.0f} of its {took['budget_s'] / _MINUTE_S:.0f} budget minutes. Its deadline is "
-                f"{took['deadline']}: what is left, from this start ({prepared.session / DIR / TAKEOVER})")
+                f"{took['deadline']}: what is left, from this start ({prepared.session / DIR / TAKEOVER})"
+            )
             checked = host.check(prepared.config, flags, env=prepared.env)
     it.prepared, it.took, it.checked = prepared, took, checked
     return None
@@ -462,8 +547,10 @@ def _start_answer(it: _Launch) -> int | None:
     if checked.get("waits"):
         say(f"the start will wait for: {', '.join(map(str, checked['waits']))}")
     if check_only:
-        say(f"the start would go ahead. The config Arbor runs is {prepared.config}: `python3 -m arbor check --config "
-            f"{prepared.config}` prints its plan. Nothing was started")
+        say(
+            f"the start would go ahead. The config Arbor runs is {prepared.config}: `python3 -m arbor check --config "
+            f"{prepared.config}` prints its plan. Nothing was started"
+        )
         return 0
     return None
 
@@ -485,8 +572,10 @@ def _ready(it: _Launch) -> None:
     job = rolling.Roll(session, until, successor, say=say) if until is not None else None
     if job is not None:
         record.launch.update(until=rolling._iso(until), successor=successor)
-        say(f"this job hands over at {rolling._iso(until)}"
-            + (f"; its successor is submitted at {rolling._iso(job.due)}" if successor else ""))
+        say(
+            f"this job hands over at {rolling._iso(until)}"
+            + (f"; its successor is submitted at {rolling._iso(job.due)}" if successor else "")
+        )
     it.gate, it.session, it.record, it.job = gate, session, record, job
     it.live = _Live([], job.tick if job is not None else None)
 
@@ -504,12 +593,17 @@ def _given(it: _Launch) -> str | None:
         of = (dealt._read(given) or {}).get("round") if given else None
         if of == drop_round:
             kept = dealt.drop(session, given, by=os.environ.get("USER") or os.environ.get("USERNAME") or "")
-            say(f"--drop-round {drop_round}: round {drop_round}'s dealt work is dropped, as asked. Its deliveries "
-                f"are kept in {kept}; the master is started without them, and the round is dealt again")
+            say(
+                f"--drop-round {drop_round}: round {drop_round}'s dealt work is dropped, as asked. Its deliveries "
+                f"are kept in {kept}; the master is started without them, and the round is dealt again"
+            )
             given = None
         else:
-            say(f"--drop-round {drop_round}: no deliveries of round {drop_round} wait in this session"
-                + (f" (round {of}'s do)" if given else "") + ": nothing is dropped")
+            say(
+                f"--drop-round {drop_round}: no deliveries of round {drop_round} wait in this session"
+                + (f" (round {of}'s do)" if given else "")
+                + ": nothing is dropped"
+            )
     if given:
         say(f"a dealt round's deliveries wait in this session: the master takes them in first ({given})")
     return given
@@ -522,26 +616,56 @@ def _command(it: _Launch) -> _Ended | int:
     command, args, again, code, restarts = it.command, it.args, it.again, it.code, it.asked.restarts
     n = record.next()
     log = prepared.session / DIR / f"{n:04d}-{command}.log"
-    entry = record.add({"n": n, "command": command, "restart": again, "log": str(log), "started": _iso(),
-                        "ended": None, "code": None, "end": None, "outcome": None, "resumable": None,
-                        "role": None})
-    say(f"{n}: arbor {command}" + (f" --order {args[1]}" if command == WORKER else "")
-        + (f" (started again, {again} of {restarts})" if again else ""))
+    entry = record.add(
+        {
+            "n": n,
+            "command": command,
+            "restart": again,
+            "log": str(log),
+            "started": _iso(),
+            "ended": None,
+            "code": None,
+            "end": None,
+            "outcome": None,
+            "resumable": None,
+            "role": None,
+        }
+    )
+    say(
+        f"{n}: arbor {command}"
+        + (f" --order {args[1]}" if command == WORKER else "")
+        + (f" (started again, {again} of {restarts})" if again else "")
+    )
     try:
-        run = host.launch(prepared.config if command == MASTER else None, args, command=command,
-                          env=prepared.env, log=log, precheck=False, session=session)
+        run = host.launch(
+            prepared.config if command == MASTER else None,
+            args,
+            command=command,
+            env=prepared.env,
+            log=log,
+            precheck=False,
+            session=session,
+        )
     except host.HostError as exc:
         say(f"could not start arbor {command}: {exc}")
         entry.update(ended=_iso(), end="not_started")
         return EXIT_REFUSED if code is None else code
     it.code = code = _follow(run, log, it.gate if command == MASTER else None, it.console, it.live)
     info, role = run.end(), run.role_exit()
-    entry.update(ended=_iso(), code=code, end=info.end if info else None,
-                 outcome=info.outcome if info else None, resumable=info.resumable if info else None,
-                 role=role.as_dict() if role else None)
+    entry.update(
+        ended=_iso(),
+        code=code,
+        end=info.end if info else None,
+        outcome=info.outcome if info else None,
+        resumable=info.resumable if info else None,
+        role=role.as_dict() if role else None,
+    )
     record.write()
-    say(f"{n}: arbor {command} ended: {info.end if info else 'no record'} (exit {code}"
-        + (f", {info.outcome}" if info and info.outcome else "") + ")")
+    say(
+        f"{n}: arbor {command} ended: {info.end if info else 'no record'} (exit {code}"
+        + (f", {info.outcome}" if info and info.outcome else "")
+        + ")"
+    )
     last = code if code is not None else 1
     handed = args[args.index("--delivered") + 1] if "--delivered" in args else None
     return _Ended(info, role, last, handed)
@@ -566,23 +690,29 @@ def _deliveries_refused(it: _Launch, end: _Ended) -> int | None:
         if dealt.final(info.reasons):
             # The master had begun taking in other deliveries for this round: a delivery is final,
             # so a round dealt again would be refused the same way. A drop is not offered.
-            say(f"the master refused round {of}'s deliveries ({handed}): it had begun taking in other "
+            say(
+                f"the master refused round {of}'s deliveries ({handed}): it had begun taking in other "
                 f"deliveries for that round, and a delivery is final. Not continuing by itself, and "
                 f"`--drop-round` cannot free this round: a round dealt again is refused the same "
                 f"way. The way on is the first deliveries, with what they name put back, given "
                 f"again; the launcher's record of the round ({noted}) says where a dropped copy is. "
                 f"Or a person removes the master's record of that intake "
-                f"(`<session>/integrate/round-{of}/intake.json`), which the launcher never does")
+                f"(`<session>/integrate/round-{of}/intake.json`), which the launcher never does"
+            )
         else:
-            say(f"the master refused round {of}'s deliveries ({handed}); {why}. Not continuing by "
+            say(
+                f"the master refused round {of}'s deliveries ({handed}); {why}. Not continuing by "
                 f"itself, at this start or any later one: what its workers kept is in their "
                 f"additions, and nothing has integrated it. Either put right what the refusal names "
                 f"and give them again ({again}), or say that the round's work is dropped: this "
                 f"command with `--drop-round {of}`, which keeps the file under the launcher's folder "
-                f"and deals the round again. The refusal is noted in {noted}")
+                f"and deals the round again. The refusal is noted in {noted}"
+            )
         return last
-    say(f"the master refused round deliveries it was given ({handed}): {why}. They are left where "
-        f"they are and noted in {noted}; starting the master without them")
+    say(
+        f"the master refused round deliveries it was given ({handed}): {why}. They are left where "
+        f"they are and noted in {noted}; starting the master without them"
+    )
     it.args = _master_args(it, None)
     return None
 
@@ -593,12 +723,16 @@ def _resumed(it: _Launch, info, last: int) -> int | None:
     if info.another_node:
         say("the run's node is what failed: start the same command on another node; it continues there")
     elif again >= restarts:
-        say(f"it can be resumed, and was started again {again} time(s) in a row: ending here. The same "
-            "`arbor launch` command continues the session")
+        say(
+            f"it can be resumed, and was started again {again} time(s) in a row: ending here. The same "
+            "`arbor launch` command continues the session"
+        )
     else:
         again = it.again = again + 1
-        say(f"it can be resumed ({info.end}): starting the same command again in "
-            f"{RESTART_PAUSE_S:.0f} s ({again} of {restarts})")
+        say(
+            f"it can be resumed ({info.end}): starting the same command again in "
+            f"{RESTART_PAUSE_S:.0f} s ({again} of {restarts})"
+        )
         if _pause(RESTART_PAUSE_S, stopping):
             return None
     return last
@@ -619,12 +753,36 @@ def _next_command(it: _Launch, end: _Ended) -> int | None:
             return 1
         if deals:
             # The round: several workers at once, then the master takes it in.
-            delivered, how = dealt.Round(prepared.config, session, role.path, dealt.Launched(
-                worker_flags, prepared.env, until, say, stopping, job.tick if job is not None else None,
-                carry=it.asked.carry)).run()
-            record.add({"n": record.next(), "command": "round", "restart": 0, "log": None, "started": _iso(),
-                        "ended": _iso(), "code": None, "end": how, "outcome": None, "resumable": None,
-                        "role": None, "delivered": delivered})
+            delivered, how = dealt.Round(
+                prepared.config,
+                session,
+                role.path,
+                dealt.Launched(
+                    worker_flags,
+                    prepared.env,
+                    until,
+                    say,
+                    stopping,
+                    job.tick if job is not None else None,
+                    carry=it.asked.carry,
+                ),
+            ).run()
+            record.add(
+                {
+                    "n": record.next(),
+                    "command": "round",
+                    "restart": 0,
+                    "log": None,
+                    "started": _iso(),
+                    "ended": _iso(),
+                    "code": None,
+                    "end": how,
+                    "outcome": None,
+                    "resumable": None,
+                    "role": None,
+                    "delivered": delivered,
+                }
+            )
             if delivered is None:
                 return EXIT_REFUSED if how == dealt.REFUSED else last
             it.command, it.args = MASTER, _master_args(it, delivered)
@@ -659,8 +817,9 @@ def _after(it: _Launch, end: _Ended) -> int | None:
     return _next_command(it, end)
 
 
-def launch(config, flags=(), *, budget: Budget | None = None, console: Console | None = None,
-           asked: Asked | None = None) -> int:
+def launch(
+    config, flags=(), *, budget: Budget | None = None, console: Console | None = None, asked: Asked | None = None
+) -> int:
     """Run the campaign of ``config`` under the launcher; the last command's exit code (``EXIT_REFUSED`` when nothing
     could be started). ``flags``: the commands' own, passed on. ``budget``: the campaign's time and this job's;
     ``console``: where the launch speaks and listens; ``asked``: what it is asked to do. Each is its defaults when
@@ -671,8 +830,14 @@ def launch(config, flags=(), *, budget: Budget | None = None, console: Console |
         raise LauncherError(f"--split {split!r}: the launcher runs {' or '.join(SPLITS)}")
     out = console.out if console.out is not None else sys.stdout
     say = console.say or (lambda text: print(f"[launcher] {text}", file=out, flush=True))
-    it = _Launch(config, [str(f) for f in flags], budget, replace(console, out=out, say=say),
-                replace(asked, split=split), deals=split == WORKERS)
+    it = _Launch(
+        config,
+        [str(f) for f in flags],
+        budget,
+        replace(console, out=out, say=say),
+        replace(asked, split=split),
+        deals=split == WORKERS,
+    )
     for step in _START:
         code = step(it)
         if code is not None:
@@ -690,7 +855,7 @@ def launch(config, flags=(), *, budget: Budget | None = None, console: Console |
         for sig in (signal.SIGTERM, signal.SIGINT):
             previous[sig] = signal.signal(sig, stop)
     it.command, it.args = MASTER, _master_args(it, _given(it))
-    exits = None                    # the code this launch exits with, once it has one
+    exits = None  # the code this launch exits with, once it has one
     try:
         while True:
             ended = _command(it)
@@ -712,14 +877,18 @@ def _way_back(info, session, say) -> None:
     is put right is a person's to say, so the launcher names the command and does not send it."""
     cause = f" ({info.cause}, by {info.by})" if info.cause else ""
     if info.clearable:
-        say(f"the run stopped itself{cause} and waits for a person. Once the cause is put right, say so and start "
+        say(
+            f"the run stopped itself{cause} and waits for a person. Once the cause is put right, say so and start "
             f"the same command again: python3 -m arbor send --session {session} --kind clear --body "
-            f"'{{\"reason\": \"<what was put right>\"}}'")
+            f'\'{{"reason": "<what was put right>"}}\''
+        )
         if info.another_node:
             say("or start the same command on another node: the stop was this node's, and the run goes on there")
     else:
-        say(f"the run stopped itself{cause}, and a `clear` message does not apply to this stop: its exit record "
-            f"names the way back" + (f": {info.detail[:300]}" if info.detail else ""))
+        say(
+            f"the run stopped itself{cause}, and a `clear` message does not apply to this stop: its exit record "
+            f"names the way back" + (f": {info.detail[:300]}" if info.detail else "")
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -729,16 +898,28 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.until is not None and args.job_minutes is not None:
             raise LauncherError("give --until or --job-minutes, not both")
-        until = rolling.when(args.until) if args.until is not None else (
-            time.time() + args.job_minutes * _MINUTE_S if args.job_minutes is not None else None)
+        until = (
+            rolling.when(args.until)
+            if args.until is not None
+            else (time.time() + args.job_minutes * _MINUTE_S if args.job_minutes is not None else None)
+        )
     except LauncherError as exc:
         print(f"[launcher] refused: {exc}", file=sys.stderr, flush=True)
         return EXIT_REFUSED
     try:
-        return launch(args.config, passed, budget=Budget(args.minutes, until, args.successor),
-                      console=Console(quiet=args.quiet, full_review=args.full_review),
-                      asked=Asked(check_only=args.check, split=args.split, drop_round=args.drop_round,
-                                  restarts=max(0, args.restarts), carry=args.carry))
+        return launch(
+            args.config,
+            passed,
+            budget=Budget(args.minutes, until, args.successor),
+            console=Console(quiet=args.quiet, full_review=args.full_review),
+            asked=Asked(
+                check_only=args.check,
+                split=args.split,
+                drop_round=args.drop_round,
+                restarts=max(0, args.restarts),
+                carry=args.carry,
+            ),
+        )
     except LauncherError as exc:
         print(f"[launcher] refused: {exc}", file=sys.stderr, flush=True)
         return EXIT_REFUSED

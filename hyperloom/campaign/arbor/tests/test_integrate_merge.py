@@ -22,8 +22,12 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
 
 @pytest.fixture(autouse=True)
 def _identity(monkeypatch):
-    for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
-                 ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):
+    for k, v in (
+        ("GIT_AUTHOR_NAME", "t"),
+        ("GIT_AUTHOR_EMAIL", "t@t"),
+        ("GIT_COMMITTER_NAME", "t"),
+        ("GIT_COMMITTER_EMAIL", "t@t"),
+    ):
         monkeypatch.setenv(k, v)
 
 
@@ -50,8 +54,12 @@ def _addition(tmp_path, repo, edit: str, flags: str = "--a 1") -> dict:
     _git(repo, "checkout", "--", ".")
     path = tmp_path / "addition.patch"
     path.write_bytes(patch)
-    return {"patch": str(path), "base": base, "base_config": {"server_flags": "--a 1", "server_env": {}},
-            "config": {"server_flags": flags, "server_env": {}}}
+    return {
+        "patch": str(path),
+        "base": base,
+        "base_config": {"server_flags": "--a 1", "server_env": {}},
+        "config": {"server_flags": flags, "server_env": {}},
+    }
 
 
 def _state(repo) -> tuple[str, str]:
@@ -70,7 +78,7 @@ def test_an_addition_that_applies_is_committed(tmp_path):
 def test_a_patch_that_does_not_apply_leaves_the_master_s_tree_as_it_was(tmp_path):
     repo = _repo(tmp_path)
     add = _addition(tmp_path, repo, "x = 2\n")
-    (repo / "serve.py").write_text("x = 3\n")                  # the master moved the same line since
+    (repo / "serve.py").write_text("x = 3\n")  # the master moved the same line since
     _git(repo, "commit", "-qam", "arbor integrate: another worker's")
     before = _state(repo)
     got = integrate.merge(HOST, str(repo), add, "arbor integrate: w1")
@@ -82,7 +90,7 @@ def test_a_patch_that_does_not_apply_leaves_the_master_s_tree_as_it_was(tmp_path
 def test_flags_that_clash_are_refused_and_nothing_is_committed(tmp_path):
     repo = _repo(tmp_path)
     add = _addition(tmp_path, repo, "x = 2\n", flags="--a 2")  # the worker set --a 2
-    ws.write_workspace_config(HOST, str(repo), {}, "--a 3")    # the master set --a 3 since
+    ws.write_workspace_config(HOST, str(repo), {}, "--a 3")  # the master set --a 3 since
     _git(repo, "commit", "-qam", "arbor integrate: another worker's")
     before = _state(repo)
     got = integrate.merge(HOST, str(repo), add, "arbor integrate: w1")

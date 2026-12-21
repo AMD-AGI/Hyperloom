@@ -40,9 +40,22 @@ INTENT_ALIASES = {alias: i.name for i in _intents.REGISTRY for alias in i.aliase
 
 #: session.json keys fixed when a campaign starts; the rest move every iteration.
 SESSION_STATIC = (
-    "identity", "pack_name", "goal", "baseline", "baseline_secondary", "start_epoch", "metric_name",
-    "metric_direction", "metric_unit", "secondary_name", "secondary_direction", "workload_kind",
-    "validator_digests", "mode", "policy", "review",
+    "identity",
+    "pack_name",
+    "goal",
+    "baseline",
+    "baseline_secondary",
+    "start_epoch",
+    "metric_name",
+    "metric_direction",
+    "metric_unit",
+    "secondary_name",
+    "secondary_direction",
+    "workload_kind",
+    "validator_digests",
+    "mode",
+    "policy",
+    "review",
 )
 #: meta.json keys fixed at a campaign's first launch. Each launch rewrites the others and keeps only its own.
 META_STATIC = ("arbor_session_dir", "started", "thinking_capture", "host_writable_session_root", "config")
@@ -65,27 +78,55 @@ REQUESTS_REDUCED = "overseer-requests.v1"
 #: What Overseer reads of each request (overseer: per-request charts and the P90 after warmup).
 REQUEST_METADATA = ("benchmark_phase", "request_start_ns", "was_cancelled")
 REQUEST_METRICS = (
-    "input_sequence_length", "output_sequence_length", "time_to_first_token", "inter_token_latency",
-    "request_latency", "output_token_throughput_per_user",
+    "input_sequence_length",
+    "output_sequence_length",
+    "time_to_first_token",
+    "inter_token_latency",
+    "request_latency",
+    "output_token_throughput_per_user",
 )
 #: The server metrics Overseer reads, per engine for its charts.
-SERVER_METRIC_NAMES = frozenset({
-    "vllm:num_requests_running", "vllm:num_requests_waiting", "vllm:kv_cache_usage_perc", "vllm:generation_tokens",
-    "vllm:prompt_tokens", "vllm:prefix_cache_hits", "vllm:prefix_cache_queries",
-    "vllm:spec_decode_num_accepted_tokens", "vllm:spec_decode_num_drafts", "vllm:num_preemptions",
-    "sglang:num_running_reqs", "sglang:num_queue_reqs", "sglang:token_usage", "sglang:generation_tokens",
-    "sglang:prompt_tokens", "sglang:cached_tokens", "sglang:spec_accept_length",
-})
+SERVER_METRIC_NAMES = frozenset(
+    {
+        "vllm:num_requests_running",
+        "vllm:num_requests_waiting",
+        "vllm:kv_cache_usage_perc",
+        "vllm:generation_tokens",
+        "vllm:prompt_tokens",
+        "vllm:prefix_cache_hits",
+        "vllm:prefix_cache_queries",
+        "vllm:spec_decode_num_accepted_tokens",
+        "vllm:spec_decode_num_drafts",
+        "vllm:num_preemptions",
+        "sglang:num_running_reqs",
+        "sglang:num_queue_reqs",
+        "sglang:token_usage",
+        "sglang:generation_tokens",
+        "sglang:prompt_tokens",
+        "sglang:cached_tokens",
+        "sglang:spec_accept_length",
+    }
+)
 #: Readings bench_output.json gives under the outcome field of the same name.
 BENCH_OUTCOMES = (
-    "output_throughput", "total_throughput_per_gpu", "p50_interactivity", "p90_interactivity", "mean_interactivity",
-    "p90_ttft_s", "p90_tpot_s", "kv_cache_hit_rate", "score",
+    "output_throughput",
+    "total_throughput_per_gpu",
+    "p50_interactivity",
+    "p90_interactivity",
+    "mean_interactivity",
+    "p90_ttft_s",
+    "p90_tpot_s",
+    "kv_cache_hit_rate",
+    "score",
 )
 #: Another name a pack's bench_output.json gives a reading, read when the outcome's own name is absent (AgentX packs
 #: that score against a target write intvty_p50 and intvty_p90; a launch set's validator may write the per-GPU total
 #: as total_throughput only, which arbor/objective.py KNOWN holds in tok/s/GPU).
-BENCH_ALIASES = {"p50_interactivity": "intvty_p50", "p90_interactivity": "intvty_p90",
-                 "total_throughput_per_gpu": "total_throughput"}
+BENCH_ALIASES = {
+    "p50_interactivity": "intvty_p50",
+    "p90_interactivity": "intvty_p90",
+    "total_throughput_per_gpu": "total_throughput",
+}
 TEXT_MAX_BYTES = 32 * 1024
 CLIP_MARK = "\n… [clipped to the KB's 32 KiB text limit]"
 
@@ -191,8 +232,13 @@ class Link:
     extra: dict = field(default_factory=dict)
 
     def entry(self) -> dict:
-        return {"path": self.path, "as": self.kind, "sha256": sha256_file(self.source),
-                "bytes": self.source.stat().st_size, **self.extra}
+        return {
+            "path": self.path,
+            "as": self.kind,
+            "sha256": sha256_file(self.source),
+            "bytes": self.source.stat().st_size,
+            **self.extra,
+        }
 
 
 @dataclass

@@ -68,7 +68,7 @@ CLOCK_FILE = "clock.json"
 #: What the detail of a standalone run that ended for its time budget says (arbor/master/): such a run ends
 #: ``done``, as one that finished does, so a reader that must tell the two apart reads these words.
 BUDGET_SAID = "the time budget"
-STATE_FILE = "component.json"        # {mode, host, first_start, deadline_epoch, ...}
+STATE_FILE = "component.json"  # {mode, host, first_start, deadline_epoch, ...}
 # Why the run ended, in both modes (arbor.host 2.3), and under a host the same record by the name hosts read before.
 EXIT_RECORD = "exit.json"
 EXIT_FILE = "component_exit.json"
@@ -81,19 +81,21 @@ HEARTBEAT_FILE = "heartbeat.json"
 # iter_N/claim.json: the intent and change the iteration declared, written at its commit, so a SIGTERM before its
 # verdict books what it was (``Run.terminated``).
 CLAIM_FILE = "claim.json"
-SERVER_DIR = "server"              # <session>/server/server.pid and server.log
+SERVER_DIR = "server"  # <session>/server/server.pid and server.log
 PID_NAME = "server.pid"
 LOG_NAME = "server.log"
 
-OUTBOX = "keeps"                    # <session>/<component.outbox>/NNNN/, one per KEEP
-LATEST = "LATEST"                   # the newest snapshot's number, "0007"
+OUTBOX = "keeps"  # <session>/<component.outbox>/NNNN/, one per KEEP
+LATEST = "LATEST"  # the newest snapshot's number, "0007"
 KEEP_FILE = "keep.json"
 # A table bigger than this is listed in keep.json, not copied (a host uploads tables/).
 TABLE_MAX_BYTES = 512 * _MIB
 # The host's notes put into the agent's prompt at most this much; the rest stays in the file.
 NOTES_MAX_BYTES = 20 * _KIB
-NOTES_RULE = ("The host has already measured and merged the following; never redo a change it "
-              "lists, and do not copy it into your workspace.")
+NOTES_RULE = (
+    "The host has already measured and merged the following; never redo a change it "
+    "lists, and do not copy it into your workspace."
+)
 
 # "ordered" and "reported": the master's and a worker's commands (arbor master, arbor worker; arbor/roles.py) handed
 # over: a work order is ready, a worker has reported. Component interface 2. "retraction_conflict": a KEEP the
@@ -102,8 +104,21 @@ NOTES_RULE = ("The host has already measured and merged the following; never red
 # process exits 76. Component interface 5.
 # "handed_off": the host's hand-off time (``component.handoff``) is what stopped the next iteration: this job hands
 # the session over, and the host's next job continues it. The process exits 75, as a rolling job's does.
-REASONS = (_DEADLINE_REASON, "map_exhausted", "done", _SIGTERM, "mapped", _ABORTED, "unreachable",
-           "review_rejected", "ordered", "reported", "retraction_conflict", "paused", "handed_off")
+REASONS = (
+    _DEADLINE_REASON,
+    "map_exhausted",
+    "done",
+    _SIGTERM,
+    "mapped",
+    _ABORTED,
+    "unreachable",
+    "review_rejected",
+    "ordered",
+    "reported",
+    "retraction_conflict",
+    "paused",
+    "handed_off",
+)
 #: The exit reason of a run its host's hand-off time stopped, and the name of that bound (``bound_of``).
 HANDED_OFF, HANDOFF, DEADLINE = "handed_off", "handoff", _DEADLINE_REASON
 #: ``component.deadline``'s value for a run its host gives no deadline, said in so many words: a block with
@@ -150,8 +165,12 @@ KEEPS = (KEEPS_HOST, KEEPS_CAMPAIGN)
 #: What follows who owns the KEEPs, and where each is decided: a behaviour of this kind is added here on purpose
 #: (a test holds each site to ``host_gates``).
 KEEPS_SITES: dict[str, tuple[str, ...]] = {
-    "the round's end": ("arbor/launcher/rounds.py", "arbor/master/passes.py", "arbor/master/__init__.py",
-                        "arbor/policy/claude_loop/propose.py"),
+    "the round's end": (
+        "arbor/launcher/rounds.py",
+        "arbor/master/passes.py",
+        "arbor/master/__init__.py",
+        "arbor/policy/claude_loop/propose.py",
+    ),
     "the kept tree's check at a resume": ("arbor/execute/kept.py",),
     "a KEEP's snapshot": ("arbor/policy/claude_loop/judge.py", "arbor/records/retraction.py"),
     "the user's settings.env": ("arbor/pack/loader.py",),
@@ -180,8 +199,14 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 # Each phase's cap, in minutes (``component.phase_minutes`` overrides): an agent
 # turn with no bound at all can hang for hours.
-PHASE_MINUTES = {"agent": 90, "server": 45, "bench": _HOUR_MIN, "critic": _QUARTER_HOUR_MIN, "correctness": _HALF_HOUR_MIN,
-                 "short_prompts": 10}
+PHASE_MINUTES = {
+    "agent": 90,
+    "server": 45,
+    "bench": _HOUR_MIN,
+    "critic": _QUARTER_HOUR_MIN,
+    "correctness": _HALF_HOUR_MIN,
+    "short_prompts": 10,
+}
 
 # Standalone, an agent turn has a cap too (a search over network storage, or a wait loop, can run without end). A
 # backstop against a hang, not a budget: a dossier's measure turn can run long. The config's `phase_minutes` sets

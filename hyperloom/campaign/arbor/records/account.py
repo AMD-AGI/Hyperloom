@@ -80,7 +80,7 @@ RECORD: dict[str, str] = {
     "tool_calls": "the turn's own tool calls, counted; what they were is the trace's",
     "asked": "the kinds of choice the turn's prompt asked the agent to state, when it asked for any",
     "not_asked": "on an iteration's agent turn that was asked for no pick: why (chapter, lane, revisit, bundle, "
-                 "no choice, no map, template, or not told)",
+    "no choice, no map, template, or not told)",
     "redacted": "the kinds of credential-shaped values taken out of the text, when any was",
     "left_out": "with a turn over the limit: the characters of the blocks whose text was left out",
 }
@@ -122,8 +122,8 @@ class Said:
         self.blocks: list[dict] = []
         self.tool_calls, self.model = 0, None
         self.sessions: list[str] = []
-        self.asked: list[str] = []       # the kinds of choice the turn's prompt asked for (arbor/records/decisions.py)
-        self.not_asked: str | None = None    # why it asked for none, where it could have (the loop's reason)
+        self.asked: list[str] = []  # the kinds of choice the turn's prompt asked for (arbor/records/decisions.py)
+        self.not_asked: str | None = None  # why it asked for none, where it could have (the loop's reason)
 
     def saw(self, message) -> None:
         """One message of the turn, as it is read. Never raises."""
@@ -174,10 +174,19 @@ class Said:
             blocks.append({**block, "text": text})
         chars = sum(len(b["text"]) for b in blocks)
         left_out = _leave_out(blocks, chars)
-        out = {"schema": SCHEMA, "at": _iso(epoch), "epoch": round(epoch, 3), "started": _iso(self.began),
-               "seconds": round(max(0.0, epoch - self.began), 1), "turn": self.label, "iteration": iteration,
-               "model": self.model, "starts": int(starts), "sessions": list(self.sessions),
-               "ended": end.ended if end.ended in ENDS else ERROR}
+        out = {
+            "schema": SCHEMA,
+            "at": _iso(epoch),
+            "epoch": round(epoch, 3),
+            "started": _iso(self.began),
+            "seconds": round(max(0.0, epoch - self.began), 1),
+            "turn": self.label,
+            "iteration": iteration,
+            "model": self.model,
+            "starts": int(starts),
+            "sessions": list(self.sessions),
+            "ended": end.ended if end.ended in ENDS else ERROR,
+        }
         if out["ended"] == DONE and end.by:
             out["by"] = end.by
         if out["ended"] == ERROR and end.error:
@@ -241,7 +250,7 @@ def write(session_dir, record: dict) -> bool:
             locked = lifecycle._lock(fh.fileno())
             try:
                 if torn(fh.name):
-                    fh.write("\n")                  # the fragment stays a line of its own, and this one reads
+                    fh.write("\n")  # the fragment stays a line of its own, and this one reads
                 fh.write(line)
                 fh.flush()
             finally:
@@ -251,8 +260,12 @@ def write(session_dir, record: dict) -> bool:
     except (OSError, TypeError, ValueError) as exc:
         if not _FAILED["said"]:
             _FAILED["said"] = True
-            print(f"[arbor] account: {FILE} could not be written: {exc}; a turn's account never fails a run, and "
-                  f"this is said once", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] account: {FILE} could not be written: {exc}; a turn's account never fails a run, and "
+                f"this is said once",
+                file=sys.stderr,
+                flush=True,
+            )
         return False
 
 

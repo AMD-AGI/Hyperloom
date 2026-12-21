@@ -35,19 +35,25 @@ RECEIPT = "collect-receipt.json"
 SUMMARY = "summary.json"
 
 
-def run(session: Path, out: Path, sources: Sources = NO_SOURCES, dry_run: bool = False,
-        stated: dict | None = None) -> dict[str, Any]:
+def run(
+    session: Path, out: Path, sources: Sources = NO_SOURCES, dry_run: bool = False, stated: dict | None = None
+) -> dict[str, Any]:
     """Export ``session`` under ``out`` and collect it; a summary of both, never an exception from collection.
     ``sources``: where the export looks beyond the session's own folder (export.Sources). ``stated``: ``bench`` /
     ``gpu`` the uploader gives for the records whose sources hold none (export.export)."""
 
     from arbor.collect.kb.records import stated_values
+
     stated = stated_values(stated)
     document = export(session, out, sources, stated=stated)
     path = Path(out) / DOCUMENT
     path.write_text(json.dumps(document, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-    summary: dict[str, Any] = {"document": str(path), "units": len(document["units"]),
-                               "session": document["session"], "checks": document.get("checks")}
+    summary: dict[str, Any] = {
+        "document": str(path),
+        "units": len(document["units"]),
+        "session": document["session"],
+        "checks": document.get("checks"),
+    }
     summary["warnings"] = warnings(document.get("checks") or {})
     summary.update(_identity_said(session, document, stated))
     if document["session"].get("read_error"):
@@ -61,8 +67,9 @@ def _kept(summary: dict[str, Any], out: Path) -> dict[str, Any]:
     """``summary``, also written to ``<out>/summary.json``: a lifecycle callback's output goes nowhere, so this file
     is where a collection that spooled, failed or left files out says so."""
 
-    (out / SUMMARY).write_text(json.dumps(summary, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
-                               encoding="utf-8")
+    (out / SUMMARY).write_text(
+        json.dumps(summary, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8"
+    )
     return summary
 
 
@@ -73,17 +80,26 @@ def _identity_said(session: Path, document: dict, stated: dict) -> dict[str, Any
     units = document.get("units") or []
     said: dict[str, Any] = {}
     if stated:
-        said["stated"] = {name: {"value": value, "records": sum(
-            name in str(as_dict(as_dict(u.get("provenance")).get("extra")).get("identity_stated") or "").split(",")
-            for u in units)} for name, value in stated.items()}
+        said["stated"] = {
+            name: {
+                "value": value,
+                "records": sum(
+                    name
+                    in str(as_dict(as_dict(u.get("provenance")).get("extra")).get("identity_stated") or "").split(",")
+                    for u in units
+                ),
+            }
+            for name, value in stated.items()
+        }
     if any(not as_dict(u.get("identity")).get("bench") for u in units):
         from arbor.collect.kb.records import bench_script_hint
         from arbor.collect.kb.session import load
+
         s = load(Path(session), [])
         hint = bench_script_hint(s) if not isinstance(s, str) else None
-        said["bench_missing"] = ("records with no bench are not collected; state it with --bench"
-                                 + (f" (the bench script's name suggests `{hint}`: a hint, not a source)" if hint
-                                    else ""))
+        said["bench_missing"] = "records with no bench are not collected; state it with --bench" + (
+            f" (the bench script's name suggests `{hint}`: a hint, not a source)" if hint else ""
+        )
     return said
 
 
@@ -93,9 +109,11 @@ def warnings(checks: dict) -> list[str]:
     found = []
     best = checks.get("final_best_metric") or {}
     if best.get("agree") is False:
-        found.append(f"the replayed bar {best.get('replayed')} disagrees with session.json best_metric "
-                     f"{best.get('session')}: every record's best_before may be wrong; fix the replay before "
-                     "trusting them")
+        found.append(
+            f"the replayed bar {best.get('replayed')} disagrees with session.json best_metric "
+            f"{best.get('session')}: every record's best_before may be wrong; fix the replay before "
+            "trusting them"
+        )
     for path, hits in (checks.get("credential_omissions") or {}).items():
         found.append(f"{path} left out, never published: credential-shaped values ({'; '.join(hits[:3])})")
     return found

@@ -21,10 +21,22 @@ RULES = {
     "benchmark": "inferencex-agentx",
     "revision": "a1b2c3d",
     "rules": [
-        {"id": "golden-acceptance", "kind": "requires", "what": "acceptance on the golden curve",
-         "setting": "SGLANG_SIMULATE_ACC_LEN", "source": "InferenceX PR checklist", "checked_by": "host-gate"},
-        {"id": "fixed-conc", "kind": "fixes", "what": "the client's concurrency", "value": "64",
-         "source": "recipe", "checked_by": "nobody"},
+        {
+            "id": "golden-acceptance",
+            "kind": "requires",
+            "what": "acceptance on the golden curve",
+            "setting": "SGLANG_SIMULATE_ACC_LEN",
+            "source": "InferenceX PR checklist",
+            "checked_by": "host-gate",
+        },
+        {
+            "id": "fixed-conc",
+            "kind": "fixes",
+            "what": "the client's concurrency",
+            "value": "64",
+            "source": "recipe",
+            "checked_by": "nobody",
+        },
     ],
 }
 
@@ -54,15 +66,21 @@ def test_a_written_study_passes_and_its_rules_read(tmp_path, capsys):
 
     assert errors == [] and benchmarks.check(study) == []
     assert [(r.id, r.kind, r.checked_by, r.value) for r in found] == [
-        ("golden-acceptance", "requires", "host-gate", ""), ("fixed-conc", "fixes", "nobody", "64")]
+        ("golden-acceptance", "requires", "host-gate", ""),
+        ("fixed-conc", "fixes", "nobody", "64"),
+    ]
     assert benchmarks.main(["check", str(study)]) == 0
     assert "2 rules (1 checked by nobody); 0 errors" in capsys.readouterr().out
 
 
 def test_a_study_with_missing_files_or_bad_rules_fails_with_every_reason(tmp_path):
-    bad = {"rules": [{"id": "a", "kind": "permits", "what": "x", "source": "s", "checked_by": "someone"},
-                     {"id": "a", "kind": "fixes", "what": "x", "source": "s", "checked_by": "nobody"},
-                     {"kind": "fixes"}]}
+    bad = {
+        "rules": [
+            {"id": "a", "kind": "permits", "what": "x", "source": "s", "checked_by": "someone"},
+            {"id": "a", "kind": "fixes", "what": "x", "source": "s", "checked_by": "nobody"},
+            {"kind": "fixes"},
+        ]
+    }
     study = _study(tmp_path / "bad", bad)
     (study / "metric.md").unlink()
     (study / "reference.md").write_text("# stub\n")
@@ -126,7 +144,9 @@ def test_a_component_section_with_unbuilt_keys_or_no_lifecycle_to_replace_is_ref
     ]
     assert validate_pack(old) == [
         "component.lifecycle: chapters with run and use lists are gone; list the skills to load, lifecycle: "
-        "{load: [skill, ...]}, and each skill's metadata places it"]
+        "{load: [skill, ...]}, and each skill's metadata places it"
+    ]
     assert validate_pack(load_pack(bare_dir)) == [
-        "component.lifecycle replaces lifecycle.load, which the pack does not declare"]
+        "component.lifecycle replaces lifecycle.load, which the pack does not declare"
+    ]
     assert validate_pack(missing) == ["skill not found: nonesuch (no .claude/skills/nonesuch/SKILL.md)"]

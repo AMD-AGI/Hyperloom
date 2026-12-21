@@ -29,6 +29,7 @@ def _pending() -> list[dict]:
 
     return changes.summary(ROOT)
 
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_DIR = ROOT / _DOCS / "schema" / "host"
 DOC_FILE = ROOT / _DOCS / "interface.md"
@@ -57,10 +58,22 @@ DECISION_SCHEMA = "arbor.decision/1"
 REVIEW_SCHEMA = "arbor.review/1"
 #: A session's checkpoint (arbor/checkpoints.py): what a launcher checks before it continues a campaign from one.
 CHECKPOINT_SCHEMA = "arbor.checkpoint/2"
-SCHEMAS = {"exit": EXIT_SCHEMA, "refused": REFUSED_SCHEMA, "heartbeat": HEARTBEAT_SCHEMA, "event": EVENT_SCHEMA,
-           "keep": KEEP_SCHEMA, "message": MESSAGE_SCHEMA, "check": CHECK_SCHEMA, "status": STATUS_SCHEMA,
-           "review": REVIEW_SCHEMA, "checkpoint": CHECKPOINT_SCHEMA, "usage": USAGE_SCHEMA,
-           "metric": METRIC_SCHEMA, "account": ACCOUNT_SCHEMA, "decision": DECISION_SCHEMA}
+SCHEMAS = {
+    "exit": EXIT_SCHEMA,
+    "refused": REFUSED_SCHEMA,
+    "heartbeat": HEARTBEAT_SCHEMA,
+    "event": EVENT_SCHEMA,
+    "keep": KEEP_SCHEMA,
+    "message": MESSAGE_SCHEMA,
+    "check": CHECK_SCHEMA,
+    "status": STATUS_SCHEMA,
+    "review": REVIEW_SCHEMA,
+    "checkpoint": CHECKPOINT_SCHEMA,
+    "usage": USAGE_SCHEMA,
+    "metric": METRIC_SCHEMA,
+    "account": ACCOUNT_SCHEMA,
+    "decision": DECISION_SCHEMA,
+}
 
 #: The records that cross between the master, its workers and whoever runs them (arbor/roles.py, arbor/launcher/integrate.py);
 #: each has its file, ``<ROLE_SCHEMA_DIR>/<name>.schema.json``. The first three carry their id as ``schema``. A share,
@@ -68,10 +81,19 @@ SCHEMAS = {"exit": EXIT_SCHEMA, "refused": REFUSED_SCHEMA, "heartbeat": HEARTBEA
 #: last three are a command's answers to the launcher (``python3 -m arbor slots``, arbor/slots.py), not records that
 #: pass between a master and a worker; each carries its id as ``schema``.
 ROLE_SCHEMA_DIR = ROOT / _DOCS / "schema" / "roles"
-ROLE_SCHEMAS = {"work_order": "arbor.work_order/3", "worker_report": "arbor.worker_report/3",
-                "role_exit": "arbor.role_exit/3", "share": "arbor.share/3", "deal": "arbor.deal/3",
-                "integration": "arbor.integration/3", "slots_plan": "arbor.slots_plan/3",
-                "slots_base": "arbor.slots_base/3", "slots_prepared": "arbor.slots_prepared/3",
-                "slots_addition": "arbor.slots_addition/3", "slots_carried": "arbor.slots_carried/3",
-                "addition": "arbor.addition/3",
-                "deliveries": "arbor.deliveries/3", "dropped": "arbor.dropped/3"}
+ROLE_SCHEMAS = {
+    "work_order": "arbor.work_order/3",
+    "worker_report": "arbor.worker_report/3",
+    "role_exit": "arbor.role_exit/3",
+    "share": "arbor.share/3",
+    "deal": "arbor.deal/3",
+    "integration": "arbor.integration/3",
+    "slots_plan": "arbor.slots_plan/3",
+    "slots_base": "arbor.slots_base/3",
+    "slots_prepared": "arbor.slots_prepared/3",
+    "slots_addition": "arbor.slots_addition/3",
+    "slots_carried": "arbor.slots_carried/3",
+    "addition": "arbor.addition/3",
+    "deliveries": "arbor.deliveries/3",
+    "dropped": "arbor.dropped/3",
+}

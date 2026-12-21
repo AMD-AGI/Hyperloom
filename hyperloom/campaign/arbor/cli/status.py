@@ -34,7 +34,7 @@ FIELDS: dict[str, str] = {
     "seq": "the journal's last entry: a host's watermark",
     "messages": "the ids of the inbox's messages still waiting",
     "end": "the last end's exit record (reason, code, outcome, resumable, detail, ts, and cause, by and another_node "
-           "when it has them), or null; a start clears it",
+    "when it has them), or null; a start clears it",
     "refused": "the last refused start's reasons, or null",
 }
 
@@ -64,26 +64,45 @@ def status(session_dir, now: float | None = None) -> dict:
         return round(now - value, 1) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
     stuck = beat.get("phase") == "stuck" or bool(
-        holder is not None and isinstance(deadline, (int, float)) and now > deadline)
+        holder is not None and isinstance(deadline, (int, float)) and now > deadline
+    )
     return {
-        "schema": SCHEMA, "session": str(session), "at": _iso(now),
-        "running": holder is not None, "held_by": holder,
-        "mode": state.get("mode"), "iteration": state.get("iteration"), "keeps": component.keep_count(lessons),
-        "phase": beat.get("phase"), "in_flight": beat.get("iteration"), "pid": beat.get("pid"),
-        "heartbeat_age_s": age("epoch"), "loop_age_s": age("loop_epoch"), "phase_deadline": deadline,
-        "stuck": stuck, "seq": lifecycle.last_seq(session),
+        "schema": SCHEMA,
+        "session": str(session),
+        "at": _iso(now),
+        "running": holder is not None,
+        "held_by": holder,
+        "mode": state.get("mode"),
+        "iteration": state.get("iteration"),
+        "keeps": component.keep_count(lessons),
+        "phase": beat.get("phase"),
+        "in_flight": beat.get("iteration"),
+        "pid": beat.get("pid"),
+        "heartbeat_age_s": age("epoch"),
+        "loop_age_s": age("loop_epoch"),
+        "phase_deadline": deadline,
+        "stuck": stuck,
+        "seq": lifecycle.last_seq(session),
         "messages": [m["id"] for m in inbox.read(session)[0]],
-        "end": ({k: end.get(k) for k in ("reason", "code", "outcome", "resumable", "detail", "ts", "cause", "by",
-                                         "another_node") if k in end}
-                if isinstance(end, dict) else None),
+        "end": (
+            {
+                k: end.get(k)
+                for k in ("reason", "code", "outcome", "resumable", "detail", "ts", "cause", "by", "another_node")
+                if k in end
+            }
+            if isinstance(end, dict)
+            else None
+        ),
         "refused": refused.get("reasons") if isinstance(refused, dict) else None,
-        "interface": interface.ID, "arbor": provenance(),
+        "interface": interface.ID,
+        "arbor": provenance(),
     }
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python3 -m arbor status",
-                                description="Where a session is, as one JSON line, read from its records.")
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor status", description="Where a session is, as one JSON line, read from its records."
+    )
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--session", help="the session directory")
     where.add_argument("--config", help="the campaign config whose session it is")
@@ -95,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     session = args.session
     if session is None:
         from arbor.master import session_of
+
         try:
             session = session_of(args.config)
         except Exception as exc:  # a config that does not load names no session

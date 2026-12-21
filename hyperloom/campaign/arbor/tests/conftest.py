@@ -18,19 +18,28 @@ from arbor.cli import review
 # What the driver exports, for a pass, to its agents' shells through os.environ (arbor/driver.py, _run_pass). A test
 # that runs a pass would leave them set for every later test, the trace hooks' tests (evals/) included, which would
 # then write into a finished test's session.
-_PASS_ENV = ("ARBOR_SESSION_DIR", "ARBOR_KNOWLEDGE_SESSION", "ARBOR_KNOWLEDGE_ITERATION", "ARBOR_KNOWLEDGE_CONFIG",
-             "ARBOR_KNOWLEDGE_LOADED", "ARBOR_AGENT_MODEL",
-             # the chapter and the turn a knowledge call is made from, which the pass clears and the loop says for
-             # each turn (arbor/driver.py _run_pass, arbor/policy/claude_loop/; read by arbor/knowledge/search.py)
-             "ARBOR_KNOWLEDGE_CHAPTER", "ARBOR_KNOWLEDGE_TURN",
-             # a split run names its own invocation record to the commands it starts (arbor/cli/payload.py)
-             "ARBOR_INVOKED_BY")
+_PASS_ENV = (
+    "ARBOR_SESSION_DIR",
+    "ARBOR_KNOWLEDGE_SESSION",
+    "ARBOR_KNOWLEDGE_ITERATION",
+    "ARBOR_KNOWLEDGE_CONFIG",
+    "ARBOR_KNOWLEDGE_LOADED",
+    "ARBOR_AGENT_MODEL",
+    # the chapter and the turn a knowledge call is made from, which the pass clears and the loop says for
+    # each turn (arbor/driver.py _run_pass, arbor/policy/claude_loop/; read by arbor/knowledge/search.py)
+    "ARBOR_KNOWLEDGE_CHAPTER",
+    "ARBOR_KNOWLEDGE_TURN",
+    # a split run names its own invocation record to the commands it starts (arbor/cli/payload.py)
+    "ARBOR_INVOKED_BY",
+)
 
 
 # ── suites: each test carries its component's marker (components.py) ────────────────────────────────────────────────
 
+
 def pytest_configure(config):
     from arbor.tests import components
+
     for name, comp in components.COMPONENTS.items():
         config.addinivalue_line("markers", f"{name}: the {name} suite: {comp.what}")
     config.addinivalue_line("markers", f"{components.GPU}: needs a GPU node; skipped unless asked for (gpu/)")
@@ -40,6 +49,7 @@ def pytest_collection_modifyitems(config, items):
     """Each test is marked with its file's component, so ``-m <component>`` runs that suite alone. A file in no
     component is left unmarked; test_components.py says which."""
     from arbor.tests import components
+
     for item in items:
         name = components.of_test(item.path)
         if name is not None:
@@ -67,6 +77,7 @@ def _no_global_kb(monkeypatch):
     """A campaign's records go to the global KB its two variables name (arbor/collect/kb/service.py): no test reaches
     the person's own, whatever their shell has set. test_kb_live.py names a stand-in instead."""
     from arbor.collect.kb import service
+
     for name in service.GLOBAL:
         monkeypatch.delenv(name, raising=False)
 
@@ -76,6 +87,7 @@ def _no_kb(monkeypatch):
     """A config without ``kb`` collects its campaign into the global KB (arbor/collect/kb/service.py): the suite's
     campaigns run without it. test_kb.py turns it on where it is the subject."""
     from arbor.collect.kb import service
+
     monkeypatch.setattr(service, "DEFAULT_ON", False)
 
 
@@ -84,6 +96,7 @@ def _no_profile_gate(monkeypatch):
     """A set map waits for a profile of the served config (arbor/profile_gate.py); the suite's map tests set maps with
     no profile, as they test the map, so the gate is off. test_profile_gate.py turns it on where it is the subject."""
     from arbor import profile_gate
+
     monkeypatch.setattr(profile_gate, "ENFORCE", False)
 
 
@@ -94,6 +107,7 @@ def _no_dealing_left_said(monkeypatch):
     test after it, and a test of the lane's verdict then failed or passed by the order of the run. The stand-in is
     set on the part that reads it: one set on the package's entry would reach nothing."""
     from arbor.stretch import modes
+
     monkeypatch.setattr(modes, "_DEALS", [False])
 
 
@@ -106,6 +120,7 @@ def _the_watchdog_never_ends_the_suite(monkeypatch):
     import signal
 
     from arbor import component
+
     before = signal.getsignal(signal.SIGTERM)
     exits: list[int] = []
     monkeypatch.setattr(component, "EXIT", exits.append)
@@ -125,6 +140,7 @@ def _a_cache_flush_answers(request, monkeypatch):
     if request.module.__name__.endswith("test_cold_cache") or request.node.get_closest_marker("gpu"):
         return
     from arbor.policy import claude_loop
+
     # On the part whose function reads them (``_cold_cache``): a name set on the package's entry reaches no reader.
     monkeypatch.setattr(claude_loop.restarts, "_flush_cache", lambda config: True)
     monkeypatch.setattr(claude_loop.restarts, "_served_prompt_tokens", lambda config: None)
@@ -140,6 +156,7 @@ def _the_hosts_card_order_is_not_the_suites(request, monkeypatch):
     if request.node.get_closest_marker("gpu"):
         return
     from arbor.execute import watch
+
     # The cache, not the function: a reader that asks for the host's order gets "unreadable" and spawns
     # nothing, while a test that passes its own ``run`` still reads that one.
     monkeypatch.setattr(watch, "_ROCR_ORDER", None)
@@ -153,6 +170,7 @@ def _a_fake_server_answers(request, monkeypatch):
     if request.module.__name__.endswith("test_server_lost") or request.node.get_closest_marker("gpu"):
         return
     from arbor.policy import claude_loop
+
     # On the part whose functions read it (``_asked``, ``_server_lost``).
     monkeypatch.setattr(claude_loop.control, "_one_token", lambda config: 200)
 
@@ -164,6 +182,7 @@ def loop_files() -> dict[str, str]:
     read the entry alone would hold nothing of the code that lives in a part, and one that read a single part
     would not see the same text written into another."""
     from arbor.policy import claude_loop
+
     folder = Path(claude_loop.__file__).resolve().parent
     files = sorted(folder.glob("*.py"), key=lambda path: (path.name != "__init__.py", path.name))
     assert files[0].name == "__init__.py" and len(files) > 1, "the loop is a package with parts"
@@ -186,8 +205,12 @@ def _pass_env_restored():
 
 #: What a commit needs to know of its author. The suite's repositories commit and revert as the engine does, and an
 #: account with no ``user.name`` (a fresh runner's) is refused by git: "empty ident name not allowed".
-_GIT_IDENTITY = {"GIT_AUTHOR_NAME": "arbor-tests", "GIT_AUTHOR_EMAIL": "arbor-tests@localhost",
-                 "GIT_COMMITTER_NAME": "arbor-tests", "GIT_COMMITTER_EMAIL": "arbor-tests@localhost"}
+_GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "arbor-tests",
+    "GIT_AUTHOR_EMAIL": "arbor-tests@localhost",
+    "GIT_COMMITTER_NAME": "arbor-tests",
+    "GIT_COMMITTER_EMAIL": "arbor-tests@localhost",
+}
 
 
 @functools.lru_cache(maxsize=1)
@@ -318,14 +341,17 @@ def _no_wsl_warning(monkeypatch):
     """Arbor warns at start under WSL (arbor/execute/preflight.py); the suite's output is the same on every machine.
     test_wsl_clock.py turns it on where it is the subject."""
     from arbor.execute import preflight
+
     monkeypatch.setattr(preflight, "wsl_kernel", lambda: None)
 
 
 #: The files a master, a worker or an integration writes, by name, and the schema each is held to.
-_ROLE_FILES = ((re.compile(r"^(?:\d{4}-)?work_order(?:-\d+)?\.json$"), "work_order"),
-               (re.compile(r"^(?:\d{4}-)?worker_report\.json$"), "worker_report"),
-               (re.compile(r"^role_exit\.json$"), "role_exit"),
-               (re.compile(r"^integration\.json$"), "integration"))
+_ROLE_FILES = (
+    (re.compile(r"^(?:\d{4}-)?work_order(?:-\d+)?\.json$"), "work_order"),
+    (re.compile(r"^(?:\d{4}-)?worker_report\.json$"), "worker_report"),
+    (re.compile(r"^role_exit\.json$"), "role_exit"),
+    (re.compile(r"^integration\.json$"), "integration"),
+)
 
 
 def role_record_faults(root) -> list[str]:
@@ -349,9 +375,11 @@ def role_record_faults(root) -> list[str]:
                 continue
             # The integration's record has no id: it is known by its place, integrate/round-<n>/.
             here = Path(folder)
-            mine = (here.parent.name == "integrate" and re.match(r"^round-\d+$", here.name) is not None
-                    ) if kind == "integration" else (
-                doc.get("schema") == interface.ROLE_SCHEMAS[kind] and "written_at" in doc)
+            mine = (
+                (here.parent.name == "integrate" and re.match(r"^round-\d+$", here.name) is not None)
+                if kind == "integration"
+                else (doc.get("schema") == interface.ROLE_SCHEMAS[kind] and "written_at" in doc)
+            )
             if mine:
                 faults += [f"{Path(folder) / name}: {fault}" for fault in interface.check_record(kind, doc)]
     return faults
@@ -368,4 +396,5 @@ def _role_records_are_what_their_schemas_say(request):
         return
     faults = role_record_faults(root)
     assert not faults, "a record between the master and its workers is not what its schema says:\n" + "\n".join(
-        faults[:12])
+        faults[:12]
+    )

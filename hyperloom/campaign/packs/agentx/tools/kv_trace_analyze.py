@@ -52,8 +52,8 @@ def _print_evictions(evictions: list[dict], duration: float) -> None:
         total_requested = sum(e.get("requested", 0) for e in evictions)
         print(f"  Total requested:  {total_requested:,} tokens")
         print(f"  Total evicted:    {total_evicted:,} tokens")
-        print(f"  Fill rate:        {total_evicted/total_requested*PERCENT:.1f}%" if total_requested > 0 else "")
-        print(f"  Rate:             {len(evictions)/duration:.1f}/s" if duration > 0 else "")
+        print(f"  Fill rate:        {total_evicted / total_requested * PERCENT:.1f}%" if total_requested > 0 else "")
+        print(f"  Rate:             {len(evictions) / duration:.1f}/s" if duration > 0 else "")
     print()
 
 
@@ -67,8 +67,8 @@ def _print_transfers(title: str, transfers: list[dict], duration: float) -> None
         total_tokens = sum(e.get("num_tokens", 0) for e in transfers)
 
         print(f"  Total tokens:     {total_tokens:,}")
-        print(f"  Total bytes:      {total_bytes/BYTES_PER_GB:.2f} GB")
-        print(f"  Transfers/s:      {len(transfers)/duration:.1f}" if duration > 0 else "")
+        print(f"  Total bytes:      {total_bytes / BYTES_PER_GB:.2f} GB")
+        print(f"  Transfers/s:      {len(transfers) / duration:.1f}" if duration > 0 else "")
         if bw_values:
             print(f"  BW p50:           {percentile(bw_values, P50):.2f} GB/s")
             print(f"  BW p90:           {percentile(bw_values, P90):.2f} GB/s")
@@ -85,9 +85,9 @@ def _print_utilization(snapshots: list[dict]) -> None:
         usages = [s.get("token_usage", 0) for s in snapshots if "token_usage" in s]
         if usages:
             print(f"── Cache Utilization ({len(snapshots)} snapshots) ──")
-            print(f"  Token usage p50:  {percentile(usages, P50)*PERCENT:.1f}%")
-            print(f"  Token usage p90:  {percentile(usages, P90)*PERCENT:.1f}%")
-            print(f"  Token usage max:  {max(usages)*PERCENT:.1f}%")
+            print(f"  Token usage p50:  {percentile(usages, P50) * PERCENT:.1f}%")
+            print(f"  Token usage p90:  {percentile(usages, P90) * PERCENT:.1f}%")
+            print(f"  Token usage max:  {max(usages) * PERCENT:.1f}%")
     print()
 
 
@@ -115,9 +115,9 @@ def analyze(events: list[dict]):
 
     duration = events[-1].get("ts", 0) - events[0].get("ts", 0) if len(events) > 1 else 0
 
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     print("KV Cache Trace Analysis")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     print(f"Duration:          {duration:.1f}s")
     print(f"Total events:      {len(events)}")
     print()
@@ -141,8 +141,12 @@ def _summary(evictions: list[dict], backups: list[dict], loadbacks: list[dict], 
         "num_loadbacks": len(loadbacks),
         "total_backup_gb": sum(e.get("num_bytes", 0) for e in backups) / BYTES_PER_GB,
         "total_loadback_gb": sum(e.get("num_bytes", 0) for e in loadbacks) / BYTES_PER_GB,
-        "backup_bw_p50_gbps": percentile([e.get("bw_gbps", 0) for e in backups if e.get("bw_gbps", 0) > 0], P50) if backups else 0,
-        "loadback_bw_p50_gbps": percentile([e.get("bw_gbps", 0) for e in loadbacks if e.get("bw_gbps", 0) > 0], P50) if loadbacks else 0,
+        "backup_bw_p50_gbps": percentile([e.get("bw_gbps", 0) for e in backups if e.get("bw_gbps", 0) > 0], P50)
+        if backups
+        else 0,
+        "loadback_bw_p50_gbps": percentile([e.get("bw_gbps", 0) for e in loadbacks if e.get("bw_gbps", 0) > 0], P50)
+        if loadbacks
+        else 0,
     }
 
 
@@ -152,8 +156,10 @@ def export_csv(events: list[dict], path: str):
     with open(path, "w") as f:
         f.write("ts,direction,num_tokens,num_bytes,duration_ms,bw_gbps\n")
         for e in transfers:
-            f.write(f"{e.get('ts',0)},{e.get('direction','')},{e.get('num_tokens',0)},"
-                    f"{e.get('num_bytes',0)},{e.get('duration_ms',0)},{e.get('bw_gbps',0)}\n")
+            f.write(
+                f"{e.get('ts', 0)},{e.get('direction', '')},{e.get('num_tokens', 0)},"
+                f"{e.get('num_bytes', 0)},{e.get('duration_ms', 0)},{e.get('bw_gbps', 0)}\n"
+            )
     print(f"\nCSV exported to {path}")
 
 

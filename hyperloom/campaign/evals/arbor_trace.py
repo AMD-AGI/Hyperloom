@@ -94,9 +94,7 @@ MAX_EVENTS_BYTES = 256 * 1024 * 1024
 
 #: Mark kinds accepted by ``mark``. Closed so a typo surfaces as a rejected
 #: mark rather than a silently unjoinable row.
-VALID_MARK_KINDS = frozenset(
-    {"session-start", "branch", "gate", "escalation", "note"}
-)
+VALID_MARK_KINDS = frozenset({"session-start", "branch", "gate", "escalation", "note"})
 
 #: Gate outcomes, matching the vocabulary in hyperloom-optimize.md.
 VALID_DECISIONS = frozenset({"KEEP", "REVERT"})
@@ -139,13 +137,14 @@ _logger = _Recorder()
 # Redaction — Hyperloom's patterns verbatim, then Arbor's additions
 # ---------------------------------------------------------------------------
 
+
 # Source: hyperloom/orchestrator/trace/conversation_trace.py:69-86. Kept
 # byte-identical so a value masked in one harness is masked in the other;
 # divergence here would mean a credential that Hyperloom scrubs survives an
 # Arbor run of the same session.
 def _keep_numeric(match: "re.Match[str]") -> str:
     """Redact a labelled value unless it is purely a number."""
-    label, value = match.group(1), match.group(0)[match.end(1) - match.start(0):]
+    label, value = match.group(1), match.group(0)[match.end(1) - match.start(0) :]
     if re.fullmatch(r"[\d_,.]+", value):
         return match.group(0)
     return f"{label}[REDACTED]"
@@ -225,19 +224,37 @@ _KEY_WORDS = ("api", "access", _WORD_SECRET, "private", _WORD_AUTH, "subscriptio
 #: The words a secret name ends in, matched in any case: credential words, and
 #: `<key word>key(s)` with `_`, `-`, `.` or nothing between (camelCase
 #: `privateKey` is `privatekey`). Each entry is (regex, width).
-_SECRET_WORDS = tuple((w, len(w)) for w in (
-    _WORD_SECRET, "secrets", "password", "passwords", "passwd", "passphrase",
-    "credential", "credentials", _WORD_TOKEN, _WORD_AUTH, "authorization",
-)) + tuple(
+_SECRET_WORDS = tuple(
+    (w, len(w))
+    for w in (
+        _WORD_SECRET,
+        "secrets",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "credential",
+        "credentials",
+        _WORD_TOKEN,
+        _WORD_AUTH,
+        "authorization",
+    )
+) + tuple(
     (word + sep + "keys" * (plural == "s") + _WORD_KEY * (plural == ""), len(word) + (sep != "") + 3 + len(plural))
-    for word in _KEY_WORDS for sep in ("", r"[_.\-]") for plural in ("", "s")
+    for word in _KEY_WORDS
+    for sep in ("", r"[_.\-]")
+    for plural in ("", "s")
 )
 #: "The name just taken ends in a secret word": one fixed-width lookbehind per
 #: width (a lookbehind must have one width).
-_ENDS_SECRET = _NON_CAPTURING + "|".join(
-    "(?<=(?i:" + "|".join(w for w, width in _SECRET_WORDS if width == n) + "))"
-    for n in sorted({width for _, width in _SECRET_WORDS})
-) + ")"
+_ENDS_SECRET = (
+    _NON_CAPTURING
+    + "|".join(
+        "(?<=(?i:" + "|".join(w for w, width in _SECRET_WORDS if width == n) + "))"
+        for n in sorted({width for _, width in _SECRET_WORDS})
+    )
+    + ")"
+)
 #: An upper-case environment name that ends in `_KEY`: `STRIPE_KEY`, `WANDB_KEY`.
 #: Only as an environment entry: `NAME=v` (no space before `=`) or a quoted
 #: `"NAME": "v"`. A Python constant (`LAUNCH_KEY = "launch"`) stays.
@@ -277,12 +294,12 @@ def _value(tag: str, bare: bool = True) -> str:
 #: use (`_compiled`), not at import: see `_ARBOR_RULES`.
 _KEEP_QUOTED = (
     r"(?:(?i:true|false|null|none)"
-    r"|\[[A-Za-z_\-]{1,24}\]"         # [REDACTED], [UNK], [PAD]
-    r"|<[^<>\s]{1,64}>)?"             # <redacted>, <pad>, </s>, <|endoftext|>, <your-key>; or nothing
+    r"|\[[A-Za-z_\-]{1,24}\]"  # [REDACTED], [UNK], [PAD]
+    r"|<[^<>\s]{1,64}>)?"  # <redacted>, <pad>, </s>, <|endoftext|>, <your-key>; or nothing
 )
 _KEEP_VALUE = (
     r"(?:[\d_,.]*|" + _KEEP_QUOTED + r")"  # and a bare number (Hyperloom keeps these too)
-    r"[\]})]{0,8}"                    # and the brackets that close it in bare JSON or code: `true}`
+    r"[\]})]{0,8}"  # and the brackets that close it in bare JSON or code: `true}`
 )
 #: A dict key, or an argv flag, whose value is a credential.
 _SECRET_NAME = _ENDS_SECRET + r"\Z"
@@ -321,21 +338,33 @@ def _mask_value(match: "re.Match[str]") -> str:
     or the name (group n) is one that names no credential."""
     groups = match.groupdict()
     name = groups.get("n")
-    if name and (_compiled(_NOT_SECRET_NAME).search(name) or (
-            name.endswith("_KEY") and _compiled(_SECRET_NAME).search(name) is None
-            and _compiled(_ENV_KEY).fullmatch(name) is None)):
+    if name and (
+        _compiled(_NOT_SECRET_NAME).search(name)
+        or (
+            name.endswith("_KEY")
+            and _compiled(_SECRET_NAME).search(name) is None
+            and _compiled(_ENV_KEY).fullmatch(name) is None
+        )
+    ):
         return match.group(0)
     for group, value in groups.items():
         if group[0] == "v" and value is not None:
             text_value = _unescaped(value) if group == "v2q" else value  # JSON text: the name is quoted too
-            if _keep(value, quoted=group[:2] in ("v1", "v2", "v3")) or (name and (_token_text(name, value) or (
-                    # text only once its escapes are read: the text rules must see what the escapes hid (`\\nghp_`)
-                    _token_text(name, text_value) and redact(text_value) == text_value))):
+            if _keep(value, quoted=group[:2] in ("v1", "v2", "v3")) or (
+                name
+                and (
+                    _token_text(name, value)
+                    or (
+                        # text only once its escapes are read: the text rules must see what the escapes hid (`\\nghp_`)
+                        _token_text(name, text_value) and redact(text_value) == text_value
+                    )
+                )
+            ):
                 return match.group(0)
             start, end = match.span(group)
             base = match.start(0)
             text = match.group(0)
-            return text[:start - base] + _MARK + text[end - base:]
+            return text[: start - base] + _MARK + text[end - base :]
     return match.group(0)
 
 
@@ -389,17 +418,31 @@ _ARBOR_RULES: tuple[tuple[tuple[str, ...], str, object], ...] = (
     # ending: most names have none.
     (
         _SECRET_NEEDLES,
-        _NAME + r"(?=(?:" + _QUOTE_END + r")?[ \t]{0,8}[=:])"
-        + _NON_CAPTURING + _ENDS_SECRET + r"|(?<=_KEY)(?=\\?[\"']|=))"  # `_mask_value` checks the `_KEY` name's case
-        + _NON_CAPTURING + _QUOTE_END + _ASSIGN + _value("q", bare=False)
-        + r"|" + _ASSIGN + _value("b") + r")",
+        _NAME
+        + r"(?=(?:"
+        + _QUOTE_END
+        + r")?[ \t]{0,8}[=:])"
+        + _NON_CAPTURING
+        + _ENDS_SECRET
+        + r"|(?<=_KEY)(?=\\?[\"']|=))"  # `_mask_value` checks the `_KEY` name's case
+        + _NON_CAPTURING
+        + _QUOTE_END
+        + _ASSIGN
+        + _value("q", bare=False)
+        + r"|"
+        + _ASSIGN
+        + _value("b")
+        + r")",
         _mask_value,
     ),
     # A secret flag and its value: --password v, --hf-token "v", --api-key \<newline> v.
     (
         _SECRET_NEEDLES,
-        _FLAG_START + r"(?=(?P<n>-?[A-Za-z0-9_.\-]{1,64}))(?P=n)" + _ENDS_SECRET
-        + r"[ \t]+(?:\\\r?\n[ \t]*)?(?!-)" + _value("f"),
+        _FLAG_START
+        + r"(?=(?P<n>-?[A-Za-z0-9_.\-]{1,64}))(?P=n)"
+        + _ENDS_SECRET
+        + r"[ \t]+(?:\\\r?\n[ \t]*)?(?!-)"
+        + _value("f"),
         _mask_value,
     ),
     # curl -u / --user user:password (the user name stays). A user that starts
@@ -502,8 +545,7 @@ def _secret_name(name: Any) -> bool:
     lower = name.lower()
     if not any(n in lower for n in _SECRET_NEEDLES) or _compiled(_NOT_SECRET_NAME).search(name):
         return False
-    return (_compiled(_SECRET_NAME).search(name) is not None
-            or _compiled(_ENV_KEY).fullmatch(name) is not None)
+    return _compiled(_SECRET_NAME).search(name) is not None or _compiled(_ENV_KEY).fullmatch(name) is not None
 
 
 def _field(obj: dict, name: str) -> Any:
@@ -626,7 +668,9 @@ def arbor_repo_sha(repo: Path | None = None) -> str:
     try:
         out = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         if out.returncode == 0:
             return out.stdout.strip()
@@ -858,12 +902,14 @@ def _register_session(trace_dir: Path, session_id: str, transcript_path: str | N
                     entry["transcript_path"] = transcript_path
                 entry["last_seen"] = now_iso()
                 return data
-        sessions.append({
-            "session_id": session_id,
-            "transcript_path": transcript_path,
-            "first_seen": now_iso(),
-            "last_seen": now_iso(),
-        })
+        sessions.append(
+            {
+                "session_id": session_id,
+                "transcript_path": transcript_path,
+                "first_seen": now_iso(),
+                "last_seen": now_iso(),
+            }
+        )
         return data
 
     update_json(trace_dir / "meta.json", mutate)
@@ -888,20 +934,24 @@ def handle_mark(args) -> None:
         "iteration": args.iter,
     }
     if args.kind == "branch":
-        row.update({
-            "branch_id": args.branch_id,
-            "tier": args.tier,
-            "hypothesis": redact(args.hypothesis or ""),
-        })
+        row.update(
+            {
+                "branch_id": args.branch_id,
+                "tier": args.tier,
+                "hypothesis": redact(args.hypothesis or ""),
+            }
+        )
     elif args.kind == "gate":
         decision = (args.decision or "").upper()
-        row.update({
-            "decision": decision if decision in VALID_DECISIONS else f"INVALID:{decision}",
-            "tput": args.tput,
-            "delta_pct": args.delta_pct,
-            "correctness": args.correctness,
-            "change": redact(args.change or ""),
-        })
+        row.update(
+            {
+                "decision": decision if decision in VALID_DECISIONS else f"INVALID:{decision}",
+                "tput": args.tput,
+                "delta_pct": args.delta_pct,
+                "correctness": args.correctness,
+                "change": redact(args.change or ""),
+            }
+        )
     elif args.kind == "escalation":
         row["null_streak"] = args.null_streak
     elif args.kind == "note":
@@ -938,8 +988,7 @@ def _migrate_fallback_events(trace_dir: Path) -> int:
             return 0
         for src in FALLBACK_ROOT.glob("*/reports/trace/events.jsonl"):
             try:
-                rows = [line for line in src.read_text(encoding=_UTF8).splitlines()
-                        if line.strip()]
+                rows = [line for line in src.read_text(encoding=_UTF8).splitlines() if line.strip()]
             except _FILE_ERRORS:
                 continue
             if not rows:
@@ -972,15 +1021,18 @@ def _mark_session_start(args) -> None:
     try:
         POINTER_PATH.parent.mkdir(parents=True, exist_ok=True)
         POINTER_PATH.write_text(
-            json.dumps({
-                "session_dir": str(session_dir if writable else trace_dir.parent.parent),
-                "trace_dir": str(trace_dir),
-                "started": now_iso(),
-                "config_path": args.config,
-                # Read back by resolve_trace_dir; a pointer written elsewhere
-                # must not steer hooks on this machine.
-                "host": os.uname().nodename,
-            }, indent=2),
+            json.dumps(
+                {
+                    "session_dir": str(session_dir if writable else trace_dir.parent.parent),
+                    "trace_dir": str(trace_dir),
+                    "started": now_iso(),
+                    "config_path": args.config,
+                    # Read back by resolve_trace_dir; a pointer written elsewhere
+                    # must not steer hooks on this machine.
+                    "host": os.uname().nodename,
+                },
+                indent=2,
+            ),
             encoding=_UTF8,
         )
     except _FILE_ERRORS:
@@ -1075,11 +1127,14 @@ def build_parser():
         help="Assemble + render + score a session (collect, render, report in one call)",
     )
     c.add_argument("--session-dir", required=True)
-    c.add_argument("--transcript", action="append", default=None,
-                   help="Explicit transcript JSONL; repeatable. Enables collecting a "
-                        "session recorded before tracing was installed.")
-    c.add_argument("--compact", action="store_true",
-                   help="Clip large tool outputs in SESSION_LOG.md")
+    c.add_argument(
+        "--transcript",
+        action="append",
+        default=None,
+        help="Explicit transcript JSONL; repeatable. Enables collecting a "
+        "session recorded before tracing was installed.",
+    )
+    c.add_argument("--compact", action="store_true", help="Clip large tool outputs in SESSION_LOG.md")
 
     sub.add_parser("where", help="Print the resolved trace directory and exit")
     return parser

@@ -44,15 +44,24 @@ def _keep(repo: Path, path: str, text: str, flags: str | None = None, message: s
     (repo / path).write_text(text)
     if flags is not None:
         (repo / "arbor").mkdir(exist_ok=True)
-        (repo / "arbor" / "config.json").write_text(json.dumps({"server_env": {"HIP_VISIBLE_DEVICES": "0", "A": "1"},
-                                                                "server_flags": flags}))
+        (repo / "arbor" / "config.json").write_text(
+            json.dumps({"server_env": {"HIP_VISIBLE_DEVICES": "0", "A": "1"}, "server_flags": flags})
+        )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", message)
     return _git(repo, "rev-parse", "HEAD")
 
 
-CONFIG = {"docker_container": "arbor-m12", "workspace_root": "/ws", "port": 8000, "tp": 1, "dossier": "d",
-          "session_root": "/s/master", "server_env": {"X": "1"}, "server_flags": "--a 1"}
+CONFIG = {
+    "docker_container": "arbor-m12",
+    "workspace_root": "/ws",
+    "port": 8000,
+    "tp": 1,
+    "dossier": "d",
+    "session_root": "/s/master",
+    "server_env": {"X": "1"},
+    "server_flags": "--a 1",
+}
 
 
 def test_a_patch_piped_into_a_container_reaches_the_command(monkeypatch) -> None:
@@ -64,14 +73,18 @@ def test_a_patch_piped_into_a_container_reaches_the_command(monkeypatch) -> None
     monkeypatch.setattr(workspace.subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw.get("input"))))
     workspace.run_in("arbor-m12-w1", ["git", "apply", "-"], workdir="/ws", input=b"diff")
     workspace.run_in("arbor-m12-w1", ["git", "status"], workdir="/ws", capture_output=True)
-    assert ran == [(["docker", "exec", "-i", "-w", "/ws", "arbor-m12-w1", "git", "apply", "-"], b"diff"),
-                   (["docker", "exec", "-w", "/ws", "arbor-m12-w1", "git", "status"], None)]
+    assert ran == [
+        (["docker", "exec", "-i", "-w", "/ws", "arbor-m12-w1", "git", "apply", "-"], b"diff"),
+        (["docker", "exec", "-w", "/ws", "arbor-m12-w1", "git", "status"], None),
+    ]
 
 
 def test_slots_share_out_the_cards_tp_each_with_a_container_and_port_of_their_own() -> None:
     two = slots.plan({**CONFIG, "workers": {"count": 2}})
-    assert [(s.name, s.container, s.gpu_ids, s.port) for s in two] == [("w1", "arbor-m12-w1", (0,), 8010),
-                                                                      ("w2", "arbor-m12-w2", (1,), 8020)]
+    assert [(s.name, s.container, s.gpu_ids, s.port) for s in two] == [
+        ("w1", "arbor-m12-w1", (0,), 8010),
+        ("w2", "arbor-m12-w2", (1,), 8020),
+    ]
     assert [s.gpu_ids for s in slots.plan({**CONFIG, "tp": 4, "workers": {"size": 1}})] == [(0, 1, 2, 3), (4, 5, 6, 7)]
     assert len(slots.plan({**CONFIG, "workers": {"gpu_ids": "2,3,4"}})) == 3
     assert (slots.size({"workers": {}}), slots.size({"workers": {"size": 1}})) == (2, 1)
@@ -83,8 +96,12 @@ def test_an_addition_ends_at_the_tree_the_worker_kept_not_where_its_workspace_wa
     Taken from HEAD, the change reached the master's integration past the worker's own gates."""
     image = _image(tmp_path)
     mine, theirs = _container(image, tmp_path / "master"), _container(image, tmp_path / "w1")
-    config = {**CONFIG, "docker_container": HOST, "workspace_root": str(mine), "workers": {"slots": [
-        {"docker_container": HOST, "workspace_root": str(theirs), "gpu_ids": "0", "port": 8010}]}}
+    config = {
+        **CONFIG,
+        "docker_container": HOST,
+        "workspace_root": str(mine),
+        "workers": {"slots": [{"docker_container": HOST, "workspace_root": str(theirs), "gpu_ids": "0", "port": 8010}]},
+    }
     slot = slots.plan(config)[0]
     at = slots.prepare(slot, slots.export_base(config, tmp_path / "round1"), "round 1")
     session = tmp_path / "session"
@@ -123,13 +140,16 @@ def test_a_dealt_worker_s_config_names_where_its_container_sees_its_own_session(
     start ("the container does not see this session")."""
     slot = slots.plan({**CONFIG, "workers": {"count": 2}})[0]
     where = slots.order_dir(tmp_path / "campaign-7", "o-1")
-    stated = slots.worker_config({**CONFIG, "workers": {"count": 2}, "session_mount": "/mnt/shared/sessions/"},
-                                 slot, where, {})
+    stated = slots.worker_config(
+        {**CONFIG, "workers": {"count": 2}, "session_mount": "/mnt/shared/sessions/"}, slot, where, {}
+    )
     assert stated["session_root"] == str(where / "session")
     assert stated["session_mount"] == "/mnt/shared/sessions/campaign-7/workers/o-1"
     # What the mount check then reads, in the container: <session_mount>/<session name>.
-    assert f"{stated['session_mount']}/{Path(stated['session_root']).name}" == \
-        "/mnt/shared/sessions/campaign-7/workers/o-1/session"
+    assert (
+        f"{stated['session_mount']}/{Path(stated['session_root']).name}"
+        == "/mnt/shared/sessions/campaign-7/workers/o-1/session"
+    )
     # A config that does not say has the default mount, and the worker's follows it.
     plain = slots.worker_config({**CONFIG, "workers": {"count": 2}}, slot, where, {})
     assert plain["session_mount"] == "/workspace/sessions/campaign-7/workers/o-1"
@@ -168,8 +188,7 @@ def test_the_reserve_is_one_ab_a_slot_unless_the_config_states_it():
     assert (stated["reserve_s"], stated["reserve_from"], stated["ab_s"]) == (4500.0, "config", ab)
     # An A/B whose time the config states: the reserve follows it, and says it is no guess.
     short = {**two, "policy": {"round_ab_minutes": 20}}
-    assert slots.reserve(short) == {"reserve_s": 2400.0, "reserve_from": "default", "ab_s": 1200.0,
-                                    "ab_from": "stated"}
+    assert slots.reserve(short) == {"reserve_s": 2400.0, "reserve_from": "default", "ab_s": 1200.0, "ab_from": "stated"}
     # The pack's policy counts as the config's does, for a caller that loaded the campaign.
     campaign = SimpleNamespace(config=two, pack=SimpleNamespace(policy={"round_ab_minutes": 30}, objective={}))
     assert slots.reserve(two, campaign)["reserve_s"] == 3600.0
@@ -177,15 +196,32 @@ def test_the_reserve_is_one_ab_a_slot_unless_the_config_states_it():
     assert slots.reserve_s({"workers": {"count": 0}}) == ab
 
 
-@pytest.mark.parametrize("workers,said", [
-    ({"slots": [{"docker_container": "a", "gpu_ids": "0", "port": 1}, {"docker_container": "b", "gpu_ids": "0",
-                                                                        "port": 2}]}, "two slots share a card"),
-    ({"slots": [{"docker_container": "a", "gpu_ids": "0,1", "port": 1}]}, "not tp 1"),
-    ({"slots": [{"docker_container": "a", "gpu_ids": "0", "port": 1}, {"docker_container": "a", "gpu_ids": "1",
-                                                                        "port": 2}]}, "two slots share a container"),
-    ({"slots": [{"docker_container": "arbor-m12", "gpu_ids": "0", "port": 1}]}, "the master's own workspace"),
-    ({"count": 0, "gpu_ids": "0"}, "no slot"),
-])
+@pytest.mark.parametrize(
+    "workers,said",
+    [
+        (
+            {
+                "slots": [
+                    {"docker_container": "a", "gpu_ids": "0", "port": 1},
+                    {"docker_container": "b", "gpu_ids": "0", "port": 2},
+                ]
+            },
+            "two slots share a card",
+        ),
+        ({"slots": [{"docker_container": "a", "gpu_ids": "0,1", "port": 1}]}, "not tp 1"),
+        (
+            {
+                "slots": [
+                    {"docker_container": "a", "gpu_ids": "0", "port": 1},
+                    {"docker_container": "a", "gpu_ids": "1", "port": 2},
+                ]
+            },
+            "two slots share a container",
+        ),
+        ({"slots": [{"docker_container": "arbor-m12", "gpu_ids": "0", "port": 1}]}, "the master's own workspace"),
+        ({"count": 0, "gpu_ids": "0"}, "no slot"),
+    ],
+)
 def test_slots_that_cannot_run_side_by_side_are_refused(workers: dict, said: str) -> None:
     with pytest.raises(ValueError, match=said):
         slots.plan({**CONFIG, "workers": workers})
@@ -194,8 +230,12 @@ def test_slots_that_cannot_run_side_by_side_are_refused(workers: dict, said: str
 def test_an_order_s_worker_runs_on_its_slot_in_a_session_of_its_own_serving_the_base_s_flags(tmp_path: Path) -> None:
     slot = slots.plan({**CONFIG, "workers": {"count": 2}})[1]
     where = slots.order_dir(tmp_path / "master", "abc123")
-    doc = slots.worker_config({**CONFIG, "workers": {"count": 2}}, slot, where,
-                              {"server_env": {"HIP_VISIBLE_DEVICES": "0", "A": "1"}, "server_flags": "--b 2"})
+    doc = slots.worker_config(
+        {**CONFIG, "workers": {"count": 2}},
+        slot,
+        where,
+        {"server_env": {"HIP_VISIBLE_DEVICES": "0", "A": "1"}, "server_flags": "--b 2"},
+    )
     assert "workers" not in doc and doc["review_gate"] is False
     assert (doc["docker_container"], doc["gpu_ids"], doc["port"]) == ("arbor-m12-w2", "1", 8020)
     assert (doc["session_root"], doc["dossier"]) == (str(where / "session"), str(where / "dossier"))
@@ -204,17 +244,23 @@ def test_an_order_s_worker_runs_on_its_slot_in_a_session_of_its_own_serving_the_
     assert path == tmp_path / "master" / "workers" / "abc123" / "config.json" and json.loads(path.read_text()) == doc
 
 
-def test_a_slot_starts_at_the_master_s_base_and_hands_back_only_what_its_worker_kept(tmp_path: Path,
-                                                                                       monkeypatch) -> None:
+def test_a_slot_starts_at_the_master_s_base_and_hands_back_only_what_its_worker_kept(
+    tmp_path: Path, monkeypatch
+) -> None:
     for k, v in (("NAME", "t"), ("EMAIL", "t@t")):
         monkeypatch.setenv(f"GIT_AUTHOR_{k}", v)
         monkeypatch.setenv(f"GIT_COMMITTER_{k}", v)
     image = _image(tmp_path)
     mine = _container(image, tmp_path / "master")
     _keep(mine, "attn.py", "SPLIT = 4\n", flags="--fast")
-    config = {**CONFIG, "docker_container": HOST, "workspace_root": str(mine),
-              "workers": {"slots": [{"docker_container": HOST, "workspace_root": str(tmp_path / "w1"), "gpu_ids": "0",
-                                     "port": 8010}]}}
+    config = {
+        **CONFIG,
+        "docker_container": HOST,
+        "workspace_root": str(mine),
+        "workers": {
+            "slots": [{"docker_container": HOST, "workspace_root": str(tmp_path / "w1"), "gpu_ids": "0", "port": 8010}]
+        },
+    }
     theirs = _container(image, tmp_path / "w1")
     _keep(theirs, "moe.py", "TABLE = 'last round'\n", message="iter-3: an older order's KEEP")
     (theirs / "stray.txt").write_text("left by the last worker\n")

@@ -21,13 +21,42 @@ from pathlib import Path
 FILE = "index.sqlite"
 VERSION = 3
 _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*")
-_STOP = {"a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "how", "in", "is", "it", "of",
-         "on", "or", "the", "to", "what", "when", "where", "which", "why", "with"}
-_SCHEMA = ("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
-           "CREATE TABLE chunks(id INTEGER PRIMARY KEY, source TEXT, pin TEXT, path TEXT, title TEXT, heading TEXT,"
-           " start INT, end INT, text TEXT, tags TEXT, weight REAL, caveat TEXT);"
-           "CREATE VIRTUAL TABLE fts USING fts5(title, heading, tags, text, content='chunks', content_rowid='id',"
-           " tokenize='porter unicode61');")
+_STOP = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "do",
+    "does",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "what",
+    "when",
+    "where",
+    "which",
+    "why",
+    "with",
+}
+_SCHEMA = (
+    "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
+    "CREATE TABLE chunks(id INTEGER PRIMARY KEY, source TEXT, pin TEXT, path TEXT, title TEXT, heading TEXT,"
+    " start INT, end INT, text TEXT, tags TEXT, weight REAL, caveat TEXT);"
+    "CREATE VIRTUAL TABLE fts USING fts5(title, heading, tags, text, content='chunks', content_rowid='id',"
+    " tokenize='porter unicode61');"
+)
 _COLUMNS = "source, pin, path, title, heading, start, end, text, tags, weight, caveat"
 
 
@@ -41,7 +70,7 @@ class Hit:
     heading: str
     start: int
     end: int
-    score: float                  # BM25 times the page's weight: lower is better (SQLite's convention)
+    score: float  # BM25 times the page's weight: lower is better (SQLite's convention)
     snippet: str
     caveat: str = ""
 
@@ -64,15 +93,22 @@ def _write(path: Path, fill) -> int:
 
 def build(path: Path, chunks, source: str = "", pin: str = "") -> int:
     """Write one source's index at ``path`` from ``chunks`` (``adapters.markdown.Chunk``); the number indexed."""
+
     def fill(db):
-        db.executemany(f"INSERT INTO chunks({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       ((source, pin, c.path, c.title, c.heading, c.start, c.end, c.text, c.tags, c.weight, c.caveat)
-                        for c in chunks))
+        db.executemany(
+            f"INSERT INTO chunks({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (source, pin, c.path, c.title, c.heading, c.start, c.end, c.text, c.tags, c.weight, c.caveat)
+                for c in chunks
+            ),
+        )
+
     return _write(path, fill)
 
 
 def combine(path: Path, parts: list[Path]) -> int:
     """Write one index at ``path`` holding every chunk of the source indexes ``parts``; the number indexed."""
+
     def fill(db):
         for k, part in enumerate(parts):
             # A plain path: a "file:" URI in ATTACH needs SQLite built with URIs on, which some clusters' Python is not.
@@ -80,6 +116,7 @@ def combine(path: Path, parts: list[Path]) -> int:
             db.execute(f"INSERT INTO chunks({_COLUMNS}) SELECT {_COLUMNS} FROM p{k}.chunks")
             db.commit()
             db.execute(f"DETACH DATABASE p{k}")
+
     return _write(path, fill)
 
 
@@ -122,7 +159,8 @@ def search(path: Path, query: str, limit: int = 8, aliases=(), sources: list[str
             " chunks.end, bm25(fts, 2.0, 4.0, 1.5, 1.0) * coalesce(chunks.weight, 1.0) AS score,"
             " snippet(fts, 3, '[', ']', '…', ?), coalesce(chunks.caveat, '')"
             f" FROM fts JOIN chunks ON chunks.id = fts.rowid WHERE fts MATCH ?{only} ORDER BY score LIMIT ?",
-            (*args, limit)).fetchall()
+            (*args, limit),
+        ).fetchall()
     finally:
         db.close()
     return [Hit(*r) for r in rows]

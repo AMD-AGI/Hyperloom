@@ -16,6 +16,7 @@ from arbor.component_parts.config import block, is_component
 
 # ── the host's plan: this campaign's share of the directions ──────────────────
 
+
 def plan_entries(config) -> tuple[list[dict], list[str]]:
     """``component.plan``: the directions this campaign works, and what is wrong with them.
 
@@ -26,6 +27,7 @@ def plan_entries(config) -> tuple[list[dict], list[str]]:
     of a JSON file holding either. Every entry is open; ids are unique.
     """
     from arbor import directions
+
     raw = block(config).get("plan")
     if raw is None:
         return [], []
@@ -36,8 +38,10 @@ def plan_entries(config) -> tuple[list[dict], list[str]]:
             return [], [f"component.plan: {raw} cannot be read: {exc}"]
     items = raw.get("directions") if isinstance(raw, dict) else raw
     if not isinstance(items, list) or not items:
-        return [], ['component.plan must be a non-empty list of directions, {"directions": [...]}, '
-                    "or the path of a JSON file holding either"]
+        return [], [
+            'component.plan must be a non-empty list of directions, {"directions": [...]}, '
+            "or the path of a JSON file holding either"
+        ]
     out, errors, seen = [], [], set()
     for i, item in enumerate(items):
         e, err = directions._entry(item, listed=True)
@@ -64,6 +68,7 @@ def seed_plan(config, session_dir) -> str | None:
     for the log; None without a plan.
     """
     from arbor import directions
+
     if not is_component(config):
         return None
     entries, errors = plan_entries(config)
@@ -75,10 +80,11 @@ def seed_plan(config, session_dir) -> str | None:
     if doc is not None:
         return f"the host's plan: kept the map this session already has ({len(doc.get('directions') or [])} directions)"
     host = block(config).get("host") or _HOST
-    directions.seed_lane(session, entries, {"run": host, "lane": host, "kind": "host-plan",
-                                            "source": "component.plan"})
-    return (f"the host's plan: this campaign works {len(entries)} directions "
-            f"({', '.join(e['id'] for e in entries)}) and nothing else")
+    directions.seed_lane(session, entries, {"run": host, "lane": host, "kind": "host-plan", "source": "component.plan"})
+    return (
+        f"the host's plan: this campaign works {len(entries)} directions "
+        f"({', '.join(e['id'] for e in entries)}) and nothing else"
+    )
 
 
 def deal_plan(config, session_dir, at: int) -> str | None:
@@ -87,6 +93,7 @@ def deal_plan(config, session_dir, at: int) -> str | None:
     share as the plan; without the flag a resume keeps the plan it started with (``seed_plan``). What was done, for
     the log; None when nothing was added."""
     from arbor import directions
+
     if not is_component(config):
         return None
     entries, errors = plan_entries(config)

@@ -11,9 +11,11 @@ from __future__ import annotations
 
 from arbor.policy.claude_loop import _bench_failure, _last_verdict, _server_failure
 
-INTERIM = ("Environment works and GPUs are idle. Starting the server in the background.\n"
-           "It is still loading … Once it's healthy I'll send the 3 inference requests and "
-           "report `SERVER_READY` or `SERVER_FAILED`.")
+INTERIM = (
+    "Environment works and GPUs are idle. Starting the server in the background.\n"
+    "It is still loading … Once it's healthy I'll send the 3 inference requests and "
+    "report `SERVER_READY` or `SERVER_FAILED`."
+)
 
 
 def test_a_mention_of_server_failed_is_not_a_verdict():

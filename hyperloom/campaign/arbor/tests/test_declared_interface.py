@@ -17,12 +17,20 @@ from arbor.tests.test_component_mode import BLOCK, _fake_iterations, _run, _worl
 MAJOR, MINOR = interface.VERSION
 
 
-@pytest.mark.parametrize("declared,said", [
-    (str(MAJOR), None), (MAJOR, None), (f"{MAJOR}.0", None), (f"{MAJOR}.{MINOR}", None),
-    (f"{MAJOR}.{MINOR + 1}", "is not in this Arbor"),
-    (str(MAJOR + 1), "another major version"),
-    ("two", "is not a contract version"), (True, "is not a contract version"), ("2.x", "is not a contract version"),
-])
+@pytest.mark.parametrize(
+    "declared,said",
+    [
+        (str(MAJOR), None),
+        (MAJOR, None),
+        (f"{MAJOR}.0", None),
+        (f"{MAJOR}.{MINOR}", None),
+        (f"{MAJOR}.{MINOR + 1}", "is not in this Arbor"),
+        (str(MAJOR + 1), "another major version"),
+        ("two", "is not a contract version"),
+        (True, "is not a contract version"),
+        ("2.x", "is not a contract version"),
+    ],
+)
 def test_what_a_host_s_declared_contract_warns_of(declared, said):
     got = interface.declared_mismatch(declared)
     assert (got is None) if said is None else (said in got and interface.ID in got), got
@@ -39,8 +47,9 @@ def test_a_contract_this_arbor_does_not_serve_warns_at_the_start_and_the_run_goe
     assert _run(cfg, "--max-iters", "1") == 0
 
     assert ran == [1] and f"WARNING: the host speaks {interface.NAME}/{ahead}" in capsys.readouterr().err
-    start = next(json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines()
-                 if '"session_start"' in line)
+    start = next(
+        json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines() if '"session_start"' in line
+    )
     assert (start["interface"], start["host_interface"]) == (interface.ID, ahead)
     assert "is not in this Arbor" in start["interface_warning"]
 
@@ -52,6 +61,7 @@ def test_a_contract_this_arbor_serves_says_nothing(tmp_path, monkeypatch, capsys
     assert _run(cfg, "--max-iters", "1") == 0
 
     assert "the host speaks" not in capsys.readouterr().err
-    start = next(json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines()
-                 if '"session_start"' in line)
+    start = next(
+        json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines() if '"session_start"' in line
+    )
     assert start["host_interface"] == str(MAJOR) and "interface_warning" not in start

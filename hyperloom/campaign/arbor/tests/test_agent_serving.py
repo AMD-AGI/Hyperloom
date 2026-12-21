@@ -40,13 +40,21 @@ class Node:
         p(claude_loop.control, "_lease_held_after_stop", lambda config, container, gpu_ids: self.held)
         p(claude_loop.server, "_own_server_processes", lambda config, container: list(self.ours))
         p(claude_loop.control, "_start_server", lambda config: self.did.append("start") or 4242)
-        p(claude_loop.control, "_wait_healthy",
-          lambda config, timeout=600: self.did.append(("health", timeout)) or self.healthy)
+        p(
+            claude_loop.control,
+            "_wait_healthy",
+            lambda config, timeout=600: self.did.append(("health", timeout)) or self.healthy,
+        )
         p(claude_loop.control, "_one_token", self._token)
         p(claude_loop.time, "sleep", self.slept.append)
         p(kept, "load", lambda session_dir: {"workspace": "abc"})
-        p(kept, "note_invalid", lambda container, config, session_dir, invalid: self.did.append(
-            ("note", invalid.iteration, invalid.result["change"], invalid.result["claim_class"])))
+        p(
+            kept,
+            "note_invalid",
+            lambda container, config, session_dir, invalid: self.did.append(
+                ("note", invalid.iteration, invalid.result["change"], invalid.result["claim_class"])
+            ),
+        )
         p(kept, "restore", lambda container, config, session_dir, iteration, why: self.did.append(("restore", why)))
         p(bench, "run_correctness", self._correctness)
 
@@ -62,8 +70,11 @@ class Node:
             self.answers = list(self.correctness)
 
     def control(self, state=None, load=False, config=CONFIG):
-        return claude_loop._control(claude_loop._Pass(state or CampaignState(), config, "box", self.session, 4),
-                                    claude_loop._Proposed("flags", "B"), load)
+        return claude_loop._control(
+            claude_loop._Pass(state or CampaignState(), config, "box", self.session, 4),
+            claude_loop._Proposed("flags", "B"),
+            load,
+        )
 
 
 @pytest.fixture
@@ -72,6 +83,7 @@ def node(monkeypatch, tmp_path):
 
 
 # ── no control is run ────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_no_control_when_the_policy_has_it_off(node, capsys):
     result = node.control(CampaignState(policy=Policy(control="off")))
@@ -103,12 +115,20 @@ def test_a_candidate_server_that_did_not_stop_leaves_the_tree_alone(node):
 
 # ── the control runs ─────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_kept_tree_that_answers_passes_and_the_candidate_is_noted_and_its_log_kept(node):
     result, detail, seconds = node.control()
     assert (result, detail) == ("pass", "the kept tree's server came up and answered a one-token request")
     assert isinstance(seconds, float) and seconds >= 0
-    assert node.did == ["stop", ("note", 4, "flags", "B"), ("restore", "the control serves the kept tree"), "start",
-                        ("health", 900), "ask", "stop"]
+    assert node.did == [
+        "stop",
+        ("note", 4, "flags", "B"),
+        ("restore", "the control serves the kept tree"),
+        "start",
+        ("health", 900),
+        "ask",
+        "stop",
+    ]
     control = node.session / "iter_4" / "control"
     assert (control / "candidate_server.log").read_text() == "the candidate's last lines"
     assert (control / "server.log").read_text() == "the candidate's last lines"
@@ -117,8 +137,11 @@ def test_the_kept_tree_that_answers_passes_and_the_candidate_is_noted_and_its_lo
 def test_cards_another_process_holds_fail_the_control_without_a_start(node):
     node.held = "card 1 holds 30 GB"
     assert node.control()[:2] == ("fail", "its cards are held by another process: card 1 holds 30 GB")
-    assert "start" not in node.did and node.did[-1] == "stop" and ("restore", "the control serves the kept tree") \
-        in node.did, "the kept tree is restored all the same"
+    assert (
+        "start" not in node.did
+        and node.did[-1] == "stop"
+        and ("restore", "the control serves the kept tree") in node.did
+    ), "the kept tree is restored all the same"
 
 
 def test_a_kept_tree_that_does_not_come_up_fails_within_the_boot_wait(node):
@@ -140,15 +163,19 @@ def test_one_answer_is_enough_and_a_404_is_an_answer(node):
 
 def test_under_load_the_correctness_check_runs_and_the_server_is_asked_again(node):
     result, detail, _ = node.control(load=True)
-    assert (result, detail) == ("pass", "the kept tree's server came up, and answered before and after the "
-                                        "correctness check")
+    assert (result, detail) == (
+        "pass",
+        "the kept tree's server came up, and answered before and after the correctness check",
+    )
     assert node.did[-4:] == ["ask", "correctness", "ask", "stop"]
 
 
 def test_a_kept_tree_that_stops_answering_under_the_check_fails(node):
     node.correctness = [500, 500, 500]
-    assert node.control(load=True)[:2] == ("fail", "the kept tree's server stopped answering under the correctness "
-                                                   "check: one-token requests got [500, 500, 500]")
+    assert node.control(load=True)[:2] == (
+        "fail",
+        "the kept tree's server stopped answering under the correctness check: one-token requests got [500, 500, 500]",
+    )
 
 
 def test_a_correctness_check_that_raises_is_only_load(node, capsys):
@@ -166,17 +193,21 @@ def test_no_time_for_the_check_under_a_host_skips_it(node, monkeypatch):
 
 # ── what the classifier is given ─────────────────────────────────────────────────────────────────────────────────
 
+
 def _evidence(monkeypatch, *, base=None, needs=True, control=("pass", "200", 31.0)):
     monkeypatch.setattr(stability, "base_failure", lambda *a, **k: base)
     monkeypatch.setattr(oc, "classify", lambda obs: oc.NEEDS_CONTROL if needs else "judged")
     ran = []
-    monkeypatch.setattr(claude_loop.control, "_control",
-                        lambda at, proposed, load: ran.append((at, proposed, load)) or control)
+    monkeypatch.setattr(
+        claude_loop.control, "_control", lambda at, proposed, load: ran.append((at, proposed, load)) or control
+    )
     state = CampaignState()
     state.node = {"container": "c1", "since": 1, "clean_ever": True, "clean_gap": 5, "clean_at": 2, "iteration": 6}
-    got = claude_loop._serving_evidence(claude_loop._Pass(state, CONFIG, "box", Path("/s"), 6),
-                                        claude_loop._Symptom("start", "start_failed", "dead"),
-                                        claude_loop._Proposed("flags", "B"))
+    got = claude_loop._serving_evidence(
+        claude_loop._Pass(state, CONFIG, "box", Path("/s"), 6),
+        claude_loop._Symptom("start", "start_failed", "dead"),
+        claude_loop._Proposed("flags", "B"),
+    )
     return got, state, ran
 
 
@@ -191,15 +222,27 @@ def test_evidence_that_decides_alone_runs_no_control(monkeypatch):
     assert got == {"clean_ever": True, "clean_gap": 3} and ran == [] and "control" not in state.iteration_notes
 
 
-@pytest.mark.parametrize("control,row,said", [
-    (("pass", "200", 31.0), {"result": "pass", "detail": "200", "seconds": 31.0, "restored": True}, "pass"),
-    (("fail", "no health", 600.0), {"result": "fail", "detail": "no health", "seconds": 600.0, "restored": True},
-     "fail"),
-    (("unavailable", "off", 0.0), {"result": "unavailable", "detail": "off", "seconds": 0.0, "restored": False},
-     "unavailable"),
-    (("stuck", "held", 2.0), {"result": "unavailable", "detail": "held", "seconds": 2.0, "restored": False,
-                              "stuck": True}, None),
-])
+@pytest.mark.parametrize(
+    "control,row,said",
+    [
+        (("pass", "200", 31.0), {"result": "pass", "detail": "200", "seconds": 31.0, "restored": True}, "pass"),
+        (
+            ("fail", "no health", 600.0),
+            {"result": "fail", "detail": "no health", "seconds": 600.0, "restored": True},
+            "fail",
+        ),
+        (
+            ("unavailable", "off", 0.0),
+            {"result": "unavailable", "detail": "off", "seconds": 0.0, "restored": False},
+            "unavailable",
+        ),
+        (
+            ("stuck", "held", 2.0),
+            {"result": "unavailable", "detail": "held", "seconds": 2.0, "restored": False, "stuck": True},
+            None,
+        ),
+    ],
+)
 def test_the_control_s_result_goes_on_the_row_and_to_the_classifier(monkeypatch, control, row, said):
     got, state, ran = _evidence(monkeypatch, control=control)
     assert len(ran) == 1 and state.iteration_notes["control"] == row
@@ -209,6 +252,7 @@ def test_the_control_s_result_goes_on_the_row_and_to_the_classifier(monkeypatch,
 
 
 # ── whose the cards are, and the cold cache's restart under a host ───────────────────────────────────────────────
+
 
 def test_cards_held_by_no_server_of_arbor_s_are_another_process_s(monkeypatch):
     monkeypatch.setattr(claude_loop.server, "_own_server_processes", lambda config, container: [])
@@ -221,17 +265,27 @@ def test_cards_held_by_no_server_of_arbor_s_are_another_process_s(monkeypatch):
 
 
 def test_a_host_s_cold_cache_restarts_its_own_server(monkeypatch):
-    host = {"mode": "component", "component": {"seconds": 0}, "docker_container": "@host", "port": 8123,
-            "bench_cache_fresh_tokens": 1000}
+    host = {
+        "mode": "component",
+        "component": {"seconds": 0},
+        "docker_container": "@host",
+        "port": 8123,
+        "bench_cache_fresh_tokens": 1000,
+    }
     monkeypatch.setattr(claude_loop.restarts, "_served_prompt_tokens", lambda config: 999.0)
     assert claude_loop._cold_cache(host, "@host", None) == (
-        "fresh", "the server has taken 999 prompt tokens since it booted, fewer than 1000")
+        "fresh",
+        "the server has taken 999 prompt tokens since it booted, fewer than 1000",
+    )
     monkeypatch.setattr(claude_loop.restarts, "_served_prompt_tokens", lambda config: 1000.0)
     monkeypatch.setattr(claude_loop.restarts, "_flush_cache", lambda config: False)
     relaunched = []
     monkeypatch.setattr(claude_loop.restarts, "_relaunch_own_server", lambda config: relaunched.append(1) or True)
-    monkeypatch.setattr(claude_loop.restarts, "_start_server",
-                        lambda config: pytest.fail("a host's server is relaunched"))
+    monkeypatch.setattr(
+        claude_loop.restarts, "_start_server", lambda config: pytest.fail("a host's server is relaunched")
+    )
     assert claude_loop._cold_cache(host, "@host", None) == (
-        "restarted", "no cache-flush endpoint answered, so the same tree was started again")
+        "restarted",
+        "no cache-flush endpoint answered, so the same tree was started again",
+    )
     assert relaunched == [1]

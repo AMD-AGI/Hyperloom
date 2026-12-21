@@ -17,8 +17,7 @@ def _worked_by(lesson: dict, wall: float, by_id: dict, stray: dict) -> None:
     its wall time, and kept it when the row is a KEEP. A cited id that is no direction of the map is counted in
     ``stray``."""
     it, dec = lesson.get("iteration"), str(lesson.get("decision") or "")
-    text = " ".join([str(lesson.get("change") or "")]
-                    + [str(f) for f in (lesson.get("findings") or [])])
+    text = " ".join([str(lesson.get("change") or "")] + [str(f) for f in (lesson.get("findings") or [])])
     hits, off = cited(text, list(by_id))
     for did in hits:
         d = by_id[did]
@@ -72,18 +71,31 @@ def spent(doc: dict, flag_at: int = KNOBS["map_worked_flag"]) -> list[str]:
 
 def _round_keeps(lessons, start) -> int:
     """The round's KEEPs. Not a retraction's row: it takes a KEEP back, and is booked a KEEP only for a host's count."""
-    return sum(1 for lesson in lessons or []
-               if lesson.get("decision") == _KEEP and isinstance(lesson.get("iteration"), int)
-               and start is not None and lesson["iteration"] >= start and not lesson.get("retracts"))
+    return sum(
+        1
+        for lesson in lessons or []
+        if lesson.get("decision") == _KEEP
+        and isinstance(lesson.get("iteration"), int)
+        and start is not None
+        and lesson["iteration"] >= start
+        and not lesson.get("retracts")
+    )
 
 
 def _round_evidence(lessons, start) -> int:
     """The round's iterations that judged a candidate (a KEEP, a finding kept, a REVERT): what a round without a KEEP
     is a round of. A NOT MEASURED iteration, a note and a retraction's row say nothing about the map's directions."""
-    return sum(1 for lesson in lessons or []
-               if lesson.get("decision") in (_KEEP, "PROBE", "REVERT") and isinstance(lesson.get("iteration"), int)
-               and start is not None and lesson["iteration"] >= start and not lesson.get("retracts")
-               and lesson.get("verdict") != "NO_CANDIDATE" and lesson.get("cause") != "inconclusive")
+    return sum(
+        1
+        for lesson in lessons or []
+        if lesson.get("decision") in (_KEEP, "PROBE", "REVERT")
+        and isinstance(lesson.get("iteration"), int)
+        and start is not None
+        and lesson["iteration"] >= start
+        and not lesson.get("retracts")
+        and lesson.get("verdict") != "NO_CANDIDATE"
+        and lesson.get("cause") != "inconclusive"
+    )
 
 
 def _counts(dirs) -> dict:
@@ -102,8 +114,8 @@ def waives_learn_cap(doc: dict | None, campaign=None, state=None) -> bool:
         return False
     if is_lane(doc):
         from arbor import stages
+
         return stages.waives_learn_cap(doc)
     if doc.get("phase") in (_UPDATING, _FRESH):
         return True
-    return (doc.get("phase") == _BOOTSTRAP
-            and doc.get("phase_iters", 0) <= knob("map_bootstrap_waiver", campaign, state))
+    return doc.get("phase") == _BOOTSTRAP and doc.get("phase_iters", 0) <= knob("map_bootstrap_waiver", campaign, state)

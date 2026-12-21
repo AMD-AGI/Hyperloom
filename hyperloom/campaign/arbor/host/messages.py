@@ -21,6 +21,7 @@ from .names import FINAL, INBOX, JOURNAL, KINDS, MESSAGE_SCHEMA, _UTF8, _by_keyw
 
 # ── the journal ───────────────────────────────────────────────────────────────
 
+
 class _Journal:
     """A session's lifecycle.jsonl, read forward: each entry with its ``seq`` (its line number, as every entry from 2.6
     says), and the place read up to, so the next read starts there."""
@@ -44,7 +45,7 @@ class _Journal:
             journal.seek(self.offset)
             for raw in journal:
                 if not raw.endswith(b"\n"):
-                    break                       # a line still being written: read it next time
+                    break  # a line still being written: read it next time
                 self.offset += len(raw)
                 self.lines += 1
                 try:
@@ -101,6 +102,7 @@ def wait_answer(session, msg_id: str, timeout: float = 60.0, poll_s: float = 0.5
 
 # ── messages ──────────────────────────────────────────────────────────────────
 
+
 def _iso(epoch: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
 
@@ -120,6 +122,7 @@ def _write(path: Path, doc: dict) -> None:
 class _Sending:
     """What ``send`` takes by keyword alone: the message's id (``msg_id``; one is made when none is given), who
     sends it (``sender``), and when it expires (``expires``: ISO 8601 UTC, or epoch seconds)."""
+
     msg_id: str | None = None
     sender: str | None = None
     expires: object = None

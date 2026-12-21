@@ -29,8 +29,14 @@ from arbor.pack import schema
 _WIDTH = 110
 
 #: Lists compared item by item, as sets: a pack's rules, and the skills it names.
-ITEM_LISTS = ("constraints", "skills", "opt-out-skills", "lifecycle.load", "component.lifecycle.load",
-              "validator.protected")
+ITEM_LISTS = (
+    "constraints",
+    "skills",
+    "opt-out-skills",
+    "lifecycle.load",
+    "component.lifecycle.load",
+    "validator.protected",
+)
 #: Keys that name the pack itself: every pack differs in them, so they are not counted as a difference.
 OWN = ("name", schema.SCHEMA_KEY)
 
@@ -67,9 +73,11 @@ def _manifest(pack_dir: Path) -> tuple[str, dict]:
 
 @functools.lru_cache(maxsize=None)
 def _own_files(pack_dir: Path) -> dict[str, str]:
-    return {p.relative_to(pack_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(pack_dir.rglob("*"))
-            if p.is_file() and p.name != schema.MANIFEST and "__pycache__" not in p.parts}
+    return {
+        p.relative_to(pack_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(pack_dir.rglob("*"))
+        if p.is_file() and p.name != schema.MANIFEST and "__pycache__" not in p.parts
+    }
 
 
 def _files(pack_dir: Path) -> dict[str, str]:
@@ -82,7 +90,7 @@ def _files(pack_dir: Path) -> dict[str, str]:
 
 def _short(value, limit: int = 70) -> str:
     text = " ".join(str(value).split())
-    return text if len(text) <= limit else text[:limit - 3] + "..."
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _item_changes(mine: list[str], base: list[str]) -> dict | None:
@@ -121,16 +129,23 @@ def _manifest_changes(texts: list[str]) -> dict:
     lines = list(difflib.unified_diff(texts[1].splitlines(), texts[0].splitlines(), lineterm="", n=0))
     plus = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
     minus = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
-    return {"lines": len(texts[0].splitlines()), "base_lines": len(texts[1].splitlines()),
-            "added": plus, "dropped": minus}
+    return {
+        "lines": len(texts[0].splitlines()),
+        "base_lines": len(texts[1].splitlines()),
+        "added": plus,
+        "dropped": minus,
+    }
 
 
 def _file_changes(pack_dir: Path, base_dir: Path) -> dict:
     """The files the pack adds, drops and changes against its base, and how many are the same."""
     mine, base = _files(pack_dir), _files(base_dir)
-    return {"added": sorted(set(mine) - set(base)), "dropped": sorted(set(base) - set(mine)),
-            "changed": sorted(name for name in set(mine) & set(base) if mine[name] != base[name]),
-            "same": sum(1 for name in set(mine) & set(base) if mine[name] == base[name])}
+    return {
+        "added": sorted(set(mine) - set(base)),
+        "dropped": sorted(set(base) - set(mine)),
+        "changed": sorted(name for name in set(mine) & set(base) if mine[name] != base[name]),
+        "same": sum(1 for name in set(mine) & set(base) if mine[name] == base[name]),
+    }
 
 
 def diff(pack_dir, base_dir) -> dict:
@@ -143,9 +158,15 @@ def diff(pack_dir, base_dir) -> dict:
         texts = [_dump(_resolved(pack_dir).doc), _dump(_resolved(base_dir).doc)]
     keys, items = _key_changes(ours, theirs)
     manifest = _manifest_changes(texts)
-    out = {"schema": "arbor.pack_diff/1", "pack": pack_dir.name, "base": base_dir.name,
-           "keys": keys, "items": items, "files": _file_changes(pack_dir, base_dir),
-           "manifest": manifest}
+    out = {
+        "schema": "arbor.pack_diff/1",
+        "pack": pack_dir.name,
+        "base": base_dir.name,
+        "keys": keys,
+        "items": items,
+        "files": _file_changes(pack_dir, base_dir),
+        "manifest": manifest,
+    }
     out["distance"] = distance(out)
     return out
 
@@ -154,16 +175,21 @@ def distance(found: dict) -> int:
     """One number for how far the pack is from its base: the manifest's changed lines, and ten for each file that
     differs, was added or was dropped."""
     files = found["files"]
-    return (found["manifest"]["added"] + found["manifest"]["dropped"]
-            + 10 * (len(files["added"]) + len(files["dropped"]) + len(files["changed"])))
+    return (
+        found["manifest"]["added"]
+        + found["manifest"]["dropped"]
+        + 10 * (len(files["added"]) + len(files["dropped"]) + len(files["changed"]))
+    )
 
 
 def text(found: dict) -> str:
     """``diff``'s result for a person."""
     m, keys, files = found["manifest"], found["keys"], found["files"]
-    out = [f"{found['pack']} against {found['base']}: pack.yaml {m['lines']} lines, +{m['added']} -{m['dropped']} "
-           f"against the base's {m['base_lines']}; {files['same']} files the same, {len(files['changed'])} changed, "
-           f"{len(files['added'])} added, {len(files['dropped'])} dropped"]
+    out = [
+        f"{found['pack']} against {found['base']}: pack.yaml {m['lines']} lines, +{m['added']} -{m['dropped']} "
+        f"against the base's {m['base_lines']}; {files['same']} files the same, {len(files['changed'])} changed, "
+        f"{len(files['added'])} added, {len(files['dropped'])} dropped"
+    ]
     for path, value in keys["changed"].items():
         if isinstance(value["pack"], str) and len(value["pack"]) > 200:
             out.append(f"  {path}: differs ({len(value['pack'])} characters against {len(value['base'])})")
@@ -197,9 +223,16 @@ def table(found: list[dict]) -> str:
     for f in found:
         rules = f["items"].get("constraints") or {"added": [], "dropped": []}
         files = f["files"]
-        rows.append((f["pack"], f["base"], str(f["distance"]), f"+{f['manifest']['added']} -{f['manifest']['dropped']}",
-                     str(len(f["keys"]["changed"]) + len(f["keys"]["added"]) + len(f["keys"]["dropped"])),
-                     f"+{len(rules['added'])} -{len(rules['dropped'])}",
-                     f"{len(files['changed'])}/{len(files['added'])}/{len(files['dropped'])}"))
+        rows.append(
+            (
+                f["pack"],
+                f["base"],
+                str(f["distance"]),
+                f"+{f['manifest']['added']} -{f['manifest']['dropped']}",
+                str(len(f["keys"]["changed"]) + len(f["keys"]["added"]) + len(f["keys"]["dropped"])),
+                f"+{len(rules['added'])} -{len(rules['dropped'])}",
+                f"{len(files['changed'])}/{len(files['added'])}/{len(files['dropped'])}",
+            )
+        )
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows) + "\n"

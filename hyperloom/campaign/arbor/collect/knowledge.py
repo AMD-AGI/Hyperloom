@@ -42,9 +42,19 @@ KEEP = "keep"
 MAX_FILE_BYTES = 5_000_000
 # What a profile directory contributes: its report and the small files a reader
 # needs to check it. Raw records and traces stay where they were made.
-PROFILE_FILES = ("PROFILE.md", "profile.md", "profile.json", "census_summary.json",
-                 "LIMITATIONS.md", "*_check.json", "check.json", "REPORT.md", "birdeye.json", "arbor_profile.json",
-                 "*.csv")
+PROFILE_FILES = (
+    "PROFILE.md",
+    "profile.md",
+    "profile.json",
+    "census_summary.json",
+    "LIMITATIONS.md",
+    "*_check.json",
+    "check.json",
+    "REPORT.md",
+    "birdeye.json",
+    "arbor_profile.json",
+    "*.csv",
+)
 ANNOTATIONS = ("BASELINE", "ESCALATE", "NOTE", "REBASELINE", "MAP_ROUND", "ROUND_END", "ROUND_AB")
 
 
@@ -75,31 +85,42 @@ def outcomes(lessons: list[dict]) -> list[dict]:
         findings = [str(f) for f in (lesson.get("findings") or [])]
         why = str(lesson.get("reason") or "").strip() or "; ".join(findings)
         if not why and kind == KEEP:
-            why = ("a frontier point (one axis traded for the other)" if lesson.get("frontier")
-                   else "moved the bar" if lesson.get("booked", True)
-                   else "kept on evidence without moving the bar")
-        rows.append({
-            "iteration": lesson.get("iteration"),
-            "kind": kind,
-            "intent": lesson.get("intent") or lesson.get("claim_class"),
-            "what": str(lesson.get("change") or "").strip(),
-            "why": why,
-            "metric": lesson.get("metric"),
-            "secondary": lesson.get("secondary"),
-            "tier": lesson.get("tier"),
-            "findings": findings,
-        })
+            why = (
+                "a frontier point (one axis traded for the other)"
+                if lesson.get("frontier")
+                else "moved the bar"
+                if lesson.get("booked", True)
+                else "kept on evidence without moving the bar"
+            )
+        rows.append(
+            {
+                "iteration": lesson.get("iteration"),
+                "kind": kind,
+                "intent": lesson.get("intent") or lesson.get("claim_class"),
+                "what": str(lesson.get("change") or "").strip(),
+                "why": why,
+                "metric": lesson.get("metric"),
+                "secondary": lesson.get("secondary"),
+                "tier": lesson.get("tier"),
+                "findings": findings,
+            }
+        )
     return rows
 
 
-_SECTIONS = ((KEEP, "Kept"), ("revert", "Reverted"), ("probe", "Probes"),
-             ("not_measured", "Not measured (nothing learned about the change)"))
+_SECTIONS = (
+    (KEEP, "Kept"),
+    ("revert", "Reverted"),
+    ("probe", "Probes"),
+    ("not_measured", "Not measured (nothing learned about the change)"),
+)
 
 
 def render_outcomes(rows: list[dict], title: str) -> str:
     lines = [f"# Outcomes: {title}", ""]
-    lines.append(", ".join(f"{label.split(' (')[0].lower()} {sum(r['kind'] == k for r in rows)}"
-                           for k, label in _SECTIONS))
+    lines.append(
+        ", ".join(f"{label.split(' (')[0].lower()} {sum(r['kind'] == k for r in rows)}" for k, label in _SECTIONS)
+    )
     for kind, label in _SECTIONS:
         group = [r for r in rows if r["kind"] == kind]
         if not group:
@@ -182,8 +203,8 @@ def _profile_report_head(report: Path, max_lines: int = 12) -> list[str]:
     head = [l for l in text if l.startswith("# ")][:1]
     for i, l in enumerate(text):
         if l.startswith("## ") and any(w in l.lower() for w in ("candidate", "finding")):
-            body = [x for x in text[i + 1:] if x.strip()]
-            body = body[:next((j for j, x in enumerate(body) if x.startswith("## ")), len(body))]
+            body = [x for x in text[i + 1 :] if x.strip()]
+            body = body[: next((j for j, x in enumerate(body) if x.startswith("## ")), len(body))]
             return head + body[:max_lines]
     return head
 
@@ -236,22 +257,34 @@ def _stage_dossier(st: _Stage, read: _Read) -> None:
 
 def _stage_artifacts(st: _Stage, read: _Read) -> None:
     session = read.session
-    for name in ("session.json", "ledger.jsonl", "landed.patch", "ABORTED.md", "REPORT.md",
-                 "directions.json", "MAP_STOP.md"):
+    for name in (
+        "session.json",
+        "ledger.jsonl",
+        "landed.patch",
+        "ABORTED.md",
+        "REPORT.md",
+        "directions.json",
+        "MAP_STOP.md",
+    ):
         if (session / name).is_file():
             st.copy(session / name, ARTIFACTS, name)
     kept = {r["iteration"] for r in read.rows if r["kind"] == KEEP}
     for d in sorted(session.glob("iter_*")):
         if (d / "patch.diff").is_file():
             st.copy(d / "patch.diff", ARTIFACTS, f"{d.name}/patch.diff")
-        n = d.name[len("iter_"):]
+        n = d.name[len("iter_") :]
         if n.isdigit() and int(n) in kept and (d / "bench_output.json").is_file():
             st.copy(d / "bench_output.json", ARTIFACTS, f"{d.name}/bench_output.json")
 
 
 # The types staged before the summary, in the order they are staged, each with the part that stages it.
-_PARTS = ((OUTCOMES, _stage_outcomes), (FINDINGS, _stage_findings), (PROFILES, _stage_profiles),
-          (DOSSIER, _stage_dossier), (ARTIFACTS, _stage_artifacts))
+_PARTS = (
+    (OUTCOMES, _stage_outcomes),
+    (FINDINGS, _stage_findings),
+    (PROFILES, _stage_profiles),
+    (DOSSIER, _stage_dossier),
+    (ARTIFACTS, _stage_artifacts),
+)
 
 
 def _profile_lines(profiles: list[Path]) -> list[str]:
@@ -268,15 +301,17 @@ def _summary(read: _Read, meta: dict, collected_at: str) -> str:
     """SUMMARY.md's text: the campaign in a few lines, the last iterations kept, and each profile's report."""
     state, rows, records, dossier = read.state, read.rows, read.records, read.dossier
     counts = {k: sum(r["kind"] == k for r in rows) for k, _ in _SECTIONS}
-    lines = [f"# {read.title}", "",
-             f"- Pack: {state.get('pack_name')}; goal: {state.get('goal')}",
-             f"- Metric: {state.get('metric_name')}: baseline {state.get('baseline')}, "
-             f"best {state.get('best_metric')}, iteration {state.get('iteration')}",
-             "- Outcomes: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()),
-             f"- Findings: {len(records)} current "
-             f"({sum(r.get('type') == 'DEAD_END' for r in records)} dead ends)",
-             f"- Dossier: {'included' if dossier and dossier.is_dir() else 'none given'}",
-             f"- Collected {collected_at} on {meta.get('host')}"]
+    lines = [
+        f"# {read.title}",
+        "",
+        f"- Pack: {state.get('pack_name')}; goal: {state.get('goal')}",
+        f"- Metric: {state.get('metric_name')}: baseline {state.get('baseline')}, "
+        f"best {state.get('best_metric')}, iteration {state.get('iteration')}",
+        "- Outcomes: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()),
+        f"- Findings: {len(records)} current ({sum(r.get('type') == 'DEAD_END' for r in records)} dead ends)",
+        f"- Dossier: {'included' if dossier and dossier.is_dir() else 'none given'}",
+        f"- Collected {collected_at} on {meta.get('host')}",
+    ]
     kept_rows = [r for r in rows if r["kind"] == KEEP]
     if kept_rows:
         lines += ["", "## Kept", ""] + [f"- {r['iteration']}: {r['what']}" for r in kept_rows[-10:]]
@@ -285,8 +320,7 @@ def _summary(read: _Read, meta: dict, collected_at: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def stage(session: Path, out: Path, meta: dict, given: Given | None = None,
-          types: tuple[str, ...] = TYPES) -> dict:
+def stage(session: Path, out: Path, meta: dict, given: Given | None = None, types: tuple[str, ...] = TYPES) -> dict:
     """Stage the collected knowledge under ``out/<type>/``; returns the manifest. A type that is none of ``TYPES``
     is refused before anything is read or staged."""
     unknown = [t for t in types if t not in TYPES]
@@ -313,20 +347,30 @@ def stage(session: Path, out: Path, meta: dict, given: Given | None = None,
         if kind in types:
             st.reset(kind)
             part(st, read)
-    manifest = {"collected_at": now_iso(), **meta, "session_dir": str(session),
-                "types": [t for t in types if t != SUMMARY], "files": [], "skipped": st.skipped}
+    manifest = {
+        "collected_at": now_iso(),
+        **meta,
+        "session_dir": str(session),
+        "types": [t for t in types if t != SUMMARY],
+        "files": [],
+        "skipped": st.skipped,
+    }
     if SUMMARY in types:
         st.reset(SUMMARY)
         st.write(SUMMARY, "SUMMARY.md", _summary(read, meta, manifest["collected_at"]))
     for f in sorted(out.rglob("*")):
         if f.is_file() and f.name != "manifest.json":
-            manifest["files"].append({"path": f.relative_to(out).as_posix(), "bytes": f.stat().st_size,
-                                      "sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+            manifest["files"].append(
+                {
+                    "path": f.relative_to(out).as_posix(),
+                    "bytes": f.stat().st_size,
+                    "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+                }
+            )
     if SUMMARY in types:
         st.write(SUMMARY, "manifest.json", json.dumps(manifest, indent=1) + "\n")
     return manifest
 
 
 def files_for_push(out: Path, remote_knowledge: str) -> list[tuple[Path, str]]:
-    return [(f, f"{remote_knowledge}/{f.relative_to(out).as_posix()}")
-            for f in sorted(out.rglob("*")) if f.is_file()]
+    return [(f, f"{remote_knowledge}/{f.relative_to(out).as_posix()}") for f in sorted(out.rglob("*")) if f.is_file()]

@@ -28,6 +28,7 @@ _logger = logging.getLogger("arbor.master")
 
 # ── the session the loop carries ──────────────────────────────────────────────
 
+
 @dataclass
 class Session:
     """One run of a session, as ``prepare`` sets it up and the loop carries it."""
@@ -64,8 +65,7 @@ class Session:
         """The lifecycle's events (arbor/triggers.py): journaled for a host, the pack's trigger skills started and the
         host's callbacks called, none of them holding the loop up but a blocking skill, which the time left bounds
         (``budget_s``, when given: less)."""
-        triggers.fire(self.scene, event, at, budget_s=self.time_left() if budget_s is None else budget_s,
-                      **detail)
+        triggers.fire(self.scene, event, at, budget_s=self.time_left() if budget_s is None else budget_s, **detail)
 
     @property
     def scene(self) -> lifecycle.Scene:
@@ -102,8 +102,11 @@ class Session:
             self.fired_map["round"] = (lifecycle.last(self.session_dir, _EVENT_KIND, "map_set") or {}).get("map_round")
         if doc and doc.get("phase") == "active" and doc.get("map_round") != self.fired_map["round"]:
             self.fired_map["round"] = doc.get("map_round")
-            self.fire("map_set", map_round=doc.get("map_round"),
-                      open=[d.get("id") for d in doc.get("directions") or [] if d.get("status") == "open"])
+            self.fire(
+                "map_set",
+                map_round=doc.get("map_round"),
+                open=[d.get("id") for d in doc.get("directions") or [] if d.get("status") == "open"],
+            )
         self.map_exhausted(doc)
 
     def map_exhausted(self, doc: dict | None = None) -> None:
@@ -113,13 +116,17 @@ class Session:
             lessons = CampaignState.load(self.state_path).lessons
         except (OSError, ValueError):
             return
-        closed = [r.get("map_round") for r in lessons or []
-                  if isinstance(r, dict) and r.get("decision") == "MAP_ROUND" and r.get("phase") == "exhausted"]
+        closed = [
+            r.get("map_round")
+            for r in lessons or []
+            if isinstance(r, dict) and r.get("decision") == "MAP_ROUND" and r.get("phase") == "exhausted"
+        ]
         if not closed:
             return
         if self.fired_map.get("exhausted") is None:
-            self.fired_map["exhausted"] = (lifecycle.last(self.session_dir, _EVENT_KIND, "map_exhausted")
-                                           or {}).get("map_round")
+            self.fired_map["exhausted"] = (lifecycle.last(self.session_dir, _EVENT_KIND, "map_exhausted") or {}).get(
+                "map_round"
+            )
         if closed[-1] != self.fired_map["exhausted"]:
             self.fired_map["exhausted"] = closed[-1]
             if doc is None:
@@ -144,9 +151,13 @@ class Session:
     def limits(self) -> dict:
         """What bounds the run, for a work order (arbor/roles.py)."""
         from arbor.launcher.worker import iso
-        return {"max_iters": self.args.max_iters or None, "time_budget_minutes": self.time_budget,
-                "started": iso(self.start_time),
-                "deadline": iso(getattr(self.comp, _DEADLINE_ATTR, None)) if self.comp else None}
+
+        return {
+            "max_iters": self.args.max_iters or None,
+            "time_budget_minutes": self.time_budget,
+            "started": iso(self.start_time),
+            "deadline": iso(getattr(self.comp, _DEADLINE_ATTR, None)) if self.comp else None,
+        }
 
 
 def sync_knowledge(campaign, arbor_root) -> bool:
@@ -159,6 +170,7 @@ def sync_knowledge(campaign, arbor_root) -> bool:
         return False
     try:
         from arbor.knowledge import cache as knowledge_cache
+
         knowledge_cache.sync_campaign(campaign.config, Path(arbor_root))
     except Exception as e:  # noqa: BLE001 - search is an aid; the campaign runs without it
         # A source is fetched with git, whose words can hold a url's credential: the traceback is recorded only
@@ -176,6 +188,7 @@ def start_kb(campaign) -> None:
     Nothing here stops the campaign."""
     from arbor.collect.kb import install as kb_install
     from arbor.collect.kb import service as kb_service
+
     try:
         if not kb_service.enabled(campaign):
             return
@@ -189,7 +202,8 @@ def start_kb(campaign) -> None:
         if not kb_service.collects_at_end(campaign):
             pack_dir = getattr(getattr(campaign, "pack", None), "pack_dir", None)
             campaign.config.setdefault("_callbacks", {}).setdefault("end", []).append(
-                kb_service.end_callback(Path(pack_dir).parent if pack_dir else None))
+                kb_service.end_callback(Path(pack_dir).parent if pack_dir else None)
+            )
     except Exception as e:  # noqa: BLE001 - the KB is an aid; the campaign runs without it
         # The knowledge base's client is given a credential: the traceback goes through the engine's own redaction.
         _logger.debug("the knowledge base was not started: %s", checkpoints.redact(traceback.format_exc()))
@@ -213,8 +227,12 @@ def rolling_chain(campaign, session_dir):
     exit code the start ends with). A copy of Arbor that does not carry the chain refuses, and says so."""
     chain = _cluster()
     if chain is None:
-        print("[arbor] ARBOR_ROLL=1 asks for the rolling chain, which this copy of Arbor does not carry "
-              f"(arbor/cluster): exit {component.EXIT_ROLL_CONFIG}", file=sys.stderr, flush=True)
+        print(
+            "[arbor] ARBOR_ROLL=1 asks for the rolling chain, which this copy of Arbor does not carry "
+            f"(arbor/cluster): exit {component.EXIT_ROLL_CONFIG}",
+            file=sys.stderr,
+            flush=True,
+        )
         return None, component.EXIT_ROLL_CONFIG
     return chain.start(campaign.config, session_dir)
 
@@ -223,6 +241,7 @@ def rolling_chain(campaign, session_dir):
 #
 # The setup before the loop is a line of stages (``START``), which ``prepare`` walks: each takes what the
 # stages share (``Start``) and answers an exit code when the run ends there, else nothing.
+
 
 @dataclass
 class Start:

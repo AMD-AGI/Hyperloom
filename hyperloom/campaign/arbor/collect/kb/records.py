@@ -83,8 +83,9 @@ def objective_of(session: dict) -> str | None:
     """The objective the campaign's metric reads as, or ``None`` when the declaration names none for it."""
 
     name, unit = session.get("metric_name"), session.get("metric_unit")
-    return next((objective for metric, want, objective in OBJECTIVES
-                 if metric == name and _unit_fits(want, unit)), None)
+    return next(
+        (objective for metric, want, objective in OBJECTIVES if metric == name and _unit_fits(want, unit)), None
+    )
 
 
 def _unit_fits(want: str | re.Pattern | None, unit: Any) -> bool:
@@ -119,12 +120,18 @@ def _identity_fields(s: Session) -> dict:
     conc = number(s.config.get("concurrency"))
     if parts[0] in IDENTITY_KINDS or (framework and len(parts) > 3 and parts[3] == framework):
         at = 1
-    elif framework and len(parts) > 2 and parts[2] == framework and conc is not None and conc == int(conc) \
-            and f"c{int(conc)}" in parts[5:]:
+    elif (
+        framework
+        and len(parts) > 2
+        and parts[2] == framework
+        and conc is not None
+        and conc == int(conc)
+        and f"c{int(conc)}" in parts[5:]
+    ):
         at = 0
     else:
         return {}
-    field = lambda i: (parts[at + i] or None) if len(parts) > at + i else None     # noqa: E731
+    field = lambda i: (parts[at + i] or None) if len(parts) > at + i else None  # noqa: E731
     return {"bench": field(0), "gpu": field(1), "precision": field(3)}
 
 
@@ -263,8 +270,10 @@ def baseline(s: Session, iteration: int, bars: Bars, fingerprint_inputs: dict) -
 def secondary_bars(s: Session, bars: Bars) -> dict:
     """The secondary metric's bars, kept in provenance.extra until the schema review promotes them."""
 
-    return {"best_secondary_before": bars.best_secondary,
-            "campaign_baseline_secondary": number(s.session.get("baseline_secondary"))}
+    return {
+        "best_secondary_before": bars.best_secondary,
+        "campaign_baseline_secondary": number(s.session.get("baseline_secondary")),
+    }
 
 
 def fingerprint_inputs(s: Session, kept: list[str], cond: dict) -> dict:
@@ -289,10 +298,16 @@ def ledger_view(s: Session, iteration: int) -> dict[str, dict]:
 
 
 def _ledger_text(record: dict) -> str:
-    lines = [f"{record.get('type')} {record.get('id')} [{record.get('status') or 'open'}]: "
-             f"{record.get('claim') or ''}".strip()]
-    for key, label in (("evidence", "Evidence"), ("instrument", "Instrument"), ("falsifier", "Falsifier"),
-                       ("revisit_if", "Revisit if")):
+    lines = [
+        f"{record.get('type')} {record.get('id')} [{record.get('status') or 'open'}]: "
+        f"{record.get('claim') or ''}".strip()
+    ]
+    for key, label in (
+        ("evidence", "Evidence"),
+        ("instrument", "Instrument"),
+        ("falsifier", "Falsifier"),
+        ("revisit_if", "Revisit if"),
+    ):
         if record.get(key):
             lines.append(f"{label}: {record[key]}")
     return "\n".join(lines)
@@ -329,8 +344,10 @@ def outcome(s: Session, iteration: int, main: dict, best: float | None) -> dict:
     bench = s.iteration_json(iteration, "bench_output.json")
     agg = s.agg_doc(iteration)
     correctness = s.iteration_json(iteration, "correctness_output.json")
-    readings = {key: measured(bench.get(key) if key in bench else bench.get(BENCH_ALIASES.get(key, "")))
-                for key in BENCH_OUTCOMES}
+    readings = {
+        key: measured(bench.get(key) if key in bench else bench.get(BENCH_ALIASES.get(key, "")))
+        for key in BENCH_OUTCOMES
+    }
     ttft = as_dict(as_dict(as_dict(agg.get("request_metrics")).get("latency")).get("ttft"))
     reading = readings.get(READING.get(objective_of(s.session) or "", ""))
     error = _AGENT_ERROR.match(str(main.get("change") or "").strip())

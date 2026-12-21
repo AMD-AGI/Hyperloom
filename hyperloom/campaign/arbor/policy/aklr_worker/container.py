@@ -58,7 +58,9 @@ def _find_manifest(sd: Path, container: str, output: str) -> list[dict]:
     if not manifest:
         raw = subprocess.run(
             [_DOCKER, _EXEC, container, "cat", "/tmp/aklr_native_discovery.json"],
-            capture_output=True, text=True, timeout=_QUICK_CMD_S,
+            capture_output=True,
+            text=True,
+            timeout=_QUICK_CMD_S,
         )
         if raw.returncode == 0 and raw.stdout.strip():
             try:
@@ -80,42 +82,62 @@ def _find_manifest(sd: Path, container: str, output: str) -> list[dict]:
 
 def _list_container_dir(container: str, directory: str) -> list[str]:
     r = subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"ls -1 {directory} 2>/dev/null || true"],
-        capture_output=True, text=True, timeout=_QUICK_CMD_S,
+        [_DOCKER, _EXEC, container, _BASH, "-c", f"ls -1 {directory} 2>/dev/null || true"],
+        capture_output=True,
+        text=True,
+        timeout=_QUICK_CMD_S,
     )
     return [f for f in r.stdout.strip().splitlines() if f]
 
 
 def _find_new_files(
-    container: str, kernel: dict, config: dict | None = None,
+    container: str,
+    kernel: dict,
+    config: dict | None = None,
 ) -> list[str]:
     name = kernel["name"].replace("-", "_")
     source_root = (config or {}).get("source_root", "/")
     server_log = _cfg(config or {}, _SERVER_LOG_KEY)
     r = subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"find {source_root} -name '*{name}*' "
-         f"-newer {server_log} -type f 2>/dev/null | head -20"],
-        capture_output=True, text=True, timeout=_QUICK_CMD_S,
+        [
+            _DOCKER,
+            _EXEC,
+            container,
+            _BASH,
+            "-c",
+            f"find {source_root} -name '*{name}*' -newer {server_log} -type f 2>/dev/null | head -20",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=_QUICK_CMD_S,
     )
     return [f for f in r.stdout.strip().splitlines() if f]
 
 
 def _verify_plugin_loads(
-    container: str, plugin_dir: str, files: list[str],
+    container: str,
+    plugin_dir: str,
+    files: list[str],
 ) -> tuple[bool, str]:
     for f in files:
         if not f.endswith(".py"):
             continue
         path = f if f.startswith("/") else f"{plugin_dir.rstrip('/')}/{f}"
         r = subprocess.run(
-            [_DOCKER, _EXEC, container, "python3", "-c",
-             f"import importlib.util; "
-             f"s = importlib.util.spec_from_file_location('t', '{path}'); "
-             f"m = importlib.util.module_from_spec(s); "
-             f"s.loader.exec_module(m); print('OK')"],
-            capture_output=True, text=True, timeout=_CMD_S,
+            [
+                _DOCKER,
+                _EXEC,
+                container,
+                "python3",
+                "-c",
+                f"import importlib.util; "
+                f"s = importlib.util.spec_from_file_location('t', '{path}'); "
+                f"m = importlib.util.module_from_spec(s); "
+                f"s.loader.exec_module(m); print('OK')",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=_CMD_S,
         )
         if r.returncode != 0 or "OK" not in r.stdout:
             return False, r.stderr.strip()[-500:]
@@ -123,7 +145,10 @@ def _verify_plugin_loads(
 
 
 def _commit_kept_plugin(
-    container: str, plugin_dir: str, files: list[str], kernel_name: str,
+    container: str,
+    plugin_dir: str,
+    files: list[str],
+    kernel_name: str,
     config: dict,
 ) -> bool:
     from arbor.execute.trees import _git
@@ -158,13 +183,17 @@ def _commit_kept_plugin(
 
 
 def _revert_plugins(
-    container: str, plugin_dir: str, files: list[str],
+    container: str,
+    plugin_dir: str,
+    files: list[str],
 ) -> None:
     for f in files:
         path = f if f.startswith("/") else f"{plugin_dir.rstrip('/')}/{f}"
         subprocess.run(
             [_DOCKER, _EXEC, container, "rm", "-f", path],
-            capture_output=True, text=True, timeout=_RM_CMD_S,
+            capture_output=True,
+            text=True,
+            timeout=_RM_CMD_S,
         )
         _log(f"removed: {path}")
 
@@ -183,9 +212,10 @@ def _restart_server(config: dict, container: str) -> bool:
 
     _log("stopping server...")
     subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"pkill -f {stop_pattern} || true"],
-        capture_output=True, text=True, timeout=_CMD_S,
+        [_DOCKER, _EXEC, container, _BASH, "-c", f"pkill -f {stop_pattern} || true"],
+        capture_output=True,
+        text=True,
+        timeout=_CMD_S,
     )
     time.sleep(5)
 
@@ -211,16 +241,19 @@ def _restart_server(config: dict, container: str) -> bool:
     _log("starting server...")
     subprocess.run(
         [_DOCKER, _EXEC, "-d", container, _BASH, "-c", full_cmd],
-        capture_output=True, text=True, timeout=_QUICK_CMD_S,
+        capture_output=True,
+        text=True,
+        timeout=_QUICK_CMD_S,
     )
 
     _log(f"waiting for health (up to {timeout}s)...")
     for i in range(timeout // _HEALTH_POLL_S):
         try:
             h = subprocess.run(
-                [_DOCKER, _EXEC, container, _CURL, _CURL_QUIET_FAIL,
-                 f"http://localhost:{port}{health_path}"],
-                capture_output=True, text=True, timeout=_CMD_S,
+                [_DOCKER, _EXEC, container, _CURL, _CURL_QUIET_FAIL, f"http://localhost:{port}{health_path}"],
+                capture_output=True,
+                text=True,
+                timeout=_CMD_S,
             )
             if h.returncode == 0:
                 _log(f"healthy after {i * _HEALTH_POLL_S}s")
@@ -266,9 +299,12 @@ def _verify_firing(config: dict, container: str, kernel: dict) -> dict:
 
     fired = bool(evidence or met_ev)
     return {
-        "fired": fired, "inference_ok": True,
-        "trace_lines": evidence[-10:], "metric_lines": met_ev[:10],
-        "n_trace_lines": len(evidence), "total_new_lines": len(lines),
+        "fired": fired,
+        "inference_ok": True,
+        "trace_lines": evidence[-10:],
+        "metric_lines": met_ev[:10],
+        "n_trace_lines": len(evidence),
+        "total_new_lines": len(lines),
     }
 
 
@@ -276,9 +312,10 @@ def _log_size(container: str, server_log: str) -> int:
     """The server log's size in bytes: read before the probe request, it tells the lines that come after it."""
     # Log offset before inference
     sz = subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"wc -c < {server_log} 2>/dev/null || echo 0"],
-        capture_output=True, text=True, timeout=_CMD_S,
+        [_DOCKER, _EXEC, container, _BASH, "-c", f"wc -c < {server_log} 2>/dev/null || echo 0"],
+        capture_output=True,
+        text=True,
+        timeout=_CMD_S,
     )
     return int(sz.stdout.strip() or "0")
 
@@ -286,17 +323,32 @@ def _log_size(container: str, server_log: str) -> int:
 def _probe_request(container: str, port: int, inference_path: str, model: str) -> subprocess.CompletedProcess:
     """Send the server the one probe request from inside the container; the finished command is the answer."""
     # Send inference request
-    payload = json.dumps({
-        "model": model,
-        "messages": [{"role": "user", "content": "Count from 1 to 20."}],
-        "max_tokens": _PROBE_MAX_TOKENS, "temperature": 0,
-    })
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "Count from 1 to 20."}],
+            "max_tokens": _PROBE_MAX_TOKENS,
+            "temperature": 0,
+        }
+    )
     return subprocess.run(
-        [_DOCKER, _EXEC, container, _CURL, _CURL_QUIET_FAIL,
-         f"http://localhost:{port}{inference_path}",
-         "-H", "Content-Type: application/json",
-         "-d", payload, "--max-time", "120"],
-        capture_output=True, text=True, timeout=180,
+        [
+            _DOCKER,
+            _EXEC,
+            container,
+            _CURL,
+            _CURL_QUIET_FAIL,
+            f"http://localhost:{port}{inference_path}",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            payload,
+            "--max-time",
+            "120",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
     )
 
 
@@ -304,9 +356,10 @@ def _new_log_lines(container: str, server_log: str, offset: int) -> list[str]:
     """The last hundred of the lines the server's log gained after ``offset``, its size before the request."""
     # Check new log lines (after inference)
     logs = subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"tail -c +{offset + 1} {server_log} 2>/dev/null | tail -100"],
-        capture_output=True, text=True, timeout=_CMD_S,
+        [_DOCKER, _EXEC, container, _BASH, "-c", f"tail -c +{offset + 1} {server_log} 2>/dev/null | tail -100"],
+        capture_output=True,
+        text=True,
+        timeout=_CMD_S,
     )
     return logs.stdout.strip().splitlines() if logs.stdout.strip() else []
 
@@ -328,11 +381,19 @@ def _startup_evidence(container: str, server_log: str, offset: int, kname: str) 
     """The startup log's lines that show the kernel built: one captured in a CUDA graph logs nothing at replay."""
     evidence = []
     startup = subprocess.run(
-        [_DOCKER, _EXEC, container, _BASH, "-c",
-         f"head -c {offset} {server_log} 2>/dev/null | grep -i '{kname}\\|built.*success\\|dispatch.*mono' | tail -20"],
-        capture_output=True, text=True, timeout=_CMD_S,
+        [
+            _DOCKER,
+            _EXEC,
+            container,
+            _BASH,
+            "-c",
+            f"head -c {offset} {server_log} 2>/dev/null | grep -i '{kname}\\|built.*success\\|dispatch.*mono' | tail -20",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=_CMD_S,
     )
-    for line in (startup.stdout.strip().splitlines() if startup.stdout.strip() else []):
+    for line in startup.stdout.strip().splitlines() if startup.stdout.strip() else []:
         lo = line.lower()
         if "built" in lo or "dispatch" in lo or "success" in lo or kname.lower() in lo:
             evidence.append(line)
@@ -344,14 +405,14 @@ def _metric_evidence(container: str, port: int, metrics_path: str, kname: str) -
     """The lines of the server's metrics page that name the kernel, comments left out; none when it has no page."""
     # Check metrics endpoint
     met = subprocess.run(
-        [_DOCKER, _EXEC, container, _CURL, _CURL_QUIET_FAIL,
-         f"http://localhost:{port}{metrics_path}"],
-        capture_output=True, text=True, timeout=_CMD_S,
+        [_DOCKER, _EXEC, container, _CURL, _CURL_QUIET_FAIL, f"http://localhost:{port}{metrics_path}"],
+        capture_output=True,
+        text=True,
+        timeout=_CMD_S,
     )
     met_ev = []
     if met.returncode == 0:
-        met_ev = [l for l in met.stdout.splitlines()
-                  if kname.lower() in l.lower() and not l.startswith("#")]
+        met_ev = [l for l in met.stdout.splitlines() if kname.lower() in l.lower() and not l.startswith("#")]
 
     return met_ev
 
@@ -369,8 +430,7 @@ def _run_bench(config: dict, container: str, iter_dir: Path) -> dict:
     log_path = iter_dir / "bench_run.log"
     try:
         with open(log_path, "w") as logf:
-            subprocess.run(cmd, capture_output=False, stdout=logf,
-                           stderr=subprocess.STDOUT, text=True, timeout=timeout)
+            subprocess.run(cmd, capture_output=False, stdout=logf, stderr=subprocess.STDOUT, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"completed": False, "error": f"timeout after {timeout}s"}
     except OSError as e:
@@ -394,10 +454,20 @@ def _bench_command(config: dict, container: str, bench_output: str) -> list[str]
 
     num_prompts = config.get("num_prompts", _DEFAULT_NUM_PROMPTS)
     env_flags = [
-        "-e", f"PORT={port}", "-e", f"MODEL_NAME={served}",
-        "-e", f"MODEL_PATH={model_path}", "-e", f"CONCURRENCY={conc}",
-        "-e", f"NUM_PROMPTS={num_prompts}",
-        "-e", f"DURATION={duration}", "-e", f"BENCH_OUTPUT={bench_output}",
+        "-e",
+        f"PORT={port}",
+        "-e",
+        f"MODEL_NAME={served}",
+        "-e",
+        f"MODEL_PATH={model_path}",
+        "-e",
+        f"CONCURRENCY={conc}",
+        "-e",
+        f"NUM_PROMPTS={num_prompts}",
+        "-e",
+        f"DURATION={duration}",
+        "-e",
+        f"BENCH_OUTPUT={bench_output}",
     ]
     for k, v in config.get("server_env", {}).items():
         env_flags += ["-e", f"{k}={v}"]
@@ -423,9 +493,7 @@ def _read_bench_result(out: Path, log_path: Path) -> dict:
     else:
         tail = ""
         if log_path.exists():
-            tail = "\n".join(
-                log_path.read_text(errors="replace").splitlines()[-10:]
-            )
+            tail = "\n".join(log_path.read_text(errors="replace").splitlines()[-10:])
         result = {"status": "failed", "error": f"no output\n{tail}"}
 
     return result
@@ -433,10 +501,7 @@ def _read_bench_result(out: Path, log_path: Path) -> dict:
 
 def _canonical_bench_keys(result: dict) -> None:
     """Add to a bench's result the canonical names of its metrics, from the nested form and from the flat one."""
-    for key in ("e2e_normalized_interactivity_p90",
-                "e2e_normalized_interactivity_p75",
-                _TPUT_PER_USER,
-                _ITL):
+    for key in ("e2e_normalized_interactivity_p90", "e2e_normalized_interactivity_p75", _TPUT_PER_USER, _ITL):
         val = result.get(key)
         if isinstance(val, dict):
             result.update(_extract_agentx_metrics({key: val}))
@@ -464,15 +529,19 @@ def _extract_agentx_metrics(data: dict) -> dict:
                 return None
         return d
 
-    return {k: v for k, v in {
-        "interactivity_p90": _g(data, "e2e_normalized_interactivity_p90", _AVG),
-        "interactivity_p75": _g(data, "e2e_normalized_interactivity_p75", _AVG),
-        "output_tok_per_user_avg": _g(data, _TPUT_PER_USER, _AVG),
-        "output_tok_per_user_p50": _g(data, _TPUT_PER_USER, "p50"),
-        "itl_avg": _g(data, _ITL, _AVG),
-        "itl_p90": _g(data, _ITL, "p90"),
-        "itl_p99": _g(data, _ITL, "p99"),
-    }.items() if v is not None}
+    return {
+        k: v
+        for k, v in {
+            "interactivity_p90": _g(data, "e2e_normalized_interactivity_p90", _AVG),
+            "interactivity_p75": _g(data, "e2e_normalized_interactivity_p75", _AVG),
+            "output_tok_per_user_avg": _g(data, _TPUT_PER_USER, _AVG),
+            "output_tok_per_user_p50": _g(data, _TPUT_PER_USER, "p50"),
+            "itl_avg": _g(data, _ITL, _AVG),
+            "itl_p90": _g(data, _ITL, "p90"),
+            "itl_p99": _g(data, _ITL, "p99"),
+        }.items()
+        if v is not None
+    }
 
 
 def _bench_gate(bench: dict, baseline: dict | None, config: dict) -> str:
@@ -515,8 +584,16 @@ def _bench_gate(bench: dict, baseline: dict | None, config: dict) -> str:
 
 
 def _extract_bench_baseline(bench: dict) -> dict:
-    return {k: bench[k] for k in (
-        "interactivity_p90", "interactivity_p75",
-        "output_tok_per_user_avg", "output_tok_per_user_p50",
-        "itl_avg", "itl_p90", "itl_p99",
-    ) if k in bench}
+    return {
+        k: bench[k]
+        for k in (
+            "interactivity_p90",
+            "interactivity_p75",
+            "output_tok_per_user_avg",
+            "output_tok_per_user_p50",
+            "itl_avg",
+            "itl_p90",
+            "itl_p99",
+        )
+        if k in bench
+    }

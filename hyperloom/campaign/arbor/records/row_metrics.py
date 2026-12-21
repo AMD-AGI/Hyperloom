@@ -113,9 +113,13 @@ def _in_force(row: dict, in_force: float | None) -> float | None:
     if decision == "BASELINE" and _number(row.get("metric")) is not None:
         return _number(row["metric"])
     if decision == "ROUND_AB" and row.get("verdict") != "reading" and _number(row.get("base_mean")) is not None:
-        return _number(row["base_mean"])                # a confirmed round end: the base tree's reading
-    if (in_force is None and decision == _KEEP and not isinstance(row.get("retracts"), dict)
-            and _number(row.get("metric"))):
+        return _number(row["base_mean"])  # a confirmed round end: the base tree's reading
+    if (
+        in_force is None
+        and decision == _KEEP
+        and not isinstance(row.get("retracts"), dict)
+        and _number(row.get("metric"))
+    ):
         # A session with no baseline row takes its first KEEP's reading as its baseline (arbor/state.py
         # ``_record_keep``): from that row on, and not for a row before it. The state's baseline now is not
         # asked: a later round end has moved it, and a row emitted late would be set against that.
@@ -138,8 +142,11 @@ def _records(row: dict, baseline: float | None, of: _Session) -> list[tuple]:
     from arbor.measure import rebaseline
 
     chapter = row.get("chapter") if isinstance(row.get("chapter"), str) else None
-    labels = {"iteration": row.get("iteration") if isinstance(row.get("iteration"), int) else None,
-              "order": of.order, "chapter": chapter}
+    labels = {
+        "iteration": row.get("iteration") if isinstance(row.get("iteration"), int) else None,
+        "order": of.order,
+        "chapter": chapter,
+    }
     out = [("campaign.verdict", VERDICTS[row["decision"]], labels)]
     retraction = isinstance(row.get("retracts"), dict)
     if retraction:
@@ -164,7 +171,7 @@ def rows(state: dict, mark: dict, order: str | None) -> tuple[list[tuple], list[
     """The records for the verdict rows of ``state`` that ``mark`` has not seen, and those rows' keys."""
     seen, out, keys = set(mark.get("rows") or []), [], []
     of = _Session(order, str(state.get("metric_unit") or "") or None, str(state.get("metric_direction") or "max"))
-    in_force = None                 # the baseline in force at the row being read
+    in_force = None  # the baseline in force at the row being read
     for row in state.get("lessons") or []:
         if not isinstance(row, dict):
             continue
@@ -172,7 +179,7 @@ def rows(state: dict, mark: dict, order: str | None) -> tuple[list[tuple], list[
         if row.get("decision") not in VERDICTS or _key(row) in seen:
             continue
         keys.append(_key(row))
-        seen.add(_key(row))             # two rows with one key are one row, in one call as across two
+        seen.add(_key(row))  # two rows with one key are one row, in one call as across two
         out += _records(row, in_force, of)
     return out, keys
 
@@ -194,8 +201,11 @@ def _map_records(counts: dict | None, said: dict) -> list[tuple]:
     if not _changed(said, "map", {**now, "round": counts.get("round")}):
         return []
     labels = {"round": counts.get("round") if isinstance(counts.get("round"), int) else None}
-    return [(f"map.directions.{k}_count", int(v), labels) for k, v in now.items()
-            if isinstance(v, int) and not isinstance(v, bool)]
+    return [
+        (f"map.directions.{k}_count", int(v), labels)
+        for k, v in now.items()
+        if isinstance(v, int) and not isinstance(v, bool)
+    ]
 
 
 def campaign(session_dir, state: dict, mark: dict) -> list[tuple]:
@@ -261,6 +271,10 @@ def emit_rows(session_dir) -> int:
         # No logger: an exit record ends with this call, and SIGTERM's handler writes one (arbor/rawline.py).
         if not _FAILED["said"]:
             _FAILED["said"] = True
-            rawline.write("a session's rows could not be written as metrics; this never fails a run, and is said "
-                          "once", prefix="metrics: ", exc_info=exc, err=True)
+            rawline.write(
+                "a session's rows could not be written as metrics; this never fails a run, and is said once",
+                prefix="metrics: ",
+                exc_info=exc,
+                err=True,
+            )
         return 0

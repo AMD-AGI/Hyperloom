@@ -46,8 +46,11 @@ def file_of(root: Path, version: str) -> str:
     span = minor // SPAN * SPAN
     there = [(FILE.match(path.name), path.name) for path in sorted((Path(root) / DIR).glob("history_*.py"))]
     # The module by the name it has: one a person began may write its first version another way (a zero before it).
-    firsts = [(int(m.group(2)), name) for m, name in there
-              if m and int(m.group(1)) == major and span <= int(m.group(2)) <= minor]
+    firsts = [
+        (int(m.group(2)), name)
+        for m, name in there
+        if m and int(m.group(1)) == major and span <= int(m.group(2)) <= minor
+    ]
     return f"{DIR}/{max(firsts)[1]}" if firsts else f"{DIR}/history_{major}_{span}.py"
 
 

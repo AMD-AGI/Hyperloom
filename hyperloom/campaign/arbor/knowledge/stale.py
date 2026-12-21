@@ -54,8 +54,11 @@ def apply(chunks, corrections: dict) -> int:
     """Set each chunk's caveat from the corrections to its lines; the number of chunks that got one."""
     n = 0
     for c in chunks:
-        found = [f"line {line}: {claim} -> {right}" for line, claim, right in corrections.get(c.path, [])
-                 if c.start <= line <= c.end]
+        found = [
+            f"line {line}: {claim} -> {right}"
+            for line, claim, right in corrections.get(c.path, [])
+            if c.start <= line <= c.end
+        ]
         if found:
             c.caveat = "; ".join(found)[:CAVEAT_CHARS]
             n += 1

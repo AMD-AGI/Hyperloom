@@ -91,8 +91,10 @@ def _stated(raw: dict, e: dict, listed: bool) -> str | None:
             return f"{did}: status {raw.get('status')!r} is not one of {', '.join(STATUSES)}"
         e["status"] = s
     elif not ("kind" in e and e.get("title")) and _measured(raw.get("measured")) is None:
-        return (f"{did}: a DIRECTION line carries a status (to close or reopen) or a kind and a title (to add); "
-                      "or `measured` with its ceiling, to rank it again on a profile")
+        return (
+            f"{did}: a DIRECTION line carries a status (to close or reopen) or a kind and a title (to add); "
+            "or `measured` with its ceiling, to rank it again on a profile"
+        )
     why = str(raw.get("why") or "").strip()
     if e.get("status") in CLOSED and not why:
         return f"{did}: a closed direction says why (the evidence: iteration, number, ledger id)"
@@ -125,8 +127,15 @@ def _ranked(raw: dict, e: dict) -> str | None:
 
 def _lane_fields(raw: dict, e: dict, did: str) -> str | None:
     """The v2 fields, validated into ``e`` as given (no defaults added); an error or None."""
-    return (_lane_plan(raw, e, did) or _depends_on(raw, e, did) or _ops(raw, e, did) or _nodes(raw, e, did)
-            or _upstream(raw, e, did) or _reopens(raw, e, did) or _cited(raw, e, did))
+    return (
+        _lane_plan(raw, e, did)
+        or _depends_on(raw, e, did)
+        or _ops(raw, e, did)
+        or _nodes(raw, e, did)
+        or _upstream(raw, e, did)
+        or _reopens(raw, e, did)
+        or _cited(raw, e, did)
+    )
 
 
 def _lane_plan(raw: dict, e: dict, did: str) -> str | None:
@@ -189,10 +198,13 @@ def _upstream(raw: dict, e: dict, did: str) -> str | None:
     if raw.get("upstream") is not None or e.get("lane") == _UPSTREAM_LANE:
         up = raw.get("upstream")
         if not isinstance(up, dict) or not all(str(up.get(k) or "").strip() for k in ("repo", "pr", "commit")):
-            return (f'{did}: an upstream lane names its upstream: {{"repo": …, "pr": …, "commit": …}}, '
-                    f'and "image" when it needs one')
-        e["upstream"] = {k: str(up[k]).strip()[:200] for k in ("repo", "pr", "commit", "image")
-                         if str(up.get(k) or "").strip()}
+            return (
+                f'{did}: an upstream lane names its upstream: {{"repo": …, "pr": …, "commit": …}}, '
+                f'and "image" when it needs one'
+            )
+        e["upstream"] = {
+            k: str(up[k]).strip()[:200] for k in ("repo", "pr", "commit", "image") if str(up.get(k) or "").strip()
+        }
     return None
 
 
@@ -201,8 +213,7 @@ def _reopens(raw: dict, e: dict, did: str) -> str | None:
     if raw.get("reopens") is not None:
         ro = raw["reopens"]
         rnd = ro.get("round") if isinstance(ro, dict) else None
-        if (isinstance(rnd, bool) or not isinstance(rnd, int) or rnd < 1
-                or not str(ro.get("why") or "").strip()):
+        if isinstance(rnd, bool) or not isinstance(rnd, int) or rnd < 1 or not str(ro.get("why") or "").strip():
             return f'{did}: reopens is {{"round": <the round that closed it>, "why": "<what changed since>"}}'
         e["reopens"] = {"round": rnd, "why": str(ro["why"]).strip()[:400]}
     return None
@@ -248,7 +259,7 @@ def lane_of(d: dict) -> str:
 def _cycle(entries) -> list[str] | None:
     """The first dependency cycle a depth-first walk finds, as a path back to its start."""
     deps = {e["id"]: e.get("depends_on") or [] for e in entries}
-    state: dict[str, int] = {}   # 1 on the walk's stack, 2 finished
+    state: dict[str, int] = {}  # 1 on the walk's stack, 2 finished
     stack: list[str] = []
 
     def walk(n):
@@ -256,7 +267,7 @@ def _cycle(entries) -> list[str] | None:
         stack.append(n)
         for m in deps.get(n, []):
             if state.get(m) == 1:
-                return stack[stack.index(m):] + [m]
+                return stack[stack.index(m) :] + [m]
             if m not in state:
                 found = walk(m)
                 if found:
@@ -275,8 +286,12 @@ def _cycle(entries) -> list[str] | None:
 
 def _graph_errors(entries) -> list[str]:
     ids = {e["id"] for e in entries}
-    errs = [f"DIRECTIONS: {e['id']} depends on {x}, which is not on the list"
-            for e in entries for x in e.get("depends_on") or [] if x not in ids]
+    errs = [
+        f"DIRECTIONS: {e['id']} depends on {x}, which is not on the list"
+        for e in entries
+        for x in e.get("depends_on") or []
+        if x not in ids
+    ]
     if errs:
         return errs
     cyc = _cycle(entries)
@@ -319,7 +334,7 @@ def parse_agent_lines(output: str) -> Parsed:
     text = output or ""
     for m in _HEAD.finditer(text):
         word = m.group(1).upper()
-        rest = text[m.end():]
+        rest = text[m.end() :]
         start = _JSON_START.match(rest).end()
         if start >= len(rest) or rest[start] not in "[{":
             p.errors.append(f"{word}: no JSON after the colon")
@@ -366,8 +381,11 @@ def cited(text: str, ids) -> tuple[list[str], list[str]]:
     hits, stray = [], []
     for tok in CITE_RE.findall(text or ""):
         tok = tok.lower().rstrip("-_.")
-        best = max((i for i in ids if tok == i or tok[len(i):len(i) + 1] in ("-", "_", ".")
-                    and tok.startswith(i)), key=len, default=None)
+        best = max(
+            (i for i in ids if tok == i or tok[len(i) : len(i) + 1] in ("-", "_", ".") and tok.startswith(i)),
+            key=len,
+            default=None,
+        )
         bucket, value = (hits, best) if best else (stray, tok)
         if value not in bucket:
             bucket.append(value)

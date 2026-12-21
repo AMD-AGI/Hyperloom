@@ -72,6 +72,7 @@ def log(msg: str) -> None:
 
 # ── what a conflict is ─────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class Conflict:
     """Two loaded skills (in load order) that conflict: the files both write, and whether one declares the overlap."""
@@ -104,10 +105,14 @@ def detect(load, found: dict) -> list[Conflict]:
     names = [name for name in dict.fromkeys(load) if name in found and not found[name].outside]
     out = []
     for at, first in enumerate(names):
-        for second in names[at + 1:]:
+        for second in names[at + 1 :]:
             mine, theirs = found[first].arbor, found[second].arbor
-            files = [a if a.rstrip("/") == b.rstrip("/") else f"{a} and {b}"
-                     for a in mine.get("produces") or [] for b in theirs.get("produces") or [] if overlap(a, b)]
+            files = [
+                a if a.rstrip("/") == b.rstrip("/") else f"{a} and {b}"
+                for a in mine.get("produces") or []
+                for b in theirs.get("produces") or []
+                if overlap(a, b)
+            ]
             declared = second in (mine.get("overlaps") or []) or first in (theirs.get("overlaps") or [])
             if files or declared:
                 out.append(Conflict((first, second), tuple(dict.fromkeys(files)), declared))
@@ -115,6 +120,7 @@ def detect(load, found: dict) -> list[Conflict]:
 
 
 # ── the switch ─────────────────────────────────────────────────────────────────
+
 
 def policy(config: dict, cli: str | None = None, environ=None) -> tuple[str, str]:
     """``merge`` or ``pause``, and what said so: the run's flag, ``ARBOR_SKILL_CONFLICTS``, the config's
@@ -130,6 +136,7 @@ def policy(config: dict, cli: str | None = None, environ=None) -> tuple[str, str
 
 
 # ── the record ─────────────────────────────────────────────────────────────────
+
 
 def load(session_dir) -> dict | None:
     try:
@@ -167,8 +174,14 @@ def request(session_dir, conflicts: list[Conflict], found: dict) -> list[dict]:
     recs = []
     for number, conflict in enumerate(conflicts, 1):
         rec = dict(old.get(conflict.key) or {"status": PENDING, "asked_at": _now()})
-        rec.update(id=f"c{number}", key=conflict.key, skills=list(conflict.skills), files=list(conflict.files),
-                   declared=conflict.declared, why=conflict.why())
+        rec.update(
+            id=f"c{number}",
+            key=conflict.key,
+            skills=list(conflict.skills),
+            files=list(conflict.files),
+            declared=conflict.declared,
+            why=conflict.why(),
+        )
         if rec["status"] == PENDING:
             rec["digests"] = _digests(found, conflict.skills)
         recs.append(rec)
@@ -184,28 +197,41 @@ def _now() -> str:
 
 def commands(session_dir) -> str:
     s = str(session_dir)
-    return (f"    python3 -m arbor conflicts --session {s} show\n"
-            f"    python3 -m arbor conflicts --session {s} pick <id> <skill>      # one side, for this session\n"
-            f"    python3 -m arbor conflicts --session {s} merge <id> [--keep <skill>]   # an agent merges them")
+    return (
+        f"    python3 -m arbor conflicts --session {s} show\n"
+        f"    python3 -m arbor conflicts --session {s} pick <id> <skill>      # one side, for this session\n"
+        f"    python3 -m arbor conflicts --session {s} merge <id> [--keep <skill>]   # an agent merges them"
+    )
 
 
 def _document(session_dir, recs: list[dict], found: dict) -> Path:
-    lines = ["# Skill conflicts", "",
-             "Two skills this campaign loads write the same thing, or one says it overlaps the other. Decide each, "
-             "then the session goes on:", "",
-             "- **pick** one side: the other is dropped for this session. To merge by hand, edit one skill first, "
-             "then pick it.",
-             "- **merge:** an agent merges them into one skill, under the kept one's name, for this session.", "",
-             "To make a decision last, drop a skill from the pack's `lifecycle.load`, or move a merged skill into "
-             "the tree.", ""]
+    lines = [
+        "# Skill conflicts",
+        "",
+        "Two skills this campaign loads write the same thing, or one says it overlaps the other. Decide each, "
+        "then the session goes on:",
+        "",
+        "- **pick** one side: the other is dropped for this session. To merge by hand, edit one skill first, "
+        "then pick it.",
+        "- **merge:** an agent merges them into one skill, under the kept one's name, for this session.",
+        "",
+        "To make a decision last, drop a skill from the pack's `lifecycle.load`, or move a merged skill into the tree.",
+        "",
+    ]
     for rec in recs:
-        lines += [f"## {rec['id']}: `{rec['skills'][0]}` and `{rec['skills'][1]}` ({rec['status']})", "",
-                  f"- **Why:** {rec['why']}"]
-        lines += [f"- **`{name}`:** `{found[name].path / skillcheck.SKILL_FILE}`" for name in rec["skills"]
-                  if name in found]
+        lines += [
+            f"## {rec['id']}: `{rec['skills'][0]}` and `{rec['skills'][1]}` ({rec['status']})",
+            "",
+            f"- **Why:** {rec['why']}",
+        ]
+        lines += [
+            f"- **`{name}`:** `{found[name].path / skillcheck.SKILL_FILE}`" for name in rec["skills"] if name in found
+        ]
         if rec["status"] != PENDING:
-            lines.append(f"- **Decided:** {rec['status']}, keep `{rec.get('keep')}`, drop `{rec.get('drop')}`, by "
-                         f"{rec.get('by')}" + (f" ({rec['note']})" if rec.get("note") else ""))
+            lines.append(
+                f"- **Decided:** {rec['status']}, keep `{rec.get('keep')}`, drop `{rec.get('drop')}`, by "
+                f"{rec.get('by')}" + (f" ({rec['note']})" if rec.get("note") else "")
+            )
         if rec.get("failed"):
             lines.append(f"- **The last merge failed:** {'; '.join(rec['failed'])}")
         lines.append("")
@@ -250,17 +276,27 @@ def decide(session_dir, ident: str, decision: Decision, root=None) -> list[str]:
     if keep not in rec["skills"]:
         return [f"keep one of {', '.join(rec['skills'])}, not {keep!r}"]
     found = skillcheck.find(Path(root)) if root is not None else {}
-    changed = [name for name, value in _digests(found, rec["skills"]).items()
-               if (rec.get("digests") or {}).get(name) not in (None, value)]
-    rec.update(status=PICKED if decision.action == "pick" else TO_MERGE, keep=keep,
-               drop=next(name for name in rec["skills"] if name != keep), by=_who(decision.by), at=_now(),
-               note=decision.note, changed=changed)
+    changed = [
+        name
+        for name, value in _digests(found, rec["skills"]).items()
+        if (rec.get("digests") or {}).get(name) not in (None, value)
+    ]
+    rec.update(
+        status=PICKED if decision.action == "pick" else TO_MERGE,
+        keep=keep,
+        drop=next(name for name in rec["skills"] if name != keep),
+        by=_who(decision.by),
+        at=_now(),
+        note=decision.note,
+        changed=changed,
+    )
     rec.pop("failed", None)
     _save(session_dir, {**doc, "conflicts": recs, "updated_at": _now()})
     return []
 
 
 # ── what a session runs with ───────────────────────────────────────────────────
+
 
 def applied(session_dir, names: list[str], found: dict) -> tuple[list[str], dict]:
     """The load list and the skills found, as the session's decisions leave them: each dropped skill out of the list,
@@ -282,8 +318,11 @@ def applied(session_dir, names: list[str], found: dict) -> tuple[list[str], dict
 def merged_paths(session_dir) -> dict[str, Path]:
     """Each merged skill's folder, by the name it keeps."""
 
-    return {rec["keep"]: Path(rec["path"]) for rec in records(session_dir)
-            if rec.get("status") == MERGED and rec.get("path")}
+    return {
+        rec["keep"]: Path(rec["path"])
+        for rec in records(session_dir)
+        if rec.get("status") == MERGED and rec.get("path")
+    }
 
 
 def dispatch(session_dir, name: str) -> str:
@@ -312,8 +351,9 @@ def plugins(root, session_dir, families: list[str]) -> list[str]:
         holder = Path(session_dir) / MERGED_DIR / f".{MERGED_FAMILY}-family"
         shutil.rmtree(holder, ignore_errors=True)
         holder.mkdir(parents=True)
-        (holder / skillcheck.FAMILY_FILE).write_text(json.dumps(
-            {"name": MERGED_FAMILY, "description": "skills merged for this session"}) + "\n", encoding=_UTF8)
+        (holder / skillcheck.FAMILY_FILE).write_text(
+            json.dumps({"name": MERGED_FAMILY, "description": "skills merged for this session"}) + "\n", encoding=_UTF8
+        )
         for name, path in flat.items():
             shutil.copytree(path, holder / name)
         out.append(str(skills.build(holder, Path(session_dir) / skills.SESSION_PLUGINS / MERGED_FAMILY)))
@@ -322,30 +362,33 @@ def plugins(root, session_dir, families: list[str]) -> list[str]:
 
 # ── the merge ──────────────────────────────────────────────────────────────────
 
+
 def merge_prompt(rec: dict, keep, other, dest: Path) -> str:
     produces = list(dict.fromkeys([*(keep.arbor.get("produces") or []), *(other.arbor.get("produces") or [])]))
     leaf = keep.name.split(":", 1)[-1]
-    return "\n".join([
-        f"Merge two Arbor skills into one, for one campaign session (conflict {rec['id']}: {rec['why']}).",
-        "",
-        f"- **The kept skill, `{keep.name}`:** `{keep.path}` (its SKILL.md and the files beside it)",
-        f"- **The other, `{other.name}`:** `{other.path}`",
-        f"- **Write the merged skill into** `{dest}/`: its `SKILL.md`, and every file it links.",
-        "",
-        "The merged skill does what both did, as one procedure: where they overlap, write it once; where they "
-        "disagree, keep the kept skill's way and say what the other did instead. Read both whole first.",
-        "",
-        "Its front matter:",
-        f"- `name: {leaf}`, and a `description` that covers both;",
-        f"- `metadata.arbor`: the kept skill's `modes` ({list(keep.modes)}) and its "
-        f"`chapter` ({keep.arbor.get('chapter')!r}) or `chapters` and `triggers` as it has them; `produces` "
-        f"with at least {produces}; the other keys of either, joined.",
-        "",
-        "It takes the kept skill's place in its folder, so keep the kept skill's relative links as they are. Copy a "
-        "file the other skill links into the merged folder, and link it there. Do not edit either skill in the tree.",
-        "",
-        f"End with one line: `MERGED: {dest / skillcheck.SKILL_FILE}`.",
-    ])
+    return "\n".join(
+        [
+            f"Merge two Arbor skills into one, for one campaign session (conflict {rec['id']}: {rec['why']}).",
+            "",
+            f"- **The kept skill, `{keep.name}`:** `{keep.path}` (its SKILL.md and the files beside it)",
+            f"- **The other, `{other.name}`:** `{other.path}`",
+            f"- **Write the merged skill into** `{dest}/`: its `SKILL.md`, and every file it links.",
+            "",
+            "The merged skill does what both did, as one procedure: where they overlap, write it once; where they "
+            "disagree, keep the kept skill's way and say what the other did instead. Read both whole first.",
+            "",
+            "Its front matter:",
+            f"- `name: {leaf}`, and a `description` that covers both;",
+            f"- `metadata.arbor`: the kept skill's `modes` ({list(keep.modes)}) and its "
+            f"`chapter` ({keep.arbor.get('chapter')!r}) or `chapters` and `triggers` as it has them; `produces` "
+            f"with at least {produces}; the other keys of either, joined.",
+            "",
+            "It takes the kept skill's place in its folder, so keep the kept skill's relative links as they are. Copy a "
+            "file the other skill links into the merged folder, and link it there. Do not edit either skill in the tree.",
+            "",
+            f"End with one line: `MERGED: {dest / skillcheck.SKILL_FILE}`.",
+        ]
+    )
 
 
 def check_merged(dest: Path, keep, other) -> list[str]:
@@ -376,7 +419,7 @@ def run_merges(session_dir, root, run_agent: Callable[[str, str], str]) -> list[
         if rec.get("status") != TO_MERGE:
             continue
         base = skillcheck.find(Path(root))
-        _names, found = applied(session_dir, list(rec["skills"]), base)   # an earlier merge of the kept one counts
+        _names, found = applied(session_dir, list(rec["skills"]), base)  # an earlier merge of the kept one counts
         keep, other = found.get(rec["keep"]), found.get(rec["drop"])
         dest = Path(session_dir) / MERGED_DIR / rec["id"] / rec["keep"].split(":", 1)[-1]
         if keep is None or other is None:
@@ -387,9 +430,18 @@ def run_merges(session_dir, root, run_agent: Callable[[str, str], str]) -> list[
             run_agent(merge_prompt(rec, keep, other, dest), f"merge:{rec['id']}")
             errors = check_merged(dest, keep, other)
         _update(session_dir, rec["id"], errors, dest)
-        lifecycle.record(session_dir, "conflict", rec["id"], skills=rec["skills"], decision=_MERGE_DECISION,
-                         keep=rec["keep"], drop=rec["drop"], by=rec.get("by"),
-                         status=MERGED if not errors else "failed", errors=errors)
+        lifecycle.record(
+            session_dir,
+            "conflict",
+            rec["id"],
+            skills=rec["skills"],
+            decision=_MERGE_DECISION,
+            keep=rec["keep"],
+            drop=rec["drop"],
+            by=rec.get("by"),
+            status=MERGED if not errors else "failed",
+            errors=errors,
+        )
         if errors:
             failures.append(f"{rec['id']} ({_AND.join(rec['skills'])}): {'; '.join(errors)}")
     return failures
@@ -401,12 +453,13 @@ def _update(session_dir, ident: str, errors: list[str], dest: Path) -> None:
         if rec.get("id") == ident:
             if errors:
                 rec.update(status=PENDING, failed=errors)
-            else:   # run_merges journals it, so the gate does not journal it again
+            else:  # run_merges journals it, so the gate does not journal it again
                 rec.update(status=MERGED, path=str(dest), merged_at=_now(), journaled=True)
     _save(session_dir, {**doc, "updated_at": _now()})
 
 
 # ── the wait, and the gate the driver runs ─────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class Waiting:
@@ -458,9 +511,11 @@ def wait(session_dir, waiting: Waiting | None = None) -> str:
 def hosted_refusal(open_: list[dict], session_dir) -> str:
     """Why a start under a host is refused with the conflicts ``open_`` pending (``{id, skills, why}`` each)."""
     listed = "; ".join(f"{r['id']} {_AND.join(r['skills'])}: {r['why']}" for r in open_)
-    return (f"skill conflicts, and no person under a host to decide them: {listed}. Drop one skill of each from "
-            f"lifecycle.load, or set \"skill_conflicts\": \"merge\" to let an agent merge them "
-            f"({Path(session_dir) / CONFLICTS_DOC})")
+    return (
+        f"skill conflicts, and no person under a host to decide them: {listed}. Drop one skill of each from "
+        f'lifecycle.load, or set "skill_conflicts": "merge" to let an agent merge them '
+        f"({Path(session_dir) / CONFLICTS_DOC})"
+    )
 
 
 def pending_now(campaign, root, session_dir) -> list[dict]:
@@ -471,8 +526,11 @@ def pending_now(campaign, root, session_dir) -> list[dict]:
         return []
     decided = {rec.get("key"): rec.get("status") for rec in records(session_dir)}
     found = skillcheck.find(Path(root))
-    return [{"id": f"c{n}", "skills": list(c.skills), "why": c.why()}
-            for n, c in enumerate(detect(names, found), 1) if decided.get(c.key, PENDING) == PENDING]
+    return [
+        {"id": f"c{n}", "skills": list(c.skills), "why": c.why()}
+        for n, c in enumerate(detect(names, found), 1)
+        if decided.get(c.key, PENDING) == PENDING
+    ]
 
 
 def check(campaign, root, session_dir) -> list[dict]:
@@ -511,7 +569,7 @@ def gate(campaign, root, session_dir, how: Gate | None = None) -> tuple[str, lis
     while True:
         open_ = check(campaign, root, session_dir)
         if open_:
-            component.phase("conflicts")             # on the host's heartbeat, when one runs
+            component.phase("conflicts")  # on the host's heartbeat, when one runs
         ended = _settle(open_, session_dir, root, how, (mode, source))
         if ended is not None:
             return ended
@@ -521,7 +579,7 @@ def gate(campaign, root, session_dir, how: Gate | None = None) -> tuple[str, lis
                 return "refuse", [f"a skill merge failed: {f}" for f in failed]
             if failed:
                 log("a merge failed, and is pending again: " + "; ".join(failed))
-                mode = PAUSE                     # a person decides what the agent could not
+                mode = PAUSE  # a person decides what the agent could not
                 continue
         _journal_decided(session_dir)
         if not any(rec.get("status") in (PENDING, TO_MERGE) for rec in records(session_dir)):
@@ -552,8 +610,16 @@ def _journal_decided(session_dir) -> None:
     """Journal each decision that is not journaled yet: a pick, and a merge ``run_merges`` did not journal."""
     for rec in records(session_dir):
         if rec.get("status") in (PICKED, MERGED) and not rec.get("journaled"):
-            lifecycle.record(session_dir, "conflict", rec["id"], skills=rec["skills"], decision=rec["status"],
-                             keep=rec.get("keep"), drop=rec.get("drop"), by=rec.get("by"))
+            lifecycle.record(
+                session_dir,
+                "conflict",
+                rec["id"],
+                skills=rec["skills"],
+                decision=rec["status"],
+                keep=rec.get("keep"),
+                drop=rec.get("drop"),
+                by=rec.get("by"),
+            )
             _mark_journaled(session_dir, rec["id"])
 
 
@@ -572,17 +638,25 @@ def summary_lines(session_dir) -> list[str]:
     if not recs:
         return []
     waiting = [rec for rec in recs if rec.get("status") == PENDING]
-    return [f"**Skill conflicts:** {len(recs)}, {len(waiting)} undecided: read `{Path(session_dir) / CONFLICTS_DOC}`. "
-            "Decide them now, and the session will not pause for them after the review:", "", _FENCE,
-            commands(session_dir), _FENCE]
+    return [
+        f"**Skill conflicts:** {len(recs)}, {len(waiting)} undecided: read `{Path(session_dir) / CONFLICTS_DOC}`. "
+        "Decide them now, and the session will not pause for them after the review:",
+        "",
+        _FENCE,
+        commands(session_dir),
+        _FENCE,
+    ]
 
 
 # ── the command ────────────────────────────────────────────────────────────────
 
+
 def parser() -> argparse.ArgumentParser:
     """The command's parser, built without parsing (arbor/cli/payload.py makes its argv and schema)."""
-    parser = argparse.ArgumentParser(prog="python3 -m arbor conflicts",
-                                     description="Decide a session's skill conflicts (arbor/lifecycle/conflicts.py).")
+    parser = argparse.ArgumentParser(
+        prog="python3 -m arbor conflicts",
+        description="Decide a session's skill conflicts (arbor/lifecycle/conflicts.py).",
+    )
     parser.add_argument("--session", required=True, type=Path, help="the campaign's session directory")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("show", help="list the conflicts and their decisions")
@@ -595,8 +669,12 @@ def parser() -> argparse.ArgumentParser:
     for each in (pick, merge):
         each.add_argument("--note", default="", help="why, for the record")
         each.add_argument("--by", help="who decides (default: the login name)")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent.parent,
-                        help="the Arbor checkout (default: this one)")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent.parent,
+        help="the Arbor checkout (default: this one)",
+    )
     return parser
 
 
@@ -607,9 +685,11 @@ def main(argv: list[str] | None = None) -> int:
         if not recs:
             print(f"no skill conflicts recorded in {args.session}")
         for rec in recs:
-            print(f"{rec['id']}  {rec['status']:8} {rec['skills'][0]}  ~  {rec['skills'][1]}\n      {rec['why']}"
-                  + (f"\n      keep {rec.get('keep')}, by {rec.get('by')}" if rec.get("keep") else "")
-                  + (f"\n      last merge failed: {'; '.join(rec['failed'])}" if rec.get("failed") else ""))
+            print(
+                f"{rec['id']}  {rec['status']:8} {rec['skills'][0]}  ~  {rec['skills'][1]}\n      {rec['why']}"
+                + (f"\n      keep {rec.get('keep')}, by {rec.get('by')}" if rec.get("keep") else "")
+                + (f"\n      last merge failed: {'; '.join(rec['failed'])}" if rec.get("failed") else "")
+            )
         return 0
     asked = Decision(args.action, getattr(args, "skill", None) or args.keep, args.note, args.by)
     errors = decide(args.session, args.id, asked, args.root)
@@ -617,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
     if not errors:
         from arbor.cli import payload
+
         payload.steered(args.session, args, "conflicts")
         print(f"{args.id}: {args.action} recorded; the session goes on once every conflict is decided")
     return 1 if errors else 0

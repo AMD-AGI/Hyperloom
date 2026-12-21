@@ -22,7 +22,10 @@ def _read_bench_output(iter_dir: Path) -> dict:
     """Read bench_output.json from the iteration directory. No subprocess, no timeout."""
     bench_path = iter_dir / "bench_output.json"
     if not bench_path.exists():
-        return {"status": FAILED, "error": "bench_output.json not found — agent must run bench and write output before calling gate"}
+        return {
+            "status": FAILED,
+            "error": "bench_output.json not found — agent must run bench and write output before calling gate",
+        }
     try:
         raw = json.loads(bench_path.read_text())
     except json.JSONDecodeError as e:
@@ -59,8 +62,12 @@ def run_full_gate(
             file=sys.stderr,
         )
         return GateResult(
-            "REVERT", 0.0, state.best_metric, 0.0,
-            False, False,
+            "REVERT",
+            0.0,
+            state.best_metric,
+            0.0,
+            False,
+            False,
             "validator_digests empty — init must be re-run with container running",
         )
     container = config["docker_container"]
@@ -68,8 +75,13 @@ def run_full_gate(
     integrity = verify_unchanged(state.validator_digests, current)
     if not integrity.ok:
         return GateResult(
-            "REVERT", 0.0, state.best_metric, 0.0,
-            False, False, f"integrity: {integrity.reason}",
+            "REVERT",
+            0.0,
+            state.best_metric,
+            0.0,
+            False,
+            False,
+            f"integrity: {integrity.reason}",
         )
 
     # 2. Correctness — always run independently (tamper-evident)

@@ -21,15 +21,20 @@ OWNED = {"mode": "component", "component": {"host": "h", "seconds": 3600, "keeps
 BOTH, NEITHER = {"short_prompts": True, "accuracy": True}, {"short_prompts": False, "accuracy": False}
 
 
-@pytest.mark.parametrize("config, runs", [
-    ({}, NEITHER), ({"keep_checks": {"accuracy": True}}, NEITHER),                 # standalone makes neither
-    (HOSTED, BOTH), (OWNED, BOTH),                                               # on, whoever owns the KEEPs
-    ({**OWNED, "keep_checks": False}, NEITHER),
-    ({**OWNED, "keep_checks": {"short_prompts": False}}, {"short_prompts": False, "accuracy": True}),
-    ({**HOSTED, "keep_checks": {"accuracy": False}}, {"short_prompts": True, "accuracy": False}),
-    ({**HOSTED, "keep_checks": {"accuracy": True}}, BOTH),
-    ({**HOSTED, "keep_checks": "off"}, BOTH),                                    # refused at the start; turns nothing off
-])
+@pytest.mark.parametrize(
+    "config, runs",
+    [
+        ({}, NEITHER),
+        ({"keep_checks": {"accuracy": True}}, NEITHER),  # standalone makes neither
+        (HOSTED, BOTH),
+        (OWNED, BOTH),  # on, whoever owns the KEEPs
+        ({**OWNED, "keep_checks": False}, NEITHER),
+        ({**OWNED, "keep_checks": {"short_prompts": False}}, {"short_prompts": False, "accuracy": True}),
+        ({**HOSTED, "keep_checks": {"accuracy": False}}, {"short_prompts": True, "accuracy": False}),
+        ({**HOSTED, "keep_checks": {"accuracy": True}}, BOTH),
+        ({**HOSTED, "keep_checks": "off"}, BOTH),  # refused at the start; turns nothing off
+    ],
+)
 def test_which_checks_a_run_makes(config, runs):
     assert component.keep_checks(config) == runs
     assert component.keep_checks(SimpleNamespace(config=config)) == runs
@@ -41,8 +46,12 @@ def test_a_value_that_does_not_read_refuses_the_start_in_either_mode(tmp_path):
     for good in (False, {}, {"short_prompts": False}, {"accuracy": False, "short_prompts": True}):
         c.config["keep_checks"] = good
         assert validate_campaign(c) == [], good
-    for bad, said in (("off", "'off'"), (True, "True"), ({"gsm8k": False}, "keep_checks.gsm8k is not a check"),
-                      ({"accuracy": "no"}, "keep_checks.accuracy is true or false")):
+    for bad, said in (
+        ("off", "'off'"),
+        (True, "True"),
+        ({"gsm8k": False}, "keep_checks.gsm8k is not a check"),
+        ({"accuracy": "no"}, "keep_checks.accuracy is true or false"),
+    ):
         c.config["keep_checks"] = bad
         found = validate_campaign(c)
         assert len(found) == 1 and said in found[0], (bad, found)
@@ -69,7 +78,7 @@ def test_the_agent_is_told_what_this_run_holds_a_keep_to():
 
 
 def test_the_loop_asks_the_key_at_both_of_the_short_prompt_checks_sites(loop_files):
-    text = "\n".join(loop_files.values())        # every file of the loop's package: each site lives in a part
+    text = "\n".join(loop_files.values())  # every file of the loop's package: each site lives in a part
     assert text.count('component.keep_checks(campaign.config)["short_prompts"]') == 1, "the check at a KEEP"
     assert text.count('component.keep_checks(config)["short_prompts"]') == 1, "its probe at every iteration"
 

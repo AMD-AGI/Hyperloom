@@ -65,6 +65,7 @@ def trigger(st: dict, iid: str, builds: bool, start: int = 0) -> tuple[str, int]
 
 def _calls(root, since: int) -> list[dict]:
     from arbor.knowledge import search
+
     out = []
     for rec in search._records(Path(root)):
         # A refused call returned nothing, and neither did one that failed (it is logged since the log says where a
@@ -72,7 +73,7 @@ def _calls(root, since: int) -> list[dict]:
         if rec.get("refused") or rec.get("failed") or rec.get("verb") not in _VERBS:
             continue
         it = rec.get("iteration")
-        if it is None or it >= since:          # a call made with no iteration set (by hand) counts
+        if it is None or it >= since:  # a call made with no iteration set (by hand) counts
             out.append(rec)
     return out
 
@@ -80,6 +81,7 @@ def _calls(root, since: int) -> list[dict]:
 def _pages(calls: list[dict]) -> set[tuple[str, str]]:
     """The (source, page) of every citation the calls returned or were asked for."""
     from arbor.knowledge import search
+
     pages: set[tuple[str, str]] = set()
     for rec in calls:
         cites = list(rec.get("hits") or []) + list(rec.get("claims") or [])
@@ -97,9 +99,11 @@ def missing(root, entry: dict, why: str, since: int) -> list[str]:
     from arbor.knowledge import search
 
     said = [str(x).strip() for x in (entry.get("evidence") or {}).get("knowledge") or [] if str(x).strip()]
-    how = ("search first (`python3 -m arbor.knowledge find \"<question>\"`, then `get` or `ask`), and cite what you "
-           "used in the STAGE line's evidence: \"knowledge\": [\"<citation>\", ...], or [\"none: <what you "
-           "searched>\"] when nothing covers it")
+    how = (
+        'search first (`python3 -m arbor.knowledge find "<question>"`, then `get` or `ask`), and cite what you '
+        'used in the STAGE line\'s evidence: "knowledge": ["<citation>", ...], or ["none: <what you '
+        'searched>"] when nothing covers it'
+    )
     calls = _calls(root, since)
     if not calls:
         return [f"a lookup is owed ({why}) and the session's knowledge log has no call since iteration {since}: {how}"]
@@ -121,7 +125,9 @@ def missing(root, entry: dict, why: str, since: int) -> list[str]:
 
 def owes_text(why: str, since: int) -> str:
     """The line the lane's section of the program gives an item that owes a lookup."""
-    return (f"**A lookup is owed before you declare this stage** ({why}): search the knowledge packages "
-            f"(`python3 -m arbor.knowledge find \"<question>\"`, then `get` or `ask`; calls from iteration {since} "
-            "count), and put what you used in the STAGE line's evidence as \"knowledge\": [\"<citation>\", ...], or "
-            "[\"none: <what you searched>\"] when nothing covers it. Without it the declaration is refused.")
+    return (
+        f"**A lookup is owed before you declare this stage** ({why}): search the knowledge packages "
+        f'(`python3 -m arbor.knowledge find "<question>"`, then `get` or `ask`; calls from iteration {since} '
+        'count), and put what you used in the STAGE line\'s evidence as "knowledge": ["<citation>", ...], or '
+        '["none: <what you searched>"] when nothing covers it. Without it the declaration is refused.'
+    )

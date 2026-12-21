@@ -31,11 +31,25 @@ def test_version_json_gives_every_interface_a_caller_checks() -> None:
 
     assert info["name"] == "arbor" and info["version"] == version.VERSION
     assert set(info["interfaces"]) >= {"cli", "pack", "component", "roles"} and info["interfaces"]["pack"] == 3
-    assert info["records"] == {"work_order": "arbor.work_order/3", "worker_report": "arbor.worker_report/3",
-                               "role_exit": "arbor.role_exit/3"}
-    assert info["interfaces"]["cli"] == 18 and {"master", "worker", "schema", "directions", "restore", "pause",
-                                                "checkpoint", "interface", "send", "check", "status", "launch"} <= set(
-        info["commands"])
+    assert info["records"] == {
+        "work_order": "arbor.work_order/3",
+        "worker_report": "arbor.worker_report/3",
+        "role_exit": "arbor.role_exit/3",
+    }
+    assert info["interfaces"]["cli"] == 18 and {
+        "master",
+        "worker",
+        "schema",
+        "directions",
+        "restore",
+        "pause",
+        "checkpoint",
+        "interface",
+        "send",
+        "check",
+        "status",
+        "launch",
+    } <= set(info["commands"])
     assert info["interface"].startswith("arbor.host/2.") and info["exit_codes"]["refused"] == 2
     assert info["payload"]["version"] == 1 and info["payload"]["formats"] == ["json", "yaml"]
     assert info["payload"]["schema"] == "arbor-cli-payload/1" and "directions" in info["payload"]["commands"]
@@ -44,8 +58,7 @@ def test_version_json_gives_every_interface_a_caller_checks() -> None:
     assert info["objective"]["forms"] == ["text", "structured"]
     assert info["python"] == "3.10" and version.PYTHON_MIN == (3, 10)
     assert info["interfaces"]["roles"] == 3
-    assert info["interfaces"]["component"] == 7 and {"bench_read", "interface", "critic"} <= set(
-        info["component_keys"])
+    assert info["interfaces"]["component"] == 7 and {"bench_read", "interface", "critic"} <= set(info["component_keys"])
     assert "paused" in info["exit_reasons"] and info["interfaces"]["session"] == 2
     assert {"ordered", "reported", "retraction_conflict"} <= set(info["exit_reasons"])
     assert info["roles"]["worker"] == ["iterate"] and "map.directions" in info["roles"]["master"]

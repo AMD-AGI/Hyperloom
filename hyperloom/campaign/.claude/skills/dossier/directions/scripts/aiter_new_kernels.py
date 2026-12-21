@@ -118,8 +118,17 @@ def upstream_tree(cache: str, ref: str) -> dict:
 
 def commits_since(cache: str, ref: str, since: str) -> list[dict]:
     """Newest first: each commit's id, date, subject and in-scope files with their status (A, M, D)."""
-    text = _git(cache, "log", ref, f"--since={since}", "--no-renames", "--name-status",
-                "--format=%x00%H%x09%cs%x09%s", "--", *SCOPE)
+    text = _git(
+        cache,
+        "log",
+        ref,
+        f"--since={since}",
+        "--no-renames",
+        "--name-status",
+        "--format=%x00%H%x09%cs%x09%s",
+        "--",
+        *SCOPE,
+    )
     out = []
     for chunk in text.split("\0")[1:]:
         head, *rest = chunk.strip("\n").split("\n")
@@ -130,8 +139,10 @@ def commits_since(cache: str, ref: str, since: str) -> list[dict]:
 
 
 def compare(upstream: dict, image: dict) -> dict:
-    return {p: (STATUS_NEW if p not in image else "same" if image[p] == sha else STATUS_CHANGED)
-            for p, sha in upstream.items()}
+    return {
+        p: (STATUS_NEW if p not in image else "same" if image[p] == sha else STATUS_CHANGED)
+        for p, sha in upstream.items()
+    }
 
 
 def _pattern(term: str) -> re.Pattern:
@@ -193,9 +204,13 @@ def _kept_row(c: dict, paths: list[str], matched: tuple[list[str], bool], status
     hit, names_model = matched
     pr = re.search(r"\(#(\d+)\)\s*$", c["subject"])
     return {
-        "sha": c["sha"][:10], "date": c["date"], "subject": c["subject"],
+        "sha": c["sha"][:10],
+        "date": c["date"],
+        "subject": c["subject"],
         "pr": f"{REPO_URL}/pull/{pr.group(1)}" if pr else None,
-        "families": hit, "model": names_model, "arch": _arch(paths, c["subject"], spec),
+        "families": hit,
+        "model": names_model,
+        "arch": _arch(paths, c["subject"], spec),
         "new": sum(1 for p in paths if status[p] == STATUS_NEW),
         "changed": sum(1 for p in paths if status[p] == STATUS_CHANGED),
         "files": paths,
@@ -216,8 +231,11 @@ def unexplained(commits: list[dict], status: dict, spec: dict) -> list[str]:
     image carries."""
     touched = {p for c in commits for _, p in c["files"]}
     fams = [r for rs in _families(spec).values() for r in rs]
-    return sorted(p for p, s in status.items() if s == STATUS_CHANGED and p not in touched
-                  and any(r.search(p.lower()) for r in fams))
+    return sorted(
+        p
+        for p, s in status.items()
+        if s == STATUS_CHANGED and p not in touched and any(r.search(p.lower()) for r in fams)
+    )
 
 
 def report(findings: Findings, status: dict, meta: dict, limit: int, families: list[str]) -> str:
@@ -227,10 +245,15 @@ def report(findings: Findings, status: dict, meta: dict, limit: int, families: l
     for p, s in status.items():
         row = by_scope.setdefault(p.split("/", 1)[0], {"new": 0, "changed": 0, "same": 0})
         row[s] += 1
-    lines = ["# AITER upstream against the image", "",
-             f"Image: {meta['files']} files from {meta['site_packages']} (manifest of {meta['written']}). "
-             f"Upstream: ROCm/aiter `{meta['ref']}` at {meta['head']}. Commits since {meta['since']}.", "",
-             "| scope | new | changed | same |", "|---|---|---|---|"]
+    lines = [
+        "# AITER upstream against the image",
+        "",
+        f"Image: {meta['files']} files from {meta['site_packages']} (manifest of {meta['written']}). "
+        f"Upstream: ROCm/aiter `{meta['ref']}` at {meta['head']}. Commits since {meta['since']}.",
+        "",
+        "| scope | new | changed | same |",
+        "|---|---|---|---|",
+    ]
     lines += [f"| {k}/ | {v['new']} | {v['changed']} | {v['same']} |" for k, v in sorted(by_scope.items())]
     lines.append("")
     heads = [(f, [r for r in kept if r["families"][:1] == [f]]) for f in families]
@@ -240,21 +263,34 @@ def report(findings: Findings, status: dict, meta: dict, limit: int, families: l
         if not rs:
             lines += ["None.", ""]
             continue
-        lines += ["| commit | date | subject | model | arch | new | changed | files |", "|---|---|---|---|---|---|---|---|"]
+        lines += [
+            "| commit | date | subject | model | arch | new | changed | files |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
         for r in rs[:limit]:
             ref = f"[{r['sha']}]({r['pr']})" if r["pr"] else r["sha"]
             files = ", ".join(f"`{p.rsplit('/', 1)[-1]}`" for p in r["files"][:3])
             files += f" +{len(r['files']) - 3}" if len(r["files"]) > 3 else ""
             subject = r["subject"].replace("|", "/")
-            lines.append(f"| {ref} | {r['date']} | {subject} | {'yes' if r['model'] else '-'} | {r['arch']} | "
-                         f"{r['new']} | {r['changed']} | {files} |")
+            lines.append(
+                f"| {ref} | {r['date']} | {subject} | {'yes' if r['model'] else '-'} | {r['arch']} | "
+                f"{r['new']} | {r['changed']} | {files} |"
+            )
         lines.append("")
     if unmatched:
-        lines += ["**Commits the image lacks that match no family,** by directory: "
-                  + ", ".join(f"{k}/ {v}" for k, v in sorted(unmatched.items())) + ".", ""]
+        lines += [
+            "**Commits the image lacks that match no family,** by directory: "
+            + ", ".join(f"{k}/ {v}" for k, v in sorted(unmatched.items()))
+            + ".",
+            "",
+        ]
     if odd:
-        lines += [f"## Differs, no commit since {meta['since']} ({len(odd)} files on our families)", "",
-                  "An older upstream change, or a patch the image carries: read the diff before taking either side.", ""]
+        lines += [
+            f"## Differs, no commit since {meta['since']} ({len(odd)} files on our families)",
+            "",
+            "An older upstream change, or a patch the image carries: read the diff before taking either side.",
+            "",
+        ]
         lines += [f"- `{p}`" for p in odd[:limit]] + [""]
     return "\n".join(lines)
 
@@ -293,12 +329,21 @@ def main() -> int:
         commits = commits_since(a.cache, a.ref, since)
         kept, unmatched = rows(commits, status, spec, families)
         odd = unexplained(commits, status, spec)
-        meta = {"files": len(image["files"]), "site_packages": image.get("site_packages"),
-                "written": image.get("written"), "ref": a.ref, "since": since,
-                "head": _git(a.cache, "log", "-1", "--format=%h (%cs)", a.ref).strip()}
-        text = (json.dumps({"meta": meta, "commits": kept, "unmatched": unmatched, "unexplained": odd}, indent=1)
-                if a.json else report(Findings(kept, unmatched, odd), status, meta, a.limit,
-                                      families or list(spec.get("kernels") or {})))
+        meta = {
+            "files": len(image["files"]),
+            "site_packages": image.get("site_packages"),
+            "written": image.get("written"),
+            "ref": a.ref,
+            "since": since,
+            "head": _git(a.cache, "log", "-1", "--format=%h (%cs)", a.ref).strip(),
+        }
+        text = (
+            json.dumps({"meta": meta, "commits": kept, "unmatched": unmatched, "unexplained": odd}, indent=1)
+            if a.json
+            else report(
+                Findings(kept, unmatched, odd), status, meta, a.limit, families or list(spec.get("kernels") or {})
+            )
+        )
     if a.out:
         with open(a.out, "w") as f:
             f.write(text + "\n")

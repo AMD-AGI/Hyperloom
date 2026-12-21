@@ -25,6 +25,7 @@ def _interface_warning(campaign) -> str | None:
     if not isinstance(raw, dict) or raw.get("interface") is None:
         return None
     from arbor import interface
+
     return interface.declared_mismatch(raw["interface"])
 
 
@@ -69,18 +70,27 @@ def _power_guard_warnings(campaign) -> list[str]:
     it can still be fixed, rather than found in a row."""
     from arbor import objective as _objective
 
-    _asked_power = sorted({g.get("metric") for g in ((_objective.effective(campaign) or {}).get("guards") or [])
-                           if g.get("metric") in _objective.POWER_KEYS})
+    _asked_power = sorted(
+        {
+            g.get("metric")
+            for g in ((_objective.effective(campaign) or {}).get("guards") or [])
+            if g.get("metric") in _objective.POWER_KEYS
+        }
+    )
     if _asked_power and str((campaign.config.get("server_env") or {}).get("POWER_SAMPLE", "")) != "1":
-        return [f"the objective guards {', '.join(_asked_power)}, which only the power sampler writes, and "
-                f"POWER_SAMPLE is not 1 in server_env: every one of those guards will go unchecked"]
+        return [
+            f"the objective guards {', '.join(_asked_power)}, which only the power sampler writes, and "
+            f"POWER_SAMPLE is not 1 in server_env: every one of those guards will go unchecked"
+        ]
     return []
 
 
 #: What a campaign told to stop at its map is refused with when it runs no map rounds.
-_NO_MAP_TO_STOP_AT = ("component.stop_at \"map\" needs map rounds, which this campaign does not "
-                      "run: they need the dossier skill in the pack, a workload that is not a "
-                      "document, and map_rounds above 0. It would never write a map")
+_NO_MAP_TO_STOP_AT = (
+    'component.stop_at "map" needs map rounds, which this campaign does not '
+    "run: they need the dossier skill in the pack, a workload that is not a "
+    "document, and map_rounds above 0. It would never write a map"
+)
 
 
 def _add_said(into: list[str], said: str | None) -> None:
@@ -103,6 +113,7 @@ def _history_refusal(campaign, session_dir) -> str | None:
     if not (session_dir and container and root) or (Path(session_dir) / "session.json").exists():
         return None
     from arbor.execute import workspace as _workspace
+
     try:
         return _workspace.history_problem(container, root, campaign.config)
     except Exception:  # a workspace that cannot be read is another check's to refuse
@@ -116,13 +127,18 @@ def _mount_refusal(campaign, session_dir) -> str | None:
     if component.server_on_host(campaign) or not session_dir:
         return None
     from arbor.execute.workspace import session_mount_problem
+
     session_dir.mkdir(parents=True, exist_ok=True)
-    return session_mount_problem(campaign.config.get("docker_container", ""), session_dir,
-                                 campaign.config.get("session_mount", "/workspace/sessions"))
+    return session_mount_problem(
+        campaign.config.get("docker_container", ""),
+        session_dir,
+        campaign.config.get("session_mount", "/workspace/sessions"),
+    )
 
 
-def start_refusals(campaign, session_dir, allow_results: bool = False,
-                   write: bool = True) -> tuple[list[str], list[str]]:
+def start_refusals(
+    campaign, session_dir, allow_results: bool = False, write: bool = True
+) -> tuple[list[str], list[str]]:
     """Why a start of ``campaign`` is refused before it touches the session, and the warnings it gives: (refused,
     warnings). ``prepare`` acts on them; ``arbor check`` (arbor/cli/check.py) asks for them without starting, with
     ``write`` False: no ``host_launch.json``, which a host reads as a start's."""
@@ -135,11 +151,13 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # The campaign's plugins (arbor/plugins.py): one that does not load, or does at a point what the point does not
     # allow, refuses the start in either mode.
     from arbor import plugins
+
     _add_new(refused, plugins.refusals(campaign.config))
     # A callback on a retired event, which never fired (arbor/lifecycle/__init__.py RETIRED_EVENTS): a warning, this release.
     warnings: list[str] = triggers.callback_warnings(campaign.config)
     # A session written in a format this Arbor does not continue (arbor/checkpoints/, version.CONTINUES).
     from arbor import checkpoints
+
     _add_new(refused, checkpoints.refusals(session_dir))
     refused += _prompt_refusals(campaign, session_dir)
     # The pack, held to its definition (arbor/pack/schema.py), in both modes: a finding whose type refuses (the pack
@@ -150,9 +168,11 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # The bench's GPU count against the launch's, where the config already shows both (arbor/measure/scope.py): said
     # before a server is booted for a root that would not be measured.
     from arbor.measure import scope as _scope
+
     _add_new(warnings, _scope.config_warnings(campaign.config))
     # The tools the host side starts by name (arbor/execute/watch.py): a campaign that serves, on a host with no curl.
     from arbor.execute import watch as _watch
+
     _add_new(warnings, _watch.start_warnings(campaign.config))
     # The layout the campaign's own config tells the bench, against the one its own launch serves: refused, in both
     # modes. Its root would set a bar on one scale; its iterations would not be measured (`bench_divisor`); and an
@@ -175,6 +195,7 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # What the campaign is made of (arbor/lifecycle/makeup.py): a serving pack that says nothing about its skills gives its
     # agent no dossier, no map and no profiler, in either mode.
     from arbor.lifecycle import makeup
+
     try:
         warnings += makeup.warnings(makeup.of(campaign, lifecycle.arbor_root(campaign)))
     except Exception as exc:  # the table never stops a start
@@ -182,6 +203,7 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
         print(f"[arbor] could not read the campaign's make-up: {exc}", file=sys.stderr, flush=True)
     # The objective (arbor/objective.py): one Arbor cannot read, or another than the session started on.
     from arbor import objective as _objective
+
     _add_said(refused, _objective.problem(campaign, session_dir))
     # The cards' power cap, performance level and partition, where the config declared them
     # (arbor/measure/host_platform.py). A cap that did not take is not a quality problem but a correctness one:
@@ -189,12 +211,14 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # carries a cap nobody held it to. Declaring nothing asserts nothing, and the state is recorded
     # either way; it is the gap between what was declared and what is true that refuses a start.
     from arbor.measure import host_platform as _platform
-    if _platform.declares(campaign.config):          # declaring nothing reads no card at all
+
+    if _platform.declares(campaign.config):  # declaring nothing reads no card at all
         _add_each(refused, _platform.declared_problems(_platform.gpus_for(campaign.config), campaign.config))
     _add_each(warnings, _power_guard_warnings(campaign))
     # A set map waits for a profile of the served config unless the pack or config opts out, with a reason
     # (arbor/profile_gate.py): an opt-out without one is refused here, not found at the first map.
     from arbor import profile_gate
+
     _add_new(refused, profile_gate.refusals(campaign))
     if component.stops_at_map(campaign.config) and not directions.enabled(campaign):
         refused.append(_NO_MAP_TO_STOP_AT)
@@ -202,6 +226,7 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # host to read (arbor/base_launch.py). Only when the host names a record.
     if write and component.is_component(campaign) and session_dir:
         from arbor import base_launch
+
         try:
             base_launch.write(campaign.config, session_dir)
         except OSError as exc:
@@ -216,6 +241,7 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
         wrong, where = None, _container_workspace(campaign, session_dir)
         if where:
             from arbor.execute import kept as _kept, workspace as _workspace
+
             try:
                 dirty = _workspace.has_changes(*where)
                 wrong = None if dirty else _kept.foreign(where[0], campaign.config, session_dir)

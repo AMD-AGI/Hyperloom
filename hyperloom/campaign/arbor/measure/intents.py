@@ -241,9 +241,7 @@ for _i in REGISTRY:
 # Every spelling the loop's declaration parser should accept, longest first so
 # that `FIX-CORRECTNESS` is matched before `FIX` and `A-CORRECTNESS` before `A`.
 # Regex alternation is first-match-wins, so this ordering is load-bearing.
-ALL_NAMES: tuple[str, ...] = tuple(
-    sorted(_BY_NAME, key=lambda n: (-len(n), n))
-)
+ALL_NAMES: tuple[str, ...] = tuple(sorted(_BY_NAME, key=lambda n: (-len(n), n)))
 
 
 def resolve(name: str | Intent | None) -> Intent:
@@ -296,6 +294,7 @@ HISTORY_ROWS = ("BASELINE", "ESCALATE", "NOTE", "REBASELINE", "MAP_ROUND", "ROUN
 def is_history_row(decision: str) -> bool:
     """True for an annotation row that no gate produced."""
     return (decision or "").strip().upper() in HISTORY_ROWS
+
 
 def legacy_decision(intent: Intent, verdict: str) -> str:
     """The pre-split `decision` string for a given (intent, verdict)."""

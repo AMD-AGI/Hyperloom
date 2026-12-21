@@ -31,6 +31,7 @@ _real_run_claude = claude_loop._run_claude
 
 # ── the key ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_without_the_key_a_turn_has_no_bound_and_the_key_is_minutes():
     assert component.agent_turn_seconds({}) is None
     assert component.agent_turn_seconds({"agent_turn_minutes": 45}) == 45 * 60
@@ -59,6 +60,7 @@ def test_the_contract_names_the_key_the_row_s_count_and_when_a_note_acts():
 
 # ── the turns of one iteration ──────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_turn_that_ends_within_the_bound_is_the_only_one():
     async def turn(text):
         return f"said: {text}"
@@ -78,7 +80,7 @@ def test_a_turn_past_the_bound_is_ended_and_the_next_one_gets_the_next_prompt():
             try:
                 await asyncio.sleep(LONG_S)
             finally:
-                ended_at.append(len(seen))       # the ended turn is through before the next one starts
+                ended_at.append(len(seen))  # the ended turn is through before the next one starts
         return f"done after {len(seen)} turns"
 
     def again(ended, seconds):
@@ -109,12 +111,15 @@ def test_the_phase_s_own_cap_ends_the_turns_and_the_running_one_is_through_first
         try:
             await asyncio.sleep(LONG_S)
         finally:
-            await asyncio.sleep(0.05)            # what a turn's end takes: stopping what it started
+            await asyncio.sleep(0.05)  # what a turn's end takes: stopping what it started
             through.append(text)
 
     with pytest.raises(component.PhaseTimeout):
-        claude_loop._run_phase(claude_loop._turns_within(turn, "p", 0.1, lambda ended, seconds: f"p{ended}"),
-                               "agent", {"phase_minutes": {"agent": 0.25 / 60}})
+        claude_loop._run_phase(
+            claude_loop._turns_within(turn, "p", 0.1, lambda ended, seconds: f"p{ended}"),
+            "agent",
+            {"phase_minutes": {"agent": 0.25 / 60}},
+        )
     assert through[:2] == ["p", "p1"] and len(through) in (2, 3), "each turn that was started was ended"
 
 
@@ -130,13 +135,14 @@ def test_what_an_ended_turn_left_running_is_stopped_before_the_next_turn_starts(
             yield Msg("at work")
             await asyncio.sleep(LONG_S)
             yield "never said"
+
         return play()
 
     sdk = FakeSDK(monkeypatch, [hangs, ["DONE: the second turn"]])
     at_next: list = []
 
     def again(ended, seconds):
-        at_next.append(started[0].wait(timeout=10))       # gone already: the harness stopped it with the turn
+        at_next.append(started[0].wait(timeout=10))  # gone already: the harness stopped it with the turn
         return "go on"
 
     def turn(text):
@@ -194,7 +200,8 @@ def _no_next(ended, seconds):
 
 
 def test_a_model_out_of_reach_for_longer_than_the_bound_is_the_connect_wait_s_error_and_no_turn_is_ended(
-        monkeypatch, tmp_path):
+    monkeypatch, tmp_path
+):
     sdk = _model(monkeypatch, ["down"] * 50, connect_wait_s=1.0)
     began = time.monotonic()
 
@@ -208,6 +215,7 @@ def test_a_model_out_of_reach_for_longer_than_the_bound_is_the_connect_wait_s_er
 
 def _real_for_the_agent(fake, real):
     """A turn that is ``real`` under the agent's label and ``fake`` under every other."""
+
     async def agent(prompt, cwd, allowed_tools, label="agent", asks=claude_loop._ASKS_NOTHING):
         return await (real if label == "agent" else fake)(prompt, cwd, allowed_tools, label=label, asks=asks)
 
@@ -215,7 +223,8 @@ def _real_for_the_agent(fake, real):
 
 
 def test_a_model_out_of_reach_under_a_short_bound_is_booked_as_the_model_s_and_not_as_the_turn_s_cap(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Through the driver: the proposing turn is the real one, and the phase's cap is far above the connect wait."""
     cfg, session, ws = world(tmp_path)
     _set(cfg, agent_turn_minutes=60, phase_minutes={"agent": 8.0 / 60})
@@ -239,9 +248,9 @@ def test_a_model_out_of_reach_under_a_short_bound_is_booked_as_the_model_s_and_n
 
 REFUSALS = {
     "401": 'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error",'
-           '"message":"invalid x-api-key"}}',
+    '"message":"invalid x-api-key"}}',
     "403": "Failed to authenticate. API Error: 403 the gateway returned Forbidden. Reason: Access denied due to "
-           "network rules.",
+    "network rules.",
 }
 
 
@@ -249,6 +258,7 @@ def _refuses(said: str, result_model: str | None = None):
     """A start the model refuses with ``said``. ``result_model``: the model the CLI's error result names (the real
     SDK's names none; main's own fake of a refusal leaves the shared fake's default on it, and an error result is
     no word from the model under either)."""
+
     def refused(prompt, options):
         async def play():
             options.stderr("Ignoring 6 permissions.allow entries: this workspace has not been trusted.")
@@ -257,7 +267,9 @@ def _refuses(said: str, result_model: str | None = None):
             result.model = result_model
             yield result
             raise RuntimeError(f"Claude Code returned an error result: {said} (exit code: 1)")
+
         return play()
+
     return refused
 
 
@@ -271,7 +283,8 @@ def _refusing_model(monkeypatch, said: str, refused_wait_s: float, result_model:
 @pytest.mark.parametrize("status", sorted(REFUSALS))
 @pytest.mark.parametrize("result_model", [None, "claude-test"], ids=["as_the_cli", "as_main_s_fake"])
 def test_a_model_that_refuses_for_longer_than_the_bound_is_the_refused_wait_s_error_and_no_turn_is_ended(
-        monkeypatch, tmp_path, status, result_model):
+    monkeypatch, tmp_path, status, result_model
+):
     sdk = _refusing_model(monkeypatch, REFUSALS[status], refused_wait_s=1.0, result_model=result_model)
     began = time.monotonic()
 
@@ -287,7 +300,8 @@ def test_a_model_that_refuses_for_longer_than_the_bound_is_the_refused_wait_s_er
 @pytest.mark.parametrize("status", sorted(REFUSALS))
 @pytest.mark.parametrize("key", [True, False], ids=["under_a_short_bound", "without_the_key"])
 def test_a_model_that_refuses_is_booked_under_a_short_bound_as_main_books_it_without_the_key(
-        tmp_path, monkeypatch, status, key):
+    tmp_path, monkeypatch, status, key
+):
     """Through the driver, the proposing turn the real one. Without the key: main's booking, pinned here. With it,
     and a bound a fifth of the refused wait: the same row, and no turn the bound ended."""
     cfg, session, ws = world(tmp_path)
@@ -319,6 +333,7 @@ def test_a_turn_that_reaches_its_model_late_has_the_whole_bound_from_then_and_is
             said.append("half the bound after it reached its model")
             await asyncio.sleep(LONG_S)
             yield "never said"
+
         return play()
 
     sdk = _model(monkeypatch, ["down", late, ["DONE: the next turn"]], connect_wait_s=5.0, backoff_s=0.4)
@@ -338,11 +353,13 @@ def test_a_turn_that_reaches_its_model_late_has_the_whole_bound_from_then_and_is
 
 
 def test_the_cli_s_own_messages_of_an_outage_are_no_word_from_the_model_and_the_bound_does_not_count(
-        monkeypatch, tmp_path):
+    monkeypatch, tmp_path
+):
     """An outage as the CLI reports it: its ``init`` message, which names no model, then the failed call as a
     message of its own from ``<synthetic>``, then its error result. None of them is the model's."""
+
     def of_the_cli(msg):
-        msg.model = None       # the SDK's system message and its result name no model
+        msg.model = None  # the SDK's system message and its result name no model
         return msg
 
     def outage(prompt, options):
@@ -350,6 +367,7 @@ def test_the_cli_s_own_messages_of_an_outage_are_no_word_from_the_model_and_the_
             yield of_the_cli(init([]))
             yield Msg(PROXY, model=claude_loop.SYNTHETIC_MODEL)
             yield of_the_cli(error_result(PROXY))
+
         return play()
 
     sdk = _model(monkeypatch, [outage] * 50, connect_wait_s=1.0)
@@ -363,12 +381,14 @@ def test_the_cli_s_own_messages_of_an_outage_are_no_word_from_the_model_and_the_
 
 
 def test_a_turn_that_goes_on_talking_is_ended_at_the_bound_from_its_first_message_not_from_its_last(
-        monkeypatch, tmp_path):
+    monkeypatch, tmp_path
+):
     def talks(prompt, options):
         async def play():
-            for n in range(20):               # a second of messages, one every 0.05 s
+            for n in range(20):  # a second of messages, one every 0.05 s
                 yield Msg(f"step {n}")
                 await asyncio.sleep(0.05)
+
         return play()
 
     sdk, ends = _model(monkeypatch, [talks, ["DONE: the next turn"]], connect_wait_s=1.0), []
@@ -389,8 +409,11 @@ def test_the_phase_s_cap_ends_a_turn_that_waits_for_its_model_as_it_does_without
     began = time.monotonic()
 
     with pytest.raises(component.PhaseTimeout):
-        claude_loop._run_phase(claude_loop._turns_within(_real_turn(tmp_path), "p", 0.1, _no_next),
-                               "agent", {"phase_minutes": {"agent": 0.5 / 60}})
+        claude_loop._run_phase(
+            claude_loop._turns_within(_real_turn(tmp_path), "p", 0.1, _no_next),
+            "agent",
+            {"phase_minutes": {"agent": 0.5 / 60}},
+        )
 
     assert time.monotonic() - began < 5, "at the cap, not at the connect wait's end"
     assert sdk.prompts == ["p"] and "ERR_PROXY_TUNNEL" in claude_loop.turn._unreachable
@@ -411,6 +434,7 @@ def test_a_host_s_deadline_ends_a_turn_that_waits_for_its_model_as_it_does_witho
 
 
 # ── the loop ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def _slow_first(monkeypatch, n_slow: int = 1, during=None):
     """The stubbed agent's first ``n_slow`` proposing turns edit the tree and then never end; the next is the
@@ -454,15 +478,22 @@ def _answers(session: Path, msg_id: str) -> list[str]:
 
 
 def test_a_note_sent_inside_a_long_turn_is_in_the_iteration_s_next_turn_and_nothing_is_booked_for_the_cut(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     cfg, session, ws = world(tmp_path)
     _set(cfg, agent_turn_minutes=60)
     stub(monkeypatch, ws, session, [Turn()])
     _bounded(monkeypatch)
     inbox.send(session, inbox.NOTE, {"text": "the first note"}, envelope=inbox.Envelope(msg_id="n1", sender="host"))
-    seen = _slow_first(monkeypatch, during=lambda: inbox.send(
-        session, inbox.NOTE, {"text": "the kv cache change is merged already"},
-        envelope=inbox.Envelope(msg_id="n2", sender="host")))
+    seen = _slow_first(
+        monkeypatch,
+        during=lambda: inbox.send(
+            session,
+            inbox.NOTE,
+            {"text": "the kv cache change is merged already"},
+            envelope=inbox.Envelope(msg_id="n2", sender="host"),
+        ),
+    )
     seen["ws"] = ws
 
     assert run(cfg, 1) == 0
@@ -496,11 +527,15 @@ def test_a_third_turn_holds_the_notes_of_both_ended_turns_and_the_last_words_of_
             prompts.append(prompt)
             n = len(prompts)
             if n <= 2:
-                inbox.send(session, inbox.NOTE, {"text": f"note of turn {n}"},
-                           envelope=inbox.Envelope(msg_id=f"n{n}", sender="host"))
+                inbox.send(
+                    session,
+                    inbox.NOTE,
+                    {"text": f"note of turn {n}"},
+                    envelope=inbox.Envelope(msg_id=f"n{n}", sender="host"),
+                )
                 try:
                     await asyncio.sleep(LONG_S)
-                finally:      # what the real turn's meter writes as the turn is cut (arbor/records/turn_metrics.py)
+                finally:  # what the real turn's meter writes as the turn is cut (arbor/records/turn_metrics.py)
                     _line(session, 1, "agent", account.CUT, f"turn {n} got as far as step {n}")
         return await fake(prompt, cwd, allowed_tools, label=label, asks=asks)
 
@@ -524,13 +559,13 @@ def test_a_third_turn_holds_the_notes_of_both_ended_turns_and_the_last_words_of_
 def test_without_the_key_a_long_turn_runs_on_and_its_prompt_and_row_are_as_before(tmp_path, monkeypatch):
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [Turn()])
-    _bounded(monkeypatch, 0.05)                    # the key is absent: there is nothing to read
+    _bounded(monkeypatch, 0.05)  # the key is absent: there is nothing to read
     fake, prompts = claude_loop._run_claude, []
 
     async def agent(prompt, cwd, allowed_tools, label="agent", asks=claude_loop._ASKS_NOTHING):
         if label == "agent":
             prompts.append(prompt)
-            await asyncio.sleep(0.4)               # many times the bound a key would have set
+            await asyncio.sleep(0.4)  # many times the bound a key would have set
         return await fake(prompt, cwd, allowed_tools, label=label, asks=asks)
 
     monkeypatch.setattr(claude_loop.measure, "_run_claude", agent)
@@ -595,9 +630,15 @@ def test_the_agent_phase_s_cap_still_cuts_the_iteration_whose_turns_never_end(tm
 
 # ── the next turn's prompt ──────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _line(session: Path, iteration: int, turn: str, ended: str, *said: str, sub: bool = False) -> None:
-    rec = {"schema": account.SCHEMA, "turn": turn, "iteration": iteration, "ended": ended,
-           "blocks": [{"at": "t", "text": text, **({"sub": True} if sub else {})} for text in said]}
+    rec = {
+        "schema": account.SCHEMA,
+        "turn": turn,
+        "iteration": iteration,
+        "ended": ended,
+        "blocks": [{"at": "t", "text": text, **({"sub": True} if sub else {})} for text in said],
+    }
     with (session / account.FILE).open("a") as f:
         f.write(json.dumps(rec) + "\n")
 
@@ -621,8 +662,14 @@ def test_the_next_turn_reads_the_last_words_of_the_turn_that_was_cut(tmp_path):
 # turn called is not in its context, so that call must not let its first read of the code pass.
 
 CODE = "/ws/vllm"
-TIPS = {"skill": "tips", "why": "before_read", "unpaid": "refuse", "at": "read", "roots": [CODE],
-        "folders": ["/repo/.claude/skills/tips"]}
+TIPS = {
+    "skill": "tips",
+    "why": "before_read",
+    "unpaid": "refuse",
+    "at": "read",
+    "roots": [CODE],
+    "folders": ["/repo/.claude/skills/tips"],
+}
 READS = {"tool_name": "Read", "tool_input": {"file_path": f"{CODE}/vllm/attention.py"}}
 INVOKES = {"tool_name": "Skill", "tool_input": {"skill": "tips"}}
 
@@ -673,6 +720,7 @@ def test_a_skill_the_ended_turn_called_does_not_let_the_cold_next_turn_read_the_
             seen["read after the skill"] = not _refused(await before(**READS))
             yield Msg("the skill is read, and the code")
             await asyncio.sleep(LONG_S)
+
         return play()
 
     def second(prompt, options):
@@ -684,6 +732,7 @@ def test_a_skill_the_ended_turn_called_does_not_let_the_cold_next_turn_read_the_
             seen["its read after its own call"] = not _refused(await before(**READS))
             seen["its end"] = await _hook(options, "Stop")()
             yield Msg("DONE")
+
         return play()
 
     sdk = _model(monkeypatch, [first, second], connect_wait_s=1.0)
@@ -702,9 +751,15 @@ def test_a_skill_the_ended_turn_called_does_not_let_the_cold_next_turn_read_the_
 
 
 def test_a_next_turn_s_gate_starts_afresh_and_the_iteration_s_account_stays():
-    owes = claude_loop._Owes([dict(TIPS)], checked=True, calls=[{"tool": "Skill", "input": {"skill": "tips"}}],
-                             issued=[{"tool": "Skill", "input": {"skill": "tips"}}], reads={"tips"},
-                             denials={"tips": claude_loop.OWED_DENIALS}, holds=1)
+    owes = claude_loop._Owes(
+        [dict(TIPS)],
+        checked=True,
+        calls=[{"tool": "Skill", "input": {"skill": "tips"}}],
+        issued=[{"tool": "Skill", "input": {"skill": "tips"}}],
+        reads={"tips"},
+        denials={"tips": claude_loop.OWED_DENIALS},
+        holds=1,
+    )
     owes.next_turn()
     assert owes.issued == [] and owes.denials == {}, "no call of the ended turn passes a read, and none was refused"
     assert len(owes.calls) == 1 and owes.holds == 1 and owes.reads == {"tips"}
@@ -714,6 +769,7 @@ def test_a_next_turn_s_gate_starts_afresh_and_the_iteration_s_account_stays():
 # ── the other agent backend ─────────────────────────────────────────────────────────────────────────────────────────
 # Its turn runs in a thread, which cannot be ended, and gives no message from a model: the key bounds none of its
 # turns. So its prompt must not promise a bound, and the start says that the key does nothing there.
+
 
 @pytest.mark.parametrize("name", sorted(component.OTHER_AGENT_BACKENDS))
 def test_on_the_other_agent_backend_the_key_gives_no_bound_and_the_start_says_so(name):
@@ -757,11 +813,13 @@ def test_on_the_other_agent_backend_no_turn_is_ended_and_its_prompt_promises_no_
 
 # ── the turn's meter and the next prompt ────────────────────────────────────────────────────────────────────────────
 
+
 def test_the_real_turn_s_account_of_a_cut_is_what_the_next_prompt_quotes(tmp_path, monkeypatch):
     """The two halves together, through the driver with the real turn on the fake SDK: the turn's meter writes its
     line (``ended: cut``, the iteration's number) before the next prompt is built, and that prompt quotes it. A
     second ended turn that said nothing quotes nothing, and not the first one's words."""
     from arbor.tests.fake_agent import Tool
+
     cfg, session, ws = world(tmp_path)
     _set(cfg, agent_turn_minutes=60)
     stub(monkeypatch, ws, session, [Turn()])
@@ -772,11 +830,20 @@ def test_the_real_turn_s_account_of_a_cut_is_what_the_next_prompt_quotes(tmp_pat
             async def play():
                 yield Msg(*blocks)
                 await asyncio.sleep(LONG_S)
+
             return play()
+
         return turn
 
-    sdk = _model(monkeypatch, [says("I will try the cache first.", "The build is at step 2 of 4."),
-                               says(Tool("Bash", command="make -j")), ["DONE"]], connect_wait_s=1.0)
+    sdk = _model(
+        monkeypatch,
+        [
+            says("I will try the cache first.", "The build is at step 2 of 4."),
+            says(Tool("Bash", command="make -j")),
+            ["DONE"],
+        ],
+        connect_wait_s=1.0,
+    )
     _real_proposing_turn(monkeypatch)
 
     assert run(cfg, 1) == 0
@@ -794,8 +861,10 @@ def test_the_real_turn_s_account_of_a_cut_is_what_the_next_prompt_quotes(tmp_pat
 
 # ── a note read that fails inside the iteration ─────────────────────────────────────────────────────────────────────
 
+
 def test_an_inbox_that_cannot_be_read_as_a_turn_goes_on_costs_no_iteration_and_answers_no_note(
-        tmp_path, monkeypatch, capsys):
+    tmp_path, monkeypatch, capsys
+):
     cfg, session, ws = world(tmp_path)
     _set(cfg, agent_turn_minutes=60)
     stub(monkeypatch, ws, session, [Turn()])
@@ -808,8 +877,9 @@ def test_an_inbox_that_cannot_be_read_as_a_turn_goes_on_costs_no_iteration_and_a
         return real_notes(session_dir)
 
     def during():
-        inbox.send(session, inbox.NOTE, {"text": "sent inside the turn"},
-                   envelope=inbox.Envelope(msg_id="n2", sender="host"))
+        inbox.send(
+            session, inbox.NOTE, {"text": "sent inside the turn"}, envelope=inbox.Envelope(msg_id="n2", sender="host")
+        )
         fault.append("the storage fails from here")
 
     monkeypatch.setattr(inbox, "notes", notes)
@@ -830,27 +900,36 @@ def test_an_inbox_that_cannot_be_read_as_a_turn_goes_on_costs_no_iteration_and_a
 
 # ── a bound at or above the agent phase's cap ───────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("config, cap", [
-    ({"agent_turn_minutes": 240}, "240 min (`phase_minutes.agent`"),                       # standalone's default
-    ({"agent_turn_minutes": 300}, "240 min (`phase_minutes.agent`"),
-    ({"agent_turn_minutes": 30, "phase_minutes": {"agent": 30}}, "30 min (`phase_minutes.agent`"),
-    ({"agent_turn_minutes": 45, "mode": "component", "component": {"phase_minutes": {"agent": 40}}},
-     "40 min (`component.phase_minutes.agent`"),
-])
+
+@pytest.mark.parametrize(
+    "config, cap",
+    [
+        ({"agent_turn_minutes": 240}, "240 min (`phase_minutes.agent`"),  # standalone's default
+        ({"agent_turn_minutes": 300}, "240 min (`phase_minutes.agent`"),
+        ({"agent_turn_minutes": 30, "phase_minutes": {"agent": 30}}, "30 min (`phase_minutes.agent`"),
+        (
+            {"agent_turn_minutes": 45, "mode": "component", "component": {"phase_minutes": {"agent": 40}}},
+            "40 min (`component.phase_minutes.agent`",
+        ),
+    ],
+)
 def test_a_bound_at_or_above_the_agent_phase_s_cap_is_said_at_the_start(config, cap):
     [said] = component.agent_turn_warnings(config, {})
     assert f"agent_turn_minutes is {config['agent_turn_minutes']}, at or above the agent phase's cap of {cap}" in said
     assert "no turn is ended" in said
 
 
-@pytest.mark.parametrize("config", [
-    {"agent_turn_minutes": 239},
-    {"agent_turn_minutes": 30, "phase_minutes": {"agent": 31}},
-    {"agent_turn_minutes": 600, "phase_minutes": {"agent": 0}},                            # no cap: the bound stands
-    {"agent_turn_minutes": 600, "mode": "component", "component": {"phase_minutes": {"agent": -1}}},
-    {"agent_turn_minutes": 30, "mode": "component", "component": {"phase_minutes": {"agent": "soon"}}},
-    {"phase_minutes": {"agent": 5}},
-])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"agent_turn_minutes": 239},
+        {"agent_turn_minutes": 30, "phase_minutes": {"agent": 31}},
+        {"agent_turn_minutes": 600, "phase_minutes": {"agent": 0}},  # no cap: the bound stands
+        {"agent_turn_minutes": 600, "mode": "component", "component": {"phase_minutes": {"agent": -1}}},
+        {"agent_turn_minutes": 30, "mode": "component", "component": {"phase_minutes": {"agent": "soon"}}},
+        {"phase_minutes": {"agent": 5}},
+    ],
+)
 def test_a_bound_under_the_cap_or_with_no_cap_or_no_key_says_nothing_at_the_start(config):
     assert component.agent_turn_warnings(config, {}) == []
 
@@ -858,8 +937,12 @@ def test_a_bound_under_the_cap_or_with_no_cap_or_no_key_says_nothing_at_the_star
 def test_a_host_s_deadline_nearer_than_the_bound_is_not_the_phase_s_cap_and_says_nothing(tmp_path):
     """The warning is of the phase's own cap, the same in every job of a campaign. A host's deadline that leaves
     less than the bound cuts this job's iteration as it always did, and the next job's turns are ended at the key."""
-    config = {"agent_turn_minutes": 30, "mode": "component", "session_root": str(tmp_path),
-              "component": {"seconds": 3600, "phase_minutes": {"agent": 240}}}
+    config = {
+        "agent_turn_minutes": 30,
+        "mode": "component",
+        "session_root": str(tmp_path),
+        "component": {"seconds": 3600, "phase_minutes": {"agent": 240}},
+    }
     component.resolve_deadline(config, tmp_path, now=time.time() - 3600 + component.DEADLINE_MARGIN_S + 60)
     assert component.turn_seconds(config, "agent") <= 60, "a minute is left before the deadline's margin"
 
@@ -870,6 +953,7 @@ def test_a_host_s_deadline_nearer_than_the_bound_is_not_the_phase_s_cap_and_says
 
 def test_arbor_check_gives_the_key_s_warnings_before_a_start_standalone_and_under_a_host(tmp_path, monkeypatch):
     from arbor.cli import check
+
     cfg, session, ws = world(tmp_path)
 
     def warned() -> list[str]:
@@ -886,8 +970,9 @@ def test_arbor_check_gives_the_key_s_warnings_before_a_start_standalone_and_unde
     assert "ARBOR_AGENT_BACKEND is gpt" in said, "under a host, the other backend"
     _set(cfg, agent_turn_minutes=30)
     monkeypatch.delenv("ARBOR_AGENT_BACKEND")
-    assert check.check(str(cfg))["warnings"] and not [w for w in check.check(str(cfg))["warnings"]
-                                                      if "agent_turn_minutes" in w], "a bound that ends turns"
+    assert check.check(str(cfg))["warnings"] and not [
+        w for w in check.check(str(cfg))["warnings"] if "agent_turn_minutes" in w
+    ], "a bound that ends turns"
 
 
 def test_the_start_of_a_run_says_that_its_bound_is_never_reached(tmp_path, monkeypatch, capsys):
@@ -897,5 +982,4 @@ def test_the_start_of_a_run_says_that_its_bound_is_never_reached(tmp_path, monke
 
     assert run(cfg, 1) == 0
 
-    assert ("WARNING: agent_turn_minutes is 60, at or above the agent phase's cap of 45 min"
-            in capsys.readouterr().err)
+    assert "WARNING: agent_turn_minutes is 60, at or above the agent phase's cap of 45 min" in capsys.readouterr().err

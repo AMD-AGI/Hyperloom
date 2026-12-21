@@ -78,7 +78,7 @@ UNITS: dict[str, str] = {
     "bytes": "bytes",
     "count": "a count of things",
     "pct": "a percentage: a share (0 to 100), or a relative change, which can be negative or above 100; the "
-           "metric's meaning says which",
+    "metric's meaning says which",
     "text": "a name: a version, a model. The value is a string",
     "own": "the workload's own unit, which the record's `unit` says",
 }
@@ -112,17 +112,19 @@ RECORD: dict[str, str] = {
     "at": "when it was written, ISO 8601 UTC",
     "epoch": "the same, in seconds since the epoch, with its fraction",
     "name": "the metric's name: one of the registry's (`python3 -m arbor metrics --names`); a reader passes over a "
-            "name it does not know",
+    "name it does not know",
     "kind": "`scalar` (the last record of a name and its labels wins) or `series` (a value per event)",
     "value": "a number; a string for a `text` metric",
     "unit": "one of the units (`tokens`, `s`, `bytes`, `count`, `pct`, `text`), or, for an `own` metric, the "
-            "workload's unit itself",
+    "workload's unit itself",
     "labels": "`{label: value}` from the closed set the registry names for the metric; `{}` when it has none",
 }
 #: The rule a reader can rely on, as the contract states it.
-RULE = ("a published name keeps its meaning, kind and unit, and is never removed or reused: a metric that changes "
-        "is a new name. Names are added without a contract version, so a reader passes over a name it does not "
-        "know. A new kind or unit is a contract version")
+RULE = (
+    "a published name keeps its meaning, kind and unit, and is never removed or reused: a metric that changes "
+    "is a new name. Names are added without a contract version, so a reader passes over a name it does not "
+    "know. A new kind or unit is a contract version"
+)
 
 
 @dataclass(frozen=True)
@@ -444,8 +446,12 @@ def problems(name: str, value, labels: dict | None) -> list[str]:
     if metric.unit == _TEXT:
         if not isinstance(value, str) or not value or len(value) > 200:
             found.append(f"{name}: a text metric's value is a string of 1 to 200 characters")
-    elif isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value in (
-            float("inf"), float("-inf")):
+    elif (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or value != value
+        or value in (float("inf"), float("-inf"))
+    ):
         found.append(f"{name}: the value is a finite number")
     for key, val in (labels or {}).items():
         if key not in metric.labels:
@@ -460,9 +466,16 @@ def record(name: str, value, labels: dict | None = None, unit: str | None = None
     metric = REGISTRY[name]
     epoch = time.time() if now is None else now
     clean = {k: v for k, v in (labels or {}).items() if v is not None}
-    return {"schema": SCHEMA, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)),
-            "epoch": round(epoch, _DECIMALS), "name": name, "kind": metric.kind,
-            "value": value, "unit": (unit or _OWN) if metric.unit == _OWN else metric.unit, "labels": clean}
+    return {
+        "schema": SCHEMA,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)),
+        "epoch": round(epoch, _DECIMALS),
+        "name": name,
+        "kind": metric.kind,
+        "value": value,
+        "unit": (unit or _OWN) if metric.unit == _OWN else metric.unit,
+        "labels": clean,
+    }
 
 
 @contextlib.contextmanager
@@ -505,13 +518,18 @@ def emit_many(session_dir, rows: list[tuple]) -> int:
         if not _FAILED["said"]:
             _FAILED["said"] = True
             try:
-                print(f"[arbor] metrics: {bad[0]}" + (f" (and {len(bad) - 1} more)" if len(bad) > 1 else "")
-                      + "; a metric that cannot be written never fails a run, and this is said once",
-                      file=sys.stderr, flush=True)
+                print(
+                    f"[arbor] metrics: {bad[0]}"
+                    + (f" (and {len(bad) - 1} more)" if len(bad) > 1 else "")
+                    + "; a metric that cannot be written never fails a run, and this is said once",
+                    file=sys.stderr,
+                    flush=True,
+                )
             except Exception as exc:  # noqa: BLE001 - an output that is gone does not make this raise either
                 # A metric is written on a run's last step too: one unbuffered line and no logger (arbor/rawline.py).
-                rawline.write("a metric that was not written could not be said either", prefix="metrics: ",
-                              exc_info=exc, err=True)
+                rawline.write(
+                    "a metric that was not written could not be said either", prefix="metrics: ", exc_info=exc, err=True
+                )
     return written
 
 
@@ -555,22 +573,49 @@ def summary(records: list[dict]) -> list[dict]:
             last: dict[str, dict] = {}
             for rec in recs:
                 last[json.dumps(rec.get("labels") or {}, sort_keys=True)] = rec
-            out.append({"name": name, "kind": kind, "unit": unit,
-                        "values": [{"labels": r.get("labels") or {}, "value": r.get("value"), "at": r.get("at")}
-                                   for r in last.values()]})
+            out.append(
+                {
+                    "name": name,
+                    "kind": kind,
+                    "unit": unit,
+                    "values": [
+                        {"labels": r.get("labels") or {}, "value": r.get("value"), "at": r.get("at")}
+                        for r in last.values()
+                    ],
+                }
+            )
             continue
         values = [r["value"] for r in recs if isinstance(r.get("value"), (int, float))]
-        out.append({"name": name, "kind": kind, "unit": unit, "count": len(recs),
-                    "sum": round(sum(values), _DECIMALS) if values else None,
-                    "min": min(values) if values else None, "max": max(values) if values else None,
-                    "last": recs[-1].get("value"), "last_at": recs[-1].get("at")})
+        out.append(
+            {
+                "name": name,
+                "kind": kind,
+                "unit": unit,
+                "count": len(recs),
+                "sum": round(sum(values), _DECIMALS) if values else None,
+                "min": min(values) if values else None,
+                "max": max(values) if values else None,
+                "last": recs[-1].get("value"),
+                "last_at": recs[-1].get("at"),
+            }
+        )
     return out
 
 
 def names() -> list[dict]:
     """The registry, for a reader: each metric this Arbor writes."""
-    return [{"name": m.name, "kind": m.kind, "unit": m.unit, "labels": list(m.labels), "since": m.since,
-             "meaning": m.meaning, "source": m.source} for m in sorted(REGISTRY.values(), key=lambda m: m.name)]
+    return [
+        {
+            "name": m.name,
+            "kind": m.kind,
+            "unit": m.unit,
+            "labels": list(m.labels),
+            "since": m.since,
+            "meaning": m.meaning,
+            "source": m.source,
+        }
+        for m in sorted(REGISTRY.values(), key=lambda m: m.name)
+    ]
 
 
 def published() -> list[dict]:
@@ -586,17 +631,27 @@ def unpublished_changes() -> list[str]:
     for name, p in listed.items():
         metric = REGISTRY.get(name)
         if metric is None:
-            found.append(f"{name} was published (since {p['since']}) and is gone from the registry: a published "
-                         f"name is never removed")
+            found.append(
+                f"{name} was published (since {p['since']}) and is gone from the registry: a published "
+                f"name is never removed"
+            )
         elif (metric.kind, metric.unit, metric.since, list(metric.labels)) != (
-                p["kind"], p["unit"], p["since"], list(p.get("labels") or [])):
-            found.append(f"{name} was published as {p['kind']}, {p['unit']}, since {p['since']}, with the labels "
-                         f"{p.get('labels')}, and the registry says {metric.kind}, {metric.unit}, since "
-                         f"{metric.since}, {list(metric.labels)}: a metric that changes is a new name")
+            p["kind"],
+            p["unit"],
+            p["since"],
+            list(p.get("labels") or []),
+        ):
+            found.append(
+                f"{name} was published as {p['kind']}, {p['unit']}, since {p['since']}, with the labels "
+                f"{p.get('labels')}, and the registry says {metric.kind}, {metric.unit}, since "
+                f"{metric.since}, {list(metric.labels)}: a metric that changes is a new name"
+            )
     for name in REGISTRY:
         if name not in listed:
-            found.append(f"{name} is registered and not in {PUBLISHED_FILE.name}: add it there, with its kind, unit, "
-                         f"labels and since")
+            found.append(
+                f"{name} is registered and not in {PUBLISHED_FILE.name}: add it there, with its kind, unit, "
+                f"labels and since"
+            )
     return found
 
 
@@ -606,8 +661,7 @@ def name_problems() -> list[str]:
     for m in REGISTRY.values():
         parts = m.name.split(".")
         if len(parts) < 2 or parts[0] not in AREAS or m.name != m.name.lower():
-            found.append(f"{m.name}: a name is <area>.<thing>[.<part>], lower case, its area one of "
-                         f"{', '.join(AREAS)}")
+            found.append(f"{m.name}: a name is <area>.<thing>[.<part>], lower case, its area one of {', '.join(AREAS)}")
         if m.kind not in KINDS or m.unit not in UNITS:
             found.append(f"{m.name}: its kind is one of {KINDS} and its unit one of {tuple(UNITS)}")
         suffix = SUFFIX.get(m.unit)
@@ -615,44 +669,65 @@ def name_problems() -> list[str]:
             found.append(f"{m.name}: a {m.unit} metric's name ends with {suffix}")
         if not suffix and m.name.endswith(tuple(SUFFIX.values())):
             found.append(f"{m.name}: a {m.unit} metric's name does not end with a unit's suffix")
-        found += [f"{m.name}: {label!r} is not a label ({', '.join(LABELS)})" for label in m.labels
-                  if label not in LABELS]
+        found += [
+            f"{m.name}: {label!r} is not a label ({', '.join(LABELS)})" for label in m.labels if label not in LABELS
+        ]
     return found
 
 
 def markdown() -> str:
     """``docs/metrics.md``: the standard and the registry, for people."""
-    out = ["# Metrics", "",
-           "<!-- generated by `python3 -m arbor metrics --write` from arbor/metrics.py: do not edit -->", "",
-           f"A session's numbers are in one file, `<session>/{FILE}`: one JSON object a line (`{SCHEMA}`), "
-           "appended as Arbor learns each number. Arbor writes the file and talks to no collector; whatever uploads "
-           "or plots it reads the file.", "",
-           "```bash",
-           "python3 -m arbor metrics --session <session>            # one line a metric",
-           "python3 -m arbor metrics --session <session> --json     # the records",
-           "python3 -m arbor metrics --names                        # the names this Arbor writes",
-           "```", "", "## A record", "", "| Key | Says |", "| --- | --- |"]
+    out = [
+        "# Metrics",
+        "",
+        "<!-- generated by `python3 -m arbor metrics --write` from arbor/metrics.py: do not edit -->",
+        "",
+        f"A session's numbers are in one file, `<session>/{FILE}`: one JSON object a line (`{SCHEMA}`), "
+        "appended as Arbor learns each number. Arbor writes the file and talks to no collector; whatever uploads "
+        "or plots it reads the file.",
+        "",
+        "```bash",
+        "python3 -m arbor metrics --session <session>            # one line a metric",
+        "python3 -m arbor metrics --session <session> --json     # the records",
+        "python3 -m arbor metrics --names                        # the names this Arbor writes",
+        "```",
+        "",
+        "## A record",
+        "",
+        "| Key | Says |",
+        "| --- | --- |",
+    ]
     out += [f"| `{key}` | {says} |" for key, says in RECORD.items()]
-    out += ["", "## The rules", "",
-            f"- **Published names never change:** {RULE}.",
-            "- **Two kinds:** a `scalar` is a fact that holds or changes rarely, written when it is learned and "
-            "again when it changes, and its last record wins. A `series` is a value per event.",
-            "- **Names:** `<area>.<thing>[.<part>]`, lower case, a numeric metric's unit as its last word. The "
-            "areas: " + "; ".join(f"`{a}`, {says}" for a, says in AREAS.items()) + ".",
-            "- **Units:** " + "; ".join(f"`{u}`, {says}" for u, says in UNITS.items()) + ".",
-            "- **Labels,** a closed set: " + "; ".join(f"`{k}`, {says}" for k, says in LABELS.items()) + ".",
-            "- **What Arbor writes into a record:** registered names and short labels. Its own code writes no "
-            "prompt, no path, no environment value and no cost in money.",
-            "- **Emitting never fails a run:** a record that cannot be written is counted and said once, on the "
-            "command's own output.",
-            "- **Not in the file:** a model call made outside a turn's own agent session (the knowledge reader's, "
-            "the evolve policy's orchestrator's).", "",
-            "## The metrics", "",
-            "`since` is the `arbor.host` version that first wrote the metric.", "",
-            "| Name | Kind | Unit | Labels | Since | What it is | From |",
-            "| --- | --- | --- | --- | --- | --- | --- |"]
-    out += [f"| `{m['name']}` | {m['kind']} | {m['unit']} | {', '.join(m['labels']) or '-'} | {m['since']} | "
-            f"{m['meaning']} | {m['source']} |" for m in names()]
+    out += [
+        "",
+        "## The rules",
+        "",
+        f"- **Published names never change:** {RULE}.",
+        "- **Two kinds:** a `scalar` is a fact that holds or changes rarely, written when it is learned and "
+        "again when it changes, and its last record wins. A `series` is a value per event.",
+        "- **Names:** `<area>.<thing>[.<part>]`, lower case, a numeric metric's unit as its last word. The "
+        "areas: " + "; ".join(f"`{a}`, {says}" for a, says in AREAS.items()) + ".",
+        "- **Units:** " + "; ".join(f"`{u}`, {says}" for u, says in UNITS.items()) + ".",
+        "- **Labels,** a closed set: " + "; ".join(f"`{k}`, {says}" for k, says in LABELS.items()) + ".",
+        "- **What Arbor writes into a record:** registered names and short labels. Its own code writes no "
+        "prompt, no path, no environment value and no cost in money.",
+        "- **Emitting never fails a run:** a record that cannot be written is counted and said once, on the "
+        "command's own output.",
+        "- **Not in the file:** a model call made outside a turn's own agent session (the knowledge reader's, "
+        "the evolve policy's orchestrator's).",
+        "",
+        "## The metrics",
+        "",
+        "`since` is the `arbor.host` version that first wrote the metric.",
+        "",
+        "| Name | Kind | Unit | Labels | Since | What it is | From |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    out += [
+        f"| `{m['name']}` | {m['kind']} | {m['unit']} | {', '.join(m['labels']) or '-'} | {m['since']} | "
+        f"{m['meaning']} | {m['source']} |"
+        for m in names()
+    ]
     return "\n".join(out) + "\n"
 
 
@@ -666,8 +741,10 @@ def write() -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="python3 -m arbor metrics",
-                                description="A session's metrics (arbor/metrics.py): it reads, and changes nothing.")
+    p = argparse.ArgumentParser(
+        prog="python3 -m arbor metrics",
+        description="A session's metrics (arbor/metrics.py): it reads, and changes nothing.",
+    )
     p.add_argument("--session", help="the session directory")
     p.add_argument("--name", help="only this metric")
     p.add_argument("--json", action=_STORE_TRUE, help=f"the records, as JSON ({SCHEMA} each)")
@@ -681,8 +758,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.names:
         rows = names()
         if args.json:
-            print(json.dumps({"schema": SCHEMA, "kinds": list(KINDS), "units": dict(UNITS), "labels": dict(LABELS),
-                              "metrics": rows}, indent=1))
+            print(
+                json.dumps(
+                    {
+                        "schema": SCHEMA,
+                        "kinds": list(KINDS),
+                        "units": dict(UNITS),
+                        "labels": dict(LABELS),
+                        "metrics": rows,
+                    },
+                    indent=1,
+                )
+            )
         else:
             for m in rows:
                 print(f"{m['name']:36} {m['kind']:6} {m['unit']:7} since {m['since']:5} {m['meaning']}")
@@ -701,11 +788,13 @@ def main(argv: list[str] | None = None) -> int:
             for v in row["values"]:
                 labels = ", ".join(f"{k}={val}" for k, val in sorted(v["labels"].items()))
                 print(f"{row['name']:36} {v['value']} {row['unit']}" + (f"  [{labels}]" if labels else ""))
-        elif row["sum"] is None:            # a series of words (a verdict, a cause): nothing to add up
+        elif row["sum"] is None:  # a series of words (a verdict, a cause): nothing to add up
             print(f"{row['name']:36} n={row['count']} last={row['last']} {row['unit']}")
         else:
-            print(f"{row['name']:36} n={row['count']} sum={row['sum']} min={row['min']} max={row['max']} "
-                  f"last={row['last']} {row['unit']}")
+            print(
+                f"{row['name']:36} n={row['count']} sum={row['sum']} min={row['min']} max={row['max']} "
+                f"last={row['last']} {row['unit']}"
+            )
     return 0
 
 

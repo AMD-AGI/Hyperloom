@@ -34,11 +34,15 @@ def refusal(config, launched: bool = False, deals: bool = False) -> str | None:
     from arbor import component
 
     if launched or component.is_component(config):
-        return (f"policy_type {name!r} is experimental and runs in the one process only (`ARBOR_STANDALONE=1 "
-                f"python3 -m arbor run ...`): a launcher or a host does not know it. Set the variable, or take the "
-                f"key out of the config")
+        return (
+            f"policy_type {name!r} is experimental and runs in the one process only (`ARBOR_STANDALONE=1 "
+            f"python3 -m arbor run ...`): a launcher or a host does not know it. Set the variable, or take the "
+            f"key out of the config"
+        )
     if deals:
-        return (f"policy_type {name!r} does its own work and its own integration, once: a master that deals its map "
-                f"(`--split workers`) has workers with sessions of their own, each of which would run all of it. "
-                f"Run it without the split")
+        return (
+            f"policy_type {name!r} does its own work and its own integration, once: a master that deals its map "
+            f"(`--split workers`) has workers with sessions of their own, each of which would run all of it. "
+            f"Run it without the split"
+        )
     return None

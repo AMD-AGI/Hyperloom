@@ -64,15 +64,40 @@ UNREADABLE = (OSError, ValueError, RecursionError)
 # an extra or missing key is a validation error there, so emitting anything
 # else would silently drop Arbor rows out of a joint comparison.
 LLM_CALL_FIELDS = (
-    "session_id", "ts", "component", "role", "task_id", "dyn_id", "tick",
-    "phase", "turn", "model", "input_tokens", "output_tokens",
-    "cache_creation_input_tokens", "cache_read_input_tokens", "latency_ms",
-    "reviewed_msg_ids", "status", "error_type", "error_message",
+    "session_id",
+    "ts",
+    "component",
+    "role",
+    "task_id",
+    "dyn_id",
+    "tick",
+    "phase",
+    "turn",
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "latency_ms",
+    "reviewed_msg_ids",
+    "status",
+    "error_type",
+    "error_message",
 )
 
 CONVERSATION_FIELDS = (
-    "session_id", "ts", "component", "role", "task_id", "dyn_id", "tick",
-    "phase", "turn", "model", "prompt", "response",
+    "session_id",
+    "ts",
+    "component",
+    "role",
+    "task_id",
+    "dyn_id",
+    "tick",
+    "phase",
+    "turn",
+    "model",
+    "prompt",
+    "response",
 )
 
 #: Hyperloom's closed component vocabulary. Arbor's orchestrator maps to
@@ -204,16 +229,21 @@ def _message_of(row: dict[str, Any]) -> _Message:
     )
 
 
-def _tool_call_step(block: dict[str, Any], tool_input: Any, row: dict[str, Any],
-                    message: _Message) -> dict[str, Any]:
+def _tool_call_step(block: dict[str, Any], tool_input: Any, row: dict[str, Any], message: _Message) -> dict[str, Any]:
     """A tool call's step. ``tool_input`` is the block's input as the caller redacted it: the walk of a nested
     value runs in the parser's own frame, so the parser takes a value as deep as it always did."""
     return {
-        "ts": message.ts, "kind": TOOL_CALL, "actor_sidechain": message.sidechain,
-        "tool_use_id": block.get("id"), "tool_name": block.get("name"),
+        "ts": message.ts,
+        "kind": TOOL_CALL,
+        "actor_sidechain": message.sidechain,
+        "tool_use_id": block.get("id"),
+        "tool_name": block.get("name"),
         "tool_input": tool_input,
-        "model": message.model, "usage": message.usage, "message_id": message.message_id,
-        "uuid": message.uuid, "parent_uuid": row.get("parentUuid"),
+        "model": message.model,
+        "usage": message.usage,
+        "message_id": message.message_id,
+        "uuid": message.uuid,
+        "parent_uuid": row.get("parentUuid"),
     }
 
 
@@ -223,7 +253,9 @@ def _tool_result(block: dict[str, Any], structured: Any, ts: str) -> dict[str, A
     text = content if isinstance(content, str) else json.dumps(content, default=str)
     clipped, dropped = clip(redact(text or ""))
     return {
-        "ts": ts, "output": clipped, "clipped_bytes": dropped,
+        "ts": ts,
+        "output": clipped,
+        "clipped_bytes": dropped,
         "is_error": bool(block.get("is_error")),
         "structured": structured,
     }
@@ -234,10 +266,15 @@ def _thinking_step(block: dict[str, Any], message: _Message) -> dict[str, Any]:
     so the gap is visible in the rendered log rather than reading as "the agent did not reason"."""
     text = block.get("thinking") or ""
     return {
-        "ts": message.ts, "kind": THINKING, "actor_sidechain": message.sidechain,
-        "text": redact(text), "text_available": bool(text.strip()),
+        "ts": message.ts,
+        "kind": THINKING,
+        "actor_sidechain": message.sidechain,
+        "text": redact(text),
+        "text_available": bool(text.strip()),
         "signature_len": len(block.get("signature") or ""),
-        "model": message.model, "usage": message.usage, "message_id": message.message_id,
+        "model": message.model,
+        "usage": message.usage,
+        "message_id": message.message_id,
         "uuid": message.uuid,
     }
 
@@ -251,8 +288,10 @@ def _text_step(block: dict[str, Any], message: _Message) -> dict[str, Any] | Non
     return {
         "ts": message.ts,
         "kind": USER_PROMPT if message.kind == "user" else ASSISTANT_TEXT,
-        "actor_sidechain": message.sidechain, "text": clipped,
-        "model": message.model, "usage": message.usage if message.kind == "assistant" else {},
+        "actor_sidechain": message.sidechain,
+        "text": clipped,
+        "model": message.model,
+        "usage": message.usage if message.kind == "assistant" else {},
         "message_id": message.message_id,
         "uuid": message.uuid,
     }
@@ -370,8 +409,7 @@ def attribute(steps: list[dict[str, Any]], marks: dict[str, Any]) -> None:
         step["tier"] = cur["tier"]
 
 
-def attach_rewards(steps: list[dict[str, Any]], marks: dict[str, Any],
-                   artifacts: dict[int, dict[str, Any]]) -> None:
+def attach_rewards(steps: list[dict[str, Any]], marks: dict[str, Any], artifacts: dict[int, dict[str, Any]]) -> None:
     """Credit each iteration's measured outcome to its gate step.
 
     Episode boundary for the RL use: an iteration's steps are the episode, the
@@ -429,8 +467,7 @@ def _measurements(child: Path) -> list[dict[str, Any]]:
     collector's naming assumption masquerading as a finding about the agent.
     """
     measurements: list[dict[str, Any]] = []
-    benches = sorted(child.glob("bench_output*.json")) + \
-        sorted(child.glob("bench_result*.json"))
+    benches = sorted(child.glob("bench_output*.json")) + sorted(child.glob("bench_result*.json"))
     for bench in benches:
         try:
             data = json.loads(bench.read_text(encoding=UTF8))
@@ -439,34 +476,29 @@ def _measurements(child: Path) -> list[dict[str, Any]]:
         tput = data.get("output_throughput")
         if tput is None:
             continue
-        measurements.append({
-            "file": bench.name,
-            "output_throughput": tput,
-            "tpot_ms": data.get("mean_tpot_ms") or data.get("median_tpot_ms"),
-            "status": data.get("status"),
-        })
+        measurements.append(
+            {
+                "file": bench.name,
+                "output_throughput": tput,
+                "tpot_ms": data.get("mean_tpot_ms") or data.get("median_tpot_ms"),
+                "status": data.get("status"),
+            }
+        )
     return measurements
 
 
 def _bench_summary(measurements: list[dict[str, Any]]) -> dict[str, Any]:
     """What an iteration's measurements say together: the canonical file's throughput, or their mean."""
     entry: dict[str, Any] = {"measurements": measurements}
-    canonical = next(
-        (m for m in measurements if m["file"] == "bench_output.json"), None
-    )
+    canonical = next((m for m in measurements if m["file"] == "bench_output.json"), None)
     values = [m["output_throughput"] for m in measurements]
-    entry["output_throughput"] = (
-        canonical["output_throughput"] if canonical
-        else round(sum(values) / len(values), 2)
-    )
+    entry["output_throughput"] = canonical["output_throughput"] if canonical else round(sum(values) / len(values), 2)
     entry["bench_status"] = (canonical or measurements[0]).get("status")
     entry["bench_run_count"] = len(measurements)
     if len(values) > 1:
         # The spread across repeats of the same configuration is the
         # noise floor. A gain smaller than it is not a result.
-        entry["bench_spread_pct"] = round(
-            100.0 * (max(values) - min(values)) / (sum(values) / len(values)), 2
-        )
+        entry["bench_spread_pct"] = round(100.0 * (max(values) - min(values)) / (sum(values) / len(values)), 2)
     return entry
 
 
@@ -596,8 +628,9 @@ def _hooks_by_tool_use(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     return hooks_by_tuid
 
 
-def _hook_only_steps(hooks_by_tuid: dict[str, dict[str, Any]], transcript_tuids: set[str],
-                     agent_windows: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
+def _hook_only_steps(
+    hooks_by_tuid: dict[str, dict[str, Any]], transcript_tuids: set[str], agent_windows: list[tuple[str, str, str]]
+) -> list[dict[str, Any]]:
     """The steps of tool calls that fired hooks but have no transcript entry: the subagents'.
 
     Claude Code does not write dispatched-agent turns into the parent transcript — measured on a real run, 133 of
@@ -616,18 +649,20 @@ def _hook_only_steps(hooks_by_tuid: dict[str, dict[str, Any]], transcript_tuids:
             continue
         response = post.get("tool_response")
         output = response if isinstance(response, str) else json.dumps(response, default=str)
-        found.append({
-            "ts": src.get("ts"),
-            "kind": TOOL_CALL,
-            # No transcript line means it was not the orchestrator's own turn.
-            "actor_sidechain": True,
-            "parent_agent_id": _enclosing_agent(src.get("ts"), agent_windows),
-            "tool_use_id": tuid,
-            "tool_name": src.get("tool_name"),
-            "tool_input": src.get("tool_input"),
-            "hook_only": True,
-            "hook_output": output or "",
-        })
+        found.append(
+            {
+                "ts": src.get("ts"),
+                "kind": TOOL_CALL,
+                # No transcript line means it was not the orchestrator's own turn.
+                "actor_sidechain": True,
+                "parent_agent_id": _enclosing_agent(src.get("ts"), agent_windows),
+                "tool_use_id": tuid,
+                "tool_name": src.get("tool_name"),
+                "tool_input": src.get("tool_input"),
+                "hook_only": True,
+                "hook_output": output or "",
+            }
+        )
     return found
 
 
@@ -635,8 +670,10 @@ def _mark_steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Marks are steps too: they are the only record of intent."""
     return [
         {
-            "ts": ev.get("ts"), "kind": GATE if ev.get("kind") == GATE else MARK,
-            "actor_sidechain": False, "mark_kind": ev.get("kind"),
+            "ts": ev.get("ts"),
+            "kind": GATE if ev.get("kind") == GATE else MARK,
+            "actor_sidechain": False,
+            "mark_kind": ev.get("kind"),
             "mark": {k: v for k, v in ev.items() if k not in ("ts", "event")},
         }
         for ev in events
@@ -655,8 +692,9 @@ class _Joined(NamedTuple):
     session_label: str
 
 
-def _tool_fields(step: dict[str, Any], hook: dict[str, Any], result: dict[str, Any],
-                 parent_agent: Any, input_digest: str | None) -> dict[str, Any]:
+def _tool_fields(
+    step: dict[str, Any], hook: dict[str, Any], result: dict[str, Any], parent_agent: Any, input_digest: str | None
+) -> dict[str, Any]:
     """A tool call's own fields. Transcript-derived steps get their output from the tool_result block; hook-only
     steps (the subagents') have no transcript entry at all, so the PostToolUse payload is the only copy.
     ``input_digest`` is the input's digest as :func:`build_trajectory` took it, in its own frame."""
@@ -730,9 +768,9 @@ def _trajectory_row(i: int, step: dict[str, Any], joined: _Joined, input_digest:
     return row
 
 
-def build_trajectory(events: list[dict[str, Any]], parsed: dict[str, Any],
-                     artifacts: dict[int, dict[str, Any]],
-                     meta: dict[str, Any]) -> list[dict[str, Any]]:
+def build_trajectory(
+    events: list[dict[str, Any]], parsed: dict[str, Any], artifacts: dict[int, dict[str, Any]], meta: dict[str, Any]
+) -> list[dict[str, Any]]:
     """Merge every source into the canonical step stream."""
     results = parsed["results"]
     sidechain = parsed["sidechain"]
@@ -851,19 +889,21 @@ def project_decisions(trajectory: list[dict[str, Any]], session_id: str) -> list
         if step.get("kind") != GATE:
             continue
         mark = step.get("mark") or {}
-        rows.append({
-            "session_id": session_id,
-            "ts": step.get("ts"),
-            "tick": step.get("iteration"),
-            "phase": step.get("tier"),
-            "task_id": step.get("branch_id"),
-            "action": mark.get("change", ""),
-            "decision": mark.get("decision"),
-            "delta_pct": mark.get("delta_pct"),
-            "gain_pct": mark.get("delta_pct"),
-            "tput": mark.get("tput"),
-            "correctness": mark.get("correctness"),
-        })
+        rows.append(
+            {
+                "session_id": session_id,
+                "ts": step.get("ts"),
+                "tick": step.get("iteration"),
+                "phase": step.get("tier"),
+                "task_id": step.get("branch_id"),
+                "action": mark.get("change", ""),
+                "decision": mark.get("decision"),
+                "delta_pct": mark.get("delta_pct"),
+                "gain_pct": mark.get("delta_pct"),
+                "tput": mark.get("tput"),
+                "correctness": mark.get("correctness"),
+            }
+        )
     return rows
 
 
@@ -916,9 +956,7 @@ def collect(session_dir: Path, transcripts: list[str] | None = None) -> dict[str
         "artifacts": artifacts,
         "session_json": load_session_json(session_dir),
     }
-    (trace_dir / "collect_summary.json").write_text(
-        json.dumps(summary, indent=2, default=str), encoding=UTF8
-    )
+    (trace_dir / "collect_summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding=UTF8)
     return summary
 
 
@@ -926,16 +964,20 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--session-dir", required=True,
-                        help="Arbor session directory (the one holding reports/trace/)")
-    parser.add_argument("--transcript", action="append", default=None,
-                        help="Explicit transcript JSONL; repeatable. Enables retroactive "
-                             "collection of a session recorded before hooks existed.")
+    parser.add_argument("--session-dir", required=True, help="Arbor session directory (the one holding reports/trace/)")
+    parser.add_argument(
+        "--transcript",
+        action="append",
+        default=None,
+        help="Explicit transcript JSONL; repeatable. Enables retroactive "
+        "collection of a session recorded before hooks existed.",
+    )
     args = parser.parse_args(argv)
 
     summary = collect(Path(args.session_dir).resolve(), args.transcript)
-    print(json.dumps({k: v for k, v in summary.items()
-                      if k not in ("artifacts", "session_json")}, indent=2, default=str))
+    print(
+        json.dumps({k: v for k, v in summary.items() if k not in ("artifacts", "session_json")}, indent=2, default=str)
+    )
     return 0
 
 

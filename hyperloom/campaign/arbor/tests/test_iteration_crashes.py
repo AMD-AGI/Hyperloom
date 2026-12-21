@@ -28,13 +28,15 @@ from arbor.execute import kept
 from arbor.policy import claude_loop
 from arbor.tests.test_iteration_exits import Turn, _git, rows, run, state, stub, world
 
-KINDS = {"keep": dict(edit="x = 2", bench={"tput": 110.0}, bench_out="METRIC: 110"),
-         "revert": dict(edit="x = 2", bench={"tput": 90.0}, bench_out="METRIC: 90"),
-         "not_measured": dict(edit="x = 2", bench=None, bench_out="METRIC: 101"),
-         "no_change": dict(edit=None)}
+KINDS = {
+    "keep": dict(edit="x = 2", bench={"tput": 110.0}, bench_out="METRIC: 110"),
+    "revert": dict(edit="x = 2", bench={"tput": 90.0}, bench_out="METRIC: 90"),
+    "not_measured": dict(edit="x = 2", bench=None, bench_out="METRIC: 101"),
+    "no_change": dict(edit=None),
+}
 STEPS = ("commit", "bench", "book", "tree")
 HOWS = ("raise", "death", "sigterm")
-AFTER = Turn(edit="x = 9", bench={"tput": 80.0}, bench_out="METRIC: 80")     # the iteration after: a measured REVERT
+AFTER = Turn(edit="x = 9", bench={"tput": 80.0}, bench_out="METRIC: 80")  # the iteration after: a measured REVERT
 
 
 class Died(BaseException):
@@ -42,8 +44,9 @@ class Died(BaseException):
 
 
 def _stopper(how: str):
-    return {"raise": RuntimeError("Arbor's own code raised here"), "death": Died(),
-            "sigterm": component.Terminated()}[how]
+    return {"raise": RuntimeError("Arbor's own code raised here"), "death": Died(), "sigterm": component.Terminated()}[
+        how
+    ]
 
 
 def _trip(monkeypatch, cur: dict, step: str, how: str) -> None:
@@ -56,23 +59,26 @@ def _trip(monkeypatch, cur: dict, step: str, how: str) -> None:
                 fired.append(1)
                 raise _stopper(how)
             return real(*a, **k)
+
         return seam
 
-    if step == "commit":        # the lease read before the server starts: the change is committed, nothing served
+    if step == "commit":  # the lease read before the server starts: the change is committed, nothing served
         # Each part's own name is wrapped: it is the stub's stand-in there, and the package's entry holds the real one.
-        monkeypatch.setattr(claude_loop.restarts, "_lease_held_after_stop",
-                            once(claude_loop.restarts._lease_held_after_stop))
-        monkeypatch.setattr(claude_loop.serve, "_lease_held_after_stop",
-                            once(claude_loop.serve._lease_held_after_stop))
-    elif step == "bench":       # the correctness check: the bench has written its output
+        monkeypatch.setattr(
+            claude_loop.restarts, "_lease_held_after_stop", once(claude_loop.restarts._lease_held_after_stop)
+        )
+        monkeypatch.setattr(claude_loop.serve, "_lease_held_after_stop", once(claude_loop.serve._lease_held_after_stop))
+    elif step == "bench":  # the correctness check: the bench has written its output
         from arbor.execute import bench as bench_mod
+
         monkeypatch.setattr(bench_mod, "run_correctness", once(bench_mod.run_correctness))
-    elif step == "book":        # the row is saved; the tree is not yet what the verdict says
+    elif step == "book":  # the row is saved; the tree is not yet what the verdict says
         monkeypatch.setattr(claude_loop.booking, "_safe_revert", once(claude_loop.booking._safe_revert))
         monkeypatch.setattr(claude_loop.judge, "_safe_revert", once(claude_loop.judge._safe_revert))
         monkeypatch.setattr(kept, "after_pass", once(kept.after_pass))
-    else:                       # the tree is done; the pass's last bookkeeping is not
+    else:  # the tree is done; the pass's last bookkeeping is not
         from arbor.directions import revisit
+
         monkeypatch.setattr(revisit, "close", once(revisit.close))
 
 
@@ -88,17 +94,26 @@ def _invariants(session: Path, ws: Path, turns: dict[str, Turn]) -> list[str]:
     keeps = [r["change"] for r in gate if r["decision"] == "KEEP"]
     if kept_tree != (keeps[-1] if keeps else "x = 1"):
         bad.append(f"I2 the kept tree holds {kept_tree}, and the KEEPs are {keeps}")
-    committed = {line.split(": ", 1)[1] for line in _git(ws, "log", "--format=%s").splitlines()
-                 if line.startswith("iter-") and ": " in line}
+    committed = {
+        line.split(": ", 1)[1]
+        for line in _git(ws, "log", "--format=%s").splitlines()
+        if line.startswith("iter-") and ": " in line
+    }
     booked = {r["change"] for r in gate}
     if committed - booked:
         bad.append(f"I3 committed and never booked: {sorted(committed - booked)}")
     for r in gate:
         own = turns.get(r["change"])
-        if r["decision"] in ("KEEP", "REVERT") and r.get("metric") and own is not None \
-                and r["metric"] != (own.bench or {}).get("tput"):
-            bad.append(f"I4 iteration {r['iteration']} ({r['change']}) is booked {r['metric']}, not its own bench's "
-                       f"{(own.bench or {}).get('tput')}")
+        if (
+            r["decision"] in ("KEEP", "REVERT")
+            and r.get("metric")
+            and own is not None
+            and r["metric"] != (own.bench or {}).get("tput")
+        ):
+            bad.append(
+                f"I4 iteration {r['iteration']} ({r['change']}) is booked {r['metric']}, not its own bench's "
+                f"{(own.bench or {}).get('tput')}"
+            )
     numbers = [r["iteration"] for r in gate]
     if len(numbers) != len(set(numbers)):
         bad.append(f"I5 an iteration number is booked twice: {numbers}")
@@ -106,15 +121,23 @@ def _invariants(session: Path, ws: Path, turns: dict[str, Turn]) -> list[str]:
         queue = {e["iteration"] for e in json.loads((session / "invalids.json").read_text())}
     except (OSError, ValueError):
         queue = set()
-    unqueued = [r["iteration"] for r in gate
-                if r["verdict"] == "NOT_MEASURED" and r["change"] in committed and r["iteration"] not in queue]
+    unqueued = [
+        r["iteration"]
+        for r in gate
+        if r["verdict"] == "NOT_MEASURED" and r["change"] in committed and r["iteration"] not in queue
+    ]
     if unqueued:
         bad.append(f"I6 NOT MEASURED candidates not in the revisit queue: iterations {unqueued}")
     return bad
 
 
-CASES = [(kind, step, how) for kind in KINDS for step in STEPS for how in HOWS
-         if not (kind == "no_change" and step in ("commit", "bench"))]
+CASES = [
+    (kind, step, how)
+    for kind in KINDS
+    for step in STEPS
+    for how in HOWS
+    if not (kind == "no_change" and step in ("commit", "bench"))
+]
 
 
 @pytest.mark.parametrize("kind,step,how", CASES, ids=[f"{k}-{s}-{h}" for k, s, h in CASES])
@@ -127,7 +150,7 @@ def test_a_stopped_iteration_leaves_a_session_the_run_can_go_on_from(tmp_path, m
     _trip(monkeypatch, cur, step, how)
 
     turns = {t.edit: t for t in (first, retry, AFTER) if t.edit}
-    if how == "raise":          # the driver lives: it books what it can and runs the next pass
+    if how == "raise":  # the driver lives: it books what it can and runs the next pass
         assert run(cfg, 2) == 0
     else:
         if how == "death":

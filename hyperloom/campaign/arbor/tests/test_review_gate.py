@@ -44,6 +44,7 @@ def _human(monkeypatch, session: Path, decide):
             decide(session)
         elif calls["n"] > 50:
             raise AssertionError("the gate never saw the human's decision")
+
     gate_time = types.ModuleType("time")
     gate_time.__dict__.update(vars(time))
     gate_time.sleep = sleep
@@ -57,21 +58,26 @@ def _run(cfg, *args) -> int:
 
 # ── the switch ────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("cli,env,config,on", [
-    (None, None, {}, True),                          # on by default
-    (None, None, {"review_gate": False}, False),
-    (None, "0", {}, False),
-    (None, "1", {"review_gate": False}, True),       # the environment wins over the config
-    (False, "1", {}, False),                         # the flag wins over both
-    (True, "0", {"review_gate": False}, True),
-    (None, None, {"review_gate": "off"}, False),
-])
+
+@pytest.mark.parametrize(
+    "cli,env,config,on",
+    [
+        (None, None, {}, True),  # on by default
+        (None, None, {"review_gate": False}, False),
+        (None, "0", {}, False),
+        (None, "1", {"review_gate": False}, True),  # the environment wins over the config
+        (False, "1", {}, False),  # the flag wins over both
+        (True, "0", {"review_gate": False}, True),
+        (None, None, {"review_gate": "off"}, False),
+    ],
+)
 def test_the_switch(cli, env, config, on):
     environ = {} if env is None else {review.ENV: env}
     assert review.enabled(config, cli, environ) is on
 
 
 # ── the gate in the driver ────────────────────────────────────────────────────
+
 
 def test_a_fresh_session_waits_and_runs_nothing_until_approved(tmp_path, monkeypatch, gate_on):
     cfg, _, session, _ = _world(tmp_path)
@@ -83,6 +89,7 @@ def test_a_fresh_session_waits_and_runs_nothing_until_approved(tmp_path, monkeyp
         seen["session_json"] = (s / "session.json").exists()
         seen["doc"] = (s / review.REVIEW_DOC).read_text()
         assert review.approve(s, note="looks right", by="tester") == []
+
     _human(monkeypatch, session, decide)
     ran: list = []
     _fake_iterations(monkeypatch, ran)
@@ -104,12 +111,13 @@ def test_an_edit_made_during_the_review_is_what_runs(tmp_path, monkeypatch, gate
         edited = dict(SERVE_PACK, objective=dict(SERVE_PACK["objective"], metric="tput2"))
         pack_yaml.write_text(yaml.dump(edited))
         assert review.approve(s, by="tester") == []
+
     _human(monkeypatch, session, decide)
     _fake_iterations(monkeypatch, [])
 
     assert _run(cfg) == 0
     state = CampaignState.load(session / "session.json")
-    assert state.metric_name == "tput2"                  # cmd_init ran on the reloaded pack
+    assert state.metric_name == "tput2"  # cmd_init ran on the reloaded pack
     assert str(pack_yaml) in state.review["changed"]
 
 
@@ -117,7 +125,7 @@ def test_an_approval_of_a_broken_campaign_is_refused_and_stays_pending(tmp_path,
     cfg, root, session, _ = _world(tmp_path)
     campaign = driver.load_campaign(str(cfg), str(root))
     review.request(campaign, str(cfg), str(root), session)
-    (root / "packs" / "serve-pack" / "validator" / "bench.sh").unlink()   # component mode checks it
+    (root / "packs" / "serve-pack" / "validator" / "bench.sh").unlink()  # component mode checks it
     found = review.approve(session, by="tester")
     assert found and review.status(session) == review.PENDING
 
@@ -159,6 +167,7 @@ def test_the_heartbeat_says_review_while_waiting(tmp_path, monkeypatch, gate_on)
         beat = json.loads((s / component.HEARTBEAT_FILE).read_text())
         assert beat.get("phase") == "review"
         review.approve(s, by="tester")
+
     _human(monkeypatch, session, decide)
     _fake_iterations(monkeypatch, [])
     assert _run(cfg) == 0
@@ -170,7 +179,8 @@ def test_standalone_waits_too(tmp_path, monkeypatch, gate_on):
 
     def no_init(_ns):
         raise AssertionError("cmd_init ran before the review")
-    monkeypatch.setattr("arbor.master.cmd_init", no_init)   # the setup moved to the master
+
+    monkeypatch.setattr("arbor.master.cmd_init", no_init)  # the setup moved to the master
     assert _run(cfg) == 0
     assert review.status(session) == review.REJECTED
 
@@ -183,13 +193,13 @@ def test_a_resumed_session_is_not_gated_again(tmp_path, monkeypatch, gate_on):
 
     def no_wait(*_a, **_k):
         raise AssertionError("a resumed session waited")
+
     monkeypatch.setattr(review, "wait", no_wait)
     _fake_iterations(monkeypatch, [])
-    assert _run(cfg) == 0                        # session.json exists: straight on
+    assert _run(cfg) == 0  # session.json exists: straight on
 
 
-@pytest.mark.parametrize("off,why", [(["--no-review-gate"], "--no-review-gate"),
-                                     ([], f"{review.ENV}=0")])
+@pytest.mark.parametrize("off,why", [(["--no-review-gate"], "--no-review-gate"), ([], f"{review.ENV}=0")])
 def test_off_runs_at_once_and_says_which_switch(tmp_path, monkeypatch, off, why):
     # [] relies on the suite's ARBOR_REVIEW_GATE=0 (conftest.py).
     cfg, _, session, _ = _world(tmp_path)
@@ -198,8 +208,7 @@ def test_off_runs_at_once_and_says_which_switch(tmp_path, monkeypatch, off, why)
     assert _run(cfg, *off) == 0
     assert ran == [1] and not (session / review.REVIEW_DOC).exists()
     state = CampaignState.load(session / "session.json")
-    assert state.review == {"status": review.SKIPPED, "by": why,
-                            "decided_at_iso": state.review["decided_at_iso"]}
+    assert state.review == {"status": review.SKIPPED, "by": why, "decided_at_iso": state.review["decided_at_iso"]}
 
 
 def test_off_in_the_config_says_so(tmp_path, monkeypatch, gate_on):
@@ -217,21 +226,23 @@ def test_a_host_that_reviews_starts_the_run_at_once(tmp_path, monkeypatch, gate_
 
     def no_wait(*_a, **_k):
         raise AssertionError("an Arbor whose host reviews waited")
+
     monkeypatch.setattr(review, "wait", no_wait)
     ran: list = []
     _fake_iterations(monkeypatch, ran)
-    assert _run(cfg, "--review-gate") == 0          # even the flag does not make it wait
+    assert _run(cfg, "--review-gate") == 0  # even the flag does not make it wait
     assert ran == [1]
     assert CampaignState.load(session / "session.json").review["status"] == review.HOST
 
 
 def test_component_review_takes_host_only():
-    assert component.config_errors({"mode": "component",
-                                    "component": dict(BLOCK, review="human")}) == [
-        "component.review is 'human', not one of host"]
+    assert component.config_errors({"mode": "component", "component": dict(BLOCK, review="human")}) == [
+        "component.review is 'human', not one of host"
+    ]
 
 
 # ── the CLI ───────────────────────────────────────────────────────────────────
+
 
 def test_the_record_is_the_contracts_in_every_status_and_the_client_reads_it(tmp_path):
     """``arbor.host`` 2.35: review.json carries its schema id and the Arbor that wrote it, validates against its
@@ -245,8 +256,11 @@ def test_the_record_is_the_contracts_in_every_status_and_the_client_reads_it(tmp
         return doc
 
     schema = interface.schema("review")
-    assert tuple(schema["properties"]["status"]["enum"]) == host.REVIEW_STATUSES == (
-        review.PENDING, review.APPROVED, review.REJECTED, review.HOST, review.SKIPPED)
+    assert (
+        tuple(schema["properties"]["status"]["enum"])
+        == host.REVIEW_STATUSES
+        == (review.PENDING, review.APPROVED, review.REJECTED, review.HOST, review.SKIPPED)
+    )
     assert (host.REVIEW_RECORD, host.REVIEW_DOC) == (review.REVIEW_FILE, review.REVIEW_DOC)
 
     cfg, root, session, ws = _world(tmp_path)
@@ -260,7 +274,7 @@ def test_the_record_is_the_contracts_in_every_status_and_the_client_reads_it(tmp
     text = Path(got.document).read_text()
     assert "\n## The campaign\n" in text and "\n## The plan: what happens before the first iteration\n" in text
 
-    (ws / "serve.py").write_text("x = 5\n")                    # a reviewer's edit, if serve.py is reviewed
+    (ws / "serve.py").write_text("x = 5\n")  # a reviewer's edit, if serve.py is reviewed
     (root / "configs" / "serve.json").write_text((root / "configs" / "serve.json").read_text() + "\n")
     assert review.approve(session, note="looks right", by="tester") == []
     doc = record(session)
@@ -293,16 +307,19 @@ def test_the_cli_shows_approves_and_refuses_twice(tmp_path, capsys):
     assert "Status: pending" in capsys.readouterr().out
     assert review.main(["approve", "--session", str(session), "--by", "tester", "--note", "ok"]) == 0
     assert review.status(session) == review.APPROVED
-    assert review.main(["reject", "--session", str(session)]) == 2      # already decided
+    assert review.main(["reject", "--session", str(session)]) == 2  # already decided
 
 
-@pytest.mark.parametrize("error", [KeyError("getpwuid(): uid not found: 4242"), ImportError("no module named pwd"),
-                                   OSError("no login name")])
+@pytest.mark.parametrize(
+    "error", [KeyError("getpwuid(): uid not found: 4242"), ImportError("no module named pwd"), OSError("no login name")]
+)
 def test_a_decision_with_no_login_name_takes_the_environments_or_none(monkeypatch, error) -> None:
     """``getpass.getuser`` raises KeyError for a uid with no entry (a container's), ImportError where there is no
     password database, and OSError from Python 3.13 on: each falls back, and a name given is taken as given."""
+
     def no_name():
         raise error
+
     monkeypatch.setattr(review.getpass, "getuser", no_name)
     monkeypatch.setenv("USER", "someone")
     assert review._who(None) == "someone" and review._who("a name") == "a name"

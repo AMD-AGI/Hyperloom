@@ -31,11 +31,11 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 
 @dataclass
 class Page:
-    path: str                     # relative to the source's root, with forward slashes
+    path: str  # relative to the source's root, with forward slashes
     title: str
     text: str
     meta: dict = field(default_factory=dict)
-    body_line: int = 1            # the first line after the frontmatter
+    body_line: int = 1  # the first line after the frontmatter
     weight: float = 1.0
 
 
@@ -44,12 +44,12 @@ class Chunk:
     path: str
     title: str
     heading: str
-    start: int                    # 1-based, inclusive
+    start: int  # 1-based, inclusive
     end: int
     text: str
     tags: str = ""
     weight: float = 1.0
-    caveat: str = ""              # a correction to a line in it (the source's ``stale`` file), set by the cache
+    caveat: str = ""  # a correction to a line in it (the source's ``stale`` file), set by the cache
 
 
 def wanted(rel: str, source) -> bool:
@@ -68,13 +68,14 @@ def frontmatter(text: str) -> tuple[dict, int]:
     if end < 0:
         return {}, 1
     import yaml
+
     try:
         meta = yaml.safe_load(text[4:end]) or {}
     except yaml.YAMLError:
         return {}, 1
     if not isinstance(meta, dict):
         return {}, 1
-    return meta, text[:end + 4].count("\n") + 2
+    return meta, text[: end + 4].count("\n") + 2
 
 
 def tags(meta: dict) -> str:
@@ -100,8 +101,11 @@ def pages(root: Path, source) -> list[Page]:
     out = []
     root = Path(root)
     for f in sorted(root.rglob("*")):
-        if not f.is_file() or f.suffix.lower() not in SUFFIXES or any(part.startswith(".") for part in
-                                                                     f.relative_to(root).parts):
+        if (
+            not f.is_file()
+            or f.suffix.lower() not in SUFFIXES
+            or any(part.startswith(".") for part in f.relative_to(root).parts)
+        ):
             continue
         rel = f.relative_to(root).as_posix()
         if not wanted(rel, source) or f.stat().st_size > MAX_PAGE_BYTES:
@@ -110,7 +114,7 @@ def pages(root: Path, source) -> list[Page]:
         meta, body = frontmatter(text)
         title = str(meta.get("title") or "").strip()
         if not title:
-            first = next((m.group(2) for line in text.splitlines()[body - 1:] if (m := _HEADING.match(line))), "")
+            first = next((m.group(2) for line in text.splitlines()[body - 1 :] if (m := _HEADING.match(line))), "")
             title = first or f.stem
         page = Page(path=rel, title=title[:200], text=text, meta=meta, body_line=body)
         page.weight = weight(page)
@@ -122,11 +126,11 @@ def _sections(page: Page) -> list[tuple[str, int, list[str]]]:
     """The page's body by heading, as (heading path, first line, lines); a heading inside a code fence is none, and
     a section with no text is left out."""
     lines = page.text.splitlines()
-    sections: list[tuple[str, int, list[str]]] = []          # (heading path, first line, lines)
+    sections: list[tuple[str, int, list[str]]] = []  # (heading path, first line, lines)
     stack: list[tuple[int, str]] = []
     current: tuple[str, int, list[str]] = ("", page.body_line, [])
     fenced = False
-    for n, line in enumerate(lines[page.body_line - 1:], page.body_line):
+    for n, line in enumerate(lines[page.body_line - 1 :], page.body_line):
         if _FENCE.match(line):
             fenced = not fenced
         m = None if fenced else _HEADING.match(line)
@@ -152,7 +156,7 @@ def _merged(sections: list[tuple[str, int, list[str]]]) -> list[tuple[str, int, 
         small = sum(len(x) for x in body[1:] if x.strip()) < MIN_SECTION_CHARS
         next_to = bool(merged) and merged[-1][1] + len(merged[-1][2]) == first
         if next_to and len(merged) == 1 and _small(merged[0]):
-            merged[-1] = (heading, merged[-1][1], merged[-1][2] + body)     # a bare title: its section's heading
+            merged[-1] = (heading, merged[-1][1], merged[-1][2] + body)  # a bare title: its section's heading
         elif next_to and small:
             merged[-1] = (merged[-1][0], merged[-1][1], merged[-1][2] + body)
         else:

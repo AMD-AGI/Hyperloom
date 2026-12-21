@@ -15,11 +15,13 @@ from arbor.state import MAX_CONSECUTIVE_PROBES, CampaignState, Recorded
 
 # ── State accounting ────────────────────────────────────────────────────────
 
+
 def test_probe_does_not_move_best_metric():
     s = CampaignState(metric_direction="max")
     s.record_baseline(100.0)
-    s.record_probe(Recorded(iteration=1, change="wrote an evaluator", tier="config",
-                   findings=["dsa-row-cap"], metric=99.9))
+    s.record_probe(
+        Recorded(iteration=1, change="wrote an evaluator", tier="config", findings=["dsa-row-cap"], metric=99.9)
+    )
     assert s.best_metric == 100.0
 
 
@@ -70,8 +72,11 @@ def test_keep_resets_probe_streak():
 
 def test_probe_is_recorded_with_findings():
     s = CampaignState()
-    s.record_probe(Recorded(iteration=4, change="measured the indexer", tier="framework",
-                   findings=["dsa-build-c32", "dsa-row-cap"]))
+    s.record_probe(
+        Recorded(
+            iteration=4, change="measured the indexer", tier="framework", findings=["dsa-build-c32", "dsa-row-cap"]
+        )
+    )
     lesson = s.lessons[-1]
     assert lesson["decision"] == "PROBE"
     assert lesson["claim_class"] == "PROBE"
@@ -81,9 +86,17 @@ def test_probe_is_recorded_with_findings():
 def test_reject_still_records_findings():
     """F2: a REJECT that left behind an instrument is recorded as such."""
     s = CampaignState()
-    s.record_revert(Recorded(iteration=2, metric=98.0, change="tried X", tier="kernel",
-                    reason="below threshold", claim_class="B",
-                    findings=["moe-knee-at-192"]))
+    s.record_revert(
+        Recorded(
+            iteration=2,
+            metric=98.0,
+            change="tried X",
+            tier="kernel",
+            reason="below threshold",
+            claim_class="B",
+            findings=["moe-knee-at-192"],
+        )
+    )
     assert s.lessons[-1]["findings"] == ["moe-knee-at-192"]
 
 
@@ -99,6 +112,7 @@ def test_state_roundtrips_new_fields(tmp_path):
 
 
 # ── Loop parsing ────────────────────────────────────────────────────────────
+
 
 def test_extract_class_variants():
     assert _extract_class("CLASS: A\nDONE: x") == "A"
@@ -149,9 +163,7 @@ def test_critic_defaults_to_upholding_the_gate():
 
 
 def test_critic_can_downgrade():
-    decision, reason = _parse_critic_decision(
-        "DECISION: REVERT\nREASON: class A claimed but no defect shown"
-    )
+    decision, reason = _parse_critic_decision("DECISION: REVERT\nREASON: class A claimed but no defect shown")
     assert decision == "REVERT"
     assert "no defect" in reason
 
@@ -164,8 +176,14 @@ def test_critic_keep_is_read_as_uphold():
 
 def test_critic_markdown_around_the_verdict_is_not_part_of_it():
     """A bold REVERT once read as no verdict, and the gate's KEEP stood against the critic."""
-    for text in ("**DECISION: REVERT**", "**DECISION:** REVERT", "`DECISION: REVERT`",
-                 "> DECISION: REVERT", "- **Decision**: revert", "## DECISION: REVERT"):
+    for text in (
+        "**DECISION: REVERT**",
+        "**DECISION:** REVERT",
+        "`DECISION: REVERT`",
+        "> DECISION: REVERT",
+        "- **Decision**: revert",
+        "## DECISION: REVERT",
+    ):
         decision, _ = _parse_critic_decision(f"The bench is agent-reported.\n\n{text}\n**REASON:** no request counts**")
         assert decision == "REVERT", text
     _, reason = _parse_critic_decision("**DECISION: REVERT**\n**REASON:** no request counts**")
@@ -177,15 +195,16 @@ def test_critic_last_verdict_wins_and_silence_is_said():
     assert decision == "REVERT"
     decision, reason = _parse_critic_decision("I would have reverted it, but here is no verdict line.")
     assert decision == "UPHOLD" and "no DECISION line" in reason
-    assert _parse_critic_decision("DECISION: REVERTED as noise")[0] == "UPHOLD"   # not a verdict token
+    assert _parse_critic_decision("DECISION: REVERTED as noise")[0] == "UPHOLD"  # not a verdict token
 
 
 # ── Ledger persistence ──────────────────────────────────────────────────────
 
+
 def _campaign(tmp_path, config=None):
     import types
-    return types.SimpleNamespace(session_root=tmp_path,
-                                 config=config or {"image": "v1", "concurrency": 32})
+
+    return types.SimpleNamespace(session_root=tmp_path, config=config or {"image": "v1", "concurrency": 32})
 
 
 def test_persist_findings_stamps_iteration_and_fingerprint(tmp_path):
@@ -209,6 +228,7 @@ def test_persist_findings_stamps_iteration_and_fingerprint(tmp_path):
 
 def test_persist_findings_is_a_noop_without_records(tmp_path):
     from arbor.policy.claude_loop import _persist_findings
+
     assert _persist_findings(_campaign(tmp_path), "DONE: nothing learned", 1) == []
     assert not (tmp_path / "ledger.jsonl").exists()
 
@@ -221,7 +241,16 @@ def test_findings_survive_a_reject(tmp_path):
     out = 'LEDGER: {"id":"moe-knee","type":"FACT","claim":"knee at M=192"}\nDONE: tried X\n'
     ids = _persist_findings(_campaign(tmp_path), out, iteration=3)
     s = CampaignState()
-    s.record_revert(Recorded(iteration=3, metric=98.0, change="tried X", tier="kernel",
-                    reason="below threshold", claim_class="B", findings=ids))
+    s.record_revert(
+        Recorded(
+            iteration=3,
+            metric=98.0,
+            change="tried X",
+            tier="kernel",
+            reason="below threshold",
+            claim_class="B",
+            findings=ids,
+        )
+    )
     assert ledger.load(ledger.ledger_path(tmp_path))[0].id == "moe-knee"
     assert s.lessons[-1]["findings"] == ["moe-knee"]

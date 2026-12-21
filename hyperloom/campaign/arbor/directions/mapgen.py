@@ -52,16 +52,24 @@ FAMILIES: tuple[tuple[str, str], ...] = (
     ("collectives", r"nccl|rccl|all_?reduce|all_?gather|reduce_?scatter|all_?to_?all|cross_?device"),
     ("linear attention", r"gdn|gated_delta|delta_rule|causal_conv1d|conv1d|mamba|linear[ _-]attention"),
     ("moe", r"moe|expert|router|gating|topk_?softmax|softmax_?topk"),
-    ("attention", r"attn|attention|paged_attention|\bpa_|\bmla\b|\bmha\b|flash|ll4mi"
-                  r"|reshape_and_cache|^_fwd_kernel"),
-    ("gemm", r"gemm|matmul|blockscale|a8w8|a16w16|qkv_proj|o_proj|gate_up|down_proj|split-?k|\bck\b"
-             r"|hipblaslt|aten::(?:addmm|bmm|mm)\b|^cijk_|wvsplitk|parallellinear"),
+    (
+        "attention",
+        r"attn|attention|paged_attention|\bpa_|\bmla\b|\bmha\b|flash|ll4mi"
+        r"|reshape_and_cache|^_fwd_kernel",
+    ),
+    (
+        "gemm",
+        r"gemm|matmul|blockscale|a8w8|a16w16|qkv_proj|o_proj|gate_up|down_proj|split-?k|\bck\b"
+        r"|hipblaslt|aten::(?:addmm|bmm|mm)\b|^cijk_|wvsplitk|parallellinear",
+    ),
     ("norm", r"rmsnorm|layernorm|qk-?norm|\bnorm\b"),
     ("rope", r"rope|rotary"),
     ("activation", r"silu|gelu|swiglu|_and_mul|activation"),
     ("sampling", r"sampl|logits"),
     ("elementwise", r"elementwise|residual"),
 )
+
+
 def _boundaries(pat: str) -> str:
     """MB's pattern with each ``\\b`` read as an alphanumeric boundary. Op names join words with
     ``_``, which ``\\b`` counts as part of a word: in MB ``\\bmla\\b`` misses ``mla_decode_fwd``."""
@@ -73,19 +81,31 @@ _FAMILY_RES = tuple((name, re.compile(_boundaries(pat), re.IGNORECASE)) for name
 
 # Each family's direction, framed as the roadmap frames that gap: (id, title).
 TEMPLATE: dict[str, tuple[str, str]] = {
-    "attention": ("m-attn", "Attention: the kernel each served shape dispatches, prefill and decode, "
-                            "and the metadata it builds per step"),
-    "linear attention": ("m-linattn", "Linear attention: the recurrent and conv kernels on the decode "
-                                      "path, and their state layout"),
-    "moe": ("m-moe", "MoE: expert GEMMs in the checkpoint's own datatype, routing and top-k, and TP "
-                     "against EP for the served batches"),
-    "gemm": ("m-gemm", "Dense GEMMs: tuned kernels for the served shapes, the scale layout, and no "
-                       "silent fallback"),
-    "small": ("m-fuse", "Small kernels: norm, RoPE, activation and elementwise folded into their "
-                        "producers, fewer launches at small batch"),
+    "attention": (
+        "m-attn",
+        "Attention: the kernel each served shape dispatches, prefill and decode, and the metadata it builds per step",
+    ),
+    "linear attention": (
+        "m-linattn",
+        "Linear attention: the recurrent and conv kernels on the decode path, and their state layout",
+    ),
+    "moe": (
+        "m-moe",
+        "MoE: expert GEMMs in the checkpoint's own datatype, routing and top-k, and TP "
+        "against EP for the served batches",
+    ),
+    "gemm": ("m-gemm", "Dense GEMMs: tuned kernels for the served shapes, the scale layout, and no silent fallback"),
+    "small": (
+        "m-fuse",
+        "Small kernels: norm, RoPE, activation and elementwise folded into their "
+        "producers, fewer launches at small batch",
+    ),
     "sampling": ("m-sampling", "Sampling and logits: the path after the forward pass"),
-    "collectives": ("m-comm", "Collectives: all-reduce, all-gather and reduce-scatter on the custom "
-                              "paths, overlapped or fused with their neighbours"),
+    "collectives": (
+        "m-comm",
+        "Collectives: all-reduce, all-gather and reduce-scatter on the custom "
+        "paths, overlapped or fused with their neighbours",
+    ),
 }
 SMALL = ("norm", "rope", "activation", "elementwise")
 
@@ -120,12 +140,13 @@ def read_shares(profile: dict) -> dict[str, float]:
     shares = profile.get("shares") if isinstance(profile, dict) else None
     if not isinstance(shares, dict) or not shares:
         raise ValueError("the profile has no shares")
-    vals = {str(k): float(v) for k, v in shares.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+    vals = {
+        str(k): float(v) for k, v in shares.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    }
     if not vals:
         raise ValueError("the profile's shares are not positive numbers")
     unit = str(profile.get("unit") or "").lower()
-    if unit != "percent" and sum(vals.values()) <= 1.5:    # fractions of the whole
+    if unit != "percent" and sum(vals.values()) <= 1.5:  # fractions of the whole
         vals = {k: v * _HUNDRED_PCT for k, v in vals.items()}
     return vals
 
@@ -152,33 +173,48 @@ def generate(profile: dict, min_share: float = DEFAULT_MIN_SHARE) -> tuple[list[
         did, title = TEMPLATE[g]
         top = sorted(groups[g], key=lambda o: -o[1])[:3]
         ceiling = amdahl_ceiling_pct(totals[g])
-        directions.append({
-            "id": did, "kind": "increment", "title": title, "status": "open", "rank": rank,
-            "ceiling": "unbounded" if ceiling == float("inf") else f"<= {ceiling:.0f}% (Amdahl)",
-            "why": (f"root profile ({source}): {totals[g]:.1f} % of GPU time in {len(groups[g])} ops; "
-                    f"largest {', '.join(f'{o} {p:.1f} %' for o, p in top)}")[:400],
-            # The family's ops, as the profile names them, largest first: a host matches them exactly.
-            "ops": [o for o, _ in sorted(groups[g], key=lambda o: -o[1])][:MAX_OPS],
-        })
+        directions.append(
+            {
+                "id": did,
+                "kind": "increment",
+                "title": title,
+                "status": "open",
+                "rank": rank,
+                "ceiling": "unbounded" if ceiling == float("inf") else f"<= {ceiling:.0f}% (Amdahl)",
+                "why": (
+                    f"root profile ({source}): {totals[g]:.1f} % of GPU time in {len(groups[g])} ops; "
+                    f"largest {', '.join(f'{o} {p:.1f} %' for o, p in top)}"
+                )[:400],
+                # The family's ops, as the profile names them, largest first: a host matches them exactly.
+                "ops": [o for o, _ in sorted(groups[g], key=lambda o: -o[1])][:MAX_OPS],
+            }
+        )
     return directions, {"groups": totals, "unmapped": sorted(unmapped, key=lambda o: -o[1])}
 
 
 def parser():
     """``python3 -m arbor.directions generate``'s parser, built without parsing (arbor/cli/payload.py)."""
     import argparse
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.directions generate",
-                                 description="A directions map from a host's root profile, with a "
-                                             "serving roadmap as the template.")
+
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.directions generate",
+        description="A directions map from a host's root profile, with a serving roadmap as the template.",
+    )
     ap.add_argument("--profile", required=True, help="the root profile: {unit, shares: {op: share}}")
-    ap.add_argument("--out", required=True, help="the map to write: {\"directions\": [...]}")
-    ap.add_argument("--min-share", type=float, default=DEFAULT_MIN_SHARE,
-                    help=f"leave out an op family under this percent of GPU time ({DEFAULT_MIN_SHARE:g})")
+    ap.add_argument("--out", required=True, help='the map to write: {"directions": [...]}')
+    ap.add_argument(
+        "--min-share",
+        type=float,
+        default=DEFAULT_MIN_SHARE,
+        help=f"leave out an op family under this percent of GPU time ({DEFAULT_MIN_SHARE:g})",
+    )
     return ap
 
 
 def main(argv: list[str]) -> int:
     from arbor import component
     from arbor.directions import _entry
+
     try:
         args = parser().parse_args(argv)
     except SystemExit as exc:
@@ -189,7 +225,7 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"{args.profile}: no map generated: {exc}", file=sys.stderr)
         return 1
-    for d in directions:                         # each must be a direction and a plan Arbor accepts
+    for d in directions:  # each must be a direction and a plan Arbor accepts
         _, err = _entry(d, listed=True)
         if err:
             print(f"generated an invalid direction: {err}", file=sys.stderr)
@@ -205,8 +241,11 @@ def main(argv: list[str]) -> int:
         print(f"{d['rank']}. {d['id']}: {summary['groups'][_group_of(d['id'])]:.1f} %, ceiling {d['ceiling']}")
     if summary["unmapped"]:
         rest = sum(p for _, p in summary["unmapped"])
-        print(f"({len(summary['unmapped'])} ops in no family, {rest:.1f} %: "
-              + ", ".join(o for o, _ in summary["unmapped"][:5]) + ")")
+        print(
+            f"({len(summary['unmapped'])} ops in no family, {rest:.1f} %: "
+            + ", ".join(o for o, _ in summary["unmapped"][:5])
+            + ")"
+        )
     return 0
 
 

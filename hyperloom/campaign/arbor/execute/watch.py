@@ -50,12 +50,15 @@ def start_warnings(config: dict) -> list[str]:
     """What a start can say of the tools the host side starts by name: a campaign that serves (its config names a
     port) asks its server's health with ``curl`` from here."""
     if config.get("port") and shutil.which(_CURL) is None:
-        return [f"`{_CURL}` cannot be started on this host (none that can be run is on its PATH): the harness asks "
-                "a server's health with it from here, and without it no server is seen as healthy"]
+        return [
+            f"`{_CURL}` cannot be started on this host (none that can be run is on its PATH): the harness asks "
+            "a server's health with it from here, and without it no server is seen as healthy"
+        ]
     return []
 
 
 # ── Status snapshot ──────────────────────────────────────────────────────────
+
 
 def tail_log(log_path: str, container: str | None = None, n: int = 8) -> str:
     """Last N lines of a log file, from host or inside a container."""
@@ -63,7 +66,9 @@ def tail_log(log_path: str, container: str | None = None, n: int = 8) -> str:
         try:
             r = subprocess.run(
                 ["docker", "exec", container, "tail", f"-{n}", log_path],
-                capture_output=True, text=True, timeout=CALL_S,
+                capture_output=True,
+                text=True,
+                timeout=CALL_S,
             )
         except subprocess.TimeoutExpired:
             return "(the log could not be read in time)"
@@ -80,7 +85,8 @@ def check_http(url: str, timeout: int = 3) -> bool:
     try:
         r = subprocess.run(
             [_CURL, "-sf", "--max-time", str(timeout), url],
-            capture_output=True, timeout=timeout + 10,
+            capture_output=True,
+            timeout=timeout + 10,
         )
     except subprocess.TimeoutExpired:
         return False
@@ -126,6 +132,7 @@ def physical_gpu_ids(gpu_ids, env=None) -> list[int] | None:
     if ids is None:
         return None
     import os
+
     env = os.environ if env is None else env
     outer = _mask(env, "ROCR_VISIBLE_DEVICES")
     inner = _mask(env, "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
@@ -133,8 +140,7 @@ def physical_gpu_ids(gpu_ids, env=None) -> list[int] | None:
         return ids
     if outer is False or inner is False:
         return None
-    visible = outer if inner is None else (inner if outer is None else
-                                           [outer[i] for i in inner if 0 <= i < len(outer)])
+    visible = outer if inner is None else (inner if outer is None else [outer[i] for i in inner if 0 <= i < len(outer)])
     if all(i in visible for i in ids):
         return ids
     if all(0 <= i < len(visible) for i in ids):
@@ -186,7 +192,7 @@ def rocr_card_order(*, run=None) -> list[int] | None:
         rows = json.loads(r.stdout)
         seen = [(_card_number(row["node_id"]), _card_number(row["gpu"])) for row in rows]
         if any(n is None or g is None for n, g in seen):
-            seen = []       # a number that is not one names no node and no card
+            seen = []  # a number that is not one names no node and no card
         # A node number twice, or a card twice, is a listing this cannot order: better no answer than a
         # confident wrong one, since every caller falls back to the number as given.
         if seen and len({n for n, _ in seen}) == len(seen) and len({g for _, g in seen}) == len(seen):
@@ -217,7 +223,7 @@ def campaign_cards(gpu_ids, env=None, *, run=None) -> list[int] | None:
     try:
         return [order[d] for d in through_masks]
     except IndexError:
-        return None          # a device number no card answers to is not a card to read
+        return None  # a device number no card answers to is not a card to read
 
 
 def gpu_vram_used(gpu_ids: list[int] | str | None = None) -> dict[int, int]:
@@ -276,6 +282,7 @@ def report(
 
 # ── WatchGuard — protected cron state ────────────────────────────────────────
 
+
 class WatchGuard:
     """Tracks an active watcher cron. The cron MUST NOT be deleted externally.
 
@@ -294,11 +301,16 @@ class WatchGuard:
         """Record that a watcher cron is active. Call immediately after CronCreate."""
         p = Path(session_dir) / cls.GUARD_FILE
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({
-            "cron_id": cron_id,
-            "label": label,
-            "started_at": time.time(),
-        }, indent=2))
+        p.write_text(
+            json.dumps(
+                {
+                    "cron_id": cron_id,
+                    "label": label,
+                    "started_at": time.time(),
+                },
+                indent=2,
+            )
+        )
 
     @classmethod
     def is_active(cls, session_dir: str | Path) -> bool:

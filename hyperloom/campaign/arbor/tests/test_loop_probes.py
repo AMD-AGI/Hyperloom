@@ -34,6 +34,7 @@ def _answers(monkeypatch, codes: list[int]) -> list[list[str]]:
         assert kw.get("timeout"), "every probe is bounded"
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, codes.pop(0), stdout="200", stderr="")
+
     monkeypatch.setattr(subprocess, "run", run)
     return calls
 
@@ -51,12 +52,15 @@ def test_a_port_nothing_listens_on_here_is_asked_inside_the_container(monkeypatc
     assert calls == [["curl", "-sf", URL], ["docker", "exec", "c", "curl", "-sf", URL]]
 
 
-@pytest.mark.parametrize("container, code", [
-    ("c", 22),        # the server answered with an error: an answer
-    ("c", 28),        # the server took the connection and did not answer in time: the wait is not doubled
-    (HOST, 7),        # no container to ask inside
-    ("", 7),
-])
+@pytest.mark.parametrize(
+    "container, code",
+    [
+        ("c", 22),  # the server answered with an error: an answer
+        ("c", 28),  # the server took the connection and did not answer in time: the wait is not doubled
+        (HOST, 7),  # no container to ask inside
+        ("", 7),
+    ],
+)
 def test_any_other_answer_here_is_final(monkeypatch, container, code):
     calls = _answers(monkeypatch, [code])
     assert claude_loop._curl({"docker_container": container}, ["-sf", URL], 5).returncode == code
@@ -71,11 +75,19 @@ def test_the_server_prompt_says_how_to_reach_a_server_that_answers_only_inside_i
     assert claude_loop._server_ready_steps({}, 8006) == claude_loop._server_ready_steps({}, 8006, HOST)
 
 
-@pytest.mark.parametrize("value, word", [
-    ("8006", '"8006"'), ("a b", '"a b"'), (5, '"5"'), ("", '""'),
-    ('{"name": "hicache"}', shlex.quote('{"name": "hicache"}')), ("$HOME", "'$HOME'"), ("a`b", "'a`b'"),
-    ("a\\b", shlex.quote("a\\b")),
-])
+@pytest.mark.parametrize(
+    "value, word",
+    [
+        ("8006", '"8006"'),
+        ("a b", '"a b"'),
+        (5, '"5"'),
+        ("", '""'),
+        ('{"name": "hicache"}', shlex.quote('{"name": "hicache"}')),
+        ("$HOME", "'$HOME'"),
+        ("a`b", "'a`b'"),
+        ("a\\b", shlex.quote("a\\b")),
+    ],
+)
 def test_a_bench_env_value_keeps_its_double_quotes_unless_they_cannot_hold_it(value, word):
     assert claude_loop._dq(value) == word
     assert shlex.split(f"K={word}") == [f"K={value}"], "the shell reads the value back as it is"
@@ -89,8 +101,10 @@ def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "graphify-out").mkdir(parents=True)
     (repo / "a.py").write_text("x = 1\n")
-    for args in (("init", "-q"), ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m",
-                                  "start")):
+    for args in (
+        ("init", "-q"),
+        ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start"),
+    ):
         _git(repo, *args)
     return repo
 
@@ -100,7 +114,7 @@ def _tool(tmp_path: Path, monkeypatch, code: int = 0) -> Path:
     log = tmp_path / "graphify.log"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "graphify").write_text(f"#!/bin/sh\necho \"$PWD $*\" >> {shlex.quote(str(log))}\nexit {code}\n")
+    (bin_dir / "graphify").write_text(f'#!/bin/sh\necho "$PWD $*" >> {shlex.quote(str(log))}\nexit {code}\n')
     (bin_dir / "graphify").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     return log
@@ -145,11 +159,13 @@ def test_the_loop_updates_graphs_only_for_a_pack_that_has_them(monkeypatch):
     marks: list = []
     monkeypatch.setattr(claude_loop.component, "phase", lambda name, cap=None, **_kw: marks.append((name, cap)))
     claude_loop._update_graphs(SimpleNamespace(pack=SimpleNamespace(graphs={"a": "/g"})), HOST, "before")
-    assert marks == [("agent", workspace.graphs_bound({"a": "/g"}) + claude_loop.GRAPHS_MARGIN_S)], \
+    assert marks == [("agent", workspace.graphs_bound({"a": "/g"}) + claude_loop.GRAPHS_MARGIN_S)], (
         "the heartbeat's phase is the agent's, with the updates' bound: no name of its own"
+    )
 
     def broken(container, graphs):
         raise RuntimeError("the tool broke")
+
     monkeypatch.setattr(workspace, "update_graphs", broken)
     claude_loop._update_graphs(SimpleNamespace(pack=SimpleNamespace(graphs={"a": "/g"})), HOST, "before")
 

@@ -97,8 +97,14 @@ _PLAIN = frozenset({"http", "https", "ssh", "git", "file", "www"})
 def _configured_ssh(cwd: Path, env: dict) -> bool:
     """Whether git config names an ssh command of its own (``core.sshCommand``), here or globally."""
     try:
-        r = subprocess.run([_GIT, "config", "--get", "core.sshCommand"], cwd=cwd, capture_output=True, text=True,
-                           timeout=GIT_TIMEOUT_S, env=env)
+        r = subprocess.run(
+            [_GIT, "config", "--get", "core.sshCommand"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+            env=env,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return bool(r.stdout.strip())
@@ -130,19 +136,20 @@ def _run(argv: list[str], cwd: Path, env: dict, limit: float) -> tuple[str, str,
     git starts a helper for a remote (``git-remote-https``, ``ssh``) that holds the command's pipes, so with git
     alone stopped the wait would go on until the helper's own connection gave up. Stopped with SIGTERM, as Arbor
     stops everything; a git or a helper that ignores it is not waited on."""
-    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
+    p = subprocess.Popen(
+        argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+    )
     try:
         out, err = p.communicate(timeout=limit)
         return out, err, p.returncode
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGTERM)
-        except (OSError, AttributeError):      # the group is gone, or a platform without process groups
+        except (OSError, AttributeError):  # the group is gone, or a platform without process groups
             p.terminate()
         try:
             p.communicate(timeout=5)
-        except subprocess.TimeoutExpired:      # it ignored the signal, or something outside the group holds a pipe
+        except subprocess.TimeoutExpired:  # it ignored the signal, or something outside the group holds a pipe
             pass
         return "", "", None
 
@@ -165,14 +172,17 @@ def _address(source, url: str | None) -> tuple[str, str, dict[str, str]]:
     (what was given, what is fetched, what each variable held). A variable that is not set, or a ``$`` in any other
     form, is a ``SyncError``."""
     from arbor.knowledge.registry import VAR_RE
+
     given = url or source.url
     if "$" in VAR_RE.sub("", given):
         raise SyncError(f"{source.id}: a url names a variable as ${{NAME}}: {given}")
     names = [m.group(1) for m in VAR_RE.finditer(given)]
     missing = [n for n in names if not os.environ.get(n)]
     if missing:
-        raise SyncError(f"{source.id}: {', '.join('${' + n + '}' for n in missing)} in its url "
-                        f"{'is' if len(missing) == 1 else 'are'} not set here")
+        raise SyncError(
+            f"{source.id}: {', '.join('${' + n + '}' for n in missing)} in its url "
+            f"{'is' if len(missing) == 1 else 'are'} not set here"
+        )
     return given, VAR_RE.sub(lambda m: os.environ[m.group(1)], given), {n: os.environ[n] for n in names}
 
 
@@ -187,6 +197,7 @@ def _hide(text: str, given: str, where: str, held: dict[str, str]) -> str:
     piece under four characters, a plain word (``https``), or one that is in the registry's own text is left alone. A
     url that does not parse still has its whole and its values hidden."""
     from urllib.parse import quote, unquote, urlsplit
+
     owned: dict[str, str] = {}
 
     def own(piece: str, name: str) -> None:
@@ -200,8 +211,14 @@ def _hide(text: str, given: str, where: str, held: dict[str, str]) -> str:
     pieces = [where, where.split("://", 1)[-1]]
     try:
         parts = urlsplit(where if "://" in where else "ssh://" + where.replace(":", "/", 1))
-        pieces += [parts.netloc, parts.netloc.rpartition("@")[-1], parts.hostname or "", parts.username or "",
-                   parts.password or "", parts.path]
+        pieces += [
+            parts.netloc,
+            parts.netloc.rpartition("@")[-1],
+            parts.hostname or "",
+            parts.username or "",
+            parts.password or "",
+            parts.path,
+        ]
     except ValueError:
         pass
     for piece in pieces:
@@ -244,8 +261,9 @@ def _fetch(source, dest: Path, url: str | None = None) -> None:
     finally:
         shutil.rmtree(dest / GIT_DIR, ignore_errors=True)
     if (dest / GIT_DIR).exists():
-        raise SyncError(f"{source.id}: the repository git made in {dest} could not be removed: it holds the address "
-                        "it fetched from")
+        raise SyncError(
+            f"{source.id}: the repository git made in {dest} could not be removed: it holds the address it fetched from"
+        )
     if got != source.commit:
         raise SyncError(f"{source.id}: fetched {got}, pinned {source.commit}")
 
@@ -253,7 +271,9 @@ def _fetch(source, dest: Path, url: str | None = None) -> None:
 def shape(source) -> str:
     """What the manifest records of how a source is read: its adapter, ``paths`` and ``exclude``, as a digest. A change
     rebuilds the index at the same pin (a ``dir`` source's pin, the digest of its pages, moves by itself)."""
-    return hashlib.sha256(json.dumps([source.adapter, list(source.paths), list(source.exclude)]).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([source.adapter, list(source.paths), list(source.exclude)]).encode()).hexdigest()[
+        :12
+    ]
 
 
 def _pin(source, arbor_root: Path | None, adapter) -> str:
@@ -299,7 +319,7 @@ def sync(source, arbor_root: Path | None = None, url: str | None = None, force: 
     fixes, fixes_sha = corrections(source, arbor_root)
     fresh = manifest.get("index_version") != index.VERSION or force
     if source.kind == KIND_GIT and manifest.get("paths") != list(source.paths):
-        fresh = True                                        # a sparse checkout holds only its paths: fetch again
+        fresh = True  # a sparse checkout holds only its paths: fetch again
     if fresh or manifest.get("stale", "") != fixes_sha or manifest.get("shape") != shape(source):
         if fresh:
             _start_over(source, where, url)
@@ -309,11 +329,23 @@ def sync(source, arbor_root: Path | None = None, url: str | None = None, force: 
         chunks = [c for page in pages for c in adapter.chunks(page)]
         caveats = stale.apply(chunks, fixes)
         n = index.build(where / index.FILE, chunks, source.id, pin)
-        manifest = {"id": source.id, "kind": source.kind, "pin": pin, "adapter": source.adapter,
-                    "paths": list(source.paths), "exclude": list(source.exclude), "shape": shape(source),
-                    "pages_root": str(pages_at), "pages": len(pages), "chunks": n, "trust": source.trust,
-                    "stale": fixes_sha, "caveats": caveats, "index_version": index.VERSION,
-                    "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        manifest = {
+            "id": source.id,
+            "kind": source.kind,
+            "pin": pin,
+            "adapter": source.adapter,
+            "paths": list(source.paths),
+            "exclude": list(source.exclude),
+            "shape": shape(source),
+            "pages_root": str(pages_at),
+            "pages": len(pages),
+            "chunks": n,
+            "trust": source.trust,
+            "stale": fixes_sha,
+            "caveats": caveats,
+            "index_version": index.VERSION,
+            "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     elif source.kind != KIND_GIT and manifest.get("pages_root") != str(pages_root(source, arbor_root)):
         # The same pages (the pin is their digest) in another checkout: read them in this one, the checkout that
@@ -329,6 +361,7 @@ def sync_campaign(config: dict, arbor_root: Path | None = None, log=print, regis
     """Sync the sources a campaign's config selects, at the start of a campaign that loads ``knowledge:search``; the
     manifests synced. A source that fails is logged and left out: the verbs then say it was not searched."""
     from arbor.knowledge import registry
+
     sources, problems = registry.resolve(config, registry_path)
     for p in problems:
         log(f"[arbor] knowledge: registry: {p}")
@@ -404,13 +437,15 @@ def denials(sources, config: dict | None = None, arbor_root: Path | None = None)
 def _only(source):
     """A ``file`` source seen as a folder holding that one file."""
     from dataclasses import replace
+
     return replace(source, paths=(Path(source.path).name,), exclude=())
 
 
 def combined(manifests: list[dict]) -> Path:
     """The index over these sources at these pins, built from theirs the first time it is asked for."""
-    key = hashlib.sha256("\n".join(sorted(f"{m['id']}@{m['pin']}+{m.get('stale', '')}+{m.get('shape', '')}"
-                                          for m in manifests)).encode()).hexdigest()[:16]
+    key = hashlib.sha256(
+        "\n".join(sorted(f"{m['id']}@{m['pin']}+{m.get('stale', '')}+{m.get('shape', '')}" for m in manifests)).encode()
+    ).hexdigest()[:16]
     path = root() / "combined" / f"{key}-v{index.VERSION}.sqlite"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -432,7 +467,7 @@ def current(source) -> dict | None:
     except (OSError, ValueError):
         return None
     if manifest.get("index_version") != index.VERSION:
-        return None                   # built by an older index: sync rebuilds it
+        return None  # built by an older index: sync rebuilds it
     return manifest if (Path(manifest.get("dir", "")) / index.FILE).is_file() else None
 
 
@@ -453,7 +488,7 @@ def check(source, arbor_root: Path | None = None) -> list[str]:
     f = _stale_file(source, arbor_root)
     if (hashlib.sha256(f.read_bytes()).hexdigest() if f and f.is_file() else "") != m.get("stale", ""):
         return [f"{source.id}: its corrections ({source.stale or 'none'}) changed since it was synced"]
-    if "shape" in m and m["shape"] != shape(source):          # a cache from before shapes were recorded: its next sync
+    if "shape" in m and m["shape"] != shape(source):  # a cache from before shapes were recorded: its next sync
         return [f"{source.id}: its adapter, paths or exclude changed since it was synced (sync again)"]
     if not m.get("chunks"):
         return [f"{source.id}: its index is empty"]

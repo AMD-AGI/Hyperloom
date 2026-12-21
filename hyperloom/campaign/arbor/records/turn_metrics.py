@@ -58,11 +58,19 @@ _SUFFIX = re.compile(r"\[[^\]]*\]$")
 UNKNOWN_MODEL = "unknown"
 #: The subtype of the message the CLI writes when it compacts the context.
 COMPACTED = "compact_boundary"
-_USAGE = ((_INPUT_TOKENS, "inputTokens"), ("output_tokens", "outputTokens"),
-          ("cache_read_tokens", "cacheReadInputTokens"), ("cache_creation_tokens", "cacheCreationInputTokens"))
+_USAGE = (
+    (_INPUT_TOKENS, "inputTokens"),
+    ("output_tokens", "outputTokens"),
+    ("cache_read_tokens", "cacheReadInputTokens"),
+    ("cache_creation_tokens", "cacheCreationInputTokens"),
+)
 #: An assistant message's usage keys, by the metric's part.
-_MESSAGE = {"input_tokens": _INPUT_TOKENS, "output_tokens": "output_tokens",
-            "cache_read_tokens": "cache_read_input_tokens", "cache_creation_tokens": "cache_creation_input_tokens"}
+_MESSAGE = {
+    "input_tokens": _INPUT_TOKENS,
+    "output_tokens": "output_tokens",
+    "cache_read_tokens": "cache_read_input_tokens",
+    "cache_creation_tokens": "cache_creation_input_tokens",
+}
 
 #: Where the running turns' metrics go: ``{"session": <dir>, "iteration": <n or None>}``; None: nowhere.
 _TO: dict | None = None
@@ -113,20 +121,20 @@ class Meter:
 
     def __init__(self, label: str):
         self.label, self.began, self.starts = str(label), time.monotonic(), 0
-        self.calls: dict = {}            # this start's: message id -> (usage, own, model)
-        self.all_calls = 0               # every start's model calls
+        self.calls: dict = {}  # this start's: message id -> (usage, own, model)
+        self.all_calls = 0  # every start's model calls
         self.by_model: dict[str, dict[str, float]] = {}
         self.api_s, self.compactions = 0.0, 0
         self.peak, self.peak_model, self.final = 0.0, None, 0.0
         self.windows: dict[str, float] = {}
         self.model, self.cli = None, None
-        self.seen: set[str] = set()      # every model a message of the turn named, its sub-agents' included
+        self.seen: set[str] = set()  # every model a message of the turn named, its sub-agents' included
         # This start's account so far: its latest result's per-model totals and API milliseconds (each result says
         # the start's whole), and the sum of the plain usage of its results (each says its own stop's).
         self.start_models: dict[str, dict[str, float]] | None = None
         self.start_plain: dict[str, float] = {}
         self.start_api_ms = 0.0
-        self.said = account.Said(self.label)     # what the turn says (arbor/records/account.py)
+        self.said = account.Said(self.label)  # what the turn says (arbor/records/account.py)
         # An exception a caller was already handling when the turn began is not what ends the turn (``end``).
         self.outer = sys.exc_info()[1]
 
@@ -161,7 +169,7 @@ class Meter:
         if subtype == COMPACTED:
             self.compactions += 1
             return
-        if hasattr(message, "num_turns") or hasattr(message, "duration_api_ms"):     # the start's result
+        if hasattr(message, "num_turns") or hasattr(message, "duration_api_ms"):  # the start's result
             # The start's totals so far, which a later result of the same start says again, and larger: the
             # latest stands for the start (``_close_start`` folds it), and nothing is added here.
             self.start_api_ms = _number(getattr(message, "duration_api_ms", 0))
@@ -173,7 +181,7 @@ class Meter:
                         self._totals(latest, self._model(str(model)), row)
                 self.start_models = latest
             elif isinstance(getattr(message, "usage", None), dict) and message.usage:
-                for part, key in _MESSAGE.items():                 # this stop's own, so summed over the start's
+                for part, key in _MESSAGE.items():  # this stop's own, so summed over the start's
                     self.start_plain[part] = self.start_plain.get(part, 0.0) + _number(message.usage.get(key))
             return
         self._called(message)
@@ -202,8 +210,9 @@ class Meter:
         key = getattr(message, "message_id", None) or f"#{len(self.calls)}"
         self.calls[key] = (usage, own, model)
         if own and usage:
-            context = sum(_number(usage.get(k)) for k in (_INPUT_TOKENS, "cache_read_input_tokens",
-                                                          "cache_creation_input_tokens"))
+            context = sum(
+                _number(usage.get(k)) for k in (_INPUT_TOKENS, "cache_read_input_tokens", "cache_creation_input_tokens")
+            )
             self.final = context
             if context > self.peak:
                 self.peak, self.peak_model = context, model
@@ -239,15 +248,19 @@ class Meter:
             labels = {**base, "model": model}
             out += [(f"agent.turn.{part}", int(used.get(part, 0.0)), labels) for part, _key in _USAGE]
         turn = {**base, "model": main}
-        out += [("agent.turn.calls_count", self.all_calls, turn),
-                ("agent.turn.starts_count", self.starts, turn),
-                ("agent.turn.wall_s", round(time.monotonic() - self.began, 1), turn),
-                ("agent.turn.api_s", round(self.api_s, 1), turn),
-                ("agent.context.compactions_count", self.compactions, turn)]
+        out += [
+            ("agent.turn.calls_count", self.all_calls, turn),
+            ("agent.turn.starts_count", self.starts, turn),
+            ("agent.turn.wall_s", round(time.monotonic() - self.began, 1), turn),
+            ("agent.turn.api_s", round(self.api_s, 1), turn),
+            ("agent.context.compactions_count", self.compactions, turn),
+        ]
         if self.peak:
             context = {**base, "model": self.peak_model or main}
-            out += [("agent.context.peak_tokens", int(self.peak), context),
-                    ("agent.context.final_tokens", int(self.final), context)]
+            out += [
+                ("agent.context.peak_tokens", int(self.peak), context),
+                ("agent.context.final_tokens", int(self.final), context),
+            ]
             window = self.windows.get(self.peak_model or "") or self.windows.get(main or "")
             if window:
                 out.append(("agent.context.peak_pct", round(100.0 * self.peak / window, 1), context))
@@ -257,6 +270,7 @@ class Meter:
         out: list[tuple] = []
         try:
             import claude_agent_sdk
+
             sdk = getattr(claude_agent_sdk, "__version__", None)
         except Exception:  # another backend, or no SDK installed, or one that does not import
             log.debug("the agent SDK's version was not read", exc_info=True)
@@ -267,8 +281,9 @@ class Meter:
             out.append(("agent.cli.version", self.cli, {}))
         if self.model:
             out.append(("agent.model", self.model, {"role": self.label}))
-        out += [("agent.context.window_tokens", int(window), {"model": model})
-                for model, window in self.windows.items()]
+        out += [
+            ("agent.context.window_tokens", int(window), {"model": model}) for model, window in self.windows.items()
+        ]
         return out
 
 

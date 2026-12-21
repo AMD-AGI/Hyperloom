@@ -10,17 +10,20 @@ import subprocess
 
 from arbor.execute import watch
 
-GB = 1024 ** 3
+GB = 1024**3
 SMI = "\n".join(
-    line for gpu, used in ((0, 200), (1, 0), (2, 150), (3, 5))
-    for line in (f"GPU[{gpu}]\t\t: VRAM Total Memory (B): {288 * GB}",
-                 f"GPU[{gpu}]\t\t: VRAM Total Used Memory (B): {used * GB}"))
+    line
+    for gpu, used in ((0, 200), (1, 0), (2, 150), (3, 5))
+    for line in (
+        f"GPU[{gpu}]\t\t: VRAM Total Memory (B): {288 * GB}",
+        f"GPU[{gpu}]\t\t: VRAM Total Used Memory (B): {used * GB}",
+    )
+)
 
 
 def test_a_string_a_list_and_none_read_the_same_cards(monkeypatch):
     """A string reached `int in str` and raised, so S4's server stop crashed the iteration after its gate."""
-    monkeypatch.setattr(watch.subprocess, "run",
-                        lambda argv, **k: subprocess.CompletedProcess(argv, 0, SMI, ""))
+    monkeypatch.setattr(watch.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, SMI, ""))
     assert watch.gpu_vram_used("0,2") == watch.gpu_vram_used([0, 2]) == {0: 200, 2: 150}
     assert watch.gpu_vram_used("0, 1, 2, 3") == {0: 200, 1: 0, 2: 150, 3: 5}
     assert watch.gpu_vram_used(None) == watch.gpu_vram_used("") == {0: 200, 1: 0, 2: 150, 3: 5}
@@ -56,6 +59,7 @@ def test_a_node_without_rocm_smi_gives_no_reading_and_the_stop_goes_on(monkeypat
         if argv[0] == "rocm-smi":
             raise FileNotFoundError(2, "No such file or directory", "rocm-smi")
         return subprocess.CompletedProcess(argv, 0, "", "")
+
     monkeypatch.setattr(watch.subprocess, "run", no_tool)
     monkeypatch.setattr(preflight.subprocess, "run", no_tool)
     monkeypatch.setattr(preflight.time, "sleep", lambda s: None)
@@ -63,30 +67,36 @@ def test_a_node_without_rocm_smi_gives_no_reading_and_the_stop_goes_on(monkeypat
     assert watch.gpu_vram_used([0, 1]) == {}
     preflight.stop_server("box", gpu_ids=[0, 1], graceful_wait=0, vram_check_timeout=0)
     said = [line for line in capsys.readouterr().out.splitlines() if "rocm-smi" in line]
-    assert said == ["[arbor] WARNING: rocm-smi cannot be started on this host (No such file or directory): the "
-                    "cards' memory is not read, and a stopped server's memory is not waited for"], \
-        "once, however many reads"
+    assert said == [
+        "[arbor] WARNING: rocm-smi cannot be started on this host (No such file or directory): the "
+        "cards' memory is not read, and a stopped server's memory is not waited for"
+    ], "once, however many reads"
 
 
 def test_a_tool_that_is_there_and_may_not_be_run_is_said_in_the_error_s_own_words(monkeypatch, capsys):
     """A tool on the PATH that this user may not execute reads the same (no reading), and the line does not say
     it is missing: it gives the error's own words."""
+
     def not_allowed(argv, **kw):
         raise PermissionError(13, "Permission denied", argv[0])
+
     monkeypatch.setattr(watch.subprocess, "run", not_allowed)
     monkeypatch.setattr(watch, "_SAID_MISSING", set())
     assert watch.gpu_vram_used([0]) == {} and watch.check_http("http://localhost:1/health") is False
     said = capsys.readouterr().out.splitlines()
     assert [line.split(": ", 2)[1] for line in said] == [
         "rocm-smi cannot be started on this host (Permission denied)",
-        "curl cannot be started on this host (Permission denied)"]
+        "curl cannot be started on this host (Permission denied)",
+    ]
 
 
 def test_a_host_without_curl_reads_no_health_and_a_start_says_so(monkeypatch, capsys):
     """The same for ``curl``: a probe that could not be asked is not a server that answered no, and it does not
     raise. A campaign that serves is told at its start, once, that this host has no ``curl`` it can run."""
+
     def no_tool(argv, **kw):
         raise FileNotFoundError(2, "No such file or directory", argv[0])
+
     monkeypatch.setattr(watch.subprocess, "run", no_tool)
     monkeypatch.setattr(watch, "_SAID_MISSING", set())
     assert watch.check_http("http://localhost:1/health") is False
@@ -105,15 +115,19 @@ def test_a_host_without_curl_reads_no_health_and_a_start_says_so(monkeypatch, ca
 
 # ── the ROCR device order, which is not the card order ──────────────────────────────────────────────────────────────
 
+
 def _amd_smi_list(rows):
     """A fake ``amd-smi list``: ``rows`` is [(gpu, node_id), ...] in whatever order it prints them.
 
     No ``bdf``: the order does not read one, and formatting an address from the card number made a row a
     fraction could not be built for, so the fraction's test passed whatever the code did."""
+
     def run(argv, **_kw):
         class R:
             stdout = json.dumps([{"gpu": g, "node_id": n} for g, n in rows])
+
         return R()
+
     return run
 
 
@@ -142,16 +156,20 @@ def test_a_node_whose_two_orders_agree_is_unchanged() -> None:
 
 def test_an_order_that_cannot_be_read_leaves_every_caller_as_it_was() -> None:
     """No reading is worse than the one before this: the device number, which is what callers used."""
+
     def no_smi(*_a, **_k):
         raise FileNotFoundError("amd-smi")
+
     assert watch.rocr_card_order(run=no_smi) is None
     assert watch.campaign_cards("0,1", {}, run=no_smi) == watch.physical_gpu_ids("0,1", {}) == [0, 1]
 
 
 def test_an_order_that_cannot_be_read_leaves_a_debug_record_with_the_traceback(caplog) -> None:
     """Why the order was not read is on the debug log, with the traceback: no amd-smi, a timeout, another listing."""
+
     def no_smi(*_a, **_k):
         raise FileNotFoundError("amd-smi")
+
     with caplog.at_level(logging.DEBUG, logger=watch.__name__):
         assert watch.rocr_card_order(run=no_smi) is None
     records = [r for r in caplog.records if r.name == watch.__name__]
@@ -178,6 +196,7 @@ def test_the_lease_still_goes_through_the_masks_first() -> None:
 
 # ── the three readers take the card, and are held to it ─────────────────────────────────────────────────────────────
 
+
 def _order(monkeypatch, order):
     """Give every reader a known device order without a GPU."""
     monkeypatch.setattr(watch, "rocr_card_order", lambda **_kw: order)
@@ -186,6 +205,7 @@ def _order(monkeypatch, order):
 def test_the_declared_cap_is_held_to_the_card_the_lease_runs_on(monkeypatch) -> None:
     """Put back on the device number, this asks amd-smi about cards 0 and 1 while the server runs on 3 and 0."""
     from arbor.measure import host_platform
+
     _order(monkeypatch, [3, 0, 2, 1])
     assert host_platform.gpu_ids_of({"gpu_ids": "0,1"}) == {3, 0}
 
@@ -193,6 +213,7 @@ def test_the_declared_cap_is_held_to_the_card_the_lease_runs_on(monkeypatch) -> 
 def test_the_power_sampler_is_given_the_card_the_server_runs_on(monkeypatch) -> None:
     """The sampler watching an idle card for seven minutes was this: device 0 sampled, card 3 serving."""
     from arbor.execute import bench
+
     _order(monkeypatch, [3, 0, 2, 1])
     assert bench._gpu_ids_env({"gpu_ids": "0"}) == "3"
     assert bench._gpu_ids_env({"gpu_ids": [0, 1]}) == "3,0"
@@ -201,14 +222,13 @@ def test_the_power_sampler_is_given_the_card_the_server_runs_on(monkeypatch) -> 
 def test_the_leases_memory_is_read_from_the_card_not_the_device(monkeypatch) -> None:
     from arbor import component
     from arbor.policy import claude_loop
+
     _order(monkeypatch, [3, 0, 2, 1])
     monkeypatch.setattr(component, "server_on_host", lambda config: True)
     asked: list = []
     monkeypatch.setattr(watch, "gpu_vram_used", lambda ids: asked.append(list(ids)) or {})
     claude_loop._lease_vram({"gpu_ids": "0,1"}, "0,1")
     assert asked == [[3, 0]]
-
-
 
 
 def test_a_fraction_or_a_bool_names_no_node_and_no_card() -> None:
@@ -221,6 +241,7 @@ def test_a_forge_stays_on_the_device_where_an_order_is_read(monkeypatch) -> None
     """Reading the order must not move a forge: placement is the device's, and a change of it wants its own
     reading on more than one node. Nothing else holds this now that the forge says nothing."""
     from arbor import forge
+
     _order(monkeypatch, [2, 0, 3, 1])
     assert forge.physical_card(1, {}, gpu_ids=[0, 1]) == 1
     assert forge.physical_card(1, {"ROCR_VISIBLE_DEVICES": "1,2"}, gpu_ids=[0, 1]) == 2
@@ -233,12 +254,16 @@ def test_a_forge_stays_on_the_device_where_an_order_is_read(monkeypatch) -> None
 def test_the_order_is_asked_of_amd_smi_once_a_process(monkeypatch) -> None:
     """Two amd-smi calls a start is the budget the cards' probe set; one a process is this reader's."""
     calls: list = []
+
     def run(argv, **_kw):
         calls.append(argv)
+
         class R:
             stdout = json.dumps([{"gpu": 0, "node_id": 9}, {"gpu": 1, "node_id": 8}])
+
         return R()
-    monkeypatch.setattr(watch, "_ROCR_ORDER", False)      # as a fresh process has it
+
+    monkeypatch.setattr(watch, "_ROCR_ORDER", False)  # as a fresh process has it
     monkeypatch.setattr(watch.subprocess, "run", run)
     assert watch.rocr_card_order() == [1, 0]
     assert watch.rocr_card_order() == [1, 0]

@@ -52,6 +52,7 @@ def _seconds(b: dict):
 
 # ── the deadline ───────────────────────────────────────────────────────────────
 
+
 def _handoff(b: dict) -> float | None:
     """``component.handoff`` as epoch seconds; None when the block has none, or it does not parse (``config_errors``
     says that)."""
@@ -91,8 +92,10 @@ def _moved_by_message(rec: dict, config_deadline) -> dict | None:
     moved = rec.get("moved") if isinstance(rec.get("moved"), dict) else None
     was_config = moved.get("config_deadline") if moved else None
     same = (was_config is None and config_deadline is None) or (
-        isinstance(was_config, (int, float)) and config_deadline is not None
-        and abs(float(was_config) - config_deadline) <= 1)
+        isinstance(was_config, (int, float))
+        and config_deadline is not None
+        and abs(float(was_config) - config_deadline) <= 1
+    )
     if moved and isinstance(moved.get("epoch"), (int, float)) and same:
         return moved
     return None
@@ -123,9 +126,18 @@ def resolve_deadline(config, session_dir, now: float | None = None) -> dict:
     if moved:
         deadline, source = float(moved["epoch"]), f"message {moved.get('by')} (moved from the config's)"
     was = rec.get("deadline_epoch")
-    out = {"mode": COMPONENT, "host": b.get("host", ""), "keeps": keeps_by(config), "first_start": first,
-           "first_start_iso": iso(first), "deadline_epoch": deadline, "deadline": iso(deadline),
-           "source": source, "config_deadline_epoch": config_deadline, "updated": iso(now)}
+    out = {
+        "mode": COMPONENT,
+        "host": b.get("host", ""),
+        "keeps": keeps_by(config),
+        "first_start": first,
+        "first_start_iso": iso(first),
+        "deadline_epoch": deadline,
+        "deadline": iso(deadline),
+        "source": source,
+        "config_deadline_epoch": config_deadline,
+        "updated": iso(now),
+    }
     if moved:
         out["moved"] = moved
     # The host's hand-off time is this start's own: each job gives its own, and a start without one has none.
@@ -134,8 +146,7 @@ def resolve_deadline(config, session_dir, now: float | None = None) -> dict:
         out["handoff_epoch"], out["handoff"] = handoff, iso(handoff)
     _write_json(session / STATE_FILE, out)
     if isinstance(was, (int, float)) and deadline is not None and abs(float(was) - deadline) > 1:
-        log(f"deadline moved {iso(was)} -> {iso(deadline)} (the config changed; the first start "
-            f"{iso(first)} stands)")
+        log(f"deadline moved {iso(was)} -> {iso(deadline)} (the config changed; the first start {iso(first)} stands)")
     return out
 
 
@@ -147,8 +158,13 @@ def move_deadline(session_dir, epoch: float, by: str, now: float | None = None) 
     rec = _read_json(session / STATE_FILE) or {}
     config_deadline = rec.get("config_deadline_epoch", rec.get("deadline_epoch"))
     now = time.time() if now is None else now
-    rec.update(deadline_epoch=float(epoch), deadline=iso(epoch), source=f"message {by}", updated=iso(now),
-               moved={"epoch": float(epoch), "by": by, "at": iso(now), "config_deadline": config_deadline})
+    rec.update(
+        deadline_epoch=float(epoch),
+        deadline=iso(epoch),
+        source=f"message {by}",
+        updated=iso(now),
+        moved={"epoch": float(epoch), "by": by, "at": iso(now), "config_deadline": config_deadline},
+    )
     _write_json(session / STATE_FILE, rec)
     log(f"deadline moved to {iso(epoch)} by message {by}")
     return rec

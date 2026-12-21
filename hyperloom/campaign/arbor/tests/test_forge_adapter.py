@@ -22,7 +22,7 @@ from arbor.execute.workspace import HOST
 
 ADAPTER = Path(forge.ADAPTER)
 
-FAKE_CLI = r'''
+FAKE_CLI = r"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 
@@ -91,15 +91,15 @@ def main():
 
 if __name__ == "__main__":
     main()
-'''
+"""
 
-DRIVER = '''import sys
+DRIVER = """import sys
 if "--negative-control" in sys.argv:
     print("allclose: False")
     print("SNR: 3.0 dB")
 else:
     print("SNR: 45.0 dB")
-'''
+"""
 
 
 @pytest.fixture
@@ -123,10 +123,29 @@ def world(tmp_path, monkeypatch):
 
     def argv(stage, gate=None):
         item = tmp_path / f"{stage}.json"
-        item.write_text(json.dumps({"id": f"m-attn.{stage.lower()}", "stage": stage, "gate": gate or {
-            "measure": "snr_db", "min": 30, "require": ["negative_control_fired"]}}))
-        return [sys.executable, str(ADAPTER), "--task", str(task), "--workspace", str(ws), "--item", str(item),
-                "--report", str(report), "--minutes", "90"]
+        item.write_text(
+            json.dumps(
+                {
+                    "id": f"m-attn.{stage.lower()}",
+                    "stage": stage,
+                    "gate": gate or {"measure": "snr_db", "min": 30, "require": ["negative_control_fired"]},
+                }
+            )
+        )
+        return [
+            sys.executable,
+            str(ADAPTER),
+            "--task",
+            str(task),
+            "--workspace",
+            str(ws),
+            "--item",
+            str(item),
+            "--report",
+            str(report),
+            "--minutes",
+            "90",
+        ]
 
     def run(stage, gate=None, **more):
         report.unlink(missing_ok=True)
@@ -149,7 +168,7 @@ def test_the_module_looks_for_the_adapter_s_mark_where_the_adapter_writes_it():
 
 def test_the_module_and_the_adapter_agree_on_what_a_task_is(world):
     """``forge.startable`` says before a forge what the adapter would refuse in it (exit 2)."""
-    cite = lambda: {"dir": str(world.task), "artifacts": sorted(p.name for p in world.task.iterdir())}   # noqa: E731
+    cite = lambda: {"dir": str(world.task), "artifacts": sorted(p.name for p in world.task.iterdir())}  # noqa: E731
 
     assert forge.startable({}, world.tmp, cite()) is None and world.run("S2")[0] == 0
     changes = (
@@ -158,7 +177,7 @@ def test_the_module_and_the_adapter_agree_on_what_a_task_is(world):
     )
     for change, why in changes:
         change()
-        shutil.rmtree(world.ws)                      # a fresh workspace: the adapter starts from the task again
+        shutil.rmtree(world.ws)  # a fresh workspace: the adapter starts from the task again
         assert why in forge.startable({}, world.tmp, cite()) and world.run("S2")[0] == 2
 
 
@@ -167,15 +186,36 @@ def test_a_first_call_forges_and_reports_in_the_gate_s_terms(world):
 
     assert rc == 0 and report["stage"] == "S2"
     assert report["measured"] == {
-        "improved": True, "baseline_ms": 4.0, "best_ms": 2.0, "speedup": 2.0, "saved_pct": 50.0, "case_ms.M8": 2.0,
-        "case_speedup.M8": 2.0, "speedup_total": 2.0, "case_speedup_total.M8": 2.0, "correct": True, "snr_db": 41.0,
-        "negative_control_fired": True}
+        "improved": True,
+        "baseline_ms": 4.0,
+        "best_ms": 2.0,
+        "speedup": 2.0,
+        "saved_pct": 50.0,
+        "case_ms.M8": 2.0,
+        "case_speedup.M8": 2.0,
+        "speedup_total": 2.0,
+        "case_speedup_total.M8": 2.0,
+        "correct": True,
+        "snr_db": 41.0,
+        "negative_control_fired": True,
+    }
     assert str(world.ws / "attn_kernel.py") in report["artifacts"] and "kept iteration 1" in report["summary"]
     # One campaign: a fresh one, on a branch of its own, bounded, one lane, with the gate's own threshold.
     (call,) = calls
-    for part in ("--kernel", "--driver", "--git-branch arbor-forge", "--snr-threshold 30", "--lanes 1",
-                 "--no-kb-warmstart", "--no-experience-kb", "--no-profiling",
-                 "--max-hours 1.50", "--deadline-unix", "--session-timeout-sec 3600", "--program-md-file"):
+    for part in (
+        "--kernel",
+        "--driver",
+        "--git-branch arbor-forge",
+        "--snr-threshold 30",
+        "--lanes 1",
+        "--no-kb-warmstart",
+        "--no-experience-kb",
+        "--no-profiling",
+        "--max-hours 1.50",
+        "--deadline-unix",
+        "--session-timeout-sec 3600",
+        "--program-md-file",
+    ):
         assert part in call, part
     assert "--resume" not in call and "# forged" in (world.ws / "attn_kernel.py").read_text()
 
@@ -187,7 +227,7 @@ def test_the_rewrite_s_next_stage_reads_the_same_result_and_a_stage_asked_again_
     assert rc == 0 and report["stage"] == "S3" and report["measured"]["speedup"] == 2.0 and len(calls) == 1
     assert "negative_control_fired" not in report["measured"]
 
-    assert report["measured"]["speedup_total"] == report["measured"]["speedup"] == 2.0      # a first campaign's are
+    assert report["measured"]["speedup_total"] == report["measured"]["speedup"] == 2.0  # a first campaign's are
     assert report["measured"]["case_speedup_total.M8"] == report["measured"]["case_speedup.M8"]
 
     # A new attempt of S3: a new campaign, from the kernel the first one kept (2.0 ms), which it takes to 1.6 ms.
@@ -211,7 +251,7 @@ def test_every_campaign_of_a_rewrite_keeps_to_the_first_gate_s_snr_threshold(wor
     """S2's gate sets the SNR a kept kernel must reach. A new attempt of S3 has a gate on speed: its campaign is
     still held to S2's threshold, and not to KernelForge's own default."""
     world.run("S2", gate={"measure": "snr_db", "min": 45, "require": ["negative_control_fired"]})
-    rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0})           # reads S2's campaign
+    rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0})  # reads S2's campaign
     assert rc == 0 and len(calls) == 1 and "--snr-threshold 45.0 " in calls[0] + " ", calls[0]
 
     rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF_TIMES="2.0,1.6")
@@ -222,13 +262,13 @@ def test_every_campaign_of_a_rewrite_keeps_to_the_first_gate_s_snr_threshold(wor
     assert world.run("S2", gate=tighter)[0] == 0
     rc, _, calls = world.run("S2", gate=tighter, FAKE_KF_TIMES="1.6,1.5")
     assert rc == 0 and len(calls) == 3 and "--snr-threshold 50" in calls[2]
-    rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0})           # reads it
+    rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0})  # reads it
     rc, _, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF_TIMES="1.5,1.4")
     assert rc == 0 and len(calls) == 4 and "--snr-threshold 50" in calls[3]
     # The minimum is passed as it was given, not rounded to six digits (41.2345678 would go as 41.2346, and a
     # kernel at 41.23459 dB would pass a bar it is under).
     exact = {"measure": "snr_db", "min": 41.2345678, "require": ["negative_control_fired"]}
-    assert world.run("S2", gate=exact)[0] == 0                                        # reads the campaign before it
+    assert world.run("S2", gate=exact)[0] == 0  # reads the campaign before it
     rc, _, calls = world.run("S2", gate=exact, FAKE_KF_TIMES="1.4,1.3")
     assert rc == 0 and "--snr-threshold 41.2345678 " in calls[-1] + " ", calls[-1]
     # And a rewrite whose gates never named one runs on KernelForge's own.
@@ -245,7 +285,7 @@ def test_a_new_attempt_whose_call_died_before_kernelforge_began_starts_again_fro
     world.run("S2")
     best = (world.ws / "attn_kernel.py").read_text()
     assert best.count("# forged") == 1
-    world.run("S3", gate={"measure": "speedup", "min": 3.0})                          # reads S2's campaign
+    world.run("S3", gate={"measure": "speedup", "min": 3.0})  # reads S2's campaign
 
     rc, report, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF="fail")
     assert rc == 1 and report is None and (world.ws / "attn_kernel.py").read_text() == best
@@ -290,11 +330,12 @@ def test_kernelforge_s_profiler_and_knowledge_bases_are_off_unless_the_call_name
 def test_a_new_attempt_is_given_the_task_s_program_as_it_is_then(world):
     """What a turn wrote into the task's ``program.md`` after a forge (why it lost) reaches the next attempt's
     campaign, in a commit: KernelForge reads the workspace's file, and refuses an uncommitted change to it."""
-    given = lambda: (world.ws.parent / "program.given").read_text()                        # noqa: E731
+    given = lambda: (world.ws.parent / "program.given").read_text()  # noqa: E731
 
     def commits():
-        return subprocess.run(["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws,
-                              capture_output=True, text=True).stdout.splitlines()
+        return subprocess.run(
+            ["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws, capture_output=True, text=True
+        ).stdout.splitlines()
 
     world.run("S2")
     assert given() == "# the region\n" and len(commits()) == 1
@@ -322,21 +363,23 @@ def test_a_note_a_turn_wrote_into_the_workspace_s_program_reaches_the_next_attem
     """Where a real S3 turn wrote why its forge lost: into the workspace's ``program.md``, the file KernelForge
     reads, in a commit of its own. The task's file had not changed, and an adapter that replaced the workspace's
     whenever the two differed wrote the note away with the older text before the next campaign began."""
-    given = lambda: (world.ws.parent / "program.given").read_text()                        # noqa: E731
+    given = lambda: (world.ws.parent / "program.given").read_text()  # noqa: E731
 
     def commits():
-        return subprocess.run(["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws,
-                              capture_output=True, text=True).stdout.splitlines()
+        return subprocess.run(
+            ["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws, capture_output=True, text=True
+        ).stdout.splitlines()
 
     again = {"measure": "speedup", "min": 3.0}
     world.run("S2")
-    world.run("S3", gate=again)                                                 # reads the campaign S2 ran
+    world.run("S3", gate=again)  # reads the campaign S2 ran
 
     # Committed by the turn, in the workspace.
     note = "# the region\n\n## S3 attempt 1: what the second forge starts from\nslower at M8\n"
     (world.ws / "program.md").write_text(note)
-    subprocess.run(["git", "commit", "-qam", "S3 attempt 1: leads for attempt 2"], cwd=world.ws, env=world.env,
-                   check=True)
+    subprocess.run(
+        ["git", "commit", "-qam", "S3 attempt 1: leads for attempt 2"], cwd=world.ws, env=world.env, check=True
+    )
     rc, _, calls = world.run("S3", gate=again, FAKE_KF_TIMES="2.0,1.6")
     assert rc == 0 and len(calls) == 2 and given() == note and (world.ws / "program.md").read_text() == note
     assert not [c for c in commits() if c.startswith("forge task: program.md")], "the task's was not put over it"
@@ -369,52 +412,74 @@ def test_a_program_that_cannot_be_committed_does_not_end_the_attempt_or_lose_the
     hook.write_text("#!/bin/sh\necho no commits here >&2\nexit 1\n")
     hook.chmod(0o755)
     (world.task / "program.md").write_text("# the region\n\n## What the last attempt found\nlost at M8\n")
-    world.run("S3", gate={"measure": "speedup", "min": 3.0})                    # reads the campaign S2 ran
+    world.run("S3", gate={"measure": "speedup", "min": 3.0})  # reads the campaign S2 ran
 
     # A new attempt of S3, whose campaign keeps nothing (so the stand-in commits nothing itself).
-    rc, report, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF="nokeep",
-                                  FAKE_KF_TIMES="2.0,1.9")
+    rc, report, calls = world.run(
+        "S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF="nokeep", FAKE_KF_TIMES="2.0,1.9"
+    )
 
     assert rc == 0 and len(calls) == 2 and "--kernel" in calls[1], "the attempt ran, from the forge's kernel"
     assert (world.ws.parent / "program.given").read_text() == "# the region\n", "on the earlier text"
     assert (world.ws / "attn_kernel.py").read_text() == best and report["measured"]["speedup_total"] == 2.0
-    changed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=world.ws,
-                             capture_output=True, text=True).stdout
+    changed = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=world.ws, capture_output=True, text=True
+    ).stdout
     assert changed == "", "nothing is left staged or changed for KernelForge to refuse"
 
     # The commit failed once. With what stopped it gone, the next attempt is given the task's text: the failed
     # attempt did not count as having taken it.
     hook.unlink()
-    rc, report, calls = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF="nokeep",
-                                  FAKE_KF_TIMES="2.0,1.9")
+    rc, report, calls = world.run(
+        "S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF="nokeep", FAKE_KF_TIMES="2.0,1.9"
+    )
     assert rc == 0 and len(calls) == 3
     assert "lost at M8" in (world.ws.parent / "program.given").read_text(), "the note reached the next attempt"
 
 
 def test_a_call_that_ran_a_campaign_says_what_it_cost_and_a_call_that_read_one_does_not(world):
-    usage = {"input_tokens": 1000, "output_tokens": 20000, "cache_creation_input_tokens": 50000,
-             "cache_read_input_tokens": 200000, "total_cost_usd": 1.234567, "calls": 5, "cost_available": True,
-             "cost_source": "provider", "by_role": {"implementer": {"calls": 2}}, "updated_at": "2026-01-01"}
+    usage = {
+        "input_tokens": 1000,
+        "output_tokens": 20000,
+        "cache_creation_input_tokens": 50000,
+        "cache_read_input_tokens": 200000,
+        "total_cost_usd": 1.234567,
+        "calls": 5,
+        "cost_available": True,
+        "cost_source": "provider",
+        "by_role": {"implementer": {"calls": 2}},
+        "updated_at": "2026-01-01",
+    }
     rc, report, _ = world.run("S2", FAKE_KF_USAGE=json.dumps(usage))
 
     assert rc == 0 and report["cost"] == {
-        "calls": 5, "input_tokens": 1000, "output_tokens": 20000, "cache_creation_input_tokens": 50000,
-        "cache_read_input_tokens": 200000, "usd": 1.2346, "source": "provider"}
-    assert "read" not in report                     # this call ran the campaign
+        "calls": 5,
+        "input_tokens": 1000,
+        "output_tokens": 20000,
+        "cache_creation_input_tokens": 50000,
+        "cache_read_input_tokens": 200000,
+        "usd": 1.2346,
+        "source": "provider",
+    }
+    assert "read" not in report  # this call ran the campaign
 
-    rc, report, calls = world.run("S3", gate={"measure": "speedup", "min": 1.5})      # reads the campaign S2 ran
+    rc, report, calls = world.run("S3", gate={"measure": "speedup", "min": 1.5})  # reads the campaign S2 ran
 
     assert rc == 0 and len(calls) == 1 and "cost" not in report
-    assert report["read"] is True                   # and says so: it forged nothing
+    assert report["read"] is True  # and says so: it forged nothing
 
 
 def test_a_cost_kernelforge_does_not_know_is_not_a_dollar_figure_and_no_usage_file_is_no_cost(world):
-    rc, report, _ = world.run("S2", FAKE_KF_USAGE=json.dumps(
-        {"calls": 4, "output_tokens": 900, "total_cost_usd": 0.0, "cost_available": False, "input_tokens": True}))
+    rc, report, _ = world.run(
+        "S2",
+        FAKE_KF_USAGE=json.dumps(
+            {"calls": 4, "output_tokens": 900, "total_cost_usd": 0.0, "cost_available": False, "input_tokens": True}
+        ),
+    )
 
     assert rc == 0 and report["cost"] == {"calls": 4, "output_tokens": 900}
 
-    rc, report, _ = world.run("S2")                 # a new attempt, whose campaign wrote no usage file
+    rc, report, _ = world.run("S2")  # a new attempt, whose campaign wrote no usage file
 
     assert rc == 0 and "cost" not in report
 
@@ -426,29 +491,29 @@ def test_the_task_s_program_names_the_backend_and_the_environment_s_wins(world):
 
     shutil.rmtree(world.ws.parent)
     world.ws.parent.mkdir()
-    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="flydsl")        # the variable's value goes on as the flag:
-    assert "--kernel-backend flydsl" in calls[0]                        # not every KernelForge reads the variable
+    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="flydsl")  # the variable's value goes on as the flag:
+    assert "--kernel-backend flydsl" in calls[0]  # not every KernelForge reads the variable
     assert "triton" not in calls[0]
 
     shutil.rmtree(world.ws.parent)
     world.ws.parent.mkdir()
-    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="  ")            # a blank variable names none: the task's
+    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="  ")  # a blank variable names none: the task's
     assert "--kernel-backend triton" in calls[0]
 
     shutil.rmtree(world.ws.parent)
     world.ws.parent.mkdir()
-    (world.task / "program.md").write_text("# the region\n")            # none named: KernelForge infers it
+    (world.task / "program.md").write_text("# the region\n")  # none named: KernelForge infers it
     _, _, calls = world.run("S2")
     assert "--kernel-backend" not in calls[0]
 
     shutil.rmtree(world.ws.parent)
     world.ws.parent.mkdir()
-    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="flydsl")        # the variable alone, with none in the task
+    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND="flydsl")  # the variable alone, with none in the task
     assert "--kernel-backend flydsl" in calls[0]
 
     shutil.rmtree(world.ws.parent)
     world.ws.parent.mkdir()
-    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND=" Triton ")      # lower-cased and stripped, as the task's is
+    _, _, calls = world.run("S2", FORGE_KERNEL_BACKEND=" Triton ")  # lower-cased and stripped, as the task's is
     assert "--kernel-backend triton" in calls[0] and "Triton" not in calls[0]
 
 
@@ -456,7 +521,7 @@ def test_a_start_that_failed_does_not_leave_kernelforge_s_lock_in_the_task_s_com
     rc, report, _ = world.run("S2", FAKE_KF="lock")
     assert rc == 1 and report is None and (world.ws / "forge_experiments" / "workspace.lock").exists()
 
-    rc, report, calls = world.run("S2")              # the lane's second forge of the item
+    rc, report, calls = world.run("S2")  # the lane's second forge of the item
 
     assert rc == 0 and report["measured"]["snr_db"] == 41.0 and len(calls) == 2
     tracked = subprocess.run(["git", "ls-files"], cwd=world.ws, capture_output=True, text=True).stdout.split()
@@ -467,7 +532,7 @@ def test_a_campaign_that_was_cut_is_resumed(world):
     exp = world.ws / "forge_experiments"
     exp.mkdir(parents=True)
     (exp / "run_state.json").write_text("{}")
-    (exp / ".gitignore").write_text("*\n")          # KernelForge keeps its own directory out of the workspace's git
+    (exp / ".gitignore").write_text("*\n")  # KernelForge keeps its own directory out of the workspace's git
     (world.ws / "attn_kernel.py").write_text("def kernel(): ...\n")
     for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "task")):
         subprocess.run(["git", *args], cwd=world.ws, env=world.env, check=True)
@@ -494,8 +559,9 @@ def test_nothing_kept_is_still_a_report_which_the_gate_then_fails(world):
 
 
 def test_a_driver_that_does_not_know_the_negative_control_did_not_fire_it(world):
-    (world.task / "driver.py").write_text("\n".join((
-        "import sys", "if len(sys.argv) > 1:", "    sys.exit(2)", "print('SNR: 45.0 dB')", "")))
+    (world.task / "driver.py").write_text(
+        "\n".join(("import sys", "if len(sys.argv) > 1:", "    sys.exit(2)", "print('SNR: 45.0 dB')", ""))
+    )
 
     rc, report, _ = world.run("S2")
 
@@ -506,7 +572,7 @@ def test_the_speedup_is_kernelforge_s_own_score_not_the_ratio_of_the_raw_times(w
     rc, report, _ = world.run("S3", gate={"measure": "saved_pct", "min": 5}, FAKE_KF_SCORE="1.25")
 
     assert rc == 0 and report["measured"]["speedup"] == 1.25 and report["measured"]["saved_pct"] == 20.0
-    assert report["measured"]["baseline_ms"] == 4.0 and report["measured"]["best_ms"] == 2.0      # still said
+    assert report["measured"]["baseline_ms"] == 4.0 and report["measured"]["best_ms"] == 2.0  # still said
 
 
 def test_a_gate_measure_the_adapter_cannot_fill_is_said(world):
@@ -521,18 +587,21 @@ def test_every_name_a_report_holds_is_one_the_adapter_declares(world):
     from arbor.forge_adapters import kernelforge as kf
 
     world.run("S2")
-    world.run("S3", gate={"measure": "speedup", "min": 3.0})       # reads S2's campaign
+    world.run("S3", gate={"measure": "speedup", "min": 3.0})  # reads S2's campaign
     _, report, _ = world.run("S3", gate={"measure": "speedup", "min": 3.0}, FAKE_KF_TIMES="2.0,1.6")
     got = report["measured"]
     assert "speedup_total" in got and "case_ms.M8" in got
     assert [k for k in got if k not in kf.FLAGS and not kf.fills(k)] == []
 
 
-CHECKING = DRIVER + '''    from pathlib import Path
+CHECKING = (
+    DRIVER
+    + """    from pathlib import Path
     kept = "# forged" in Path("attn_kernel.py").read_text() and "# later" not in Path("attn_kernel.py").read_text()
     print("check: topk_identical", kept)
     print("check: topk_identical True")
-'''
+"""
+)
 
 
 def test_a_required_flag_beyond_the_adapter_s_is_the_driver_s_named_check_on_the_kept_kernel(world):
@@ -591,8 +660,9 @@ def test_kernelforge_s_failure_and_a_task_it_cannot_start_from_leave_no_report(w
 
 
 def test_sigterm_ends_kernelforge_too(world):
-    proc = subprocess.Popen(world.argv("S2"), env={**world.env, "FAKE_KF": "sleep"}, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        world.argv("S2"), env={**world.env, "FAKE_KF": "sleep"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     pid_file = world.ws.parent / "kf.pid"
     # The stand-in makes the file and then writes its PID into it: a file that is there may still be empty (it was,
     # once, on a loaded machine). So the wait is for the PID, not for the file.
@@ -619,10 +689,16 @@ def test_the_default_command_runs_the_adapter_through_arbor_s_forge(world, monke
             monkeypatch.setenv(k, v)
     monkeypatch.setattr(forge, "POLL_S", 0.05)
     config = {"docker_container": HOST}
-    item = {"id": "m-attn.s2", "stage": "S2", "gate": {"measure": "snr_db", "min": 30,
-                                                      "require": ["negative_control_fired"]},
-            "forge_task": {"reference": "m-attn.s1", "iteration": 3, "artifacts": ["iter_3/attn_kernel.py",
-                                                                                 "iter_3/driver.py"]}}
+    item = {
+        "id": "m-attn.s2",
+        "stage": "S2",
+        "gate": {"measure": "snr_db", "min": 30, "require": ["negative_control_fired"]},
+        "forge_task": {
+            "reference": "m-attn.s1",
+            "iteration": 3,
+            "artifacts": ["iter_3/attn_kernel.py", "iter_3/driver.py"],
+        },
+    }
 
     assert forge.usable(config) is None
     out = forge.run(forge.Pass(config, session, 4), item, card=0, bound_s=120)
@@ -646,21 +722,22 @@ def test_the_default_command_runs_the_adapter_through_arbor_s_forge(world, monke
     # waits): the rewrite's directory is found through the item it comes after, whose forge's record names it.
     bare = {"id": "m-attn.s3", "stage": "S3", "after": ["m-attn.s2"]}
     assert forge.reads(config, session, bare)
-    assert not forge.reads(config, session, {**bare, "after": ["m-attn.s1"]})        # no forge of that item
+    assert not forge.reads(config, session, {**bare, "after": ["m-attn.s1"]})  # no forge of that item
     assert not forge.reads(config, session, {**bare, "after": []})
     assert not forge.reads(config, session, {"id": "m-attn.s2", "stage": "S2", "after": ["m-attn.s1"]})
     # And when that S3 is run, the result and the record say that it read: no forge worked in that call.
-    read = forge.run(forge.Pass(config, session, 5), {**s3, "gate": {"measure": "speedup", "min": 1.5}}, card=0,
-                     bound_s=120)
+    read = forge.run(
+        forge.Pass(config, session, 5), {**s3, "gate": {"measure": "speedup", "min": 1.5}}, card=0, bound_s=120
+    )
     assert read["status"] == "done" and read["read"] is True and forge.record(session, "m-attn.s3")["read"] is True
-    assert not forge.reads(config, session, bare)                # it is reported now: asked again, it would forge
+    assert not forge.reads(config, session, bare)  # it is reported now: asked again, it would forge
     monkeypatch.delenv("PYTHONPATH")
     assert "KernelForge is not installed" in forge.usable(config)
 
 
 def _stdout(world, argv, **more):
     done = subprocess.run(argv, env={**world.env, **more}, capture_output=True, text=True, timeout=120)
-    log = Path(argv[argv.index("--workspace") + 1]).parent / "calls.log"       # the stand-in writes it beside the workspace
+    log = Path(argv[argv.index("--workspace") + 1]).parent / "calls.log"  # the stand-in writes it beside the workspace
     return done.returncode, done.stdout, (log.read_text().splitlines() if log.exists() else [])
 
 
@@ -701,10 +778,11 @@ def test_the_negative_control_of_a_later_attempt_is_held_to_s2_s_bar(world):
     """A control whose SNR sits between 30 and S2's minimum fires only against S2's bar. An S3 that forges again
     has a gate on speed: its control is still judged at S2's."""
     (world.task / "driver.py").write_text(
-        DRIVER.replace('    print("allclose: False")\n', "").replace("SNR: 3.0 dB", "SNR: 38.0 dB"))
+        DRIVER.replace('    print("allclose: False")\n', "").replace("SNR: 3.0 dB", "SNR: 38.0 dB")
+    )
     speed = {"measure": "speedup", "min": 3.0, "require": ["negative_control_fired"]}
     world.run("S2", gate={"measure": "snr_db", "min": 45, "require": ["negative_control_fired"]})
-    rc, report, _ = world.run("S3", gate=speed)                                  # reads S2's campaign
+    rc, report, _ = world.run("S3", gate=speed)  # reads S2's campaign
     assert rc == 0 and report["measured"]["negative_control_fired"] is True
     rc, report, calls = world.run("S3", gate=speed, FAKE_KF_TIMES="2.0,1.6")
     assert rc == 0 and len(calls) == 2 and report["measured"]["negative_control_fired"] is True
@@ -778,7 +856,8 @@ def test_a_later_stage_whose_own_snr_gate_is_lower_is_held_to_the_plan_s_first(w
     gate is an SNR of 30, that S3 ran at 30 and could keep a kernel S2 would have failed. The greater of the two
     is the threshold, the negative control is judged at it, and the memo records it."""
     (world.task / "driver.py").write_text(
-        DRIVER.replace('    print("allclose: False")\n', "").replace("SNR: 3.0 dB", "SNR: 38.0 dB"))
+        DRIVER.replace('    print("allclose: False")\n', "").replace("SNR: 3.0 dB", "SNR: 38.0 dB")
+    )
     world.run("S2", gate={"measure": "snr_db", "min": 45, "require": ["negative_control_fired"]})
     world.run("S3", gate={"measure": "speedup", "min": 3.0})
     argv = world.argv("S3", gate={"measure": "snr_db", "min": 30, "require": ["negative_control_fired"]})
@@ -786,24 +865,32 @@ def test_a_later_stage_whose_own_snr_gate_is_lower_is_held_to_the_plan_s_first(w
     item.write_text(json.dumps({**json.loads(item.read_text()), "rewrite_snr_db": 45}))
     rc, out, calls = _stdout(world, argv, FAKE_KF_TIMES="2.0,1.6")
     assert rc == 0 and "--snr-threshold 45.0 " in calls[-1] + " ", calls[-1]
-    assert ("the SNR threshold of this campaign is 45.0: the rewrite's first SNR gate, in the pinned plan, which "
-            "is above the item's own") in out
+    assert (
+        "the SNR threshold of this campaign is 45.0: the rewrite's first SNR gate, in the pinned plan, which "
+        "is above the item's own"
+    ) in out
     report = json.loads(Path(argv[argv.index("--report") + 1]).read_text())
     assert report["measured"]["negative_control_fired"] is True, "a control at 38 dB fires against 45, not against 30"
     assert json.loads((world.ws / ".git" / "arbor_forge_task.json").read_text())["snr_threshold"] == 45.0
     adapter = _adapter("kernelforge_adapter_larger")
     assert adapter.threshold_from(world.ws, {"gate": {"measure": "snr_db", "min": 50}, "rewrite_snr_db": 45}) == (
-        50.0, "the item's own gate"), "a stage may ask for more"
+        50.0,
+        "the item's own gate",
+    ), "a stage may ask for more"
     assert adapter.threshold_from(world.ws, {"gate": {"measure": "snr_db", "min": 45}, "rewrite_snr_db": 45}) == (
-        45.0, "the item's own gate")
+        45.0,
+        "the item's own gate",
+    )
 
 
 def test_the_module_and_the_adapter_state_the_same_least_and_the_same_profile_floor():
     adapter = _adapter("kernelforge_adapter_least")
     assert forge.ADAPTER_LEAST_MINUTES == adapter.LEAST_MINUTES
     assert forge.PROFILE_OVER_HOURS == adapter.PROFILE_OVER_HOURS
-    assert forge.least_minutes({"forge": {"command": forge.DEFAULT_COMMAND + " --profiling", "minutes": 200}}) \
+    assert (
+        forge.least_minutes({"forge": {"command": forge.DEFAULT_COMMAND + " --profiling", "minutes": 200}})
         == adapter.PROFILE_OVER_HOURS * 60 + 1
+    )
 
 
 def test_a_program_deleted_in_the_workspace_is_put_back_and_not_kept_as_a_note(world):
@@ -814,15 +901,16 @@ def test_a_program_deleted_in_the_workspace_is_put_back_and_not_kept_as_a_note(w
     rc, _, calls = world.run("S3", gate=again, FAKE_KF_TIMES="2.0,1.6")
     assert rc == 0 and (world.ws / "program.md").read_text() == "# the region\n"
     assert "--program-md-file" in calls[-1]
-    log = subprocess.run(["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws, capture_output=True,
-                         text=True).stdout
+    log = subprocess.run(
+        ["git", "log", "--format=%s", "--", "program.md"], cwd=world.ws, capture_output=True, text=True
+    ).stdout
     assert "forge note" not in log, "a deletion is not what a turn wrote"
 
 
 def test_a_note_in_both_files_and_then_in_the_workspace_s_only_reaches_the_next_attempt(world):
     """A turn that writes one note into both files leaves them equal, with no commit of the task's. A note the
     next turn adds to the workspace's only must not be taken for a change of the task's and written away."""
-    given = lambda: (world.ws.parent / "program.given").read_text()                        # noqa: E731
+    given = lambda: (world.ws.parent / "program.given").read_text()  # noqa: E731
     again = {"measure": "speedup", "min": 3.0}
     world.run("S2")
     world.run("S3", gate=again)
@@ -839,7 +927,7 @@ def test_a_note_in_both_files_and_then_in_the_workspace_s_only_reaches_the_next_
 def test_a_note_left_before_a_call_that_died_reaches_the_attempt_that_follows(world):
     """The call that set the finished campaign aside died before KernelForge began. A note a turn had left
     uncommitted in the workspace's program.md is kept before the workspace's files are put back."""
-    given = lambda: (world.ws.parent / "program.given").read_text()                        # noqa: E731
+    given = lambda: (world.ws.parent / "program.given").read_text()  # noqa: E731
     again = {"measure": "speedup", "min": 3.0}
     world.run("S2")
     world.run("S3", gate=again)

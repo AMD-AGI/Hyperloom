@@ -26,8 +26,9 @@ def _served(c, flags="--tp 4"):
 
 
 def _kept(root: Path, head: str, iteration=0, verdict="start"):
-    (root / "kept.json").write_text(json.dumps({"workspace": head, "trees": {}, "iteration": iteration,
-                                                "verdict": verdict}))
+    (root / "kept.json").write_text(
+        json.dumps({"workspace": head, "trees": {}, "iteration": iteration, "verdict": verdict})
+    )
 
 
 def _profile(root: Path, name="p1"):
@@ -62,7 +63,7 @@ def test_a_set_map_waits_for_a_profile_then_starts_on_one(tmp_path):
     assert "THE MAP WAITS FOR A PROFILE" in d.render(doc, s, c)
     assert any("waits for a profile" in (e.get("error") or "") for e in doc["events"])
 
-    _profile(tmp_path)                                      # a report alone: Arbor stamps it, and asks for the record
+    _profile(tmp_path)  # a report alone: Arbor stamps it, and asks for the record
     s.iteration = 2
     d.advance(c, s, tmp_path)
     doc, _ = d.load(tmp_path)
@@ -87,7 +88,7 @@ def test_a_profile_from_before_a_keep_does_not_count(tmp_path):
     _kept(tmp_path, "aaa")
     _profile(tmp_path, "root")
     assert g.stamp_new(c, s, tmp_path) == ["root"]
-    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")      # a KEEP moved the served tree
+    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")  # a KEEP moved the served tree
     _set_map(c, s, tmp_path, it=4)
     d.advance(c, s, tmp_path)
     doc, _ = d.load(tmp_path)
@@ -173,6 +174,7 @@ def test_a_gate_that_cannot_check_holds_nothing(tmp_path, monkeypatch):
 
 def test_version_names_the_gate():
     from arbor import version
+
     info = version.info()
     assert info["profile_gate"]["opt_out"] == "profile_before_map"
 
@@ -180,6 +182,7 @@ def test_version_names_the_gate():
 def test_a_map_that_waits_stays_the_master_s_and_goes_to_a_worker_once_profiled(tmp_path):
     from arbor import roles
     from arbor.lifecycle import MASTER, WORKER
+
     c, s = _served(_campaign(tmp_path)), _state(0)
     _kept(tmp_path, "aaa")
     _set_map(c, s, tmp_path)
@@ -188,13 +191,13 @@ def test_a_map_that_waits_stays_the_master_s_and_goes_to_a_worker_once_profiled(
     assert g.waiting(c, s, tmp_path, doc) and roles.role_of(c, s, tmp_path) == MASTER
     assert sorted(p.name for p in tmp_path.rglob("*")) == before, "asking which side is next writes nothing"
 
-    p = _profile(tmp_path)                                  # a report without its capture record still waits
+    p = _profile(tmp_path)  # a report without its capture record still waits
     assert g.waiting(c, s, tmp_path, doc) and roles.role_of(c, s, tmp_path) == MASTER
     assert not (p / g.STAMP).exists()
 
     _record(c, tmp_path)
     assert not g.waiting(c, s, tmp_path, doc) and roles.role_of(c, s, tmp_path) == WORKER
-    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")     # the tree moved: the profile is of another one
+    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")  # the tree moved: the profile is of another one
     assert g.waiting(c, s, tmp_path, doc) and roles.role_of(c, s, tmp_path) == MASTER
 
     c.config.update(profile_before_map=False, profile_before_map_reason="no server to profile")
@@ -202,6 +205,7 @@ def test_a_map_that_waits_stays_the_master_s_and_goes_to_a_worker_once_profiled(
 
 
 # ── the capture record: the profile's content ─────────────────────────────────
+
 
 def test_a_window_that_caught_the_ramp_does_not_count(tmp_path):
     c, s = _served(_campaign(tmp_path)), _state(0)
@@ -215,7 +219,7 @@ def test_a_window_that_caught_the_ramp_does_not_count(tmp_path):
     assert doc["pending"] and "`ramp` is of this config" in held and "caught the ramp" in held
 
     _profile(tmp_path, "steady")
-    _record(c, tmp_path, "steady", running=11.5, steady=14.0)       # 82 % of the steady count
+    _record(c, tmp_path, "steady", running=11.5, steady=14.0)  # 82 % of the steady count
     s.iteration = 2
     d.advance(c, s, tmp_path)
     doc, _ = d.load(tmp_path)
@@ -230,8 +234,10 @@ def test_what_a_capture_record_must_hold():
     assert "no window" in g.content_problem({"capture": dict(ok["capture"], window_s=[1200, 600])})
     assert "in flight inside the window" in g.content_problem({"capture": {"window_s": [0, 60]}})
     assert "neither" in g.content_problem({"capture": {"window_s": [0, 60], "running": 3.0}})
-    stated = {"candidate": False,
-              "capture": {"window_s": [0, 60], "running": 32.0, "steady_reason": "a closed loop at C32"}}
+    stated = {
+        "candidate": False,
+        "capture": {"window_s": [0, 60], "running": 32.0, "steady_reason": "a closed loop at C32"},
+    }
     assert g.content_problem(stated) is None
     assert "candidate" in g.content_problem(dict(ok, candidate=True))
 
@@ -243,8 +249,9 @@ def test_a_tree_whose_state_cannot_be_told_does_not_count():
     assert "cannot be told whether the tree" in g.content_problem(ok), "a stamp that never said is unknown too"
     assert g.content_problem(dict(ok, candidate=None, tree=False)) is None
     assert g.content_problem(dict(ok, candidate=None), tree=False) is None, "a stamp from before stamps said so"
-    assert "in flight inside the window" in g.content_problem({"candidate": None, "capture": {"window_s": [0, 9]}}), \
+    assert "in flight inside the window" in g.content_problem({"candidate": None, "capture": {"window_s": [0, 9]}}), (
         "what the capture lacks is said first"
+    )
 
 
 def test_a_steady_count_of_zero_is_no_count(tmp_path, capsys, monkeypatch):
@@ -262,8 +269,24 @@ def test_a_steady_count_of_zero_is_no_count(tmp_path, capsys, monkeypatch):
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps(c.config))
     monkeypatch.setattr("arbor.pack.load_campaign", lambda path, root: c)
-    rc = g.main(["record", "p1", "--session", str(tmp_path), "--config", str(cfg), "--window", "0:60",
-                 "--running", "3", "--steady-running", "0", "--steady-reason", "x"])
+    rc = g.main(
+        [
+            "record",
+            "p1",
+            "--session",
+            str(tmp_path),
+            "--config",
+            str(cfg),
+            "--window",
+            "0:60",
+            "--running",
+            "3",
+            "--steady-running",
+            "0",
+            "--steady-reason",
+            "x",
+        ]
+    )
     assert rc == 2 and "above 0" in capsys.readouterr().err
 
 
@@ -310,6 +333,7 @@ def test_the_record_command(tmp_path, monkeypatch, capsys):
 
 # ── unmeasured directions, ranked again once a profile arrives ────────────────
 
+
 def test_a_map_that_starts_without_a_profile_is_unmeasured_and_is_ranked_again_on_one(tmp_path):
     c, s = _served(_campaign(tmp_path)), _state(0)
     c.config.update(profile_before_map=False, profile_before_map_reason="the first pass has no node")
@@ -332,9 +356,13 @@ def test_a_map_that_starts_without_a_profile_is_unmeasured_and_is_ranked_again_o
 
     events = d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-b", "measured": true}', 2)
     assert any("gives its measured ceiling" in (e.get("error") or "") for e in events)
-    d.apply_output(d.Run(c, s, tmp_path), 'DIRECTION: {"id": "m-b", "measured": true, "ceiling": "+6%", "rank": 1}\n'
-                             'DIRECTION: {"id": "m-a", "measured": true, "ceiling": "+1%", "rank": 2}\n'
-                             'DIRECTION: {"id": "m-r", "status": "killed", "why": "the profile: 0.2 % of a step"}', 2)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTION: {"id": "m-b", "measured": true, "ceiling": "+6%", "rank": 1}\n'
+        'DIRECTION: {"id": "m-a", "measured": true, "ceiling": "+1%", "rank": 2}\n'
+        'DIRECTION: {"id": "m-r", "status": "killed", "why": "the profile: 0.2 % of a step"}',
+        2,
+    )
     doc, _ = d.load(tmp_path)
     by = {x["id"]: x for x in doc["directions"]}
     assert by["m-b"]["measured"] is True and by["m-b"]["ceiling"] == "+6%" and by["m-b"]["rank"] == 1
@@ -352,9 +380,13 @@ def test_a_direction_the_agent_marks_unmeasured_waits_for_a_later_profile(tmp_pa
     _profile(tmp_path, "c32")
     _record(c, tmp_path, "c32")
     d.advance(c, s, tmp_path)
-    d.apply_output(d.Run(c, s, tmp_path), 'DIRECTIONS: [{"id": "m-a", "kind": "increment", "title": "A", "rank": 1, '
-                             '"ceiling": "+2%"}, {"id": "m-coll", "kind": "increment", "title": "collectives", '
-                             '"rank": 2, "ceiling": "unknown: no counters yet", "measured": false}]', 1)
+    d.apply_output(
+        d.Run(c, s, tmp_path),
+        'DIRECTIONS: [{"id": "m-a", "kind": "increment", "title": "A", "rank": 1, '
+        '"ceiling": "+2%"}, {"id": "m-coll", "kind": "increment", "title": "collectives", '
+        '"rank": 2, "ceiling": "unknown: no counters yet", "measured": false}]',
+        1,
+    )
     s.iteration = 1
     d.advance(c, s, tmp_path)
     doc, _ = d.load(tmp_path)
@@ -380,16 +412,22 @@ def test_measured_travels_with_a_direction():
     _, err = d._entry({"id": "m-x"}, listed=False)
     assert "or `measured` with its ceiling" in err
     live = {"m-x"}
-    assert d._share_entry({"id": "m-x", "kind": "increment", "title": "X", "measured": False}, live)["measured"] is False
+    assert (
+        d._share_entry({"id": "m-x", "kind": "increment", "title": "X", "measured": False}, live)["measured"] is False
+    )
 
 
 # ── the record's window from a birdeye report ─────────────────────────────────
 
-_PRINTED = ('{\n  "out": "RUN/birdeye",\n  "tables": {"steps": 4},\n  "skipped": {},\n  "window": {"steps": [12452, 60310], '
-            '"steps_in_window": 47859, "start_s": 1794198585.0, "end_s": null, "first_engine_step_s": 1794197985.2, '
-            '"from_first_step_s": [600.004, 1798.61]}\n}\nRUN/birdeye/REPORT.md\n')
-_HEADER = ("# birdeye\n\nRanks 0 to 7, the 47859 steps that start in the window +600: (600.004 to 1798.61 s after the "
-           "first engine step).\n")
+_PRINTED = (
+    '{\n  "out": "RUN/birdeye",\n  "tables": {"steps": 4},\n  "skipped": {},\n  "window": {"steps": [12452, 60310], '
+    '"steps_in_window": 47859, "start_s": 1794198585.0, "end_s": null, "first_engine_step_s": 1794197985.2, '
+    '"from_first_step_s": [600.004, 1798.61]}\n}\nRUN/birdeye/REPORT.md\n'
+)
+_HEADER = (
+    "# birdeye\n\nRanks 0 to 7, the 47859 steps that start in the window +600: (600.004 to 1798.61 s after the "
+    "first engine step).\n"
+)
 
 
 def test_the_window_a_birdeye_report_was_cut_to(tmp_path):
@@ -403,12 +441,21 @@ def test_the_window_a_birdeye_report_was_cut_to(tmp_path):
     assert seen["steps"] == [12452, 60310] and seen["from"] == "birdeye.out" and seen["window_s"] == [600.004, 1798.61]
     assert g.birdeye_window(out / "birdeye.out")["steps_in_window"] == 47859
     # ruppell 0.14.3 on: the report's own birdeye.json holds the window, and is read first
-    (out / "birdeye.json").write_text(json.dumps({
-        "options": {"window": "+600:"}, "window": {"steps": [12452, 60311], "steps_in_window": 47860,
-                                                   "from_first_step_s": [600.004, 1798.7]}}))
+    (out / "birdeye.json").write_text(
+        json.dumps(
+            {
+                "options": {"window": "+600:"},
+                "window": {"steps": [12452, 60311], "steps_in_window": 47860, "from_first_step_s": [600.004, 1798.7]},
+            }
+        )
+    )
     seen = g.birdeye_window(out)
-    assert seen == {"window_s": [600.004, 1798.7], "steps_in_window": 47860, "steps": [12452, 60311],
-                    "from": "birdeye.json"}
+    assert seen == {
+        "window_s": [600.004, 1798.7],
+        "steps_in_window": 47860,
+        "steps": [12452, 60311],
+        "from": "birdeye.json",
+    }
 
     whole = tmp_path / "whole"
     whole.mkdir()
@@ -431,10 +478,27 @@ def test_the_record_command_takes_its_window_from_the_report(tmp_path, monkeypat
     assert cap["window_s"] == [600.004, 1798.61] and cap["steps"] == [12452, 60310]
     assert cap["steps_in_window"] == 47859 and cap["window_from"] == "birdeye (birdeye.out)"
 
-    assert g.main(["record", "p1", "--birdeye", str(p / "birdeye"), "--window", "0:60", "--running", "14",
-                   "--steady-running", "14"]) == 2
-    assert g.main(["record", "p1", "--birdeye", str(tmp_path / "nowhere"), "--running", "14",
-                   "--steady-running", "14"]) == 2
+    assert (
+        g.main(
+            [
+                "record",
+                "p1",
+                "--birdeye",
+                str(p / "birdeye"),
+                "--window",
+                "0:60",
+                "--running",
+                "14",
+                "--steady-running",
+                "14",
+            ]
+        )
+        == 2
+    )
+    assert (
+        g.main(["record", "p1", "--birdeye", str(tmp_path / "nowhere"), "--running", "14", "--steady-running", "14"])
+        == 2
+    )
     _profile(tmp_path, "bare")
     assert g.main(["record", "bare", "--running", "14", "--steady-running", "14"]) == 2, "no window and no report"
     assert "give --window START:END, or --birdeye DIR" in capsys.readouterr().err

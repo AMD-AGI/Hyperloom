@@ -48,14 +48,14 @@ def _iterate(d: Path, extra: dict[str, bytes] | None = None) -> None:
     """One kept iteration, committed the way the loop commits it."""
     workspace.ensure_git_excludes(HOST, str(d))
     files = {
-        "model.py": b"x = 2\n",                                      # served code
-        "pkg/table.bin": BINARY,                                     # a served binary
-        "arbor/tunableop/t.csv": b"op,us\ngemm,3\n",                 # served, under arbor/
-        "arbor/eval/probe.py": b"print('probe')\n",                  # the agent's probe
-        "arbor/eval/shapes.bin": BINARY[::-1],                       # its binary input
-        "__pycache__/model.cpython-312.pyc": b"\x00new",             # tracked bytecode, root
-        "pkg/__pycache__/layer.cpython-312.pyc": b"\x00new",         # tracked bytecode, below
-        "pkg/__pycache__/table.cpython-312.pyc": b"\x00fresh",       # untracked bytecode
+        "model.py": b"x = 2\n",  # served code
+        "pkg/table.bin": BINARY,  # a served binary
+        "arbor/tunableop/t.csv": b"op,us\ngemm,3\n",  # served, under arbor/
+        "arbor/eval/probe.py": b"print('probe')\n",  # the agent's probe
+        "arbor/eval/shapes.bin": BINARY[::-1],  # its binary input
+        "__pycache__/model.cpython-312.pyc": b"\x00new",  # tracked bytecode, root
+        "pkg/__pycache__/layer.cpython-312.pyc": b"\x00new",  # tracked bytecode, below
+        "pkg/__pycache__/table.cpython-312.pyc": b"\x00fresh",  # untracked bytecode
         **(extra or {}),
     }
     for rel, data in files.items():
@@ -101,11 +101,11 @@ def test_both_patches_rebuild_the_tree_on_a_fresh_baseline():
     # hunk's closing blank line, and `git apply` said "corrupt binary patch" yet exited 0.
     assert landed.endswith("\n\n")
     for text in (landed, scratch):
-        r = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=fresh,
-                           input=text.encode(), capture_output=True)
+        r = subprocess.run(
+            ["git", "apply", "--whitespace=nowarn", "-"], cwd=fresh, input=text.encode(), capture_output=True
+        )
         assert r.returncode == 0 and b"corrupt" not in r.stderr, r.stderr.decode()
-    for rel in ("model.py", "pkg/table.bin", "arbor/tunableop/t.csv",
-                "arbor/eval/probe.py", "arbor/eval/shapes.bin"):
+    for rel in ("model.py", "pkg/table.bin", "arbor/tunableop/t.csv", "arbor/eval/probe.py", "arbor/eval/shapes.bin"):
         assert (fresh / rel).read_bytes() == (d / rel).read_bytes(), rel
     # Bytecode stays as the baseline had it: the server regenerates it.
     assert (fresh / "__pycache__" / "model.cpython-312.pyc").read_bytes() == b"\x00old"
@@ -133,8 +133,7 @@ def test_the_packs_eval_dir_and_logs_are_scratch_wherever_the_agent_leaves_them(
     """Under Hyperloom MB the agent kept its probes and logs in eval/ at the worktree's top, and
     they rode in a KEEP's patches."""
     d = _baseline()
-    probes = {"eval/attn_probe.py": b"print(1)\n", "eval/cold_m64.log": b"10%\r 20%\n",
-              "pkg/server.log": b"ready\n"}
+    probes = {"eval/attn_probe.py": b"print(1)\n", "eval/cold_m64.log": b"10%\r 20%\n", "pkg/server.log": b"ready\n"}
     _iterate(d, {**probes, "evaluate.py": b"z = 1\n"})
     landed, scratch = _write_both(d)
     assert not set(probes) & _paths(landed) and "evaluate.py" in _paths(landed)

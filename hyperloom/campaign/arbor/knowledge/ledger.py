@@ -65,7 +65,7 @@ class Finding:
     instrument: str = ""
     falsifier: str = ""
     revisit_if: str = ""
-    status: str = _OPEN              # open | closed
+    status: str = _OPEN  # open | closed
     gates: list[str] = field(default_factory=list)
     config_keys: list[str] = field(default_factory=list)
     config_fingerprint: str = ""
@@ -199,7 +199,7 @@ def append(path: str | Path, finding: Finding) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     doc = asdict(finding)
     if doc.get("retracts") is None:
-        doc.pop("retracts", None)      # every record but a retraction reads as before
+        doc.pop("retracts", None)  # every record but a retraction reads as before
     ended = _ends_a_line(p)
     with p.open("a") as fh:
         fh.write(("" if ended else "\n") + json.dumps(doc, default=str) + "\n")
@@ -281,6 +281,7 @@ def regime_mark(f: Finding, op_knobs) -> str:
     a table, not a verdict on the knob.
     """
     from arbor.measure.knobs import named_in
+
     keys = f.config_keys if isinstance(f.config_keys, list) else []
     if not named_in(f"{f.claim} {' '.join(map(str, keys))}", op_knobs):
         return ""
@@ -292,8 +293,10 @@ def _probe_lines(probes: list[Finding], counts: dict, max_records: int) -> list[
     """The view's section of open probes, the first ``max_records`` in the order given; nothing when there is none."""
     if not probes:
         return []
-    lines = ["### Open uncertainties — ranked by (blocked x share) / cost\n",
-             "Resolving one of these is a valid PROBE iteration.\n"]
+    lines = [
+        "### Open uncertainties — ranked by (blocked x share) / cost\n",
+        "Resolving one of these is a valid PROBE iteration.\n",
+    ]
     for f in probes[:max_records]:
         v = probe_value(f, counts)
         cost = f.cost_est_min or DEFAULT_COST_MIN
@@ -329,6 +332,7 @@ def _dead_lines(dead: list[Finding], scope: dict | None, max_records: int) -> li
     if not dead:
         return []
     from arbor.measure import knobs
+
     op_knobs = knobs.op_dependent()
     lines = ["### Dead ends — do not retry without the stated condition\n"]
     for f in dead[:max_records]:
@@ -340,8 +344,9 @@ def _dead_lines(dead: list[Finding], scope: dict | None, max_records: int) -> li
     return lines
 
 
-def render(findings: list[Finding], config: dict[str, Any] | None = None,
-           max_records: int = 40, scope: dict | None = None) -> str:
+def render(
+    findings: list[Finding], config: dict[str, Any] | None = None, max_records: int = 40, scope: dict | None = None
+) -> str:
     """Markdown view of the ledger for the agent's program.
 
     Ordered so the agent reads what to do next before what is already settled:

@@ -60,8 +60,12 @@ _TP_FLAGS = (_TP_LONG, "-tp", "--tp", "--tp-size")
 #: A launch that names one of these runs on more cards than its tensor-parallel size.
 _DP_FLAGS = (_DP_LONG, "-dp", "--dp", "--dp-size")
 # bench_output.json spellings (some packs write `conc`).
-_BENCH_KEYS = {"concurrency": ("concurrency", "conc"), "isl": ("isl",), "osl": ("osl",),
-               "tp": ("tp", "tensor_parallel_size")}
+_BENCH_KEYS = {
+    "concurrency": ("concurrency", "conc"),
+    "isl": ("isl",),
+    "osl": ("osl",),
+    "tp": ("tp", "tensor_parallel_size"),
+}
 
 # Runs argv on the host; returns (returncode, stdout).
 Runner = Callable[[list], tuple]
@@ -82,6 +86,7 @@ def _int(v) -> int | None:
 def image_of(config: dict, runner: Runner | None = None) -> str | None:
     """The container's image id (``sha256:...``), or None when it cannot be read."""
     from arbor.execute.workspace import HOST
+
     container = config.get("docker_container", "")
     if not container or container == HOST:
         return None
@@ -97,8 +102,10 @@ def image_of(config: dict, runner: Runner | None = None) -> str | None:
 def operating_point(config: dict, flags: str | None = None) -> dict:
     """Concurrency, ISL, OSL and TP from the config, TP from the live flags first."""
     from arbor.measure.armcheck import flag_pairs
+
     if flags is None:
         from arbor.execute.bench import _live_flags
+
         try:
             flags = _live_flags(config)
         except Exception:  # flags that do not read live are the config's own
@@ -216,6 +223,7 @@ def _process_pairs(effective: dict | None) -> list | None:
     """The live process's flags in its command line's order, as the arm check read it (its ``argv``; a capture
     with ``flags`` alone, in theirs); None when it did not read one."""
     from arbor.measure.armcheck import flag_pairs
+
     if isinstance((effective or {}).get("argv"), list):
         return flag_pairs([str(a) for a in effective["argv"]])
     flags = (effective or {}).get("flags")
@@ -235,6 +243,7 @@ def _launch_pairs(config: dict) -> list:
     try:
         from arbor.execute.bench import _live_flags
         from arbor.measure.armcheck import flag_pairs
+
         return flag_pairs(_live_flags(config))
     except Exception:  # a scope is bookkeeping; what cannot be read is not checked
         log.debug("the launch's flags could not be read", exc_info=True)
@@ -286,10 +295,18 @@ def divisor(served: int | None, bench_output: dict | None) -> dict | None:
 #: (``--pp-microbatch-min-tokens``), so read as vLLM's pipeline size it counted cards the server does not use.
 #: SGLang has no prefill-context-parallel size.
 _LAYOUT_FLAGS = {
-    "vllm": {"tp": (_TP_LONG, "-tp"), "dp": (_DP_LONG, "-dp"),
-             "pp": ("--pipeline-parallel-size", "-pp"), "pcp": ("--prefill-context-parallel-size", "-pcp")},
-    "sglang": {"tp": ("--tp-size", _TP_LONG), "dp": ("--dp-size", _DP_LONG),
-               "pp": ("--pp-size", "--pipeline-parallel-size"), "pcp": ()},
+    "vllm": {
+        "tp": (_TP_LONG, "-tp"),
+        "dp": (_DP_LONG, "-dp"),
+        "pp": ("--pipeline-parallel-size", "-pp"),
+        "pcp": ("--prefill-context-parallel-size", "-pcp"),
+    },
+    "sglang": {
+        "tp": ("--tp-size", _TP_LONG),
+        "dp": ("--dp-size", _DP_LONG),
+        "pp": ("--pp-size", "--pipeline-parallel-size"),
+        "pcp": (),
+    },
 }
 #: SGLang's DP attention runs its data-parallel ranks inside the tensor-parallel cards: no more cards.
 _DP_INSIDE = "--enable-dp-attention"
@@ -304,6 +321,7 @@ def _command_pairs(config: dict) -> list:
     from arbor import frameworks
     from arbor.execute.bench import _live_flags
     from arbor.measure.armcheck import flag_pairs
+
     return flag_pairs(frameworks.get(config).serve_cmd(config, _live_flags(config)))
 
 
@@ -318,6 +336,7 @@ def served_layout(config: dict, effective: dict | None = None) -> dict:
     ``{"unread": why, "from": where}`` when it cannot be read: a size with no number above 0, a ``--config`` file
     (its sizes are not on the command line), or a launch command that cannot be built."""
     from arbor import frameworks
+
     server = "vllm" if frameworks.name_of(config) == "vllm" else "sglang"
     pairs, where = _process_pairs(effective), PROCESS
     if pairs is None:
@@ -372,9 +391,10 @@ def own_config_off(config: dict) -> dict | None:
     own command, which Arbor tells nothing (``component.bench_command``)."""
     from arbor import component
     from arbor.policy import claude_loop
+
     if component.bench_command(config):
         return None
-    own = {k: v for k, v in config.items() if k != "workspace_root"}        # no workspace: nothing live is read
+    own = {k: v for k, v in config.items() if k != "workspace_root"}  # no workspace: nothing live is read
     return layout_mismatch(claude_loop._bench_env(own, own.get("port", 8888), ""), served_layout(own))
 
 
@@ -383,22 +403,34 @@ def layout_said(off: dict, own: bool = False) -> str:
     ``own``: the campaign's own config is the one that is off (``own_config_off``), so the person who wrote it is
     asked, before the run, and not the agent."""
     read = {PROCESS: "the live server's own flags", LAUNCH: "the launch's flags"}.get(
-        off.get("from") or "", "its launch")
-    whose = ("The campaign's own config tells the bench this under its own launch: correct its `server_env`, or its "
-             "launch, before the run. The agent is not asked to: a count it changed in the live config would put "
-             "its readings on another scale than the campaign's")
+        off.get("from") or "", "its launch"
+    )
+    whose = (
+        "The campaign's own config tells the bench this under its own launch: correct its `server_env`, or its "
+        "launch, before the run. The agent is not asked to: a count it changed in the live config would put "
+        "its readings on another scale than the campaign's"
+    )
     if "unread" in off:
         told = ", ".join(f"{var} {v}" for var, v in (off.get("told") or {}).items())
-        return (f"the bench would be told {told}, and the served layout cannot be read from {read}: "
-                f"{off['unread']}. Its per-GPU figures cannot be held to the served launch, so it is not run and "
-                f"nothing is booked. Name each parallel size with its number on the server's command line"
-                + (f". {whose}" if own else ""))
-    pairs = "; ".join(f"{var} {v['told']} where the server serves {v['served']}" for var, v in off.items()
-                      if var != "from")
-    return (f"the bench would be told {pairs} ({read}): its per-GPU figures would not be the served launch's, so it "
-            f"is not run and nothing is booked. "
-            + (whose if own else "The layout the bench divides by comes from the live config, which the agent "
-                                 "edits; it must name what the launch serves"))
+        return (
+            f"the bench would be told {told}, and the served layout cannot be read from {read}: "
+            f"{off['unread']}. Its per-GPU figures cannot be held to the served launch, so it is not run and "
+            f"nothing is booked. Name each parallel size with its number on the server's command line"
+            + (f". {whose}" if own else "")
+        )
+    pairs = "; ".join(
+        f"{var} {v['told']} where the server serves {v['served']}" for var, v in off.items() if var != "from"
+    )
+    return (
+        f"the bench would be told {pairs} ({read}): its per-GPU figures would not be the served launch's, so it "
+        f"is not run and nothing is booked. "
+        + (
+            whose
+            if own
+            else "The layout the bench divides by comes from the live config, which the agent "
+            "edits; it must name what the launch serves"
+        )
+    )
 
 
 def reports_size(bench_output: dict | None) -> bool:
@@ -423,8 +455,10 @@ def _bench_count(config: dict, text: str, reads: list[str]) -> tuple[int, str] |
     count = next((defaults[k] for k in reversed(reads) if k in defaults), None)
     if count is None:
         return None
-    where = (f"the config's `server_env` sets {' and '.join(f'`{k}`' for k in reads)} to nothing, so the bench "
-             f"takes its own default, {count}")
+    where = (
+        f"the config's `server_env` sets {' and '.join(f'`{k}`' for k in reads)} to nothing, so the bench "
+        f"takes its own default, {count}"
+    )
     return count, where
 
 
@@ -454,12 +488,16 @@ def config_warnings(config: dict) -> list[str]:
     count, where = found
     if count == served:
         return []
-    return [f"the launch serves TP {served} and the bench would divide by {count} GPUs ({where}): its per-GPU "
-            f"figures would not be the launch's, and no reading would be booked (the cause `bench_divisor`). Set "
-            f"`{reads[0]}` in the config's `server_env` to {served}: the campaign's own config, before the run. "
-            + ("The bench is told `TP` from the workspace's live config after that, held to the launch before each "
-               "bench" if reads[0] == "TP" else
-               f"The bench is not told `{reads[0]}` from the workspace's live config, so the agent cannot set it")]
+    return [
+        f"the launch serves TP {served} and the bench would divide by {count} GPUs ({where}): its per-GPU "
+        f"figures would not be the launch's, and no reading would be booked (the cause `bench_divisor`). Set "
+        f"`{reads[0]}` in the config's `server_env` to {served}: the campaign's own config, before the run. "
+        + (
+            "The bench is told `TP` from the workspace's live config after that, held to the launch before each bench"
+            if reads[0] == "TP"
+            else f"The bench is not told `{reads[0]}` from the workspace's live config, so the agent cannot set it"
+        )
+    ]
 
 
 #: The longest bench script read for its GPU count, and how long a read in the container may take.
@@ -476,6 +514,7 @@ def _bench_text(config: dict) -> str:
     if container:
         try:
             from arbor.execute.workspace import HOST, run_in
+
             if container != HOST:
                 r = run_in(container, ["cat", str(path)], capture_output=True, timeout=_BENCH_READ_S)
                 if r.returncode == 0:
@@ -492,14 +531,16 @@ def divisor_said(off: dict, where: str | None = None) -> str:
     """Why a reading with ``off`` (``divisor``'s answer) is not booked, in one sentence that starts with the two
     numbers."""
     read = {PROCESS: "the live server's own flags", LAUNCH: "the launch's flags"}.get(where or "", "its launch")
-    return (f"the bench divided by TP {off['bench']} and the server ran TP {off['served']} ({read}): its per-GPU "
-            f"figures are not this tree's, and nothing is booked. The bench took its GPU count from a setting "
-            f"that did not follow the launch. A count it is told as `TP` or `GPU_COUNT` is the workspace's live "
-            f"config's and is held to the launch before the bench runs, so this one is another: a variable the "
-            f"bench is not told from the live config (`NUM_GPUS`), or a default of its own script. The agent "
-            f"cannot make the two agree, and trying it again ends the same. It takes an operator's edit of the "
-            f"campaign's config (the bench's count set to what the launch serves), or a pack whose bench reads "
-            f"the size from the server")
+    return (
+        f"the bench divided by TP {off['bench']} and the server ran TP {off['served']} ({read}): its per-GPU "
+        f"figures are not this tree's, and nothing is booked. The bench took its GPU count from a setting "
+        f"that did not follow the launch. A count it is told as `TP` or `GPU_COUNT` is the workspace's live "
+        f"config's and is held to the launch before the bench runs, so this one is another: a variable the "
+        f"bench is not told from the live config (`NUM_GPUS`), or a default of its own script. The agent "
+        f"cannot make the two agree, and trying it again ends the same. It takes an operator's edit of the "
+        f"campaign's config (the bench's count set to what the launch serves), or a pack whose bench reads "
+        f"the size from the server"
+    )
 
 
 def write(scope: dict | None, iter_dir) -> None:

@@ -15,8 +15,16 @@ from arbor import driver, launcher, master
 
 
 def _config(tmp_path, **over):
-    doc = {"pack": "serving", "identity": "t", "goal": "g", "docker_container": "c1", "workspace_root": "/ws",
-           "session_root": str(tmp_path / "s"), "time_budget_minutes": 90, **over}
+    doc = {
+        "pack": "serving",
+        "identity": "t",
+        "goal": "g",
+        "docker_container": "c1",
+        "workspace_root": "/ws",
+        "session_root": str(tmp_path / "s"),
+        "time_budget_minutes": 90,
+        **over,
+    }
     path = tmp_path / "campaign.json"
     path.write_text(json.dumps(doc))
     return str(path)
@@ -79,11 +87,14 @@ def test_the_workers_split_goes_to_the_launcher_with_its_flag(tmp_path, seen, mo
     assert driver.main(["--config", config, "--split", "workers", "--cooldown", "5"]) == 11, "the launcher's code"
     assert seen.launcher == ["--config", config, "--split", "workers", "--cooldown", "5"] and not dealt
     said = capsys.readouterr().err
-    assert "arbor launch --split workers" in said and "the launcher starts a worker in each slot" in said \
+    assert (
+        "arbor launch --split workers" in said
+        and "the launcher starts a worker in each slot" in said
         and "ARBOR_STANDALONE=1" in said
+    )
     driver.main(["--split=workers", "--config", config])
     assert seen.launcher == ["--split=workers", "--config", config]
-    monkeypatch.setenv(driver.SPLIT_ENV, "workers")            # the split from the environment: the launcher reads it
+    monkeypatch.setenv(driver.SPLIT_ENV, "workers")  # the split from the environment: the launcher reads it
     driver.main(["--config", config])
     assert seen.launcher == ["--config", config] and not dealt
     monkeypatch.delenv(driver.SPLIT_ENV)
@@ -167,7 +178,7 @@ def test_the_check_says_what_the_launchers_start_would_refuse(tmp_path, monkeypa
     assert not prepare.runs_under_launcher(cfg)
     doc = check.check(cfg)
     assert not [x for x in doc["refused"] + doc["warnings"] if "launcher" in x], "in one process no budget is needed"
-    cfg, *_ = _world(tmp_path / "c")                                  # a host's config: its host's
+    cfg, *_ = _world(tmp_path / "c")  # a host's config: its host's
     monkeypatch.delenv(driver.STANDALONE_ENV)
     assert not prepare.runs_under_launcher(cfg)
 
@@ -206,8 +217,11 @@ def test_the_check_says_how_the_campaign_would_be_run(tmp_path, monkeypatch):
         assert doc["runs_under"] == "launcher" == doc["plan"]["bounds"]["runs_under"]
         assert interface.check_record("check", doc) == []
         said = plan.text(doc["plan"], root)
-        assert "**How it is run:** under Arbor's launcher" in said and "a worker in each slot, started by the " \
-            "launcher" in said and "arbor launch --config <this config> --split workers --check" in said
+        assert (
+            "**How it is run:** under Arbor's launcher" in said
+            and "a worker in each slot, started by the launcher" in said
+            and "arbor launch --config <this config> --split workers --check" in said
+        )
     monkeypatch.setenv(driver.STANDALONE_ENV, "1")
     assert check.check(own, flags=check.Flags(split="workers"))["runs_under"] == "process"
     monkeypatch.delenv(driver.STANDALONE_ENV)
@@ -220,6 +234,7 @@ def test_the_check_says_how_the_campaign_would_be_run(tmp_path, monkeypatch):
     # A run's own plan says how it is run: a campaign under the launcher is a host's run whose host is the launcher.
     from arbor import component
     from arbor.pack import load_campaign
+
     launched = json.loads(hosted.read_text())
     launched["component"]["host"] = component.LAUNCHER_HOST
     hosted.write_text(json.dumps(launched))

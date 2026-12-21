@@ -25,6 +25,7 @@ def _gate_on(monkeypatch):
 
 # ── a set map that waits too long ─────────────────────────────────────────────
 
+
 def test_a_first_map_that_waits_too_long_stops_the_campaign_and_says_why(tmp_path):
     c, s = _served(_campaign(tmp_path, policy={"map_profile_wait_iters": 2})), _state(0)
     _kept(tmp_path, "aaa")
@@ -40,7 +41,7 @@ def test_a_first_map_that_waits_too_long_stops_the_campaign_and_says_why(tmp_pat
     assert "profile_before_map" in doc["stop"]["reason"], "the reason names the way out, too"
     assert "profile" in (tmp_path / "STOP").read_text()
 
-    (tmp_path / "STOP").unlink()                            # a person removes the stop: the wait starts again
+    (tmp_path / "STOP").unlink()  # a person removes the stop: the wait starts again
     s.iteration = 4
     assert d.advance(c, s, tmp_path) is None
     doc, _ = d.load(tmp_path)
@@ -67,10 +68,17 @@ def test_an_update_round_whose_map_waits_says_so_when_its_iterations_run_out(tmp
     c = _served(_campaign(tmp_path, policy={"map_update_max_iters": 2, "map_profile_wait_iters": 9}))
     s = _state(0)
     _kept(tmp_path, "aaa")
-    d.save(tmp_path, {**d.new_doc(), "phase": "updating", "map_round": 1,
-                      "directions": [{"id": "m-a", "kind": "increment", "status": "done"}]})
+    d.save(
+        tmp_path,
+        {
+            **d.new_doc(),
+            "phase": "updating",
+            "map_round": 1,
+            "directions": [{"id": "m-a", "kind": "increment", "status": "done"}],
+        },
+    )
     assert d.advance(c, s, tmp_path) is None
-    d.apply_output(d.Run(c, s, tmp_path), MAP3, 1)                 # the round's map is set; no profile of the kept tree
+    d.apply_output(d.Run(c, s, tmp_path), MAP3, 1)  # the round's map is set; no profile of the kept tree
     results = []
     for it in (1, 2):
         s.iteration = it
@@ -83,6 +91,7 @@ def test_an_update_round_whose_map_waits_says_so_when_its_iterations_run_out(tmp
 
 
 # ── a map handed in, and a lane ───────────────────────────────────────────────
+
 
 def _active(tmp_path):
     c, s = _served(_campaign(tmp_path)), _state(0)
@@ -98,13 +107,16 @@ def _active(tmp_path):
 
 def test_a_map_handed_to_a_fork_waits_for_a_profile_of_what_the_fork_serves(tmp_path):
     c, s = _active(tmp_path)
-    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")     # the fork serves another tree than the profile measured
+    _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")  # the fork serves another tree than the profile measured
 
     assert d.hand_in(tmp_path, "fork --directions m.json", 3) is True
     doc, _ = d.load(tmp_path)
     assert doc["phase"] == "unmapped" and doc["directions"] == [] and "profile_gate" not in doc
-    assert doc["pending"]["from"] == "handed-in" and [e["id"] for e in doc["pending"]["directions"]] \
-        == ["m-a", "m-b", "m-r"]
+    assert doc["pending"]["from"] == "handed-in" and [e["id"] for e in doc["pending"]["directions"]] == [
+        "m-a",
+        "m-b",
+        "m-r",
+    ]
 
     s.iteration = 4
     d.advance(c, s, tmp_path)
@@ -160,9 +172,13 @@ def test_a_lane_records_who_answers_for_its_map_s_profile(tmp_path):
 
 # ── what a stamp records ──────────────────────────────────────────────────────
 
+
 def test_a_stamp_that_does_not_record_the_image_or_the_tree_cannot_be_matched():
-    now = {"launch": "L", "heads": {"workspace": "aaa", "trees": {}},
-           "scope": {"image": "sha256:1", "concurrency": 32, "isl": 1000, "osl": 200, "tp": 4}}
+    now = {
+        "launch": "L",
+        "heads": {"workspace": "aaa", "trees": {}},
+        "scope": {"image": "sha256:1", "concurrency": 32, "isl": 1000, "osl": 200, "tp": 4},
+    }
 
     def stamp(**scope):
         return {"launch": "L", "heads": {"workspace": "aaa", "trees": {}}, "scope": dict(now["scope"], **scope)}
@@ -175,8 +191,9 @@ def test_a_stamp_that_does_not_record_the_image_or_the_tree_cannot_be_matched():
     assert g.difference(stamp(tp=8), now) == ("other", "another tp")
     assert g.difference(dict(stamp(), launch="M"), now) == ("other", "another launch")
     assert g.difference(stamp(), dict(now, heads=None)) is None, "no kept point yet compares nothing"
-    assert g.difference(stamp(), dict(now, scope=dict(now["scope"], image=None))) is None, \
+    assert g.difference(stamp(), dict(now, scope=dict(now["scope"], image=None))) is None, (
         "an image docker cannot read now is unknown, not different"
+    )
 
 
 def test_the_gate_reads_the_image_before_a_bench_and_says_what_a_stamp_lacks(tmp_path, monkeypatch):
@@ -185,7 +202,7 @@ def test_the_gate_reads_the_image_before_a_bench_and_says_what_a_stamp_lacks(tmp
     _kept(tmp_path, "aaa")
     monkeypatch.setattr("arbor.measure.scope.image_of", lambda config, runner=None: None)
     _profile(tmp_path)
-    doc = _record(c, tmp_path)                              # recorded where docker did not reach the container
+    doc = _record(c, tmp_path)  # recorded where docker did not reach the container
     assert doc["scope"]["image"] is None and "does not record the image" in g.unrecorded(doc, c.config)
 
     monkeypatch.setattr("arbor.measure.scope.image_of", lambda config, runner=None: "sha256:abc")
@@ -209,7 +226,7 @@ def test_a_later_record_never_moves_a_stamp_to_what_is_served_now(tmp_path):
     _profile(tmp_path)
     assert _record(c, tmp_path)["heads"]["workspace"] == "aaa"
     _kept(tmp_path, "bbb", iteration=3, verdict="KEEP")
-    again = _record(c, tmp_path)                            # the same capture, recorded again after a KEEP
+    again = _record(c, tmp_path)  # the same capture, recorded again after a KEEP
     assert again["heads"]["workspace"] == "aaa", "an old capture does not pass for the newer tree"
     assert not g.matches(again, g.served(c, s, tmp_path))
 
@@ -228,20 +245,31 @@ def test_a_campaign_without_a_workspace_has_no_candidate_tree(tmp_path):
 
 # ── unmeasured directions rank below measured ones ────────────────────────────
 
+
 def test_unmeasured_directions_are_dealt_and_split_after_measured_ones():
-    dirs = [{"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "measured": False},
-            {"id": "m-b", "kind": "increment", "title": "b", "rank": 2},
-            {"id": "m-c", "kind": "increment", "title": "c", "rank": 3}]
+    dirs = [
+        {"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "measured": False},
+        {"id": "m-b", "kind": "increment", "title": "b", "rank": 2},
+        {"id": "m-c", "kind": "increment", "title": "c", "rank": 3},
+    ]
     assert d.unmeasured(dirs[0]) and not d.unmeasured(dirs[1]) and not d.unmeasured({"measured": True})
 
     shares = d.split(dirs, 2)
-    assert [[x["id"] for x in share] for share in shares] == [["m-a", "m-b"], ["m-c"]], \
+    assert [[x["id"] for x in share] for share in shares] == [["m-a", "m-b"], ["m-c"]], (
         "the measured b and c lead a share each; the unmeasured a follows"
+    )
     measured = [dict(x, measured=True) for x in dirs]
     assert [[x["id"] for x in share] for share in d.split(measured, 2)] == [["m-a", "m-c"], ["m-b"]], "by rank alone"
 
-    order = {"schema": roles.ORDER_SCHEMA, "id": "master1", "start_iteration": 3, "round": 1, "session": "/s",
-             "campaign": {"config": "/c.json"}, "map": {"directions": dirs, "open": [x["id"] for x in dirs]}}
+    order = {
+        "schema": roles.ORDER_SCHEMA,
+        "id": "master1",
+        "start_iteration": 3,
+        "round": 1,
+        "session": "/s",
+        "campaign": {"config": "/c.json"},
+        "map": {"directions": dirs, "open": [x["id"] for x in dirs]},
+    }
     first = roles.deal(order)["map"]["open"]
     assert first[0] == "m-b", "the best-ranked measured direction is dealt first"
     order["map"]["directions"] = measured
@@ -249,7 +277,9 @@ def test_unmeasured_directions_are_dealt_and_split_after_measured_ones():
 
 
 def test_a_share_carries_measured(tmp_path):
-    dirs = [{"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "measured": False},
-            {"id": "m-b", "kind": "increment", "title": "b", "rank": 2}]
+    dirs = [
+        {"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "measured": False},
+        {"id": "m-b", "kind": "increment", "title": "b", "rank": 2},
+    ]
     (share,) = d.split(dirs, 1)
     assert json.dumps(share).count('"measured": false') == 1

@@ -54,8 +54,12 @@ def check(bundle_id: str, before: dict, after: dict, arm: dict | None) -> dict:
     b = knobs.bundle(bundle_id)
     if b is None:
         known = ", ".join(x["id"] for x in knobs.bundles()) or "none"
-        return {"id": bundle_id, "members": [], "ok": False,
-                "reason": f"unknown bundle '{bundle_id}' — the catalog's bundles are: {known}"}
+        return {
+            "id": bundle_id,
+            "members": [],
+            "ok": False,
+            "reason": f"unknown bundle '{bundle_id}' — the catalog's bundles are: {known}",
+        }
     out = {"id": bundle_id, "members": members(b), "ok": False}
     unset = [_value(m) for m in b["members"] if not _matches(m, after.get(m["name"]))]
     if unset:
@@ -63,14 +67,12 @@ def check(bundle_id: str, before: dict, after: dict, arm: dict | None) -> dict:
         return out
     moved = knobs.changes(before, after)
     if not any(m["name"] in moved for m in b["members"]):
-        out["reason"] = (f"bundle {bundle_id}: the change moved none of its members; every one "
-                         f"was already set before it")
+        out["reason"] = f"bundle {bundle_id}: the change moved none of its members; every one was already set before it"
         return out
     eff = (arm or {}).get("effective")
     if not eff:
         why = (arm or {}).get("reason") or "the arm check is off"
-        out["reason"] = (f"bundle {bundle_id}: its members cannot be proven live on the server "
-                         f"({why})")
+        out["reason"] = f"bundle {bundle_id}: its members cannot be proven live on the server ({why})"
         return out
     live = {**eff.get("env", {}), **eff.get("flags", {})}
     dead = [_value(m) for m in b["members"] if not _matches(m, live.get(m["name"]))]

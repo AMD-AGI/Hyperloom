@@ -19,10 +19,22 @@ from arbor.tests.test_directions import _campaign
 
 def _map(root: Path, phase: str, pending: bool = False, statuses=("open", "open")) -> dict:
     doc = directions.new_doc()
-    doc.update(phase=phase, map_round=2, directions=[
-        {"id": f"m-{n}", "kind": "increment", "title": f"d{n}", "status": status, "why": "",
-         "added_at": 3, "closed_at": None if status == "open" else 6}
-        for n, status in enumerate(statuses)])
+    doc.update(
+        phase=phase,
+        map_round=2,
+        directions=[
+            {
+                "id": f"m-{n}",
+                "kind": "increment",
+                "title": f"d{n}",
+                "status": status,
+                "why": "",
+                "added_at": 3,
+                "closed_at": None if status == "open" else 6,
+            }
+            for n, status in enumerate(statuses)
+        ],
+    )
     if pending:
         doc["pending"] = {"directions": [], "from": phase, "iteration": 4}
     directions.save(root, doc)
@@ -33,7 +45,12 @@ def test_each_chapter_has_one_side_and_the_map_is_the_master_s() -> None:
     assert set(lifecycle.ROLES[MASTER]) | set(lifecycle.ROLES[WORKER]) == set(lifecycle.CHAPTER_NAMES)
     assert not set(lifecycle.ROLES[MASTER]) & set(lifecycle.ROLES[WORKER])
     assert [lifecycle.role_of_chapter(c) for c in ("map", "map.measure", "iterate", "round_end", "end")] == [
-        MASTER, MASTER, WORKER, MASTER, MASTER]
+        MASTER,
+        MASTER,
+        WORKER,
+        MASTER,
+        MASTER,
+    ]
 
 
 def test_the_next_pass_is_the_worker_s_while_the_map_is_active_and_the_master_s_otherwise(tmp_path: Path) -> None:
@@ -41,13 +58,13 @@ def test_the_next_pass_is_the_worker_s_while_the_map_is_active_and_the_master_s_
     assert roles.role_of(campaign, state, tmp_path) == MASTER, "no map yet: the next pass starts one"
     cases = [
         (("bootstrap", False), MASTER),
-        (("bootstrap", True), WORKER),          # a set map starts at the next pass, the worker's first
+        (("bootstrap", True), WORKER),  # a set map starts at the next pass, the worker's first
         (("unmapped", False), MASTER),
         (("active", False), WORKER),
         (("updating", False), MASTER),
         (("updating", True), WORKER),
         (("fresh", False), MASTER),
-        (("verifying", False), MASTER),         # waiting on its round end's A/B
+        (("verifying", False), MASTER),  # waiting on its round end's A/B
     ]
     for (phase, pending), side in cases:
         _map(tmp_path, phase, pending)
@@ -67,10 +84,12 @@ def test_without_map_rounds_a_campaign_is_a_worker_s_and_a_document_one_the_mast
 
 
 def _session(tmp_path: Path):
-    pack = SimpleNamespace(name="p", skills=["dossier-v1"], opt_out_skills=None, workload={"kind": "serving"},
-                           policy={}, lifecycle=None)
-    campaign = SimpleNamespace(pack=pack, config={"policy": {}}, session_root=tmp_path, identity="m on g",
-                               mode="standalone")
+    pack = SimpleNamespace(
+        name="p", skills=["dossier-v1"], opt_out_skills=None, workload={"kind": "serving"}, policy={}, lifecycle=None
+    )
+    campaign = SimpleNamespace(
+        pack=pack, config={"policy": {}}, session_root=tmp_path, identity="m on g", mode="standalone"
+    )
     state = CampaignState(iteration=4, baseline=100.0, best_metric=100.0, metric_name="tok_s")
     state.save(tmp_path / "session.json")
     return campaign, state
@@ -80,29 +99,47 @@ def test_a_stretch_writes_its_order_then_a_report_of_what_it_did(tmp_path: Path)
     campaign, state = _session(tmp_path)
     _map(tmp_path, "active", statuses=("open", "open", "open"))
     fired: list = []
-    s = SimpleNamespace(campaign=campaign, session_dir=tmp_path, arbor_root=tmp_path, config_path="/c.json",
-                        state_path=tmp_path / "session.json", limits=lambda: {"max_iters": 9}, target=lambda: 130.0,
-                        fire=lambda event, at=None, **detail: fired.append((event, at, detail)))
+    s = SimpleNamespace(
+        campaign=campaign,
+        session_dir=tmp_path,
+        arbor_root=tmp_path,
+        config_path="/c.json",
+        state_path=tmp_path / "session.json",
+        limits=lambda: {"max_iters": 9},
+        target=lambda: 130.0,
+        fire=lambda event, at=None, **detail: fired.append((event, at, detail)),
+    )
     s.scene = lifecycle.Scene(s.campaign, s.session_dir, s.arbor_root, s.config_path)
     stretch = worker.Stretch(s)
 
     stretch.switch(WORKER, state)
     order = roles.load(tmp_path, roles.ORDER_FILE)
     assert (order["schema"], order["start_iteration"], order["round"], order["map"]["open"]) == (
-        roles.ORDER_SCHEMA, 5, 2, ["m-0", "m-1", "m-2"])
+        roles.ORDER_SCHEMA,
+        5,
+        2,
+        ["m-0", "m-1", "m-2"],
+    )
     assert (order["target"], order["limits"], order["skills"]) == (130.0, {"max_iters": 9}, ["dossier-v1"])
 
-    state.lessons += [{"iteration": 5, "decision": "KEEP", "change": "fuse norm", "metric": 112.0},
-                      {"iteration": 6, "decision": "REVERT", "change": "tile 64"},
-                      {"iteration": 7, "decision": "KEEP", "change": "fp8 kv", "metric": 121.0}]
+    state.lessons += [
+        {"iteration": 5, "decision": "KEEP", "change": "fuse norm", "metric": 112.0},
+        {"iteration": 6, "decision": "REVERT", "change": "tile 64"},
+        {"iteration": 7, "decision": "KEEP", "change": "fp8 kv", "metric": 121.0},
+    ]
     state.iteration, state.best_metric = 7, 121.0
     state.save(tmp_path / "session.json")
     doc = _map(tmp_path, "active", statuses=("done", "open", "killed"))
     doc["directions"].append({"id": "m-new", "kind": "increment", "title": "n", "status": "open", "added_at": 6})
     directions.save(tmp_path, doc)
-    (tmp_path / "invalids.json").write_text(json.dumps([           # the revisit queue: one waits, one was measured
-        {"iteration": 6, "change": "tile 64", "revisit": None},
-        {"iteration": 3, "change": "fp8 o-proj", "revisit": {"iteration": 5, "decision": "KEEP"}}]))
+    (tmp_path / "invalids.json").write_text(
+        json.dumps(
+            [  # the revisit queue: one waits, one was measured
+                {"iteration": 6, "change": "tile 64", "revisit": None},
+                {"iteration": 3, "change": "fp8 o-proj", "revisit": {"iteration": 5, "decision": "KEEP"}},
+            ]
+        )
+    )
     rounds.request(tmp_path, state, "target", "130 reached")
 
     stretch.switch(MASTER, state)
@@ -120,12 +157,19 @@ def test_a_stretch_writes_its_order_then_a_report_of_what_it_did(tmp_path: Path)
     assert text.startswith("# Worker report: round 2, iterations 5-7")
     assert text.endswith("## Still unmeasured\n\n- iteration 6: tile 64 (not measured)\n")
     assert sorted(p.name for p in (tmp_path / roles.HISTORY).iterdir()) == [
-        "0005-work_order.json", "0005-worker_report.json"]
+        "0005-work_order.json",
+        "0005-worker_report.json",
+    ]
     assert not stretch.open
-    stretch.end("done")                     # no stretch open: nothing written again
+    stretch.end("done")  # no stretch open: nothing written again
     assert roles.load(tmp_path, roles.REPORT_FILE)["ended"] == "round_end"
-    assert fired == [("stretch_end", 7, {"order": order["id"], "ended": "round_end",
-                                         "report": str(tmp_path / roles.REPORT_FILE), "first": 5})]
+    assert fired == [
+        (
+            "stretch_end",
+            7,
+            {"order": order["id"], "ended": "round_end", "report": str(tmp_path / roles.REPORT_FILE), "first": 5},
+        )
+    ]
     assert "account" not in report, "no skill wrote an account"
 
 
@@ -141,8 +185,16 @@ def test_a_stretch_s_end_names_the_account_its_skill_wrote(tmp_path: Path) -> No
         (tmp_path / roles.ACCOUNT_DOC).write_text("# Worker summary: round 2, iterations 5-4\n")
 
     for fire, named in ((lambda *a, **k: None, False), (writes_the_account, True)):
-        s = SimpleNamespace(campaign=campaign, session_dir=tmp_path, arbor_root=tmp_path, config_path="/c.json",
-                            state_path=tmp_path / "session.json", limits=dict, target=lambda: None, fire=fire)
+        s = SimpleNamespace(
+            campaign=campaign,
+            session_dir=tmp_path,
+            arbor_root=tmp_path,
+            config_path="/c.json",
+            state_path=tmp_path / "session.json",
+            limits=dict,
+            target=lambda: None,
+            fire=fire,
+        )
         s.scene = lifecycle.Scene(s.campaign, s.session_dir, s.arbor_root, s.config_path)
         stretch = worker.Stretch(s)
         stretch.start(state)
@@ -179,10 +231,11 @@ def test_the_time_left_is_before_this_jobs_hand_off_time_when_that_comes_first(t
     now = time.time()
     config = {"mode": "component", "component": {"host": "h", "seconds": 7200, "handoff": now + 900}}
     component.resolve_deadline(config, tmp_path, now=now)
-    hosted = SimpleNamespace(comp=SimpleNamespace(deadline=now + 7200), time_budget=None, start_time=now,
-                             session_dir=tmp_path)
+    hosted = SimpleNamespace(
+        comp=SimpleNamespace(deadline=now + 7200), time_budget=None, start_time=now, session_dir=tmp_path
+    )
     assert abs(master.Session.time_left(hosted) - (900 - component.DEADLINE_MARGIN_S)) < 5
-    hosted.comp.deadline = now + 300                 # a deadline message moved it before the hand-off time
+    hosted.comp.deadline = now + 300  # a deadline message moved it before the hand-off time
     assert abs(master.Session.time_left(hosted) - (300 - component.DEADLINE_MARGIN_S)) < 5
 
 
@@ -219,8 +272,12 @@ def test_a_dossier_pass_under_a_host_is_the_master_s_alone(tmp_path: Path, monke
         out = stub(config_path, arbor_root, session_dir, iteration)
         if iteration == 2:
             doc = directions.new_doc()
-            doc["pending"] = {"directions": [dict(e, status="open") for e in MAP], "source": "",
-                              "iteration": 2, "from": "bootstrap"}
+            doc["pending"] = {
+                "directions": [dict(e, status="open") for e in MAP],
+                "source": "",
+                "iteration": 2,
+                "from": "bootstrap",
+            }
             directions.save(session_dir, doc)
         return out
 
@@ -233,8 +290,9 @@ def test_a_dossier_pass_under_a_host_is_the_master_s_alone(tmp_path: Path, monke
     assert not (session / roles.ORDER_FILE).exists() and not (session / roles.REPORT_FILE).exists()
 
 
-def test_a_standalone_round_end_is_the_master_s_and_the_next_round_is_a_new_worker_stretch(tmp_path: Path,
-                                                                                         monkeypatch) -> None:
+def test_a_standalone_round_end_is_the_master_s_and_the_next_round_is_a_new_worker_stretch(
+    tmp_path: Path, monkeypatch
+) -> None:
     from arbor import driver
     from arbor.tests.test_rounds import CONFIRMED, _target_env
 
@@ -245,13 +303,16 @@ def test_a_standalone_round_end_is_the_master_s_and_the_next_round_is_a_new_work
 
     assert its == [47], "the target's round end, then the next round's first iteration, as before"
     assert sorted(p.name for p in (session / roles.HISTORY).iterdir()) == [
-        "0047-work_order.json", "0047-worker_report.json"], "the round end's A/B opened no worker stretch"
+        "0047-work_order.json",
+        "0047-worker_report.json",
+    ], "the round end's A/B opened no worker stretch"
     report = roles.load(session, roles.REPORT_FILE)
     assert (report["iterations"], report["ended"]) == ([47, 47], "done")
     assert roles.load(session, roles.ORDER_FILE)["target"] == rounds.target(session, "output_throughput")
 
 
 # ── the two sides as commands ─────────────────────────────────────────────────
+
 
 def _mapping_world(tmp_path: Path, monkeypatch, ran: list, **world):
     """A standalone campaign with map rounds, whose fake iterations move the map as an agent's would: the bootstrap
@@ -272,21 +333,32 @@ def _mapping_world(tmp_path: Path, monkeypatch, ran: list, **world):
             listed = MAP if iteration == 2 else [dict(MAP[0], id="m-kv", title="fp8 kv cache")]
             if iteration == 5:
                 doc["phase"] = "updating"
-            doc["pending"] = {"directions": [dict(e, status="open") for e in listed], "source": "",
-                              "iteration": iteration, "from": doc["phase"]}
-        elif iteration in (3, 6):                    # the pass's start: the set map is active
+            doc["pending"] = {
+                "directions": [dict(e, status="open") for e in listed],
+                "source": "",
+                "iteration": iteration,
+                "from": doc["phase"],
+            }
+        elif iteration in (3, 6):  # the pass's start: the set map is active
             pend = doc["pending"]
-            doc.update(phase="active", pending=None, map_round=doc.get("map_round", 0) + 1, directions=[
-                dict(e, status="open", added_at=pend["iteration"], closed_at=None) for e in pend["directions"]])
-        elif iteration == 4:                         # both directions closed: the map is explored
+            doc.update(
+                phase="active",
+                pending=None,
+                map_round=doc.get("map_round", 0) + 1,
+                directions=[
+                    dict(e, status="open", added_at=pend["iteration"], closed_at=None) for e in pend["directions"]
+                ],
+            )
+        elif iteration == 4:  # both directions closed: the map is explored
             for d in doc["directions"]:
                 d.update(status="done", why="worked", closed_at=4)
         directions.save(root, doc)
         return out
 
     monkeypatch.setattr("arbor.driver.run_iteration", moves_the_map)
-    cfg, _root, session, _ws = _dossier_world(tmp_path, **{"mode": None, "component": None, "docker_container": "",
-                                                            **world})
+    cfg, _root, session, _ws = _dossier_world(
+        tmp_path, **{"mode": None, "component": None, "docker_container": "", **world}
+    )
     return cfg, session
 
 
@@ -314,8 +386,11 @@ def _announced(session: Path) -> tuple[list, list, int]:
     """Each map round's ``map_set``, once however many processes ran; each command's ``end`` (one per start since
     arbor.host 2.3), as its outcome; and how many of them are the campaign's (``interface.campaign_ended``)."""
     ends = _events(session, "end")
-    return ([e["map_round"] for e in _events(session, "map_set")], [e["outcome"] for e in ends],
-            sum(interface.campaign_ended(e) for e in ends))
+    return (
+        [e["map_round"] for e in _events(session, "map_set")],
+        [e["outcome"] for e in ends],
+        sum(interface.campaign_ended(e) for e in ends),
+    )
 
 
 def test_arbor_run_alternates_the_master_and_a_worker_stretch_per_map(tmp_path: Path, monkeypatch) -> None:
@@ -351,8 +426,12 @@ def test_the_master_and_the_worker_commands_run_the_same_campaign_in_turn(tmp_pa
     order = roles.load(session, roles.ORDER_FILE)
     assert first["path"] == str(session / roles.ORDER_FILE) and order["map"]["pending"]
     assert (order["round"], order["map"]["open"]) == (1, ["m-attn", "m-moe"]), "the set map's, not the last one's"
-    assert order["map"]["directions"][0] == {"id": "m-attn", "kind": "increment", "title": "attention decode",
-                                             "rank": 1}
+    assert order["map"]["directions"][0] == {
+        "id": "m-attn",
+        "kind": "increment",
+        "title": "attention decode",
+        "rank": 1,
+    }
 
     assert master_then(*RUN)["outcome"] == roles.ORDERED and ran == [1, 2], "an open order waits: nothing runs"
     assert roles.load(session, roles.ORDER_FILE)["id"] == order["id"]
@@ -381,7 +460,7 @@ def _in_process(monkeypatch) -> list:
 
     calls: list = []
 
-    def in_process(cmd: list[str]) -> int:      # [python, -m, arbor, master|worker, ...]
+    def in_process(cmd: list[str]) -> int:  # [python, -m, arbor, master|worker, ...]
         calls.append(cmd[3])
         return {"master": driver.main_master, "worker": driver.main_worker}[cmd[3]](cmd[4:])
 
@@ -403,7 +482,8 @@ def test_arbor_run_split_into_processes_runs_the_commands_until_the_master_ends(
     assert ran == [1, 2, 3, 4, 5, 6] and _stretches(session) == STRETCHES
     assert roles.load(session, roles.EXIT_FILE)["outcome"] == roles.ENDED
     assert _announced(session) == ([1, 2], ["handed_over"] * 3 + ["finished"] * 2, 2), (
-        "each round's map_set once (it once fired per process); an end per command")
+        "each round's map_set once (it once fired per process); an end per command"
+    )
 
 
 def test_a_host_that_launches_arbor_run_splits_it_by_the_environment(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -436,10 +516,12 @@ def test_a_sigterm_to_arbor_run_reaches_the_side_that_runs(tmp_path: Path, monke
 
     monkeypatch.setattr(driver, "_stopping", [])
     ready, got = tmp_path / "ready", tmp_path / "got"
-    child = ("import pathlib, signal, sys, time\n"
-             f"signal.signal(signal.SIGTERM, lambda *a: (pathlib.Path({str(got)!r}).touch(), sys.exit(7)))\n"
-             f"pathlib.Path({str(ready)!r}).touch()\n"
-             "time.sleep(60)\n")
+    child = (
+        "import pathlib, signal, sys, time\n"
+        f"signal.signal(signal.SIGTERM, lambda *a: (pathlib.Path({str(got)!r}).touch(), sys.exit(7)))\n"
+        f"pathlib.Path({str(ready)!r}).touch()\n"
+        "time.sleep(60)\n"
+    )
 
     def stop_when_ready() -> None:
         for _ in range(300):
@@ -488,13 +570,13 @@ def test_a_worker_s_time_budget_starts_with_its_master(tmp_path: Path, monkeypat
     assert driver.main_master(["--config", str(cfg), *RUN, "--started", "1000"]) == 0, "1000: long before now"
     assert ran == [] and roles.load(session, roles.EXIT_FILE)["outcome"] == roles.ENDED, "its budget ran out"
 
-    started = __import__("time").time() - 25 * 60            # 5 minutes left
+    started = __import__("time").time() - 25 * 60  # 5 minutes left
     (session / roles.EXIT_FILE).unlink()
     assert driver.main_master(["--config", str(cfg), *RUN, "--started", repr(started)]) == 0
     order = roles.load(session, roles.ORDER_FILE)
     assert ran == [1, 2] and order["limits"]["started"] == worker.iso(started)
     raw_order = json.loads((session / roles.ORDER_FILE).read_text())
-    raw_order["limits"]["started"] = worker.iso(1000)        # as if the worker started 30 minutes late
+    raw_order["limits"]["started"] = worker.iso(1000)  # as if the worker started 30 minutes late
     (session / roles.ORDER_FILE).write_text(json.dumps(raw_order))
 
     assert driver.main_worker(["--order", str(session / roles.ORDER_FILE), "--cooldown", "0"]) == 0
@@ -507,7 +589,7 @@ def _apart(tmp_path: Path, cfg: Path, name: str, **extra) -> tuple[Path, Path]:
     raw = json.loads(cfg.read_text())
     session = tmp_path / "sessions" / name
     raw.update(session_root=str(session), dossier=f"dossier-{name}", **extra)
-    path = cfg.parent / f"{name}.json"          # beside it: the config finds its Arbor root from where it is
+    path = cfg.parent / f"{name}.json"  # beside it: the config finds its Arbor root from where it is
     path.write_text(json.dumps(raw))
     return path, session
 
@@ -524,8 +606,20 @@ def test_workers_of_their_own_sessions_each_work_a_share_of_the_master_s_order(t
     theirs.mkdir(parents=True)
     (theirs / "README.md").write_text("# the master's dossier\n")
 
-    assert roles.main(["split", "--order", str(master_session / roles.ORDER_FILE), "--shares", "2",
-                       "--out", str(tmp_path / "shares")]) == 0
+    assert (
+        roles.main(
+            [
+                "split",
+                "--order",
+                str(master_session / roles.ORDER_FILE),
+                "--shares",
+                "2",
+                "--out",
+                str(tmp_path / "shares"),
+            ]
+        )
+        == 0
+    )
     shares = [json.loads((tmp_path / "shares" / f"work_order-{k}.json").read_text()) for k in (1, 2)]
     assert [s["map"]["open"] for s in shares] == [["m-attn"], ["m-moe"]]
     assert [s["share"] for s in shares] == [{"index": k, "of": 2, "order": order["id"]} for k in (1, 2)]
@@ -570,8 +664,9 @@ def test_workers_of_their_own_sessions_each_work_a_share_of_the_master_s_order(t
     assert ran == [1, 2] and not (master_session / roles.REPORT_FILE).exists(), "the master's session is untouched"
 
 
-def test_a_worker_of_its_own_session_needs_the_order_s_directions_and_no_plan_of_its_own(tmp_path: Path, monkeypatch,
-                                                                                       capsys) -> None:
+def test_a_worker_of_its_own_session_needs_the_order_s_directions_and_no_plan_of_its_own(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
     from arbor import component, driver
     from arbor.tests.test_component_mode import BLOCK
 
@@ -586,8 +681,13 @@ def test_a_worker_of_its_own_session_needs_the_order_s_directions_and_no_plan_of
     assert driver.main_worker(["--order", str(bare), "--config", str(own)]) == 2
     assert "this order lists none" in capsys.readouterr().err
 
-    planned, session = _apart(tmp_path, cfg, "w2", mode="component",
-                              component={**BLOCK, "plan": [{"id": "m-x", "kind": "increment", "title": "x"}]})
+    planned, session = _apart(
+        tmp_path,
+        cfg,
+        "w2",
+        mode="component",
+        component={**BLOCK, "plan": [{"id": "m-x", "kind": "increment", "title": "x"}]},
+    )
     assert driver.main_worker(["--order", str(master_session / roles.ORDER_FILE), "--config", str(planned)]) == 2
     refused = json.loads((session / component.REFUSED_FILE).read_text())
     assert "its config gives no component.plan" in json.dumps(refused)
@@ -596,20 +696,38 @@ def test_a_worker_of_its_own_session_needs_the_order_s_directions_and_no_plan_of
 
 # ── dealing the master's map ──────────────────────────────────────────────────
 
+
 def _master_order() -> dict:
     """The master's order: a (rank 1), b (2), c (3, depends on b), d (4)."""
-    dirs = [{"id": "m-a", "kind": "increment", "title": "a", "rank": 1},
-            {"id": "m-b", "kind": "increment", "title": "b", "rank": 2},
-            {"id": "m-c", "kind": "increment", "title": "c", "rank": 3, "depends_on": ["m-b"]},
-            {"id": "m-d", "kind": "increment", "title": "d", "rank": 4}]
-    return {"schema": roles.ORDER_SCHEMA, "id": "master1", "start_iteration": 3, "round": 1, "session": "/s",
-            "campaign": {"config": "/c.json"}, "map": {"directions": dirs, "open": [d["id"] for d in dirs]}}
+    dirs = [
+        {"id": "m-a", "kind": "increment", "title": "a", "rank": 1},
+        {"id": "m-b", "kind": "increment", "title": "b", "rank": 2},
+        {"id": "m-c", "kind": "increment", "title": "c", "rank": 3, "depends_on": ["m-b"]},
+        {"id": "m-d", "kind": "increment", "title": "d", "rank": 4},
+    ]
+    return {
+        "schema": roles.ORDER_SCHEMA,
+        "id": "master1",
+        "start_iteration": 3,
+        "round": 1,
+        "session": "/s",
+        "campaign": {"config": "/c.json"},
+        "map": {"directions": dirs, "open": [d["id"] for d in dirs]},
+    }
 
 
 def _report(order_id: str, closed=(), open_=(), proposals=()) -> dict:
-    return {"schema": roles.REPORT_SCHEMA, "order": order_id, "iterations": [3, 6],
-            "directions": {"closed": [{"id": d, "status": s, "why": f"{d} {s}"} for d, s in closed],
-                           "open": list(open_), "added": [], "proposals": list(proposals)}}
+    return {
+        "schema": roles.REPORT_SCHEMA,
+        "order": order_id,
+        "iterations": [3, 6],
+        "directions": {
+            "closed": [{"id": d, "status": s, "why": f"{d} {s}"} for d, s in closed],
+            "open": list(open_),
+            "added": [],
+            "proposals": list(proposals),
+        },
+    }
 
 
 def test_deal_hands_out_the_best_ranked_free_directions_a_few_at_a_time() -> None:
@@ -629,8 +747,7 @@ def test_deal_hands_out_the_best_ranked_free_directions_a_few_at_a_time() -> Non
 
 def test_a_direction_two_workers_handed_back_is_exhausted_and_what_depends_on_it_waits() -> None:
     order = _master_order()
-    reports = [_report("w1", closed=[("m-a", "done"), ("m-d", "killed")], open_=["m-b"]),
-               _report("w2", open_=["m-b"])]
+    reports = [_report("w1", closed=[("m-a", "done"), ("m-d", "killed")], open_=["m-b"]), _report("w2", open_=["m-b"])]
 
     assert roles.deal(order, reports) is None
     state = roles.pool(order, reports)
@@ -640,8 +757,12 @@ def test_a_direction_two_workers_handed_back_is_exhausted_and_what_depends_on_it
 
 def test_a_report_folds_into_the_master_s_map_once(tmp_path: Path) -> None:
     _map(tmp_path, "active", statuses=("open", "open"))
-    report = _report("w1", closed=[("m-0", "killed")], open_=["m-1"],
-                     proposals=[{"id": "m-new", "kind": "increment", "title": "n", "from": "w1"}])
+    report = _report(
+        "w1",
+        closed=[("m-0", "killed")],
+        open_=["m-1"],
+        proposals=[{"id": "m-new", "kind": "increment", "title": "n", "from": "w1"}],
+    )
 
     assert roles.fold(tmp_path, report) == {"closed": ["m-0"], "proposals": 1}
     assert roles.fold(tmp_path, report) == {"closed": [], "proposals": 0}, "folding it again changes nothing"
@@ -658,13 +779,33 @@ def test_deal_s_command_writes_the_order_and_says_what_is_left(tmp_path: Path, c
     report.write_text(json.dumps(_report("w1", closed=[("m-a", "done")])))
 
     out = tmp_path / "deals" / "next.json"
-    assert roles.main(["deal", "--order", str(master), "--report", str(report), "--held", "m-b", "--out", str(out)]) == 0
+    assert (
+        roles.main(["deal", "--order", str(master), "--report", str(report), "--held", "m-b", "--out", str(out)]) == 0
+    )
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert line["directions"] == ["m-d"] and json.loads(out.read_text())["id"] == line["id"]
     assert (line["held"], line["settled"]) == (["m-b"], {"m-a": "done"})
 
-    assert roles.main(["deal", "--order", str(master), "--held", "m-a", "--held", "m-b", "--held", "m-c",
-                       "--held", "m-d", "--out", str(tmp_path / "none.json")]) == 0
+    assert (
+        roles.main(
+            [
+                "deal",
+                "--order",
+                str(master),
+                "--held",
+                "m-a",
+                "--held",
+                "m-b",
+                "--held",
+                "m-c",
+                "--held",
+                "m-d",
+                "--out",
+                str(tmp_path / "none.json"),
+            ]
+        )
+        == 0
+    )
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert line["order"] is None and not (tmp_path / "none.json").exists()
 
@@ -672,8 +813,9 @@ def test_deal_s_command_writes_the_order_and_says_what_is_left(tmp_path: Path, c
 def test_a_host_deals_from_its_map_and_gets_shares(tmp_path: Path, capsys) -> None:
     """MB's call: its map, the reports so far, the shares running workers hold; a share back, the list
     empty when nothing is left."""
-    dirs = _master_order()["map"]["directions"] + [{"id": "m-z", "kind": "increment", "title": "z", "status": "killed",
-                                                    "why": "measured"}]
+    dirs = _master_order()["map"]["directions"] + [
+        {"id": "m-z", "kind": "increment", "title": "z", "status": "killed", "why": "measured"}
+    ]
     mapfile = tmp_path / "map.json"
     mapfile.write_text(json.dumps({"directions": dirs}))
     held = tmp_path / "share-1.json"
@@ -682,16 +824,24 @@ def test_a_host_deals_from_its_map_and_gets_shares(tmp_path: Path, capsys) -> No
     report.write_text(json.dumps(_report("w1", closed=[("m-d", "done")])))
     out = tmp_path / "next.json"
 
-    assert roles.main(["deal", "--map", str(mapfile), "--reports", str(report), "--held-order", str(held),
-                       "--out", str(out)]) == 0
+    assert (
+        roles.main(
+            ["deal", "--map", str(mapfile), "--reports", str(report), "--held-order", str(held), "--out", str(out)]
+        )
+        == 0
+    )
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     share = json.loads(out.read_text())
     assert [d["id"] for d in share["directions"]] == ["m-b", "m-c"] == line["directions"], "the closed m-z never"
     assert share["directions"][1]["depends_on"] == ["m-b"] and line["held"] == ["m-a"]
 
     held.write_text(json.dumps({"directions": [{"id": d} for d in ("m-a", "m-b", "m-c")]}))
-    assert roles.main(["deal", "--map", str(mapfile), "--reports", str(report), "--held-order", str(held),
-                       "--out", str(out)]) == 0
+    assert (
+        roles.main(
+            ["deal", "--map", str(mapfile), "--reports", str(report), "--held-order", str(held), "--out", str(out)]
+        )
+        == 0
+    )
     assert json.loads(out.read_text()) == {"directions": []}, "nothing left: an empty share"
 
     (tmp_path / "bad.json").write_text(json.dumps({"directions": [{"id": "not a map id"}]}))
@@ -714,12 +864,16 @@ def test_a_dealt_worker_s_prompt_is_its_order_with_no_plan_file_to_read(tmp_path
 
 # ── a spent share goes back ───────────────────────────────────────────────────
 
+
 def test_a_direction_is_spent_when_worked_that_often_since_its_last_keep() -> None:
-    doc = {"directions": [
-        {"id": "m-a", "status": "open", "worked": [3, 4, 5], "keeps": []},
-        {"id": "m-b", "status": "open", "worked": [3, 4, 5, 6], "keeps": [4]},       # two since its KEEP
-        {"id": "m-c", "status": "done", "worked": [3, 4, 5, 6], "keeps": []},
-        {"id": "m-d", "status": "open", "worked": [3, 4], "keeps": []}]}
+    doc = {
+        "directions": [
+            {"id": "m-a", "status": "open", "worked": [3, 4, 5], "keeps": []},
+            {"id": "m-b", "status": "open", "worked": [3, 4, 5, 6], "keeps": [4]},  # two since its KEEP
+            {"id": "m-c", "status": "done", "worked": [3, 4, 5, 6], "keeps": []},
+            {"id": "m-d", "status": "open", "worked": [3, 4], "keeps": []},
+        ]
+    }
     assert directions.spent(doc, 3) == ["m-a"]
     assert directions.spent(doc, 2) == ["m-a", "m-b", "m-d"]
 
@@ -757,15 +911,17 @@ def test_a_worker_of_its_own_session_hands_a_spent_share_back(tmp_path: Path, mo
     report = roles.load(session, roles.REPORT_FILE)
     assert (report["ended"], report["detail"]) == (roles.SPENT, "spent: m-attn, m-moe")
     closed = report["directions"]["closed"]
-    assert [(d["id"], d["status"], d.get("spent")) for d in closed] == [("m-attn", "killed", True),
-                                                                       ("m-moe", "killed", True)]
+    assert [(d["id"], d["status"], d.get("spent")) for d in closed] == [
+        ("m-attn", "killed", True),
+        ("m-moe", "killed", True),
+    ]
     assert closed[0]["why"].startswith("spent: worked 2 times, 2 of them since its last KEEP (iterations 1, 2)")
     assert report["directions"]["open"] == []
     done = roles.load(session, roles.EXIT_FILE)
     assert (done["outcome"], done["reason"]) == (roles.REPORTED, None)
     assert driver.main_worker(["--order", str(path), "--config", str(own)]) == 0 and worked == [1, 2], "run again"
 
-    live = directions.new_doc()           # the master's map as it deals: active (here still set, for its own worker)
+    live = directions.new_doc()  # the master's map as it deals: active (here still set, for its own worker)
     live.update(phase="active", directions=[dict(d, status="open") for d in order["map"]["directions"]])
     directions.save(master_session, live)
     assert roles.fold(master_session, report)["closed"] == ["m-attn", "m-moe"]
@@ -775,6 +931,7 @@ def test_a_worker_of_its_own_session_hands_a_spent_share_back(tmp_path: Path, mo
 
 
 # ── arbor run --exit-at-handover: one process, a host deals each report ──────────
+
 
 def test_arbor_run_exit_at_handover_stops_at_each_report_and_continues_from_it(tmp_path: Path, monkeypatch) -> None:
     """The master's passes and one worker stretch, then the report and exit 0; the same command again runs the
@@ -796,7 +953,8 @@ def test_arbor_run_exit_at_handover_stops_at_each_report_and_continues_from_it(t
     assert (end["side"], end["outcome"], end["reason"], end["path"]) == (MASTER, roles.ENDED, "done", None)
     assert ran == [1, 2, 3, 4, 5, 6] and _stretches(session) == STRETCHES, "the same campaign as arbor run's"
     assert _announced(session) == ([1, 2], ["handed_over", "finished"], 1), (
-        "each round announced once; the hand-over's end, then the campaign's")
+        "each round announced once; the hand-over's end, then the campaign's"
+    )
 
 
 def test_arbor_run_exit_at_handover_works_an_order_still_open_first(tmp_path: Path, monkeypatch) -> None:
@@ -822,8 +980,9 @@ def test_arbor_run_exit_at_handover_says_reported_to_a_host(tmp_path: Path, monk
     from arbor.tests.test_component_mode import BLOCK, HOST, _exit
 
     ran: list = []
-    cfg, session = _mapping_world(tmp_path, monkeypatch, ran, mode="component", component=dict(BLOCK),
-                                  docker_container=HOST)
+    cfg, session = _mapping_world(
+        tmp_path, monkeypatch, ran, mode="component", component=dict(BLOCK), docker_container=HOST
+    )
     assert driver.main(["--config", str(cfg), *RUN, "--exit-at-handover"]) == 0
     assert ran == [1, 2, 3, 4] and _exit(session)["reason"] == roles.REPORTED
     assert roles.load(session, roles.EXIT_FILE)["outcome"] == roles.REPORTED
@@ -852,7 +1011,7 @@ def _lane_world(tmp_path: Path, monkeypatch, ran: list):
     def lane_iteration(config_path, arbor_root, session_dir, iteration):
         root = Path(session_dir)
         doc = directions.load(root)[0]
-        for did in worked:                       # the last iteration's close, settled at this one's start
+        for did in worked:  # the last iteration's close, settled at this one's start
             directions.close_item(doc, did, directions.Close("killed", "worked", {}), iteration - 1)
         worked.clear()
         directions.save(root, doc)
@@ -867,8 +1026,9 @@ def _lane_world(tmp_path: Path, monkeypatch, ran: list):
         doc = directions.load(root)[0]
         worked.append(next(d["id"] for d in doc["directions"] if d["status"] == directions.OPEN))
         state.iteration = iteration
-        state.lessons.append({"iteration": iteration, "decision": "REVERT", "change": worked[0],
-                              "ts": float(iteration)})
+        state.lessons.append(
+            {"iteration": iteration, "decision": "REVERT", "change": worked[0], "ts": float(iteration)}
+        )
         state.save(root / "session.json")
         ran.append(iteration)
         return {"decision": "REVERT", "change": worked[0], "metric": None}
@@ -878,8 +1038,9 @@ def _lane_world(tmp_path: Path, monkeypatch, ran: list):
     return cfg, session
 
 
-def test_under_a_host_s_plan_a_worked_out_share_is_handed_back_and_the_next_share_dealt(tmp_path: Path,
-                                                                                       monkeypatch) -> None:
+def test_under_a_host_s_plan_a_worked_out_share_is_handed_back_and_the_next_share_dealt(
+    tmp_path: Path, monkeypatch
+) -> None:
     """MB's deal: each share comes back ``reported`` (not ``done``), the relaunch takes the plan's new directions as
     the next share, and with nothing new dealt the master's turn closes the lane and the run ends ``done``."""
     from arbor import driver
@@ -926,15 +1087,43 @@ def test_a_report_folded_twice_changes_nothing_the_second_time(tmp_path: Path) -
     from arbor import directions, roles
 
     doc = directions.new_doc()
-    doc.update(phase="active", map_round=1, directions=[
-        {"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "status": "open", "why": "", "worked": [],
-         "keeps": [], "flagged": False},
-        {"id": "m-b", "kind": "increment", "title": "b", "rank": 2, "status": "open", "why": "", "worked": [],
-         "keeps": [], "flagged": False}])
+    doc.update(
+        phase="active",
+        map_round=1,
+        directions=[
+            {
+                "id": "m-a",
+                "kind": "increment",
+                "title": "a",
+                "rank": 1,
+                "status": "open",
+                "why": "",
+                "worked": [],
+                "keeps": [],
+                "flagged": False,
+            },
+            {
+                "id": "m-b",
+                "kind": "increment",
+                "title": "b",
+                "rank": 2,
+                "status": "open",
+                "why": "",
+                "worked": [],
+                "keeps": [],
+                "flagged": False,
+            },
+        ],
+    )
     directions.save(tmp_path, doc)
-    report = {"order": "o1", "iterations": [5, 9], "directions": {
-        "closed": [{"id": "m-a", "status": "done", "why": "kept at 7"}],
-        "proposals": [{"id": "m-c", "kind": "increment", "title": "c"}]}}
+    report = {
+        "order": "o1",
+        "iterations": [5, 9],
+        "directions": {
+            "closed": [{"id": "m-a", "status": "done", "why": "kept at 7"}],
+            "proposals": [{"id": "m-c", "kind": "increment", "title": "c"}],
+        },
+    }
     assert roles.fold(tmp_path, report) == {"closed": ["m-a"], "proposals": 1}
     once = (tmp_path / "directions.json").read_text()
     assert roles.fold(tmp_path, report) == {"closed": [], "proposals": 0}
@@ -945,9 +1134,12 @@ def test_a_group_is_filled_from_a_chain_as_deep_as_one_is_started_from() -> None
     """``deal`` walks a map's dependencies by recursion when it starts a group and when it fills one, and a host's
     map is as deep as the host wrote it. Both walks start in ``deal``'s own frame: a helper put between ``deal``
     and one of them would take a chain one level less deep there than in the other."""
+
     def chain(n: int) -> list[dict]:
-        return [{"id": f"m-{k}", "status": "open", "rank": 2, **({"depends_on": [f"m-{k + 1}"]} if k + 1 < n else {})}
-                for k in range(n)]
+        return [
+            {"id": f"m-{k}", "status": "open", "rank": 2, **({"depends_on": [f"m-{k + 1}"]} if k + 1 < n else {})}
+            for k in range(n)
+        ]
 
     def order(found: list[dict]) -> dict:
         return {"schema": roles.ORDER_SCHEMA, "id": "o", "map": {"directions": found, "open": []}}

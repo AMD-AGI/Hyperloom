@@ -59,13 +59,13 @@ KEEP, REVERT, NOT_MEASURED, NO_CANDIDATE = "KEEP", "REVERT", "NOT_MEASURED", "NO
 VERDICTS = (KEEP, REVERT, NOT_MEASURED, NO_CANDIDATE)
 
 #: Whose fault a failure is. Only CHANGE ever reverts a candidate.
-CHANGE = "change"              # evidence about the candidate: it regressed, answered wrong, broke serving, broke a rule
-HARNESS = "harness"            # Arbor's instruments: the bench, the check, the validators, the arm's identity
-AGENT = "agent"                # the agent's model or CLI could not run a turn
-ENVIRONMENT = "environment"    # the node: another process holds it, or the kept tree fails on it too
-OUTSIDE = "outside"            # stopped from outside the iteration: SIGTERM, a pause, the deadline, a death
+CHANGE = "change"  # evidence about the candidate: it regressed, answered wrong, broke serving, broke a rule
+HARNESS = "harness"  # Arbor's instruments: the bench, the check, the validators, the arm's identity
+AGENT = "agent"  # the agent's model or CLI could not run a turn
+ENVIRONMENT = "environment"  # the node: another process holds it, or the kept tree fails on it too
+OUTSIDE = "outside"  # stopped from outside the iteration: SIGTERM, a pause, the deadline, a death
 UNDETERMINED = "undetermined"  # a serving fault with no evidence either way, and no control could be run
-NOBODY = "nobody"              # no fault: a KEEP, a finding, the agent's own empty turn
+NOBODY = "nobody"  # no fault: a KEEP, a finding, the agent's own empty turn
 BY = (CHANGE, HARNESS, AGENT, ENVIRONMENT, OUTSIDE, UNDETERMINED, NOBODY)
 
 #: What an outcome does to the unmeasured streak.
@@ -76,22 +76,22 @@ PLUS, RESET, HOLD = "+1", "reset", "hold"
 PHASES = (_PROPOSE, _ADMIT, _SERVE, _MEASURE, _JUDGE)
 
 # The symptoms.
-STOPPED, DEADLINE = "stopped", "deadline"   # a deliberate stop: SIGTERM or a pause, handled; a deadline that cut it
+STOPPED, DEADLINE = "stopped", "deadline"  # a deliberate stop: SIGTERM or a pause, handled; a deadline that cut it
 #: A host's hand-off time cut it (``component.handoff``): the campaign goes on in the next job, so this is no end. It
 #: is classified as the deadline's cut is, under its own name: a row that says ``deadline`` is the campaign's last.
 HANDOFF = "handoff"
 OUTSIDE_STOPS = (STOPPED, DEADLINE, HANDOFF)
-INTERRUPTED = "interrupted"                 # the process died without a word; found at the next start
-HARNESS_ERROR = "harness_error"             # Arbor's own code raised during the iteration
+INTERRUPTED = "interrupted"  # the process died without a word; found at the next start
+HARNESS_ERROR = "harness_error"  # Arbor's own code raised during the iteration
 AGENT_UNREACHABLE, AGENT_FAILED, AGENT_TURN_CAP = "agent_unreachable", "agent_failed", "agent_turn_cap"
 AGENT_FAULTS = (AGENT_UNREACHABLE, AGENT_FAILED, AGENT_TURN_CAP)
 #: The proposing turn ended with an owed skill unused, after it was held and told so (arbor/lifecycle/owed.py): its change is
 #: not taken. The agent's doing, as its faults are, though its turn ran.
 SKILL_UNPAID = "skill_unpaid"
-NO_CHANGE = "no_change"                     # the agent ran and changed nothing
-NO_SERVED_CHANGE = "no_served_change"       # its commit changes nothing the server runs: no server, no bench
-LEARNED = "learned"                         # a LEARN that changed nothing and recorded a finding: its deliverable
-RULE = "rule"                               # a hard rule refused the candidate: before any GPU time, or at a KEEP
+NO_CHANGE = "no_change"  # the agent ran and changed nothing
+NO_SERVED_CHANGE = "no_served_change"  # its commit changes nothing the server runs: no server, no bench
+LEARNED = "learned"  # a LEARN that changed nothing and recorded a finding: its deliverable
+RULE = "rule"  # a hard rule refused the candidate: before any GPU time, or at a KEEP
 INSTRUMENT_MOVED, ARM_MISMATCH, ARM_CHANGED = "instrument_moved", "arm_mismatch", "arm_changed"
 BUNDLE_UNPROVEN, MEASUREMENT_BROKEN = "bundle_unproven", "measurement_broken"
 #: The bench says it ran at another tensor-parallel size than the server did: its per-GPU figures are divided by a
@@ -100,13 +100,13 @@ BENCH_DIVISOR = "bench_divisor"
 #: Not this candidate's number: a pinned validator moved, another arm was served, a bundle is not the bundle, the run
 #: itself was broken, the bench divided by another GPU count than the server ran on.
 IDENTITY = (INSTRUMENT_MOVED, ARM_MISMATCH, ARM_CHANGED, BUNDLE_UNPROVEN, MEASUREMENT_BROKEN, BENCH_DIVISOR)
-NODE_BUSY = "node_busy"                     # another process holds the cards or the host memory
-NODE_TMP = "node_tmp"                       # the node's temporary directory cannot be written: no agent can start
-SERVER_STUCK = "server_stuck"               # a server Arbor started did not stop, and still holds the cards
+NODE_BUSY = "node_busy"  # another process holds the cards or the host memory
+NODE_TMP = "node_tmp"  # the node's temporary directory cannot be written: no agent can start
+SERVER_STUCK = "server_stuck"  # a server Arbor started did not stop, and still holds the cards
 # A kernel lane's forge (arbor/forge.py), run by the harness before the agent's turn at S2 and S3.
-FORGE_FAILED = "forge_failed"               # it ended without a report the stage can be judged by
-FORGE_TIMEOUT = "forge_timeout"             # it ran past its bound and was stopped
-FORGE_STUCK = "forge_stuck"                 # it did not act on its stop, and still holds its card
+FORGE_FAILED = "forge_failed"  # it ended without a report the stage can be judged by
+FORGE_TIMEOUT = "forge_timeout"  # it ran past its bound and was stopped
+FORGE_STUCK = "forge_stuck"  # it did not act on its stop, and still holds its card
 FORGE = (FORGE_FAILED, FORGE_TIMEOUT, FORGE_STUCK)
 #: The campaign's own work shared the node with the bench (arbor/measure/company.py): a process of the campaign's
 #: beside the server it measures, with a card outside the lease in use. The reading is not the tree's.
@@ -119,20 +119,41 @@ CHANGE_UNBUILT = "change_unbuilt"
 #: (arbor/execute/trees.py). No commit of the tree holds a submodule's content: the harness can neither keep such a
 #: change nor take it out.
 CHANGE_UNCARRIED = "change_uncarried"
-INCONCLUSIVE = "inconclusive"               # judged short of its bar, close enough for a second sample to reach it
-TURN_CAP = "turn_cap"                       # the server turn ran past its cap (not yet read by the server's state)
+INCONCLUSIVE = "inconclusive"  # judged short of its bar, close enough for a second sample to reach it
+TURN_CAP = "turn_cap"  # the server turn ran past its cap (not yet read by the server's state)
 EVAL_BROKEN, EVAL_WRONG_NAME, ACCURACY_UNMEASURED = "eval_broken", "eval_wrong_name", "accuracy_unmeasured"
 #: The check failed with the server answering: the instrument, not the change.
 INSTRUMENT = (EVAL_BROKEN, EVAL_WRONG_NAME, ACCURACY_UNMEASURED)
-START_FAILED = "start_failed"               # the candidate's server never came up healthy
+START_FAILED = "start_failed"  # the candidate's server never came up healthy
 SERVER_LOST, BENCH_FAILED = "server_lost", "bench_failed"
 EVAL_UNREACHABLE, EVAL_TIMEOUT = "eval_unreachable", "eval_timeout"
 #: The server did not do its job; the evidence rule says whose fault.
 SERVING = (START_FAILED, SERVER_LOST, BENCH_FAILED, EVAL_UNREACHABLE, EVAL_TIMEOUT)
-JUDGED = "judged"                           # the iteration reached the gate; ``judgement`` is its verdict
-SYMPTOMS = (*OUTSIDE_STOPS, INTERRUPTED, HARNESS_ERROR, *AGENT_FAULTS, SKILL_UNPAID, NO_CHANGE, NO_SERVED_CHANGE,
-            LEARNED, RULE, *IDENTITY, NODE_BUSY, NODE_TMP, *FORGE, SERVER_STUCK, BENCH_SHARED, CHANGE_UNBUILT,
-            CHANGE_UNCARRIED, INCONCLUSIVE, TURN_CAP, *INSTRUMENT, *SERVING, JUDGED)
+JUDGED = "judged"  # the iteration reached the gate; ``judgement`` is its verdict
+SYMPTOMS = (
+    *OUTSIDE_STOPS,
+    INTERRUPTED,
+    HARNESS_ERROR,
+    *AGENT_FAULTS,
+    SKILL_UNPAID,
+    NO_CHANGE,
+    NO_SERVED_CHANGE,
+    LEARNED,
+    RULE,
+    *IDENTITY,
+    NODE_BUSY,
+    NODE_TMP,
+    *FORGE,
+    SERVER_STUCK,
+    BENCH_SHARED,
+    CHANGE_UNBUILT,
+    CHANGE_UNCARRIED,
+    INCONCLUSIVE,
+    TURN_CAP,
+    *INSTRUMENT,
+    *SERVING,
+    JUDGED,
+)
 
 #: Where each symptom can be seen. ``classify`` is total on exactly these pairs.
 WHERE: dict[str, tuple[str, ...]] = {
@@ -146,22 +167,30 @@ WHERE: dict[str, tuple[str, ...]] = {
     LEARNED: (_PROPOSE,),
     NO_SERVED_CHANGE: (_ADMIT,),
     RULE: (_ADMIT, _JUDGE),
-    INSTRUMENT_MOVED: (_JUDGE,), ARM_MISMATCH: (_JUDGE,), BUNDLE_UNPROVEN: (_JUDGE,),
+    INSTRUMENT_MOVED: (_JUDGE,),
+    ARM_MISMATCH: (_JUDGE,),
+    BUNDLE_UNPROVEN: (_JUDGE,),
     MEASUREMENT_BROKEN: (_JUDGE,),
     ARM_CHANGED: (_MEASURE,),
-    BENCH_DIVISOR: (_MEASURE,),            # after the candidate's bench, before its checks and its judgement
-    BENCH_SHARED: (_MEASURE,),             # before the bench starts, or while the harness waits for it
-    CHANGE_UNBUILT: (_MEASURE,),           # after the candidate's bench, before its reading is judged
-    CHANGE_UNCARRIED: (_PROPOSE,),         # after the proposing turn, before anything is committed
-    NODE_BUSY: (_SERVE, _JUDGE),          # at the start; at a KEEP's own serves (its switches served on)
-    NODE_TMP: (_PROPOSE,),                 # before the agent's turn: the probe of the directory its CLI needs
-    SERVER_STUCK: (_SERVE, _MEASURE, _JUDGE),   # wherever Arbor stops a server of its own and starts another
-    FORGE_FAILED: (_PROPOSE,), FORGE_TIMEOUT: (_PROPOSE,), FORGE_STUCK: (_PROPOSE,),   # before the agent's turn
+    BENCH_DIVISOR: (_MEASURE,),  # after the candidate's bench, before its checks and its judgement
+    BENCH_SHARED: (_MEASURE,),  # before the bench starts, or while the harness waits for it
+    CHANGE_UNBUILT: (_MEASURE,),  # after the candidate's bench, before its reading is judged
+    CHANGE_UNCARRIED: (_PROPOSE,),  # after the proposing turn, before anything is committed
+    NODE_BUSY: (_SERVE, _JUDGE),  # at the start; at a KEEP's own serves (its switches served on)
+    NODE_TMP: (_PROPOSE,),  # before the agent's turn: the probe of the directory its CLI needs
+    SERVER_STUCK: (_SERVE, _MEASURE, _JUDGE),  # wherever Arbor stops a server of its own and starts another
+    FORGE_FAILED: (_PROPOSE,),
+    FORGE_TIMEOUT: (_PROPOSE,),
+    FORGE_STUCK: (_PROPOSE,),  # before the agent's turn
     TURN_CAP: (_SERVE,),
-    EVAL_BROKEN: (_MEASURE,), EVAL_WRONG_NAME: (_MEASURE,), ACCURACY_UNMEASURED: (_MEASURE,),
+    EVAL_BROKEN: (_MEASURE,),
+    EVAL_WRONG_NAME: (_MEASURE,),
+    ACCURACY_UNMEASURED: (_MEASURE,),
     START_FAILED: (_SERVE,),
-    SERVER_LOST: (_MEASURE,), BENCH_FAILED: (_MEASURE,),
-    EVAL_UNREACHABLE: (_MEASURE,), EVAL_TIMEOUT: (_MEASURE,),
+    SERVER_LOST: (_MEASURE,),
+    BENCH_FAILED: (_MEASURE,),
+    EVAL_UNREACHABLE: (_MEASURE,),
+    EVAL_TIMEOUT: (_MEASURE,),
     JUDGED: (_JUDGE,),
     INCONCLUSIVE: (_JUDGE,),
 }
@@ -180,26 +209,26 @@ class Obs:
 
     phase: str
     symptom: str
-    candidate: bool = True       # a candidate was committed (False in the agent's turn)
-    liveness: str = NO_SERVER    # after a serving symptom: does the candidate's server answer one token?
-    clean_ever: bool = True      # this node has served cleanly in this session
-    clean_gap: int = 0           # serving faults on this node since its last clean serve
+    candidate: bool = True  # a candidate was committed (False in the agent's turn)
+    liveness: str = NO_SERVER  # after a serving symptom: does the candidate's server answer one token?
+    clean_ever: bool = True  # this node has served cleanly in this session
+    clean_gap: int = 0  # serving faults on this node since its last clean serve
     base_unstable: bool = False  # the kept tree's own serves show this failure
-    control: str = _NO_CONTROL        # the kept tree served again for this fault: not run, passed, failed, unavailable
+    control: str = _NO_CONTROL  # the kept tree served again for this fault: not run, passed, failed, unavailable
     judgement: str | None = None  # the gate's verdict (KEEP or REVERT) when the symptom is JUDGED
 
 
 @dataclass(frozen=True)
 class Outcome:
-    verdict: str                 # KEEP | REVERT | NOT_MEASURED | NO_CANDIDATE
-    cause: str                   # the symptom, refined
-    by: str                      # whose fault, one of BY
-    streak: str                  # PLUS | RESET | HOLD on the unmeasured streak
-    revisit: bool = False        # the candidate goes to the revisit queue
-    stop: bool = False           # nothing can be measured until a person acts: the run ends now
-    clean: bool = False          # this iteration is a clean serve of the node
-    fault: bool = False          # a serving fault on the node
-    alarm: bool = False          # the kept tree failed a control: REVERTs since the last clean serve are suspect
+    verdict: str  # KEEP | REVERT | NOT_MEASURED | NO_CANDIDATE
+    cause: str  # the symptom, refined
+    by: str  # whose fault, one of BY
+    streak: str  # PLUS | RESET | HOLD on the unmeasured streak
+    revisit: bool = False  # the candidate goes to the revisit queue
+    stop: bool = False  # nothing can be measured until a person acts: the run ends now
+    clean: bool = False  # this iteration is a clean serve of the node
+    fault: bool = False  # a serving fault on the node
+    alarm: bool = False  # the kept tree failed a control: REVERTs since the last clean serve are suspect
     #: Where the iteration stopped (``Obs.phase``), set by ``classify``: what ``step`` reads. No part of what an
     #: outcome is, so two outcomes that differ only here are equal.
     phase: str = field(default="", compare=False)
@@ -216,16 +245,16 @@ def valid(o: Obs) -> bool:
     if o.liveness not in LIVENESS or o.control not in CONTROLS:
         return False
     if o.candidate == (o.phase == BEFORE_COMMIT):
-        return False                                  # a candidate exists exactly from the commit on
+        return False  # a candidate exists exactly from the commit on
     if (o.symptom == JUDGED) != (o.judgement in (KEEP, REVERT)):
         return False
     serving = o.symptom in SERVING
     if not serving and (o.liveness != NO_SERVER or o.control != _NO_CONTROL or o.base_unstable):
-        return False                                  # liveness, controls and stability are read for serving faults
+        return False  # liveness, controls and stability are read for serving faults
     if o.symptom == START_FAILED and o.liveness != NO_SERVER:
-        return False                                  # no server came up to ask
+        return False  # no server came up to ask
     if serving and o.symptom != START_FAILED and o.liveness == NO_SERVER:
-        return False                                  # it was healthy this iteration, so there is one to ask
+        return False  # it was healthy this iteration, so there is one to ask
     if o.clean_gap and not o.clean_ever:
         return False
     return 0 <= o.clean_gap <= 3
@@ -270,8 +299,9 @@ def _before_the_agent(o: Obs, s: str) -> Outcome | None:
     # grace ends): no agent turn can start there, in this iteration or the next. The node's doing, not the agent's,
     # and no later iteration can be measured there, so the run ends at this one and goes on on another node.
     if s == NODE_TMP:
-        return Outcome(NOT_MEASURED if o.candidate else NO_CANDIDATE, s, ENVIRONMENT, HOLD,
-                       revisit=bool(o.candidate), stop=True)
+        return Outcome(
+            NOT_MEASURED if o.candidate else NO_CANDIDATE, s, ENVIRONMENT, HOLD, revisit=bool(o.candidate), stop=True
+        )
     return None
 
 
@@ -287,8 +317,9 @@ def _forge_left_nothing(o: Obs, s: str) -> Outcome | None:
     # The forge does not act on its stop and keeps its card. As for a server: nothing harder is sent, nothing more
     # can be measured beside it, and the run ends for a person to clear it.
     if s == FORGE_STUCK:
-        return Outcome(NOT_MEASURED if o.candidate else NO_CANDIDATE, s, UNDETERMINED, HOLD,
-                       revisit=bool(o.candidate), stop=True)
+        return Outcome(
+            NOT_MEASURED if o.candidate else NO_CANDIDATE, s, UNDETERMINED, HOLD, revisit=bool(o.candidate), stop=True
+        )
     return None
 
 
@@ -372,8 +403,9 @@ def _nothing(o: Obs, cause: str, by: str, streak: str) -> Outcome:
 def _serving(o: Obs) -> Outcome | str:
     """The candidate's server failed to start, or something failed while serving it (the module's docstring)."""
     if o.symptom != START_FAILED and o.liveness in (ANSWERS, UNASKED):
-        return Outcome(NOT_MEASURED, f"{o.symptom}+{o.liveness}", HARNESS, PLUS, revisit=True,
-                       clean=o.liveness == ANSWERS)
+        return Outcome(
+            NOT_MEASURED, f"{o.symptom}+{o.liveness}", HARNESS, PLUS, revisit=True, clean=o.liveness == ANSWERS
+        )
     if o.base_unstable:
         return Outcome(NOT_MEASURED, "base_unstable", ENVIRONMENT, PLUS, revisit=True, fault=True)
     if o.control == "pass":
@@ -424,14 +456,18 @@ def causes() -> tuple[str, ...]:
 def observations() -> list[Obs]:
     """Every observation the machine can produce (``valid``), for the checks that hold ``classify`` to its rules."""
     from itertools import product
+
     found = []
     for symptom in SYMPTOMS:
         for phase in WHERE[symptom]:
             serving = symptom in SERVING
             for liveness, control, unstable, (ever, gap), judgement in product(
-                    LIVENESS if serving else (NO_SERVER,), CONTROLS if serving else (_NO_CONTROL,),
-                    (False, True) if serving else (False,), ((True, 0), (True, 1), (True, 3), (False, 0)),
-                    (KEEP, REVERT) if symptom == JUDGED else (None,)):
+                LIVENESS if serving else (NO_SERVER,),
+                CONTROLS if serving else (_NO_CONTROL,),
+                (False, True) if serving else (False,),
+                ((True, 0), (True, 1), (True, 3), (False, 0)),
+                (KEEP, REVERT) if symptom == JUDGED else (None,),
+            ):
                 o = Obs(phase, symptom, phase != BEFORE_COMMIT, liveness, ever, gap, unstable, control, judgement)
                 if valid(o):
                     found.append(o)

@@ -114,32 +114,95 @@ class Kind:
 
 
 REGISTRY: tuple[Kind, ...] = (
-    Kind("S1", "Reference", _KERNEL_PLAN, _LEARN,
-         "the region's time now, at the served shapes, within the plan's tolerance of the in-situ profile",
-         learn=True),
-    Kind("S2", "Correct", _KERNEL_PLAN, _LEARN,
-         "the new kernel matches the replaced path over the served shapes and edges, "
-         "with a negative control that fires", flags=("negative_control_fired",), learn=True, lookup=True),
-    Kind("S3", "Fast", _KERNEL_PLAN, _LEARN,
-         "graph-captured time at the served shapes takes the plan's share of the gap", learn=True),
-    Kind("S4", "In tree", _KERNEL_PLAN, _FIX,
-         "behind a switch that defaults off, declared with SWITCH: the iteration KEEPs, and the "
-         "harness, serving it on, finds dispatch on every rank, zero JIT in serving and the "
-         "accuracy gate passed", keep=True, switched=True),
-    Kind("S5", "A/B", _KERNEL_PLAN, _WIN,
-         "the campaign's own gate: a booked KEEP whose DONE line cites the item", booked=True),
-    Kind("ARM", "Arm", "architectural", _LEARN,
-         "one layout measured at every point of the plan's table", points=2, learn=True),
-    Kind("FRONTIER", "Frontier", "architectural", _FIX,
-         "the layout that dominates the table lands, and the iteration KEEPs", keep=True),
-    Kind("PORT", "Port", _UPSTREAM, _FIX,
-         "the upstream change is in the tree with its commit named, and the iteration KEEPs",
-         keep=True, upstream=True, lookup=True),
-    Kind("CORRECT", "Correct", _UPSTREAM, _LEARN,
-         "the port matches the path it replaces, with a negative control that fires",
-         flags=("negative_control_fired",), learn=True),
-    Kind("AB", "A/B", _UPSTREAM, _WIN,
-         "the campaign's own gate: a booked KEEP whose DONE line cites the item", booked=True),
+    Kind(
+        "S1",
+        "Reference",
+        _KERNEL_PLAN,
+        _LEARN,
+        "the region's time now, at the served shapes, within the plan's tolerance of the in-situ profile",
+        learn=True,
+    ),
+    Kind(
+        "S2",
+        "Correct",
+        _KERNEL_PLAN,
+        _LEARN,
+        "the new kernel matches the replaced path over the served shapes and edges, with a negative control that fires",
+        flags=("negative_control_fired",),
+        learn=True,
+        lookup=True,
+    ),
+    Kind(
+        "S3",
+        "Fast",
+        _KERNEL_PLAN,
+        _LEARN,
+        "graph-captured time at the served shapes takes the plan's share of the gap",
+        learn=True,
+    ),
+    Kind(
+        "S4",
+        "In tree",
+        _KERNEL_PLAN,
+        _FIX,
+        "behind a switch that defaults off, declared with SWITCH: the iteration KEEPs, and the "
+        "harness, serving it on, finds dispatch on every rank, zero JIT in serving and the "
+        "accuracy gate passed",
+        keep=True,
+        switched=True,
+    ),
+    Kind(
+        "S5",
+        "A/B",
+        _KERNEL_PLAN,
+        _WIN,
+        "the campaign's own gate: a booked KEEP whose DONE line cites the item",
+        booked=True,
+    ),
+    Kind(
+        "ARM",
+        "Arm",
+        "architectural",
+        _LEARN,
+        "one layout measured at every point of the plan's table",
+        points=2,
+        learn=True,
+    ),
+    Kind(
+        "FRONTIER",
+        "Frontier",
+        "architectural",
+        _FIX,
+        "the layout that dominates the table lands, and the iteration KEEPs",
+        keep=True,
+    ),
+    Kind(
+        "PORT",
+        "Port",
+        _UPSTREAM,
+        _FIX,
+        "the upstream change is in the tree with its commit named, and the iteration KEEPs",
+        keep=True,
+        upstream=True,
+        lookup=True,
+    ),
+    Kind(
+        "CORRECT",
+        "Correct",
+        _UPSTREAM,
+        _LEARN,
+        "the port matches the path it replaces, with a negative control that fires",
+        flags=("negative_control_fired",),
+        learn=True,
+    ),
+    Kind(
+        "AB",
+        "A/B",
+        _UPSTREAM,
+        _WIN,
+        "the campaign's own gate: a booked KEEP whose DONE line cites the item",
+        booked=True,
+    ),
 )
 KINDS: dict[str, Kind] = {k.name: k for k in REGISTRY}
 
@@ -148,6 +211,7 @@ KINDS: dict[str, Kind] = {k.name: k for k in REGISTRY}
 class _Lane:
     """Where a declaration is settled: the session's folder, the lane's map and its stage records, the plan's
     items, the campaign and its state, and whether the campaign serves a model."""
+
     root: Path
     doc: dict
     st: dict

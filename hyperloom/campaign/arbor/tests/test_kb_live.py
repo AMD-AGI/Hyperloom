@@ -140,9 +140,14 @@ def _campaign(tmp_path, monkeypatch, **config) -> tuple[Path, list, dict]:
     doc["objective"].update(metric=METRIC, unit="tok/s/GPU")
     pack.write_text(yaml.dump(doc))
     ends: list = []
-    monkeypatch.setattr(triggers, "SPAWN", lambda argv, **kw: ends.append((argv, kw["env"]))
-                        if kw["env"]["ARBOR_EVENT"] == "end" else None)
-    stub(monkeypatch, ws, session, [Turn(edit="x = 2", bench={METRIC: 150.0}), Turn(edit="x = 3", bench={METRIC: 90.0})])
+    monkeypatch.setattr(
+        triggers,
+        "SPAWN",
+        lambda argv, **kw: ends.append((argv, kw["env"])) if kw["env"]["ARBOR_EVENT"] == "end" else None,
+    )
+    stub(
+        monkeypatch, ws, session, [Turn(edit="x = 2", bench={METRIC: 150.0}), Turn(edit="x = 3", bench={METRIC: 90.0})]
+    )
     monkeypatch.setattr(_scope, "image_of", lambda config, runner=None: "sha256:" + "a" * 64)
     assert run(cfg, 2) == 0
     [(argv, env)] = [(a, e) for a, e in ends if "arbor.collect kb" in " ".join(a)]
@@ -158,8 +163,9 @@ def _collected(session: Path) -> dict:
     return json.loads((session / "collector" / "kb" / "summary.json").read_text())["collect"]
 
 
-def test_a_campaign_is_collected_into_the_global_kb_and_collecting_again_changes_nothing(global_kb, tmp_path,
-                                                                                        monkeypatch):
+def test_a_campaign_is_collected_into_the_global_kb_and_collecting_again_changes_nothing(
+    global_kb, tmp_path, monkeypatch
+):
     session, argv, env = _campaign(tmp_path, monkeypatch)
 
     _collect(argv, env, tmp_path / "home")
@@ -175,8 +181,9 @@ def test_a_campaign_is_collected_into_the_global_kb_and_collecting_again_changes
     assert all(ref in global_kb.files for record in global_kb.records.values() for ref in _file_refs(record))
 
 
-def test_with_the_global_kb_down_the_campaign_is_unaffected_and_the_next_collection_sends_it(global_kb, tmp_path,
-                                                                                             monkeypatch):
+def test_with_the_global_kb_down_the_campaign_is_unaffected_and_the_next_collection_sends_it(
+    global_kb, tmp_path, monkeypatch
+):
     session, argv, env = _campaign(tmp_path, monkeypatch)
     port = global_kb.server_port
     global_kb.stop()

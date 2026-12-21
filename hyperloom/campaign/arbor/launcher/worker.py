@@ -30,7 +30,7 @@ class Stretch:
     def __init__(self, session, spends: bool = False):
         self.session = session
         self.order: dict | None = None
-        self.spends = spends            # a worker of its own session hands a spent share back (``spend``)
+        self.spends = spends  # a worker of its own session hands a spent share back (``spend``)
         self.spent: list[str] = []
 
     @property
@@ -51,16 +51,22 @@ class Stretch:
         self.order = roles.work_order(s.scene, state, limits=s.limits(), target=s.target(), dealt=dealt)
         roles.write_order(s.session_dir, self.order)
         opened = self.order["map"]["open"]
-        print(f"[arbor] Worker: round {self.order.get('round')} from iteration {self.order['start_iteration']}"
-              + (f", {len(opened)} open directions" if opened else "") + f" ({roles.ORDER_FILE})")
+        print(
+            f"[arbor] Worker: round {self.order.get('round')} from iteration {self.order['start_iteration']}"
+            + (f", {len(opened)} open directions" if opened else "")
+            + f" ({roles.ORDER_FILE})"
+        )
 
     def resume(self, order: dict) -> None:
         """Take up a stretch from the order the master wrote (``arbor worker --order``)."""
 
         self.order = order
         opened = order.get("map", {}).get("open") or []
-        print(f"[arbor] Worker: round {order.get('round')} from iteration {order['start_iteration']}"
-              + (f", {len(opened)} open directions" if opened else "") + f" (order {order.get('id')})")
+        print(
+            f"[arbor] Worker: round {order.get('round')} from iteration {order['start_iteration']}"
+            + (f", {len(opened)} open directions" if opened else "")
+            + f" (order {order.get('id')})"
+        )
 
     def end(self, ended: str, detail: str = "") -> None:
         """Write the stretch's report, if one is open: why it ended, and what it did."""
@@ -74,8 +80,14 @@ class Stretch:
         # The worker's own account: a pack's stretch_end skill (worker-summary) writes it, blocking, within the time
         # the run has left; the report names it.
         before = roles.account_mark(s.session_dir)
-        s.fire("stretch_end", report["iterations"][1], order=report.get("order"), ended=ended,
-               report=str(path), first=report["iterations"][0])
+        s.fire(
+            "stretch_end",
+            report["iterations"][1],
+            order=report.get("order"),
+            ended=ended,
+            report=str(path),
+            first=report["iterations"][0],
+        )
         if roles.attach_account(s.session_dir, report, before):
             print(f"[arbor] Worker: its account is {roles.ACCOUNT_DOC}")
         self.order = None
@@ -100,9 +112,14 @@ class Stretch:
             return []
         for d in doc["directions"]:
             if d["id"] in gone:
-                d.update(status="killed", spent=True, closed_at=state.iteration, evidence={"worked": d["worked"]},
-                         why=f"spent: worked {len(d['worked'])} times, {flag_at} of them since its last KEEP "
-                             f"(iterations {', '.join(map(str, d['worked']))})")
+                d.update(
+                    status="killed",
+                    spent=True,
+                    closed_at=state.iteration,
+                    evidence={"worked": d["worked"]},
+                    why=f"spent: worked {len(d['worked'])} times, {flag_at} of them since its last KEEP "
+                    f"(iterations {', '.join(map(str, d['worked']))})",
+                )
         directions.save(s.campaign.session_root, doc)
         self.spent = gone
         print(f"[arbor] Worker: spent: {', '.join(gone)} worked {flag_at} times each since a KEEP; the share goes back")

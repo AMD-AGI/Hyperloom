@@ -17,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "packs" / "agentx" / "validator" 
 
 def _serve(replies: dict[str, str]):
     """A chat endpoint that answers each question with ``replies[<its first words>]``."""
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -30,6 +31,7 @@ def _serve(replies: dict[str, str]):
 
         def log_message(self, *a):
             pass
+
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -42,12 +44,22 @@ def _run(tmp_path, port: int) -> dict:
     return json.loads(out.read_text())
 
 
-@pytest.mark.parametrize("replies, passed, right", [
-    ({"What is 17": "42", "What is 9": "63", "What is 144": "Answer: 12"}, True, 3),
-    ({"What is 17": "]<]minimax[>[<tool_call>", "What is 9": "]<]minimax[>[<tool_call>\n2 + 4 = 4",
-      "What is 144": "4"}, False, 0),
-    ({"What is 17": "]<]minimax[>[<tool_call>\n42", "What is 9": "9 * 7 = 63", "What is 144": "1 2"}, True, 2),
-])
+@pytest.mark.parametrize(
+    "replies, passed, right",
+    [
+        ({"What is 17": "42", "What is 9": "63", "What is 144": "Answer: 12"}, True, 3),
+        (
+            {
+                "What is 17": "]<]minimax[>[<tool_call>",
+                "What is 9": "]<]minimax[>[<tool_call>\n2 + 4 = 4",
+                "What is 144": "4",
+            },
+            False,
+            0,
+        ),
+        ({"What is 17": "]<]minimax[>[<tool_call>\n42", "What is 9": "9 * 7 = 63", "What is 144": "1 2"}, True, 2),
+    ],
+)
 def test_a_garbled_model_fails_and_one_glitch_does_not(tmp_path, replies, passed, right):
     server = _serve(replies)
     try:
@@ -60,5 +72,5 @@ def test_a_garbled_model_fails_and_one_glitch_does_not(tmp_path, replies, passed
 
 
 def test_a_server_that_does_not_answer_fails(tmp_path):
-    result = _run(tmp_path, 9)                       # nothing listens there
+    result = _run(tmp_path, 9)  # nothing listens there
     assert result["passed"] is False and "unreachable" in result["error"]

@@ -53,10 +53,12 @@ def test_the_upstream_look_is_off_unless_the_pack_ships_a_spec(tmp_path):
 
 
 def _updating(root):
-    doc = {"phase": "updating", "map_round": 3, "rounds": [{"closed": {"done": 2}, "keeps": 1, "started": 1,
-                                                            "ended": 9}]}
-    campaign = SimpleNamespace(config={}, pack=SimpleNamespace(name="p", policy=None), session_root=root,
-                               identity="c")
+    doc = {
+        "phase": "updating",
+        "map_round": 3,
+        "rounds": [{"closed": {"done": 2}, "keeps": 1, "started": 1, "ended": 9}],
+    }
+    campaign = SimpleNamespace(config={}, pack=SimpleNamespace(name="p", policy=None), session_root=root, identity="c")
     return directions.render(doc, None, campaign)
 
 
@@ -71,8 +73,7 @@ def test_the_update_round_reads_the_newest_survey(tmp_path):
 
 
 def _render(root, doc):
-    campaign = SimpleNamespace(config={}, pack=SimpleNamespace(name="p", policy=None), session_root=root,
-                               identity="c")
+    campaign = SimpleNamespace(config={}, pack=SimpleNamespace(name="p", policy=None), session_root=root, identity="c")
     return directions.render(doc, None, campaign)
 
 
@@ -82,8 +83,11 @@ def test_the_first_map_reads_a_survey_and_a_round_hears_of_one_that_arrives(tmp_
     path = tmp_path / "upstream" / "survey-round-0.md"
     path.write_text("# Upstream survey\n")
     assert f"Read the upstream survey in the session, `{path}`" in _render(tmp_path, {"phase": "bootstrap"})
-    active = {"phase": "active", "map_round": 1, "directions": [
-        {"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "ceiling": "1 %", "status": "open"}]}
+    active = {
+        "phase": "active",
+        "map_round": 1,
+        "directions": [{"id": "m-a", "kind": "increment", "title": "a", "rank": 1, "ceiling": "1 %", "status": "open"}],
+    }
     # One written before the round started went into its map.
     assert "arrived in this round" not in _render(tmp_path, dict(active, round_started_ts=path.stat().st_mtime + 1))
     arrived = _render(tmp_path, dict(active, round_started_ts=path.stat().st_mtime - 1))

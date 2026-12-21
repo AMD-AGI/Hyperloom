@@ -62,7 +62,11 @@ def _wrong_fields(where: str, out: dict) -> list[str]:
     why = []
     if out["from"] != FROM_SPREAD:
         why.append(f"{where}: from is `{FROM_SPREAD}`, not {out['from']!r}")
-    if isinstance(out["screens"], bool) or not isinstance(out["screens"], int) or not 2 <= out["screens"] <= MAX_SCREENS:
+    if (
+        isinstance(out["screens"], bool)
+        or not isinstance(out["screens"], int)
+        or not 2 <= out["screens"] <= MAX_SCREENS
+    ):
         why.append(f"{where}: screens is a whole number from 2 to {MAX_SCREENS}, not {out['screens']!r}")
     if not _number(out["factor"]) or out["factor"] <= 0:
         why.append(f"{where}: factor is a number above 0, not {out['factor']!r}")
@@ -112,10 +116,18 @@ def reduce(values: list[float], asked_for: dict, metric: str = "") -> dict:
     mean = sum(values) / len(values)
     spread = spread_pct(values)
     band = max(spread, asked_for["min_pct"] / asked_for["factor"])
-    return {"schema": SCHEMA, "metric": metric, "screens": [round(float(v), _READING_DECIMALS) for v in values],
-            "mean": round(mean, _READING_DECIMALS), "spread_pct": round(spread, _PCT_DECIMALS), "noise_band_pct": round(band, _PCT_DECIMALS),
-            "bar_pct": round(asked_for["factor"] * band, _PCT_DECIMALS), "factor": asked_for["factor"],
-            "min_pct": asked_for["min_pct"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {
+        "schema": SCHEMA,
+        "metric": metric,
+        "screens": [round(float(v), _READING_DECIMALS) for v in values],
+        "mean": round(mean, _READING_DECIMALS),
+        "spread_pct": round(spread, _PCT_DECIMALS),
+        "noise_band_pct": round(band, _PCT_DECIMALS),
+        "bar_pct": round(asked_for["factor"] * band, _PCT_DECIMALS),
+        "factor": asked_for["factor"],
+        "min_pct": asked_for["min_pct"],
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
 
 
 def spread_pct(values: list[float]) -> float:
@@ -138,8 +150,12 @@ def guards(measurement: dict | None, readings: dict[str, list[float]]) -> dict[s
         if not metric or not _number(band) or len(values) < 2 or metric in out:
             continue
         spread = spread_pct(values)
-        out[metric] = {"readings": [round(v, _READING_DECIMALS) for v in values], "spread_pct": round(spread, _PCT_DECIMALS),
-                       "band_pct": float(band), "under": float(band) < spread}
+        out[metric] = {
+            "readings": [round(v, _READING_DECIMALS) for v in values],
+            "spread_pct": round(spread, _PCT_DECIMALS),
+            "band_pct": float(band),
+            "under": float(band) < spread,
+        }
     return out
 
 
@@ -149,13 +165,19 @@ def guards_said(doc: dict[str, dict], screens: bool, matched: list[str] | tuple 
     tighter, so the spread is a lower bound. ``matched``: the metrics the gate judges on the requests both runs
     completed (arbor/measure/matched.py), which reads tighter than the raw readings here."""
     of = "screens" if screens else "replays on one server"
-    return [f"guard `{metric}` holds a change within {g['band_pct']:g} %, and the root's own {len(g['readings'])} "
-            f"{of} differ by {g['spread_pct']:.2f} % on it: a change that does nothing can break this guard by chance"
-            + ("" if screens else " (servers of their own differ by more)")
-            + (" (the gate judges it on the requests both runs completed, which reads tighter than these raw "
-               "readings)" if metric in matched else "")
-            + ". Its `band_pct` is the pack's or the host's to set"
-            for metric, g in doc.items() if g.get("under")]
+    return [
+        f"guard `{metric}` holds a change within {g['band_pct']:g} %, and the root's own {len(g['readings'])} "
+        f"{of} differ by {g['spread_pct']:.2f} % on it: a change that does nothing can break this guard by chance"
+        + ("" if screens else " (servers of their own differ by more)")
+        + (
+            " (the gate judges it on the requests both runs completed, which reads tighter than these raw readings)"
+            if metric in matched
+            else ""
+        )
+        + ". Its `band_pct` is the pack's or the host's to set"
+        for metric, g in doc.items()
+        if g.get("under")
+    ]
 
 
 def path(session_dir) -> Path:
@@ -218,10 +240,16 @@ def describe(campaign, session_dir=None) -> dict | None:
     if doc:
         # Against the guards as the campaign states them now: a band raised since the screens is no longer under.
         recorded = doc.get("guards") if isinstance(doc.get("guards"), dict) else {}
-        now = guards(_parts(campaign)[0], {m: g.get("readings") or [] for m, g in recorded.items()
-                                           if isinstance(g, dict)})
+        now = guards(
+            _parts(campaign)[0], {m: g.get("readings") or [] for m, g in recorded.items() if isinstance(g, dict)}
+        )
         under = {m: {"band_pct": g["band_pct"], "spread_pct": g["spread_pct"]} for m, g in now.items() if g["under"]}
         if under:
             measured["guards_under"] = under
-    return {"from": wanted["from"], "screens": wanted["screens"], "factor": wanted["factor"],
-            "min_pct": wanted["min_pct"], "measured": measured}
+    return {
+        "from": wanted["from"],
+        "screens": wanted["screens"],
+        "factor": wanted["factor"],
+        "min_pct": wanted["min_pct"],
+        "measured": measured,
+    }

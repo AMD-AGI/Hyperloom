@@ -25,11 +25,18 @@ log = logging.getLogger("arbor.checkpoints")
 
 # ── pause ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def request_pause(session_dir, reason: str = "") -> Path:
     """Ask the session's driver to pause at its next pass boundary: ``<session>/PAUSE``."""
     path = Path(session_dir) / PAUSE
-    _write_json(path, {"at": time.strftime(_ISO_UTC, time.gmtime()), "reason": reason,
-                       "by": f"{os.environ.get('USER') or os.environ.get('USERNAME') or '?'}@{socket.gethostname()}"})
+    _write_json(
+        path,
+        {
+            "at": time.strftime(_ISO_UTC, time.gmtime()),
+            "reason": reason,
+            "by": f"{os.environ.get('USER') or os.environ.get('USERNAME') or '?'}@{socket.gethostname()}",
+        },
+    )
     return path
 
 

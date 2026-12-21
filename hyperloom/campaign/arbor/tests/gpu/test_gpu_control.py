@@ -53,9 +53,12 @@ def test_the_control_restores_the_kept_tree_and_its_server_answers(tmp_path):
     container, cards = config["docker_container"], config["gpu_ids"]
     good = {"server_flags": config.get("server_flags", ""), "server_env": config.get("server_env") or {}}
     config = dict(config, workspace_root=WS, server_boot_s=BOOT_S)
-    _in(container, f"rm -rf {WS} && mkdir -p {WS}/arbor && cd {WS} && git init -q && git config user.email t@t && "
-                   f"git config user.name t && echo '{json.dumps(good)}' > arbor/config.json && git add -A && "
-                   "git commit -qm 'the image: the kept tree'")
+    _in(
+        container,
+        f"rm -rf {WS} && mkdir -p {WS}/arbor && cd {WS} && git init -q && git config user.email t@t && "
+        f"git config user.name t && echo '{json.dumps(good)}' > arbor/config.json && git add -A && "
+        "git commit -qm 'the image: the kept tree'",
+    )
     session = tmp_path / "session"
     session.mkdir()
     assert kept.ensure(container, config, session), "the kept tree is recorded"

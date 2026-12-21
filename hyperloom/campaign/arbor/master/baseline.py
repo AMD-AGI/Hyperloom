@@ -30,6 +30,7 @@ def _map_set_at_start(session_dir: Path) -> bool:
     leave it. A fresh campaign's map is set by its map pass, after iteration 0, and a resumed run past iteration 0 is
     stopped by ``_root_baseline``'s own guard."""
     from arbor import directions as _directions
+
     doc, _ = _directions.load(session_dir)
     return bool(doc) and doc.get("phase") == "active"
 
@@ -42,8 +43,11 @@ def _as_mounted(cfg: dict, session_dir: Path, path: Path) -> str:
     try:
         rel = Path(path).resolve().relative_to(Path(session_dir).resolve().parent)
     except ValueError:
-        print(f"[arbor] WARNING: {path} is not under {Path(session_dir).parent}: BENCH_OUTPUT is a host path the "
-              "container may not share", file=sys.stderr)
+        print(
+            f"[arbor] WARNING: {path} is not under {Path(session_dir).parent}: BENCH_OUTPUT is a host path the "
+            "container may not share",
+            file=sys.stderr,
+        )
         return str(path)
     return f"{mount}/{rel.as_posix()}"
 
@@ -53,13 +57,15 @@ def _container_bench(cfg: dict, port, output: str) -> str:
     command line, a redacted one passed by name (its value is Arbor's own environment's: arbor/secret_env.py)."""
     from arbor import secret_env
     from arbor.policy import claude_loop
+
     flags: list[str] = []
     for key, value in claude_loop._bench_env(cfg, port, output).items():
         flags += ["-e", f"{key}={value}"]
     flags += secret_env.docker_flags(secret_env.config_names(cfg))
-    return " ".join(shlex.quote(part) for part in
-                    ["docker", "exec", *flags, str(cfg.get("docker_container", "")), _BASH,
-                     str(cfg["bench_script"])])
+    return " ".join(
+        shlex.quote(part)
+        for part in ["docker", "exec", *flags, str(cfg.get("docker_container", "")), _BASH, str(cfg["bench_script"])]
+    )
 
 
 def _stop_bench_inside(cfg: dict) -> list[int]:
@@ -67,21 +73,27 @@ def _stop_bench_inside(cfg: dict) -> list[int]:
     (arbor/execute/turns.py ``stop_container_tree``): the container's pids still running after it, [] when none."""
     from arbor.execute import turns
     from arbor.policy import claude_loop
+
     try:
-        stopped, left = turns.stop_container_tree(str(cfg.get("docker_container", "")),
-                                                  claude_loop._bench_pattern(cfg.get("bench_script")))
+        stopped, left = turns.stop_container_tree(
+            str(cfg.get("docker_container", "")), claude_loop._bench_pattern(cfg.get("bench_script"))
+        )
     except Exception as exc:  # a listing that fails must not end the root baseline
         _logger.debug("the bench was not looked for in the container", exc_info=True)
         print(f"[arbor] Root baseline: could not look for the bench in the container ({exc})", file=sys.stderr)
         return []
     if stopped:
-        print(f"[arbor] Root baseline: stopped the bench in the container (pids {', '.join(map(str, stopped))})"
-              + (f"; still running: {', '.join(map(str, left))}" if left else ""), flush=True)
+        print(
+            f"[arbor] Root baseline: stopped the bench in the container (pids {', '.join(map(str, stopped))})"
+            + (f"; still running: {', '.join(map(str, left))}" if left else ""),
+            flush=True,
+        )
     return list(left)
 
 
 def _measures_bar(campaign) -> bool:
     from arbor.measure import noise
+
     return noise.asked(campaign) is not None
 
 
@@ -91,6 +103,7 @@ def _lane_waits(campaign) -> str:
     root is measured, so it cannot say this; the line that says the root was not measured can, and is read once."""
     try:
         from arbor import stretch
+
         return "; the kernel lane waits for that measurement" if stretch.mode(campaign) == stretch.TURNS else ""
     except Exception:  # half a sentence must not end the root baseline
         _logger.debug("the kernel lane's mode was not read for the root baseline's line", exc_info=True)
@@ -140,18 +153,24 @@ def _root_bench(campaign, session_dir: Path) -> _RootBench | None:
     metric = obj.get("metric", "output_throughput")
     host, read = component.bench_command(cfg), component.bench_read(cfg)
     if host and not read:
-        print("[arbor] Root baseline: not measured: the host's bench command comes without bench_read, so the harness "
-              "cannot read its report; iteration 1's measurement is the bar" + _lane_waits(campaign))
+        print(
+            "[arbor] Root baseline: not measured: the host's bench command comes without bench_read, so the harness "
+            "cannot read its report; iteration 1's measurement is the bar" + _lane_waits(campaign)
+        )
         return None
     if not host and not cfg.get("bench_script"):
-        print("[arbor] Root baseline: not measured: no bench_script; iteration 1's measurement is the bar"
-              + _lane_waits(campaign))
+        print(
+            "[arbor] Root baseline: not measured: no bench_script; iteration 1's measurement is the bar"
+            + _lane_waits(campaign)
+        )
         return None
     server_cap = component.phase_seconds(cfg, "server")
     bench_cap = component.turn_seconds(cfg, "bench", floor_minutes=meas.get("bench_minutes"))
     if (server_cap is not None and server_cap <= 0) or (bench_cap is not None and bench_cap <= 0):
-        print("[arbor] Root baseline: not measured: no time is left before the deadline, or before this job's "
-              "hand-off time")
+        print(
+            "[arbor] Root baseline: not measured: no time is left before the deadline, or before this job's "
+            "hand-off time"
+        )
         return None
     inside = not host and (cfg.get("docker_container") or _HOST) != _HOST
     return _RootBench(campaign, session_dir, metric, host, read, server_cap, bench_cap, inside)
@@ -173,8 +192,12 @@ def _on_the_roots_scale(res: dict, served_from: tuple) -> dict:
     served, where = served_from
     off = _scope.divisor(served, res) if res.get("status") == "ok" else None
     if off:
-        return {"status": _BENCH_FAILED, "cause": "bench_divisor", "divisor": {**off, "from": where},
-                "error": _scope.divisor_said(off, where)}
+        return {
+            "status": _BENCH_FAILED,
+            "cause": "bench_divisor",
+            "divisor": {**off, "from": where},
+            "error": _scope.divisor_said(off, where),
+        }
     return res
 
 
@@ -193,10 +216,10 @@ def _root_screen(bench: _RootBench, out: Path) -> list[dict] | None:
         if not claude_loop._start_server(cfg) or not claude_loop._wait_healthy(cfg, wait):
             _say_root_unserved(bench.campaign, out)
             return None
-        (out / UNSERVED_LOG).unlink(missing_ok=True)      # it serves now: an earlier try's log says nothing
+        (out / UNSERVED_LOG).unlink(missing_ok=True)  # it serves now: an earlier try's log says nothing
         port = cfg.get("port", 8888)
         for i in range(1, repeats + 1):
-            component.phase("bench", bench_cap)          # each replay within the bench's cap
+            component.phase("bench", bench_cap)  # each replay within the bench's cap
             run_dir = out if repeats == 1 else out / f"run{i}"
             run_dir.mkdir(parents=True, exist_ok=True)
             dest = run_dir / "bench_output.json"
@@ -204,8 +227,11 @@ def _root_screen(bench: _RootBench, out: Path) -> list[dict] | None:
             if host:
                 report = run_dir / "host_bench"
                 report.mkdir(parents=True, exist_ok=True)
-                script = (component.fill_bench(host, port, report) + "\n"
-                          + claude_loop._read_block(report, str(dest), bench.read, [bench.metric]))
+                script = (
+                    component.fill_bench(host, port, report)
+                    + "\n"
+                    + claude_loop._read_block(report, str(dest), bench.read, [bench.metric])
+                )
                 # The bench runs on this host, as the harness's own child: without the variables that hold a
                 # credential, as an iteration's bench is (arbor/secret_env.py ``host_environ``).
                 env = _measurement_env(cfg)
@@ -219,21 +245,26 @@ def _root_screen(bench: _RootBench, out: Path) -> list[dict] | None:
                 env = dict(os.environ)
             why = _run_bench_group(script, env, bench_cap, run_dir / "bench.log")
             from arbor.execute.bench import read_result
+
             res = read_result(_json_or(dest, {"status": _BENCH_FAILED, "error": why or "the bench wrote no output"}))
             from arbor.measure import scope as _scope
+
             res = _on_the_roots_scale(res, _scope.served_tp(cfg))
             if why and inside:
                 # Stopping `docker exec` here does not stop the bench in the container: stop it there.
                 still = _stop_bench_inside(cfg)
                 if still:
-                    res = {"status": _BENCH_FAILED, "error": f"{why}; the bench is still running in the container "
-                                                        f"(pids {', '.join(map(str, still))})"}
+                    res = {
+                        "status": _BENCH_FAILED,
+                        "error": f"{why}; the bench is still running in the container "
+                        f"(pids {', '.join(map(str, still))})",
+                    }
                     runs.append(res)
                     break
             runs.append(res)
     finally:
         if inside:
-            _stop_bench_inside(cfg)       # a replay still running would load the next screen's server
+            _stop_bench_inside(cfg)  # a replay still running would load the next screen's server
         _stop_root_server(cfg)
     return runs
 
@@ -245,10 +276,16 @@ def _root_start(bench: _RootBench) -> Path:
     campaign, repeats = bench.campaign, bench.repeats
     out = bench.session_dir / "root_baseline"
     out.mkdir(parents=True, exist_ok=True)
-    print(f"[arbor] Root baseline: serving the root and benching it {repeats}x with the gate's bench: the bar for "
-          f"iteration 1 ({out})"
-          + (f"; {noise.asked(campaign)['screens']} screens, each on a server of its own, for the measured bar"
-             if noise.asked(campaign) else ""), flush=True)
+    print(
+        f"[arbor] Root baseline: serving the root and benching it {repeats}x with the gate's bench: the bar for "
+        f"iteration 1 ({out})"
+        + (
+            f"; {noise.asked(campaign)['screens']} screens, each on a server of its own, for the measured bar"
+            if noise.asked(campaign)
+            else ""
+        ),
+        flush=True,
+    )
     return out
 
 
@@ -259,27 +296,33 @@ def _say_layout_off(campaign, layout_off: dict, own: bool) -> None:
     from arbor.measure import scope as _scope
 
     said = _scope.layout_said(layout_off, own=own)
-    print(f"[arbor] Root baseline: not measured ({said}); iteration 1's measurement is the bar"
-          + _lane_waits(campaign))
+    print(f"[arbor] Root baseline: not measured ({said}); iteration 1's measurement is the bar" + _lane_waits(campaign))
 
 
 def _say_root_unserved(campaign, out: Path) -> None:
     """Say that the root did not serve, and keep its server's log beside the root's files."""
-    print("[arbor] Root baseline: not measured: the root did not serve; iteration 1's measurement is the bar"
-          + _lane_waits(campaign))
+    print(
+        "[arbor] Root baseline: not measured: the root did not serve; iteration 1's measurement is the bar"
+        + _lane_waits(campaign)
+    )
     _keep_unserved_log(campaign.config, out)
 
 
 def _say_screen_missed(k: int, wanted: dict, where: Path) -> None:
     """Say that a screen of a measured bar did not measure, and that it is measured once more after its first try."""
-    print(f"[arbor] Root baseline: screen {k} of {wanted['screens']} did not measure"
-          + (": measured once more" if where.name == f"screen{k}" else ""), flush=True)
+    print(
+        f"[arbor] Root baseline: screen {k} of {wanted['screens']} did not measure"
+        + (": measured once more" if where.name == f"screen{k}" else ""),
+        flush=True,
+    )
 
 
 def _say_no_screen(campaign) -> None:
     """Say that no screen of a measured bar measured."""
-    print("[arbor] Root baseline: not measured; iteration 1's measurement is the bar, and the pack's bar "
-          "stands" + _lane_waits(campaign))
+    print(
+        "[arbor] Root baseline: not measured; iteration 1's measurement is the bar, and the pack's bar "
+        "stands" + _lane_waits(campaign)
+    )
 
 
 def _add_screen(bench: _RootBench, got: _RootReadings, held: list, good: list[dict], at: tuple) -> None:
@@ -297,8 +340,10 @@ def _add_screen(bench: _RootBench, got: _RootReadings, held: list, good: list[di
 def _say_root_failed(runs: list[dict], campaign) -> None:
     """Say that the root served and no replay measured, with the last replay's error."""
     last = runs[-1] if runs else {}
-    print(f"[arbor] Root baseline: not measured ({str(last.get('error', ''))[:200]}); iteration 1's "
-          f"measurement is the bar" + _lane_waits(campaign))
+    print(
+        f"[arbor] Root baseline: not measured ({str(last.get('error', ''))[:200]}); iteration 1's "
+        f"measurement is the bar" + _lane_waits(campaign)
+    )
 
 
 def _held_guards(meas: dict) -> list:
@@ -341,24 +386,31 @@ def _root_into_state(state: CampaignState, bench: _RootBench, got: _RootReadings
         state.secondary_direction = meas.get("secondary_direction", _MAXIMIZE)
         state.baseline_secondary = state.best_secondary = float(sum(secs) / len(secs))
     # The root's per-request records, so iteration 1's guards and second axis compare matched requests too.
-    means = {m: sum(v) / len(v) for m in claude_loop._matched_metrics(meas)
-             if (v := [r[m] for r in ok if _number(r.get(m))])}
+    means = {
+        m: sum(v) / len(v) for m in claude_loop._matched_metrics(meas) if (v := [r[m] for r in ok if _number(r.get(m))])
+    }
     state.request_ref = claude_loop._request_ref(ref_dir, means, meas, len(state.lessons))
     # A clean serve of this node (arbor/outcome.py): the root served and was measured on this node, so a first
     # candidate whose server fails is the change's, with no control.
     from arbor.execute import trees as _trees
+
     state.node_at(_trees.node_id(cfg.get("docker_container", "")), 0)
     state.node_note(clean=True)
     guarded = noise.guards(meas, guard_reads)
-    state.iteration_notes["root_baseline"] = {"metric": metric, "value": value, "replays": len(ok),
-                                              "runs": [r[metric] for r in ok],
-                                              **({"screens": screens} if screens else {}),
-                                              **({"guards": guarded} if guarded else {})}
+    state.iteration_notes["root_baseline"] = {
+        "metric": metric,
+        "value": value,
+        "replays": len(ok),
+        "runs": [r[metric] for r in ok],
+        **({"screens": screens} if screens else {}),
+        **({"guards": guarded} if guarded else {}),
+    }
     return value, guarded
 
 
-def _say_root(bench: _RootBench, got: _RootReadings, state: CampaignState, said: tuple[float, dict],
-              wanted: dict | None) -> None:
+def _say_root(
+    bench: _RootBench, got: _RootReadings, state: CampaignState, said: tuple[float, dict], wanted: dict | None
+) -> None:
     """After the state is saved: the measured bar, written and applied where every screen measured (``wanted``:
     what the campaign asked of a measured bar, or nothing), and the lines that say the root's bar and its guards."""
     from arbor.measure import noise
@@ -377,15 +429,27 @@ def _say_root(bench: _RootBench, got: _RootReadings, state: CampaignState, said:
             doc["guards"] = guarded
         noise.write(session_dir, doc)
         noise.apply(campaign.pack.objective, cfg, session_dir)
-        print(f"[arbor] Measured bar: the {len(screens)} screens differ by {doc['spread_pct']:.2f} %, so the noise "
-              f"band is {doc['noise_band_pct']:.2f} % and the bar {doc['bar_pct']:.2f} % ({noise.FILE})"
-              + ("; the host's bar stands, the band is the measured one"
-                 if noise._host_bar(campaign.pack.objective) else ""), flush=True)
+        print(
+            f"[arbor] Measured bar: the {len(screens)} screens differ by {doc['spread_pct']:.2f} %, so the noise "
+            f"band is {doc['noise_band_pct']:.2f} % and the bar {doc['bar_pct']:.2f} % ({noise.FILE})"
+            + (
+                "; the host's bar stands, the band is the measured one"
+                if noise._host_bar(campaign.pack.objective)
+                else ""
+            ),
+            flush=True,
+        )
     elif wanted:
-        print(f"[arbor] Measured bar: not measured ({len(screens)} of {wanted['screens']} screens): the pack's bar "
-              "stands", flush=True)
-    print(f"[arbor] Root baseline: {metric}={value:.3f} over {len(ok)} replay(s)"
-          + (f", {secondary}={state.baseline_secondary:.3f}" if secs else "") + ": the bar for iteration 1")
+        print(
+            f"[arbor] Measured bar: not measured ({len(screens)} of {wanted['screens']} screens): the pack's bar "
+            "stands",
+            flush=True,
+        )
+    print(
+        f"[arbor] Root baseline: {metric}={value:.3f} over {len(ok)} replay(s)"
+        + (f", {secondary}={state.baseline_secondary:.3f}" if secs else "")
+        + ": the bar for iteration 1"
+    )
     for line in noise.guards_said(guarded, bool(screens), claude_loop._matched_metrics(meas)):
         print(f"[arbor] WARNING: {line}", file=sys.stderr, flush=True)
 
@@ -411,14 +475,17 @@ def _root_baseline(campaign, state_path: Path, comp, session_dir: Path) -> None:
     if not bench.host:
         from arbor.measure import scope as _scope
         from arbor.policy import claude_loop
-        layout_off = _scope.layout_mismatch(claude_loop._bench_env(cfg, cfg.get("port", 8888), ""),
-                                            _scope.served_layout(cfg))
+
+        layout_off = _scope.layout_mismatch(
+            claude_loop._bench_env(cfg, cfg.get("port", 8888), ""), _scope.served_layout(cfg)
+        )
         if layout_off:
             _say_layout_off(campaign, layout_off, bool(_scope.own_config_off(cfg)))
             return
     meas = campaign.pack.objective.get("measurement") or {}
     from arbor.measure import noise
     from arbor.pack import schema as pack_schema
+
     bench = replace(bench, repeats=pack_schema.bench_repeats(meas, cfg))
     out = _root_start(bench)
     held, wanted = _held_guards(meas), noise.asked(campaign)
@@ -468,6 +535,7 @@ def _measurement_env(config: dict) -> dict:
     """Arbor's environment for a bench the harness itself runs on this host: without the variables that hold a
     credential, but the ones the config's ``server_env`` gives by name and a hub's token."""
     from arbor import secret_env
+
     return secret_env.host_environ(secret_env.config_names(config))
 
 
@@ -476,9 +544,16 @@ def _run_bench_group(script: str, env: dict, cap: float | None, log: Path) -> st
     whole group (a replay's client and its workers). None, or why it did not finish."""
     import signal
     import subprocess
+
     with open(log, "wb") as fh:
-        proc = subprocess.Popen([_BASH, "-c", script], env=env, stdout=fh, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(
+            [_BASH, "-c", script],
+            env=env,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         try:
             rc = proc.wait(timeout=cap)
         except subprocess.TimeoutExpired:
@@ -521,8 +596,7 @@ def _seed_baseline(state_path: Path, campaign, direction: str) -> None:
     # A host may give the record itself, an object, rather than its file (arbor/measure/accuracy.py reads both).
     p = Path("baseline_record") if isinstance(record_path, dict) else Path(record_path)
     if not isinstance(record_path, dict) and not p.is_file():
-        print(f"[arbor] baseline_record not found: {p} — campaign will seed "
-              f"from iteration 1 instead")
+        print(f"[arbor] baseline_record not found: {p} — campaign will seed from iteration 1 instead")
         return
 
     state = CampaignState.load(state_path)
@@ -551,13 +625,10 @@ def _seed_baseline(state_path: Path, campaign, direction: str) -> None:
     if isinstance(sec, (int, float)) and state.best_secondary is None:
         state.baseline_secondary = float(sec)
         state.best_secondary = float(sec)
-        print(f"[arbor] Seeded secondary baseline "
-              f"{state.secondary_name}={sec:.3f}")
+        print(f"[arbor] Seeded secondary baseline {state.secondary_name}={sec:.3f}")
     elif state.secondary_name and state.best_secondary is None:
-        print(f"[arbor] No secondary baseline in {p.name} — "
-              f"{state.secondary_name} will seed from the first KEEP")
+        print(f"[arbor] No secondary baseline in {p.name} — {state.secondary_name} will seed from the first KEEP")
     state.save(state_path)
     spread = rec.get("relative_spread")
     extra = f", run-to-run spread {spread * 100:.2f}%" if isinstance(spread, (int, float)) else ""
-    print(f"[arbor] Seeded baseline from {p.name}: {value:.3f} "
-          f"{campaign.pack.objective.get('unit', '')}{extra}")
+    print(f"[arbor] Seeded baseline from {p.name}: {value:.3f} {campaign.pack.objective.get('unit', '')}{extra}")

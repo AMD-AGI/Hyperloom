@@ -78,6 +78,7 @@ def host_drops(keep=(), environ=None) -> list[str]:
     whose name says they hold a credential (arbor/base_launch.py ``secret``), but ``keep`` (the ones a config's
     ``server_env`` gives by name) and a hub's token."""
     from arbor import base_launch
+
     environ = os.environ if environ is None else environ
     kept = {str(name) for name in keep} | set(HUB_TOKENS)
     return sorted(name for name in environ if base_launch.secret(name) and name not in kept)
@@ -114,17 +115,23 @@ def refusals(config, environ=None) -> list[str]:
         want = digest(value)
         if want is None:
             if isinstance(value, dict):
-                out.append(f"server_env {name} is an object without a \"sha256\" string: a value is a string, or "
-                           "{\"sha256\": <hex>} for a variable Arbor takes from its own environment")
+                out.append(
+                    f'server_env {name} is an object without a "sha256" string: a value is a string, or '
+                    '{"sha256": <hex>} for a variable Arbor takes from its own environment'
+                )
             continue
         if not _HEX.match(want):
-            out.append(f"server_env {name}: the \"sha256\" of a redacted value must be 64 hex digits")
+            out.append(f'server_env {name}: the "sha256" of a redacted value must be 64 hex digits')
         elif name not in environ:
-            out.append(f"server_env {name} is redacted (sha256 {want[:12]}...), and Arbor's environment does not set "
-                       f"it: start Arbor with {name} set")
+            out.append(
+                f"server_env {name} is redacted (sha256 {want[:12]}...), and Arbor's environment does not set "
+                f"it: start Arbor with {name} set"
+            )
         elif sha256(environ[name]) != want:
-            out.append(f"server_env {name} is redacted (sha256 {want[:12]}...), and the value Arbor's environment "
-                       f"sets has another SHA-256 ({sha256(environ[name])[:12]}...)")
+            out.append(
+                f"server_env {name} is redacted (sha256 {want[:12]}...), and the value Arbor's environment "
+                f"sets has another SHA-256 ({sha256(environ[name])[:12]}...)"
+            )
     return out
 
 

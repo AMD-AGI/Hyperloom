@@ -75,6 +75,7 @@ def _read_json(path: Path) -> dict | None:
 
 # ── the switch ─────────────────────────────────────────────────────────────────
 
+
 def mode_of(config) -> str:
     """The mode a config (or a Campaign) names, lower-case; standalone when it names none."""
     config = getattr(config, _CONFIG_ATTR, config) or {}
@@ -150,13 +151,18 @@ def keep_checks_errors(config) -> list[str]:
     if KEEP_CHECKS_KEY not in raw or raw[KEEP_CHECKS_KEY] is False:
         return []
     said = raw[KEEP_CHECKS_KEY]
-    shape = (f"{KEEP_CHECKS_KEY} is false (neither check on a KEEP runs) or an object that turns one off, such "
-             f"as {{\"short_prompts\": false}} ({', '.join(KEEP_CHECKS)})")
+    shape = (
+        f"{KEEP_CHECKS_KEY} is false (neither check on a KEEP runs) or an object that turns one off, such "
+        f'as {{"short_prompts": false}} ({", ".join(KEEP_CHECKS)})'
+    )
     if not isinstance(said, dict):
         return [f"config: {shape}: {said!r}"]
-    return [f"config: {KEEP_CHECKS_KEY}.{name} is {'not a check' if name not in KEEP_CHECKS else 'true or false'}"
-            f" ({shape}): {value!r}" for name, value in said.items()
-            if name not in KEEP_CHECKS or not isinstance(value, bool)]
+    return [
+        f"config: {KEEP_CHECKS_KEY}.{name} is {'not a check' if name not in KEEP_CHECKS else 'true or false'}"
+        f" ({shape}): {value!r}"
+        for name, value in said.items()
+        if name not in KEEP_CHECKS or not isinstance(value, bool)
+    ]
 
 
 def may_change_hands(config, session_dir, recorded: str) -> bool:
@@ -171,8 +177,7 @@ def may_change_hands(config, session_dir, recorded: str) -> bool:
         return keeps_by(config) == KEEPS_CAMPAIGN
     if recorded == COMPONENT and now == STANDALONE:
         rec = _read_json(Path(session_dir) / STATE_FILE) or {}
-        return rec.get("keeps") == KEEPS_CAMPAIGN or (rec.get("keeps") is None
-                                                    and rec.get("host") == LAUNCHER_HOST)
+        return rec.get("keeps") == KEEPS_CAMPAIGN or (rec.get("keeps") is None and rec.get("host") == LAUNCHER_HOST)
     return False
 
 

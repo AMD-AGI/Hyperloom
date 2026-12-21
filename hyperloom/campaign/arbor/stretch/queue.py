@@ -51,12 +51,19 @@ def says(campaign, root=None, deals: bool | None = None) -> tuple[str, str | Non
     off = pack_off(campaign, deals)
     if not off and mode(campaign) == TURNS:
         forge = _forge_mode(campaign)
-        return (f"kernel lane: on, asked for by the {_BY_CONFIG if config_mode(campaign) == TURNS else _BY_PACK} "
-                f"(`{KNOB}: {TURNS}`): after every {count(EVERY, campaign)} iterations on increments, up to "
-                f"{count(ITERATIONS, campaign)} go to a ready rewrite; past S3 a stretch runs until its items are "
-                f"judged" + ("" if forge == OFF else f"; a forge does its S2 and S3 (`kernel_forge: {forge}`), and "
-                               f"a rewrite it has started keeps the lane while it gets on: its rounds follow at "
-                               f"once, until {IDLE_TURNS} of its turns in a row close no item")), None
+        return (
+            f"kernel lane: on, asked for by the {_BY_CONFIG if config_mode(campaign) == TURNS else _BY_PACK} "
+            f"(`{KNOB}: {TURNS}`): after every {count(EVERY, campaign)} iterations on increments, up to "
+            f"{count(ITERATIONS, campaign)} go to a ready rewrite; past S3 a stretch runs until its items are "
+            f"judged"
+            + (
+                ""
+                if forge == OFF
+                else f"; a forge does its S2 and S3 (`kernel_forge: {forge}`), and "
+                f"a rewrite it has started keeps the lane while it gets on: its rounds follow at "
+                f"once, until {IDLE_TURNS} of its turns in a row close no item"
+            )
+        ), None
     turn_on = f'`"policy": {{"{KNOB}": "{TURNS}"}}` in the config'
     if off:
         line = off
@@ -73,9 +80,11 @@ def says(campaign, root=None, deals: bool | None = None) -> tuple[str, str | Non
             _logger.debug("the map was not read for the lane's line at a start", exc_info=True)
             ready = None
         if ready and ready["plans"]:
-            warning = (f"the map holds {ready['plans']} planned rewrite(s) with {ready['items']} staged item(s), "
-                       f"and no kernel lane runs: nothing starts them in this run. {turn_on} starts them, where "
-                       f"the campaign owns its KEEPs and its master does not deal its map")
+            warning = (
+                f"the map holds {ready['plans']} planned rewrite(s) with {ready['items']} staged item(s), "
+                f"and no kernel lane runs: nothing starts them in this run. {turn_on} starts them, where "
+                f"the campaign owns its KEEPs and its master does not deal its map"
+            )
     return line, warning
 
 
@@ -89,31 +98,36 @@ def lane_text(campaign, state=None) -> str:
     if mode(campaign, state) != TURNS:
         return ""
     each, every = count(ITERATIONS, campaign, state), count(EVERY, campaign, state)
-    return (f"**A kernel lane runs in this campaign** (`{KNOB}: {TURNS}`): after every {every} iterations on "
-            f"increments, up to {each} go to a planned rewrite, each judged by its plan's own stage gates and not "
-            "by the campaign's bar; a rewrite with a design past S3 keeps the lane until its items are judged. "
-            "Plan for it:\n"
-            f"  - **Keep staged work ready:** at least {2 * each} items not yet judged, across at least two rewrites "
-            "whose kernel plan is written and whose `## Items` block parses (`python3 -m arbor.stages check "
-            "<plan>`), so that a plan stopped at its first stage does not leave the lane idle. If the evidence "
-            "supports fewer, say which region is missing a plan and why.\n"
-            "  - **Price each candidate region against its floor** in the measured parts (its launches and time a "
-            "step, its bytes against the measured stream rate), so a plan's S1 starts from a number.\n"
-            "  - **A small lever inside a ready plan's region is an item of that plan,** not an increment of its "
-            "own: an increment there is measured against the campaign's bar alone and takes the region from "
-            "the plan.\n"
-            f"  - **At an update, read what the lane found** (`<session>/{FOUND_DIR}/<rewrite id>.json`, written at "
-            "every stretch's end: the rewrite's status and why, and each item's stage, verdict, evidence and "
-            "attempts): re-price from them, extend a plan that passed a stage, and write the next plan when one "
-            "was killed."
-            + (f"\n  - **A forge writes the kernels here** (`kernel_forge: auto`), and the lane takes up to "
-               f"{group_size(campaign, state)} ready rewrites together through their first three stages, one forge "
-               "a card. So several rewrites, each with a reference stage the lane can run, go further than one "
-               "deep plan: a rewrite planned alone is forged alone. Once the lane has started a rewrite it goes on "
-               f"with it at once while its items close: the increments, the round end and this update wait while a "
-               f"forged rewrite is on its way to the tree. The {every} iterations pace a rewrite whose stage went "
-               f"back to the agent, and one whose last {IDLE_TURNS} turns closed no item."
-               if forge_on(campaign, state) else ""))
+    return (
+        f"**A kernel lane runs in this campaign** (`{KNOB}: {TURNS}`): after every {every} iterations on "
+        f"increments, up to {each} go to a planned rewrite, each judged by its plan's own stage gates and not "
+        "by the campaign's bar; a rewrite with a design past S3 keeps the lane until its items are judged. "
+        "Plan for it:\n"
+        f"  - **Keep staged work ready:** at least {2 * each} items not yet judged, across at least two rewrites "
+        "whose kernel plan is written and whose `## Items` block parses (`python3 -m arbor.stages check "
+        "<plan>`), so that a plan stopped at its first stage does not leave the lane idle. If the evidence "
+        "supports fewer, say which region is missing a plan and why.\n"
+        "  - **Price each candidate region against its floor** in the measured parts (its launches and time a "
+        "step, its bytes against the measured stream rate), so a plan's S1 starts from a number.\n"
+        "  - **A small lever inside a ready plan's region is an item of that plan,** not an increment of its "
+        "own: an increment there is measured against the campaign's bar alone and takes the region from "
+        "the plan.\n"
+        f"  - **At an update, read what the lane found** (`<session>/{FOUND_DIR}/<rewrite id>.json`, written at "
+        "every stretch's end: the rewrite's status and why, and each item's stage, verdict, evidence and "
+        "attempts): re-price from them, extend a plan that passed a stage, and write the next plan when one "
+        "was killed."
+        + (
+            f"\n  - **A forge writes the kernels here** (`kernel_forge: auto`), and the lane takes up to "
+            f"{group_size(campaign, state)} ready rewrites together through their first three stages, one forge "
+            "a card. So several rewrites, each with a reference stage the lane can run, go further than one "
+            "deep plan: a rewrite planned alone is forged alone. Once the lane has started a rewrite it goes on "
+            f"with it at once while its items close: the increments, the round end and this update wait while a "
+            f"forged rewrite is on its way to the tree. The {every} iterations pace a rewrite whose stage went "
+            f"back to the agent, and one whose last {IDLE_TURNS} turns closed no item."
+            if forge_on(campaign, state)
+            else ""
+        )
+    )
 
 
 def running(doc: dict | None) -> bool:
@@ -128,6 +142,7 @@ def campaign_map(doc: dict | None) -> dict | None:
 
 def _dossier(campaign, root) -> Path:
     from arbor import chapters
+
     arbor_root = Path(__file__).resolve().parent.parent.parent
     return Path(chapters.places(campaign, root, arbor_root)["dossier"])
 
@@ -144,8 +159,9 @@ def _judged(before: dict, iid: str) -> bool:
     """Whether a stretch before settled the item ``iid`` (done, or killed). A judged item stands as it was judged,
     whatever a round's update has since written into its entry: an update only adds. It adds an item after a
     judged one where what that one measured no longer holds; changing the judged one has no effect."""
-    return ((before.get("directions") or {}).get(iid) or {}).get("status", OPEN) != OPEN \
-        and iid in (before.get("specs") or {})
+    return ((before.get("directions") or {}).get(iid) or {}).get("status", OPEN) != OPEN and iid in (
+        before.get("specs") or {}
+    )
 
 
 def _left(rewrite: dict, items: list[dict]) -> int:
@@ -163,6 +179,7 @@ def owes_lookups(campaign, state=None) -> bool:
     loaded ran its lane's stages without one call."""
     from arbor.lifecycle import owed as skills_owed
     from arbor.knowledge import owed
+
     config = getattr(campaign, _CONFIG_ATTR, None) or {}
     said = str((config.get("knowledge") or {}).get(owed.KEY) or "").strip().lower()
     if said:
@@ -172,6 +189,7 @@ def owes_lookups(campaign, state=None) -> bool:
     try:
         from arbor import lifecycle
         from arbor.lifecycle import makeup
+
         return makeup.SEARCH in (lifecycle.turn_skills(campaign, state)[1] or [])
     except Exception:  # a lane without owed lookups runs as it always did
         _logger.debug("whether the lane's turns owe lookups was not read", exc_info=True)
@@ -182,6 +200,7 @@ def forge_on(campaign, state=None) -> bool:
     """Whether the lane's S2 and S3 are a forge's (arbor/forge.py, the policy's ``kernel_forge``)."""
     try:
         from arbor import forge
+
         return bool(forge.wanted(campaign, state))
     except Exception:  # without the forge the lane runs as it always did
         _logger.debug("whether the lane's stages are a forge's was not read", exc_info=True)
@@ -192,6 +211,7 @@ def group_size(campaign, state=None) -> int:
     """How many rewrites a group holds at most: one a card (a wave forges one a card), and no more than a
     stretch's iterations, since a round gives each a turn."""
     from arbor import component
+
     cards = len(component.gpu_list((getattr(campaign, _CONFIG_ATTR, None) or {}).get("gpu_ids")) or [])
     return max(1, min(cards or 1, count(ITERATIONS, campaign, state)))
 
@@ -206,17 +226,25 @@ def view(rewrite: dict, items: list[dict]) -> list[dict]:
         if _judged(before, iid):
             it = before["specs"][iid]
         left = ((before.get("directions") or {}).get(iid) or {}) if (before.get("specs") or {}).get(iid) == it else {}
-        out.append({"id": iid, "stage": it["stage"], "after": [f"{did}.{a}" for a in it["after"]],
-                    "status": left.get("status", OPEN), "evidence": left.get("evidence"),
-                    "closed_at": left.get("closed_at"), "spec": it,
-                    "attempts": (((before.get("stages") or {}).get(iid) or {}).get("attempts") or [])
-                    if left else []})
+        out.append(
+            {
+                "id": iid,
+                "stage": it["stage"],
+                "after": [f"{did}.{a}" for a in it["after"]],
+                "status": left.get("status", OPEN),
+                "evidence": left.get("evidence"),
+                "closed_at": left.get("closed_at"),
+                "spec": it,
+                "attempts": (((before.get("stages") or {}).get(iid) or {}).get("attempts") or []) if left else [],
+            }
+        )
     return out
 
 
 def turn_item(rewrite: dict, items: list[dict]) -> dict | None:
     """The item a rewrite's next turn is on (``stages.next_item`` over ``view``)."""
     from arbor import stages
+
     return stages.next_item({"directions": view(rewrite, items)})
 
 
@@ -224,6 +252,7 @@ def _ready(campaign, root, doc: dict) -> list[tuple[dict, list[dict]]]:
     """Every planned rewrite a stretch can carry out, with its plan's items: the ones a stretch has already worked
     on first, the fewest items left first, then the rest; by rank within each."""
     from arbor import stages
+
     planned = [d for d in doc.get("directions") or [] if d.get("kind") == "rewrite" and d.get("status") == _PLAN_STATUS]
     planned.sort(key=lambda d: d["rank"] if isinstance(d.get("rank"), int) else 999)
     out = []
@@ -280,22 +309,33 @@ def plan(campaign, root=None, deals: bool | None = None) -> dict | None:
     if why or mode(campaign) != TURNS:
         return {"mode": OFF, "asked_by": _BY_PACK, "why": why} if why else None
     doc = directions.load(root)[0] if root else None
-    out = {"mode": TURNS, "asked_by": _BY_CONFIG if config_mode(campaign) == TURNS else _BY_PACK,
-           "iterations": count(ITERATIONS, campaign), "every": count(EVERY, campaign), "past_s3": UNTIL_JUDGED,
-           "forge": _forge_mode(campaign), "ready": ready_items(campaign, root, doc) if doc else None}
+    out = {
+        "mode": TURNS,
+        "asked_by": _BY_CONFIG if config_mode(campaign) == TURNS else _BY_PACK,
+        "iterations": count(ITERATIONS, campaign),
+        "every": count(EVERY, campaign),
+        "past_s3": UNTIL_JUDGED,
+        "forge": _forge_mode(campaign),
+        "ready": ready_items(campaign, root, doc) if doc else None,
+    }
     out["started"] = PACED if out["forge"] == OFF else AT_ONCE
     if out["forge"] != OFF:
         # With a forge the cards leave the campaign for a wave: a reader of the plan sees how many rewrites a group
         # takes together, and how long a wave may be.
         from arbor import component, forge
+
         config = getattr(campaign, _CONFIG_ATTR, None) or {}
         try:
             from arbor.state import CampaignState
+
             rows = CampaignState.load(Path(root) / _SESSION_FILE).lessons if root else []
         except (OSError, ValueError):
-            rows = []                   # a session that has not started has measured nothing
-        out.update(group=group_size(campaign), wave_minutes=forge.settings(config)["minutes"],
-                   forge_iteration_minutes=round(component.estimate(rows, component.FORGE_KIND, config)[0] / _MINUTE_S, 1))
+            rows = []  # a session that has not started has measured nothing
+        out.update(
+            group=group_size(campaign),
+            wave_minutes=forge.settings(config)["minutes"],
+            forge_iteration_minutes=round(component.estimate(rows, component.FORGE_KIND, config)[0] / _MINUTE_S, 1),
+        )
     return out
 
 

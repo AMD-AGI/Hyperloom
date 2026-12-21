@@ -34,7 +34,8 @@ PACK_RESULTS_FLAG = "--allow-pack-results"
 PACK_RESULTS_CONCERNS = (
     "a pack is the contract every campaign of its kind shares, so results kept in it reach every "
     "campaign that uses the pack, where an agent may read another model's, node's or image's "
-    "numbers as evidence about its own; they also grow the pack and its repository")
+    "numbers as evidence about its own; they also grow the pack and its repository"
+)
 
 # Skills every campaign agent gets unless its pack lists them in
 # `opt-out-skills:` (names under <arbor_root>/.claude/skills/). Empty:
@@ -112,8 +113,11 @@ def pack_files(pack, sub: str, pattern: str = "*") -> list[Path]:
     """``Pack.files``, for any object that stands for a pack: one with only a directory has its own files."""
     if hasattr(pack, "files"):
         return pack.files(sub, pattern)
-    root = Path(getattr(pack, "knowledge_dir", None) or Path(pack.pack_dir) / sub) if sub == _KNOWLEDGE else \
-        Path(pack.pack_dir) / sub
+    root = (
+        Path(getattr(pack, "knowledge_dir", None) or Path(pack.pack_dir) / sub)
+        if sub == _KNOWLEDGE
+        else Path(pack.pack_dir) / sub
+    )
     return sorted(root.glob(pattern)) if root.is_dir() else []
 
 
@@ -143,7 +147,7 @@ def resolve_scripts(pack, config: dict) -> dict[str, str]:
             continue
         parts = list(PurePosixPath(value).parts)
         at = len(parts) - 1 - parts[::-1].index(name)
-        rel = PurePosixPath(*parts[at + 1:]) if parts[at + 1:] else None
+        rel = PurePosixPath(*parts[at + 1 :]) if parts[at + 1 :] else None
         if rel and not (Path(pack.pack_dir) / rel).exists() and (Path(base_dir) / rel).exists():
             parts[at] = Path(base_dir).name
             turned[key], config[key] = value, str(PurePosixPath(*parts))
@@ -221,7 +225,9 @@ def load_pack(pack_dir: str | Path) -> Pack:
         graphs=manifest.get("graphs"),
         profile_before_map=manifest.get("profile_before_map"),
         profile_before_map_reason=str(manifest.get("profile_before_map_reason") or ""),
-        base=resolved.base, base_dir=resolved.base_dir, manifest=manifest,
+        base=resolved.base,
+        base_dir=resolved.base_dir,
+        manifest=manifest,
     )
 
 
@@ -262,15 +268,20 @@ def load_campaign(config_path: str | Path, arbor_root: str | Path) -> Campaign:
         # taken back before anything reads it (arbor/__init__.py); the first load does it, and says what it
         # dropped. Where the campaign owns its KEEPs (a launcher driving a person's own campaign) it applies.
         import arbor
+
         dropped = arbor.forget_user_settings()
         if dropped:
-            print(f"[arbor] Component mode: not using {', '.join(dropped)} from the user's ~/.arbor/settings.env; "
-                  "the host's environment and config decide", file=sys.stderr)
+            print(
+                f"[arbor] Component mode: not using {', '.join(dropped)} from the user's ~/.arbor/settings.env; "
+                "the host's environment and config decide",
+                file=sys.stderr,
+            )
     pack = load_pack(arbor_root / "packs" / config["pack"])
     resolve_scripts(pack, config)
     # --opt-objective, or the config's opt_objective (arbor/objective.py): another metric in place of the pack's, for
     # every load, so the program, the bench, the gate and the bars agree. One Arbor cannot read is refused at the start.
     from arbor import objective as _objective
+
     objective_error = ""
     text = _objective.asked(config)
     if text:
@@ -280,6 +291,7 @@ def load_campaign(config_path: str | Path, arbor_root: str | Path) -> Campaign:
             objective_error = str(exc)
     # A bar the session measured on its node (arbor/measure/noise.py), for every load, like the objective above.
     from arbor.measure import noise as _noise
+
     _noise.apply(pack.objective, config)
     return Campaign(
         pack=pack,
@@ -295,8 +307,7 @@ def load_campaign(config_path: str | Path, arbor_root: str | Path) -> Campaign:
 
 
 def _skill_names_ok(value) -> bool:
-    return isinstance(value, list) and all(
-        isinstance(s, str) and s and s.strip() == s for s in value)
+    return isinstance(value, list) and all(isinstance(s, str) and s and s.strip() == s for s in value)
 
 
 def _file_problems(pack: Pack) -> list[tuple[str, str]]:
@@ -347,11 +358,15 @@ def _dir_problems(pack: Pack, allow_results: bool) -> list[tuple[str, str]]:
             continue
         if entry.is_dir() and entry.name == PACK_RESULTS_DIR:
             if not allow_results:
-                problems.append(("dir.results",
-                    f"{PACK_RESULTS_DIR}/ inside the pack is refused by default: "
-                    f"{PACK_RESULTS_CONCERNS}. Keep results in the session or a results repository; "
-                    f"to keep this pack's {PACK_RESULTS_DIR}/ anyway, pass {PACK_RESULTS_FLAG} to "
-                    f"`arbor run`"))
+                problems.append(
+                    (
+                        "dir.results",
+                        f"{PACK_RESULTS_DIR}/ inside the pack is refused by default: "
+                        f"{PACK_RESULTS_CONCERNS}. Keep results in the session or a results repository; "
+                        f"to keep this pack's {PACK_RESULTS_DIR}/ anyway, pass {PACK_RESULTS_FLAG} to "
+                        f"`arbor run`",
+                    )
+                )
         elif entry.is_dir() and entry.name not in ALLOWED_PACK_DIRS:
             problems.append(("dir.unknown", f"unrecognized directory: {entry.name}/"))
     return problems
@@ -364,23 +379,24 @@ def _skill_problems(pack: Pack, default_on: tuple[str, ...]) -> list[tuple[str, 
     if pack.skills is not None and not _skill_names_ok(pack.skills):
         skill_problems.append(("skills.shape", f"skills must be a list of skill names: {pack.skills!r}"))
     if pack.opt_out_skills is not None and not _skill_names_ok(pack.opt_out_skills):
-        skill_problems.append(("skills.shape",
-                               f"opt-out-skills must be a list of skill names: {pack.opt_out_skills!r}"))
+        skill_problems.append(
+            ("skills.shape", f"opt-out-skills must be a list of skill names: {pack.opt_out_skills!r}")
+        )
     if skill_problems:
         return skill_problems
     # Opting out of a skill that is not default-on is a typo or a stale pack.
     for name in pack.opt_out_skills or []:
         if name not in default_on:
-            skill_problems.append(("skills.opt_out", f"opt-out-skills: {name} is not default-on "
-                                                     f"(default-on: {list(default_on)})"))
+            skill_problems.append(
+                ("skills.opt_out", f"opt-out-skills: {name} is not default-on (default-on: {list(default_on)})")
+            )
         if name in (pack.skills or []):
             skill_problems.append(("skills.opt_out", f"skill {name} is in both skills and opt-out-skills"))
     # Packs live in <arbor_root>/packs/<name> (load_campaign).
     skills_dir = pack.pack_dir.parent.parent / ".claude" / "skills"
     for name in agent_skills(pack, default_on) or []:
         if not (skills_dir / name / "SKILL.md").is_file():
-            skill_problems.append(("skills.missing",
-                                   f"skill not found: {name} (no .claude/skills/{name}/SKILL.md)"))
+            skill_problems.append(("skills.missing", f"skill not found: {name} (no .claude/skills/{name}/SKILL.md)"))
     return skill_problems
 
 
@@ -389,14 +405,19 @@ def _profile_problems(pack: Pack) -> list[tuple[str, str]]:
     if pack.profile_before_map is not None and not isinstance(pack.profile_before_map, bool):
         return [("profile_before_map", f"profile_before_map is {pack.profile_before_map!r}: true or false")]
     if pack.profile_before_map is False and not pack.profile_before_map_reason.strip():
-        return [("profile_before_map",
-                 "profile_before_map: false needs profile_before_map_reason, saying why the pack maps "
-                 "without a profile (arbor/profile_gate.py)")]
+        return [
+            (
+                "profile_before_map",
+                "profile_before_map: false needs profile_before_map_reason, saying why the pack maps "
+                "without a profile (arbor/profile_gate.py)",
+            )
+        ]
     return []
 
 
-def pack_problems(pack: Pack, default_on: tuple[str, ...] | None = None,
-                  allow_results: bool = False) -> list[tuple[str, str]]:
+def pack_problems(
+    pack: Pack, default_on: tuple[str, ...] | None = None, allow_results: bool = False
+) -> list[tuple[str, str]]:
     """What is wrong with the pack: each problem as (the kind of finding it is, what it says). The kinds are
     ``arbor/pack/schema.py``'s ``KINDS``, which says what each means and what a start answers.
     ``allow_results``: a results/ directory is accepted (the user passed --allow-pack-results); without it, it is
@@ -412,8 +433,7 @@ def pack_problems(pack: Pack, default_on: tuple[str, ...] | None = None,
     return problems
 
 
-def validate_pack(pack: Pack, default_on: tuple[str, ...] | None = None,
-                  allow_results: bool = False) -> list[str]:
+def validate_pack(pack: Pack, default_on: tuple[str, ...] | None = None, allow_results: bool = False) -> list[str]:
     """The pack's errors, in words (``pack_problems`` names the kind of each)."""
     return [message for _kind, message in pack_problems(pack, default_on, allow_results)]
 
@@ -422,21 +442,37 @@ def _retired_problems(pack: Pack) -> list[tuple[str, str]]:
     """The keys the lifecycle section replaced, and a pack that gives its skills both ways."""
     problems: list[tuple[str, str]] = []
     if pack.on_key:
-        problems.append(("retired.on",
-                         "pack.yaml has an `on:` key, which YAML reads as true; a trigger skill names its events in "
-                         "its own metadata (metadata.arbor.triggers)"))
+        problems.append(
+            (
+                "retired.on",
+                "pack.yaml has an `on:` key, which YAML reads as true; a trigger skill names its events in "
+                "its own metadata (metadata.arbor.triggers)",
+            )
+        )
     if pack.plugins is not None:
-        problems.append(("retired.plugins",
-                         "plugins: is gone: load a family's skills by name in lifecycle.load (dossier:discover); "
-                         "Arbor finds their family under .claude/skills/"))
+        problems.append(
+            (
+                "retired.plugins",
+                "plugins: is gone: load a family's skills by name in lifecycle.load (dossier:discover); "
+                "Arbor finds their family under .claude/skills/",
+            )
+        )
     if pack.triggers is not None:
-        problems.append(("retired.triggers",
-                         "triggers: is gone: a trigger skill names its events in its metadata "
-                         "(metadata.arbor.triggers); load it in lifecycle.load"))
+        problems.append(
+            (
+                "retired.triggers",
+                "triggers: is gone: a trigger skill names its events in its metadata "
+                "(metadata.arbor.triggers); load it in lifecycle.load",
+            )
+        )
     if pack.lifecycle is not None and (pack.skills is not None or pack.opt_out_skills is not None):
-        problems.append(("lifecycle.both",
-                         "a pack gives its agent's skills with skills: (every chapter) or lifecycle: (loaded, and "
-                         "placed by their metadata), not both"))
+        problems.append(
+            (
+                "lifecycle.both",
+                "a pack gives its agent's skills with skills: (every chapter) or lifecycle: (loaded, and "
+                "placed by their metadata), not both",
+            )
+        )
     return problems
 
 
@@ -458,9 +494,15 @@ def lifecycle_problems(pack: Pack) -> list[tuple[str, str]]:
         lists.append(hosted[lifecycle.LOAD])
     for names in lists:
         _plan, placed = lifecycle.place(names, found)
-        problems += [("lifecycle.skill",
-                      f"{problem} (no {skillcheck.resolve(root, problem.split()[-1]).relative_to(root).as_posix()})"
-                      if problem.startswith("skill not found: ") else problem) for problem in placed]
+        problems += [
+            (
+                "lifecycle.skill",
+                f"{problem} (no {skillcheck.resolve(root, problem.split()[-1]).relative_to(root).as_posix()})"
+                if problem.startswith("skill not found: ")
+                else problem,
+            )
+            for problem in placed
+        ]
         for name in names:
             if name in found:
                 problems += [("lifecycle.skill", problem) for problem in skillcheck.skill_problems(found[name])[0]]
@@ -484,13 +526,19 @@ def _component_problems(pack: Pack) -> list[tuple[str, str]]:
         return []
     if not isinstance(section, dict):
         return [(_COMPONENT_SHAPE, f"component must be a mapping: {section!r}")]
-    problems = [("component.unknown", f"component.{key} is not built yet; Arbor reads only "
-                                      f"{', '.join(lifecycle.COMPONENT_KEYS)}")
-                for key in section if key not in lifecycle.COMPONENT_KEYS]
+    problems = [
+        (
+            "component.unknown",
+            f"component.{key} is not built yet; Arbor reads only {', '.join(lifecycle.COMPONENT_KEYS)}",
+        )
+        for key in section
+        if key not in lifecycle.COMPONENT_KEYS
+    ]
     if "lifecycle" in section:
         if pack.lifecycle is None:
-            problems.append((_COMPONENT_SHAPE,
-                             "component.lifecycle replaces lifecycle.load, which the pack does not declare"))
+            problems.append(
+                (_COMPONENT_SHAPE, "component.lifecycle replaces lifecycle.load, which the pack does not declare")
+            )
         else:
             problems += [(_COMPONENT_SHAPE, f"component.{error}") for error in lifecycle.errors(section["lifecycle"])]
     return problems
@@ -529,20 +577,25 @@ def config_problems(campaign: Campaign) -> list[str]:
     errors.extend(component.config_errors(campaign.config))
     # A launcher's knowledge packages (the config's knowledge.packages): a malformed one, or one that is not there.
     from arbor.knowledge import registry as _knowledge
+
     errors.extend(_knowledge.config_errors(campaign.config))
     from arbor.measure import noise as _noise
+
     errors.extend(_noise.errors(campaign))
     # The switch that turns every owed skill off for a run (arbor/lifecycle/owed.py): false is its only value.
     from arbor.lifecycle import owed as _owed
+
     errors.extend(_owed.config_errors(campaign.config))
     # The two checks on every KEEP of a host's run (arbor/component.py ``keep_checks``): false, or an object.
     errors.extend(component.keep_checks_errors(campaign.config))
     # An editable package's `sources` (arbor/execute/builds.py): a list of path patterns, or the check that reads
     # it would take a string letter by letter.
     from arbor.execute import builds as _builds
+
     errors.extend(_builds.config_errors(campaign.config))
     # A kernel lane's forge (arbor/forge.py): the policy's `kernel_forge`, and the config's `forge` block.
     from arbor import forge as _forge
+
     errors.extend(_forge.refusals(campaign.config, getattr(campaign.pack, "policy", None)))
     if campaign.objective_error:
         errors.append(campaign.objective_error)

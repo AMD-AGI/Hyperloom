@@ -16,17 +16,22 @@ FLOORS = {"threshold_rel": 0.01, "noise_band_pct": 0.005}
 
 def rows(base: list[float], current: list[float], metric: str = "tput", **extra) -> list[dict]:
     """The rows of an A/B: a warm-up round 0, then one base and one current reading per round."""
-    out = [{"round": 0, "arm": "base", "status": "ok", metric: 1.0}, {"round": 0, "arm": "current", "status": "ok",
-                                                                       metric: 1.0}]
+    out = [
+        {"round": 0, "arm": "base", "status": "ok", metric: 1.0},
+        {"round": 0, "arm": "current", "status": "ok", metric: 1.0},
+    ]
     for n, (b, c) in enumerate(zip(base, current), start=1):
-        out += [{"round": n, "arm": "base", "status": "ok", metric: b, **extra},
-                {"round": n, "arm": "current", "status": "ok", metric: c, **extra}]
+        out += [
+            {"round": n, "arm": "base", "status": "ok", metric: b, **extra},
+            {"round": n, "arm": "current", "status": "ok", metric: c, **extra},
+        ]
     return out
 
 
 def judge(base, current, direction="max", floors=FLOORS, gsm=GSM_OK, min_rounds=3, **kw):
-    return ab.judge(rows(base, current), ab.Axes("tput", direction, kw.get("secondary")),
-                    ab.Rule(floors, gsm, min_rounds))
+    return ab.judge(
+        rows(base, current), ab.Axes("tput", direction, kw.get("secondary")), ab.Rule(floors, gsm, min_rounds)
+    )
 
 
 def test_ahead_in_every_pair_above_the_floor_and_gsm8k_passed_is_confirmed():
@@ -37,10 +42,13 @@ def test_ahead_in_every_pair_above_the_floor_and_gsm8k_passed_is_confirmed():
     assert set(got["floor_parts"]) == {"threshold_rel", "noise_band_pct", "base_spread", "current_spread"}
 
 
-@pytest.mark.parametrize("base,current,why", [
-    ([100, 100, 100], [105, 99, 105], "not ahead in every pair"),
-    ([100, 100, 100], [100.5, 100.5, 100.5], "is not above the floor"),
-])
+@pytest.mark.parametrize(
+    "base,current,why",
+    [
+        ([100, 100, 100], [105, 99, 105], "not ahead in every pair"),
+        ([100, 100, 100], [100.5, 100.5, 100.5], "is not above the floor"),
+    ],
+)
 def test_a_pair_lost_or_a_gain_not_above_the_floor_is_not_confirmed(base, current, why):
     got = judge(base, current)
     assert got["verdict"] == "not_confirmed" and why in got["reason"]
@@ -73,8 +81,8 @@ def test_fewer_measured_pairs_than_needed_is_incomplete():
 def test_only_whole_measured_pairs_count():
     """A round whose other arm failed, a warm-up round and a row without the metric are not pairs."""
     r = rows([100, 100, 100], [110, 110, 110])
-    r[-1]["status"] = "failed"                              # round 3's current arm failed
-    r.append({"round": 4, "arm": "base", "status": "ok", "tput": 100})          # round 4: base only
+    r[-1]["status"] = "failed"  # round 3's current arm failed
+    r.append({"round": 4, "arm": "base", "status": "ok", "tput": 100})  # round 4: base only
     r.append({"round": 5, "arm": "base", "status": "ok", "tput": "n/a"})
     r.append({"round": 5, "arm": "current", "status": "ok", "tput": 110})
     got = ab.judge(r, ab.Axes("tput", "max", None), ab.Rule(FLOORS, GSM_OK, 2))
@@ -97,8 +105,9 @@ def test_the_verdict_and_the_gain_do_not_depend_on_the_metric_s_unit(k):
     assert scaled["floor"] == pytest.approx(one["floor"], abs=1e-5)
 
 
-@pytest.mark.parametrize("base,current", [([100, 101, 99], [105, 106, 104]), ([100] * 3, [100.5] * 3),
-                                          ([100, 120, 90], [110, 100, 130])])
+@pytest.mark.parametrize(
+    "base,current", [([100, 101, 99], [105, 106, 104]), ([100] * 3, [100.5] * 3), ([100, 120, 90], [110, 100, 130])]
+)
 def test_both_arms_are_never_each_confirmed_over_the_other(base, current):
     forward, backward = judge(base, current), judge(current, base)
     assert not (forward["verdict"] == "confirmed" and backward["verdict"] == "confirmed")

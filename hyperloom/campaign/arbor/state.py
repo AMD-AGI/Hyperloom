@@ -197,12 +197,11 @@ class Policy:
         if not isinstance(raw, dict):
             return cls()
         fields = cls.__dataclass_fields__
-        return cls(**{k: _cast(fields[k].default, v) for k, v in raw.items()
-                      if k in fields and v is not None})
+        return cls(**{k: _cast(fields[k].default, v) for k, v in raw.items() if k in fields and v is not None})
 
 
 def _cast(default: Any, value: Any) -> Any:
-    if isinstance(default, bool):   # before int: a bool is an int
+    if isinstance(default, bool):  # before int: a bool is an int
         return value if isinstance(value, bool) else str(value).strip().lower() in ("1", "true", "yes", "on")
     return type(default)(value)
 
@@ -364,9 +363,7 @@ def _verdict_and_intent(verdict: str, said: Recorded) -> tuple[str, Any]:
         # it, because the caller spelled the intent in the verdict.
         verdict, intent = KEEP, _PROBE_INTENT
     if verdict not in VERDICTS:
-        raise ValueError(
-            f"unknown verdict {verdict!r}; expected one of {VERDICTS}"
-        )
+        raise ValueError(f"unknown verdict {verdict!r}; expected one of {VERDICTS}")
     if said.no_candidate and verdict == KEEP:
         raise ValueError("an iteration with no candidate keeps nothing")
     return verdict, intent
@@ -475,16 +472,17 @@ class CampaignState:
             metric_name=obj.get("metric", ""),
             metric_direction=obj.get("direction", _MAXIMIZE),
             secondary_name=obj.get("measurement", {}).get("secondary_metric", ""),
-            secondary_direction=obj.get("measurement", {}).get(
-                "secondary_direction", _MAXIMIZE),
+            secondary_direction=obj.get("measurement", {}).get("secondary_direction", _MAXIMIZE),
             metric_unit=obj.get("unit", ""),
             workload_kind=campaign.pack.workload.get("kind", ""),
             # Config wins over pack, pack wins over the module defaults, so a
             # single campaign can be re-regimed without editing a shared pack.
-            policy=Policy.from_raw({
-                **(getattr(campaign.pack, "policy", None) or {}),
-                **(campaign.config.get("policy") or {}),
-            }),
+            policy=Policy.from_raw(
+                {
+                    **(getattr(campaign.pack, "policy", None) or {}),
+                    **(campaign.config.get("policy") or {}),
+                }
+            ),
             mode=getattr(campaign, "mode", "standalone"),
         )
 
@@ -492,27 +490,37 @@ class CampaignState:
         """Record the baseline measurement. Must be called before any iterations."""
         self.baseline = metric
         self.best_metric = metric
-        self.lessons.append({
-            "iteration": 0,
-            "decision": "BASELINE",
-            "metric": metric,
-            "change": "baseline measurement",
-            "tier": self.tier,
-            "ts": time.time(),
-        })
+        self.lessons.append(
+            {
+                "iteration": 0,
+                "decision": "BASELINE",
+                "metric": metric,
+                "change": "baseline measurement",
+                "tier": self.tier,
+                "ts": time.time(),
+            }
+        )
 
     def node_at(self, container_id: str, iteration: int) -> None:
         """An iteration starts on this node. Another container than the last one's has shown nothing yet."""
         if self.node.get("container") != container_id:
-            self.node = {"container": container_id, "since": iteration, "clean_ever": False, "clean_at": 0,
-                         "clean_gap": 0}
+            self.node = {
+                "container": container_id,
+                "since": iteration,
+                "clean_ever": False,
+                "clean_at": 0,
+                "clean_gap": 0,
+            }
         self.node["iteration"] = iteration
 
     def node_evidence(self) -> dict[str, Any]:
         """``clean_ever`` and ``clean_gap`` as the classifier takes them: a node that never served cleanly has no gap
         to count, and a gap past three says no more than three."""
         ever = bool(self.node.get("clean_ever"))
-        return {"clean_ever": ever, "clean_gap": min(int(self.node.get("clean_gap") or 0), _CLEAN_GAP_CAP) if ever else 0}
+        return {
+            "clean_ever": ever,
+            "clean_gap": min(int(self.node.get("clean_gap") or 0), _CLEAN_GAP_CAP) if ever else 0,
+        }
 
     def node_note(self, clean: bool = False, fault: bool = False) -> None:
         """What the iteration under way showed: a clean serve (it served and measured, or its control passed), or a
@@ -526,8 +534,11 @@ class CampaignState:
         """The rows reverted as the change's serving failure on this node since it last served cleanly: suspect once
         the kept tree fails there too (the classifier's ``alarm``)."""
         first = max(int(self.node.get("since") or 0), int(self.node.get("clean_at") or 0) + 1)
-        return [r for r in self.lessons
-                if r.get("verdict") == _REVERT and r.get("cause") == "broke" and (r.get("iteration") or 0) >= first]
+        return [
+            r
+            for r in self.lessons
+            if r.get("verdict") == _REVERT and r.get("cause") == "broke" and (r.get("iteration") or 0) >= first
+        ]
 
     def save(self, path: str | Path) -> None:
         """Write session.json atomically: a temp file beside it, then a rename.
@@ -567,13 +578,15 @@ class CampaignState:
         self.tier = new_tier
         self.null_streak = 0
         self.tier_iters = 0
-        self.lessons.append({
-            "iteration": self.iteration,
-            "decision": "ESCALATE",
-            "change": f"forced escalation to {new_tier}",
-            "tier": new_tier,
-            "ts": time.time(),
-        })
+        self.lessons.append(
+            {
+                "iteration": self.iteration,
+                "decision": "ESCALATE",
+                "change": f"forced escalation to {new_tier}",
+                "tier": new_tier,
+                "ts": time.time(),
+            }
+        )
 
     def apply_map_tier(self, tier: str, direction: str, key: str) -> None:
         """A map round starts at the tier its top-ranked open direction works at (arbor/directions/, start_tier):
@@ -582,14 +595,18 @@ class CampaignState:
         self.map_tier_key = key
         self.tier = tier
         self.tier_iters = 0
-        self.lessons.append({
-            "iteration": self.iteration,
-            "decision": "NOTE",
-            "change": (f"the map's start: tier {tier}, where its top-ranked open direction {direction} works"
-                       + (f" (was {before})" if before != tier else "")),
-            "tier": tier,
-            "ts": time.time(),
-        })
+        self.lessons.append(
+            {
+                "iteration": self.iteration,
+                "decision": "NOTE",
+                "change": (
+                    f"the map's start: tier {tier}, where its top-ranked open direction {direction} works"
+                    + (f" (was {before})" if before != tier else "")
+                ),
+                "tier": tier,
+                "ts": time.time(),
+            }
+        )
 
     def apply_map_round(self, round_no: int, phase: str, change: str) -> None:
         """A map-round event (arbor/directions/), as an annotation row.
@@ -603,15 +620,17 @@ class CampaignState:
             self.null_streak = 0
             self.barren_streak = 0
             self.probe_streak = 0
-        self.lessons.append({
-            "iteration": self.iteration,
-            "decision": "MAP_ROUND",
-            "map_round": round_no,
-            "phase": phase,
-            "change": change,
-            "tier": self.tier,
-            "ts": time.time(),
-        })
+        self.lessons.append(
+            {
+                "iteration": self.iteration,
+                "decision": "MAP_ROUND",
+                "map_round": round_no,
+                "phase": phase,
+                "change": change,
+                "tier": self.tier,
+                "ts": time.time(),
+            }
+        )
 
     # ── The recorder ────────────────────────────────────────────────────────
 
@@ -681,9 +700,7 @@ class CampaignState:
         if verdict == KEEP:
             self.secondary_only_streak = 0
         elif verdict == REVERT:
-            self.secondary_only_streak = (
-                self.secondary_only_streak + 1 if said.secondary_decided else 0
-            )
+            self.secondary_only_streak = self.secondary_only_streak + 1 if said.secondary_decided else 0
 
         # ── The BARREN knob ──────────────────────────────────────────────
         # Only a real advance clears it. A LEARN that closed a dozen findings does not, which is the entire point:
@@ -700,13 +717,13 @@ class CampaignState:
             # have the prompt assert "no advance in N iterations" while the monitor showed the bar moving more recently.
             # The drought is a statement about THE BARS; if a bar moved, it is over.
             booked = bool(
-                verdict == KEEP and intent_row.books
+                verdict == KEEP
+                and intent_row.books
                 and (said.frontier or self._would_ratchet(said.metric, said.secondary))
             )
             self.barren_streak = 0 if booked else self.barren_streak + 1
 
-    def _would_ratchet(self, metric: float | None,
-                       secondary: float | None) -> bool:
+    def _would_ratchet(self, metric: float | None, secondary: float | None) -> bool:
         """Would this reading move EITHER high-water bar?
 
         Called BEFORE the bars are mutated, so it must not be moved below the
@@ -714,6 +731,7 @@ class CampaignState:
         iterations, and
         tying them together would lose every second-axis-only advance.
         """
+
         def better(v, best, direction):
             if v is None:
                 return False
@@ -721,9 +739,9 @@ class CampaignState:
                 return True
             return v < best if direction == _MINIMIZE else v > best
 
-        return (better(metric, self.best_metric, self.metric_direction)
-                or better(secondary, self.best_secondary,
-                          self.secondary_direction or _MAXIMIZE))
+        return better(metric, self.best_metric, self.metric_direction) or better(
+            secondary, self.best_secondary, self.secondary_direction or _MAXIMIZE
+        )
 
     def _lesson(self, **kw) -> None:
         kw["ts"] = time.time()
@@ -756,7 +774,7 @@ class CampaignState:
         for k, v in self.iteration_notes.items():
             kw.setdefault(k, v)
         self.iteration_notes = {}
-        self._step = None             # a row that moved no streak must not leave its step for the next one
+        self._step = None  # a row that moved no streak must not leave its step for the next one
         self.lessons.append(kw)
 
     #: How far the iteration about to be recorded got (arbor/outcome.py ``step``), set by the loop where it has the
@@ -781,7 +799,7 @@ class CampaignState:
         """One more iteration that could not be measured, and the step it failed at when the loop said it."""
         got, self._step = self._step, None
         if not self.invalid_streak:
-            self.invalid_streak_step = 0      # a streak that starts (also after one cleared by hand) has no step yet
+            self.invalid_streak_step = 0  # a streak that starts (also after one cleared by hand) has no step yet
         self.invalid_streak += 1
         if got is not None:
             self.invalid_streak_step = max(self.invalid_streak_step, got)
@@ -1037,8 +1055,7 @@ class CampaignState:
         produced nothing then more exploitation pressure is exactly wrong.
         """
         p = self.policy
-        return (p.learn_budget_barren if self.barren_stage() != "clear"
-                else p.max_consecutive_probes)
+        return p.learn_budget_barren if self.barren_stage() != "clear" else p.max_consecutive_probes
 
     def probes_exhausted(self) -> bool:
         """True when the next iteration must carry a real change, not a probe."""
@@ -1070,8 +1087,10 @@ class CampaignState:
         iteration".
         """
         n = self.iteration
-        return (f"{n} iteration{'' if n == 1 else 's'} booked | tier {self.tier} | "
-                f"barren {self.barren_streak} ({self.barren_stage()}) | "
-                f"null {self.null_streak} | "
-                f"LEARN {self.probe_streak}/{self.learn_budget()} | "
-                f"secondary-only {self.secondary_only_streak}")
+        return (
+            f"{n} iteration{'' if n == 1 else 's'} booked | tier {self.tier} | "
+            f"barren {self.barren_streak} ({self.barren_stage()}) | "
+            f"null {self.null_streak} | "
+            f"LEARN {self.probe_streak}/{self.learn_budget()} | "
+            f"secondary-only {self.secondary_only_streak}"
+        )

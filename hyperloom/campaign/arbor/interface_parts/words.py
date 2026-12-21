@@ -14,8 +14,10 @@ import re
 
 #: In prose: a path (a slash in it) or a file of a kind Arbor writes; a name in capitals (STOP, SIGTERM); a name quoted
 #: in backticks.
-_PATH_WORD = re.compile(r"(?:~|[\w.<>*-]*[\w<>*])(?:/[\w.<>*-]*)+"
-                        r"|[\w<>*-]+\.(?:json|jsonl|md|patch|seq|yaml|env|txt|log)\b")
+_PATH_WORD = re.compile(
+    r"(?:~|[\w.<>*-]*[\w<>*])(?:/[\w.<>*-]*)+"
+    r"|[\w<>*-]+\.(?:json|jsonl|md|patch|seq|yaml|env|txt|log)\b"
+)
 _CAPS_WORD = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
 _TICKED = re.compile(r"`([^`]+)`")
 #: A value that is a name, not prose: no space in it.

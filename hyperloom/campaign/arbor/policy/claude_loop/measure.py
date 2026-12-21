@@ -89,8 +89,9 @@ def _iter_bench_block(it: _Iter, setup: _BenchSetUp, bench_env: dict[str, str]) 
     # measured under different conditions than the baseline. A truncated env
     # is never the right answer --
     # if a command is too long, wrap it, do not silently shorten what it says.
-    bench_env_flags = " \\\n     ".join([f"-e {k}={_dq(v)}" for k, v in bench_env.items()]
-                                       + [f"-e {k}" for k in secret_env.config_names(config)])
+    bench_env_flags = " \\\n     ".join(
+        [f"-e {k}={_dq(v)}" for k, v in bench_env.items()] + [f"-e {k}" for k in secret_env.config_names(config)]
+    )
     # The bench's runner and where it runs: `docker exec -e K="v" ... <container> bash`,
     # or in component mode `env K=v ... bash` on this host (no docker there).
     runner, target, out_flag = "docker exec", f"{container} bash", f'-e BENCH_OUTPUT="{bench_output_path}"'
@@ -112,22 +113,18 @@ def _iter_bench_block(it: _Iter, setup: _BenchSetUp, bench_env: dict[str, str]) 
     # allocation. The config key stays supported as the static fallback.
     _meas = campaign.pack.objective.get("measurement", {})
     from arbor.pack import schema as pack_schema
+
     bench_repeats = pack_schema.bench_repeats(_meas, config)
     if bench_repeats > 1:
-        run_env_flags = bench_env_flags.replace(
-            out_flag,
-            out_flag.split("BENCH_OUTPUT=")[0] + 'BENCH_OUTPUT="${OUT}"')
+        run_env_flags = bench_env_flags.replace(out_flag, out_flag.split("BENCH_OUTPUT=")[0] + 'BENCH_OUTPUT="${OUT}"')
         run_block = (
             f"1. Run the bench {bench_repeats} times and aggregate. Run this EXACTLY:\n"
             f"   ```bash\n"
             f"   for i in $(seq 1 {bench_repeats}); do\n"
             f"     OUT={bench_output_path}.run$i\n"
-            f"     echo \"[bench] replay $i/{bench_repeats} -> $OUT\"\n"
-            f"     {runner} \\\n     " + run_env_flags +
-            f" \\\n     {target} {bench_script}\n"
-            f"   done\n"
-            + _mean_script(bench_output_path, metric_key) +
-            "   ```\n"
+            f'     echo "[bench] replay $i/{bench_repeats} -> $OUT"\n'
+            f"     {runner} \\\n     " + run_env_flags + f" \\\n     {target} {bench_script}\n"
+            f"   done\n" + _mean_script(bench_output_path, metric_key) + "   ```\n"
             "   REPORT THE MEAN that block wrote, not any individual replay.\n"
             "   If one replay fails but others succeed, the block aggregates the\n"
             "   successful ones and says how many -- state that in your summary.\n\n"
@@ -136,9 +133,7 @@ def _iter_bench_block(it: _Iter, setup: _BenchSetUp, bench_env: dict[str, str]) 
         run_block = (
             f"1. Run the bench:\n"
             f"   ```bash\n"
-            f"   {runner} \\\n     "
-            + bench_env_flags
-            + f" \\\n     {target} {bench_script}\n"
+            f"   {runner} \\\n     " + bench_env_flags + f" \\\n     {target} {bench_script}\n"
             f"   ```\n"
             f"   The bench writes results to `{bench_output_path}` on the host.\n\n"
         )
@@ -163,19 +158,27 @@ def _iter_bench_server_lines(it: _Iter, comp: bool) -> tuple[str, str, str]:
         head = f"{_component_rules(config)}\nServer log: `{server_log}`\n"
         watch = f"tail -5 {shlex.quote(str(server_log))}"
         again_wait = pid_file.parent / _turn_waits.SERVER
-        restart = (f"   - Restart the server: stop it with `{_component_kill(pid_file)}`, wait until its\n"
-                   f"     group is gone, and start it again with this launch:\n"
-                   f"     `{_server_launch_cmd(config)}`\n")
-    again = (f"with one background Bash call of the harness's wait, as for the bench:\n"
-             f"     `bash {shlex.quote(str(again_wait))}` (`HEALTHY`, `EXITED` or `TIMEOUT`, then `DONE`), never a "
-             f"loop of your own\n")
-    restart = (restart + f"     Then wait for it {again}" if comp
-               else f"   - Restart the server: kill old process, start fresh, then wait for it {again}")
+        restart = (
+            f"   - Restart the server: stop it with `{_component_kill(pid_file)}`, wait until its\n"
+            f"     group is gone, and start it again with this launch:\n"
+            f"     `{_server_launch_cmd(config)}`\n"
+        )
+    again = (
+        f"with one background Bash call of the harness's wait, as for the bench:\n"
+        f"     `bash {shlex.quote(str(again_wait))}` (`HEALTHY`, `EXITED` or `TIMEOUT`, then `DONE`), never a "
+        f"loop of your own\n"
+    )
+    restart = (
+        restart + f"     Then wait for it {again}"
+        if comp
+        else f"   - Restart the server: kill old process, start fresh, then wait for it {again}"
+    )
     return head, watch, restart
 
 
-def _iter_bench_detach(it: _Iter, setup: _BenchSetUp, block: tuple[str, int, dict],
-                       lines: tuple[str, str, str]) -> _BenchParts:
+def _iter_bench_detach(
+    it: _Iter, setup: _BenchSetUp, block: tuple[str, int, dict], lines: tuple[str, str, str]
+) -> _BenchParts:
     """How the bench is started and waited for, once its shape is known: the host's own bench command in place of
     the pack's script where the host gives one, step 1 detached into a script the turn starts where it is all fixed
     commands, and the harness's wait written for the turn. ``block``: the pack's step 1, the number of replays and
@@ -199,11 +202,15 @@ def _iter_bench_detach(it: _Iter, setup: _BenchSetUp, block: tuple[str, int, dic
     if host_bench:
         bench_line = "Bench: the host's own command (step 1), not the pack's bench script\n"
         run_block = _host_bench_steps(
-            host_bench, _BenchPlace(port, iter_dir, bench_output_path),
-            _BenchMetric(metric_key, bench_repeats,
-                         campaign.pack.objective.get("measurement", {}).get("secondary_metric")),
-            _HostRun(read=host_read, detached=reads_after,
-                     unset=secret_env.unset_words(secret_env.config_names(config))))
+            host_bench,
+            _BenchPlace(port, iter_dir, bench_output_path),
+            _BenchMetric(
+                metric_key, bench_repeats, campaign.pack.objective.get("measurement", {}).get("secondary_metric")
+            ),
+            _HostRun(
+                read=host_read, detached=reads_after, unset=secret_env.unset_words(secret_env.config_names(config))
+            ),
+        )
     # Both modes: the bench would run as a child of the agent's shell (standalone, the `docker exec` client), so a
     # command the CLI ends takes it along (a long replay dies with it, or is left running in the container with no
     # one to read it). Where step 1 is all fixed commands (the pack's bench, or the host's with
@@ -217,20 +224,35 @@ def _iter_bench_detach(it: _Iter, setup: _BenchSetUp, block: tuple[str, int, dic
     if detached:
         # On this host the bench is the agent's child: it is started without what holds a credential.
         run_block = _detach_bench(
-            iter_dir, run_block, secret_env.unset_words(secret_env.config_names(config)) if comp else "")
+            iter_dir, run_block, secret_env.unset_words(secret_env.config_names(config)) if comp else ""
+        )
     if detached or reads_after:
         watch = f"tail -5 {shlex.quote(str(iter_dir / 'bench.log'))}"
         wait_pid = iter_dir / _BENCH_PID_FILE
         if not detached:
-            wait_output = None            # the host's command alone is detached: the turn reads its result itself
+            wait_output = None  # the host's command alone is detached: the turn reads its result itself
     if reads_after:
         waits_for = "the bench's script has ended (then read and record its result, as step 1 says)"
-    bench_wait = _turn_waits.write(iter_dir, _turn_waits.BENCH, _turn_waits.bench_script(
-        wait_output, wait_pid, bound_s=_wait_bound(config, _BENCH, _meas.get("bench_minutes"))))
+    bench_wait = _turn_waits.write(
+        iter_dir,
+        _turn_waits.BENCH,
+        _turn_waits.bench_script(
+            wait_output, wait_pid, bound_s=_wait_bound(config, _BENCH, _meas.get("bench_minutes"))
+        ),
+    )
     return _BenchParts(
-        head=head, bench_line=bench_line, run_block=run_block, bench_wait=bench_wait, waits_for=waits_for,
-        watch=watch, restart=restart, bench_repeats=bench_repeats, detached=detached, reads_after=reads_after,
-        host_bench=host_bench)
+        head=head,
+        bench_line=bench_line,
+        run_block=run_block,
+        bench_wait=bench_wait,
+        waits_for=waits_for,
+        watch=watch,
+        restart=restart,
+        bench_repeats=bench_repeats,
+        detached=detached,
+        reads_after=reads_after,
+        host_bench=host_bench,
+    )
 
 
 def _iter_bench_words(it: _Iter, edited: _Edited, setup: _BenchSetUp, parts: _BenchParts) -> str:
@@ -244,8 +266,9 @@ def _iter_bench_words(it: _Iter, edited: _Edited, setup: _BenchSetUp, parts: _Be
     detached, reads_after = parts.detached, parts.reads_after
     return (
         f"Run the bench and report the metric. The server is healthy on port {port}.\n\n"
-        + head + bench_line +
-        f"Output file: `{bench_output_path}`\n"
+        + head
+        + bench_line
+        + f"Output file: `{bench_output_path}`\n"
         f"Metric to report: `{metric_key}`\n"
         + (f"Replays this iteration: {bench_repeats} (book the MEAN)\n" if bench_repeats > 1 else "")
         + (PINNED_VALIDATOR_RULE if state.validator_digests else "")
@@ -255,19 +278,22 @@ def _iter_bench_words(it: _Iter, edited: _Edited, setup: _BenchSetUp, parts: _Be
         f"   It ends when {waits_for}. Meanwhile you can\n"
         f"   read progress with `{watch}` when you need it. **The harness ends this turn itself** shortly\n"
         f"   after `{iter_dir / _BENCH_OUTPUT_FILE}` is written: report `METRIC:` as soon as it is there.\n"
-        + ("   If your wait ends before the bench does, start the wait again or end your turn: the bench keeps\n"
-           "   running, and the harness waits for its output and reads it itself. Do not start the bench again\n"
-           "   while it runs.\n" if detached else "") +
-        f"   To check that a process still runs, use its PID (`kill -0 <pid>`) or a bracketed pattern\n"
+        + (
+            "   If your wait ends before the bench does, start the wait again or end your turn: the bench keeps\n"
+            "   running, and the harness waits for its output and reads it itself. Do not start the bench again\n"
+            "   while it runs.\n"
+            if detached
+            else ""
+        )
+        + f"   To check that a process still runs, use its PID (`kill -0 <pid>`) or a bracketed pattern\n"
         f"   (`pgrep -f '[b]ench.sh'`): a plain `pgrep -f <pattern>` also matches the shell that runs it,\n"
         f"   so it never comes back empty.\n"
         f"   {BENCH_ALONE_RULE}\n\n"
         f"3. If the server crashes during the bench (ServerDisconnectedError, SIGQUIT, OOM in log):\n"
         f"   - Fix the root cause (reduce a memory-heavy flag, adjust config)\n"
-        + restart +
-        ("   - Re-run the bench: step 1's line again\n\n" if detached or reads_after
-         else "   - Re-run the bench\n\n") +
-        f"4. When done, read the output and report the metric:\n"
+        + restart
+        + ("   - Re-run the bench: step 1's line again\n\n" if detached or reads_after else "   - Re-run the bench\n\n")
+        + f"4. When done, read the output and report the metric:\n"
         f"   ```bash\n"
         f"   cat {bench_output_path}\n"
         f"   ```\n"
@@ -313,9 +339,11 @@ def _iter_bench_prompt(it: _Iter, edited: _Edited, served: _Served) -> _BenchRun
             # iter_dir is not under the mounted tree; fall back to the host path and
             # say so, rather than silently writing into the container's own layer.
             bench_output_path = str(iter_dir / _BENCH_OUTPUT_FILE)
-            print(f"[arbor] WARNING: {iter_dir} is not under {campaign.session_root} — "
-                  f"BENCH_OUTPUT falls back to a host path the container may not share",
-                  file=sys.stderr)
+            print(
+                f"[arbor] WARNING: {iter_dir} is not under {campaign.session_root} — "
+                f"BENCH_OUTPUT falls back to a host path the container may not share",
+                file=sys.stderr,
+            )
     metric_key = campaign.pack.objective.get("metric", _DEFAULT_METRIC)
 
     bench_env = _bench_env(config, port, bench_output_path)
@@ -328,12 +356,18 @@ def _iter_bench_prompt(it: _Iter, edited: _Edited, served: _Served) -> _BenchRun
     # scale, and a count the agent corrected in the live config would be read on another, a gain of that factor
     # with nothing served differently. The reason asks the person who wrote the config, not the agent.
     own_off = None if component.bench_command(config) else _scope.own_config_off(config)
-    layout_off = own_off or (None if component.bench_command(config) else _scope.layout_mismatch(
-        bench_env, _scope.served_layout(config, (arm or {}).get("effective"))))
+    layout_off = own_off or (
+        None
+        if component.bench_command(config)
+        else _scope.layout_mismatch(bench_env, _scope.served_layout(config, (arm or {}).get("effective")))
+    )
     if layout_off:
         state.iteration_notes["layout"] = layout_off
-        return _settle(_outcome(state, _AT_MEASURE, oc.BENCH_DIVISOR), at,
-                       _Said(change, _scope.layout_said(layout_off, own=bool(own_off)), claim_class))
+        return _settle(
+            _outcome(state, _AT_MEASURE, oc.BENCH_DIVISOR),
+            at,
+            _Said(change, _scope.layout_said(layout_off, own=bool(own_off)), claim_class),
+        )
     setup = _BenchSetUp(bench_script, comp, session_mount, bench_output_path, metric_key)
     run_block, bench_repeats, _meas = _iter_bench_block(it, setup, bench_env)
     lines = _iter_bench_server_lines(it, comp)
@@ -358,21 +392,33 @@ def _iter_bench_alone(it: _Iter, edited: _Edited) -> tuple[dict, dict | None]:
     # reading would not be the tree's, and an hour is not spent to find that out.
     alone = _company.before(config, session_dir_p, _turns.CONTAINER)
     if alone.get("stopped"):
-        print(f"[arbor] before the bench: stopped the campaign's own {'; '.join(alone['stopped'][:6])}",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] before the bench: stopped the campaign's own {'; '.join(alone['stopped'][:6])}",
+            file=sys.stderr,
+            flush=True,
+        )
     if alone.get("shared"):
         print(f"[arbor] {alone['shared']}", file=sys.stderr, flush=True)
-        return alone, _settle(_outcome(state, _AT_MEASURE, oc.BENCH_SHARED), at,
-                              _Said(change, alone["shared"], claim_class))
+        return alone, _settle(
+            _outcome(state, _AT_MEASURE, oc.BENCH_SHARED), at, _Said(change, alone["shared"], claim_class)
+        )
     if alone.get("left"):
-        print(f"[arbor] before the bench: still running, with no card outside the lease in use: "
-              f"{'; '.join(alone['left'][:6])}", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] before the bench: still running, with no card outside the lease in use: "
+            f"{'; '.join(alone['left'][:6])}",
+            file=sys.stderr,
+            flush=True,
+        )
     if alone.get("note"):
         # Another tenant on the node's other cards: not the campaign's doing, and not to be stopped. The reading is
         # booked, and the row says what shared the node.
         state.iteration_notes["company"] = alone["note"]
-        print(f"[arbor] before the bench: the node's other cards are in use by another tenant "
-              f"({alone['note']['cards']}); the reading is booked with that on its row", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] before the bench: the node's other cards are in use by another tenant "
+            f"({alone['note']['cards']}); the reading is booked with that on its row",
+            file=sys.stderr,
+            flush=True,
+        )
     return alone, None
 
 
@@ -385,13 +431,21 @@ def _iter_bench_ask(it: _Iter, bench: _BenchRun, company_now) -> str:
     session_dir_p, iter_dir = it.session_dir_p, it.iter_dir
     bench_prompt, _meas, detached = bench.prompt, bench.measurement, bench.detached
     return _run_phase(
-        _run_claude(bench_prompt + _decisions.asks(_BENCH), arbor_root,
-                    allowed_tools=[_TOOL_BASH, _TOOL_READ, _TOOL_EDIT],
-                    label=_BENCH, asks=_Asks(dirs=_turn_dirs(session_dir_p, workspace))),
-        _BENCH, config,
-        watch=_Watch(done=iter_dir / _BENCH_OUTPUT_FILE, floor_minutes=_meas.get("bench_minutes"),
-                     bench_dir=iter_dir if detached else None,
-                     company=company_now if detached else None),
+        _run_claude(
+            bench_prompt + _decisions.asks(_BENCH),
+            arbor_root,
+            allowed_tools=[_TOOL_BASH, _TOOL_READ, _TOOL_EDIT],
+            label=_BENCH,
+            asks=_Asks(dirs=_turn_dirs(session_dir_p, workspace)),
+        ),
+        _BENCH,
+        config,
+        watch=_Watch(
+            done=iter_dir / _BENCH_OUTPUT_FILE,
+            floor_minutes=_meas.get("bench_minutes"),
+            bench_dir=iter_dir if detached else None,
+            company=company_now if detached else None,
+        ),
     )
 
 
@@ -408,8 +462,9 @@ def _iter_bench_after(it: _Iter, edited: _Edited, shared_bench: dict) -> dict | 
     if shared_bench:
         # Seen while the harness waited for the bench: it is stopped (above), and what it read is not booked.
         print(f"[arbor] {shared_bench['shared']}", file=sys.stderr, flush=True)
-        return _settle(_outcome(state, _AT_MEASURE, oc.BENCH_SHARED), at,
-                       _Said(change, shared_bench["shared"], claim_class))
+        return _settle(
+            _outcome(state, _AT_MEASURE, oc.BENCH_SHARED), at, _Said(change, shared_bench["shared"], claim_class)
+        )
 
     # A change to a library's sources that built nothing (arbor/execute/builds.py): the server loaded the kept
     # point's binaries, and the bench that just ran read the kept tree. Asked after the bench and not before it: a
@@ -419,28 +474,43 @@ def _iter_bench_after(it: _Iter, edited: _Edited, shared_bench: dict) -> dict | 
     from arbor.execute import builds as _builds
     from arbor.execute import kept as _kept_point
     from arbor.execute import trees as _edit_trees
-    never_built = _builds.unbuilt(container, config, session_dir_p,
-                                  (_kept_point.load(session_dir_p) or {}).get("trees") or {},
-                                  _edit_trees.committed(iter_dir))
+
+    never_built = _builds.unbuilt(
+        container,
+        config,
+        session_dir_p,
+        (_kept_point.load(session_dir_p) or {}).get("trees") or {},
+        _edit_trees.committed(iter_dir),
+    )
     if never_built:
-        said = "; ".join(f"{u['tree']}: {', '.join(u['files'][:4])}{', ...' if len(u['files']) > 4 else ''}"
-                         for u in never_built)
+        said = "; ".join(
+            f"{u['tree']}: {', '.join(u['files'][:4])}{', ...' if len(u['files']) > 4 else ''}" for u in never_built
+        )
         if any(u["named"] for u in never_built):
-            reason = (f"the change edits a library's sources and none of that package's libraries differs from the "
-                      f"kept point's after the bench ({said}): it was not built, so the server ran the kept "
-                      f"binaries and the bench read the kept tree. Build it in the turn that changes it (the "
-                      f"package's own build, or remove all of the package's built libraries so that it builds them "
-                      f"again), and say what was built. At its revisit the package's libraries are removed first, "
-                      f"so it is built and measured there")
+            reason = (
+                f"the change edits a library's sources and none of that package's libraries differs from the "
+                f"kept point's after the bench ({said}): it was not built, so the server ran the kept "
+                f"binaries and the bench read the kept tree. Build it in the turn that changes it (the "
+                f"package's own build, or remove all of the package's built libraries so that it builds them "
+                f"again), and say what was built. At its revisit the package's libraries are removed first, "
+                f"so it is built and measured there"
+            )
             print(f"[arbor] {reason}", file=sys.stderr, flush=True)
-            _builds.build_at_revisit(container, session_dir_p, iteration,
-                                     [u.get("libraries") or u["tree"] for u in never_built if u["named"]])
+            _builds.build_at_revisit(
+                container,
+                session_dir_p,
+                iteration,
+                [u.get("libraries") or u["tree"] for u in never_built if u["named"]],
+            )
             return _settle(_outcome(state, _AT_MEASURE, oc.CHANGE_UNBUILT), at, _Said(change, reason, claim_class))
         state.iteration_notes["unbuilt"] = [{"tree": u["tree"], "files": u["files"]} for u in never_built]
-        print(f"[arbor] WARNING: the change edits what look like a library's sources and no library of the package "
-              f"differs from the kept point's ({said}): the bench may have read the kept binaries. Name the "
-              f"package's sources in the config (`sources` beside its `path`) to have this checked",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] WARNING: the change edits what look like a library's sources and no library of the package "
+            f"differs from the kept point's ({said}): the bench may have read the kept binaries. Name the "
+            f"package's sources in the config (`sources` beside its `path`) to have this checked",
+            file=sys.stderr,
+            flush=True,
+        )
     return None
 
 
@@ -493,24 +563,35 @@ def _iter_bench_turn(it: _Iter, edited: _Edited, bench: _BenchRun) -> str | dict
         # even if a replay finished. Unless the server stopped answering under the change:
         # a hung bench runs to its cap, and that is the change's failure. Cut by the
         # deadline over a server that answers, it says nothing about the harness either.
-        lost = _server_lost(config, container, _Results({"status": _STATUS_FAILED, "error": str(e)}, None, metric_key),
-                            _meas, timed_out=True)
+        lost = _server_lost(
+            config,
+            container,
+            _Results({"status": _STATUS_FAILED, "error": str(e)}, None, metric_key),
+            _meas,
+            timed_out=True,
+        )
         if e.by_deadline and not lost:
             out = _outcome(state, _AT_MEASURE, _cut_by(e.bound))
-        elif lost:      # under load: the node is asked when it has not just served cleanly
-            out = _serving_outcome(at, _Symptom(_AT_MEASURE, oc.BENCH_FAILED, oc.SILENT),
-                                   _Proposed(change, claim_class), _Seen(load=True, lost=lost, measurement=_meas))
+        elif lost:  # under load: the node is asked when it has not just served cleanly
+            out = _serving_outcome(
+                at,
+                _Symptom(_AT_MEASURE, oc.BENCH_FAILED, oc.SILENT),
+                _Proposed(change, claim_class),
+                _Seen(load=True, lost=lost, measurement=_meas),
+            )
         else:
             out = _outcome(state, _AT_MEASURE, oc.BENCH_FAILED, liveness=oc.ANSWERS)
         if lost:
             from arbor.measure.gate import lost_reason
+
             state.iteration_notes["server_lost"] = lost
             if oc.booked(out) == oc.REVERT:
                 return _lost_revert(at, change, workspace, lost_reason(f"bench: {e}", lost), lost)
             # Not the change's: the reason says what was seen, and blames nothing on it.
             got = ", ".join(str(c) if c else "no answer" for c in lost.get("probe") or []) or "no answer"
-            return _settle(out, at, _Said(change, f"{e}: the server stopped answering (one-token requests got {got})",
-                                          claim_class))
+            return _settle(
+                out, at, _Said(change, f"{e}: the server stopped answering (one-token requests got {got})", claim_class)
+            )
         return _settle(out, at, _Said(change, str(e), claim_class))
     except Exception as e:  # noqa: BLE001 - a bench turn that failed is judged below by what the bench wrote
         _logger.debug("the bench turn failed: %s", checkpoints.redact(traceback.format_exc()))

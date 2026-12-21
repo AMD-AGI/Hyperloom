@@ -38,8 +38,11 @@ def _settings_pair(container: str, workspace: str, config: dict) -> tuple[dict, 
     after a revert) reads as the campaign's own."""
     from arbor.measure import knobs
     from arbor.execute.workspace import config_at
-    return (knobs.settings(config, config_at(container, workspace, _PARENT)),
-            knobs.settings(config, config_at(container, workspace, _HEAD)))
+
+    return (
+        knobs.settings(config, config_at(container, workspace, _PARENT)),
+        knobs.settings(config, config_at(container, workspace, _HEAD)),
+    )
 
 
 # Paths a read-only PROBE may touch. Anything here is incapable of changing
@@ -58,11 +61,17 @@ def _served_change(container: str, workspace: str, config: dict, trees_changed) 
     ``server_env``, which the server reads). None when nothing did. A reading that fails counts as a change: a bench
     too many costs time, a bench too few a measurement."""
     from arbor.execute.workspace import config_at, git as _git, landed_pathspec
+
     if trees_changed:
         return f"the editable tree(s) {', '.join(sorted(trees_changed))}"
     try:
-        files = [p for p in _git(container, workspace, _DIFF, _NAME_ONLY, _PARENT, _HEAD, "--",
-                                 *landed_pathspec(config)).splitlines() if p.strip()]
+        files = [
+            p
+            for p in _git(
+                container, workspace, _DIFF, _NAME_ONLY, _PARENT, _HEAD, "--", *landed_pathspec(config)
+            ).splitlines()
+            if p.strip()
+        ]
     except RuntimeError as exc:
         return f"unknown ({exc})"
     if files:
@@ -133,9 +142,11 @@ def _per_gpu_mismatch(objective: dict | None, metric_key: str, bench_output: dic
             return None
         for v in per:
             if v > 0 and abs(booked - n * v) <= PER_GPU_TOLERANCE * n * v:
-                return (f"the booked {metric_key} {booked:.1f} is the server's total, not per GPU: the client's "
-                        f"report ({path.relative_to(root)}) gives {n} GPUs and {v:.1f} per GPU, and the pack's unit "
-                        f"is {unit}")
+                return (
+                    f"the booked {metric_key} {booked:.1f} is the server's total, not per GPU: the client's "
+                    f"report ({path.relative_to(root)}) gives {n} GPUs and {v:.1f} per GPU, and the pack's unit "
+                    f"is {unit}"
+                )
     return None
 
 
@@ -196,8 +207,7 @@ def _render_out_of_tree_block(artifacts, pack_dir) -> str:
         "directory on shared storage, NOT in the git workspace, so they are "
         "absent from the diff below BY DESIGN — evaluators and knowledge notes "
         "belong here. Do not treat their absence from the diff as evidence the "
-        "work was not done.\n\n"
-        + "\n".join(lines) + "\n\n"
+        "work was not done.\n\n" + "\n".join(lines) + "\n\n"
     )
 
 
@@ -228,10 +238,7 @@ def _probe_is_readonly(paths: list[str]) -> bool:
     """True when every changed path is inert with respect to the served model."""
     if not paths:
         return False
-    return all(
-        any(p.startswith(pre) or f"/{pre}" in p for pre in READONLY_PROBE_PREFIXES)
-        for p in paths
-    )
+    return all(any(p.startswith(pre) or f"/{pre}" in p for pre in READONLY_PROBE_PREFIXES) for p in paths)
 
 
 def _aiter_table_problems(container: str, workspace: str, session_dir=None, iter_dir=None) -> list[str]:
@@ -242,6 +249,7 @@ def _aiter_table_problems(container: str, workspace: str, session_dir=None, iter
     from arbor.execute import trees as _trees
     from arbor.execute.workspace import git as _git
     from arbor.measure import aiter_tables
+
     try:
         changed = _git(container, workspace, _DIFF, _NAME_ONLY, _PARENT, _HEAD).split()
         for tree, sha in (_trees.committed(iter_dir) if iter_dir else {}).items():
@@ -266,6 +274,7 @@ def _golden_changes(config: dict, container: str, workspace: str) -> list[str]:
     if not component.is_component(config):
         return []
     from arbor import base_launch
+
     given = base_launch.block(config)
     if not given:
         return []
@@ -274,6 +283,7 @@ def _golden_changes(config: dict, container: str, workspace: str) -> list[str]:
     except ValueError:
         return []
     from arbor.execute.workspace import git as _git
+
     try:
         before = json.loads(_git(container, workspace, _SHOW, "HEAD~1:arbor/config.json"))
         after = json.loads(_git(container, workspace, _SHOW, _HEAD_CONFIG))
@@ -289,6 +299,7 @@ def _weight_precision_changes(container: str, workspace: str) -> list[str]:
     (:mod:`arbor.measure.precision`); ``[]`` when nothing, or when the file is new or unreadable on either side."""
     from arbor.execute.workspace import git as _git
     from arbor.measure import precision
+
     try:
         before = json.loads(_git(container, workspace, _SHOW, "HEAD~1:arbor/config.json"))
         after = json.loads(_git(container, workspace, _SHOW, _HEAD_CONFIG))
@@ -304,6 +315,7 @@ def _turn_start(container: str, workspace: str, config: dict) -> dict[str, str]:
     the ones that cannot be read."""
     from arbor.execute import trees as _trees
     from arbor.execute.workspace import git
+
     heads: dict[str, str] = {}
     if not container or not workspace:
         return heads
@@ -323,6 +335,7 @@ def _fold_agent_commits(container: str, start: dict[str, str]) -> list[str]:
     everything that reads an iteration by that commit (its diff, its revert, its note for the revisit, the kept
     tree's walk) sees it, and history keeps one commit an iteration."""
     from arbor.execute.workspace import git
+
     folded = []
     for repo, commit_before in start.items():
         try:
@@ -331,8 +344,11 @@ def _fold_agent_commits(container: str, start: dict[str, str]) -> list[str]:
             git(container, repo, _RESET, "--soft", commit_before)
             folded.append(repo)
         except RuntimeError as exc:
-            print(f"[arbor] the agent committed in {repo} and its commits could not be folded back: {exc}",
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] the agent committed in {repo} and its commits could not be folded back: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
     return folded
 
 
@@ -348,6 +364,7 @@ def _update_graphs(campaign, container: str, when: str) -> None:
         return
     try:
         from arbor.execute.workspace import graphs_bound, update_graphs
+
         # The heartbeat's: no phase of its own; the agent's, with the updates' bound and the steps up to the next
         # mark, so a host's watchdog does not read it by what is left of the turn's deadline.
         component.phase(_AGENT, graphs_bound(graphs) + GRAPHS_MARGIN_S)
@@ -360,8 +377,10 @@ def _update_graphs(campaign, container: str, when: str) -> None:
 def _matched_metrics(measurement: dict) -> list[str]:
     """The per-request metrics the gate reads beside the primary: the second axis and the band guards'."""
     from arbor.measure import matched
-    keys = [measurement.get("secondary_metric")] + [g.get("metric") for g in measurement.get("guards") or []
-                                                     if "band_pct" in g]
+
+    keys = [measurement.get("secondary_metric")] + [
+        g.get("metric") for g in measurement.get("guards") or [] if "band_pct" in g
+    ]
     return [k for k in dict.fromkeys(keys) if k in matched.METRICS]
 
 
@@ -377,12 +396,19 @@ def _matched_readings(state, session_dir_p: Path, iter_dir, bench_output: dict, 
         return None
     ref = state.request_ref or {}
     from arbor.measure import matched
+
     moved = _bar_moved_since(state.lessons, ref)
     if not ref.get("dir"):
         out = {m: {"used": False, "why": "the kept tree's run left no per-request records"} for m in metrics}
     elif moved:
-        out = {m: {"used": False, "why": f"the bar moved since the kept tree's run ({moved}): its records may be "
-                                         f"another node's or another tree's"} for m in metrics}
+        out = {
+            m: {
+                "used": False,
+                "why": f"the bar moved since the kept tree's run ({moved}): its records may be "
+                f"another node's or another tree's",
+            }
+            for m in metrics
+        }
     else:
         try:
             out = matched.compare(metrics, matched.read(iter_dir), matched.read(Path(session_dir_p) / ref["dir"]))
@@ -402,7 +428,7 @@ _BAR_ROWS = ("BASELINE", "REBASELINE", "ROUND_AB")
 def _bar_moved_since(lessons: list, ref: dict) -> str:
     """The row, if any, that moved the bar after the kept tree's records were taken (``ref["row"]``, the lesson count
     then): its decision, or "a retraction"; "" when none did."""
-    for row in (lessons or [])[int((ref or {}).get("row") or 0):]:
+    for row in (lessons or [])[int((ref or {}).get("row") or 0) :]:
         if isinstance(row, dict) and row.get("retracts"):
             return "a retraction"
         if isinstance(row, dict) and row.get("decision") in _BAR_ROWS:
@@ -416,9 +442,16 @@ def _request_ref(run_dir, bench_output: dict, measurement: dict, rows: int) -> d
     matched metrics and ``rows``, the session's lesson count when it was taken; ``{}`` when it left none, so a later
     candidate is never matched against an older tree's run."""
     from arbor.measure import matched
+
     metrics = _matched_metrics(measurement)
     if not metrics or not matched.find(run_dir):
         return {}
-    return {"dir": Path(run_dir).name, "row": int(rows),
-            "readings": {m: bench_output[m] for m in metrics
-                         if isinstance(bench_output.get(m), (int, float)) and not isinstance(bench_output.get(m), bool)}}
+    return {
+        "dir": Path(run_dir).name,
+        "row": int(rows),
+        "readings": {
+            m: bench_output[m]
+            for m in metrics
+            if isinstance(bench_output.get(m), (int, float)) and not isinstance(bench_output.get(m), bool)
+        },
+    }

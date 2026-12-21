@@ -49,7 +49,9 @@ def test_plan_gives_the_slots_the_order_size_and_the_reserve_and_writes_nothing(
     code, doc = _ask(capsys, "plan", "--config", str(cfg))
     assert code == 0 and interface.check_record("slots_plan", doc) == [], interface.check_record("slots_plan", doc)
     assert [(s["name"], s["workspace"], s["gpu_ids"], s["port"]) for s in doc["slots"]] == [
-        ("w1", str(tmp_path / "w1"), [0], 8016), ("w2", str(tmp_path / "w2"), [1], 8026)]
+        ("w1", str(tmp_path / "w1"), [0], 8016),
+        ("w2", str(tmp_path / "w2"), [1], 8026),
+    ]
     assert (doc["size"], doc["reserve_s"], doc["reserve_from"]) == (1, 0.0, "config")
     assert doc["kernel_lane"] == "off", "said in data: a dealt worker runs no lane"
     assert sorted(p.name for p in tmp_path.rglob("*")) == before, "plan reads only"
@@ -62,10 +64,13 @@ def test_plan_gives_the_slots_the_order_size_and_the_reserve_and_writes_nothing(
     assert doc["ab_from"] in ("stated", "declared", "default")
 
 
-@pytest.mark.parametrize("change, key, said", [
-    (lambda raw: raw.pop("workers"), "workers", "the config has no `workers` block"),
-    (lambda raw: raw["workers"]["slots"][1].update(gpu_ids="0"), "workers", "two slots share a card"),
-])
+@pytest.mark.parametrize(
+    "change, key, said",
+    [
+        (lambda raw: raw.pop("workers"), "workers", "the config has no `workers` block"),
+        (lambda raw: raw["workers"]["slots"][1].update(gpu_ids="0"), "workers", "two slots share a card"),
+    ],
+)
 def test_a_config_whose_workers_do_not_plan_is_refused_in_one_object(tmp_path, monkeypatch, capsys, change, key, said):
     cfg, *_ = _world(tmp_path, monkeypatch, {})
     raw = json.loads(cfg.read_text())
@@ -108,12 +113,16 @@ def test_prepare_makes_a_slot_ready_and_its_worker_runs_from_what_it_wrote(tmp_p
     code, doc = _ask(capsys, *ask)
 
     assert code == 0 and interface.check_record("slots_prepared", doc) == [], interface.check_record(
-        "slots_prepared", doc)
+        "slots_prepared", doc
+    )
     oid = json.loads(dealt.read_text())["id"]
     where = slots.order_dir(session, oid)
     assert (doc["slot"], doc["order"], doc["round"], doc["deadline"]) == ("w1", oid, 1, ends)
     assert (doc["config"], doc["order_file"], doc["session"]) == (
-        str(where / "config.json"), str(where / roles.ORDER_FILE), str(where / "session"))
+        str(where / "config.json"),
+        str(where / roles.ORDER_FILE),
+        str(where / "session"),
+    )
     assert all(Path(doc[key]).is_absolute() for key in ("config", "order_file", "session", "log"))
     assert not (tmp_path / "w1" / "left.py").exists(), "untracked files are removed"
     assert _git(tmp_path / "w1", "rev-parse", "HEAD") == doc["base"]
@@ -123,8 +132,13 @@ def test_prepare_makes_a_slot_ready_and_its_worker_runs_from_what_it_wrote(tmp_p
     assert written["policy"]["kernel_lane"] == "off" and "workers" not in written
     assert (written["workspace_root"], written["session_root"]) == (str(tmp_path / "w1"), str(where / "session"))
     placed = json.loads((where / roles.ORDER_FILE).read_text())
-    assert placed["slot"] == {"name": "w1", "container": written["docker_container"], "gpu_ids": [0], "port": 8016,
-                              "base": doc["base"]}
+    assert placed["slot"] == {
+        "name": "w1",
+        "container": written["docker_container"],
+        "gpu_ids": [0],
+        "port": 8016,
+        "base": doc["base"],
+    }
     assert placed["limits"]["deadline"] == ends and placed["limits"]["time_budget_minutes"] is None
     assert interface.check_record("work_order", placed) == [], interface.check_record("work_order", placed)
 
@@ -134,8 +148,12 @@ def test_prepare_makes_a_slot_ready_and_its_worker_runs_from_what_it_wrote(tmp_p
     (tmp_path / "w1" / "kept.py").unlink()
 
     # The worker runs from exactly what was written.
-    assert driver.main_worker(["--order", doc["order_file"], "--config", doc["config"], "--cooldown", "0",
-                               "--max-iters", "7"]) == 0
+    assert (
+        driver.main_worker(
+            ["--order", doc["order_file"], "--config", doc["config"], "--cooldown", "0", "--max-iters", "7"]
+        )
+        == 0
+    )
     assert roles.load(Path(doc["session"]), roles.REPORT_FILE)["order"] == oid
     assert json.loads((Path(doc["session"]) / "component.json").read_text())["deadline"] == ends
 
@@ -149,12 +167,24 @@ def test_prepare_refuses_a_slot_whose_worker_is_alive(tmp_path, monkeypatch, cap
     """A launcher that is started again after a kill may ask for a slot whose worker still runs."""
     cfg, session, ws, order, dealt = _mapped(tmp_path, monkeypatch)
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "1")[0] == 0
-    code, doc = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", str(dealt),
-                     "--deadline", "none")
+    code, doc = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(dealt),
+        "--deadline",
+        "none",
+    )
     assert code == 0 and doc["deadline"] == "none"
     mine = Path(doc["session"])
     mine.mkdir(parents=True)
-    beat = time.time() - 100        # written 100 s ago: about 500 s of the 600 left
+    beat = time.time() - 100  # written 100 s ago: about 500 s of the 600 left
     (mine / host.HEARTBEAT).write_text(json.dumps({"epoch": beat, "phase": "gate"}))
     other = tmp_path / "other.json"
     held = json.loads(dealt.read_text())["map"]["open"]
@@ -162,8 +192,20 @@ def test_prepare_refuses_a_slot_whose_worker_is_alive(tmp_path, monkeypatch, cap
     head = _git(tmp_path / "w1", "rev-parse", "HEAD")
 
     asked = time.time() - beat
-    code, refused = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order",
-                         str(other), "--deadline", "none")
+    code, refused = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(other),
+        "--deadline",
+        "none",
+    )
     since = time.time() - beat
 
     assert code == slots.EXIT_REFUSED and refused["key"] == "slot"
@@ -176,26 +218,48 @@ def test_prepare_refuses_a_slot_whose_worker_is_alive(tmp_path, monkeypatch, cap
     assert _git(tmp_path / "w1", "rev-parse", "HEAD") == head
     # Its heartbeat ends: the slot is dealt again, once what that worker kept was taken (nothing, here).
     (mine / host.HEARTBEAT).write_text(json.dumps({"epoch": time.time(), "phase": "exit"}))
-    code, taken = _ask(capsys, "addition", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order-id",
-                       doc["order"])
+    code, taken = _ask(
+        capsys, "addition", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order-id", doc["order"]
+    )
     assert code == 0 and taken["addition"] is None
-    code, again = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order",
-                       str(other), "--deadline", "none")
+    code, again = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(other),
+        "--deadline",
+        "none",
+    )
     assert code == 0 and again["order"] == json.loads(other.read_text())["id"]
 
 
-@pytest.mark.parametrize("flags, key, said", [
-    ({"--deadline": None}, "deadline", "--deadline is required"),
-    ({"--deadline": "tomorrow"}, "deadline", "--deadline 'tomorrow'"),
-    ({"--slot": "w9"}, "slot", "no slot 'w9': the config's are w1, w2"),
-    ({"--round": "2"}, "round", "round 2 has no base"),
-    ({"--order": "CONFIG"}, "order", "not a work order"),
-])
+@pytest.mark.parametrize(
+    "flags, key, said",
+    [
+        ({"--deadline": None}, "deadline", "--deadline is required"),
+        ({"--deadline": "tomorrow"}, "deadline", "--deadline 'tomorrow'"),
+        ({"--slot": "w9"}, "slot", "no slot 'w9': the config's are w1, w2"),
+        ({"--round": "2"}, "round", "round 2 has no base"),
+        ({"--order": "CONFIG"}, "order", "not a work order"),
+    ],
+)
 def test_prepare_says_what_it_was_not_given(tmp_path, monkeypatch, capsys, flags, key, said):
     cfg, session, ws, order, dealt = _mapped(tmp_path, monkeypatch)
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "1")[0] == 0
-    ask = {"--config": str(cfg), "--round": "1", "--slot": "w1", "--order": str(dealt), "--deadline": "none",
-           **{k: (str(cfg) if v == "CONFIG" else v) for k, v in flags.items()}}
+    ask = {
+        "--config": str(cfg),
+        "--round": "1",
+        "--slot": "w1",
+        "--order": str(dealt),
+        "--deadline": "none",
+        **{k: (str(cfg) if v == "CONFIG" else v) for k, v in flags.items()},
+    }
     head = _git(tmp_path / "w1", "rev-parse", "HEAD")
     code, refused = _ask(capsys, "prepare", *[x for k, v in ask.items() if v is not None for x in (k, v)])
     assert code == slots.EXIT_REFUSED and refused["key"] == key and said in refused["error"], refused
@@ -204,8 +268,9 @@ def test_prepare_says_what_it_was_not_given(tmp_path, monkeypatch, capsys, flags
 
 def test_prepare_is_for_a_host_s_run(tmp_path, monkeypatch, capsys):
     cfg, session, ws, _calls = _world(tmp_path, monkeypatch, {})
-    code, refused = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", "x",
-                         "--deadline", "none")
+    code, refused = _ask(
+        capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", "x", "--deadline", "none"
+    )
     assert code == slots.EXIT_REFUSED and refused["key"] == "mode" and "arbor run --split workers" in refused["error"]
 
 
@@ -257,11 +322,27 @@ def _ran(tmp_path, monkeypatch, capsys, **more):
     prepare's answer). ``more``: keys the campaign's config has beside the world's."""
     cfg, session, ws, order, dealt = _mapped(tmp_path, monkeypatch, **more)
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "1")[0] == 0
-    code, ready = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order",
-                       str(dealt), "--deadline", "none")
+    code, ready = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(dealt),
+        "--deadline",
+        "none",
+    )
     assert code == 0
-    assert driver.main_worker(["--order", ready["order_file"], "--config", ready["config"], "--cooldown", "0",
-                               "--max-iters", "7"]) == 0
+    assert (
+        driver.main_worker(
+            ["--order", ready["order_file"], "--config", ready["config"], "--cooldown", "0", "--max-iters", "7"]
+        )
+        == 0
+    )
     return cfg, session, ready["order"], ready
 
 
@@ -273,7 +354,8 @@ def test_addition_takes_what_the_worker_kept_and_writes_the_master_s_record(tmp_
     code, doc = _ask(capsys, *ask)
 
     assert code == 0 and interface.check_record("slots_addition", doc) == [], interface.check_record(
-        "slots_addition", doc)
+        "slots_addition", doc
+    )
     where = slots.order_dir(session, oid)
     assert (doc["order"], doc["slot"], doc["round"], doc["left"]) == (oid, "w1", 1, None)
     assert doc["addition"] == str(where / "addition.json") and Path(doc["addition"]).is_absolute()
@@ -300,27 +382,44 @@ def test_addition_takes_what_the_worker_kept_and_writes_the_master_s_record(tmp_
 def test_addition_of_a_worker_that_kept_nothing_is_null_and_writes_no_file(tmp_path, monkeypatch, capsys):
     cfg, session, ws, order, dealt = _mapped(tmp_path, monkeypatch)
     assert _ask(capsys, "base", "--config", str(cfg), "--round", "1")[0] == 0
-    code, ready = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order",
-                       str(dealt), "--deadline", "none")
-    assert code == 0                                           # and its worker never started
-    code, doc = _ask(capsys, "addition", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order-id",
-                     ready["order"])
+    code, ready = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(dealt),
+        "--deadline",
+        "none",
+    )
+    assert code == 0  # and its worker never started
+    code, doc = _ask(
+        capsys, "addition", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order-id", ready["order"]
+    )
     assert code == 0 and interface.check_record("slots_addition", doc) == []
     assert (doc["addition"], doc["head"], doc["left"]) == (None, None, None)
     where = slots.order_dir(session, ready["order"])
     assert not (where / "addition.json").exists() and not (where / "addition.patch").exists()
 
 
-@pytest.mark.parametrize("verb, flags, key, said", [
-    ("addition", {"--order-id": "not-the-slots-order"}, "order-id", "slot w1 was last prepared for order"),
-    ("addition", {"--order-id": None, "--order": "x.json"}, "order-id", "`addition` takes the dealt order's id as"),
-    ("addition", {"--slot": "w2"}, "order-id", "slot w2 was last prepared for nothing"),
-    ("addition", {"--slot": "w9"}, "slot", "no slot 'w9'"),
-    ("addition", {"--round": "2"}, "round", "round 2 has no base"),
-    ("prepare", {"--order-id": "abc", "--deadline": "none"}, "order", "`prepare` takes the dealt order's file as"),
-])
-def test_each_of_the_two_refuses_the_other_s_flag_and_says_what_it_was_not_given(tmp_path, monkeypatch, capsys,
-                                                                                verb, flags, key, said):
+@pytest.mark.parametrize(
+    "verb, flags, key, said",
+    [
+        ("addition", {"--order-id": "not-the-slots-order"}, "order-id", "slot w1 was last prepared for order"),
+        ("addition", {"--order-id": None, "--order": "x.json"}, "order-id", "`addition` takes the dealt order's id as"),
+        ("addition", {"--slot": "w2"}, "order-id", "slot w2 was last prepared for nothing"),
+        ("addition", {"--slot": "w9"}, "slot", "no slot 'w9'"),
+        ("addition", {"--round": "2"}, "round", "round 2 has no base"),
+        ("prepare", {"--order-id": "abc", "--deadline": "none"}, "order", "`prepare` takes the dealt order's file as"),
+    ],
+)
+def test_each_of_the_two_refuses_the_other_s_flag_and_says_what_it_was_not_given(
+    tmp_path, monkeypatch, capsys, verb, flags, key, said
+):
     cfg, session, oid, ready = _ran(tmp_path, monkeypatch, capsys)
     ask = {"--config": str(cfg), "--round": "1", "--slot": "w1", "--order-id": oid, **flags}
     code, refused = _ask(capsys, verb, *[x for k, v in ask.items() if v is not None for x in (k, v)])
@@ -363,8 +462,19 @@ def test_prepare_does_not_reset_a_slot_whose_last_addition_nobody_took(tmp_path,
     master_order = roles.read_order(roles.load(session, roles.EXIT_FILE)["path"])
     other = tmp_path / "other.json"
     other.write_text(json.dumps(roles.deal(master_order, [], ["m-attn"], 1)))
-    again = ("prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", str(other), "--deadline",
-             "none")
+    again = (
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(other),
+        "--deadline",
+        "none",
+    )
     head = _git(tmp_path / "w1", "rev-parse", "HEAD")
 
     code, refused = _ask(capsys, *again)
@@ -388,8 +498,21 @@ def test_prepare_drops_the_last_order_s_work_only_when_told_to(tmp_path, monkeyp
     master_order = roles.read_order(roles.load(session, roles.EXIT_FILE)["path"])
     other = tmp_path / "other.json"
     other.write_text(json.dumps(roles.deal(master_order, [], ["m-attn"], 1)))
-    code, nxt = _ask(capsys, "prepare", "--config", str(cfg), "--round", "1", "--slot", "w1", "--order", str(other),
-                     "--deadline", "none", "--drop-last")
+    code, nxt = _ask(
+        capsys,
+        "prepare",
+        "--config",
+        str(cfg),
+        "--round",
+        "1",
+        "--slot",
+        "w1",
+        "--order",
+        str(other),
+        "--deadline",
+        "none",
+        "--drop-last",
+    )
     assert code == 0 and nxt["order"] == json.loads(other.read_text())["id"]
     assert not (tmp_path / "w1" / "m-attn.py").exists()
     assert not (slots.order_dir(session, oid) / "addition.json").exists(), "dropped, as asked"
@@ -426,8 +549,9 @@ def test_base_and_addition_say_where_each_pinned_source_stands(tmp_path, monkeyp
     commit it stood at, and whether its tracked files were as that commit has them."""
     lib = tmp_path / "shared" / "kernels"
     at = _checkout(lib, monkeypatch)
-    cfg, session, oid, _ready = _ran(tmp_path, monkeypatch, capsys,
-                                     pinned_sources=[{"name": "kernels", "path": str(lib)}])
+    cfg, session, oid, _ready = _ran(
+        tmp_path, monkeypatch, capsys, pinned_sources=[{"name": "kernels", "path": str(lib)}]
+    )
     stands = [{"name": "kernels", "path": str(lib), "commit": at, "clean": True}]
     where = integrate.where(session, 1) / "base"
     assert json.loads((where / "base.json").read_text())["sources"] == stands
@@ -456,32 +580,38 @@ def test_a_pinned_source_that_is_no_checkout_has_no_commit_and_a_bad_entry_is_re
     plain.mkdir(parents=True)
     (plain / "kernel.py").write_text("KERNEL = 1\n")
     assert slots.sources({"pinned_sources": [{"name": "plain", "path": f"{plain}/"}]}, slots.ws.HOST) == [
-        {"name": "plain", "path": str(plain), "commit": None, "clean": None}]
+        {"name": "plain", "path": str(plain), "commit": None, "clean": None}
+    ]
     assert slots.sources({}, slots.ws.HOST) == []
     # A plain folder inside a checkout is not one: the outer repository's commit says nothing of the folder.
     outer = tmp_path / "shared" / "repo"
     _checkout(outer, monkeypatch)
     (outer / "vendor" / "kernels").mkdir(parents=True)
     (outer / "vendor" / "kernels" / "kernel.py").write_text("KERNEL = 1\n")
-    assert slots.sources({"pinned_sources": [{"name": "inner", "path": str(outer / "vendor" / "kernels")}]},
-                         slots.ws.HOST) == [{"name": "inner", "path": str(outer / "vendor" / "kernels"),
-                                             "commit": None, "clean": None}]
+    assert slots.sources(
+        {"pinned_sources": [{"name": "inner", "path": str(outer / "vendor" / "kernels")}]}, slots.ws.HOST
+    ) == [{"name": "inner", "path": str(outer / "vendor" / "kernels"), "commit": None, "clean": None}]
     # A status that fails is not read as clean: the checkout has a commit, and nothing says its files are as it.
     whole = slots.sources({"pinned_sources": [{"name": "outer", "path": str(outer)}]}, slots.ws.HOST)
     assert whole[0]["commit"] and whole[0]["clean"] is True
     from arbor.execute import trees
+
     real = trees._git
 
     def failing(container, tree, *args, **kw):
         if "status" in args:
             raise RuntimeError("git status in the checkout: fatal: index file corrupt")
         return real(container, tree, *args, **kw)
+
     monkeypatch.setattr(trees, "_git", failing)
     broken = slots.sources({"pinned_sources": [{"name": "outer", "path": str(outer)}]}, slots.ws.HOST)
     assert broken[0]["commit"] == whole[0]["commit"] and broken[0]["clean"] is None
     monkeypatch.setattr(trees, "_git", real)
-    for bad, said in (([{"name": "x"}], "lacks one of them"), (["/a/path"], "lacks one of them"),
-                      ([{"name": "x", "path": "/a"}, {"name": "x", "path": "/b"}], "given twice")):
+    for bad, said in (
+        ([{"name": "x"}], "lacks one of them"),
+        (["/a/path"], "lacks one of them"),
+        ([{"name": "x", "path": "/a"}, {"name": "x", "path": "/b"}], "given twice"),
+    ):
         with pytest.raises(ValueError, match=said):
             slots.pinned({"pinned_sources": bad})
     # A verb says so in its one object, by the config's key.

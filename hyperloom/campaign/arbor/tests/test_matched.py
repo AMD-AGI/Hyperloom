@@ -14,10 +14,14 @@ from arbor.measure import matched
 
 
 def _rec(conv, turn, itl_ms, osl=100, e2e_ms=None, phase="profiling", **extra):
-    return {"metadata": {"conversation_id": conv, "turn_index": turn, "benchmark_phase": phase, **extra},
-            "metrics": {"inter_token_latency": {"value": itl_ms, "unit": "ms"},
-                        "output_sequence_length": {"value": osl},
-                        "request_latency": {"value": e2e_ms if e2e_ms is not None else itl_ms * osl, "unit": "ms"}}}
+    return {
+        "metadata": {"conversation_id": conv, "turn_index": turn, "benchmark_phase": phase, **extra},
+        "metrics": {
+            "inter_token_latency": {"value": itl_ms, "unit": "ms"},
+            "output_sequence_length": {"value": osl},
+            "request_latency": {"value": e2e_ms if e2e_ms is not None else itl_ms * osl, "unit": "ms"},
+        },
+    }
 
 
 def _write(iter_dir: Path, records, where="agentic_run/aiperf_artifacts") -> Path:
@@ -28,12 +32,16 @@ def _write(iter_dir: Path, records, where="agentic_run/aiperf_artifacts") -> Pat
 
 
 def test_records_keep_the_measured_window_s_completed_requests(tmp_path: Path) -> None:
-    it = _write(tmp_path / "iter_3", [
-        _rec("c1", 0, 10.0), _rec("c1", 1, 12.0),
-        _rec("c2", 0, 9.0, phase="warmup"),            # warmup: out
-        _rec("c3", 0, 8.0, was_cancelled=True),         # cancelled: out
-        {"metadata": {"conversation_id": "c4", "turn_index": 0, "benchmark_phase": "profiling"}, "error": "boom"},
-    ])
+    it = _write(
+        tmp_path / "iter_3",
+        [
+            _rec("c1", 0, 10.0),
+            _rec("c1", 1, 12.0),
+            _rec("c2", 0, 9.0, phase="warmup"),  # warmup: out
+            _rec("c3", 0, 8.0, was_cancelled=True),  # cancelled: out
+            {"metadata": {"conversation_id": "c4", "turn_index": 0, "benchmark_phase": "profiling"}, "error": "boom"},
+        ],
+    )
     recs = matched.read(it)
     assert set(recs) == {("c1", 0), ("c1", 1)}
     assert recs[("c1", 0)]["tpot_ms"] == 10.0 and recs[("c1", 0)]["e2e_s_per_token"] == pytest.approx(0.01)
@@ -48,7 +56,7 @@ def test_a_host_s_bench_records_are_found_too(tmp_path: Path) -> None:
 def test_readings_follow_the_bench_s_definitions() -> None:
     recs = {(i, 0): {"tpot_ms": float(t), "e2e_s_per_token": t / 1000.0} for i, t in enumerate([10, 20, 30, 40, 50])}
     assert matched.reading(recs, "p50_interactivity") == pytest.approx(1000 / 30)
-    assert matched.reading(recs, "p90_interactivity") == pytest.approx(1000 / 46)   # interpolated p90 TPOT
+    assert matched.reading(recs, "p90_interactivity") == pytest.approx(1000 / 46)  # interpolated p90 TPOT
     assert matched.reading(recs, "e2e_norm_intvty_p50") == pytest.approx(1 / 0.03)
 
 
@@ -82,9 +90,11 @@ def test_a_real_slowdown_shows_on_the_matched_set_too() -> None:
 
 def test_too_few_requests_in_common_leave_the_raw_reading_to_decide() -> None:
     kept = _run([((f"k{i}", 0), 10.0) for i in range(100)])
-    few = _run([((f"k{i}", 0), 10.0) for i in range(20)])                  # 20 in common: under 30
-    half = _run([((f"k{i}", 0), 10.0) for i in range(40)])                 # 40 in common: 40 % of the kept run's
+    few = _run([((f"k{i}", 0), 10.0) for i in range(20)])  # 20 in common: under 30
+    half = _run([((f"k{i}", 0), 10.0) for i in range(40)])  # 40 in common: 40 % of the kept run's
     assert "under 30" in matched.compare(["p50_interactivity"], few, kept)["p50_interactivity"]["why"]
     assert not matched.compare(["p50_interactivity"], half, kept)["p50_interactivity"]["used"]
-    assert matched.compare(["p50_interactivity"], {}, kept)["p50_interactivity"]["why"] == \
-        "no per-request records for the candidate"
+    assert (
+        matched.compare(["p50_interactivity"], {}, kept)["p50_interactivity"]["why"]
+        == "no per-request records for the candidate"
+    )

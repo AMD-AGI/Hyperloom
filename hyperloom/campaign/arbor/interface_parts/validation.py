@@ -40,14 +40,18 @@ def shape_digest(schema: dict) -> str:
 
 def schemas() -> dict:
     """Every record schema's shape: the host's records' and the roles', by schema file."""
-    files = sorted([*SCHEMA_DIR.glob(_SCHEMA_GLOB), *ROLE_SCHEMA_DIR.glob(_SCHEMA_GLOB)],
-                   key=lambda p: (p.parent.name, p.name))
+    files = sorted(
+        [*SCHEMA_DIR.glob(_SCHEMA_GLOB), *ROLE_SCHEMA_DIR.glob(_SCHEMA_GLOB)], key=lambda p: (p.parent.name, p.name)
+    )
     return {
-        "what": "the digest of each record schema's shape: the schema without its words (" + ", ".join(
-            f"`{w}`" for w in SCHEMA_WORDS) + "). It is part of the fingerprint: a change to what a record may hold "
-            "takes a minor, and a schema's words may be put right without one",
-        "shapes": {f"docs/schema/{p.parent.name}/{p.name}": shape_digest(json.loads(p.read_text(encoding="utf-8")))
-                   for p in files},
+        "what": "the digest of each record schema's shape: the schema without its words ("
+        + ", ".join(f"`{w}`" for w in SCHEMA_WORDS)
+        + "). It is part of the fingerprint: a change to what a record may hold "
+        "takes a minor, and a schema's words may be put right without one",
+        "shapes": {
+            f"docs/schema/{p.parent.name}/{p.name}": shape_digest(json.loads(p.read_text(encoding="utf-8")))
+            for p in files
+        },
     }
 
 

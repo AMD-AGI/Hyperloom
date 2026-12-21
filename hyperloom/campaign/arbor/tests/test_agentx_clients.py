@@ -17,17 +17,25 @@ ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / "packs" / "agentx" / "validator" / "bench_agentx.sh"
 
 AGGREGATE = {
-    "conc": 8, "tp": 8, "ep": 1, "num_requests_successful": 40, "num_requests_total": 52,
+    "conc": 8,
+    "tp": 8,
+    "ep": 1,
+    "num_requests_successful": 40,
+    "num_requests_total": 52,
     "request_metrics": {
         "throughput": {"per_gpu": {"output_tput_tps": 120.5, "total_tput_tps": 9000.0}},
-        "latency": {"intvty": {"p90": 21.5, "p50": 30.0, "mean": 29.0}, "tpot": {"p90": 0.046},
-                    "ttft": {"p90": 1.25}, "e2e_norm_intvty": {"p50": 18.0, "p90": 11.0}},
+        "latency": {
+            "intvty": {"p90": 21.5, "p50": 30.0, "mean": 29.0},
+            "tpot": {"p90": 0.046},
+            "ttft": {"p90": 1.25},
+            "e2e_norm_intvty": {"p50": 18.0, "p90": 11.0},
+        },
     },
     "request_accounting": {"records_profiled": 40, "records_error_dropped": 2, "records_warmup_dropped": 10},
 }
 
 # A client of the current layout: `python3 -m infx.bench agentic`, which writes its aggregate where the bench asked.
-INFX_MAIN = '''import json, os, sys
+INFX_MAIN = """import json, os, sys
 assert sys.argv[1:] == ["agentic"], sys.argv
 out = os.path.join(os.environ["AGENTIC_OUTPUT_DIR"], os.environ["RESULT_FILENAME"] + ".json")
 agg = json.loads(os.environ["FAKE_AGGREGATE"])
@@ -35,17 +43,17 @@ agg["seen"] = {k: os.environ.get(k) for k in ("MODEL", "SERVED_MODEL_NAME", "CON
                                               "KV_OFFLOAD_BACKEND_METADATA", "AIPERF_SERVER_METRICS_URLS")}
 agg["seen"]["cwd"] = os.getcwd()
 json.dump(agg, open(out, "w"))
-'''
+"""
 
 # A client of the older layout: the four functions the bench calls, the last of which writes the aggregate.
-LIB = '''install_agentic_deps() { :; }
+LIB = """install_agentic_deps() { :; }
 resolve_trace_source() { :; }
 build_replay_cmd() { REPLAY_CMD="replay --out $1"; }
 run_agentic_replay_and_write_outputs() {
     printf '%s' "$FAKE_AGGREGATE" > "$AGENTIC_OUTPUT_DIR/$RESULT_FILENAME.json"
     printf '%s' "$REPLAY_CMD" > "$AGENTIC_OUTPUT_DIR/replay_cmd.txt"
 }
-'''
+"""
 
 
 def _checkout(tmp_path: Path, lib: bool = False, infx: str | None = None) -> Path:
@@ -70,10 +78,20 @@ def _run(tmp_path: Path, home: Path, **env) -> tuple[subprocess.CompletedProcess
     out.parent.mkdir(exist_ok=True)
     weights = tmp_path / "weights"
     weights.mkdir(exist_ok=True)
-    full = {"PATH": os.environ["PATH"], "PORT": "8000", "MODEL_PATH": str(weights), "MODEL_NAME": "org/model",
-            "CONCURRENCY": "8", "NUM_PROMPTS": "320", "BENCH_OUTPUT": str(out), "MODEL_PREFIX": "model",
-            "FRAMEWORK": "vllm", "INFMAX_CONTAINER_WORKSPACE": str(home), "FAKE_AGGREGATE": json.dumps(AGGREGATE),
-            **env}
+    full = {
+        "PATH": os.environ["PATH"],
+        "PORT": "8000",
+        "MODEL_PATH": str(weights),
+        "MODEL_NAME": "org/model",
+        "CONCURRENCY": "8",
+        "NUM_PROMPTS": "320",
+        "BENCH_OUTPUT": str(out),
+        "MODEL_PREFIX": "model",
+        "FRAMEWORK": "vllm",
+        "INFMAX_CONTAINER_WORKSPACE": str(home),
+        "FAKE_AGGREGATE": json.dumps(AGGREGATE),
+        **env,
+    }
     return subprocess.run(["bash", str(BENCH)], env=full, capture_output=True, text=True, cwd=tmp_path), out
 
 

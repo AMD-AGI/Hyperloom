@@ -63,6 +63,7 @@ def _close_trace():
 
 # ── Monkey-patches ────────────────────────────────────────────────────────
 
+
 def patch_hiradix_cache():
     """Patch HiRadixCache to emit trace events. Call after sglang is imported."""
     try:
@@ -77,12 +78,14 @@ def patch_hiradix_cache():
     @functools.wraps(_orig_evict)
     def _traced_evict(self, params):
         result = _orig_evict(self, params)
-        _emit({
-            "event": "evict",
-            "requested": params.num_tokens,
-            "evicted": result.num_tokens_evicted,
-            "policy": getattr(self.cache_controller, "write_policy", "unknown"),
-        })
+        _emit(
+            {
+                "event": "evict",
+                "requested": params.num_tokens,
+                "evicted": result.num_tokens_evicted,
+                "policy": getattr(self.cache_controller, "write_policy", "unknown"),
+            }
+        )
         return result
 
     HiRadixCache.evict = _traced_evict
@@ -97,10 +100,12 @@ def patch_hiradix_cache():
         queue_len_after = len(getattr(self.cache_controller, "ack_write_queue", []))
         processed = queue_len_before - queue_len_after
         if processed > 0:
-            _emit({
-                "event": "backup_batch",
-                "transfers_completed": processed,
-            })
+            _emit(
+                {
+                    "event": "backup_batch",
+                    "transfers_completed": processed,
+                }
+            )
         return result
 
     HiRadixCache.writing_check = _traced_writing_check
@@ -141,28 +146,32 @@ def _patch_prefill_stats():
     def _traced_report_prefill(self, batch, prefill_stats, *args, **kwargs):
         result = _orig_report_prefill(self, batch, prefill_stats, *args, **kwargs)
         if prefill_stats is not None:
-            _emit({
-                "event": "prefill_batch",
-                "num_seqs": prefill_stats.num_new_seqs,
-                "new_tokens": prefill_stats.log_input_tokens,
-                "cached_tokens_gpu": prefill_stats.log_hit_tokens,
-                "cached_tokens_host": getattr(prefill_stats, "log_host_hit_tokens", 0),
-            })
+            _emit(
+                {
+                    "event": "prefill_batch",
+                    "num_seqs": prefill_stats.num_new_seqs,
+                    "new_tokens": prefill_stats.log_input_tokens,
+                    "cached_tokens_gpu": prefill_stats.log_hit_tokens,
+                    "cached_tokens_host": getattr(prefill_stats, "log_host_hit_tokens", 0),
+                }
+            )
         if batch is not None and hasattr(batch, "reqs"):
             for req in batch.reqs:
                 gpu_cached = len(getattr(req, "prefix_indices", [])) if hasattr(req, "prefix_indices") else 0
                 host_cached = getattr(req, "host_hit_length", 0)
                 total_input = len(getattr(req, "origin_input_ids", []))
                 uncached = max(0, total_input - gpu_cached - host_cached)
-                _emit({
-                    "event": "request_cache",
-                    "rid": str(getattr(req, "rid", "?")),
-                    "total_input_tokens": total_input,
-                    "gpu_cached": gpu_cached,
-                    "host_cached": host_cached,
-                    "uncached": uncached,
-                    "hit_rate": round((gpu_cached + host_cached) / total_input, 4) if total_input > 0 else 0,
-                })
+                _emit(
+                    {
+                        "event": "request_cache",
+                        "rid": str(getattr(req, "rid", "?")),
+                        "total_input_tokens": total_input,
+                        "gpu_cached": gpu_cached,
+                        "host_cached": host_cached,
+                        "uncached": uncached,
+                        "hit_rate": round((gpu_cached + host_cached) / total_input, 4) if total_input > 0 else 0,
+                    }
+                )
         return result
 
     SchedulerMetricsReporter.report_prefill_stats = _traced_report_prefill
@@ -205,14 +214,16 @@ def _patch_metrics_collector():
         num_tokens = getattr(_pending_backup, TOKENS_ATTR, 0)
         duration_ms = duration_s * 1000
         bw_gbps = (num_bytes / duration_s / 1e9) if duration_s > 0 else 0
-        _emit({
-            "event": "backup_done",
-            "direction": "gpu_to_host",
-            "num_tokens": num_tokens,
-            "num_bytes": num_bytes,
-            "duration_ms": round(duration_ms, 3),
-            "bw_gbps": round(bw_gbps, 2),
-        })
+        _emit(
+            {
+                "event": "backup_done",
+                "direction": "gpu_to_host",
+                "num_tokens": num_tokens,
+                "num_bytes": num_bytes,
+                "duration_ms": round(duration_ms, 3),
+                "bw_gbps": round(bw_gbps, 2),
+            }
+        )
         _pending_backup.tokens = 0
         _pending_backup.bytes = 0
         return _orig_backup(self, duration_s)
@@ -237,14 +248,16 @@ def _patch_metrics_collector():
         num_tokens = getattr(_pending_loadback, TOKENS_ATTR, 0)
         duration_ms = duration_s * 1000
         bw_gbps = (num_bytes / duration_s / 1e9) if duration_s > 0 else 0
-        _emit({
-            "event": "load_back_done",
-            "direction": "host_to_gpu",
-            "num_tokens": num_tokens,
-            "num_bytes": num_bytes,
-            "duration_ms": round(duration_ms, 3),
-            "bw_gbps": round(bw_gbps, 2),
-        })
+        _emit(
+            {
+                "event": "load_back_done",
+                "direction": "host_to_gpu",
+                "num_tokens": num_tokens,
+                "num_bytes": num_bytes,
+                "duration_ms": round(duration_ms, 3),
+                "bw_gbps": round(bw_gbps, 2),
+            }
+        )
         _pending_loadback.tokens = 0
         _pending_loadback.bytes = 0
         return _orig_loadback(self, duration_s)
@@ -280,14 +293,14 @@ def _snapshot_of(metrics: str) -> dict:
 
 def start_snapshot_thread(interval_s: float = 5.0):
     """Periodically emit cache state snapshots from /metrics or internal state."""
+
     def _snapshot_loop():
         import urllib.request
+
         port = int(os.environ.get("PORT", "8888"))
         while not _snapshot_stop.wait(interval_s):
             try:
-                resp = urllib.request.urlopen(
-                    f"http://localhost:{port}/metrics", timeout=2
-                ).read().decode()
+                resp = urllib.request.urlopen(f"http://localhost:{port}/metrics", timeout=2).read().decode()
                 snapshot = _snapshot_of(resp)
                 if len(snapshot) > 1:
                     _emit(snapshot)
@@ -308,9 +321,7 @@ def install():
     _open_trace(trace_path)
     patched = patch_hiradix_cache()
     if patched:
-        start_snapshot_thread(
-            interval_s=float(os.environ.get("SGLANG_KV_TRACE_INTERVAL", "5"))
-        )
+        start_snapshot_thread(interval_s=float(os.environ.get("SGLANG_KV_TRACE_INTERVAL", "5")))
     return patched
 
 
@@ -321,6 +332,7 @@ if os.environ.get("SGLANG_KV_TRACE_PATH"):
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser(description="KV cache trace collector")
     parser.add_argument("command", choices=["test"], help="test: verify patching works")
     args = parser.parse_args()
@@ -329,10 +341,26 @@ if __name__ == "__main__":
         os.environ["SGLANG_KV_TRACE_PATH"] = SELF_TEST_TRACE
         _open_trace(SELF_TEST_TRACE)
         _emit({"event": "evict", "requested": 100, "evicted": 100})
-        _emit({"event": "backup_done", "direction": "gpu_to_host",
-               "num_tokens": 50, "num_bytes": 3686400, "duration_ms": 0.5, "bw_gbps": 7.0})
-        _emit({"event": "load_back_done", "direction": "host_to_gpu",
-               "num_tokens": 25, "num_bytes": 1843200, "duration_ms": 0.3, "bw_gbps": 5.8})
+        _emit(
+            {
+                "event": "backup_done",
+                "direction": "gpu_to_host",
+                "num_tokens": 50,
+                "num_bytes": 3686400,
+                "duration_ms": 0.5,
+                "bw_gbps": 7.0,
+            }
+        )
+        _emit(
+            {
+                "event": "load_back_done",
+                "direction": "host_to_gpu",
+                "num_tokens": 25,
+                "num_bytes": 1843200,
+                "duration_ms": 0.3,
+                "bw_gbps": 5.8,
+            }
+        )
         _emit({"event": "snapshot", "token_usage": 0.45})
         _close_trace()
         print("Test trace written to /tmp/kv_trace_test.jsonl")

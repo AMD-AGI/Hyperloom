@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from arbor import component, interface, master
+
 # The part that holds the heartbeat: a stand-in for a name it reads is set there, not on arbor.component.
 from arbor.component_parts import heartbeat as heartbeat_part
 from arbor.tests.test_iteration_safety import Turn, run, stub, world
@@ -31,8 +32,9 @@ def _until(check, seconds: float = 5.0) -> None:
 
 # ── the heartbeat ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_each_phase_says_when_it_would_be_stuck(tmp_path):
-    hb = component.Heartbeat(tmp_path)              # not started: no thread
+    hb = component.Heartbeat(tmp_path)  # not started: no thread
     hb.write()
     first = _beat(tmp_path)
     assert first["phase"] == "start" and first["phase_deadline"] is None
@@ -46,7 +48,7 @@ def test_each_phase_says_when_it_would_be_stuck(tmp_path):
 
     hb.mark("between")
     assert _beat(tmp_path)["phase_deadline"] is None, "a phase with no cap is never stuck"
-    hb.mark("server", -5)                           # no time left: the grace alone
+    hb.mark("server", -5)  # no time left: the grace alone
     late = _beat(tmp_path)
     assert late["phase_deadline"] == pytest.approx(late["phase_started"] + component.PHASE_GRACE_S, abs=0.2)
     assert late["iteration"] == 3, "the iteration stays until the loop says another"
@@ -67,6 +69,7 @@ def test_only_the_loop_moves_loop_epoch(tmp_path):
 
 
 # ── the phase watchdog ──────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_the_watchdog_fires_once_past_the_deadline_and_says_which_phase(tmp_path):
     seen: list = []
@@ -92,7 +95,7 @@ def test_the_thread_looks_and_a_phase_that_moves_on_in_time_is_never_stuck(tmp_p
     hb = component.Heartbeat(tmp_path, interval=60, watch_s=0.02, on_stuck=seen.append).start()
     try:
         hb.mark("agent", 3600)
-        hb.mark("between")                          # no cap: never stuck
+        hb.mark("between")  # no cap: never stuck
         time.sleep(0.2)
         assert seen == []
         hb.mark("bench", 0.05, iteration=2)
@@ -106,7 +109,7 @@ def test_stuck_ends_the_run_as_a_crash_and_leaves_a_note_for_the_booking(tmp_pat
     exits: list = []
     signalled: list = []
     monkeypatch.setattr(component, "EXIT", exits.append)
-    monkeypatch.setattr(component, "STUCK_EXIT_S", 0.05)          # the hard exit, if the first did not end it
+    monkeypatch.setattr(component, "STUCK_EXIT_S", 0.05)  # the hard exit, if the first did not end it
     monkeypatch.setattr("arbor.execute.preflight.signal_own_server", signalled.append)
     was = {"phase": "correctness", "iteration": 7, "phase_started": 1000.0, "phase_deadline": 2500.0}
 
@@ -124,8 +127,9 @@ def test_stuck_ends_the_run_as_a_crash_and_leaves_a_note_for_the_booking(tmp_pat
 
 def test_the_next_start_books_the_stuck_iteration_and_says_why(tmp_path, monkeypatch):
     monkeypatch.setattr(component, "STUCK_EXIT_S", 0.01)
-    campaign, session, state_path = _session(tmp_path, claim={"iteration": 3, "claim_class": "B",
-                                                               "change": "fuse the norm"})
+    campaign, session, state_path = _session(
+        tmp_path, claim={"iteration": 3, "claim_class": "B", "change": "fuse the norm"}
+    )
     component.stuck(session, {"phase": "bench", "iteration": 3, "phase_started": 1000.0, "phase_deadline": 7000.0})
 
     assert master._book_unfinished(campaign, session, state_path) == 3
@@ -135,6 +139,7 @@ def test_the_next_start_books_the_stuck_iteration_and_says_why(tmp_path, monkeyp
 
 
 # ── both modes ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_a_standalone_run_has_the_heartbeat_a_host_s_run_has(tmp_path, monkeypatch):
     """Each turn on the heartbeat with its cap, standalone's own; the exit at the end; stopped with the command."""

@@ -24,11 +24,17 @@ HOSTED = {"mode": "component", "component": {"host": "h", "seconds": 3600}}
 OWNED = {"mode": "component", "component": {"host": "h", "seconds": 3600, "keeps": "campaign"}}
 
 
-@pytest.mark.parametrize("config, who", [
-    ({}, "campaign"), ({"mode": "standalone", "component": {"keeps": "host"}}, "campaign"),
-    (HOSTED, "host"), ({"mode": "component"}, "host"), (OWNED, "campaign"),
-    ({"mode": "component", "component": {"keeps": "master"}}, "host"),
-])
+@pytest.mark.parametrize(
+    "config, who",
+    [
+        ({}, "campaign"),
+        ({"mode": "standalone", "component": {"keeps": "host"}}, "campaign"),
+        (HOSTED, "host"),
+        ({"mode": "component"}, "host"),
+        (OWNED, "campaign"),
+        ({"mode": "component", "component": {"keeps": "master"}}, "host"),
+    ],
+)
 def test_who_owns_the_keeps(config, who):
     assert component.keeps_by(config) == who
     assert component.host_gates(config) is (who == "host")
@@ -48,10 +54,15 @@ def test_a_value_that_is_neither_refuses_the_start(tmp_path):
 
 def test_every_site_that_follows_the_key_asks_the_predicate():
     """A behaviour that follows who owns the KEEPs is added to ``KEEPS_SITES`` on purpose, and asks ``host_gates``."""
-    assert list(component.KEEPS_SITES) == ["the round's end", "the kept tree's check at a resume",
-                                           "a KEEP's snapshot", "the user's settings.env",
-                                           "each turn's default cap", "a pack's kernel lane",
-                                           "a start on a guessed estimate"]
+    assert list(component.KEEPS_SITES) == [
+        "the round's end",
+        "the kept tree's check at a resume",
+        "a KEEP's snapshot",
+        "the user's settings.env",
+        "each turn's default cap",
+        "a pack's kernel lane",
+        "a start on a guessed estimate",
+    ]
     for what, files in component.KEEPS_SITES.items():
         for rel in files:
             assert "host_gates(" in (ROOT / rel).read_text(encoding="utf-8"), (what, rel)
@@ -60,9 +71,11 @@ def test_every_site_that_follows_the_key_asks_the_predicate():
 def _campaign(tmp_path, config):
     script = tmp_path / "bench.sh"
     script.write_text("exit 0\n")
-    return SimpleNamespace(config={"workspace_root": "/ws", "bench_script": str(script), "docker_container": "box",
-                                   **config},
-                           config_path=str(tmp_path / "c.json"), pack=SimpleNamespace(policy={}, objective={}))
+    return SimpleNamespace(
+        config={"workspace_root": "/ws", "bench_script": str(script), "docker_container": "box", **config},
+        config_path=str(tmp_path / "c.json"),
+        pack=SimpleNamespace(policy={}, objective={}),
+    )
 
 
 def test_a_campaign_that_owns_its_keeps_ends_its_rounds_and_one_a_host_gates_does_not(tmp_path, monkeypatch):
@@ -79,11 +92,13 @@ def test_a_campaign_that_owns_its_keeps_ends_its_rounds_and_one_a_host_gates_doe
     assert rounds.hook(_campaign(tmp_path, HOSTED)) is None, "a host that gates has none, whatever the env says"
 
 
-def test_a_round_end_that_does_not_fit_the_hosts_time_stays_pending_and_the_exit_says_which_bound(tmp_path,
-                                                                                               monkeypatch):
+def test_a_round_end_that_does_not_fit_the_hosts_time_stays_pending_and_the_exit_says_which_bound(
+    tmp_path, monkeypatch
+):
     import time
 
     from arbor.state import CampaignState
+
     session = tmp_path / "s"
     session.mkdir()
     state_path = session / "state.json"
@@ -97,9 +112,17 @@ def test_a_round_end_that_does_not_fit_the_hosts_time_stays_pending_and_the_exit
     for name, reason in ((component.HANDOFF, component.HANDED_OFF), (component.DEADLINE, "deadline")):
         monkeypatch.setattr(component, "bound_of", lambda s, name=name: (time.time() + 1800, name))
         assert master._round_end(campaign, session, state_path, None) == "exit"
-        s = SimpleNamespace(campaign=campaign, session_dir=session, state_path=state_path, roll=None, comp=object(),
-                            exit_reason="done", exit_detail="", fire=lambda *a, **k: None,
-                            args=SimpleNamespace(cooldown=0))
+        s = SimpleNamespace(
+            campaign=campaign,
+            session_dir=session,
+            state_path=state_path,
+            roll=None,
+            comp=object(),
+            exit_reason="done",
+            exit_detail="",
+            fire=lambda *a, **k: None,
+            args=SimpleNamespace(cooldown=0),
+        )
         step = master.round_end(s, 3)
         assert step.kind == "exit" and s.exit_reason == reason and "pending" in s.exit_detail
     assert ran == [], "an A/B that cannot end in time is not started"
@@ -122,6 +145,7 @@ def test_the_kept_trees_check_is_the_campaigns_where_it_owns_its_keeps(tmp_path,
 
 def test_the_users_settings_apply_where_the_campaign_owns_its_keeps(tmp_path, monkeypatch):
     import arbor
+
     dropped = []
     monkeypatch.setattr(arbor, "forget_user_settings", lambda: dropped.append(1) or [])
     cfg, root, _, _ = _world(tmp_path)
@@ -164,6 +188,7 @@ def test_a_launchers_session_met_without_the_launcher_names_the_command_that_con
     import json as _json
 
     from arbor import launcher
+
     assert component.LAUNCHER_HOST == launcher.HOST_NAME
     session = tmp_path / "s"
     session.mkdir()
@@ -171,8 +196,7 @@ def test_a_launchers_session_met_without_the_launcher_names_the_command_that_con
     own = {"session_root": str(session), "docker_container": "box"}
     # A launcher's session whose block said the host gates: it may not change hands (arbor.host 2.57), so the
     # refusal is what a person meets.
-    (session / component.STATE_FILE).write_text(_json.dumps({"host": component.LAUNCHER_HOST,
-                                                             "keeps": "host"}))
+    (session / component.STATE_FILE).write_text(_json.dumps({"host": component.LAUNCHER_HOST, "keeps": "host"}))
     said = [r for r in component.refusals(own, session_dir=session) if "keeps its mode" in r]
     assert len(said) == 1 and "arbor launch --config" in said[0] and "launcher/config.json" in said[0]
     assert '"mode"' not in said[0], "the person's config is right as it is"

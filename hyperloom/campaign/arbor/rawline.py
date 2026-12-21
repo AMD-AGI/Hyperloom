@@ -10,6 +10,7 @@ files, which a hung file system never gives back: the stop or the exit the code 
 ``write`` does none of that, and ``where`` says where an error came from, read from the traceback's own frames.
 This module imports nothing of the package, so any module can import it at its top.
 """
+
 from __future__ import annotations
 
 import os
@@ -29,7 +30,7 @@ def where(exc: BaseException | None) -> str:
     for _ in range(FRAMES_READ):
         if tb is None:
             break
-        places = [*places[-(FRAMES_SHOWN - 1):], f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}"]
+        places = [*places[-(FRAMES_SHOWN - 1) :], f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}"]
         tb = tb.tb_next
     return " < ".join(reversed(places))
 

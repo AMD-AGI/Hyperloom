@@ -35,8 +35,20 @@ KV_TRACE_PATH = "/tmp/kv_trace.jsonl"
 # The ROCm stack under every framework: the env families amd-knobs.md §0 rule 1
 # greps besides the framework's own.
 STACK_ENV_PREFIXES = (
-    "AITER_", "ROCM_", "HSA_", "HIP_", "GPU_", "NCCL_", "RCCL_", "TORCH_", "PYTORCH_",
-    "TRITON_", "MIOPEN_", "ATOM_", "MORI_", "AMDGCN_",
+    "AITER_",
+    "ROCM_",
+    "HSA_",
+    "HIP_",
+    "GPU_",
+    "NCCL_",
+    "RCCL_",
+    "TORCH_",
+    "PYTORCH_",
+    "TRITON_",
+    "MIOPEN_",
+    "ATOM_",
+    "MORI_",
+    "AMDGCN_",
 )
 
 
@@ -48,8 +60,12 @@ def env_prefix(server_env: dict) -> str:
     is left off: the server takes it from the environment.
     """
     from arbor import secret_env
-    env_s = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in sorted(server_env.items())
-                     if not k.startswith("_") and secret_env.digest(v) is None)
+
+    env_s = " ".join(
+        f"{k}={shlex.quote(str(v))}"
+        for k, v in sorted(server_env.items())
+        if not k.startswith("_") and secret_env.digest(v) is None
+    )
     return f"env {env_s} " if env_s else ""
 
 
@@ -101,8 +117,14 @@ class FrameworkAdapter:
         """The server's own command line, in the foreground, flags last."""
         raise NotImplementedError
 
-    def launch_cmd(self, config: dict, server_env: dict, server_flags: str,
-                   log_path: str | None = None, pid_file: str | None = None) -> str:
+    def launch_cmd(
+        self,
+        config: dict,
+        server_env: dict,
+        server_flags: str,
+        log_path: str | None = None,
+        pid_file: str | None = None,
+    ) -> str:
         """The harness's launch: ``serve_cmd`` in the background, the arm's env in
         front of it as ``env K=V ...``, its output in ``server_log``, its PID echoed.
 
@@ -123,8 +145,11 @@ class FrameworkAdapter:
         for word in bare:
             if word not in _QUOTED:
                 _QUOTED.add(word)
-                print(f"[arbor] server_flags: quoted a bare JSON value for the shell: {word[:80]}",
-                      file=sys.stderr, flush=True)
+                print(
+                    f"[arbor] server_flags: quoted a bare JSON value for the shell: {word[:80]}",
+                    file=sys.stderr,
+                    flush=True,
+                )
         serve = f"{env_prefix(server_env)}{self.serve_cmd(config, server_flags)}"
         if pid_file is None:
             log = self.server_log if log_path is None else shlex.quote(str(log_path))
@@ -166,8 +191,11 @@ class FrameworkAdapter:
         if not gpu_ids:
             return env
         ids = [g.strip() for g in str(gpu_ids).split(",") if g.strip()]
-        return {**env, "ROCR_VISIBLE_DEVICES": ",".join(ids),
-                "HIP_VISIBLE_DEVICES": ",".join(str(k) for k in range(len(ids)))}
+        return {
+            **env,
+            "ROCR_VISIBLE_DEVICES": ",".join(ids),
+            "HIP_VISIBLE_DEVICES": ",".join(str(k) for k in range(len(ids))),
+        }
 
 
 def quote_bare_json(flags: str) -> tuple[str, list[str]]:
@@ -180,7 +208,7 @@ def quote_bare_json(flags: str) -> tuple[str, list[str]]:
     """
     out, found, i, n = [], [], 0, len(flags)
 
-    def quoted_end(k: int) -> int:      # the index after the quoted run that starts at k
+    def quoted_end(k: int) -> int:  # the index after the quoted run that starts at k
         q, k = flags[k], k + 1
         while k < n and flags[k] != q:
             k += 2 if (q == '"' and flags[k] == "\\") else 1
@@ -189,7 +217,7 @@ def quote_bare_json(flags: str) -> tuple[str, list[str]]:
     while i < n:
         c = flags[i]
         if c == "\\":
-            out.append(flags[i:i + 2])
+            out.append(flags[i : i + 2])
             i += 2
             continue
         if c in "'\"":

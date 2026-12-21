@@ -52,8 +52,10 @@ log = logging.getLogger("arbor.checkpoints")
 
 # ── writing ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _git_dir(container: str, workspace: str) -> str:
     from arbor.execute import workspace as ws
+
     return ws.git(container, workspace, _REV_PARSE, "--absolute-git-dir")
 
 
@@ -102,8 +104,12 @@ def _unchanged(previous: dict | None, objects: Path, head: str, live_sha: str) -
     last = (previous or {}).get("tree") or {}
     files = last.get("files") or {}
     last_history = (previous or {}).get("history")
-    if (last.get("head") == head and files.get("config.json") == live_sha and last_history
-            and all((objects / sha).is_file() for sha in [*files.values(), *(last_history.get("files") or {}).values()])):
+    if (
+        last.get("head") == head
+        and files.get("config.json") == live_sha
+        and last_history
+        and all((objects / sha).is_file() for sha in [*files.values(), *(last_history.get("files") or {}).values()])
+    ):
         return dict(last), dict(last_history)
     return None
 
@@ -113,10 +119,12 @@ def _refuse_secrets(texts: dict[str, bytes]) -> None:
     hits = {name: secrets_in(data.decode(_UTF8, errors=_REPLACE)) for name, data in texts.items()}
     hits = {name: h for name, h in hits.items() if h}
     if hits:
-        raise RuntimeError("the served tree holds credential-shaped values ("
-                           + "; ".join(f"{n}: {', '.join(sorted(set(h)))}" for n, h in hits.items())
-                           + "): not captured, so it cannot be restored. Take the credential out of the tree "
-                             "(pass it in the environment)")
+        raise RuntimeError(
+            "the served tree holds credential-shaped values ("
+            + "; ".join(f"{n}: {', '.join(sorted(set(h)))}" for n, h in hits.items())
+            + "): not captured, so it cannot be restored. Take the credential out of the tree "
+            "(pass it in the environment)"
+        )
 
 
 def _tree(config: dict, objects: Path, previous: dict | None) -> tuple[dict | None, dict | None]:
@@ -135,8 +143,12 @@ def _tree(config: dict, objects: Path, previous: dict | None) -> tuple[dict | No
     if same:
         return same
     root = ws.base_commit(container, workspace, config)
-    out = {"head": head, "root": root, "root_tree": ws.git(container, workspace, _REV_PARSE, f"{root}^{{tree}}"),
-           "files": {}}
+    out = {
+        "head": head,
+        "root": root,
+        "root_tree": ws.git(container, workspace, _REV_PARSE, f"{root}^{{tree}}"),
+        "files": {},
+    }
     texts = {"config.json": live}
     with _scratch(objects.parent) as tmp:
         for name, save in ((_TREE_PATCH, ws.save_landed_patch), (_SCRATCH_PATCH, ws.save_scratch_patch)):
@@ -195,8 +207,11 @@ def _dossier(campaign, session_dir: Path, arbor_root, objects: Path) -> tuple[di
     info = {"name": place.name, "path": str(place)}
     if not place.is_dir():
         return info, {}
-    files = {str(p.relative_to(place)).replace(os.sep, "/"): _put(objects, p.read_bytes())
-             for p in sorted(place.rglob("*")) if p.is_file() and "__pycache__" not in p.parts}
+    files = {
+        str(p.relative_to(place)).replace(os.sep, "/"): _put(objects, p.read_bytes())
+        for p in sorted(place.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts
+    }
     return info, files
 
 
@@ -204,36 +219,61 @@ def _fingerprint(campaign, config: dict, tree: dict | None) -> dict:
     env = config.get("server_env") or {}
     pack = getattr(campaign, _PACK_ATTR, None)
     objective = getattr(pack, "objective", None) or {}
-    return {"model_path": config.get("model_path"), "model_name": config.get("model_name"),
-            "framework": config.get("framework"), "tp": config.get("tp"), "gpu_type": config.get("gpu_type"),
-            "image": config.get("docker_image") or config.get("image"), "mode": config.get("mode", "standalone"),
-            "pack": getattr(pack, "name", None) or config.get("pack"),
-            "objective": objective.get("metric") if isinstance(objective, dict) else None,
-            "workload": {"concurrency": config.get("concurrency"), "num_prompts": config.get("num_prompts"),
-                         "isl": env.get("ISL"), "osl": env.get("OSL")},
-            "root_tree": (tree or {}).get("root_tree"),
-            "agent_model": _agent_model(config),
-            # The host and its tuning, so a checkpoint resumed or forked onto another machine can be
-            # compared with where its numbers were taken (arbor/measure/host_platform.py).
-            "platform": _platform_fingerprint()}
+    return {
+        "model_path": config.get("model_path"),
+        "model_name": config.get("model_name"),
+        "framework": config.get("framework"),
+        "tp": config.get("tp"),
+        "gpu_type": config.get("gpu_type"),
+        "image": config.get("docker_image") or config.get("image"),
+        "mode": config.get("mode", "standalone"),
+        "pack": getattr(pack, "name", None) or config.get("pack"),
+        "objective": objective.get("metric") if isinstance(objective, dict) else None,
+        "workload": {
+            "concurrency": config.get("concurrency"),
+            "num_prompts": config.get("num_prompts"),
+            "isl": env.get("ISL"),
+            "osl": env.get("OSL"),
+        },
+        "root_tree": (tree or {}).get("root_tree"),
+        "agent_model": _agent_model(config),
+        # The host and its tuning, so a checkpoint resumed or forked onto another machine can be
+        # compared with where its numbers were taken (arbor/measure/host_platform.py).
+        "platform": _platform_fingerprint(),
+    }
 
 
 def _platform_fingerprint() -> dict:
     """The host fields worth comparing across machines; the whole record is in platform.json."""
     from arbor.measure import host_platform as platform
+
     p = platform.current()
     if p.get("status") != "ok":
         return {"status": p.get("status")}
     # The driver stands beside the kernel, and the host's card count beside its sockets and NUMA
     # nodes: a checkpoint forked onto a node on another driver, or with half the cards, is as far
     # from where its numbers were taken as one on another kernel.
-    return {k: p.get(k) for k in ("host", "cpu", "smt", "sockets", "numa_nodes", "nps",
-                                  "governor", "boost", "kernel", "amdgpu_driver",
-                                  "amdgpu_host_count")}
+    return {
+        k: p.get(k)
+        for k in (
+            "host",
+            "cpu",
+            "smt",
+            "sockets",
+            "numa_nodes",
+            "nps",
+            "governor",
+            "boost",
+            "kernel",
+            "amdgpu_driver",
+            "amdgpu_host_count",
+        )
+    }
 
 
 def _agent_model(config: dict) -> str | None:
     from arbor.policy import prompts
+
     return prompts.agent_model(config)
 
 
@@ -271,8 +311,11 @@ def _session_into(doc: dict, session_dir: Path, objects: Path) -> None:
             doc["logs"][fname] = {"bytes": path.stat().st_size}
     landed = session_dir / packages.FILES
     if landed.is_dir():
-        doc["packages"] = {str(p.relative_to(landed)).replace(os.sep, "/"): _put(objects, p.read_bytes())
-                           for p in sorted(landed.rglob("*")) if p.is_file()}
+        doc["packages"] = {
+            str(p.relative_to(landed)).replace(os.sep, "/"): _put(objects, p.read_bytes())
+            for p in sorted(landed.rglob("*"))
+            if p.is_file()
+        }
     iters = [int(p.name[5:]) for p in session_dir.glob("iter_*") if p.name[5:].isdigit()]
     doc["iter_max"] = max(iters) if iters else 0
 
@@ -285,8 +328,11 @@ def _tree_into(doc: dict, config: dict, objects: Path, previous, iteration: int)
     except Exception as exc:  # the state is still worth keeping; a restore refuses a treeless one
         log.debug("the tree was not captured for a checkpoint", exc_info=True)
         doc["tree"], doc["history"], doc["tree_error"] = None, None, str(exc)[:500]
-        print(f"[arbor] checkpoint after iteration {iteration}: the tree is not captured ({doc['tree_error']})",
-              file=sys.stderr, flush=True)
+        print(
+            f"[arbor] checkpoint after iteration {iteration}: the tree is not captured ({doc['tree_error']})",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _provenance_into(doc: dict, of: Of, objects: Path) -> None:
@@ -313,11 +359,22 @@ def _named(base: Path, name: str, doc: dict, reason: str) -> None:
     if named.exists():
         old = json.loads(named.read_text(encoding=_UTF8))
         if old.get("id") != doc["id"]:
-            raise Refused(f"the name {name!r} is taken by checkpoint {int(old.get('checkpoint', 0)):04d} "
-                          f"({old.get('id', '')[:19]}); names are never moved")
+            raise Refused(
+                f"the name {name!r} is taken by checkpoint {int(old.get('checkpoint', 0)):04d} "
+                f"({old.get('id', '')[:19]}); names are never moved"
+            )
     else:
-        _write_json(named, {"name": name, "checkpoint": doc["iteration"], "id": doc["id"], "at": doc["at"],
-                            "reason": reason, "manifest": doc})
+        _write_json(
+            named,
+            {
+                "name": name,
+                "checkpoint": doc["iteration"],
+                "id": doc["id"],
+                "at": doc["at"],
+                "reason": reason,
+                "manifest": doc,
+            },
+        )
 
 
 def write(of: Of, iteration: int, name: str | None = None, reason: str = "", tree_from: dict | None = None) -> Path:
@@ -332,13 +389,19 @@ def write(of: Of, iteration: int, name: str | None = None, reason: str = "", tre
     objects = base / OBJECTS
     objects.mkdir(parents=True, exist_ok=True)
     if name is not None and (not NAME.match(name) or name == _LATEST or name.isdigit()):
-        raise Refused(f"a checkpoint's name is letters, digits, '.', '_' and '-', not all digits, not 'latest': "
-                      f"{name!r}")
+        raise Refused(
+            f"a checkpoint's name is letters, digits, '.', '_' and '-', not all digits, not 'latest': {name!r}"
+        )
     previous = load(session_dir)
-    doc = {"schema": SCHEMA, "session_format": version.INTERFACES["session"], "iteration": int(iteration),
-           "at": time.strftime(_ISO_UTC, time.gmtime()),
-           "arbor": {"version": version.VERSION, "git": version.git_describe()},
-           "state": {}, "logs": {}}
+    doc = {
+        "schema": SCHEMA,
+        "session_format": version.INTERFACES["session"],
+        "iteration": int(iteration),
+        "at": time.strftime(_ISO_UTC, time.gmtime()),
+        "arbor": {"version": version.VERSION, "git": version.git_describe()},
+        "state": {},
+        "logs": {},
+    }
     if reason:
         doc["reason"] = reason
     _session_into(doc, session_dir, objects)

@@ -28,7 +28,7 @@ def prepare(slot: Slot, base: dict, label: str) -> str:
         if not ok:
             raise RuntimeError(f"the base does not apply in slot {slot.name}: {err}")
     cfg = base.get("config") or {}
-    env = component.strip_masks(cfg.get("server_env") or {})       # the slot's gpu_ids set its cards
+    env = component.strip_masks(cfg.get("server_env") or {})  # the slot's gpu_ids set its cards
     ws.write_workspace_config(c, root, env, cfg.get("server_flags") or "")
     return ws.commit(c, root, f"{BASE_PREFIX} {label}")
 
@@ -51,6 +51,7 @@ def workspace_kept(slot: Slot, base_commit: str, config: dict, out: Path, sessio
     head, left = ws.git(c, root, _REV_PARSE, _HEAD), None
     if session_dir is not None:
         from arbor.execute import kept
+
         point = kept.load(session_dir)
         if point is None:
             return None
@@ -62,12 +63,25 @@ def workspace_kept(slot: Slot, base_commit: str, config: dict, out: Path, sessio
     before = ws.config_at(c, root, base_commit) or {}
     after = ws.config_at(c, root, head) or {}
     from arbor.execute.flagsets import flags_from_workspace
+
     if not out.read_bytes().strip() and flags_from_workspace(before) == flags_from_workspace(after):
-        out.unlink()                # no file, no addition (a run's records once read an empty one as one)
-        return {"patch": None, "base_config": before, "config": after, "head": head, "base": base_commit,
-                **({"left": left} if left else {})}
-    return {"patch": str(out), "base_config": before, "config": after, "head": head, "base": base_commit,
-            **({"left": left} if left else {})}
+        out.unlink()  # no file, no addition (a run's records once read an empty one as one)
+        return {
+            "patch": None,
+            "base_config": before,
+            "config": after,
+            "head": head,
+            "base": base_commit,
+            **({"left": left} if left else {}),
+        }
+    return {
+        "patch": str(out),
+        "base_config": before,
+        "config": after,
+        "head": head,
+        "base": base_commit,
+        **({"left": left} if left else {}),
+    }
 
 
 def addition(slot: Slot, base_commit: str, config: dict, out: Path, session_dir=None) -> dict | None:
@@ -93,4 +107,5 @@ def stop_server(container: str, gpu_ids: list[int] | None) -> None:
     if not container or container == ws.HOST:
         return
     from arbor.execute.preflight import stop_server as stop_it
+
     stop_it(container, gpu_ids=gpu_ids)

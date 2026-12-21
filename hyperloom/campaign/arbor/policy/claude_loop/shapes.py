@@ -18,6 +18,7 @@ from arbor.policy.claude_loop.values import _DEFAULT_THRESHOLD_REL
 
 # ── What the booking functions take ─────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _Pass:
     """The iteration at hand, for the functions that book it: the campaign's state, its config, the container it
@@ -102,6 +103,7 @@ class _Rejected:
 
 
 # ── What the turn's functions take ──────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class _Asks:
@@ -198,6 +200,7 @@ class _Turn:
 
 
 # ── What the iteration's stages take ────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class _Iter:
@@ -364,6 +367,7 @@ class _Benched:
 
 # ── What the judge's functions take ─────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _Work:
     """Where the iteration worked and what its turn said, for the judge (``_finalize_iteration``) and the switch
@@ -513,6 +517,7 @@ _BUILT_IN_FORM = _CriticForm()
 
 # ── What the host's bench steps take ────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _BenchPlace:
     """Where the host's bench runs and writes (``_host_bench_steps``): the server's port; the iteration's directory,
@@ -589,8 +594,9 @@ class _Owes:
 
     def left(self) -> list[dict]:
         """The owed skills the turn could use and has not used, so far."""
-        return [e for e in self.entries
-                if self.due(e) and e["skill"] not in self.missing and not _owed.pays(e, self.calls)]
+        return [
+            e for e in self.entries if self.due(e) and e["skill"] not in self.missing and not _owed.pays(e, self.calls)
+        ]
 
     def costs(self, entry: dict) -> bool:
         """Whether leaving this skill unused refuses the turn's change."""

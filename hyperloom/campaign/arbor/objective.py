@@ -67,7 +67,7 @@ KNOWN = {
     "p50_interactivity": (_MAXIMIZE, _PER_USER),
     "p90_interactivity": (_MAXIMIZE, _PER_USER),
     "total_throughput": (_MAXIMIZE, _PER_GPU),
-    "total_token_throughput": (_MAXIMIZE, _PER_GPU),   # an AgentX host's name for it (MB --agentx-objective)
+    "total_token_throughput": (_MAXIMIZE, _PER_GPU),  # an AgentX host's name for it (MB --agentx-objective)
     "output_throughput": (_MAXIMIZE, _PER_GPU),
     "request_error_rate": (_MINIMIZE, "%"),
     # What the serving pack's bench reads of the cards while the measured replay runs
@@ -84,13 +84,26 @@ KNOWN = {
 }
 #: The metrics only the serving pack's power sampler writes (packs/serving/validator/power.py).
 #: Naming one in a guard asks for a reading the bench makes only with POWER_SAMPLE=1.
-POWER_KEYS = ("avg_power_w", "peak_power_w", "total_power_w", "energy_kwh",
-              "j_per_output_token", "ppt_limited_pct", "gpu_idle_pct")
+POWER_KEYS = (
+    "avg_power_w",
+    "peak_power_w",
+    "total_power_w",
+    "energy_kwh",
+    "j_per_output_token",
+    "ppt_limited_pct",
+    "gpu_idle_pct",
+)
 #: The forms ``opt_objective`` takes, for ``version --json``.
 FORMS = ("text", "structured")
 #: The second-axis keys the guards replace.
-_SECONDARY = ("secondary_metric", "secondary_direction", "secondary_noise_band_pct", "secondary_threshold_rel",
-              "secondary_regression_cap_pct", "secondary_exchange_rate")
+_SECONDARY = (
+    "secondary_metric",
+    "secondary_direction",
+    "secondary_noise_band_pct",
+    "secondary_threshold_rel",
+    "secondary_regression_cap_pct",
+    "secondary_exchange_rate",
+)
 #: Names a person writes, as ``resolve`` normalizes them. "P50 interactivity" is the host's axis, the end-to-end one;
 #: the decode-only one is "P50 TPOT interactivity", or its key written as it is.
 NAMES = {
@@ -135,8 +148,9 @@ def structured(spec: dict) -> dict:
     what is wrong."""
     unknown = set(spec) - {"metric", "direction", "bar_pct", "guards"}
     if unknown:
-        raise ValueError(f"opt_objective: unknown key(s) {sorted(unknown)}; it takes metric, direction, bar_pct, "
-                         f"guards")
+        raise ValueError(
+            f"opt_objective: unknown key(s) {sorted(unknown)}; it takes metric, direction, bar_pct, guards"
+        )
     if not isinstance(spec.get("metric"), str) or not spec["metric"].strip():
         raise ValueError("opt_objective: metric is missing")
     text = spec["metric"] + (f":{spec['direction']}" if spec.get("direction") else "")
@@ -161,8 +175,13 @@ def structured(spec: dict) -> dict:
             guards.append(cap)
         else:
             guards.append({"metric": key, "direction": gdir, "band_pct": _number(g, "band_pct", f"the guard on {key}")})
-    return {"metric": metric, "direction": direction, "unit": unit, "bar_pct": _number(spec, "bar_pct", "the"),
-            "guards": guards}
+    return {
+        "metric": metric,
+        "direction": direction,
+        "unit": unit,
+        "bar_pct": _number(spec, "bar_pct", "the"),
+        "guards": guards,
+    }
 
 
 def resolve(text: str) -> tuple[str, str, str]:
@@ -180,10 +199,20 @@ def resolve(text: str) -> tuple[str, str, str]:
         return key, direction or KNOWN[key][0], KNOWN[key][1]
     if direction and _KEY.fullmatch(key):
         return key, direction, ""
-    names = ", ".join(f'"{n}"' for n in ("P50 interactivity", "P90 interactivity", "P50 TPOT interactivity",
-                                          "total throughput", "output throughput"))
-    raise ValueError(f"opt_objective {text!r} is not a metric Arbor knows: name one of {names}, write a key "
-                     f"({', '.join(KNOWN)}), or a key the bench writes with its direction (\"tpot_p50:min\")")
+    names = ", ".join(
+        f'"{n}"'
+        for n in (
+            "P50 interactivity",
+            "P90 interactivity",
+            "P50 TPOT interactivity",
+            "total throughput",
+            "output throughput",
+        )
+    )
+    raise ValueError(
+        f"opt_objective {text!r} is not a metric Arbor knows: name one of {names}, write a key "
+        f'({", ".join(KNOWN)}), or a key the bench writes with its direction ("tpot_p50:min")'
+    )
 
 
 def apply(objective: dict, asked_for: str | dict) -> dict:
@@ -217,11 +246,17 @@ def effective(campaign) -> dict:
     obj = campaign.pack.objective
     over = obj.get("opt_objective") or {}
     meas = obj.get("measurement") or {}
-    return {"metric": obj.get("metric"), "direction": obj.get("direction"), "unit": obj.get("unit", ""),
-            "secondary_metric": meas.get("secondary_metric"),
-            "threshold_rel": meas.get("threshold_rel"), "guards": meas.get("guards") or [],
-            "source": CONFIG_KEY if over else "pack", "asked": over.get("asked", ""),
-            "pack_metric": over.get("pack_metric", obj.get("metric"))}
+    return {
+        "metric": obj.get("metric"),
+        "direction": obj.get("direction"),
+        "unit": obj.get("unit", ""),
+        "secondary_metric": meas.get("secondary_metric"),
+        "threshold_rel": meas.get("threshold_rel"),
+        "guards": meas.get("guards") or [],
+        "source": CONFIG_KEY if over else "pack",
+        "asked": over.get("asked", ""),
+        "pack_metric": over.get("pack_metric", obj.get("metric")),
+    }
 
 
 def load(session_dir) -> dict | None:
@@ -240,11 +275,18 @@ def problem(campaign, session_dir) -> str | None:
     now = effective(campaign)
     if old and (old.get("metric"), old.get("direction")) != (now["metric"], now["direction"]):
         asked_then = old.get("asked")
-        how = (f"the config's opt_objective {json.dumps(asked_then)}" if isinstance(asked_then, dict)
-               else f'--opt-objective "{asked_then}"' if asked_then else "no --opt-objective")
-        return (f"this session optimizes {old.get('metric')} ({old.get('direction')}), not {now['metric']} "
-                f"({now['direction']}): its bars mean nothing for another metric. Resume it with {how}, or start a "
-                f"new session")
+        how = (
+            f"the config's opt_objective {json.dumps(asked_then)}"
+            if isinstance(asked_then, dict)
+            else f'--opt-objective "{asked_then}"'
+            if asked_then
+            else "no --opt-objective"
+        )
+        return (
+            f"this session optimizes {old.get('metric')} ({old.get('direction')}), not {now['metric']} "
+            f"({now['direction']}): its bars mean nothing for another metric. Resume it with {how}, or start a "
+            f"new session"
+        )
     return None
 
 

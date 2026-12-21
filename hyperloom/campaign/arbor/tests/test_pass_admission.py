@@ -30,12 +30,24 @@ def _session(tmp_path, iteration=0, best=None, **kw) -> SimpleNamespace:
     session.mkdir(exist_ok=True)
     state = CampaignState(iteration=iteration, best_metric=best)
     state.save(session / "session.json")
-    return SimpleNamespace(session_dir=session, state_path=session / "session.json", map_set=lambda: None,
-                           exit_reason="done", exit_detail="", comp=None, fire=lambda *a, **k: None,
-                           args=SimpleNamespace(max_iters=kw.get("max_iters", 0)),
-                           start_time=kw.get("start", time.time()), clock=kw.get("clock", time.time),
-                           time_budget=kw.get("budget"), campaign=SimpleNamespace(config={}), roll=None,
-                           target=lambda: kw.get("target"), direction="max", unit="tok/s")
+    return SimpleNamespace(
+        session_dir=session,
+        state_path=session / "session.json",
+        map_set=lambda: None,
+        exit_reason="done",
+        exit_detail="",
+        comp=None,
+        fire=lambda *a, **k: None,
+        args=SimpleNamespace(max_iters=kw.get("max_iters", 0)),
+        start_time=kw.get("start", time.time()),
+        clock=kw.get("clock", time.time),
+        time_budget=kw.get("budget"),
+        campaign=SimpleNamespace(config={}),
+        roll=None,
+        target=lambda: kw.get("target"),
+        direction="max",
+        unit="tok/s",
+    )
 
 
 def _ask(session, signal: str) -> None:
@@ -56,8 +68,11 @@ def _a_fixed_pack(monkeypatch):
     monkeypatch.setattr(master.passes, "_next_kind", lambda s, state: None)
 
 
-@pytest.mark.parametrize("asked", [c for n in range(1, len(LADDER) + 1) for c in itertools.combinations(LADDER, n)],
-                         ids=lambda c: "+".join(c))
+@pytest.mark.parametrize(
+    "asked",
+    [c for n in range(1, len(LADDER) + 1) for c in itertools.combinations(LADDER, n)],
+    ids=lambda c: "+".join(c),
+)
 def test_the_first_signal_in_the_ladder_ends_the_run_whatever_else_is_asked(tmp_path, asked):
     s = _session(tmp_path)
     for signal in asked:
@@ -121,10 +136,24 @@ def test_a_target_reached_with_a_round_ab_opens_the_round_end_instead(tmp_path, 
 def test_a_session_s_time_left_is_read_on_its_own_clock(tmp_path):
     """``Session.time_left``: the time budget's end less the session's clock; None with no budget and no host."""
     now = 1_800_000_000.0
-    s = master.Session(args=SimpleNamespace(max_iters=0), held={}, config_path="c", arbor_root="r", campaign=None,
-                       session_dir=tmp_path, state_path=tmp_path / "session.json", roll=None, comp=None,
-                       start_time=now - 600, metric_name="tput", config_target=None, direction="max",
-                       time_budget=30, unit="tok/s", clock=lambda: now)
+    s = master.Session(
+        args=SimpleNamespace(max_iters=0),
+        held={},
+        config_path="c",
+        arbor_root="r",
+        campaign=None,
+        session_dir=tmp_path,
+        state_path=tmp_path / "session.json",
+        roll=None,
+        comp=None,
+        start_time=now - 600,
+        metric_name="tput",
+        config_target=None,
+        direction="max",
+        time_budget=30,
+        unit="tok/s",
+        clock=lambda: now,
+    )
     assert s.time_left() == 1200.0
     s.time_budget = None
     assert s.time_left() is None

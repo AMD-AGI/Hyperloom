@@ -30,9 +30,16 @@ REBASE_BAR = next(iter(sorted(REPO.glob("scripts/*/rebase_bar.py"))), None)
 
 def _rebase(old, new, old_sec, new_sec, node="gpu-13", job="105"):
     rel = f" ({100 * (new / old - 1):+.2f}%)" if old else ""
-    return {"iteration": 22, "decision": "REBASELINE", "metric": new, "secondary": new_sec,
-            "change": (f"bar rebased on {node} (job {job}): {old} -> {new}{rel}, "
-                       f"p90_interactivity {old_sec} -> {new_sec}; 2 cold replays of the current tree")}
+    return {
+        "iteration": 22,
+        "decision": "REBASELINE",
+        "metric": new,
+        "secondary": new_sec,
+        "change": (
+            f"bar rebased on {node} (job {job}): {old} -> {new}{rel}, "
+            f"p90_interactivity {old_sec} -> {new_sec}; 2 cold replays of the current tree"
+        ),
+    }
 
 
 #: A KEEP, then the bar measured again on a slower node (the metric, the secondary), twice.
@@ -64,9 +71,14 @@ def test_a_slower_node_does_not_move_the_bar_on_the_first_scale():
 
 
 def test_explicit_fields_win_and_a_missing_previous_bar_is_a_unit_step():
-    lesson = {"decision": "REBASELINE", "metric": 80.0, "secondary": 40.0,
-              "bar_before": 100.0, "secondary_before": None,
-              "change": "bar rebased on x (job 1): 999 -> 1 , p90 7 -> 1;"}
+    lesson = {
+        "decision": "REBASELINE",
+        "metric": 80.0,
+        "secondary": 40.0,
+        "bar_before": 100.0,
+        "secondary_before": None,
+        "change": "bar rebased on x (job 1): 999 -> 1 , p90 7 -> 1;",
+    }
     assert rebaseline.steps(lesson) == (pytest.approx(1.25), 1.0)
     assert rebaseline.steps(_rebase(None, 70.0, None, 60.0)) == (1.0, 1.0)
     assert rebaseline.current([]) == (1.0, 1.0)
@@ -99,26 +111,46 @@ def test_the_target_is_checked_on_the_first_scale():
     assert _best_text(SimpleNamespace(best_metric=12.0, lessons=[]), "u") == "best=12.0 u"
 
 
-@pytest.mark.skipif(REBASE_BAR is None,
-                    reason="rebase_bar.py, the rolling chunks' rebase, is not in this checkout")
+@pytest.mark.skipif(REBASE_BAR is None, reason="rebase_bar.py, the rolling chunks' rebase, is not in this checkout")
 def test_rebase_bar_apply_records_the_step(tmp_path):
     session = tmp_path / "session"
     session.mkdir()
-    (session / "session.json").write_text(json.dumps({
-        "iteration": 22, "tier": "code", "best_metric": K2,
-        "best_secondary": K2_SEC, "secondary_name": "p90_interactivity",
-        "lessons": CHAIN[:3]}))
+    (session / "session.json").write_text(
+        json.dumps(
+            {
+                "iteration": 22,
+                "tier": "code",
+                "best_metric": K2,
+                "best_secondary": K2_SEC,
+                "secondary_name": "p90_interactivity",
+                "lessons": CHAIN[:3],
+            }
+        )
+    )
     record = tmp_path / "bar.json"
-    record.write_text(json.dumps({
-        "mean": R2, "mean_secondary": R2_SEC, "node": "gpu-13", "job": "105",
-        "runs": [161.5, 162.5], "relative_spread": 0.006, "env_from": "workspace_config.json",
-        "landed": {}}))
-    p = subprocess.run([sys.executable, str(REBASE_BAR),
-                        "apply", "--session", str(session), "--record", str(record)],
-                       capture_output=True, text=True, cwd=tmp_path)
+    record.write_text(
+        json.dumps(
+            {
+                "mean": R2,
+                "mean_secondary": R2_SEC,
+                "node": "gpu-13",
+                "job": "105",
+                "runs": [161.5, 162.5],
+                "relative_spread": 0.006,
+                "env_from": "workspace_config.json",
+                "landed": {},
+            }
+        )
+    )
+    p = subprocess.run(
+        [sys.executable, str(REBASE_BAR), "apply", "--session", str(session), "--record", str(record)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
     assert p.returncode == 0, p.stdout + p.stderr
     s = json.loads((session / "session.json").read_text())
-    assert s["best_metric"] == R2                     # the gate grades on this node
+    assert s["best_metric"] == R2  # the gate grades on this node
     lesson = s["lessons"][-1]
     assert lesson["decision"] == "REBASELINE" and lesson["bar_before"] == K2
     first_bar = K2 * rebaseline.scales(CHAIN[:3])[-1][0]
@@ -129,8 +161,7 @@ def test_rebase_bar_apply_records_the_step(tmp_path):
     assert rebaseline.current(s["lessons"]) == pytest.approx(rebaseline.current(CHAIN[:4]))
 
 
-@pytest.mark.skipif(REBASE_BAR is None,
-                    reason="rebase_bar.py, the rolling chunks' rebase, is not in this checkout")
+@pytest.mark.skipif(REBASE_BAR is None, reason="rebase_bar.py, the rolling chunks' rebase, is not in this checkout")
 @pytest.mark.parametrize("warmup, runs", [(1, [181.0, 182.0]), (0, [170.0, 181.0])])
 def test_rebase_bar_measure_leaves_out_the_containers_first_replay(tmp_path, monkeypatch, warmup, runs):
     # A bar on a fresh node reads low on the container's first replay (here 170 against 181).
@@ -147,8 +178,9 @@ def test_rebase_bar_measure_leaves_out_the_containers_first_replay(tmp_path, mon
         return sessions / path.removeprefix("/workspace/sessions/")
 
     def bench(container, cfg, script, env):
-        host(env["BENCH_OUTPUT"]).write_text(json.dumps(
-            {"status": "ok", "output_throughput": next(served), "p90_interactivity": 46.0}))
+        host(env["BENCH_OUTPUT"]).write_text(
+            json.dumps({"status": "ok", "output_throughput": next(served), "p90_interactivity": 46.0})
+        )
         return 0
 
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -157,8 +189,16 @@ def test_rebase_bar_measure_leaves_out_the_containers_first_replay(tmp_path, mon
     monkeypatch.setattr(rb, "dexec", lambda c, cmd: host(cmd.split()[-1]).mkdir(parents=True, exist_ok=True))
     monkeypatch.setattr(rb, "run_script", bench)
     out = tmp_path / "bar.json"
-    a = SimpleNamespace(container="arbor_c", config=str(config), session=str(sessions / "s"),
-                        sessions=str(sessions), tag="camp", replays=2, warmup=warmup, out=str(out))
+    a = SimpleNamespace(
+        container="arbor_c",
+        config=str(config),
+        session=str(sessions / "s"),
+        sessions=str(sessions),
+        tag="camp",
+        replays=2,
+        warmup=warmup,
+        out=str(out),
+    )
     assert rb.measure(a) == 0
     rec = json.loads(out.read_text())
     assert rec["runs"] == runs and rec["mean"] == pytest.approx(sum(runs) / 2)
@@ -177,21 +217,26 @@ def _map(root: Path, dirs, scope: str = "campaign") -> None:
 
 def test_rebasing_needs_a_dossier_and_its_directions(tmp_path):
     from arbor.tests.test_directions import _campaign
+
     c = _campaign(tmp_path)
     yes, why = rebaseline.applies(c)
-    assert not yes and "no directions" in why                       # no map yet
+    assert not yes and "no directions" in why  # no map yet
     _map(tmp_path, [])
-    assert rebaseline.applies(c)[0] is False                        # a map without directions
+    assert rebaseline.applies(c)[0] is False  # a map without directions
     _map(tmp_path, DIRECTION)
     assert rebaseline.applies(c) == (True, "1 direction(s) from the dossier")
-    for no_dossier in (_campaign(tmp_path, skills=()), _campaign(tmp_path, kind="document"),
-                       _campaign(tmp_path, policy={"map_rounds": 0})):
+    for no_dossier in (
+        _campaign(tmp_path, skills=()),
+        _campaign(tmp_path, kind="document"),
+        _campaign(tmp_path, policy={"map_rounds": 0}),
+    ):
         yes, why = rebaseline.applies(no_dossier)
         assert not yes and why.startswith("no dossier")
 
 
 def test_a_lanes_seeded_map_rebases_whatever_its_pack(tmp_path):
     from arbor.tests.test_directions import _campaign
+
     _map(tmp_path, DIRECTION, scope="lane")
     assert rebaseline.applies(_campaign(tmp_path, skills=()))[0] is True
     _map(tmp_path, [], scope="lane")
@@ -200,6 +245,7 @@ def test_a_lanes_seeded_map_rebases_whatever_its_pack(tmp_path):
 
 def test_an_unreadable_map_does_not_rebase_and_is_left_alone(tmp_path):
     from arbor.tests.test_directions import _campaign
+
     (tmp_path / "directions.json").write_text("{not json")
     yes, why = rebaseline.applies(_campaign(tmp_path))
     assert not yes and "cannot be read" in why
@@ -208,6 +254,7 @@ def test_an_unreadable_map_does_not_rebase_and_is_left_alone(tmp_path):
 
 def test_the_session_given_is_the_one_read(tmp_path):
     from arbor.tests.test_directions import _campaign
+
     other = tmp_path / "chunk-session"
     other.mkdir()
     _map(other, DIRECTION)

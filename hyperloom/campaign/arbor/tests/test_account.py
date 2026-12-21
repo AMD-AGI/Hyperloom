@@ -39,23 +39,31 @@ def _assistant(*blocks, model: str = "main-model", parent=None) -> Msg:
 def test_a_turn_s_account_is_every_text_block_in_order_and_nothing_of_its_tools():
     said = account.Said("agent")
     for message in (
-            Msg(subtype="init", data={"session_id": "sess-1", "claude_code_version": "9.9.9"}),
-            _assistant(_text("I take m-admission now: the lane's item waits on a node."), _call()),
-            Msg(content=[Msg(tool_use_id="t1", content="a long listing " * 50)], parent_tool_use_id=None),  # a result
-            _assistant(_text("a reader's report"), model="small-model", parent="tool-7"),              # a sub-agent
-            _assistant(_text("   ")),                                                             # nothing said
-            Msg(content=[_text("API Error: could not connect")], model=account.SYNTHETIC_MODEL,
-                parent_tool_use_id=None),                                              # the CLI's word, not the agent's
-            _assistant(_call("Read"), _text("The gate cleared the bar.\nDONE: m-admission, --max-num-seqs 32"))):
+        Msg(subtype="init", data={"session_id": "sess-1", "claude_code_version": "9.9.9"}),
+        _assistant(_text("I take m-admission now: the lane's item waits on a node."), _call()),
+        Msg(content=[Msg(tool_use_id="t1", content="a long listing " * 50)], parent_tool_use_id=None),  # a result
+        _assistant(_text("a reader's report"), model="small-model", parent="tool-7"),  # a sub-agent
+        _assistant(_text("   ")),  # nothing said
+        Msg(
+            content=[_text("API Error: could not connect")], model=account.SYNTHETIC_MODEL, parent_tool_use_id=None
+        ),  # the CLI's word, not the agent's
+        _assistant(_call("Read"), _text("The gate cleared the bar.\nDONE: m-admission, --max-num-seqs 32")),
+    ):
         said.saw(message)
 
     # The CLI's own words arrive as a user's message with a text block, and name no model: not the agent's.
-    said.saw(Msg(content=[_text("Your response above was cut off mid-stream. Resume directly from where it stops.")],
-                 parent_tool_use_id=None))
+    said.saw(
+        Msg(
+            content=[_text("Your response above was cut off mid-stream. Resume directly from where it stops.")],
+            parent_tool_use_id=None,
+        )
+    )
     rec = said.record(iteration=29, starts=1, end=account.End(account.DONE), now=said.began + 61.25)
     assert [b["text"] for b in rec["blocks"]] == [
-        "I take m-admission now: the lane's item waits on a node.", "a reader's report",
-        "The gate cleared the bar.\nDONE: m-admission, --max-num-seqs 32"]
+        "I take m-admission now: the lane's item waits on a node.",
+        "a reader's report",
+        "The gate cleared the bar.\nDONE: m-admission, --max-num-seqs 32",
+    ]
     assert [b.get("sub", False) for b in rec["blocks"]] == [False, True, False]
     assert rec["tool_calls"] == 2 and rec["model"] == "main-model" and rec["sessions"] == ["sess-1"]
     assert rec["turn"] == "agent" and rec["iteration"] == 29 and rec["ended"] == "done" and rec["seconds"] == 61.2
@@ -117,13 +125,18 @@ def test_the_turn_loop_writes_a_line_a_turn_however_the_turn_ends(tmp_path, monk
     async def cut():
         with pytest.raises(asyncio.CancelledError):
             await claude_loop._run_claude("cut", str(tmp_path), [], label="bench")
+
     asyncio.run(cut())
-    with turn_metrics.metered(tmp_path):                       # a turn outside an iteration: a trigger skill's
+    with turn_metrics.metered(tmp_path):  # a turn outside an iteration: a trigger skill's
         assert asyncio.run(claude_loop._run_claude("go", str(tmp_path), [], label="trigger:worker-summary")) == "done"
 
     lines = account.read(tmp_path)
     assert [(r["turn"], r["iteration"], r["ended"]) for r in lines] == [
-        ("critic", 7, "done"), ("agent", 7, "error"), ("bench", 7, "cut"), ("trigger:worker-summary", None, "done")]
+        ("critic", 7, "done"),
+        ("agent", 7, "error"),
+        ("bench", 7, "cut"),
+        ("trigger:worker-summary", None, "done"),
+    ]
     assert lines[0]["blocks"][-1]["text"].endswith("as the claim says"), "an uphold's reason is in the session"
     assert lines[1]["error"] == "RuntimeError: the turn broke" and len(lines[1]["blocks"]) == 1
     assert all(interface.check_record("account", r) == [] for r in lines)
@@ -149,7 +162,7 @@ def test_a_character_that_cannot_be_encoded_costs_the_turn_one_escape_and_not_it
     said.saw(_assistant(_text("the reading stands \ud83d and the gate holds")))
     assert account.write(tmp_path, said.record(3, 1, account.End(account.DONE))) is True
     assert capsys.readouterr().err == ""
-    raw = (tmp_path / account.FILE).read_bytes().decode("utf-8")              # the file is valid UTF-8
+    raw = (tmp_path / account.FILE).read_bytes().decode("utf-8")  # the file is valid UTF-8
     (rec,) = account.read(tmp_path)
     assert rec["turn"] == "critic" and "the gate holds" in rec["blocks"][0]["text"] and "\\ud83d" in raw
 
@@ -174,7 +187,7 @@ def test_a_bench_turn_the_harness_ends_with_its_work_done_is_done_by_the_harness
         meter.start()
         meter.saw(_assistant(_text("The bench runs; I wait for its output.")))
         done.write_text("{}")
-        await asyncio.sleep(60)                               # an agent whose wait never ends
+        await asyncio.sleep(60)  # an agent whose wait never ends
         return "never"
 
     monkeypatch.setattr(claude_loop.turn, "_run_claude_once", once)
@@ -182,19 +195,24 @@ def test_a_bench_turn_the_harness_ends_with_its_work_done_is_done_by_the_harness
 
     async def bench():
         watch = claude_loop._Watch(done=done, floor_minutes=None, bench_dir=None, company=None)
-        return await claude_loop._until_done(claude_loop._run_claude("go", str(tmp_path), [], label="bench"),
-                                             watch, since=0.0, grace=0.05)
+        return await claude_loop._until_done(
+            claude_loop._run_claude("go", str(tmp_path), [], label="bench"), watch, since=0.0, grace=0.05
+        )
+
     assert "the harness ended this turn" in asyncio.run(bench())
 
     async def capped():
         await asyncio.wait_for(claude_loop._run_claude("go", str(tmp_path), [], label="agent"), timeout=0.05)
+
     done.unlink()
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(capped())
 
     lines = account.read(tmp_path)
-    assert [(r["turn"], r["ended"], r.get("by")) for r in lines] == [("bench", "done", "harness"),
-                                                                     ("agent", "cut", None)]
+    assert [(r["turn"], r["ended"], r.get("by")) for r in lines] == [
+        ("bench", "done", "harness"),
+        ("agent", "cut", None),
+    ]
     assert all(interface.check_record("account", r) == [] for r in lines)
     assert turn_metrics._HARNESS_ENDS is None, "the note is the turn's, and is gone with it"
 
@@ -257,4 +275,3 @@ def test_a_file_that_ends_in_half_a_line_does_not_cost_the_next_turn_its_line(tm
     assert [r["turn"] for r in account.read(tmp_path)] == ["agent", "critic"], "the fragment is passed over alone"
     assert account.write(tmp_path, second) and len(account.read(tmp_path)) == 3
     assert path.read_text().count("\n\n") == 0, "no newline is added to a file that ends in one"
-

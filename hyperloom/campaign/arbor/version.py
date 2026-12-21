@@ -76,14 +76,39 @@ VERSION = "0.11.0.dev0"
 #: that moves gets a line of its own).
 _PACK_INTERFACE = _ROLES_INTERFACE = 3
 #: Each interface's version. Raise one when it changes in a way a caller written for the old one would break on.
-INTERFACES: dict[str, int] = {"cli": 18, "pack": _PACK_INTERFACE, "component": 7, "roles": _ROLES_INTERFACE,
-                              "session": 2}
+INTERFACES: dict[str, int] = {
+    "cli": 18,
+    "pack": _PACK_INTERFACE,
+    "component": 7,
+    "roles": _ROLES_INTERFACE,
+    "session": 2,
+}
 #: The formats this Arbor continues, each a range ``(low, high)``: a session written in a format outside it is refused.
 CONTINUES: dict[str, tuple[int, int]] = {"session": (0, 2)}
 #: What ``python3 -m arbor`` accepts.
-COMMANDS: tuple[str, ...] = ("run", "master", "worker", "review", "conflicts", "restore", "pause", "checkpoint",
-                             "iterate", "version", "schema", "directions", "interface", "send", "check", "status",
-                             "usage", "metrics", "repin", "pack", "launch")
+COMMANDS: tuple[str, ...] = (
+    "run",
+    "master",
+    "worker",
+    "review",
+    "conflicts",
+    "restore",
+    "pause",
+    "checkpoint",
+    "iterate",
+    "version",
+    "schema",
+    "directions",
+    "interface",
+    "send",
+    "check",
+    "status",
+    "usage",
+    "metrics",
+    "repin",
+    "pack",
+    "launch",
+)
 #: The oldest Python this checkout runs on, for a host to check before it starts Arbor (``import arbor.version``
 #: needs nothing else). 3.10 is what serving images ship; a checkout without this name needs 3.11.
 #: Written as a pair of numbers on one line, on purpose: a host reads it from this file's text, without importing
@@ -96,8 +121,12 @@ def git_describe(root: Path = ROOT) -> str | None:
     """The checkout's ``git describe --tags --always --dirty``; None outside a git checkout."""
 
     try:
-        out = subprocess.run(["git", "-C", str(root), "describe", "--tags", "--always", "--dirty"],
-                             capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)
+        out = subprocess.run(
+            ["git", "-C", str(root), "describe", "--tags", "--always", "--dirty"],
+            capture_output=True,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -118,8 +147,12 @@ def provenance() -> dict:
     if _PROVENANCE is None:
         commit = None
         try:
-            top = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel", "HEAD"],
-                                 capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)
+            top = subprocess.run(
+                ["git", "-C", str(ROOT), "rev-parse", "--show-toplevel", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=_GIT_TIMEOUT_S,
+            )
             lines = top.stdout.split()
             if top.returncode == 0 and len(lines) == 2 and Path(lines[0]).resolve() == ROOT.resolve():
                 commit = lines[1]
@@ -148,25 +181,45 @@ def info(root: Path = ROOT) -> dict:
         "continues": {name: list(span) for name, span in CONTINUES.items()},
         "component_keys": list(component.BLOCK_KEYS),
         "exit_reasons": list(component.REASONS),
-        "records": {"work_order": roles.ORDER_SCHEMA, "worker_report": roles.REPORT_SCHEMA,
-                    "role_exit": roles.EXIT_SCHEMA},
+        "records": {
+            "work_order": roles.ORDER_SCHEMA,
+            "worker_report": roles.REPORT_SCHEMA,
+            "role_exit": roles.EXIT_SCHEMA,
+        },
         "chapters": list(lifecycle.CHAPTER_NAMES),
         "events": list(lifecycle.EVENT_NAMES),
         # Where a plugin may take part (arbor/plugins.py): each point's name, grade, whether it has keys, and the
         # version of what its function is given.
         "plugin_points": plugins.listing(),
         "roles": {side: list(chapters) for side, chapters in lifecycle.ROLES.items()},
-        "objective": {"config_key": objective.CONFIG_KEY, "flag": "--opt-objective", "env": objective.ENV,
-                      "record": objective.FILE, "keys": list(objective.KNOWN), "names": dict(objective.NAMES),
-                      "forms": list(objective.FORMS)},
-        "payload": {"version": payload.VERSION, "formats": list(payload.FORMATS), "flag": payload.FLAG,
-                    "commands": list(payload.COMMANDS), "schema": payload.SCHEMA_ID, "record": payload.RECORD},
+        "objective": {
+            "config_key": objective.CONFIG_KEY,
+            "flag": "--opt-objective",
+            "env": objective.ENV,
+            "record": objective.FILE,
+            "keys": list(objective.KNOWN),
+            "names": dict(objective.NAMES),
+            "forms": list(objective.FORMS),
+        },
+        "payload": {
+            "version": payload.VERSION,
+            "formats": list(payload.FORMATS),
+            "flag": payload.FLAG,
+            "commands": list(payload.COMMANDS),
+            "schema": payload.SCHEMA_ID,
+            "record": payload.RECORD,
+        },
         # A set map waits for a profile of the served config whose capture record passes (arbor/profile_gate.py),
         # unless opted out.
-        "profile_gate": {"default": "on", "opt_out": profile_gate.KEY, "reason": profile_gate.REASON,
-                         "stamp": f"{profile_gate.PROFILES}/<name>/{profile_gate.STAMP}",
-                         "schema": profile_gate.SCHEMA, "record": profile_gate.RECORD,
-                         "steady_min": profile_gate.STEADY_MIN},
+        "profile_gate": {
+            "default": "on",
+            "opt_out": profile_gate.KEY,
+            "reason": profile_gate.REASON,
+            "stamp": f"{profile_gate.PROFILES}/<name>/{profile_gate.STAMP}",
+            "schema": profile_gate.SCHEMA,
+            "record": profile_gate.RECORD,
+            "steady_min": profile_gate.STEADY_MIN,
+        },
     }
 
 
@@ -179,8 +232,9 @@ def line(root: Path = ROOT) -> str:
 
 def parser() -> argparse.ArgumentParser:
     """The command's parser, built without parsing (arbor/cli/payload.py makes its argv and schema)."""
-    parser = argparse.ArgumentParser(prog="python3 -m arbor version",
-                                     description="Arbor's version, and its interfaces' versions.")
+    parser = argparse.ArgumentParser(
+        prog="python3 -m arbor version", description="Arbor's version, and its interfaces' versions."
+    )
     parser.add_argument("--json", action="store_true", help="everything a caller checks, as JSON")
     return parser
 

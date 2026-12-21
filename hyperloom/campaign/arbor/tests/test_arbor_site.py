@@ -17,8 +17,9 @@ def _run(code: str, site: Path | None, cwd: Path = ROOT) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("ARBOR_SITE", "PYTHONPATH")}
     if site is not None:
         env["ARBOR_SITE"] = str(site)
-    return subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True,
-                          check=True).stdout.strip()
+    return subprocess.run(
+        [sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def _site(tmp_path: Path) -> Path:
@@ -37,9 +38,11 @@ def test_arbor_imports_from_its_site(tmp_path):
 
 def test_a_child_that_imports_no_arbor_module_does_not_see_it(tmp_path):
     site = _site(tmp_path)
-    code = ("import arbor, subprocess, sys; print(subprocess.run([sys.executable, '-c', "
-            "'import importlib.util; print(importlib.util.find_spec(\"only_for_arbor\") is None)'], "
-            "capture_output=True, text=True).stdout.strip())")
+    code = (
+        "import arbor, subprocess, sys; print(subprocess.run([sys.executable, '-c', "
+        "'import importlib.util; print(importlib.util.find_spec(\"only_for_arbor\") is None)'], "
+        "capture_output=True, text=True).stdout.strip())"
+    )
     assert _run(code, site) == "True"
 
 

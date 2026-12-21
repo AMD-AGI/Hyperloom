@@ -60,8 +60,24 @@ _logger = logging.getLogger(__name__)
 #: The journal's kinds this module writes (arbor/lifecycle/__init__.py ``KINDS``).
 _EVENT, _TRIGGER = lifecycle.KIND_EVENT, lifecycle.KIND_TRIGGER
 #: Events the driver fires: every one of ``lifecycle.EVENT_NAMES`` (since arbor.host 2.11).
-FIRED = ("session_start", "review_decided", "map_set", "map_exhausted", "iteration_start", "keep", "revert", "probe",
-         "invalid", "agent_failed", "round_end", "deadline_near", "stretch_end", "message", "repin", "end")
+FIRED = (
+    "session_start",
+    "review_decided",
+    "map_set",
+    "map_exhausted",
+    "iteration_start",
+    "keep",
+    "revert",
+    "probe",
+    "invalid",
+    "agent_failed",
+    "round_end",
+    "deadline_near",
+    "stretch_end",
+    "message",
+    "repin",
+    "end",
+)
 #: How long a blocking trigger skill may take before the session goes on without it.
 BLOCKING_TIMEOUT_S = 1800
 #: The least time left in which a blocking trigger skill still starts: one agent turn's worth.
@@ -85,17 +101,22 @@ def callback_errors(callbacks: object, where: str = "component.callbacks") -> li
         if event not in lifecycle.EVENT_NAMES and event not in lifecycle.RETIRED_EVENTS:
             errors.append(f"{where}: unknown event {event!r} (events: {', '.join(lifecycle.EVENT_NAMES)})")
         elif not isinstance(listed, list) or not listed or not all(commands.parse(c) for c in listed):
-            errors.append(f"{where}.{event} must be a list of commands (strings, argument lists or "
-                          "{\"shell\": \"<line>\"})")
+            errors.append(
+                f'{where}.{event} must be a list of commands (strings, argument lists or {{"shell": "<line>"}})'
+            )
     return errors
 
 
 def callback_warnings(config: dict) -> list[str]:
     """What a start says of a config's callbacks, and goes on: one on a retired event, which never fires."""
 
-    return [f"{where}: {event} is a retired event, {lifecycle.RETIRED_EVENTS[event]}: its commands never run (a "
-            f"warning for this release; an unknown event after it)"
-            for where, block in _blocks(config or {}) for event in block if event in lifecycle.RETIRED_EVENTS]
+    return [
+        f"{where}: {event} is a retired event, {lifecycle.RETIRED_EVENTS[event]}: its commands never run (a "
+        f"warning for this release; an unknown event after it)"
+        for where, block in _blocks(config or {})
+        for event in block
+        if event in lifecycle.RETIRED_EVENTS
+    ]
 
 
 def _blocks(config: dict) -> list[tuple[str, dict]]:
@@ -112,12 +133,17 @@ def _blocks(config: dict) -> list[tuple[str, dict]]:
 def callbacks(config: dict, event: str) -> list[commands.Command]:
     """The commands for ``event`` (arbor/measure/commands.py), from each block ``_blocks`` names, in its order."""
 
-    return [cmd for _where, block in _blocks(config or {})
-            for cmd in (commands.parse(c) for c in block.get(event) or []) if cmd is not None]
+    return [
+        cmd
+        for _where, block in _blocks(config or {})
+        for cmd in (commands.parse(c) for c in block.get(event) or [])
+        if cmd is not None
+    ]
 
 
-def fire(scene: lifecycle.Scene, event: str, iteration: int | None = None, budget_s: float | None = None,
-         **detail) -> dict:
+def fire(
+    scene: lifecycle.Scene, event: str, iteration: int | None = None, budget_s: float | None = None, **detail
+) -> dict:
     """Fire ``event`` where the campaign runs (``scene``): journal it, start its trigger skills and the host's
     callbacks; the journal entry. Nothing raised here reaches the session: an event is a notice, never a reason to
     stop. ``budget_s``: the seconds the session has left, which bound a blocking skill (None: no bound but
@@ -137,6 +163,7 @@ def fire(scene: lifecycle.Scene, event: str, iteration: int | None = None, budge
     # and the callbacks were started. A listener that raises is journaled there and the next is told.
     try:
         from arbor import plugins
+
         plugins.tell(getattr(campaign, "config", None), event, entry, session_dir)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - see the docstring; an exit is no reason to stop either
         rawline.write(f"WARNING: event {event}: the plugins that listen were not all told", exc_info=exc, err=True)
@@ -151,22 +178,37 @@ def _blocking(arbor_root, skill: str) -> bool:
     return bool(found and found.arbor.get("blocking") is True)
 
 
-def _start_skills(scene: lifecycle.Scene, event, iteration, budget_s: float | None = None,
-                  entry: dict | None = None) -> None:
+def _start_skills(
+    scene: lifecycle.Scene, event, iteration, budget_s: float | None = None, entry: dict | None = None
+) -> None:
     from arbor import interface
 
     session_dir = scene.session_dir
     plan = lifecycle.declared(scene.campaign)
     for skill in plan.triggered(event) if plan is not None else ():
         if event == "end" and not interface.campaign_ended(entry or {}):
-            lifecycle.record(session_dir, _TRIGGER, skill, event=event, iteration=iteration, status="skipped",
-                             reason=f"this command's end is {(entry or {}).get('outcome')}, not the campaign's: "
-                                    f"a skill on end runs at the campaign's end")
+            lifecycle.record(
+                session_dir,
+                _TRIGGER,
+                skill,
+                event=event,
+                iteration=iteration,
+                status="skipped",
+                reason=f"this command's end is {(entry or {}).get('outcome')}, not the campaign's: "
+                f"a skill on end runs at the campaign's end",
+            )
             continue
         blocking = _blocking(scene.arbor_root, skill)
         if blocking and budget_s is not None and budget_s < BLOCKING_MIN_S:
-            lifecycle.record(session_dir, _TRIGGER, skill, event=event, iteration=iteration, status="skipped",
-                             reason=f"{max(0.0, budget_s):.0f} s left before the session must stop")
+            lifecycle.record(
+                session_dir,
+                _TRIGGER,
+                skill,
+                event=event,
+                iteration=iteration,
+                status="skipped",
+                reason=f"{max(0.0, budget_s):.0f} s left before the session must stop",
+            )
             continue
         status = _started(scene, Fired(skill, event, iteration), blocking, budget_s)
         lifecycle.record(session_dir, _TRIGGER, skill, event=event, iteration=iteration, status=status)
@@ -177,9 +219,24 @@ def _started(scene: lifecycle.Scene, fired: Fired, blocking: bool, budget_s: flo
     waited for; for a blocking one, ``ran``, or ``timed_out`` when it runs past the time it is given."""
     skill, event, iteration = fired.skill, fired.event, fired.iteration
     session_dir = scene.session_dir
-    argv = [sys.executable, "-m", "arbor.triggers", "run", "--config", str(scene.config_path), "--arbor-root",
-            str(scene.arbor_root), "--session", str(session_dir), "--skill", skill, "--event", event,
-            "--iteration", str(iteration if iteration is not None else -1)]
+    argv = [
+        sys.executable,
+        "-m",
+        "arbor.triggers",
+        "run",
+        "--config",
+        str(scene.config_path),
+        "--arbor-root",
+        str(scene.arbor_root),
+        "--session",
+        str(session_dir),
+        "--skill",
+        skill,
+        "--event",
+        event,
+        "--iteration",
+        str(iteration if iteration is not None else -1),
+    ]
     log = Path(session_dir) / "runs" / f"trigger-{skill.replace(':', '__')}-{event}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as out:
@@ -200,8 +257,14 @@ def _call_back(campaign, session_dir, event, entry) -> None:
     for cmd in callbacks(getattr(campaign, "config", None) or {}, event):
         cmd = commands.fill(cmd, values)
         env = {**os.environ, **dict(zip(CALLBACK_ENV, (event, str(session_dir), json.dumps(entry))))}
-        spawn(cmd.args(), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-              start_new_session=True)
+        spawn(
+            cmd.args(),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         lifecycle.record(session_dir, "callback", event, form=cmd.form, program=cmd.program)
 
 
@@ -222,25 +285,34 @@ def _write_brief(scene: lifecycle.Scene, fired: Fired, entry: str) -> Path:
     dirs = list(getattr(getattr(campaign, "pack", None), "dirs", None) or [])
     brief = Path(session_dir) / "runs" / f"trigger-{skill.replace(':', '__')}-{event}.brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
-    brief.write_text("\n".join([
-        f"# Brief: {skill}, on {event}, iteration {iteration}",
-        "",
-        "Arbor runs this skill because an event it is registered for fired. Do its work, without changing the served",
-        "tree: the session goes on beside you.",
-        "",
-        f"- **event:** `{event}`; the journal's entries are in `{Path(session_dir) / lifecycle.JOURNAL}`",
-        f"- **session:** `{session_dir}`",
-        f"- **config:** `{config_path}`",
-        *(["- **pack:** " + ", ".join(f"`{d}`" for d in dirs) + " (its own directory first, then its base's)"]
-          if dirs else []),
-        f"- **campaign:** {getattr(campaign, 'identity', '')}: {getattr(campaign, 'goal', '')}",
-        "",
-        "The event's entry in the journal:",
-        "",
-        "```json",
-        entry,
-        "```",
-    ]) + "\n", encoding="utf-8")
+    brief.write_text(
+        "\n".join(
+            [
+                f"# Brief: {skill}, on {event}, iteration {iteration}",
+                "",
+                "Arbor runs this skill because an event it is registered for fired. Do its work, without changing the served",
+                "tree: the session goes on beside you.",
+                "",
+                f"- **event:** `{event}`; the journal's entries are in `{Path(session_dir) / lifecycle.JOURNAL}`",
+                f"- **session:** `{session_dir}`",
+                f"- **config:** `{config_path}`",
+                *(
+                    ["- **pack:** " + ", ".join(f"`{d}`" for d in dirs) + " (its own directory first, then its base's)"]
+                    if dirs
+                    else []
+                ),
+                f"- **campaign:** {getattr(campaign, 'identity', '')}: {getattr(campaign, 'goal', '')}",
+                "",
+                "The event's entry in the journal:",
+                "",
+                "```json",
+                entry,
+                "```",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return brief
 
 
@@ -256,10 +328,18 @@ def _journal_end(scene: lifecycle.Scene, fired: Fired, text: str, plan) -> None:
         _logger.debug("a trigger skill's outputs were not checked", exc_info=True)
         missing, unchecked = [], {"output_check": f"could not run: {str(exc)[:200]}"}
     said = next((line.strip() for line in reversed((text or "").splitlines()) if line.strip()), "")
-    lifecycle.record(session_dir, _TRIGGER, skill, event=event, iteration=iteration,
-                     status="no_output" if missing else "done",
-                     uses=list(plan.uses(lifecycle.ITERATE)) if plan else [], chars=len(text or ""),
-                     **({"missing": missing, "said": said[:300]} if missing else {}), **unchecked)
+    lifecycle.record(
+        session_dir,
+        _TRIGGER,
+        skill,
+        event=event,
+        iteration=iteration,
+        status="no_output" if missing else "done",
+        uses=list(plan.uses(lifecycle.ITERATE)) if plan else [],
+        chars=len(text or ""),
+        **({"missing": missing, "said": said[:300]} if missing else {}),
+        **unchecked,
+    )
 
 
 def run_skill(config_path, arbor_root, session_dir, fired: Fired, run_agent=None) -> int:
@@ -275,26 +355,36 @@ def run_skill(config_path, arbor_root, session_dir, fired: Fired, run_agent=None
     entry = json.dumps(lifecycle.last(session_dir, _EVENT, event) or {}, indent=1, default=str)
     brief = _write_brief(scene, fired, entry)
     plan = lifecycle.declared(campaign)
-    invoke = conflicts.dispatch(session_dir, skill)    # a merged flat skill is the session's merged:<name>
+    invoke = conflicts.dispatch(session_dir, skill)  # a merged flat skill is the session's merged:<name>
     try:
         if run_agent is None:
             from arbor.records import turn_metrics
             from arbor.policy.claude_loop import _Asks, _run_claude
+
             # The trigger's turn is not the iteration's own: its metrics name the session and the event's iteration.
             with turn_metrics.metered(session_dir, iteration):
-                text = asyncio.run(_run_claude(
-                    f"/{invoke} {brief}", str(arbor_root), allowed_tools=["Bash", "Read", "Edit"],
-                    label=f"trigger:{skill}",
-                    asks=_Asks(dirs=[str(session_dir)], skills=[],
-                               plugins=lifecycle.plugin_paths(campaign, arbor_root, session_dir))))
+                text = asyncio.run(
+                    _run_claude(
+                        f"/{invoke} {brief}",
+                        str(arbor_root),
+                        allowed_tools=["Bash", "Read", "Edit"],
+                        label=f"trigger:{skill}",
+                        asks=_Asks(
+                            dirs=[str(session_dir)],
+                            skills=[],
+                            plugins=lifecycle.plugin_paths(campaign, arbor_root, session_dir),
+                        ),
+                    )
+                )
         else:
             text = run_agent(f"/{invoke} {brief}")
     except Exception as exc:  # noqa: BLE001 - recorded, and the session never waits on it
         # The turn runs the agent's client, which is given the gateway's key: its traceback is recorded only through
         # the engine's own redaction (which a linter does not read as recorded: the mark stays).
         _logger.debug("a trigger skill's turn failed: %s", checkpoints.redact(traceback.format_exc()))
-        lifecycle.record(session_dir, _TRIGGER, skill, event=event, iteration=iteration, status="failed",
-                         error=str(exc)[:300])
+        lifecycle.record(
+            session_dir, _TRIGGER, skill, event=event, iteration=iteration, status="failed", error=str(exc)[:300]
+        )
         return 1
     _journal_end(scene, fired, text, plan)
     return 0

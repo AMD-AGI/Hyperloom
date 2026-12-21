@@ -56,6 +56,7 @@ def test_the_fake_agent_raises_what_it_is_given_and_awaits_a_slow_turn(monkeypat
 
 def test_an_answer_is_told_its_label_and_the_fake_stands_in_where_it_is_asked_to(monkeypatch):
     from arbor import master
+
     agent = FakeAgent(monkeypatch, into=(master,), default=lambda prompt, label, **kw: f"{label} answered")
     assert asyncio.run(master._run_claude("p", "/ws", ["Bash"], label="merge:c1")) == "merge:c1 answered"
     assert agent.calls[0][0] == "merge:c1"
@@ -77,6 +78,7 @@ def test_the_fake_sdk_plays_its_turns_in_order_and_records_what_each_was_given(m
     def custom(prompt, options):
         async def stream():
             yield Msg(f"custom {options.cwd}")
+
         return stream()
 
     sdk = FakeSDK(monkeypatch, [["one", Msg("two")], custom])
@@ -99,8 +101,10 @@ def test_a_named_turn_plays_its_steps_and_raises_a_fresh_error_each_time(monkeyp
             asyncio.run(claude_loop._run_claude_once("p", "/a", ["Bash"], "agent", claude_loop._ASKS_NOTHING))
         errors.append(raised.value)
     assert errors[0] is not errors[1] and all(e.arbor_started for e in errors)
-    assert asyncio.run(claude_loop._run_claude_once("p", "/a", ["Bash"], "agent",
-                                                    claude_loop._ASKS_NOTHING)) == "plain words"
+    assert (
+        asyncio.run(claude_loop._run_claude_once("p", "/a", ["Bash"], "agent", claude_loop._ASKS_NOTHING))
+        == "plain words"
+    )
     assert len(sdk.prompts) == 3
 
 

@@ -38,17 +38,23 @@ def _note_critic(state, decision: str, reason) -> None:
         text = str(checkpoints.redact(text))[:CRITIC_REASON_CHARS]
     except Exception as exc:  # noqa: BLE001 - a reason that cannot be cleaned is not kept
         # Nor are its error's words, and no traceback as it is: one line says where the cleaning failed.
-        rawline.write("the critic's reason could not be cleaned of credentials, and is not kept", exc_info=exc,
-                      err=True)
+        rawline.write(
+            "the critic's reason could not be cleaned of credentials, and is not kept", exc_info=exc, err=True
+        )
         text = "(the critic's reason could not be cleaned of credentials, and is not kept)"
     state.iteration_notes["critic"] = {"decision": decision, "reason": text}
 
 
 def _critic_decided(output: str) -> bool:
     """Whether the critic's output carries a DECISION line (``_parse_critic_decision`` reads it)."""
-    return any(re.match(r'DECISION\s*[*_`]*\s*:\s*[*_`]*\s*(UPHOLD|KEEP|REVERT|RECHECK)\b',
-                        line.strip().strip(_MARKDOWN_DECORATION), re.IGNORECASE)
-               for line in output.strip().splitlines())
+    return any(
+        re.match(
+            r"DECISION\s*[*_`]*\s*:\s*[*_`]*\s*(UPHOLD|KEEP|REVERT|RECHECK)\b",
+            line.strip().strip(_MARKDOWN_DECORATION),
+            re.IGNORECASE,
+        )
+        for line in output.strip().splitlines()
+    )
 
 
 def _parse_critic_decision(output: str) -> tuple[str, str]:
@@ -71,11 +77,11 @@ def _parse_critic_decision(output: str) -> tuple[str, str]:
     reason = None
     for raw_line in output.strip().splitlines():
         line = raw_line.strip().strip(_MARKDOWN_DECORATION)
-        m = re.match(r'DECISION\s*[*_`]*\s*:\s*[*_`]*\s*(UPHOLD|KEEP|REVERT|RECHECK)\b', line, re.IGNORECASE)
+        m = re.match(r"DECISION\s*[*_`]*\s*:\s*[*_`]*\s*(UPHOLD|KEEP|REVERT|RECHECK)\b", line, re.IGNORECASE)
         if m:
             raw = m.group(1).upper()
             decision = _UPHOLD if raw in (_UPHOLD, _KEEP) else raw
-        m = re.match(r'REASON\s*[*_`]*\s*:\s*[*_`]*\s*(.*)', line, re.IGNORECASE)
+        m = re.match(r"REASON\s*[*_`]*\s*:\s*[*_`]*\s*(.*)", line, re.IGNORECASE)
         if m:
             reason = m.group(1).strip().rstrip(_MARKDOWN_DECORATION) or reason
     if decision is None:
@@ -101,7 +107,7 @@ def _last_verdict(output: str, *tokens: str) -> tuple[str, str] | None:
         line = raw.strip().lstrip(">-*` \t")
         for token in tokens:
             if line.upper().startswith(token):
-                rest = line[len(token):]
+                rest = line[len(token) :]
                 if rest and rest[0] not in ": \t*`":
                     continue
                 found = (token, rest.lstrip(":*` \t").rstrip("*` \t"))
@@ -181,7 +187,7 @@ def _extract_class(output: str) -> str:
     """
     lines = list(reversed(output.strip().splitlines()))
     _names = "|".join(re.escape(n) for n in ALL_NAMES)
-    pattern = rf'(?:INTENT|CLASS):\s*\(?({_names})\)?(?![\w-])'
+    pattern = rf"(?:INTENT|CLASS):\s*\(?({_names})\)?(?![\w-])"
     for line in lines:
         m = re.match(pattern, line.strip(), re.IGNORECASE)
         if m:

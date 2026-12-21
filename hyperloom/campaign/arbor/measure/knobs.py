@@ -53,8 +53,7 @@ def bundle(bundle_id: str, path: str | None = None) -> dict | None:
 
 def bundles(framework: str | None = None, path: str | None = None) -> list[dict]:
     """The catalog's bundles, those for ``framework`` when one is given."""
-    return [b for b in load(path)["bundles"]
-            if framework is None or framework in (b.get("frameworks") or [framework])]
+    return [b for b in load(path)["bundles"] if framework is None or framework in (b.get("frameworks") or [framework])]
 
 
 def named_in(text: str, names) -> list[str]:
@@ -68,6 +67,7 @@ def settings(config: dict, ws_cfg: dict | None) -> dict[str, object]:
     the workspace's server_env over the campaign's, and its server_flags, when it has
     the key, instead of the campaign's. Env names and flag names do not collide."""
     from arbor.measure.armcheck import flags_of
+
     ws_cfg = ws_cfg or {}
     env = {k: str(v) for k, v in (config.get("server_env") or {}).items()}
     env.update({k: str(v) for k, v in (ws_cfg.get("server_env") or {}).items()})
@@ -80,6 +80,7 @@ def settings(config: dict, ws_cfg: dict | None) -> dict[str, object]:
 def changes(before: dict, after: dict) -> dict[str, tuple]:
     """``{name: (before, after)}`` for every setting the change added, removed or moved."""
     from arbor.measure.armcheck import same_value
+
     out = {}
     for name in sorted(set(before) | set(after)):
         a, b = before.get(name), after.get(name)

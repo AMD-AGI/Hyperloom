@@ -41,16 +41,18 @@ RECORD = "outside.json"
 #: The command that writes it.
 _RECORD_CMD = "record"
 
-REBUILD = ("A module (kind 'module') is rebuilt by its JIT (AITER) at its first call when its "
-           "target is missing: start the server with this KEEP's config.json env on the same "
-           "image and GPU arch. Run `python -m arbor.execute.outside prepare` first, so git never "
-           "stages the rebuilt module, and `check` afterwards. Any other link's target comes "
-           "from the image.")
+REBUILD = (
+    "A module (kind 'module') is rebuilt by its JIT (AITER) at its first call when its "
+    "target is missing: start the server with this KEEP's config.json env on the same "
+    "image and GPU arch. Run `python -m arbor.execute.outside prepare` first, so git never "
+    "stages the rebuilt module, and `check` afterwards. Any other link's target comes "
+    "from the image."
+)
 
 # Runs where the workspace is (in the container, or here for @host): one round trip, the links
 # read from the index (HEAD after a commit), so a link a rebuild replaced is still known.
 # argv: workspace, "1" to hash what each link serves, then the served pathspec.
-_SCAN = r'''
+_SCAN = r"""
 import hashlib, json, os, subprocess, sys
 ws, digests, specs = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
 def git(*a, inp=None):
@@ -98,15 +100,18 @@ for path, _ in links:
                     "size": os.path.getsize(serving) if serving else None,
                     "sha256": sha(serving) if serving and digests else None})
 print(json.dumps(entries))
-'''
+"""
 
 
-def scan(container: str, workspace: str, config: dict | None = None, *,
-         digests: bool = True) -> list[dict]:
+def scan(container: str, workspace: str, config: dict | None = None, *, digests: bool = True) -> list[dict]:
     """Every link in the served tree that leaves it, and what it serves now."""
-    p = run_in(container, ["python3", "-c", _SCAN, workspace, "1" if digests else "0",
-                           *landed_pathspec(config)],
-               capture_output=True, text=True, timeout=1800)
+    p = run_in(
+        container,
+        ["python3", "-c", _SCAN, workspace, "1" if digests else "0", *landed_pathspec(config)],
+        capture_output=True,
+        text=True,
+        timeout=1800,
+    )
     if p.returncode != 0:
         raise RuntimeError(f"outside scan failed: {(p.stderr or p.stdout).strip()[-400:]}")
     return json.loads(p.stdout or "[]")
@@ -120,13 +125,18 @@ def _missing(e: dict) -> bool:
 def record(container: str, workspace: str, config: dict | None, out_path: str | Path) -> dict:
     """Write the KEEP's outside.json (atomically) and return it."""
     entries = scan(container, workspace, config)
-    doc = {"head": git(container, workspace, "rev-parse", "HEAD"), "ts": time.time(),
-           "rebuild": REBUILD,
-           "counts": {"links": len(entries),
-                      "modules": sum(e["kind"] == "module" for e in entries),
-                      "rebuilt_in_tree": sum(e["in_tree"] == "file" for e in entries),
-                      "missing": sum(_missing(e) for e in entries)},
-           "entries": entries}
+    doc = {
+        "head": git(container, workspace, "rev-parse", "HEAD"),
+        "ts": time.time(),
+        "rebuild": REBUILD,
+        "counts": {
+            "links": len(entries),
+            "modules": sum(e["kind"] == "module" for e in entries),
+            "rebuilt_in_tree": sum(e["in_tree"] == "file" for e in entries),
+            "missing": sum(_missing(e) for e in entries),
+        },
+        "entries": entries,
+    }
     out = Path(out_path)
     tmp = out.with_name(f".{out.name}.tmp")
     tmp.write_text(json.dumps(doc, indent=1) + "\n")
@@ -141,12 +151,19 @@ def prepare(container: str, workspace: str, config: dict | None = None) -> list[
     tree already holds as a file. A module whose target is there loads through its link and
     is left alone. Returns the paths marked now.
     """
-    todo = [e["path"] for e in scan(container, workspace, config, digests=False)
-            if e["kind"] == "module" and not e["skip_worktree"]
-            and (not e["present"] or e["in_tree"] != "link")]
+    todo = [
+        e["path"]
+        for e in scan(container, workspace, config, digests=False)
+        if e["kind"] == "module" and not e["skip_worktree"] and (not e["present"] or e["in_tree"] != "link")
+    ]
     if todo:
-        run = run_in(container, ["git", "update-index", "--skip-worktree", "--", *todo],
-                     workdir=workspace, capture_output=True, text=True)
+        run = run_in(
+            container,
+            ["git", "update-index", "--skip-worktree", "--", *todo],
+            workdir=workspace,
+            capture_output=True,
+            text=True,
+        )
         if run.returncode != 0:
             raise RuntimeError(f"git update-index --skip-worktree failed: {run.stderr.strip()[-300:]}")
     return todo
@@ -163,7 +180,7 @@ def check(container: str, workspace: str, recorded: dict, config: dict | None = 
         elif _missing(e):
             out["missing"].append(path)
         elif e["sha256"] == was[path].get("sha256") and e["in_tree"] == was[path].get("in_tree"):
-            out["same"].append(path)                     # a directory: there, and no digest
+            out["same"].append(path)  # a directory: there, and no digest
         else:
             out["rebuilt"].append(path)
     out["gone"] = sorted(set(was) - set(now))

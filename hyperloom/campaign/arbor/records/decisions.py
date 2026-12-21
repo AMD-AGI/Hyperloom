@@ -57,7 +57,7 @@ TAG = "CHOICE:"
 WORKAROUND, VERDICT, PICK, DEVIATE = "workaround", "verdict", "pick", "deviate"
 KINDS: dict[str, str] = {
     WORKAROUND: "what a measuring turn changed in how the server starts or is waited for, or how the bench runs, "
-                "beyond what it was given; `chose` is `none` when it changed nothing",
+    "beyond what it was given; `chose` is `none` when it changed nothing",
     VERDICT: "the critic's decision on a result; the reason is the row's (`row` names the key), not copied here",
     PICK: "why this item was taken now, over which others, expecting what",
     DEVIATE: "where a turn departed from its instruction, its plan or the map's order",
@@ -72,11 +72,13 @@ ASKED_OF: dict[str, str] = {"server": WORKAROUND, "bench": WORKAROUND, "agent": 
 #: The line a prompt shows for a pick, with its places to fill. The places are in angle brackets, never an
 #: example's words: an agent copies an example's wording. The gain's place stands outside quotes: shown inside
 #: them, every agent of a campaign wrote the number as text ("20").
-PICK_FORM = (TAG + ' {"kind": "pick", "subject": "<the id of the direction or item you take>", '
-             '"chose": "<what you will do>", "over": [{"option": "<another id you could have taken>", '
-             '"why_not": "<why not now>"}], "because": "<why this one now>", '
-             '"expects": {"metric": "<the metric>", '
-             '"gain_pct": <the gain you expect in percent: a number, no quotes>}}')
+PICK_FORM = (
+    TAG + ' {"kind": "pick", "subject": "<the id of the direction or item you take>", '
+    '"chose": "<what you will do>", "over": [{"option": "<another id you could have taken>", '
+    '"why_not": "<why not now>"}], "because": "<why this one now>", '
+    '"expects": {"metric": "<the metric>", '
+    '"gain_pct": <the gain you expect in percent: a number, no quotes>}}'
+)
 #: What a declared line may carry besides ``kind`` and ``chose``, and how much of each is kept.
 OPTIONAL = ("subject", "over", "because", "evidence", "expects")
 TEXT_CHARS, LIST_ITEMS = 1000, 12
@@ -122,7 +124,7 @@ def _clip(value, depth: int = 0):
     if isinstance(value, str):
         return value[:TEXT_CHARS]
     if isinstance(value, float) and not math.isfinite(value):
-        return str(value)                       # NaN and the infinities are no JSON: a strict reader refuses the line
+        return str(value)  # NaN and the infinities are no JSON: a strict reader refuses the line
     if isinstance(value, (int, float, bool)) or value is None:
         return value
     if isinstance(value, (list, dict)) and depth >= DEPTH:
@@ -165,8 +167,11 @@ def _as_options(value):
 def _as_evidence(value):
     """``evidence``: a list of strings; one string is a list of one, a number is its text."""
     items = value if isinstance(value, list) else [value]
-    return [v if isinstance(v, str) else str(v) for v in items
-            if isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != ""] or None
+    return [
+        v if isinstance(v, str) else str(v)
+        for v in items
+        if isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != ""
+    ] or None
 
 
 def _as_expectation(value):
@@ -178,8 +183,13 @@ def _as_expectation(value):
 
 #: How each optional key's value is put into the type the record's schema gives it. Each turns to text only what
 #: it has found to be a string or a number, and walks no value.
-_SHAPES = {"subject": _as_text, "because": _as_text, "over": _as_options, "evidence": _as_evidence,
-           "expects": _as_expectation}
+_SHAPES = {
+    "subject": _as_text,
+    "because": _as_text,
+    "over": _as_options,
+    "evidence": _as_evidence,
+    "expects": _as_expectation,
+}
 
 
 def _typed(key: str, value):
@@ -198,10 +208,10 @@ def _typed(key: str, value):
 def _tagged(text: str):
     """Each line of ``text`` that carries the tag as a line of its own: what follows the tag. The tag may be set in
     bold or in a code span, as a verdict's line may, and may stand in a list or a quote."""
-    for line in str(text or "").split("\n"):     # a line ends at a newline, and nowhere inside a value
+    for line in str(text or "").split("\n"):  # a line ends at a newline, and nowhere inside a value
         line = LEAD.sub("", line, count=1).strip().strip("`*").strip()
         if line.startswith(TAG):
-            yield line[len(TAG):].strip().strip("*").strip()
+            yield line[len(TAG) :].strip().strip("*").strip()
 
 
 def _object(rest: str):
@@ -209,7 +219,7 @@ def _object(rest: str):
     for said in (rest, rest.rstrip(" .;,")):
         try:
             doc = json.loads(said)
-        except (ValueError, RecursionError):           # no JSON, or JSON nested past what Python reads
+        except (ValueError, RecursionError):  # no JSON, or JSON nested past what Python reads
             continue
         return doc if isinstance(doc, dict) else None
     return None
@@ -230,10 +240,10 @@ def parse(text: str) -> list[dict]:
         doc = _object(rest)
         kind = doc.get("kind") if doc is not None else None
         if not isinstance(kind, str) or kind not in KINDS or kind == VERDICT:
-            continue                                   # the critic's decision is the row's, never a declared line
+            continue  # the critic's decision is the row's, never a declared line
         chose = doc.get("chose")
         if not isinstance(chose, str) or not chose.strip() or PLACE.fullmatch(chose.strip()):
-            continue                                   # nothing chosen, or the prompt's own form echoed
+            continue  # nothing chosen, or the prompt's own form echoed
         out = {"kind": doc["kind"], "chose": chose.strip()[:TEXT_CHARS]}
         for key in OPTIONAL:
             value = _typed(key, doc.get(key))
@@ -259,8 +269,7 @@ def unsaid(turn: dict) -> str:
     """Why a turn that owed a line declared none: it wrote one that could not be read, or it had no chance to
     (the account's ``ended``: the harness ended it once its work was done, or it was cut), or it said nothing of
     it."""
-    if any(unparsed(b.get("text") or "") for b in turn.get("blocks") or [] if isinstance(b, dict)
-           and not b.get("sub")):
+    if any(unparsed(b.get("text") or "") for b in turn.get("blocks") or [] if isinstance(b, dict) and not b.get("sub")):
         return UNPARSED
     if turn.get("by") == "harness":
         return ENDED_BY_HARNESS
@@ -280,8 +289,7 @@ def turns_of(row: dict, turns: list[dict]) -> list[dict]:
 
 def outcome(row: dict) -> dict:
     """What the saved row says of the iteration, for the line's ``outcome``."""
-    out = {"verdict": row.get("verdict") or row.get("decision"), "cause": row.get("cause"),
-           "metric": row.get("metric")}
+    out = {"verdict": row.get("verdict") or row.get("decision"), "cause": row.get("cause"), "metric": row.get("metric")}
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -317,15 +325,26 @@ class _Booked(NamedTuple):
 def _line(of: _Booked, turn_label: str, kind: str, **more) -> dict:
     """One decision line of the row ``of`` holds: what every line says, around what this one says (``more``)."""
     row = of.row
-    return {"schema": SCHEMA, "at": of.at, "iteration": of.iteration, "turn": turn_label, "kind": kind, **more,
-            "outcome": of.result, **({"row_ts": row["ts"]} if isinstance(row.get("ts"), (int, float)) else {})}
+    return {
+        "schema": SCHEMA,
+        "at": of.at,
+        "iteration": of.iteration,
+        "turn": turn_label,
+        "kind": kind,
+        **more,
+        "outcome": of.result,
+        **({"row_ts": row["ts"]} if isinstance(row.get("ts"), (int, float)) else {}),
+    }
 
 
 def _unsaid_kinds(owed: list[str], said: list[dict], pick_said: bool, last_asked: bool) -> list[str]:
     """Of the kinds a turn owes, those the harness writes a line for: the ones the turn declared none of, and a
     pick only where no turn of the iteration declared one and this turn is the last that was asked."""
-    return [kind for kind in owed if not any(c["kind"] == kind for c in said)
-            and not (kind == PICK and (pick_said or not last_asked))]
+    return [
+        kind
+        for kind in owed
+        if not any(c["kind"] == kind for c in said) and not (kind == PICK and (pick_said or not last_asked))
+    ]
 
 
 def _unsaid_subject(owed: str, label: str, did: list[str]) -> dict:
@@ -364,23 +383,49 @@ def lines(row: dict, turns: list[dict], now: float | None = None, ids=()) -> lis
     for turn in turns:
         label = str(turn.get("turn") or "")
         said = declared(turn)
-        out += [_line(of, label, c["kind"], **{k: v for k, v in c.items() if k != "kind"}, declared=True)
-                for c in said]
+        out += [_line(of, label, c["kind"], **{k: v for k, v in c.items() if k != "kind"}, declared=True) for c in said]
         last_asked = bool(pick_owed) and turn is pick_owed[-1]
         for owed in _unsaid_kinds(owes(turn), said, pick_said, last_asked):
-            out.append(_line(of, label, owed, **_unsaid_subject(owed, label, did), chose=NONE_GIVEN, declared=False,
-                             why=unsaid(turn)))
+            out.append(
+                _line(
+                    of,
+                    label,
+                    owed,
+                    **_unsaid_subject(owed, label, did),
+                    chose=NONE_GIVEN,
+                    declared=False,
+                    why=unsaid(turn),
+                )
+            )
         for choice in said:
-            picked = directions.cited(str(choice.get("subject") or ""), list(ids or ()))[0] if choice[
-                "kind"] == PICK else []
+            picked = (
+                directions.cited(str(choice.get("subject") or ""), list(ids or ()))[0] if choice["kind"] == PICK else []
+            )
             if _strayed(picked, did):
-                out.append(_line(of, label, DEVIATE, subject=", ".join(did), chose=f"worked {', '.join(did)}",
-                                 declared=False,
-                                 why=f"the pick named {', '.join(picked)}, and the change names none of it"))
+                out.append(
+                    _line(
+                        of,
+                        label,
+                        DEVIATE,
+                        subject=", ".join(did),
+                        chose=f"worked {', '.join(did)}",
+                        declared=False,
+                        why=f"the pick named {', '.join(picked)}, and the change names none of it",
+                    )
+                )
     critic = row.get("critic")
     if isinstance(critic, dict) and critic.get("decision"):
-        out.append(_line(of, "critic", VERDICT, chose=str(critic["decision"]), declared=False, row="critic",
-                         why="the critic's decision, on the row"))
+        out.append(
+            _line(
+                of,
+                "critic",
+                VERDICT,
+                chose=str(critic["decision"]),
+                declared=False,
+                row="critic",
+                why="the critic's decision, on the row",
+            )
+        )
     return out
 
 
@@ -393,17 +438,22 @@ def asks(turn_label: str) -> str:
         return f"```\n{PICK_FORM}\n```\n"
     if ASKED_OF.get(turn_label) != WORKAROUND:
         return ""
-    what = ("how the server is started or how you waited for it" if turn_label == "server"
-            else "how the bench is run or how you waited for it")
-    return (f"\n## One more line, for the record\n\n"
-            f"If you changed {what}, beyond what this prompt gives you (a flag, an environment value, a check you "
-            f"relaxed, a script of your own), say what and why on a line of its own. If you "
-            f"changed nothing, say so the same way. The line is kept for a later reader and changes no verdict.\n"
-            f"```\n"
-            f'{TAG} {{"kind": "{WORKAROUND}", "subject": "{turn_label}", "chose": "<what you changed>", '
-            f'"because": "<why>"}}\n'
-            f'{TAG} {{"kind": "{WORKAROUND}", "subject": "{turn_label}", "chose": "none"}}\n'
-            f"```\n")
+    what = (
+        "how the server is started or how you waited for it"
+        if turn_label == "server"
+        else "how the bench is run or how you waited for it"
+    )
+    return (
+        f"\n## One more line, for the record\n\n"
+        f"If you changed {what}, beyond what this prompt gives you (a flag, an environment value, a check you "
+        f"relaxed, a script of your own), say what and why on a line of its own. If you "
+        f"changed nothing, say so the same way. The line is kept for a later reader and changes no verdict.\n"
+        f"```\n"
+        f'{TAG} {{"kind": "{WORKAROUND}", "subject": "{turn_label}", "chose": "<what you changed>", '
+        f'"because": "<why>"}}\n'
+        f'{TAG} {{"kind": "{WORKAROUND}", "subject": "{turn_label}", "chose": "none"}}\n'
+        f"```\n"
+    )
 
 
 def asked_in(prompt: str) -> list[str]:
@@ -437,8 +487,11 @@ def book_saved(session_dir) -> int:
     Called where a pass's rows are saved and final, and at a command's end. Never raises."""
     try:
         state = json.loads((Path(session_dir) / "session.json").read_text(encoding=_UTF8))
-        rows = [r for r in (state.get("lessons") or []) if isinstance(r, dict) and isinstance(r.get("iteration"), int)
-                and r.get("decision") in VERDICTS]
+        rows = [
+            r
+            for r in (state.get("lessons") or [])
+            if isinstance(r, dict) and isinstance(r.get("iteration"), int) and r.get("decision") in VERDICTS
+        ]
     except (OSError, ValueError, TypeError, AttributeError):
         return 0
     # A row that takes back an earlier KEEP (state.record_retraction) is a KEEP row under the running iteration's
@@ -446,8 +499,11 @@ def book_saved(session_dir) -> int:
     # row of its iteration that has one: it can be given no turns of its own, and the timed row has them. Booked,
     # such a row wrote the iteration's lines a second time, beside an outcome that was not the iteration's.
     timed = {r["iteration"] for r in rows if isinstance(r.get("started"), (int, float))}
-    rows = [r for r in rows if not r.get("retracts")
-            and (isinstance(r.get("started"), (int, float)) or r["iteration"] not in timed)]
+    rows = [
+        r
+        for r in rows
+        if not r.get("retracts") and (isinstance(r.get("started"), (int, float)) or r["iteration"] not in timed)
+    ]
     # A row with no time of its own cannot be told from another of its iteration: of such rows the last one counts.
     last = {r["iteration"]: i for i, r in enumerate(rows)}
     done, written, turns, ids = booked(session_dir), 0, None, None
@@ -460,8 +516,9 @@ def book_saved(session_dir) -> int:
             # turn, a row from before the account) is looked at again every pass: read for each such row, a long
             # campaign's account cost seconds a pass.
             from arbor.records import account
+
             turns = account.read(session_dir)
-            ids = map_ids(session_dir)                 # the map's, for what a row worked: once a pass too
+            ids = map_ids(session_dir)  # the map's, for what a row worked: once a pass too
         written += book(session_dir, row, done, turns, ids)
         done.add(key)
     return written
@@ -478,8 +535,9 @@ def booked(session_dir) -> set:
     return {(rec.get("iteration"), rec.get("row_ts")) for rec in read(session_dir)}
 
 
-def book(session_dir, row: dict, done: set | None = None, turns: list[dict] | None = None,
-         ids: list[str] | None = None) -> int:
+def book(
+    session_dir, row: dict, done: set | None = None, turns: list[dict] | None = None, ids: list[str] | None = None
+) -> int:
     """Write the decision lines of a saved ``row``, once: how many were written. A row already written is left as
     it is. ``turns`` is the session's account when the caller has read it. Never raises: lines that cannot be
     written are said once in the process's life."""
@@ -503,7 +561,7 @@ def book(session_dir, row: dict, done: set | None = None, turns: list[dict] | No
             locked = lifecycle._lock(fh.fileno())
             try:
                 if account.torn(fh.name):
-                    fh.write("\n")                  # after half a line (arbor/records/account.py): these stay readable
+                    fh.write("\n")  # after half a line (arbor/records/account.py): these stay readable
                 fh.write(text)
                 fh.flush()
             finally:
@@ -514,8 +572,11 @@ def book(session_dir, row: dict, done: set | None = None, turns: list[dict] | No
         log.debug("a session's decisions could not be written", exc_info=True)
         if not _FAILED["said"]:
             _FAILED["said"] = True
-            print(f"[arbor] decisions: {FILE} could not be written: {exc}; this never fails a run, and is said "
-                  f"once", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] decisions: {FILE} could not be written: {exc}; this never fails a run, and is said once",
+                file=sys.stderr,
+                flush=True,
+            )
         return 0
 
 
@@ -526,7 +587,7 @@ def read(session_dir, iteration: int | None = None, kind: str | None = None) -> 
         text = (Path(session_dir) / FILE).read_text(encoding=_UTF8, errors="replace")
     except (OSError, TypeError):
         return out
-    for raw in text.split("\n"):                # not splitlines: a value may hold U+2028 raw (arbor/records/account.py)
+    for raw in text.split("\n"):  # not splitlines: a value may hold U+2028 raw (arbor/records/account.py)
         try:
             rec = json.loads(raw)
         except ValueError:

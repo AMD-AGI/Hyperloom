@@ -75,14 +75,18 @@ def render_server_flags(flags: dict) -> str:
 def flags_from_workspace(ws: dict) -> dict:
     """arbor/config.json ({server_env, server_flags: str}) as the maps merges work on."""
     flags = ws.get("server_flags") or ""
-    return {"server_env": {k: (v if isinstance(v, dict) else str(v)) for k, v in (ws.get("server_env") or {}).items()},
-            "server_flags": parse_server_flags(flags) if isinstance(flags, str) else dict(flags)}
+    return {
+        "server_env": {k: (v if isinstance(v, dict) else str(v)) for k, v in (ws.get("server_env") or {}).items()},
+        "server_flags": parse_server_flags(flags) if isinstance(flags, str) else dict(flags),
+    }
 
 
 def flags_to_workspace(flags: dict) -> dict:
     """The maps back into what a campaign config and arbor/config.json hold."""
-    return {"server_env": dict(flags.get("server_env") or {}),
-            "server_flags": render_server_flags(flags.get("server_flags") or {})}
+    return {
+        "server_env": dict(flags.get("server_env") or {}),
+        "server_flags": render_server_flags(flags.get("server_flags") or {}),
+    }
 
 
 def workspace_from_session(doc) -> dict | None:

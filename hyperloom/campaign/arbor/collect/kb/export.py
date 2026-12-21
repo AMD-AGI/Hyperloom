@@ -92,8 +92,9 @@ def campaign(s: Session, stage: Stage, pack_roots: list[Path], validator_roots: 
         c.links += links
         c.gate = gate_settings(pack) if links else {}
     c.links = c.screen.keep(c.links, c.omitted)
-    c.first_measured = next((it for it in s.owners.gated
-                             if s.agg(it) is not None and s.main(it).get("decision") != "INVALID"), None)
+    c.first_measured = next(
+        (it for it in s.owners.gated if s.agg(it) is not None and s.main(it).get("decision") != "INVALID"), None
+    )
     agg = s.agg(c.first_measured) if c.first_measured is not None else None
     c.first_agg = s.agg_doc(c.first_measured) if agg else {}
     return c
@@ -130,8 +131,11 @@ def _first_of_its_response(row: dict, message: dict, read: _Usage) -> bool:
     later content block of it): the response's model is then not counted again."""
 
     usage = as_dict(message.get("usage"))
-    values = {name: value for key, name in USAGE.items()
-              if isinstance(value := usage.get(key), int) and not isinstance(value, bool)}
+    values = {
+        name: value
+        for key, name in USAGE.items()
+        if isinstance(value := usage.get(key), int) and not isinstance(value, bool)
+    }
     response = message.get("id")
     if isinstance(response, str) and response:
         key = (response, row.get("requestId") if isinstance(row.get("requestId"), str) else None)
@@ -179,7 +183,7 @@ def provenance_extra(s: Session, it: int, main: dict, c: Campaign, extras: dict)
     first_gpu = as_dict((gpu_id.get("gpu_data") or [{}])[0])
     segment = s.log.get(it)
     usage = extras.pop("usage")
-    transcripts_model = usage.pop("agent_model")    # out of usage first: else **usage writes it over the gate row's
+    transcripts_model = usage.pop("agent_model")  # out of usage first: else **usage writes it over the gate row's
     return {
         "arbor_identity": s.session.get("identity"),
         "pack": s.session.get("pack_name"),
@@ -217,7 +221,10 @@ def _manifest(s: Session, it: int, links: list[Link], omitted: list[dict], c: Ca
 
     owned = sorted(s.own_lessons.get(it, []), key=lambda r: r["index"])
     return {
-        "format": MANIFEST_FORMAT, "session_name": s.name, "run_id": s.run_id, "iteration": it,
+        "format": MANIFEST_FORMAT,
+        "session_name": s.name,
+        "run_id": s.run_id,
+        "iteration": it,
         "lessons": owned,
         "ledger": sorted(s.own_ledger.get(it, []), key=lambda r: r["line"]),
         "trace_lines": [line for line, _ in sorted(s.own_events.get(it, []))],
@@ -244,11 +251,16 @@ def unit(s: Session, it: int, standing: Standing, c: Campaign, stage: Stage) -> 
     mapped = sum(1 for link in links if link.kind == "transcript" and link.extra.get("mapped"))
     found = records.identity(s, main, c.first_agg)
     stated_used = records.stated_fields(found, c.stated)
-    extras = {"ledger": records.ledger_counts(records.first_ids(s), it), "usage": _transcript_usage(links),
-              # transcripts read through a --transcript-root: no key when none was, so other exports keep their bytes
-              **({"transcripts_mapped": float(mapped)} if mapped else {}),
-              **cond, **records.secondary_bars(s, bars), **records.score_terms(s, it),
-              "reasoning_clipped": True if reasoning_clipped else None}
+    extras = {
+        "ledger": records.ledger_counts(records.first_ids(s), it),
+        "usage": _transcript_usage(links),
+        # transcripts read through a --transcript-root: no key when none was, so other exports keep their bytes
+        **({"transcripts_mapped": float(mapped)} if mapped else {}),
+        **cond,
+        **records.secondary_bars(s, bars),
+        **records.score_terms(s, it),
+        "reasoning_clipped": True if reasoning_clipped else None,
+    }
     return {
         "unit_id": f"{s.name}/iter_{it}",
         "kind": "framework",
@@ -267,11 +279,13 @@ def unit(s: Session, it: int, standing: Standing, c: Campaign, stage: Stage) -> 
         "reflection": records.reflection(s, it, main, ledger),
         "notes": records.notes(s, it, main),
         "raw_logs": [str(staged)] + [str(link.source) for link in links],
-        "provenance": {"source_ref": f"arbor:{s.name}/iter_{it}",
-                       # The identity fields the uploader stated (--bench, --gpu); no key when none was used, so
-                       # every other export keeps its bytes.
-                       "extra": provenance_extra(s, it, main, c, extras)
-                       | ({"identity_stated": ",".join(stated_used)} if stated_used else {})},
+        "provenance": {
+            "source_ref": f"arbor:{s.name}/iter_{it}",
+            # The identity fields the uploader stated (--bench, --gpu); no key when none was used, so
+            # every other export keeps its bytes.
+            "extra": provenance_extra(s, it, main, c, extras)
+            | ({"identity_stated": ",".join(stated_used)} if stated_used else {}),
+        },
     }
 
 
@@ -279,8 +293,10 @@ def _excluded(s: Session, it: int, in_rows: list[str]) -> str | None:
     """Why the record is not collected: its rows hold a credential-shaped value, or it is not final yet."""
 
     if in_rows:
-        return (f"the iteration's own rows (its manifest, {MANIFEST_NAME}) hold credential-shaped values: "
-                f"{'; '.join(in_rows[:MAX_HITS])}")
+        return (
+            f"the iteration's own rows (its manifest, {MANIFEST_NAME}) hold credential-shaped values: "
+            f"{'; '.join(in_rows[:MAX_HITS])}"
+        )
     return None if s.owners.final(it) else "no campaign end follows this iteration yet"
 
 
@@ -315,8 +331,11 @@ def export(session_dir: Path, out: Path, sources: Sources = NO_SOURCES, stated: 
     if not isinstance(s, str):
         s.transcript_roots = [(None if a is None else Path(a), Path(b)) for a, b in sources.transcript_roots or []]
     if isinstance(s, str):
-        return {"format": FORMAT, "session": {"name": session_dir.name, "dir": str(session_dir), "read_error": s},
-                "units": []}
+        return {
+            "format": FORMAT,
+            "session": {"name": session_dir.name, "dir": str(session_dir), "read_error": s},
+            "units": [],
+        }
     c = campaign(s, stage, list(sources.pack_roots or []), list(sources.validator_roots or []))
     c.stated = stated
     before, after = replay_bars(s.lessons, s.session)
@@ -335,9 +354,16 @@ def export(session_dir: Path, out: Path, sources: Sources = NO_SOURCES, stated: 
             kept.append((it, sha256_file(patch)))
     return {
         "format": FORMAT,
-        "session": {"name": s.name, "dir": str(session_dir), "run_id": s.run_id, "read_error": None,
-                    "ended": s.owners.end is not None, "pack_note": c.pack_note,
-                    "session_format": s.format, **arbor_version()},
+        "session": {
+            "name": s.name,
+            "dir": str(session_dir),
+            "run_id": s.run_id,
+            "read_error": None,
+            "ended": s.owners.end is not None,
+            "pack_note": c.pack_note,
+            "session_format": s.format,
+            **arbor_version(),
+        },
         "units": units,
         "checks": checks(s, before, after, c),
     }
@@ -356,11 +382,11 @@ def checks(s: Session, before: dict[int, Bars], after: Bars, c: Campaign) -> dic
         "final_best_secondary": {"replayed": after.best_secondary, "session": s.session.get("best_secondary")},
         "worker_prompt_best_lines": {
             "checked": len(compared),
-            "match": sum(1 for it, best in compared
-                         if before[it].best is not None and abs(best - before[it].best) < 1e-6),
+            "match": sum(
+                1 for it, best in compared if before[it].best is not None and abs(best - before[it].best) < 1e-6
+            ),
         },
-        "lessons": {"total": len(s.session.get("lessons") or []),
-                    "owned": sum(len(v) for v in s.own_lessons.values())},
+        "lessons": {"total": len(s.session.get("lessons") or []), "owned": sum(len(v) for v in s.own_lessons.values())},
         "ledger_rows_owned": sum(len(v) for v in s.own_ledger.values()),
         "trace_events": {"total": len(s.events), "owned": sum(len(v) for v in s.own_events.values())},
         "iterations": {"gated": len(s.owners.gated), "final": sum(map(s.owners.final, s.owners.gated))},

@@ -27,20 +27,23 @@ from arbor.component_parts.config import block, host_gates, is_component
 
 # ── phase timeouts ─────────────────────────────────────────────────────────────
 
+
 class PhaseTimeout(Exception):
     """A phase ran past its cap or a host's time bound: infrastructure, so NOT MEASURED. ``by_deadline``: a host's
     time bound, not the phase's own cap, is what cut it (``deadline_bound``), which says nothing about the next
     iteration. ``bound`` names it: ``deadline``, or ``handoff`` for the host's hand-off time (``bound_name``); None
     when the phase's own cap cut it."""
 
-    def __init__(self, phase_name: str, seconds: float, why: str = "", by_deadline: bool = False,
-                 bound: str | None = None):
+    def __init__(
+        self, phase_name: str, seconds: float, why: str = "", by_deadline: bool = False, bound: str | None = None
+    ):
         self.phase = phase_name
         self.seconds = seconds
         self.by_deadline = by_deadline or bound is not None
         self.bound = bound or (DEADLINE if by_deadline else None)
-        super().__init__(why or f"{phase_name} phase timed out after {seconds:.0f} s "
-                                f"(component mode: its cap, or the deadline)")
+        super().__init__(
+            why or f"{phase_name} phase timed out after {seconds:.0f} s (component mode: its cap, or the deadline)"
+        )
 
 
 def _capped_minutes(given: dict, phase_name: str, default, floor_minutes) -> float | None:
@@ -54,7 +57,7 @@ def _capped_minutes(given: dict, phase_name: str, default, floor_minutes) -> flo
         minutes = float(default)
         try:
             floor = None if isinstance(floor_minutes, bool) else float(floor_minutes)
-        except (TypeError, ValueError):     # none declared, or not a number: the default stands
+        except (TypeError, ValueError):  # none declared, or not a number: the default stands
             floor = None
         if floor is not None:
             minutes = -1.0 if floor < 0 else max(minutes, floor + DECLARED_MARGIN_MIN)
@@ -86,9 +89,14 @@ def uncapped_phases(config) -> list[str]:
     """The phases a host's block gives no cap (``phase_minutes`` -1): bounded by the deadline alone, so by
     nothing in a run that has none (``no_deadline``)."""
     given = block(config).get("phase_minutes")
-    return [name for name in PHASE_MINUTES
-            if isinstance(given, dict) and isinstance(given.get(name), (int, float))
-            and not isinstance(given.get(name), bool) and given[name] < 0]
+    return [
+        name
+        for name in PHASE_MINUTES
+        if isinstance(given, dict)
+        and isinstance(given.get(name), (int, float))
+        and not isinstance(given.get(name), bool)
+        and given[name] < 0
+    ]
 
 
 def phase_cap_s(config, phase_name: str, floor_minutes: float | None = None) -> float | None:
@@ -98,8 +106,9 @@ def phase_cap_s(config, phase_name: str, floor_minutes: float | None = None) -> 
     if not is_component(config):
         return None
     given = block(config).get("phase_minutes") or {}
-    minutes = _capped_minutes(given if isinstance(given, dict) else {}, phase_name,
-                              default_minutes(config, phase_name), floor_minutes)
+    minutes = _capped_minutes(
+        given if isinstance(given, dict) else {}, phase_name, default_minutes(config, phase_name), floor_minutes
+    )
     return None if minutes is None else minutes * _MINUTE_S_FLOAT
 
 
@@ -118,8 +127,7 @@ def _agent_turn_minutes(config) -> float | None:
     """The config's ``agent_turn_minutes`` as a number; None without the key, or with a value ``config_errors``
     refuses."""
     turn = (getattr(config, _CONFIG_ATTR, config) or {}).get("agent_turn_minutes")
-    if (isinstance(turn, bool) or not isinstance(turn, (int, float))
-            or not AGENT_TURN_MIN_MINUTES <= turn < _NO_END):
+    if isinstance(turn, bool) or not isinstance(turn, (int, float)) or not AGENT_TURN_MIN_MINUTES <= turn < _NO_END:
         return None
     return float(turn)
 

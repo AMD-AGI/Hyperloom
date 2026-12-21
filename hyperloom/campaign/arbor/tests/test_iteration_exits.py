@@ -34,12 +34,24 @@ from arbor.policy import claude_loop
 from arbor.tests.fake_agent import FakeAgent
 from arbor.tests.test_iteration_safety import _git, _identity, _on_a_host_workspace  # noqa: F401 - a fixture
 
-PACK = {"name": "serve-pack", "description": "Serve a model.",
-        "objective": {"kind": "maximize_perf", "metric": "tput", "direction": "max", "unit": "tok/s",
-                      "measurement": {"count": 1, "threshold_rel": 1.01, "noise_band_pct": 1.0}},
-        "validator": {"bench": "validator/bench.sh", "correctness": "validator/correctness.sh",
-                      "protected": ["validator/"]},
-        "workload": {"kind": "serving"}, "constraints": ["Keep it served."]}
+PACK = {
+    "name": "serve-pack",
+    "description": "Serve a model.",
+    "objective": {
+        "kind": "maximize_perf",
+        "metric": "tput",
+        "direction": "max",
+        "unit": "tok/s",
+        "measurement": {"count": 1, "threshold_rel": 1.01, "noise_band_pct": 1.0},
+    },
+    "validator": {
+        "bench": "validator/bench.sh",
+        "correctness": "validator/correctness.sh",
+        "protected": ["validator/"],
+    },
+    "workload": {"kind": "serving"},
+    "constraints": ["Keep it served."],
+}
 FINDING = 'LEDGER: {"id": "f-1", "type": "FACT", "claim": "the kernel is launch-bound"}'
 
 
@@ -60,32 +72,32 @@ def world(tmp_path: Path, component_mode: bool = False, kind: str = "serving") -
 class Turn:
     """One iteration's script: what each stubbed seam returns, or raises."""
 
-    edit: str | None = "x = 2"                  # the agent's serve.py; None: it changes nothing
-    path: str = "serve.py"                      # the file the agent writes
-    commits: bool = False                       # the agent commits its edit itself, against its instructions
-    says: str = "INTENT: WIN"                   # the agent's last lines: its intent, its ledger records
-    agent: BaseException | None = None          # the agent's turn raises this (after its edit)
-    rule: dict = field(default_factory=dict)    # a static rule that refuses the change: {weights|golden|tables: [...]}
-    server: object = "SERVER_READY"             # the server turn's output, or an exception
-    healthy: bool = True                        # the health check after the server turn
-    lease: list = field(default_factory=list)   # successive answers of the card-lease check ("" when free)
-    bench: dict | None = field(default_factory=lambda: {"tput": 90.0})   # bench_output.json, or None
-    bench_out: object = "METRIC: 90"            # the bench turn's output, or an exception
-    after_bench: str = ""                       # why the server the bench measured cannot be checked
+    edit: str | None = "x = 2"  # the agent's serve.py; None: it changes nothing
+    path: str = "serve.py"  # the file the agent writes
+    commits: bool = False  # the agent commits its edit itself, against its instructions
+    says: str = "INTENT: WIN"  # the agent's last lines: its intent, its ledger records
+    agent: BaseException | None = None  # the agent's turn raises this (after its edit)
+    rule: dict = field(default_factory=dict)  # a static rule that refuses the change: {weights|golden|tables: [...]}
+    server: object = "SERVER_READY"  # the server turn's output, or an exception
+    healthy: bool = True  # the health check after the server turn
+    lease: list = field(default_factory=list)  # successive answers of the card-lease check ("" when free)
+    bench: dict | None = field(default_factory=lambda: {"tput": 90.0})  # bench_output.json, or None
+    bench_out: object = "METRIC: 90"  # the bench turn's output, or an exception
+    after_bench: str = ""  # why the server the bench measured cannot be checked
     correctness: object = field(default_factory=lambda: {"passed": True, "score": 1.0})
-    silent: bool = False                        # the server stopped answering the one-token probe
-    moved: bool = False                         # a pinned validator moved
-    critic: object = "DECISION: UPHOLD\nREASON: ok"   # the critic's output, or an exception
-    switches: str | None = None                 # S4's refusal of a KEEP's switches
-    unserved: tuple | None = None               # S4 could not serve them, and not for the change: (symptom, why)
-    short: dict = field(default_factory=lambda: {"verdict": "not_run"})   # the short-prompt check at a KEEP
-    node: bool = True                           # the kept tree serves on this node when a control asks
-    restart: str | None = None                  # the cold cache before the bench: None, the flush answers; "back" or
+    silent: bool = False  # the server stopped answering the one-token probe
+    moved: bool = False  # a pinned validator moved
+    critic: object = "DECISION: UPHOLD\nREASON: ok"  # the critic's output, or an exception
+    switches: str | None = None  # S4's refusal of a KEEP's switches
+    unserved: tuple | None = None  # S4 could not serve them, and not for the change: (symptom, why)
+    short: dict = field(default_factory=lambda: {"verdict": "not_run"})  # the short-prompt check at a KEEP
+    node: bool = True  # the kept tree serves on this node when a control asks
+    restart: str | None = None  # the cold cache before the bench: None, the flush answers; "back" or
     #                                             "lost", no flush, and the same tree started again comes back or not
 
 
-CLEAN = Turn(edit="x = 9")                      # a measured REVERT (90 against 100): the node served cleanly
-AGENTS_OWN = "the agent's own commit"           # the subject of a commit the agent makes itself
+CLEAN = Turn(edit="x = 9")  # a measured REVERT (90 against 100): the node served cleanly
+AGENTS_OWN = "the agent's own commit"  # the subject of a commit the agent makes itself
 WIN = dict(bench={"tput": 110.0}, bench_out="METRIC: 110")
 
 
@@ -96,6 +108,7 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
     def run_iteration(config_path, arbor_root, session_dir, iteration):
         cur["n"] = iteration
         return real_run_iteration(config_path, arbor_root, session_dir, iteration)
+
     monkeypatch.setattr(driver, "run_iteration", run_iteration)
 
     def agent(prompt, **kw):
@@ -112,17 +125,20 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
 
     def said(field: str):
         """The current turn's answer for ``field``, raised when it is an exception."""
+
         def answer(prompt, **kw):
             out = getattr(cur["t"], field)
             if isinstance(out, BaseException):
                 raise out
             return out
+
         return answer
 
     def bench(prompt, **kw):
         if cur["t"].bench is not None:
             (session / f"iter_{cur['n']}" / "bench_output.json").write_text(json.dumps(cur["t"].bench))
         return said("bench_out")(prompt)
+
     # The critic, and any turn of another label, answer as the turn's ``critic`` says.
     FakeAgent(monkeypatch, agent=agent, server=said("server"), bench=bench, default=said("critic"))
     # The loop is a package (arbor/policy/claude_loop), and a function looks a name up in the part it lives in: each
@@ -146,23 +162,32 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
     # While a control runs, the health check and the one-token request are the kept tree's on this node (``node``).
     def healthy(config, timeout=600):
         return cur["t"].node if cur.get("control") else cur["t"].healthy
-    for name, stand_in in (("_stop_server", nothing), ("_server_log_tail", no_log), ("_wait_healthy", healthy),
-                           ("_lease_held_after_stop", lease)):
-        monkeypatch.setattr(claude_loop.control, name, stand_in)        # the control of the kept tree
-        monkeypatch.setattr(claude_loop.restarts, name, stand_in)       # the cold cache, the switch check
-        monkeypatch.setattr(claude_loop.serve, name, stand_in)          # the iteration's own serve
-    monkeypatch.setattr(claude_loop.propose, "_stop_server", nothing)             # Step 0's cleanup
-    monkeypatch.setattr(claude_loop.ruling, "_server_log_tail", no_log)           # a stability claim's evidence
+
+    for name, stand_in in (
+        ("_stop_server", nothing),
+        ("_server_log_tail", no_log),
+        ("_wait_healthy", healthy),
+        ("_lease_held_after_stop", lease),
+    ):
+        monkeypatch.setattr(claude_loop.control, name, stand_in)  # the control of the kept tree
+        monkeypatch.setattr(claude_loop.restarts, name, stand_in)  # the cold cache, the switch check
+        monkeypatch.setattr(claude_loop.serve, name, stand_in)  # the iteration's own serve
+    monkeypatch.setattr(claude_loop.propose, "_stop_server", nothing)  # Step 0's cleanup
+    monkeypatch.setattr(claude_loop.ruling, "_server_log_tail", no_log)  # a stability claim's evidence
     monkeypatch.setattr(claude_loop.control, "_start_server", start)
     monkeypatch.setattr(claude_loop.restarts, "_start_server", start)
     for name in ("_arm_check", "_collect_kv_trace"):
         monkeypatch.setattr(claude_loop.checks, name, nothing)
     monkeypatch.setattr(claude_loop.restarts, "_arm_check", nothing)
     monkeypatch.setattr(claude_loop.serve, "_arm_check", nothing)
-    monkeypatch.setattr(claude_loop.restarts, "_flush_cache",
-                        lambda config: cur["t"] is None or cur["t"].restart is None)
-    monkeypatch.setattr(claude_loop.judge, "_check_switches",
-                        lambda at, work, git_diff, pair: (cur["t"].switches or "", cur["t"].unserved))
+    monkeypatch.setattr(
+        claude_loop.restarts, "_flush_cache", lambda config: cur["t"] is None or cur["t"].restart is None
+    )
+    monkeypatch.setattr(
+        claude_loop.judge,
+        "_check_switches",
+        lambda at, work, git_diff, pair: (cur["t"].switches or "", cur["t"].unserved),
+    )
     real_control = claude_loop._control
 
     def control(*a, **k):
@@ -171,9 +196,13 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
             return real_control(*a, **k)
         finally:
             cur["control"] = False
+
     monkeypatch.setattr(claude_loop.control, "_control", control)
-    monkeypatch.setattr(claude_loop.control, "_one_token", lambda config: (
-        (200 if cur["t"].node else 0) if cur.get("control") else (0 if cur["t"].silent else 200)))
+    monkeypatch.setattr(
+        claude_loop.control,
+        "_one_token",
+        lambda config: (200 if cur["t"].node else 0) if cur.get("control") else (0 if cur["t"].silent else 200),
+    )
     monkeypatch.setattr(claude_loop, "_lease_held", lease)
     # No server of Arbor's is left running after its stop, unless a test says so. Standalone, the harness asks pgrep
     # on the workspace's machine (``_own_server_processes``), and on ``@host`` that is the machine the suite runs on:
@@ -181,20 +210,31 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
     # server_stuck (seen with 4 runs of this file at once).
     monkeypatch.setattr(claude_loop.server, "_own_server_processes", lambda config, container: [])
     for name in ("weights", "golden", "tables"):
-        target = {"weights": "_weight_precision_changes", "golden": "_golden_changes",
-                  "tables": "_aiter_table_problems"}[name]
+        target = {
+            "weights": "_weight_precision_changes",
+            "golden": "_golden_changes",
+            "tables": "_aiter_table_problems",
+        }[name]
         monkeypatch.setattr(claude_loop.commit, target, lambda *a, _n=name, **k: list(cur["t"].rule.get(_n) or []))
     real_after = claude_loop._after_bench
-    monkeypatch.setattr(claude_loop.checks, "_after_bench", lambda state, config, container, iter_dir, arm: (
-        (arm, False, cur["t"].after_bench) if cur["t"].after_bench else real_after(state, config, container, iter_dir,
-                                                                                   arm)))
+    monkeypatch.setattr(
+        claude_loop.checks,
+        "_after_bench",
+        lambda state, config, container, iter_dir, arm: (
+            (arm, False, cur["t"].after_bench)
+            if cur["t"].after_bench
+            else real_after(state, config, container, iter_dir, arm)
+        ),
+    )
     real_verify = claude_loop.verify_unchanged
 
     def verify(pinned, current):
         if cur["t"] is not None and cur["t"].moved:
-            return type("R", (), {"ok": False, "changed": tuple(sorted(pinned))[:1],
-                                  "reason": "validator/bench.sh changed"})()
+            return type(
+                "R", (), {"ok": False, "changed": tuple(sorted(pinned))[:1], "reason": "validator/bench.sh changed"}
+            )()
         return real_verify(pinned, current)
+
     monkeypatch.setattr(claude_loop.ruling, "verify_unchanged", verify)
 
     def correctness(config, d, extra_env=None, cap=None):
@@ -202,9 +242,15 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
         if isinstance(c, BaseException):
             raise c
         return dict(c)
+
     monkeypatch.setattr(bench_mod, "run_correctness", correctness)
-    monkeypatch.setattr(bench_mod, "run_bench", lambda config, d, extra_env=None: (     # a document's bench
-        {"status": "ok", **cur["t"].bench} if cur["t"].bench else {"status": "failed", "error": "it wrote nothing"}))
+    monkeypatch.setattr(
+        bench_mod,
+        "run_bench",
+        lambda config, d, extra_env=None: (  # a document's bench
+            {"status": "ok", **cur["t"].bench} if cur["t"].bench else {"status": "failed", "error": "it wrote nothing"}
+        ),
+    )
     monkeypatch.setattr(_scope, "image_of", lambda config, runner=None: "sha256:probe")
     monkeypatch.setattr("arbor.execute.watch.gpu_vram_used", lambda ids: {})
     monkeypatch.setattr("arbor.measure.short_prompts.check_keep", lambda *a, **k: dict(cur["t"].short))
@@ -213,11 +259,13 @@ def stub(monkeypatch, ws: Path, session: Path, turns: list[Turn]) -> dict:
     return cur
 
 
-def test_a_turn_s_content_in_a_submodule_ends_the_run_and_a_restart_goes_on_only_once_it_is_put_back(tmp_path,
-                                                                                                        monkeypatch):
+def test_a_turn_s_content_in_a_submodule_ends_the_run_and_a_restart_goes_on_only_once_it_is_put_back(
+    tmp_path, monkeypatch
+):
     """No commit of a tree holds a submodule's content. Counted as no change, such an edit stayed in the tree under
     every later server and was credited to the next reading; before that its commit failed as a harness error."""
     from arbor.execute import trees
+
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [CLEAN, Turn(), CLEAN, CLEAN])
     move = {"tree": "/pkg/aiter", "submodule": "3rdparty/ck", "change": "new", "files": ["fmha.hpp"]}
@@ -242,6 +290,7 @@ def test_a_turn_s_content_in_a_submodule_ends_the_run_and_a_restart_goes_on_only
     assert (exit_["outcome"], exit_["resumable"], exit_["clearable"]) == ("broken", False, False)
     assert "another_node" not in exit_, "the content is in the tree wherever the run is started"
     from arbor import component, interface
+
     assert interface.check_record("exit", exit_) == []
     assert component.clearable(session) == (False, component.clearable(session)[1])
     assert "set aside at a start once no submodule holds other content" in component.clearable(session)[1]
@@ -254,6 +303,7 @@ def test_a_turn_s_content_in_a_submodule_ends_the_run_and_a_restart_goes_on_only
     # A start that cannot look does not take that for a submodule put back.
     def cannot(container, config, session_dir):
         raise RuntimeError("the container did not answer")
+
     monkeypatch.setattr(trees, "submodule_look", cannot)
     assert run(cfg, 9) == 0
     assert rows(session, 3) == [] and (session / "ABORTED.md").exists()
@@ -269,13 +319,19 @@ def test_a_turn_s_content_in_a_submodule_ends_the_run_and_a_restart_goes_on_only
 def test_a_bench_that_divided_by_another_gpu_count_is_not_booked(tmp_path, monkeypatch, capsys):
     """A launch moved to TP8 was benched with a divisor of 4, and twice its throughput per GPU was kept as a gain."""
     cfg, session, ws = world(tmp_path)
-    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "tp": 8}))      # the launch serves on eight cards
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "tp": 8}))  # the launch serves on eight cards
     monkeypatch.setattr(claude_loop.checks, "_UNSIZED_SAID", [])
     win = dict(bench_out="METRIC: 110")
-    stub(monkeypatch, ws, session, [
-        Turn(edit="x = 2", bench={"tput": 110.0, "tp": 4}, **win),            # the bench divided by four
-        Turn(edit="x = 3", bench={"tput": 110.0, "tp": 8}, **win),            # by eight: a reading
-        Turn(edit="x = 4", bench={"tput": 120.0}, **win)])                    # it reports none: not checked
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [
+            Turn(edit="x = 2", bench={"tput": 110.0, "tp": 4}, **win),  # the bench divided by four
+            Turn(edit="x = 3", bench={"tput": 110.0, "tp": 8}, **win),  # by eight: a reading
+            Turn(edit="x = 4", bench={"tput": 120.0}, **win),
+        ],
+    )  # it reports none: not checked
 
     assert run(cfg, 3) == 0
 
@@ -307,9 +363,12 @@ def test_a_bench_told_fewer_cards_than_the_launch_serves_is_not_run(tmp_path, mo
         return json.dumps({"server_env": {"VLLM_X": "1", "GPU_COUNT": str(n)}, "server_flags": serves_8})
 
     win = dict(bench_out="METRIC: 110", bench={"tput": 110.0})
-    stub(monkeypatch, ws, session, [
-        Turn(path="arbor/config.json", edit=told(4), **win),
-        Turn(path="arbor/config.json", edit=told(8), **win)])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [Turn(path="arbor/config.json", edit=told(4), **win), Turn(path="arbor/config.json", edit=told(8), **win)],
+    )
 
     assert run(cfg, 2) == 0
 
@@ -324,7 +383,8 @@ def test_a_bench_told_fewer_cards_than_the_launch_serves_is_not_run(tmp_path, mo
 
 
 def test_a_campaign_whose_own_config_tells_the_bench_another_count_books_no_reading_on_another_scale(
-        tmp_path, monkeypatch, capsys):
+    tmp_path, monkeypatch, capsys
+):
     """Found in the review of this change. vLLM at TP 4 with ``GPU_COUNT=8`` in the campaign's own ``server_env`` (a
     count copied from a node of eight), and a bench that divides by ``GPU_COUNT``: the root's bar was a total of
     8,000 over 8. Iteration 1 was not measured ("told GPU_COUNT 8 where the server serves 4"), the reason asked the
@@ -334,13 +394,20 @@ def test_a_campaign_whose_own_config_tells_the_bench_another_count_books_no_read
     Now the start is refused: the person who wrote the config corrects it. And where such a campaign runs all the
     same (a session from before this rule), none of its iterations is measured, whatever the live config says."""
     from arbor import master
+
     cfg, session, ws = world(tmp_path)
-    own = {**json.loads(cfg.read_text()), "tp": 4, "server_env": {"VLLM_X": "1", "GPU_COUNT": "8", "TP": "4"},
-           "baseline_record": {"mean": 1000.0}}                    # the root's 8,000 over the 8 it was told
+    own = {
+        **json.loads(cfg.read_text()),
+        "tp": 4,
+        "server_env": {"VLLM_X": "1", "GPU_COUNT": "8", "TP": "4"},
+        "baseline_record": {"mean": 1000.0},
+    }  # the root's 8,000 over the 8 it was told
     cfg.write_text(json.dumps(own))
     corrected = json.dumps({"server_env": {"VLLM_X": "1", "GPU_COUNT": "4", "TP": "4"}, "server_flags": "--a 1"})
-    turns = [Turn(bench={"tput": 1000.0}, bench_out="METRIC: 1000"),
-             Turn(path="arbor/config.json", edit=corrected, bench={"tput": 2000.0}, bench_out="METRIC: 2000")]
+    turns = [
+        Turn(bench={"tput": 1000.0}, bench_out="METRIC: 1000"),
+        Turn(path="arbor/config.json", edit=corrected, bench={"tput": 2000.0}, bench_out="METRIC: 2000"),
+    ]
     stub(monkeypatch, ws, session, turns)
 
     assert run(cfg, 2) == 2, "refused at the start"
@@ -351,13 +418,20 @@ def test_a_campaign_whose_own_config_tells_the_bench_another_count_books_no_read
 
     # A session that is past its start: the same two turns, with the start's refusal taken out.
     real = master.start_refusals
-    monkeypatch.setattr(master, "start_refusals", lambda *a, **k: (
-        [r for r in real(*a, **k)[0] if "GPU_COUNT" not in r], real(*a, **k)[1]))
+    monkeypatch.setattr(
+        master,
+        "start_refusals",
+        lambda *a, **k: ([r for r in real(*a, **k)[0] if "GPU_COUNT" not in r], real(*a, **k)[1]),
+    )
     assert run(cfg, 2) == 0
     for n in (1, 2):
         row = rows(session, n)[-1]
         assert (row["decision"], row["verdict"], row["cause"], row["by"]) == (
-            "INVALID", "NOT_MEASURED", "bench_divisor", "harness"), row
+            "INVALID",
+            "NOT_MEASURED",
+            "bench_divisor",
+            "harness",
+        ), row
         assert row["layout"] == {"GPU_COUNT": {"told": 8, "served": 4}, "from": "launch"}
         assert "The agent is not asked to" in row["reason"] and "it must name what the launch" not in row["reason"]
     assert state(session)["best_metric"] == 1000.0, "the bar did not move: no reading on another scale"
@@ -375,15 +449,36 @@ def test_the_served_layout_is_the_live_process_s_as_its_parser_reads_it(tmp_path
         return json.dumps({"server_env": {"VLLM_X": "1", "GPU_COUNT": str(n)}, "server_flags": "--a 1"})
 
     win = dict(bench_out="METRIC: 110", bench={"tput": 110.0})
-    stub(monkeypatch, ws, session, [
-        Turn(path="arbor/config.json", edit=told(4), **win),
-        Turn(path="arbor/config.json", edit=told(8), **win)])
-    monkeypatch.setattr(claude_loop.checks, "_arm_check", lambda *a, **k: {
-        "status": "ok", "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}}})
-    monkeypatch.setattr(claude_loop.restarts, "_arm_check", lambda *a, **k: {
-        "status": "ok", "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}}})
-    monkeypatch.setattr(claude_loop.serve, "_arm_check", lambda *a, **k: {
-        "status": "ok", "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}}})
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [Turn(path="arbor/config.json", edit=told(4), **win), Turn(path="arbor/config.json", edit=told(8), **win)],
+    )
+    monkeypatch.setattr(
+        claude_loop.checks,
+        "_arm_check",
+        lambda *a, **k: {
+            "status": "ok",
+            "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}},
+        },
+    )
+    monkeypatch.setattr(
+        claude_loop.restarts,
+        "_arm_check",
+        lambda *a, **k: {
+            "status": "ok",
+            "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}},
+        },
+    )
+    monkeypatch.setattr(
+        claude_loop.serve,
+        "_arm_check",
+        lambda *a, **k: {
+            "status": "ok",
+            "effective": {"pid": 7, "argv": argv, "flags": {"--tensor-parallel-size": "4", "-tp": "8"}},
+        },
+    )
 
     assert run(cfg, 2) == 0
 
@@ -391,13 +486,13 @@ def test_the_served_layout_is_the_live_process_s_as_its_parser_reads_it(tmp_path
     assert (row["decision"], row["verdict"], row["cause"]) == ("INVALID", "NOT_MEASURED", "bench_divisor")
     assert row["layout"] == {"GPU_COUNT": {"told": 4, "served": 8}, "from": "process"}
     assert row["reason"].startswith(
-        "the bench would be told GPU_COUNT 4 where the server serves 8 (the live server's own flags)")
+        "the bench would be told GPU_COUNT 4 where the server serves 8 (the live server's own flags)"
+    )
     kept = rows(session, 2)[-1]
     assert (kept["decision"], kept["metric"]) == ("KEEP", 110.0) and "layout" not in kept
 
 
-def test_a_node_whose_temporary_directory_is_gone_starts_no_agent_and_ends_the_run_as_the_node_s(tmp_path,
-                                                                                                   monkeypatch):
+def test_a_node_whose_temporary_directory_is_gone_starts_no_agent_and_ends_the_run_as_the_node_s(tmp_path, monkeypatch):
     """A preempted job loses its /tmp before its grace ends. Three agent turns were spent on such a node in
     seventy seconds, each booked `agent_failed`, and the run ended as the agent's doing, not to be resumed."""
     cfg, session, ws = world(tmp_path)
@@ -416,6 +511,7 @@ def test_a_node_whose_temporary_directory_is_gone_starts_no_agent_and_ends_the_r
     assert aborted.startswith("# The node\n") and "\nCause: node_tmp (environment)" in aborted
     assert state(session)["invalid_streak"] == 0, "it says nothing about the next iteration on another node"
     from arbor import component
+
     assert component.another_node_may_serve(session), "the same command goes on elsewhere"
 
 
@@ -434,7 +530,7 @@ def test_each_end_of_a_pass_writes_what_it_booked_to_the_session_s_metrics(tmp_p
     real, at_the_end = component.exit_record, []
 
     def exit_record(session_dir, *args, **kwargs):
-        at_the_end.append(verdicts(session_dir))            # before the run's own end writes anything
+        at_the_end.append(verdicts(session_dir))  # before the run's own end writes anything
         return real(session_dir, *args, **kwargs)
 
     monkeypatch.setattr(component, "exit_record", exit_record)
@@ -449,7 +545,7 @@ def test_each_end_of_a_pass_writes_what_it_booked_to_the_session_s_metrics(tmp_p
     (tmp_path / "failed").mkdir()
     cfg, session, ws = world(tmp_path / "failed")
     stub(monkeypatch, ws, session, [Turn(correctness=RuntimeError("the eval harness crashed")), Turn(edit="x = 3")])
-    monkeypatch.setattr(driver, "SAME_FAILURE_LIMIT", 1)           # the first failure of its kind ends the run
+    monkeypatch.setattr(driver, "SAME_FAILURE_LIMIT", 1)  # the first failure of its kind ends the run
     assert run(cfg, 3) == 0
     assert (session / "ABORTED.md").exists() and rows(session, 2) == [], "the run ended at the failure"
     assert at_the_end and at_the_end[0] == {1: "NOT_MEASURED"}, f"the end a failure takes: {at_the_end}"
@@ -488,8 +584,9 @@ class Booked:
         return cls(row["decision"], row["verdict"], row["intent"], state(session)["invalid_streak"], tree)
 
 
-def after_a_clean_serve(tmp_path, monkeypatch, fault: Turn, component_mode: bool = False,
-                        kind: str = "serving") -> tuple[Booked, dict, Path]:
+def after_a_clean_serve(
+    tmp_path, monkeypatch, fault: Turn, component_mode: bool = False, kind: str = "serving"
+) -> tuple[Booked, dict, Path]:
     """Iteration 1 serves cleanly (a measured REVERT); iteration 2 is ``fault``: what it booked, its row, the
     session."""
     cfg, session, ws = world(tmp_path, component_mode, kind)
@@ -501,8 +598,8 @@ def after_a_clean_serve(tmp_path, monkeypatch, fault: Turn, component_mode: bool
 
 
 INVALID = dict(decision="INVALID", verdict="NOT_MEASURED", streak=1)
-HELD = dict(INVALID, streak=0)                  # not measured, by something that says nothing about the next iteration
-NOTHING = "NO_CANDIDATE"                        # the row's verdict when the iteration produced no change to judge
+HELD = dict(INVALID, streak=0)  # not measured, by something that says nothing about the next iteration
+NOTHING = "NO_CANDIDATE"  # the row's verdict when the iteration produced no change to judge
 REVERT = dict(decision="REVERT", verdict="REVERT")
 NOTHING_LEARNED = "probe closed no ledger entry — nothing was learned"
 #: What a lost server changes: not measured while it answers, the change's REVERT once it stopped answering.
@@ -533,6 +630,7 @@ def test_an_iteration_names_where_its_turns_metrics_go(tmp_path, monkeypatch):
 
 
 # ── the agent's turn ────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_an_agent_turn_past_its_cap_is_not_measured_and_its_edits_go(tmp_path, monkeypatch):
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(agent=component.PhaseTimeout("agent", 5400)))
@@ -627,7 +725,8 @@ def test_a_change_the_agent_committed_itself_waits_for_the_revisit_when_it_is_no
     """The note for the revisit keeps the change as a patch of the iteration's commit: an agent's own commit under
     an empty one of the harness's would leave the note holding nothing."""
     got, _row, session = after_a_clean_serve(
-        tmp_path, monkeypatch, Turn(edit="x = 2", commits=True, lease=["GPU 0 holds 40 GB"]))
+        tmp_path, monkeypatch, Turn(edit="x = 2", commits=True, lease=["GPU 0 holds 40 GB"])
+    )
     assert got == Booked(**INVALID, intent="WIN"), "the kept tree is back, and the change is not measured"
     [entry] = [e for e in _queue(session) if e["iteration"] == 2]
     kept = [p.read_text() for p in (session / "revisit").rglob("*.patch")]
@@ -649,11 +748,15 @@ def test_a_learn_that_changes_nothing_and_records_a_finding_is_a_probe(tmp_path,
 
 # ── before any GPU time ─────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("rule,says", [
-    ({"weights": ["dtype fp8"]}, "changes the model's weight precision"),
-    ({"golden": ["max_model_len"]}, "changes the host's golden acceptance"),
-    ({"tables": ["fmoe.csv lacks its columns"]}, "a tuned AITER table lacks AITER's own columns"),
-])
+
+@pytest.mark.parametrize(
+    "rule,says",
+    [
+        ({"weights": ["dtype fp8"]}, "changes the model's weight precision"),
+        ({"golden": ["max_model_len"]}, "changes the host's golden acceptance"),
+        ({"tables": ["fmoe.csv lacks its columns"]}, "a tuned AITER table lacks AITER's own columns"),
+    ],
+)
 def test_a_change_a_hard_rule_refuses_is_reverted_unmeasured(tmp_path, monkeypatch, rule, says):
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(rule=rule))
     assert got == Booked(**REVERT, intent="WIN") and row["reason"].startswith(says)
@@ -684,6 +787,7 @@ def test_a_document_is_judged_on_the_harness_s_own_validators(tmp_path, monkeypa
 
 
 # ── the server ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 def test_cards_another_process_holds_before_the_start_are_not_measured(tmp_path, monkeypatch):
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(lease=["GPU 0 holds 40 GB"]))
@@ -738,35 +842,43 @@ def test_a_server_turn_that_raised_over_a_healthy_server_carries_on(tmp_path, mo
 
 # ── the bench ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("silent,want", BY_LIVENESS)
-def test_a_bench_turn_past_its_cap_is_not_measured_unless_the_server_stopped_answering(tmp_path, monkeypatch, silent,
-                                                                                         want):
+def test_a_bench_turn_past_its_cap_is_not_measured_unless_the_server_stopped_answering(
+    tmp_path, monkeypatch, silent, want
+):
     fault = Turn(bench=None, bench_out=component.PhaseTimeout("bench", 5400), silent=silent)
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, fault)
     assert got == Booked(**want) and (LOST in row["reason"]) == silent
 
 
 @pytest.mark.parametrize("silent,want", [(False, dict(HELD, intent="WIN")), (True, dict(REVERT, intent="WIN"))])
-def test_a_bench_turn_the_deadline_cuts_holds_the_streak_unless_the_server_stopped_answering(tmp_path, monkeypatch,
-                                                                                              silent, want):
+def test_a_bench_turn_the_deadline_cuts_holds_the_streak_unless_the_server_stopped_answering(
+    tmp_path, monkeypatch, silent, want
+):
     fault = Turn(bench=None, bench_out=component.PhaseTimeout("bench", 900, by_deadline=True), silent=silent)
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, fault)
     assert got == Booked(**want) and (LOST in row["reason"]) == silent
     assert (row["cause"], row["by"]) == (("broke", "change") if silent else ("deadline", "outside"))
 
 
-@pytest.mark.parametrize("fault,says", [
-    (Turn(bench=None, bench_out=RuntimeError("the CLI died")), "bench did not run (bench_output.json not found"),
-    (Turn(bench=None, bench_out="BENCH_FAILED: the client crashed"), "bench did not run (the client crashed)"),
-    (Turn(bench=None, bench_out="METRIC: 101"), "bench did not run (no bench_output.json at"),
-    (Turn(bench={"other": 1.0}), "bench output missing metric key 'tput'"),
-    (Turn(bench={"tput": "fast"}), "metric 'tput' is not numeric"),
-    (Turn(bench={"tput": 0.0}), "metric 'tput'=0.0 — bench returned no traffic"),
-    # R8: an error and no status is a bench that failed, whatever it also wrote (once booked as a gain of 31 %).
-    (Turn(bench={"tput": 131.0, "error": "client crashed after 3 of 640"}),
-     "bench did not run (client crashed after 3 of 640)"),
-    (Turn(bench=[{"tput": 131.0}]), "bench did not run (the bench's JSON is not an object (list))"),
-])
+@pytest.mark.parametrize(
+    "fault,says",
+    [
+        (Turn(bench=None, bench_out=RuntimeError("the CLI died")), "bench did not run (bench_output.json not found"),
+        (Turn(bench=None, bench_out="BENCH_FAILED: the client crashed"), "bench did not run (the client crashed)"),
+        (Turn(bench=None, bench_out="METRIC: 101"), "bench did not run (no bench_output.json at"),
+        (Turn(bench={"other": 1.0}), "bench output missing metric key 'tput'"),
+        (Turn(bench={"tput": "fast"}), "metric 'tput' is not numeric"),
+        (Turn(bench={"tput": 0.0}), "metric 'tput'=0.0 — bench returned no traffic"),
+        # R8: an error and no status is a bench that failed, whatever it also wrote (once booked as a gain of 31 %).
+        (
+            Turn(bench={"tput": 131.0, "error": "client crashed after 3 of 640"}),
+            "bench did not run (client crashed after 3 of 640)",
+        ),
+        (Turn(bench=[{"tput": 131.0}]), "bench did not run (the bench's JSON is not an object (list))"),
+    ],
+)
 def test_a_bench_that_measured_nothing_is_not_measured(tmp_path, monkeypatch, fault, says):
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, fault)
     assert got == Booked(**INVALID, intent="WIN") and row["reason"].startswith(says), row["reason"]
@@ -777,21 +889,27 @@ def test_a_bench_turn_that_ends_early_over_a_live_bench_books_the_benchs_result(
     """The agent's wait ran out and it ended its turn while the detached bench still ran. The harness waits for the
     bench, then books what it wrote; one that ends without its output is the "not found" it always was."""
     import time
+
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [Turn(edit="x = 2", bench=None, bench_out="my wait ended; the bench still runs")])
     it = session / "iter_1"
     pid_file, out = it / "bench.pid", it / "bench_output.json"
     import os
     from arbor.execute import turns
+
     benches, stops, wired = [], [], []
     inner = claude_loop._run_claude
 
     async def run_claude(prompt, cwd, allowed_tools, label="agent", asks=claude_loop._ASKS_NOTHING):
-        if label == "bench":                # step 1's line, as the agent runs it: the bench outlives the turn
+        if label == "bench":  # step 1's line, as the agent runs it: the bench outlives the turn
             work = f"echo '{{\"tput\": 110.0}}' > {out}" if writes else "true"
             tag = turns.new_tag("bench")
-            benches.append(subprocess.Popen(["setsid", "bash", "-c", f"echo $$ > {pid_file}; sleep 0.5; {work}"],
-                                            env={**os.environ, turns.TURN_ENV: tag}))
+            benches.append(
+                subprocess.Popen(
+                    ["setsid", "bash", "-c", f"echo $$ > {pid_file}; sleep 0.5; {work}"],
+                    env={**os.environ, turns.TURN_ENV: tag},
+                )
+            )
             for _ in range(200):
                 if pid_file.exists() and pid_file.read_text().strip():
                     break
@@ -800,6 +918,7 @@ def test_a_bench_turn_that_ends_early_over_a_live_bench_books_the_benchs_result(
             # The turn's own sweep, as _run_claude ends every turn: by what the loop set, it leaves the bench.
             wired.append(turns.end_turn(tag, "bench", grace=2))
         return await inner(prompt, cwd, allowed_tools, label=label, asks=asks)
+
     monkeypatch.setattr(claude_loop.measure, "_run_claude", run_claude)
     monkeypatch.setattr(claude_loop.propose, "_run_claude", run_claude)
     monkeypatch.setattr(claude_loop.ruling, "_run_claude", run_claude)
@@ -809,6 +928,7 @@ def test_a_bench_turn_that_ends_early_over_a_live_bench_books_the_benchs_result(
     def stop(iter_dir):
         stops.append((Path(iter_dir), out.exists(), claude_loop._detached_bench_pid(iter_dir)))
         return real_stop(iter_dir)
+
     monkeypatch.setattr(claude_loop.bench, "_stop_detached_bench", stop)
     monkeypatch.setattr(claude_loop.measure, "_stop_detached_bench", stop)
     try:
@@ -857,6 +977,7 @@ def test_a_server_the_bench_did_not_measure_is_not_measured(tmp_path, monkeypatc
 
 # ── correctness, and the gate's not-measured branches ───────────────────────────────────────────────────────────────
 
+
 def test_a_correctness_check_cut_by_its_cap_is_not_measured(tmp_path, monkeypatch):
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(correctness={"passed": False, "capped": 600}))
     assert got == Booked(**INVALID, intent="WIN")
@@ -864,8 +985,9 @@ def test_a_correctness_check_cut_by_its_cap_is_not_measured(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("bound,says", BOUNDS)
-def test_a_correctness_check_a_host_s_bound_cuts_is_not_measured_and_holds_the_streak(tmp_path, monkeypatch, bound,
-                                                                                      says):
+def test_a_correctness_check_a_host_s_bound_cuts_is_not_measured_and_holds_the_streak(
+    tmp_path, monkeypatch, bound, says
+):
     monkeypatch.setattr(component, "bound_name", lambda config, phase, **k: bound if phase == "correctness" else None)
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(correctness={"passed": False, "capped": 40}))
     assert got == Booked(**HELD, intent="WIN") and (row["cause"], row["by"]) == (bound, "outside")
@@ -876,8 +998,11 @@ def test_a_correctness_phase_with_no_time_left_is_not_measured(tmp_path, monkeyp
     cfg, session, ws = world(tmp_path)
     cur = stub(monkeypatch, ws, session, [CLEAN, Turn()])
     real = component.phase_seconds
-    monkeypatch.setattr(component, "phase_seconds", lambda config, phase: (
-        0 if phase == "correctness" and cur["n"] == 2 else real(config, phase)))
+    monkeypatch.setattr(
+        component,
+        "phase_seconds",
+        lambda config, phase: 0 if phase == "correctness" and cur["n"] == 2 else real(config, phase),
+    )
 
     assert run(cfg, 2) == 0
 
@@ -899,7 +1024,8 @@ def test_a_deadline_leaves_the_streak_where_it_was(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("silent,want", BY_LIVENESS)
 def test_a_check_that_could_not_reach_the_model_is_not_measured_unless_the_server_stopped_answering(
-        tmp_path, monkeypatch, silent, want):
+    tmp_path, monkeypatch, silent, want
+):
     fault = Turn(correctness={"passed": False, "error": "HTTP 000 from /v1/completions"}, silent=silent)
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, fault)
     assert got == Booked(**want) and "correctness" in row["reason"] and (LOST in row["reason"]) == silent
@@ -942,6 +1068,7 @@ def test_a_moved_validator_is_not_measured_and_ends_the_run_at_once(tmp_path, mo
 
 # ── judged ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_measured_gain_is_kept_and_a_measured_loss_reverted(tmp_path, monkeypatch):
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [Turn(edit="x = 2", **WIN), Turn(edit="x = 3")])
@@ -964,13 +1091,20 @@ def test_the_critic_can_revert_a_keep(tmp_path, monkeypatch):
     assert row["critic"] == {"decision": "REVERT", "reason": "gamed"}, "the row's reason quotes it; this is its source"
 
 
-@pytest.mark.parametrize("critic,decision,reason,booked", [
-    ("DECISION: UPHOLD\nREASON: the diff is the flag the claim names", "UPHOLD",
-     "the diff is the flag the claim names", "KEEP"),
-    ("**DECISION: RECHECK**\nREASON: most of the window failed", "RECHECK", "most of the window failed", "INVALID"),
-    ("It looks plausible to me.", "unavailable", "the critic gave no DECISION line", "INVALID"),
-    (RuntimeError("Prompt is too long"), "unavailable", "Prompt is too long", "INVALID"),
-])
+@pytest.mark.parametrize(
+    "critic,decision,reason,booked",
+    [
+        (
+            "DECISION: UPHOLD\nREASON: the diff is the flag the claim names",
+            "UPHOLD",
+            "the diff is the flag the claim names",
+            "KEEP",
+        ),
+        ("**DECISION: RECHECK**\nREASON: most of the window failed", "RECHECK", "most of the window failed", "INVALID"),
+        ("It looks plausible to me.", "unavailable", "the critic gave no DECISION line", "INVALID"),
+        (RuntimeError("Prompt is too long"), "unavailable", "Prompt is too long", "INVALID"),
+    ],
+)
 def test_the_row_keeps_what_the_critic_decided_and_why(tmp_path, monkeypatch, critic, decision, reason, booked):
     """An uphold's reason was printed and lost, and an override's was only inside the row's ``reason``: nothing in
     the session said what had reviewed a KEEP, or what it had answered."""
@@ -987,6 +1121,7 @@ def test_a_row_the_critic_was_not_asked_about_has_no_critic(tmp_path, monkeypatc
 
 def test_a_long_reason_is_bounded_on_the_row(tmp_path, monkeypatch):
     from arbor.policy import claude_loop
+
     long = "x" * 5000
     _, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(critic=f"DECISION: UPHOLD\nREASON: {long}", **WIN))
     assert row["critic"]["decision"] == "UPHOLD" and len(row["critic"]["reason"]) == claude_loop.CRITIC_REASON_CHARS
@@ -995,10 +1130,14 @@ def test_a_long_reason_is_bounded_on_the_row(tmp_path, monkeypatch):
 def test_a_credential_in_the_critic_s_reason_is_not_on_the_row(tmp_path, monkeypatch):
     """The reason is the critic's free text, and the row is collected and shared. Every uphold now puts one there."""
     from arbor import checkpoints
+
     key = "sk-ant-" + "a1B2c3D4" * 5
     assert checkpoints.redact(key) != key, "the redaction knows this shape"
-    _, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(
-        critic=f"DECISION: UPHOLD\nREASON: the server ran with the key {key} as the claim says", **WIN))
+    _, row, _ = after_a_clean_serve(
+        tmp_path,
+        monkeypatch,
+        Turn(critic=f"DECISION: UPHOLD\nREASON: the server ran with the key {key} as the claim says", **WIN),
+    )
     assert row["critic"]["decision"] == "UPHOLD" and key not in row["critic"]["reason"]
     assert row["critic"]["reason"].startswith("the server ran with ")
 
@@ -1010,9 +1149,10 @@ def test_a_credential_that_crosses_the_reason_s_cut_is_not_left_in_part(key):
     from types import SimpleNamespace
     from arbor import checkpoints
     from arbor.policy import claude_loop
+
     assert checkpoints.redact(key) != key, "the redaction knows this shape"
     bound = claude_loop.CRITIC_REASON_CHARS
-    for before in range(bound - len(key) - 4, bound + 2):       # the credential ends at, across and past the cut
+    for before in range(bound - len(key) - 4, bound + 2):  # the credential ends at, across and past the cut
         state = SimpleNamespace(iteration_notes={})
         claude_loop._note_critic(state, "UPHOLD", "p" * before + " " + key)
         kept = state.iteration_notes["critic"]["reason"]
@@ -1023,6 +1163,7 @@ def test_a_critic_that_raised_with_no_message_is_named_by_its_error(tmp_path, mo
     """``unavailable`` says in its reason why the critic could not be run: an exception with no text left it empty."""
     from types import SimpleNamespace
     from arbor.policy import claude_loop
+
     state = SimpleNamespace(iteration_notes={})
     claude_loop._note_critic(state, claude_loop.CRITIC_UNAVAILABLE, TimeoutError())
     assert state.iteration_notes["critic"] == {"decision": "unavailable", "reason": "TimeoutError"}
@@ -1045,7 +1186,8 @@ def test_a_reason_that_cannot_be_cleaned_is_not_kept_and_one_raw_line_says_where
     claude_loop._note_critic(state, "UPHOLD", "a reason with words")
 
     assert state.iteration_notes["critic"]["reason"] == (
-        "(the critic's reason could not be cleaned of credentials, and is not kept)")
+        "(the critic's reason could not be cleaned of credentials, and is not kept)"
+    )
     out, err = capfd.readouterr()
     said = [line for line in err.splitlines() if "could not be cleaned" in line]
     assert out == "" and len(said) == 1 and " (at " in said[0], (out, err)
@@ -1065,8 +1207,11 @@ def test_an_agent_turn_that_fails_is_recorded_only_through_the_redaction(tmp_pat
     with caplog.at_level(logging.DEBUG, logger="arbor.policy.claude_loop"):
         assert run(cfg, 1) == 0
 
-    records = [r for r in caplog.records
-               if r.name == "arbor.policy.claude_loop" and "the agent's turn failed" in r.getMessage()]
+    records = [
+        r
+        for r in caplog.records
+        if r.name == "arbor.policy.claude_loop" and "the agent's turn failed" in r.getMessage()
+    ]
     assert len(records) == 1, [r.getMessage()[:80] for r in caplog.records]
     said = records[0].getMessage()
     assert "RuntimeError" in said and checkpoints.REDACTED in said and shaped not in said
@@ -1075,19 +1220,28 @@ def test_an_agent_turn_that_fails_is_recorded_only_through_the_redaction(tmp_pat
 
 def test_a_finding_s_critic_with_a_reason_and_no_decision_says_there_was_none(tmp_path, monkeypatch):
     """A finding stands without its critic. Its row said `unavailable` with whatever REASON line the answer held."""
-    probe = Turn(edit="notes", path="arbor/eval/notes.md", says=f"{FINDING}\nINTENT: LEARN", bench=None,
-                 critic="REASON: it reads fine to me")
+    probe = Turn(
+        edit="notes",
+        path="arbor/eval/notes.md",
+        says=f"{FINDING}\nINTENT: LEARN",
+        bench=None,
+        critic="REASON: it reads fine to me",
+    )
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, probe)
     assert (got.decision, got.verdict, got.intent) == ("PROBE", "KEEP", "LEARN")
     assert row["critic"] == {"decision": "unavailable", "reason": "the critic gave no DECISION line"}
 
-@pytest.mark.parametrize("critic,cause,by,want", [
-    (RuntimeError("Prompt is too long"), "agent_failed", "agent", INVALID),
-    ("It looks plausible to me.", "agent_failed", "agent", INVALID),              # an answer with no verdict in it
-    (component.PhaseTimeout("critic", 1200), "agent_turn_cap", "agent", INVALID),
-    (component.PhaseTimeout("critic", 0, by_deadline=True), "deadline", "outside", HELD),
-    (component.PhaseTimeout("critic", 0, bound="handoff"), "handoff", "outside", HELD),
-])
+
+@pytest.mark.parametrize(
+    "critic,cause,by,want",
+    [
+        (RuntimeError("Prompt is too long"), "agent_failed", "agent", INVALID),
+        ("It looks plausible to me.", "agent_failed", "agent", INVALID),  # an answer with no verdict in it
+        (component.PhaseTimeout("critic", 1200), "agent_turn_cap", "agent", INVALID),
+        (component.PhaseTimeout("critic", 0, by_deadline=True), "deadline", "outside", HELD),
+        (component.PhaseTimeout("critic", 0, bound="handoff"), "handoff", "outside", HELD),
+    ],
+)
 def test_a_keep_its_critic_could_not_review_does_not_land(tmp_path, monkeypatch, critic, cause, by, want):
     """The critic is what reads a KEEP's diff against its claim. Standalone, nothing gates the KEEP again, so one
     whose critic did not run was kept unreviewed. It is not measured yet: the change leaves the tree and waits for
@@ -1102,8 +1256,9 @@ def test_a_keep_its_critic_could_not_review_does_not_land(tmp_path, monkeypatch,
 def test_under_a_host_a_keep_needs_its_critic_too_unless_the_host_says_it_is_advisory(tmp_path, monkeypatch):
     """A host decides: by default a KEEP its critic could not review does not land there either. One that gates every
     KEEP again says ``"critic": "advisory"``, and the gate's verdict stands."""
-    got, row, session = after_a_clean_serve(tmp_path, monkeypatch, Turn(critic=RuntimeError("no model"), **WIN),
-                                            component_mode=True)
+    got, row, session = after_a_clean_serve(
+        tmp_path, monkeypatch, Turn(critic=RuntimeError("no model"), **WIN), component_mode=True
+    )
     assert got == Booked(**INVALID, intent="WIN") and (row["cause"], row["by"]) == ("agent_failed", "agent")
     assert [e["iteration"] for e in _queue(session)] == [2]
 
@@ -1123,8 +1278,13 @@ def test_under_a_host_a_keep_needs_its_critic_too_unless_the_host_says_it_is_adv
 
 def test_a_finding_stands_when_its_critic_fails(tmp_path, monkeypatch):
     """A finding keeps nothing the server runs."""
-    probe = Turn(edit="notes", path="arbor/eval/notes.md", says=f"{FINDING}\nINTENT: LEARN", bench=None,
-                 critic=RuntimeError("no model"))
+    probe = Turn(
+        edit="notes",
+        path="arbor/eval/notes.md",
+        says=f"{FINDING}\nINTENT: LEARN",
+        bench=None,
+        critic=RuntimeError("no model"),
+    )
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, probe)
     assert (got.decision, got.verdict, got.intent) == ("PROBE", "KEEP", "LEARN")
 
@@ -1142,73 +1302,116 @@ def test_the_critic_s_prompt_is_bounded_whatever_the_iteration_wrote(tmp_path):
     """A prompt the model cannot take fails the critic's turn. Each block of evidence has a bound, and says where
     the whole of it is."""
     from arbor.state import CampaignState
-    diff = "\n".join(f"+line {n} of a generated table" for n in range(200_000))          # about five megabytes
+
+    diff = "\n".join(f"+line {n} of a generated table" for n in range(200_000))  # about five megabytes
     bench = {"tput": 110.0, "requests": [{"id": n, "latency_ms": 12.5} for n in range(60_000)]}
     answer = {"passed": True, "response": "4 " * 50_000}
     prompt = claude_loop._build_critic_prompt(
-        CampaignState(), 7,
+        CampaignState(),
+        7,
         claude_loop._Shown(diff, bench, answer, out_of_tree_block="x" * 500_000, arm_block="y" * 500_000),
         claude_loop._Gated(True, "ok"),
-        claude_loop._CriticForm(paths={"iteration": tmp_path / "iter_7", "session": tmp_path}))
+        claude_loop._CriticForm(paths={"iteration": tmp_path / "iter_7", "session": tmp_path}),
+    )
     assert len(prompt) < sum(claude_loop.CRITIC_BOUNDS.values()) + 30_000 < 250_000
     assert "+line 0 of a generated table" in prompt and "+line 199999 of a generated table" in prompt, "head and tail"
     assert f"the whole is `{tmp_path / 'iter_7'}/patch.diff`, or `git show` in the workspace" in prompt
     assert f"the whole is `{tmp_path / 'iter_7'}/bench_output.json`" in prompt and '"tput": 110.0' in prompt
-    small = claude_loop._build_critic_prompt(CampaignState(), 7,
-                                             claude_loop._Shown("+x = 2", {"tput": 110.0}, {"passed": True}),
-                                             claude_loop._Gated(True, "ok"))
+    small = claude_loop._build_critic_prompt(
+        CampaignState(),
+        7,
+        claude_loop._Shown("+x = 2", {"tput": 110.0}, {"passed": True}),
+        claude_loop._Gated(True, "ok"),
+    )
     assert "left out here" not in small and "+x = 2" in small and '"tput": 110.0' in small
 
 
 def test_the_critic_is_told_a_broken_run_is_not_the_change_s_fault():
     from arbor.state import CampaignState
-    prompt = claude_loop._build_critic_prompt(CampaignState(), 9, claude_loop._Shown("diff", {}, {"passed": True}),
-                                              claude_loop._Gated(True, "ok"))
+
+    prompt = claude_loop._build_critic_prompt(
+        CampaignState(), 9, claude_loop._Shown("diff", {}, {"passed": True}), claude_loop._Gated(True, "ok")
+    )
     assert "DECISION: UPHOLD|REVERT|RECHECK" in prompt and "Now decide: UPHOLD, REVERT or RECHECK." in prompt
     assert "A metric from a broken run is a RECHECK, not a REVERT" in " ".join(prompt.split())
 
 
-@pytest.mark.parametrize("unserved,cause,by,want", [
-    ((oc.NODE_BUSY, "the tree could not be served with its switches on, its cards held: GPU 0 holds 40 GB"),
-     "node_busy", "environment", INVALID),
-    ((oc.DEADLINE, "the deadline cut the wait for the tree served with its switches on"), "deadline", "outside", HELD),
-    ((oc.HANDOFF, "the hand-off time cut the wait for the tree served with its switches on"), "handoff", "outside",
-     HELD),
-])
-def test_switches_that_could_not_be_served_for_no_fault_of_the_change_are_not_measured(tmp_path, monkeypatch, unserved,
-                                                                                       cause, by, want):
+@pytest.mark.parametrize(
+    "unserved,cause,by,want",
+    [
+        (
+            (oc.NODE_BUSY, "the tree could not be served with its switches on, its cards held: GPU 0 holds 40 GB"),
+            "node_busy",
+            "environment",
+            INVALID,
+        ),
+        (
+            (oc.DEADLINE, "the deadline cut the wait for the tree served with its switches on"),
+            "deadline",
+            "outside",
+            HELD,
+        ),
+        (
+            (oc.HANDOFF, "the hand-off time cut the wait for the tree served with its switches on"),
+            "handoff",
+            "outside",
+            HELD,
+        ),
+    ],
+)
+def test_switches_that_could_not_be_served_for_no_fault_of_the_change_are_not_measured(
+    tmp_path, monkeypatch, unserved, cause, by, want
+):
     got, row, session = after_a_clean_serve(tmp_path, monkeypatch, Turn(unserved=unserved, **WIN))
     assert got == Booked(**want, intent="WIN") and row["reason"] == f"S4: {unserved[1]}"
     assert (row["cause"], row["by"]) == (cause, by) and state(session)["best_metric"] == 100.0
 
 
-@pytest.mark.parametrize("held,cut,want", [
-    ("GPU 0 holds 40 GB", None, ("", (oc.NODE_BUSY, "the tree could not be served with its switches on, its cards "
-                                                    "held: GPU 0 holds 40 GB"))),
-    ("", "deadline", ("", (oc.DEADLINE, "the deadline cut the wait for the tree served with its switches on"))),
-    ("", "handoff", ("", (oc.HANDOFF, "the hand-off time cut the wait for the tree served with its switches on"))),
-    ("", None, ("the tree does not serve with HL_X=1: the server did not come up", None)),
-])
+@pytest.mark.parametrize(
+    "held,cut,want",
+    [
+        (
+            "GPU 0 holds 40 GB",
+            None,
+            (
+                "",
+                (oc.NODE_BUSY, "the tree could not be served with its switches on, its cards held: GPU 0 holds 40 GB"),
+            ),
+        ),
+        ("", "deadline", ("", (oc.DEADLINE, "the deadline cut the wait for the tree served with its switches on"))),
+        ("", "handoff", ("", (oc.HANDOFF, "the hand-off time cut the wait for the tree served with its switches on"))),
+        ("", None, ("the tree does not serve with HL_X=1: the server did not come up", None)),
+    ],
+)
 def test_s4_reads_the_cards_and_the_deadline_before_it_blames_the_change(tmp_path, monkeypatch, held, cut, want):
     """The switch check itself: its serve did not come up. Cards another process holds, or a wait the deadline cut,
     are why; only without either is it the change's refusal."""
     from arbor.measure import switches
     from arbor.state import CampaignState
-    did_not_serve = {"switches": {"HL_X": "1"}, "verdict": "fail", "served": False,
-                     "reasons": ["the tree does not serve with HL_X=1: the server did not come up"]}
+
+    did_not_serve = {
+        "switches": {"HL_X": "1"},
+        "verdict": "fail",
+        "served": False,
+        "reasons": ["the tree does not serve with HL_X=1: the server did not come up"],
+    }
     monkeypatch.setattr(switches, "existed_in", lambda *a, **k: set())
     monkeypatch.setattr(switches, "landed", lambda *a, **k: ({"HL_X": "1"}, []))
     monkeypatch.setattr(switches, "default_on", lambda *a, **k: [])
     monkeypatch.setattr(switches, "check", lambda *a, **k: dict(did_not_serve, reasons=list(did_not_serve["reasons"])))
     monkeypatch.setattr(claude_loop.restarts, "_lease_held_after_stop", lambda config, container, gpu_ids: held)
-    monkeypatch.setattr(claude_loop.server, "_own_server_processes", lambda config, container: [])     # as in stub()
+    monkeypatch.setattr(claude_loop.server, "_own_server_processes", lambda config, container: [])  # as in stub()
     monkeypatch.setattr(component, "bound_name", lambda config, phase, **k: cut)
     state_ = CampaignState()
     iter_dir = tmp_path / "iter_4"
     iter_dir.mkdir()
 
-    got = claude_loop._check_switches(claude_loop._Pass(state_, {"gpu_ids": "0,1"}, HOST, tmp_path, 4),
-                                      claude_loop._Work(str(tmp_path), iter_dir, "SWITCH: HL_X"), "diff", ({}, {}))
+    got = claude_loop._check_switches(
+        claude_loop._Pass(state_, {"gpu_ids": "0,1"}, HOST, tmp_path, 4),
+        claude_loop._Work(str(tmp_path), iter_dir, "SWITCH: HL_X"),
+        "diff",
+        ({}, {}),
+    )
 
     assert got == want
     assert state_.iteration_notes["switches"]["verdict"] == ("fail" if want[0] else "not_run")
@@ -1248,10 +1451,16 @@ def test_a_first_failure_after_a_clean_serve_is_the_change_s_with_no_control(tmp
     assert state(session)["node"]["clean_gap"] == 1 and state(session)["node"]["clean_at"] == 1
 
 
-def test_a_second_serving_failure_in_a_row_asks_the_node_and_a_node_that_serves_blames_the_change(tmp_path, monkeypatch):
+def test_a_second_serving_failure_in_a_row_asks_the_node_and_a_node_that_serves_blames_the_change(
+    tmp_path, monkeypatch
+):
     cfg, session, ws = world(tmp_path)
-    stub(monkeypatch, ws, session, [CLEAN, Turn(server=OOM, healthy=False), Turn(edit="x = 3", server=OOM,
-                                                                                healthy=False), CLEAN])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [CLEAN, Turn(server=OOM, healthy=False), Turn(edit="x = 3", server=OOM, healthy=False), CLEAN],
+    )
 
     assert run(cfg, 4) == 0
 
@@ -1272,8 +1481,12 @@ def test_a_node_whose_kept_tree_fails_too_is_what_failed_and_the_earlier_revert_
     revisit queue: it may have been the node's."""
     cfg, session, ws = world(tmp_path)
     dead = "SERVER_FAILED: HIP error: invalid device ordinal"
-    stub(monkeypatch, ws, session, [CLEAN, Turn(server=dead, healthy=False),
-                                    Turn(edit="x = 3", server=dead, healthy=False, node=False)])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [CLEAN, Turn(server=dead, healthy=False), Turn(edit="x = 3", server=dead, healthy=False, node=False)],
+    )
 
     assert run(cfg, 3) == 0
 
@@ -1308,8 +1521,10 @@ def test_a_node_s_first_serve_that_fails_asks_the_node(tmp_path, monkeypatch):
 def test_three_changes_that_hang_the_server_are_each_the_change_s_and_the_run_goes_on(tmp_path, monkeypatch):
     """A fault under load: the control also runs the correctness check on the kept tree, and asks it again after."""
     cfg, session, ws = world(tmp_path)
-    hang = [Turn(edit=f"x = {k}", bench=None, silent=True, bench_out=component.PhaseTimeout("bench", 5400))
-            for k in (3, 4, 5)]
+    hang = [
+        Turn(edit=f"x = {k}", bench=None, silent=True, bench_out=component.PhaseTimeout("bench", 5400))
+        for k in (3, 4, 5)
+    ]
     stub(monkeypatch, ws, session, [CLEAN, *hang, CLEAN])
 
     assert run(cfg, 5) == 0
@@ -1323,14 +1538,21 @@ def test_three_changes_that_hang_the_server_are_each_the_change_s_and_the_run_go
     assert (ws / "serve.py").read_text() == "x = 1\n"
 
 
-@pytest.mark.parametrize("node,want,cause", [(True, dict(REVERT, intent="WIN"), "broke"),
-                                             (False, dict(INVALID, intent="WIN"), "environment")])
-def test_a_check_that_found_the_server_gone_asks_the_node_at_the_second_failure(tmp_path, monkeypatch, node, want,
-                                                                                cause):
+@pytest.mark.parametrize(
+    "node,want,cause",
+    [(True, dict(REVERT, intent="WIN"), "broke"), (False, dict(INVALID, intent="WIN"), "environment")],
+)
+def test_a_check_that_found_the_server_gone_asks_the_node_at_the_second_failure(
+    tmp_path, monkeypatch, node, want, cause
+):
     """Through the gate: correctness could not reach the model and the server no longer answers."""
     cfg, session, ws = world(tmp_path)
-    stub(monkeypatch, ws, session, [CLEAN, Turn(correctness=HANG, silent=True),
-                                    Turn(edit="x = 3", correctness=HANG, silent=True, node=node)])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [CLEAN, Turn(correctness=HANG, silent=True), Turn(edit="x = 3", correctness=HANG, silent=True, node=node)],
+    )
 
     assert run(cfg, 3) == 0
 
@@ -1341,20 +1563,23 @@ def test_a_check_that_found_the_server_gone_asks_the_node_at_the_second_failure(
     assert (ws / "serve.py").read_text() == "x = 1\n"
 
 
-def test_a_kept_tree_that_shows_the_failure_itself_is_an_unstable_base_and_costs_no_second_control(tmp_path,
-                                                                                               monkeypatch):
+def test_a_kept_tree_that_shows_the_failure_itself_is_an_unstable_base_and_costs_no_second_control(
+    tmp_path, monkeypatch
+):
     """Three hangs with the same watchdog line. The first is the change's (the node had just served). The second
     asks the node, and the kept tree hangs too. The third's log shows the line the kept tree's own serve showed:
     the base is unstable, and no control is spent."""
     cfg, session, ws = world(tmp_path)
-    hang = [Turn(edit=f"x = {k}", bench=None, silent=True, node=k == 3,
-                 bench_out=component.PhaseTimeout("bench", 5400)) for k in (3, 4, 5)]
+    hang = [
+        Turn(edit=f"x = {k}", bench=None, silent=True, node=k == 3, bench_out=component.PhaseTimeout("bench", 5400))
+        for k in (3, 4, 5)
+    ]
     stub(monkeypatch, ws, session, [CLEAN, *hang])
     watchdog = "[rank1]: Watchdog caught collective operation timeout: WorkNCCL(SeqNum=4)"
     monkeypatch.setattr(claude_loop.control, "_server_log_tail", lambda *a, **k: f"INFO step\n{watchdog}\n")
     monkeypatch.setattr(claude_loop.ruling, "_server_log_tail", lambda *a, **k: f"INFO step\n{watchdog}\n")
     controls: list = []
-    real = claude_loop.control._control        # the stub's, where the reader looks it up: the entry holds the real one
+    real = claude_loop.control._control  # the stub's, where the reader looks it up: the entry holds the real one
     monkeypatch.setattr(claude_loop.control, "_control", lambda *a, **k: controls.append(1) or real(*a, **k))
 
     assert run(cfg, 4) == 0
@@ -1377,8 +1602,13 @@ def test_a_server_of_arbor_s_that_does_not_stop_ends_the_run_for_a_person(tmp_pa
     cards. That is not another process, and no reason to blame the node: nothing more can be served, so the run ends
     at once and says what a person has to clear. Cleared, the same command goes on."""
     cfg, session, ws = world(tmp_path)
-    hung = Turn(edit="x = 3", bench=None, silent=True, bench_out=component.PhaseTimeout("bench", 5400),
-                lease=["", "GPU 0 holds 276 GB"])        # free before its start; held after the control's stop
+    hung = Turn(
+        edit="x = 3",
+        bench=None,
+        silent=True,
+        bench_out=component.PhaseTimeout("bench", 5400),
+        lease=["", "GPU 0 holds 276 GB"],
+    )  # free before its start; held after the control's stop
     stub(monkeypatch, ws, session, [CLEAN, Turn(server=OOM, healthy=False), hung, Turn(edit="x = 4"), CLEAN])
     running = {"now": list(STUCK), "held": "GPU 0 holds 276 GB"}
     monkeypatch.setattr(claude_loop.server, "_own_server_processes", lambda config, container: list(running["now"]))
@@ -1388,7 +1618,10 @@ def test_a_server_of_arbor_s_that_does_not_stop_ends_the_run_for_a_person(tmp_pa
     row = rows(session, 3)[-1]
     assert (row["verdict"], row["cause"], row["by"]) == ("NOT_MEASURED", "server_stuck", "undetermined")
     assert (row["control"]["result"], row["control"]["stuck"], row["control"]["restored"]) == (
-        "unavailable", True, False)
+        "unavailable",
+        True,
+        False,
+    )
     assert "alarm" not in row and "another process" not in row["reason"]
     assert rows(session, 4) == [] and state(session)["invalid_streak"] == 0, "the run ended here, its streak held"
     aborted = (session / "ABORTED.md").read_text()
@@ -1433,19 +1666,27 @@ def test_cards_held_by_arbor_s_own_server_at_a_start_are_not_another_process(tmp
 
 def test_the_harness_knows_its_own_server_by_the_frameworks_stop_patterns(monkeypatch):
     from arbor.execute import workspace
+
     asked: list = []
 
     def run_in(container, argv, **kw):
         asked.append(argv)
         engine = argv[-1] == "[V]LLM::"
-        return type("R", (), {"returncode": 0 if engine else 1, "stdout": "4221 VLLM::EngineCore\n" if engine else ""})()
+        return type(
+            "R", (), {"returncode": 0 if engine else 1, "stdout": "4221 VLLM::EngineCore\n" if engine else ""}
+        )()
+
     monkeypatch.setattr(workspace, "run_in", run_in)
-    assert claude_loop._own_server_processes({}, "c") == ["4221 VLLM::EngineCore"] and claude_loop._own_server_runs({}, "c")
+    assert claude_loop._own_server_processes({}, "c") == ["4221 VLLM::EngineCore"] and claude_loop._own_server_runs(
+        {}, "c"
+    )
     assert [a[:2] for a in asked] == [["pgrep", "-af"]] * len(asked) and ["pgrep", "-af", "[v]llm serve"] in asked
     assert claude_loop._stuck({}, "c", "GPU 0 holds 276 GB").startswith(
-        "a server Arbor started did not stop on SIGTERM and still holds its cards (GPU 0 holds 276 GB). Arbor never")
-    monkeypatch.setattr(workspace, "run_in", lambda container, argv, **kw: type("R", (), {"returncode": 1,
-                                                                                         "stdout": ""})())
+        "a server Arbor started did not stop on SIGTERM and still holds its cards (GPU 0 holds 276 GB). Arbor never"
+    )
+    monkeypatch.setattr(
+        workspace, "run_in", lambda container, argv, **kw: type("R", (), {"returncode": 1, "stdout": ""})()
+    )
     assert claude_loop._own_server_runs({}, "c") is False and claude_loop._stuck({}, "c", "GPU 0 holds 1 GB") is None
 
 
@@ -1459,13 +1700,15 @@ def test_another_run_looking_for_its_server_is_not_this_run_s_server(monkeypatch
     server, in a parallel worker or another suite at the same time, or a real one. Those are servers, and are found;
     only this test's processes are judged."""
     from arbor.execute import workspace
+
     real, decoys = workspace.run_in, []
 
     def run_in(container, argv, **kw):
-        if argv[:2] == ["pgrep", "-af"]:          # the other run's look, with the same words, running meanwhile
+        if argv[:2] == ["pgrep", "-af"]:  # the other run's look, with the same words, running meanwhile
             decoys.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *argv]))
             time.sleep(0.2)
         return real(container, argv, **kw)
+
     monkeypatch.setattr(workspace, "run_in", run_in)
     try:
         found = claude_loop._own_server_processes({}, HOST)
@@ -1491,6 +1734,7 @@ def test_a_node_that_no_longer_serves_ends_the_run_and_says_so(tmp_path, monkeyp
     assert exit_["another_node"] is True and exit_["resumable"] is False and exit_["outcome"] == "broken"
     assert exit_["clearable"] is True, "on this node, once it is put right, a `clear` goes on too"
     from arbor import interface
+
     assert interface.check_record("exit", exit_) == []
     aborted = (session / "ABORTED.md").read_text()
     assert "\nCause: environment (environment)\nNode: " in aborted and "Node:" not in exit_["detail"]
@@ -1502,6 +1746,7 @@ def test_a_node_that_no_longer_serves_ends_the_run_and_says_so(tmp_path, monkeyp
 
     # On another node the stop is set aside, the streak starts again, and the next iteration is measured.
     from arbor.execute import trees
+
     monkeypatch.setattr(trees, "node_id", lambda container: "another-host/@host")
     assert run(cfg, 4) == 0
     assert not (session / "ABORTED.md").exists() and len(list(session.glob("ABORTED-node-*.md"))) == 1
@@ -1519,6 +1764,7 @@ def test_only_a_stop_that_is_the_node_s_says_another_node_may_serve(tmp_path, mo
     exit_ = json.loads((session / "exit.json").read_text())
     assert (exit_["reason"], exit_["cause"]) == ("aborted", "agent_failed") and "another_node" not in exit_
     from arbor.execute import trees
+
     monkeypatch.setattr(trees, "node_id", lambda container: "another-host/@host")
     assert run(cfg, 9) == 0
     assert (session / "ABORTED.md").exists() and rows(session, 4) == []
@@ -1536,16 +1782,24 @@ def test_with_the_control_off_a_failure_the_node_cannot_explain_is_undetermined(
     config = json.loads(cfg.read_text())
     config["policy"] = {"control": "off"}
     cfg.write_text(json.dumps(config))
-    stub(monkeypatch, ws, session, [Turn(server=OOM, healthy=False), CLEAN, Turn(edit="x = 3", server=OOM,
-                                                                                healthy=False)])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [Turn(server=OOM, healthy=False), CLEAN, Turn(edit="x = 3", server=OOM, healthy=False)],
+    )
 
     assert run(cfg, 3) == 0
 
     first = rows(session, 1)[-1]
     assert (first["decision"], first["verdict"], first["intent"]) == ("INVALID", "NOT_MEASURED", "WIN")
     assert (first["cause"], first["by"]) == ("undetermined", "undetermined")
-    assert first["control"] == {"result": "unavailable", "detail": "the policy's `control` is off", "seconds": 0.0,
-                                "restored": False}
+    assert first["control"] == {
+        "result": "unavailable",
+        "detail": "the policy's `control` is off",
+        "seconds": 0.0,
+        "restored": False,
+    }
     assert "no control could be run" in first["reason"]
     assert Booked.of(session, ws, 3) == Booked(**REVERT, intent="WIN"), "after a clean serve it is the change's"
     assert "control" not in rows(session, 3)[-1] and (ws / "serve.py").read_text() == "x = 1\n"
@@ -1553,6 +1807,7 @@ def test_with_the_control_off_a_failure_the_node_cannot_explain_is_undetermined(
 
 def test_another_container_is_another_node():
     from arbor.state import CampaignState
+
     st = CampaignState()
     st.node_at("a", 1)
     st.node_note(clean=True)
@@ -1569,12 +1824,13 @@ def test_another_container_is_another_node():
 
 # ── a reading close under the bar ──────────────────────────────────────────────────────────────────────────────────────
 
-NEAR = dict(bench={"tput": 100.4}, bench_out="METRIC: 100.4")       # +0.4 % against a 1 % bar and a 1 % band
+NEAR = dict(bench={"tput": 100.4}, bench_out="METRIC: 100.4")  # +0.4 % against a 1 % bar and a 1 % band
 DEAD = 'LEDGER: {"id": "d-quick", "type": "DEAD_END", "claim": "quick-reduce does not help at this size"}'
 
 
 def _ledger(session: Path) -> dict:
     from arbor.knowledge import ledger
+
     return {f.id: f for f in ledger.current(ledger.load(ledger.ledger_path(session)))}
 
 
@@ -1597,7 +1853,7 @@ def test_a_win_short_of_its_bar_on_a_reading_close_under_it_settles_nothing(tmp_
 
 
 def test_a_clear_regression_is_still_evidence_and_owes_its_dead_end(tmp_path, monkeypatch):
-    got, row, session = after_a_clean_serve(tmp_path, monkeypatch, Turn(edit="x = 5"))      # 90 against 100
+    got, row, session = after_a_clean_serve(tmp_path, monkeypatch, Turn(edit="x = 5"))  # 90 against 100
     assert got == Booked(**REVERT, intent="WIN") and (row["cause"], row["by"]) == ("judged", "change")
     assert "inconclusive" not in row and _queue(session) == []
     assert [i for i in _ledger(session) if i.startswith("iter-2")], "the harness's dead end"
@@ -1614,20 +1870,35 @@ def test_a_reading_too_far_under_the_bar_closes_on_one_sample_and_says_what_it_s
     assert "no gain at this bar, which is not evidence that the change hurts" in dead.claim
 
 
-@pytest.mark.parametrize("second,decision,cause,says", [
-    (101.2, "REVERT", "judged", "the mean is +0.80%, short of the 1.00% bar"),      # clears alone; the mean does not
-    (101.8, "KEEP", "judged", ""),                                                  # the mean clears: +1.10 %
-    (100.3, "REVERT", "judged", ""),                                                # inside the noise again: final
-])
+@pytest.mark.parametrize(
+    "second,decision,cause,says",
+    [
+        (101.2, "REVERT", "judged", "the mean is +0.80%, short of the 1.00% bar"),  # clears alone; the mean does not
+        (101.8, "KEEP", "judged", ""),  # the mean clears: +1.10 %
+        (100.3, "REVERT", "judged", ""),  # inside the noise again: final
+    ],
+)
 def test_a_second_sample_decides_by_the_mean_of_the_two(tmp_path, monkeypatch, second, decision, cause, says):
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [CLEAN, Turn(**NEAR), Turn(bench={"tput": second}, bench_out=f"METRIC: {second}")])
     assert run(cfg, 2) == 0
     [entry] = _queue(session)
     # The revisit armed for iteration 3, as the master arms it once the map has closed its directions.
-    (session / "revisit.json").write_text(json.dumps({
-        "iteration": 3, "of": 2, "change": entry["change"], "intent": entry["intent"], "reason": entry["reason"],
-        "attempts": 1, "accepted": True, "ts": 0, "inconclusive": entry["inconclusive"]}))
+    (session / "revisit.json").write_text(
+        json.dumps(
+            {
+                "iteration": 3,
+                "of": 2,
+                "change": entry["change"],
+                "intent": entry["intent"],
+                "reason": entry["reason"],
+                "attempts": 1,
+                "accepted": True,
+                "ts": 0,
+                "inconclusive": entry["inconclusive"],
+            }
+        )
+    )
 
     assert run(cfg, 3) == 0
 
@@ -1645,13 +1916,18 @@ def test_a_second_sample_decides_by_the_mean_of_the_two(tmp_path, monkeypatch, s
 
 # ── a chapter's turn ────────────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("delivered,want", [(True, ("PROBE", "KEEP", "learned")), (False, ("REVERT", NOTHING, "no_change"))])
-def test_a_chapter_s_turn_whose_skills_ran_is_its_deliverable_with_or_without_a_ledger_line(tmp_path, monkeypatch,
-                                                                                          delivered, want):
+
+@pytest.mark.parametrize(
+    "delivered,want", [(True, ("PROBE", "KEEP", "learned")), (False, ("REVERT", NOTHING, "no_change"))]
+)
+def test_a_chapter_s_turn_whose_skills_ran_is_its_deliverable_with_or_without_a_ledger_line(
+    tmp_path, monkeypatch, delivered, want
+):
     """A round's end ran its skill again while the map waited, and recorded no ledger line that time. It was booked
     as an agent that changed nothing: a REVERT in every tally, though nothing was measured, and a null for the pace.
     A chapter is not asked for a change. One whose skill left a file unwritten delivered nothing, and stays so."""
     from arbor import chapters
+
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [])
     said = "INTENT: LEARN\nDONE: chapter round_end: dossier:update " + ("done" if delivered else "incomplete")
@@ -1671,13 +1947,18 @@ def test_a_chapter_s_turn_whose_skills_ran_is_its_deliverable_with_or_without_a_
 
 # ── the revisit, where no map round closes ──────────────────────────────────────────────────────────────────────────
 
+
 def test_a_session_with_no_map_measures_its_unmeasured_change_in_the_last_iterations_that_fit(tmp_path, monkeypatch):
     """Iteration 2's cards were held: NOT MEASURED, its change noted. This session has no map whose round would bring
     it back. A run that ends there says what waits; one with two more iterations spends the last on it."""
     cfg, session, ws = world(tmp_path)
-    again = Turn(edit="x = 2", **WIN)                   # the change again, measured at 110
-    stub(monkeypatch, ws, session, [CLEAN, Turn(lease=["", "GPU 0 holds 40 GB"], server="SERVER_FAILED: OOM"),
-                                    Turn(edit="x = 5"), again])
+    again = Turn(edit="x = 2", **WIN)  # the change again, measured at 110
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [CLEAN, Turn(lease=["", "GPU 0 holds 40 GB"], server="SERVER_FAILED: OOM"), Turn(edit="x = 5"), again],
+    )
 
     assert run(cfg, 2) == 0
     assert [e["iteration"] for e in _queue(session) if e["revisit"] is None] == [2]
@@ -1695,6 +1976,7 @@ def test_a_session_with_no_map_measures_its_unmeasured_change_in_the_last_iterat
 
 # ── no row ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _one_iteration(tmp_path, monkeypatch) -> tuple[Path, Path, Path]:
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [CLEAN, Turn(), Turn()])
@@ -1705,11 +1987,13 @@ def _one_iteration(tmp_path, monkeypatch) -> tuple[Path, Path, Path]:
 def test_a_stop_the_map_wrote_before_the_agent_ran_books_nothing(tmp_path, monkeypatch):
     cfg, session, _ws = _one_iteration(tmp_path, monkeypatch)
     from arbor.cli import iterate
+
     real = iterate.cmd_begin
 
     def begin(args):
         real(args)
         (session / "STOP").write_text("the map stopped the campaign\n")
+
     monkeypatch.setattr(iterate, "cmd_begin", begin)
 
     got = claude_loop.run_iteration(str(cfg), str(tmp_path / "arbor"), str(session), 2)
@@ -1740,12 +2024,16 @@ def test_a_revisit_that_no_longer_applies_books_nothing(tmp_path, monkeypatch):
 
     def gone(*a, **k):
         raise RuntimeError("the change no longer applies")
+
     monkeypatch.setattr("arbor.directions.revisit.apply", gone)
 
     got = claude_loop.run_iteration(str(cfg), str(tmp_path / "arbor"), str(session), 2)
 
     assert (got["decision"], got["change"], rows(session, 2)) == (
-        "SKIPPED", "revisit: the change no longer applies", [])
+        "SKIPPED",
+        "revisit: the change no longer applies",
+        [],
+    )
 
 
 def test_an_iteration_whose_harness_raises_is_booked_at_once_and_its_number_never_runs_again(tmp_path, monkeypatch):
@@ -1756,7 +2044,11 @@ def test_an_iteration_whose_harness_raises_is_booked_at_once_and_its_number_neve
 
     [first], [second] = rows(session, 1), rows(session, 2)
     assert (first["decision"], first["verdict"], first["intent"], first["change"]) == (
-        "INVALID", "NOT_MEASURED", "WIN", "x = 2")
+        "INVALID",
+        "NOT_MEASURED",
+        "WIN",
+        "x = 2",
+    )
     assert (first["cause"], first["by"]) == ("harness_error", "harness")
     assert first["reason"].startswith("Arbor's own code raised before iteration 1's verdict: RuntimeError: the eval")
     assert (second["decision"], second["change"]) == ("REVERT", "x = 3"), "the next attempt, under the next number"
@@ -1841,6 +2133,7 @@ def test_a_stop_and_a_death_say_their_cause_too(tmp_path, monkeypatch):
 
 # ── the one place ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_no_exit_of_the_loop_books_a_verdict_of_its_own(loop_files):
     """A new way for an iteration to end reports what it saw (``_outcome``) and is booked by ``_settle``: none calls
     the recorder for a REVERT or a NOT MEASURED itself, which is how the same failure came to be booked eight ways.
@@ -1856,11 +2149,14 @@ def test_no_exit_of_the_loop_books_a_verdict_of_its_own(loop_files):
                 if name in ("record_invalid", "record_revert", "_not_measured"):
                     direct.setdefault(name, []).append(fn.name)
     assert {name: sorted(callers) for name, callers in direct.items()} == {
-        "_not_measured": ["_settle"], "record_invalid": ["_not_measured"],
-        "record_revert": ["_judge_book_revert", "_lost_revert", "_settle"]}
+        "_not_measured": ["_settle"],
+        "record_invalid": ["_not_measured"],
+        "record_revert": ["_judge_book_revert", "_lost_revert", "_settle"],
+    }
 
 
 # ── `arbor iterate gate`, the command line's own booking ────────────────────────────────────────────────────────────
+
 
 def test_the_command_line_s_gate_books_through_the_same_classifier(tmp_path, monkeypatch):
     """``arbor iterate gate`` decides nothing of its own: its rows carry the classifier's cause and fault, and a patch
@@ -1873,12 +2169,23 @@ def test_the_command_line_s_gate_books_through_the_same_classifier(tmp_path, mon
     cfg, session, ws = _one_iteration(tmp_path, monkeypatch)
     monkeypatch.setattr(iterate, "_trace_mark", lambda *a, **k: None)
     bench = {"n": {"status": "ok", "tput": 120.0}}
-    monkeypatch.setattr("arbor.measure.runner.run_full_gate", lambda campaign, state, sd, it, reported_metric=None: (
-        run_gate(campaign.pack.objective, Reading(bench["n"], {"passed": True}, True), Kept(state.best_metric))))
+    monkeypatch.setattr(
+        "arbor.measure.runner.run_full_gate",
+        lambda campaign, state, sd, it, reported_metric=None: run_gate(
+            campaign.pack.objective, Reading(bench["n"], {"passed": True}, True), Kept(state.best_metric)
+        ),
+    )
 
     def gate(n: int, change: str) -> dict:
-        args = argparse.Namespace(config=str(cfg), session_dir=str(session), container=HOST, workspace=str(ws),
-                                  iter=n, change=change, reported_metric=None)
+        args = argparse.Namespace(
+            config=str(cfg),
+            session_dir=str(session),
+            container=HOST,
+            workspace=str(ws),
+            iter=n,
+            change=change,
+            reported_metric=None,
+        )
         assert iterate.cmd_gate(args) == 0
         return rows(session, n)[-1]
 
@@ -1887,6 +2194,7 @@ def test_the_command_line_s_gate_books_through_the_same_classifier(tmp_path, mon
 
     def no_archive(*a, **k):
         raise OSError("the disk is full")
+
     monkeypatch.setattr("arbor.execute.workspace.save_patch", no_archive)
     (ws / "serve.py").write_text("x = 5\n")
     row = gate(3, "x = 5")
@@ -1903,9 +2211,12 @@ def test_a_claim_the_gate_reverts_above_the_kept_tree_says_so_on_its_row(tmp_pat
     got, row, _ = after_a_clean_serve(tmp_path, monkeypatch, Turn(bench={"tput": 100.5}, bench_out="METRIC: 100.5"))
     assert got.decision == "REVERT" and row["under_bar"]["delta_pct"] == 0.5
     assert row["under_bar"]["bar_pct"] > 0.5 and row["under_bar"]["band_pct"] > 0
-    _, below, _ = after_a_clean_serve(tmp_path / "below", monkeypatch,
-                                      Turn(bench={"tput": 99.0}, bench_out="METRIC: 99"))
+    _, below, _ = after_a_clean_serve(
+        tmp_path / "below", monkeypatch, Turn(bench={"tput": 99.0}, bench_out="METRIC: 99")
+    )
     assert below["decision"] == "REVERT" and "under_bar" not in below
+
+
 # ── the unmeasured streak, and how far an iteration got ──────────────────────────────────────────────────────────────
 
 #: A KEEP its critic could not review: not measured, at the gate.
@@ -1917,8 +2228,20 @@ def test_a_turn_that_stopped_before_the_step_that_failed_does_not_start_the_stre
     at the gate. Each started the count again, so a failure that repeated at every served iteration went on for as
     long as such turns lay between: seven lost iterations where the third should have ended the run."""
     cfg, session, ws = world(tmp_path)
-    stub(monkeypatch, ws, session, [CLEAN, Turn(**UNREVIEWED), Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"),
-                                    Turn(**UNREVIEWED), Turn(edit=None), Turn(**UNREVIEWED), CLEAN])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [
+            CLEAN,
+            Turn(**UNREVIEWED),
+            Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"),
+            Turn(**UNREVIEWED),
+            Turn(edit=None),
+            Turn(**UNREVIEWED),
+            CLEAN,
+        ],
+    )
     assert run(cfg, 9) == 0
     assert [rows(session, n)[-1]["decision"] for n in (2, 4, 6)] == ["INVALID"] * 3
     assert [rows(session, n)[-1]["decision"] for n in (3, 5)] != ["INVALID"] * 2, "the two between were not failures"
@@ -1953,13 +2276,26 @@ def test_a_failure_in_the_agent_s_turn_is_still_cleared_by_a_turn_that_ran(tmp_p
 UNCHECKED = dict(correctness={"passed": False, "error": "HTTP 000 from /v1/completions"})
 
 
-def test_an_accuracy_check_that_fails_at_every_served_iteration_ends_the_run_through_the_turns_between(tmp_path,
-                                                                                                        monkeypatch):
+def test_an_accuracy_check_that_fails_at_every_served_iteration_ends_the_run_through_the_turns_between(
+    tmp_path, monkeypatch
+):
     """The case the rule is for, at the step the gate's own outcome takes: the check could not reach the server at
     each served iteration, and a finding and an empty turn lay between. The third such failure ends the run."""
     cfg, session, ws = world(tmp_path)
-    stub(monkeypatch, ws, session, [CLEAN, Turn(**UNCHECKED), Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"),
-                                    Turn(**UNCHECKED), Turn(edit=None), Turn(**UNCHECKED), CLEAN])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [
+            CLEAN,
+            Turn(**UNCHECKED),
+            Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"),
+            Turn(**UNCHECKED),
+            Turn(edit=None),
+            Turn(**UNCHECKED),
+            CLEAN,
+        ],
+    )
     assert run(cfg, 9) == 0
     assert [rows(session, n)[-1]["decision"] for n in (2, 4, 6)] == ["INVALID"] * 3
     assert rows(session, 7) == [], "the run ended at the third"
@@ -1972,8 +2308,19 @@ def test_a_streak_whose_failures_are_at_two_steps_is_held_to_the_furthest(tmp_pa
     """A critic that could not review (the judge step), then an accuracy check that could not reach the server (the
     measure step, one before): the streak's step stays the furthest, so what must be got through is the judge."""
     cfg, session, ws = world(tmp_path)
-    stub(monkeypatch, ws, session, [CLEAN, Turn(**UNREVIEWED), Turn(**UNCHECKED),
-                                    Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"), Turn(**UNCHECKED), CLEAN])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [
+            CLEAN,
+            Turn(**UNREVIEWED),
+            Turn(**UNCHECKED),
+            Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN"),
+            Turn(**UNCHECKED),
+            CLEAN,
+        ],
+    )
     assert run(cfg, 8) == 0
     assert [rows(session, n)[-1]["decision"] for n in (2, 3, 5)] == ["INVALID"] * 3 and rows(session, 6) == []
     st = state(session)
@@ -1987,8 +2334,12 @@ def test_the_stop_names_the_iterations_that_counted_and_not_a_deliberate_stop_be
     cfg, session, ws = world(tmp_path)
     cut = Turn(agent=component.PhaseTimeout("agent", 900, bound="deadline"))
     learn = Turn(edit=None, says=f"{FINDING}\nINTENT: LEARN")
-    stub(monkeypatch, ws, session, [CLEAN, Turn(**UNREVIEWED), cut, learn, Turn(**UNREVIEWED), learn,
-                                    Turn(**UNREVIEWED), CLEAN])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [CLEAN, Turn(**UNREVIEWED), cut, learn, Turn(**UNREVIEWED), learn, Turn(**UNREVIEWED), CLEAN],
+    )
     assert run(cfg, 10) == 0
     assert rows(session, 3)[-1]["cause"] == "deadline" and rows(session, 8) == [], "the run ended at the third"
     assert state(session)["invalid_streak"] == 3

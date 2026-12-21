@@ -18,8 +18,9 @@ def _run(cfg) -> int:
 
 def _recorder(monkeypatch) -> list:
     calls: list = []
-    monkeypatch.setattr("arbor.master._root_baseline",
-                        lambda campaign, state_path, comp, session_dir: calls.append(Path(session_dir)))
+    monkeypatch.setattr(
+        "arbor.master._root_baseline", lambda campaign, state_path, comp, session_dir: calls.append(Path(session_dir))
+    )
     return calls
 
 
@@ -29,8 +30,11 @@ def test_a_seeded_standalone_session_measures_the_root_first(tmp_path, monkeypat
     calls = _recorder(monkeypatch)
     cfg, _root, session, _ws = campaign_world(tmp_path, mode=None, component=None)
     session.mkdir(parents=True, exist_ok=True)
-    directions.seed_lane(session, [{"id": "m-mlp-block", "kind": "rewrite", "title": "a fused MLP block"}],
-                         {"run": "test", "kind": "kernel-plan"})
+    directions.seed_lane(
+        session,
+        [{"id": "m-mlp-block", "kind": "rewrite", "title": "a fused MLP block"}],
+        {"run": "test", "kind": "kernel-plan"},
+    )
     assert _run(cfg) == 0
     assert calls == [session] and ran == [1]
 

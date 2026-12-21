@@ -68,6 +68,7 @@ def _serving_evidence(at: _Pass, failure: _Symptom, proposed: _Proposed, seen: _
     control is spent on it. The row's ``base_unstable`` names the evidence. Without ``seen``: not under load, no lost
     server's evidence, no measurement block."""
     from arbor.measure import stability as _stability
+
     state, session_dir_p, iteration = at.state, at.session_dir_p, at.iteration
     phase, symptom, liveness = failure.phase, failure.symptom, failure.liveness
     load, lost, measurement = (seen.load, seen.lost, seen.measurement) if seen is not None else (False, None, None)
@@ -79,13 +80,17 @@ def _serving_evidence(at: _Pass, failure: _Symptom, proposed: _Proposed, seen: _
     if oc.classify(oc.Obs(phase, symptom, liveness=liveness, **evidence)) != oc.NEEDS_CONTROL:
         return evidence
     result, detail, seconds = _control(at, proposed, load)
-    stuck = result == _STUCK             # no control ran, and none can: the caller ends the run (``_control_stuck``)
+    stuck = result == _STUCK  # no control ran, and none can: the caller ends the run (``_control_stuck``)
     # The row's result is one of the classifier's (arbor/outcome.py ``CONTROLS``): a stuck server made it unavailable.
-    state.iteration_notes["control"] = {"result": _CONTROL_UNAVAILABLE if stuck else result, "detail": detail,
-                                        "seconds": seconds, "restored": result in (_CONTROL_PASS, _CONTROL_FAIL),
-                                        **({"stuck": True} if stuck else {})}
+    state.iteration_notes["control"] = {
+        "result": _CONTROL_UNAVAILABLE if stuck else result,
+        "detail": detail,
+        "seconds": seconds,
+        "restored": result in (_CONTROL_PASS, _CONTROL_FAIL),
+        **({"stuck": True} if stuck else {}),
+    }
     if result == _CONTROL_PASS:
-        state.node_note(clean=True)       # the node serves: what failed before it is not suspect, nor is the node
+        state.node_note(clean=True)  # the node serves: what failed before it is not suspect, nor is the node
     if stuck:
         return evidence
     return {**evidence, "control": result}
@@ -99,8 +104,13 @@ def _control_stuck(state) -> bool:
 def _serving_outcome(at: _Pass, failure: _Symptom, proposed: _Proposed, seen: _Seen | None = None) -> "oc.Outcome":
     """A serving failure's outcome, the node asked when only it can say whose fault it is (``_serving_evidence``),
     and the alarm raised when the node is what failed (``_alarm``)."""
-    state, config, container, session_dir_p, iteration = (at.state, at.config, at.container, at.session_dir_p,
-                                                          at.iteration)
+    state, config, container, session_dir_p, iteration = (
+        at.state,
+        at.config,
+        at.container,
+        at.session_dir_p,
+        at.iteration,
+    )
     phase, symptom, liveness = failure.phase, failure.symptom, failure.liveness
     evidence = _serving_evidence(at, failure, proposed, seen)
     if _control_stuck(state):
@@ -122,6 +132,7 @@ def _control_wait(at: _Pass) -> str | int:
     """Whether a control can be run. A string says why not: the policy's ``control`` is off, the session has no kept
     tree, or no time is left before the deadline. Else the seconds the kept tree's server is given to come up."""
     from arbor.execute import kept
+
     state, config, container, session_dir_p = at.state, at.config, at.container, at.session_dir_p
     if getattr(state.policy, _CONTROL, "auto") != "auto":
         return "the policy's `control` is off"
@@ -152,10 +163,14 @@ def _control_takes_node(run: _ControlRun) -> tuple[str, str | None]:
     stuck)``: what still holds the cards after the stop ("" for nothing), and the stop's message when a server of
     Arbor's is what holds them (``_stuck``), else None."""
     config, container, iter_dir, wait, gpu_ids = run.config, run.container, run.iter_dir, run.wait, run.gpu_ids
-    print(f"[arbor] Control: this node has not just served cleanly, so the kept tree is served again to say whether "
-          f"the change or the node failed (up to {wait // _MINUTE_WHOLE_S} min)", file=sys.stderr, flush=True)
-    component.phase(_SERVER, wait)        # the heartbeat's: a server start, with its bound
-    try:        # the candidate's log, before the control's server writes over it
+    print(
+        f"[arbor] Control: this node has not just served cleanly, so the kept tree is served again to say whether "
+        f"the change or the node failed (up to {wait // _MINUTE_WHOLE_S} min)",
+        file=sys.stderr,
+        flush=True,
+    )
+    component.phase(_SERVER, wait)  # the heartbeat's: a server start, with its bound
+    try:  # the candidate's log, before the control's server writes over it
         (iter_dir / _CONTROL).mkdir(parents=True, exist_ok=True)
         (iter_dir / _CONTROL / "candidate_server.log").write_text(_server_log_tail(config, container, 50_000))
     except Exception:  # evidence, never a verdict
@@ -171,6 +186,7 @@ def _control_under_load(run: _ControlRun) -> tuple[str, str, float] | None:
     asked for one token again after it. The control's result (``_control_done``); None where no time is left for
     the check, and nothing ran."""
     from arbor.execute.bench import correctness_seconds, run_correctness
+
     config, iter_dir, t0 = run.config, run.iter_dir, run.t0
     cap = component.phase_seconds(config, _CORRECTNESS)
     if cap is None or cap > 0:
@@ -182,10 +198,14 @@ def _control_under_load(run: _ControlRun) -> tuple[str, str, float] | None:
             print(f"[arbor] Control: the correctness check raised ({exc})", file=sys.stderr, flush=True)
         codes = _asked(config)
         if codes:
-            return _control_done(_CONTROL_FAIL, f"the kept tree's server stopped answering under the correctness "
-                                                f"check: one-token requests got {codes}", t0)
-        return _control_done(_CONTROL_PASS, "the kept tree's server came up, and answered before and after the "
-                                            "correctness check", t0)
+            return _control_done(
+                _CONTROL_FAIL,
+                f"the kept tree's server stopped answering under the correctness check: one-token requests got {codes}",
+                t0,
+            )
+        return _control_done(
+            _CONTROL_PASS, "the kept tree's server came up, and answered before and after the correctness check", t0
+        )
     return None
 
 
@@ -204,8 +224,9 @@ def _control_serves(run: _ControlRun, held: str, load: bool) -> tuple[str, str, 
             return _control_done(_CONTROL_FAIL, f"the kept tree's server did not come up in {wait} s", t0)
         codes = _asked(config)
         if codes:
-            return _control_done(_CONTROL_FAIL,
-                                 f"the kept tree's server came up and one-token requests got {codes}", t0)
+            return _control_done(
+                _CONTROL_FAIL, f"the kept tree's server came up and one-token requests got {codes}", t0
+            )
         if load:
             loaded = _control_under_load(run)
             if loaded:
@@ -237,6 +258,7 @@ def _control(at: _Pass, proposed: _Proposed, load: bool) -> tuple[str, str, floa
 
     The server it started is stopped at the end; the kept tree stays."""
     from arbor.execute import kept
+
     config, container, session_dir_p, iteration = at.config, at.container, at.session_dir_p, at.iteration
     t0 = time.monotonic()
     iter_dir = session_dir_p / f"iter_{iteration}"
@@ -249,9 +271,19 @@ def _control(at: _Pass, proposed: _Proposed, load: bool) -> tuple[str, str, floa
         # Arbor stops a server with SIGTERM, never SIGKILL. One that does not act on it (hung in the engine, or
         # stopped) keeps its cards: the kept tree cannot be served, and that says nothing about the node.
         return _control_done(_STUCK, stuck, t0)
-    kept.note_invalid(container, config, session_dir_p, kept.Invalid(
-        iteration, {"change": proposed.change, "claim_class": proposed.claim_class,
-                    "reason": "its server failed; a control was run"}))
+    kept.note_invalid(
+        container,
+        config,
+        session_dir_p,
+        kept.Invalid(
+            iteration,
+            {
+                "change": proposed.change,
+                "claim_class": proposed.claim_class,
+                "reason": "its server failed; a control was run",
+            },
+        ),
+    )
     kept.restore(container, config, session_dir_p, iteration, "the control serves the kept tree")
     return _control_serves(run, held, load)
 
@@ -286,23 +318,33 @@ def _alarm(state, config: dict, container: str, session_dir_p: Path, iteration: 
     """The kept tree failed its control on this node: the changes reverted there as serving failures since the node
     last served cleanly may have been the node's, and go back to the revisit queue. The iterations noted."""
     from arbor.execute import kept
+
     noted = []
     for row in state.node_suspects():
         if row.get("iteration") == iteration:
             continue
-        why = (f"reverted as the change's serving failure ({str(row.get('reason') or '')[:200]}); the kept tree then "
-               f"failed on the same node (iteration {iteration}'s control), so the node may have been what failed")
+        why = (
+            f"reverted as the change's serving failure ({str(row.get('reason') or '')[:200]}); the kept tree then "
+            f"failed on the same node (iteration {iteration}'s control), so the node may have been what failed"
+        )
         try:
             if kept.note_reverted(container, config, session_dir_p, row, why):
                 noted.append(row["iteration"])
         except Exception as exc:  # bookkeeping: the verdict stands
             _logger.debug("a reverted iteration was not noted for the revisit", exc_info=True)
-            print(f"[arbor] WARNING: iteration {row.get('iteration')} was not noted for the revisit: {exc}",
-                  file=sys.stderr, flush=True)
+            print(
+                f"[arbor] WARNING: iteration {row.get('iteration')} was not noted for the revisit: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
     if noted:
         state.iteration_notes["alarm"] = noted
-        print(f"[arbor] The node failed with the kept tree: iteration {', '.join(map(str, noted))}, reverted as "
-              f"serving failures on it, noted for the revisit", file=sys.stderr, flush=True)
+        print(
+            f"[arbor] The node failed with the kept tree: iteration {', '.join(map(str, noted))}, reverted as "
+            f"serving failures on it, noted for the revisit",
+            file=sys.stderr,
+            flush=True,
+        )
     return noted
 
 
@@ -315,20 +357,38 @@ LOST_CODES = (0, 500, 502, 503, 504)
 
 def _one_token(config: dict) -> int:
     """The HTTP status of a one-token completion on the served model; 0 when nothing answers in LOST_TIMEOUT_S."""
-    body = json.dumps({"model": config.get("model_name") or config.get("model_path") or "", "prompt": "Hello",
-                       "max_tokens": 1})
+    body = json.dumps(
+        {"model": config.get("model_name") or config.get("model_path") or "", "prompt": "Hello", "max_tokens": 1}
+    )
     try:
-        r = _curl(config, ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", str(LOST_TIMEOUT_S),
-                           "-H", "Content-Type: application/json", "-d", body,
-                           f"http://localhost:{config.get('port', _DEFAULT_PORT)}/v1/completions"],
-                  LOST_TIMEOUT_S + _LOST_MARGIN_S, capture_output=True, text=True)
+        r = _curl(
+            config,
+            [
+                "-s",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "-m",
+                str(LOST_TIMEOUT_S),
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                body,
+                f"http://localhost:{config.get('port', _DEFAULT_PORT)}/v1/completions",
+            ],
+            LOST_TIMEOUT_S + _LOST_MARGIN_S,
+            capture_output=True,
+            text=True,
+        )
         return int((r.stdout or "").strip() or 0)
     except (subprocess.TimeoutExpired, OSError, ValueError):
         return 0
 
 
-def _server_lost(config: dict, container: str, results: _Results, measurement: dict | None = None,
-                 timed_out: bool = False) -> dict | None:
+def _server_lost(
+    config: dict, container: str, results: _Results, measurement: dict | None = None, timed_out: bool = False
+) -> dict | None:
     """Whether the server the harness saw healthy this iteration hung or died under the change (a switch that hangs
     the server is otherwise booked NOT MEASURED, as the harness's failure, every time it is tried).
 
@@ -339,6 +399,7 @@ def _server_lost(config: dict, container: str, results: _Results, measurement: d
     the evidence: ``probe`` (the codes), ``alive`` (component mode: its PID; else None), ``signals`` (the stability
     check's failure lines in its log)."""
     from arbor.measure import stability as _stability
+
     bench_output, correctness, metric_key = results.bench_output, results.correctness, results.metric_key
     if not _lost_explains(bench_output, correctness, metric_key, timed_out):
         return None
@@ -355,10 +416,17 @@ def _server_lost(config: dict, container: str, results: _Results, measurement: d
     except Exception:  # evidence, never a verdict
         _logger.debug("the server's log was not read after it stopped answering", exc_info=True)
         log = ""
-    lost = {"probe": codes, "alive": _server_alive(config),
-            "signals": _stability.found(log, _stability.signals(measurement))}
-    print(f"[arbor] The server stopped answering under this change: one-token requests got {codes}"
-          + (f"; its log: {lost['signals'][0]}" if lost["signals"] else ""), file=sys.stderr, flush=True)
+    lost = {
+        "probe": codes,
+        "alive": _server_alive(config),
+        "signals": _stability.found(log, _stability.signals(measurement)),
+    }
+    print(
+        f"[arbor] The server stopped answering under this change: one-token requests got {codes}"
+        + (f"; its log: {lost['signals'][0]}" if lost["signals"] else ""),
+        file=sys.stderr,
+        flush=True,
+    )
     return lost
 
 
@@ -367,12 +435,16 @@ def _lost_explains(bench_output: dict, correctness: dict | None, metric_key: str
     a correctness check that could not reach the model, a bench that did not run or had no traffic, a bench turn past
     its cap. Not a read-only probe, which served nothing."""
     from arbor.measure import gate as _gate
+
     if bench_output.get("status") == _STATUS_SKIPPED:
         return False
     value = bench_output.get(metric_key)
     no_traffic = isinstance(value, (int, float)) and not isinstance(value, bool) and value <= 0
-    unreachable = correctness is not None and not correctness.get("passed") and \
-        _gate._correctness_is_infrastructure(str(correctness.get("error") or ""))
+    unreachable = (
+        correctness is not None
+        and not correctness.get("passed")
+        and _gate._correctness_is_infrastructure(str(correctness.get("error") or ""))
+    )
     return bool(timed_out or unreachable or bench_output.get("status") != "ok" or no_traffic)
 
 
@@ -380,13 +452,18 @@ def _lost_revert(at: _Pass, change: str, workspace: str, reason: str, lost: dict
     """Book a REVERT for a server that hung or died under the change before the gate could run (a bench turn past
     its cap), as a server that never came up is booked: the server stopped, the tree reverted (``workspace``, in
     the pass's container, with its config)."""
-    state, config, container, session_dir_p, iteration = (at.state, at.config, at.container, at.session_dir_p,
-                                                          at.iteration)
+    state, config, container, session_dir_p, iteration = (
+        at.state,
+        at.config,
+        at.container,
+        at.session_dir_p,
+        at.iteration,
+    )
     reason = _control_says(reason, state)
     print(f"[arbor] REVERT — {reason}", file=sys.stderr, flush=True)
     _stop_server(config, container, config.get("gpu_ids"))
     state.iteration_notes["server_lost"] = lost
-    restored = _control_restored(state)     # its control put the kept tree back: nothing is left to undo
+    restored = _control_restored(state)  # its control put the kept tree back: nothing is left to undo
     state.record_revert(Recorded(iteration=iteration, metric=0.0, change=change, tier=state.tier, reason=reason))
     state.save(session_dir_p / _SESSION_FILE)
     if not restored:

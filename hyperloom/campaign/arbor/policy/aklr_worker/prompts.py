@@ -22,7 +22,9 @@ from arbor.policy.aklr_worker.base import (
 
 
 def _build_discovery_prompt(
-    config: dict, container: str, aklr_src: str,
+    config: dict,
+    container: str,
+    aklr_src: str,
     session_dir: str = "",
 ) -> str:
     catalog = _find_kernel_catalog(config, config.get("arbor_root", ""))
@@ -160,14 +162,18 @@ class _PromptFacts:
 
 
 def _build_integration_prompt(
-    kernel: dict, config: dict,
-    aklr_ref: str, container: str, plugin_dir: str,
+    kernel: dict,
+    config: dict,
+    aklr_ref: str,
+    container: str,
+    plugin_dir: str,
 ) -> str:
     facts = _PromptFacts(
-        kernel=kernel, container=container, plugin_dir=plugin_dir,
+        kernel=kernel,
+        container=container,
+        plugin_dir=plugin_dir,
         port=_cfg(config, _PORT_KEY),
-        model_name=(config.get("served_model_name")
-                    or config.get("model_name", "")),
+        model_name=(config.get("served_model_name") or config.get("model_name", "")),
         aklr_src=config.get("aklr_source") or config.get("aklr_root", ""),
         source_root=config.get("source_root", ""),
         models_dir=config.get("models_dir", ""),
@@ -213,7 +219,7 @@ def _hook_target_cmd(kernel: dict, container: str) -> str:
         hook_target_cmd = f"""docker exec {container} python3 -c "
 import pkgutil
 try:
-    obj = pkgutil.resolve_name('{kernel['hook_target']}')
+    obj = pkgutil.resolve_name('{kernel["hook_target"]}')
     import inspect
     print(inspect.getsource(obj)[:2000])
 except Exception as e:
@@ -250,11 +256,13 @@ def _workspace_block(facts: _PromptFacts) -> str:
         workspace_lines.append(f"- **Model code**: `{models_dir}`")
     workspace_lines.append(f"- **Plugin dir**: `{plugin_dir}`")
     workspace_lines.append(f"- **Server log**: `{server_log}`")
-    workspace_lines.extend([
-        f"- Read: `docker exec {container} cat <path>`",
-        f"- Grep: `docker exec {container} grep -rn \"pattern\" <dir>`",
-        f"- Write: `docker exec {container} bash -c 'cat > <path> << \"PYEOF\"\\n...\\nPYEOF'`",
-    ])
+    workspace_lines.extend(
+        [
+            f"- Read: `docker exec {container} cat <path>`",
+            f'- Grep: `docker exec {container} grep -rn "pattern" <dir>`',
+            f"- Write: `docker exec {container} bash -c 'cat > <path> << \"PYEOF\"\\n...\\nPYEOF'`",
+        ]
+    )
     return "\n".join(workspace_lines)
 
 
@@ -360,9 +368,9 @@ You MUST NOT:
 | Field | Value |
 |-------|-------|
 | Kernel | `{kname}` |
-| Description | {kernel.get('description', _NOT_GIVEN)} |
-| Optimization | {kernel.get('optimization', _NOT_GIVEN)} |
-| Hook target | `{kernel.get('hook_target', _NOT_GIVEN)}` |
+| Description | {kernel.get("description", _NOT_GIVEN)} |
+| Optimization | {kernel.get("optimization", _NOT_GIVEN)} |
+| Hook target | `{kernel.get("hook_target", _NOT_GIVEN)}` |
 | Container | `{container}` |
 | Plugin dir | `{plugin_dir}` |
 | Port | {port} |
@@ -372,7 +380,11 @@ You MUST NOT:
 
 
 def _integration_write_sections(
-    facts: _PromptFacts, aklr_ref: str, inspect_cmds: str, hook_target_cmd: str, spec_block: str,
+    facts: _PromptFacts,
+    aklr_ref: str,
+    inspect_cmds: str,
+    hook_target_cmd: str,
+    spec_block: str,
 ) -> str:
     """The integration prompt's sections on what to read and what to write, then the block on speculation."""
     container, plugin_dir, kname_py = facts.container, facts.plugin_dir, facts.kname_py
@@ -485,8 +497,7 @@ def _build_attempt_history(kernel: dict) -> str:
         return ""
 
     lines = [
-        f"\n## PRIOR ATTEMPTS ({len(attempts)} so far — this is attempt "
-        f"{kernel.get('attempt', len(attempts) + 1)})\n",
+        f"\n## PRIOR ATTEMPTS ({len(attempts)} so far — this is attempt {kernel.get('attempt', len(attempts) + 1)})\n",
     ]
 
     for a in attempts:
@@ -512,7 +523,10 @@ def _build_attempt_history(kernel: dict) -> str:
 
 
 def _build_load_retry_prompt(
-    kernel: dict, container: str, plugin_dir: str, error: str,
+    kernel: dict,
+    container: str,
+    plugin_dir: str,
+    error: str,
 ) -> str:
     kname_py = kernel["name"].replace("-", "_")
     return (
@@ -526,8 +540,11 @@ def _build_load_retry_prompt(
 
 
 def _build_firing_retry_prompt(
-    kernel: dict, config: dict, container: str,
-    firing: dict, plugin_dir: str,
+    kernel: dict,
+    config: dict,
+    container: str,
+    firing: dict,
+    plugin_dir: str,
 ) -> str:
     port = _cfg(config, _PORT_KEY)
     model = config.get("served_model_name", "")
@@ -536,11 +553,11 @@ def _build_firing_retry_prompt(
     return f"""\
 ## KERNEL NOT FIRING — FIX REQUIRED
 
-Your plugin for `{kernel['name']}` loaded and the server started, but the
+Your plugin for `{kernel["name"]}` loaded and the server started, but the
 kernel did NOT fire during inference.
 
-**Trace lines:** {firing.get('n_trace_lines', 0)}
-**Log sample:** {firing.get('trace_lines', [])[:3]}
+**Trace lines:** {firing.get("n_trace_lines", 0)}
+**Log sample:** {firing.get("trace_lines", [])[:3]}
 
 **NEVER use `find /` or broad recursive finds.**
 

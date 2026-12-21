@@ -83,8 +83,10 @@ SYNTHETIC_REJECTION = re.compile(r"""rejection_sample_method["']?\s*[:=]\s*["']?
 
 def declares_numerics(output: str) -> bool:
     """A ``NUMERICS: yes`` line, decorated or not."""
-    return any(re.match(r"[*_`>#\-\s]*NUMERICS\s*[*_]*\s*:[\s*_`]*yes\b", line, re.IGNORECASE)
-               for line in (output or "").splitlines())
+    return any(
+        re.match(r"[*_`>#\-\s]*NUMERICS\s*[*_]*\s*:[\s*_`]*yes\b", line, re.IGNORECASE)
+        for line in (output or "").splitlines()
+    )
 
 
 def trigger(changes: dict, output: str, switched_on: list[str] | tuple = ()) -> list[str]:
@@ -114,8 +116,10 @@ def gsm8k_workload(config: dict, policy) -> tuple[bool, str]:
         return False, "the accuracy gate is off: the pack's correctness check is not GSM8K"
     simulated = simulated_acceptance(config.get("server_env"), str(config.get("server_flags") or ""))
     if simulated:
-        return False, (f"the launch simulates speculative acceptance ({simulated}), so GSM8K would "
-                       f"score the simulation, not the model (an AgentX recipe)")
+        return False, (
+            f"the launch simulates speculative acceptance ({simulated}), so GSM8K would "
+            f"score the simulation, not the model (an AgentX recipe)"
+        )
     return True, ""
 
 
@@ -123,6 +127,7 @@ def every_keep(config: dict, policy) -> bool:
     """Is every KEEP held to the full set: under a host, on a GSM8K workload, unless the config's ``keep_checks``
     turns it off (``component.keep_checks``)."""
     from arbor import component
+
     return component.keep_checks(config)["accuracy"] and gsm8k_workload(config, policy)[0]
 
 
@@ -172,6 +177,7 @@ def root_skip(config: dict, policy, iteration: int, left: float | None, kept: bo
     ``kept``: what would be measured is the tree the session keeps, not its root (``takes_kept_reference``), so
     iterations having run is no reason against it."""
     from arbor import component
+
     gsm8k, why = gsm8k_workload(config, policy)
     if not gsm8k:
         return why
@@ -184,8 +190,10 @@ def root_skip(config: dict, policy, iteration: int, left: float | None, kept: bo
     if iteration > 0 and not kept:
         return "an iteration has run, so the workspace is no longer the root"
     if left is not None and left < ROOT_NEED_S + component.DEADLINE_MARGIN_S:
-        return (f"{max(0.0, left) / _MINUTE_S:.0f} min left before the deadline, under the "
-                f"{ROOT_NEED_S // _MINUTE_S} min it needs")
+        return (
+            f"{max(0.0, left) / _MINUTE_S:.0f} min left before the deadline, under the "
+            f"{ROOT_NEED_S // _MINUTE_S} min it needs"
+        )
     return ""
 
 
@@ -197,8 +205,14 @@ def takes_kept_reference(config: dict, policy, iteration: int) -> bool:
     ``GSM8K_MIN`` alone, which catches a kept change that scores nothing and not a slow slide above the floor.
     A host that gates every KEEP measures the root at its first start, and is left as it was."""
     from arbor import component
-    return (iteration > 0 and every_keep(config, policy) and not component.host_gates(config)
-            and root_record(config) is None and golden(config)[1] not in (BASELINE_SOURCE, ROOT_SOURCE, KEPT_SOURCE))
+
+    return (
+        iteration > 0
+        and every_keep(config, policy)
+        and not component.host_gates(config)
+        and root_record(config) is None
+        and golden(config)[1] not in (BASELINE_SOURCE, ROOT_SOURCE, KEPT_SOURCE)
+    )
 
 
 @dataclass(frozen=True)
@@ -212,8 +226,14 @@ class Server:
     stop: Callable[[dict], None]
 
 
-def measure_root(config: dict, server: Server, *, run: Callable | None = None,
-                 clock: Callable[[], float] = time.time, kept: dict | None = None) -> dict:
+def measure_root(
+    config: dict,
+    server: Server,
+    *,
+    run: Callable | None = None,
+    clock: Callable[[], float] = time.time,
+    kept: dict | None = None,
+) -> dict:
     """Serve the workspace as initialized (the root), run the pack's correctness script on the
     full set, stop the server, and record ``<session>/baseline_accuracy.json``: ``{score, n,
     commit, ts, seconds, source}``, or a null score and ``error`` when it could not be measured,
@@ -224,10 +244,10 @@ def measure_root(config: dict, server: Server, *, run: Callable | None = None,
     the deadline."""
     from arbor import component
     from arbor.execute.bench import run_correctness
+
     session = Path(config["session_root"])
     began = clock()
-    record = {"score": None, "n": FULL_GSM8K, "commit": component.block(config).get("root", ""),
-              "source": ROOT_SOURCE}
+    record = {"score": None, "n": FULL_GSM8K, "commit": component.block(config).get("root", ""), "source": ROOT_SOURCE}
     if kept is not None:
         # The tree the session keeps, not its root (``takes_kept_reference``): ``{commit, iteration}``.
         record.update(commit=str(kept.get("commit") or ""), source=KEPT_SOURCE, iteration=kept.get("iteration"))
@@ -248,6 +268,7 @@ def _serve_and_measure(config: dict, out_dir: Path, server: Server, run, record:
     """Fill ``record["score"]``; the reason it could not, else None."""
     from arbor import component
     from arbor.execute.bench import correctness_seconds
+
     boot = component.phase_seconds(config, "server")
     if boot is not None and boot <= 0:
         return "no time is left to start a server"
@@ -294,11 +315,13 @@ def measure(config: dict, iter_dir, by: list[str], tolerance: float, how: How = 
     written beside its output as ``ACCURACY_FILE`` for the KEEP's snapshot (arbor/component.py)."""
     from arbor import component
     from arbor.execute.bench import correctness_seconds, run_correctness
+
     out_dir, run, cap = how.out_dir, how.run, how.cap
     out_dir = Path(out_dir) if out_dir is not None else Path(iter_dir) / "accuracy"
-    component.phase(_PHASE, correctness_seconds(config, cap))    # the heartbeat's: the full set's own bound
-    result = (run or run_correctness)(config, out_dir, extra_env={"GSM8K_LIMIT": str(FULL_GSM8K)},
-                                      **({"cap": cap} if cap is not None else {}))
+    component.phase(_PHASE, correctness_seconds(config, cap))  # the heartbeat's: the full set's own bound
+    result = (run or run_correctness)(
+        config, out_dir, extra_env={"GSM8K_LIMIT": str(FULL_GSM8K)}, **({"cap": cap} if cap is not None else {})
+    )
     if result.get("capped"):
         result = {**result, "error": f"the full set timed out after {result['capped']} s"}
     try:
@@ -307,11 +330,13 @@ def measure(config: dict, iter_dir, by: list[str], tolerance: float, how: How = 
         raw = {}
     gold, source = golden(config)
     acc = {
-        "triggered": True, "by": by,
+        "triggered": True,
+        "by": by,
         "score": raw.get("score") if isinstance(raw, dict) else None,
         "measurable": isinstance(raw, dict) and "score" in raw,
         "error": result.get("error"),
-        "golden": gold, "source": source,
+        "golden": gold,
+        "source": source,
         # The tolerance is a margin under a measured score, the baseline's or the root's; a pack
         # floor is one already.
         "tolerance": 0.0 if source == FLOOR_SOURCE else tolerance,
@@ -320,7 +345,7 @@ def measure(config: dict, iter_dir, by: list[str], tolerance: float, how: How = 
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / ACCURACY_FILE).write_text(json.dumps(acc, indent=1, default=str) + "\n")
     except OSError:
-        pass   # the record is bookkeeping; the gate reads the return value
+        pass  # the record is bookkeeping; the gate reads the return value
     return acc
 
 

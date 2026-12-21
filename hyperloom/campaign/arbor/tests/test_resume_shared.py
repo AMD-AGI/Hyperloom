@@ -21,8 +21,9 @@ from arbor.execute.workspace import HOST
 from arbor.state import CampaignState
 
 
-def _session(tmp_path: Path, rows=(1, 2), started: int | None = 3, claim: dict | None = None,
-             config: dict | None = None):
+def _session(
+    tmp_path: Path, rows=(1, 2), started: int | None = 3, claim: dict | None = None, config: dict | None = None
+):
     """A session whose rows are ``rows``, whose journal's last ``iteration_start`` is ``started``, and whose
     ``iter_<started>/claim.json`` is ``claim``: (campaign, session, state_path)."""
     session = tmp_path / "session"
@@ -33,8 +34,10 @@ def _session(tmp_path: Path, rows=(1, 2), started: int | None = 3, claim: dict |
     state_path = session / "session.json"
     state.save(state_path)
     if started is not None:
-        (session / lifecycle.JOURNAL).write_text(json.dumps(
-            {"kind": "event", "name": "iteration_start", "iteration": started, "at": "2026-11-10T08:00:00Z"}) + "\n")
+        (session / lifecycle.JOURNAL).write_text(
+            json.dumps({"kind": "event", "name": "iteration_start", "iteration": started, "at": "2026-11-10T08:00:00Z"})
+            + "\n"
+        )
     if claim is not None:
         (session / f"iter_{started}").mkdir()
         (session / f"iter_{started}" / component.CLAIM_FILE).write_text(json.dumps(claim) + "\n")
@@ -47,7 +50,8 @@ def _rows(state_path: Path) -> list[dict]:
 
 def test_an_iteration_killed_after_its_commit_is_booked_not_measured_at_the_next_start(tmp_path: Path) -> None:
     campaign, session, state_path = _session(
-        tmp_path, claim={"iteration": 3, "claim_class": "WIN", "change": "fuse the norm", "workspace": "abc"})
+        tmp_path, claim={"iteration": 3, "claim_class": "WIN", "change": "fuse the norm", "workspace": "abc"}
+    )
 
     assert master._book_unfinished(campaign, session, state_path) == 3
 
@@ -59,14 +63,18 @@ def test_an_iteration_killed_after_its_commit_is_booked_not_measured_at_the_next
     assert len(_rows(state_path)) == 3
 
 
-@pytest.mark.parametrize("rows,started", [
-    ((1, 2, 3), 3),       # its verdict was given (a SIGTERM books it too): nothing to book
-    ((1, 2), None),       # no iteration started
-    ((1, 2), 2),          # the last one started has its row
-])
+@pytest.mark.parametrize(
+    "rows,started",
+    [
+        ((1, 2, 3), 3),  # its verdict was given (a SIGTERM books it too): nothing to book
+        ((1, 2), None),  # no iteration started
+        ((1, 2), 2),  # the last one started has its row
+    ],
+)
 def test_nothing_is_booked_when_the_iteration_in_flight_has_its_row(tmp_path: Path, rows, started) -> None:
-    campaign, session, state_path = _session(tmp_path, rows=rows, started=started,
-                                             claim={"change": "x"} if started else None)
+    campaign, session, state_path = _session(
+        tmp_path, rows=rows, started=started, claim={"change": "x"} if started else None
+    )
     assert master._book_unfinished(campaign, session, state_path) is None
     assert len(_rows(state_path)) == len(rows)
 
@@ -75,8 +83,12 @@ def test_an_iteration_stopped_before_its_commit_runs_again_under_its_number(tmp_
     """No claim and no ``iter-3:`` commit: the agent was still working, so nothing was changed to measure."""
     ws = tmp_path / "ws"
     ws.mkdir()
-    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
-                 ["commit", "-q", "--allow-empty", "-m", "iter-2: an older change"]):
+    for args in (
+        ["init", "-q"],
+        ["config", "user.email", "t@t"],
+        ["config", "user.name", "t"],
+        ["commit", "-q", "--allow-empty", "-m", "iter-2: an older change"],
+    ):
         subprocess.run(["git", *args], cwd=ws, check=True)
     campaign, session, state_path = _session(tmp_path, config={"docker_container": HOST, "workspace_root": str(ws)})
     assert master._book_unfinished(campaign, session, state_path) is None
@@ -87,8 +99,12 @@ def test_a_commit_without_its_claim_is_booked_from_the_workspace_s_log(tmp_path:
     """Killed between the commit and its claim: the commit's subject names the change."""
     ws = tmp_path / "ws"
     ws.mkdir()
-    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
-                 ["commit", "-q", "--allow-empty", "-m", "iter-3: tile 64 for decode"]):
+    for args in (
+        ["init", "-q"],
+        ["config", "user.email", "t@t"],
+        ["config", "user.name", "t"],
+        ["commit", "-q", "--allow-empty", "-m", "iter-3: tile 64 for decode"],
+    ):
         subprocess.run(["git", *args], cwd=ws, check=True)
     campaign, session, state_path = _session(tmp_path, config={"docker_container": HOST, "workspace_root": str(ws)})
     assert master._book_unfinished(campaign, session, state_path) == 3
@@ -96,12 +112,14 @@ def test_a_commit_without_its_claim_is_booked_from_the_workspace_s_log(tmp_path:
 
 
 def test_an_unreadable_workspace_books_nothing(tmp_path: Path) -> None:
-    campaign, session, state_path = _session(tmp_path, config={"docker_container": HOST,
-                                                               "workspace_root": str(tmp_path / "gone")})
+    campaign, session, state_path = _session(
+        tmp_path, config={"docker_container": HOST, "workspace_root": str(tmp_path / "gone")}
+    )
     assert master._book_unfinished(campaign, session, state_path) is None
 
 
 # ── a group's shared storage ─────────────────────────────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def umask():
@@ -162,6 +180,7 @@ def test_a_lock_file_another_account_wrote_is_still_held(tmp_path: Path) -> None
 
 # ── one driver per session ───────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_second_driver_on_a_session_waits_then_is_refused(tmp_path: Path, monkeypatch) -> None:
     """A host that restarts a driver whose old process still runs, or two launches of one config: the second waits
     a little for the first to end, then is told who holds the session (and exits 73, below)."""
@@ -187,7 +206,7 @@ def test_arbor_run_on_a_session_another_driver_holds_exits_73(tmp_path: Path, mo
 
     ran: list = []
     _fake_iterations(monkeypatch, ran)
-    monkeypatch.setattr(checkpoints.lock, "HOLD_WAIT_S", 0.2)   # its reader is hold_session, in that part
+    monkeypatch.setattr(checkpoints.lock, "HOLD_WAIT_S", 0.2)  # its reader is hold_session, in that part
     cfg, _root, session, _ws = _world(tmp_path)
     other: dict = {}
     assert checkpoints.hold_session(session, other) is None
@@ -199,5 +218,6 @@ def test_arbor_run_on_a_session_another_driver_holds_exits_73(tmp_path: Path, mo
     finally:
         checkpoints.release_session(other)
     assert driver.main(["--config", str(cfg), "--cooldown", "0", "--max-iters", "1"]) == 0 and ran == [1]
-    assert driver.main(["--config", str(cfg), "--cooldown", "0", "--max-iters", "2"]) == 0 and ran == [1, 2], \
+    assert driver.main(["--config", str(cfg), "--cooldown", "0", "--max-iters", "2"]) == 0 and ran == [1, 2], (
         "a driver lets the lock go when it ends, so the next run in this process takes it"
+    )

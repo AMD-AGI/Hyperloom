@@ -62,7 +62,13 @@ from arbor.records import decisions, retraction, row_metrics
 from arbor.execute import flag_keeps, kept
 from arbor.execute.workspace import recover_orphaned_commit
 from arbor.master import (  # noqa: F401 - their old home, which callers and tests import from
-    _aborted_detail, _aborted_exit, _best_text, _resolve_target, _root_accuracy, _round_end, _seed_baseline,
+    _aborted_detail,
+    _aborted_exit,
+    _best_text,
+    _resolve_target,
+    _root_accuracy,
+    _round_end,
+    _seed_baseline,
     _target_reached,
 )
 from arbor.pack import load_campaign  # noqa: F401 - callers and tests load campaigns through the driver
@@ -111,7 +117,7 @@ def _iteration_runner(campaign, session_dir=None):
     if name == policies.LOOP:
         return run_iteration
     wrong = policies.refusal(config)
-    if wrong:                       # the start refuses it first (arbor/master/); this is for a caller that did not
+    if wrong:  # the start refuses it first (arbor/master/); this is for a caller that did not
         raise ValueError(wrong)
     policy = importlib.import_module(policies.POLICIES[name])
     return policy.run_iteration if policy.ready(config, session_dir) else run_iteration
@@ -133,12 +139,13 @@ def main(argv: list[str] | None = None, command=None) -> int:
     (arbor/execute/preflight.py, ``warn_wsl``).
     """
     from arbor.execute.preflight import warn_wsl
+
     warn_wsl()
     held: dict = {}
     try:
         return (command or _main)(argv, held)
     except component.Terminated:
-        guard = component.guard_of(held)          # a host's run, or a standalone one (arbor.host 2.8)
+        guard = component.guard_of(held)  # a host's run, or a standalone one (arbor.host 2.8)
         if guard is None:
             raise
         rc = guard.terminated()
@@ -155,6 +162,7 @@ def main(argv: list[str] | None = None, command=None) -> int:
         # go when the command ends: in its own process the exit would, and a caller that runs commands in its process
         # (the tests, a host's in-process run) starts the next.
         from arbor import checkpoints
+
         standalone = held.pop("standalone", None)
         if standalone is not None:
             standalone.close()
@@ -174,9 +182,9 @@ def main_worker(argv: list[str] | None = None) -> int:
 DESCRIPTIONS = {
     "arbor run": "Run an Arbor campaign — one command, walk away.",
     "arbor master": "Run the master's side of a campaign: set it up, write the map, end its rounds; stop once a work "
-                    "order is ready for a worker (role_exit.json says ordered) or the campaign ends (ended).",
+    "order is ready for a worker (role_exit.json says ordered) or the campaign ends (ended).",
     "arbor worker": "Run one worker's stretch from a work order: iterate on the map until the master's turn or the "
-                    "run's end, then write the worker report (role_exit.json says reported).",
+    "run's end, then write the worker report (role_exit.json says reported).",
 }
 
 
@@ -188,69 +196,102 @@ def _add_side_flags(parser: argparse.ArgumentParser, prog: str) -> None:
     when it began, and what a master is given by the launcher that deals its map."""
     if prog == _WORKER_PROG:
         parser.add_argument("--order", required=True, help="the work order (work_order.json) the master wrote")
-        parser.add_argument(_CONFIG_FLAG, default=None,
-                            help="the worker's own config (its session, workspace and node); the order's by default, "
-                                 "in the master's session. A session of its own takes the order's directions as its "
-                                 "map")
+        parser.add_argument(
+            _CONFIG_FLAG,
+            default=None,
+            help="the worker's own config (its session, workspace and node); the order's by default, "
+            "in the master's session. A session of its own takes the order's directions as its "
+            "map",
+        )
     else:
         parser.add_argument(_CONFIG_FLAG, required=True, help="Campaign config JSON")
     if prog == _RUN_PROG:
-        parser.add_argument(_SPLIT_FLAG, choices=SPLITS, default=os.environ.get(SPLIT_ENV) or _SPLIT_LOOP,
-                            help="loop: the master and its workers in this process (the default); processes: "
-                                 "each side as its own command, python3 -m arbor master, then worker --order, in turn "
-                                 f"(also {SPLIT_ENV}=processes, as a host that launches arbor run passes it); workers: "
-                                 "the master deals its map to several workers at once, one per slot of the config's "
-                                 "workers block, and integrates what they kept (under Arbor's launcher, as python3 -m "
-                                 "arbor launch --split workers; in this process with ARBOR_STANDALONE=1)")
-        parser.add_argument("--exit-at-handover", action=_STORE_TRUE,
-                            help="exit at each hand-over, as arbor master and arbor worker would in turn: the master's "
-                                 "passes, then one worker stretch, then at the next master's turn the worker's report "
-                                 "(worker_report.json, role_exit.json `reported`) and exit 0. The same command "
-                                 "continues: an order still waiting for its report is worked first, else the master's "
-                                 "passes run again. For a host that deals each report (with the loop split only)")
+        parser.add_argument(
+            _SPLIT_FLAG,
+            choices=SPLITS,
+            default=os.environ.get(SPLIT_ENV) or _SPLIT_LOOP,
+            help="loop: the master and its workers in this process (the default); processes: "
+            "each side as its own command, python3 -m arbor master, then worker --order, in turn "
+            f"(also {SPLIT_ENV}=processes, as a host that launches arbor run passes it); workers: "
+            "the master deals its map to several workers at once, one per slot of the config's "
+            "workers block, and integrates what they kept (under Arbor's launcher, as python3 -m "
+            "arbor launch --split workers; in this process with ARBOR_STANDALONE=1)",
+        )
+        parser.add_argument(
+            "--exit-at-handover",
+            action=_STORE_TRUE,
+            help="exit at each hand-over, as arbor master and arbor worker would in turn: the master's "
+            "passes, then one worker stretch, then at the next master's turn the worker's report "
+            "(worker_report.json, role_exit.json `reported`) and exit 0. The same command "
+            "continues: an order still waiting for its report is worked first, else the master's "
+            "passes run again. For a host that deals each report (with the loop split only)",
+        )
     else:
         # The run's first start, so a time budget bounds the whole run, not each command: --split processes passes
         # it to the master; a worker takes its order's.
         parser.add_argument("--started", type=float, default=None, help=argparse.SUPPRESS)
     if prog == "arbor master":
-        parser.add_argument("--deal", action=_STORE_TRUE,
-                            help="the master deals its map to workers of their own (--split workers passes it): it "
-                                 "starts the set map before handing over, and ends the campaign when the time left is "
-                                 "the integration's reserve")
-        parser.add_argument("--delivered", default=None, metavar="FILE",
-                            help="the round a launcher dealt, given back: its deliveries file, inside the session "
-                                 "(<session>/integrate/round-<n>/delivered.json, arbor.deliveries/3). The master "
-                                 "takes the round in before any pass: each worker's report folded into its map, what "
-                                 "the workers kept integrated, the round's report written. The same file again is "
-                                 "always right; another file for a round already given is refused")
+        parser.add_argument(
+            "--deal",
+            action=_STORE_TRUE,
+            help="the master deals its map to workers of their own (--split workers passes it): it "
+            "starts the set map before handing over, and ends the campaign when the time left is "
+            "the integration's reserve",
+        )
+        parser.add_argument(
+            "--delivered",
+            default=None,
+            metavar="FILE",
+            help="the round a launcher dealt, given back: its deliveries file, inside the session "
+            "(<session>/integrate/round-<n>/delivered.json, arbor.deliveries/3). The master "
+            "takes the round in before any pass: each worker's report folded into its map, what "
+            "the workers kept integrated, the round's report written. The same file again is "
+            "always right; another file for a round already given is refused",
+        )
 
 
 def _add_shared_flags(parser: argparse.ArgumentParser, prog: str) -> None:
     """The flags every command takes, after its own: the iterations, the objective, a pack's results, the
     review gate (not a worker's) and the skill conflicts' policy."""
-    parser.add_argument("--max-iters", type=int, default=0,
-                        help="0 = run until target or STOP file")
-    parser.add_argument("--cooldown", type=int, default=30,
-                        help="Seconds between iterations")
-    parser.add_argument("--opt-objective", default=None, metavar="TEXT",
-                        help="optimize this metric in place of the pack's: a name (\"P50 interactivity\", \"total "
-                             "throughput\") or a bench key with its direction (\"tpot_p50:min\"). Also "
-                             f"{objective.ENV}, or \"{objective.CONFIG_KEY}\" in the config; arbor/objective.py")
-    parser.add_argument(PACK_RESULTS_FLAG, action=_STORE_TRUE,
-                        help=f"accept a {PACK_RESULTS_DIR}/ directory inside the pack (refused by "
-                             f"default: {PACK_RESULTS_CONCERNS})")
-    if prog != _WORKER_PROG:       # a worker runs a campaign its master has had reviewed
+    parser.add_argument("--max-iters", type=int, default=0, help="0 = run until target or STOP file")
+    parser.add_argument("--cooldown", type=int, default=30, help="Seconds between iterations")
+    parser.add_argument(
+        "--opt-objective",
+        default=None,
+        metavar="TEXT",
+        help='optimize this metric in place of the pack\'s: a name ("P50 interactivity", "total '
+        'throughput") or a bench key with its direction ("tpot_p50:min"). Also '
+        f'{objective.ENV}, or "{objective.CONFIG_KEY}" in the config; arbor/objective.py',
+    )
+    parser.add_argument(
+        PACK_RESULTS_FLAG,
+        action=_STORE_TRUE,
+        help=f"accept a {PACK_RESULTS_DIR}/ directory inside the pack (refused by default: {PACK_RESULTS_CONCERNS})",
+    )
+    if prog != _WORKER_PROG:  # a worker runs a campaign its master has had reviewed
         gate = parser.add_mutually_exclusive_group()
-        gate.add_argument("--review-gate", dest="review_gate", action=_STORE_TRUE, default=None,
-                          help="a fresh session waits for a human's approval before it runs "
-                               "anything (the default; arbor/cli/review.py)")
-        gate.add_argument("--no-review-gate", dest="review_gate", action="store_false",
-                          help=f"start without the review (also {review.ENV}=0, or "
-                               f"\"review_gate\": false in the config)")
-    parser.add_argument("--skill-conflicts", choices=conflicts.POLICIES, default=None,
-                        help="two loaded skills that write the same thing: pause for a person to decide (the "
-                             "default), or merge them with an agent, without a pause (also "
-                             f"{conflicts.ENV}, or \"skill_conflicts\" in the config; arbor/lifecycle/conflicts.py)")
+        gate.add_argument(
+            "--review-gate",
+            dest="review_gate",
+            action=_STORE_TRUE,
+            default=None,
+            help="a fresh session waits for a human's approval before it runs "
+            "anything (the default; arbor/cli/review.py)",
+        )
+        gate.add_argument(
+            "--no-review-gate",
+            dest="review_gate",
+            action="store_false",
+            help=f'start without the review (also {review.ENV}=0, or "review_gate": false in the config)',
+        )
+    parser.add_argument(
+        "--skill-conflicts",
+        choices=conflicts.POLICIES,
+        default=None,
+        help="two loaded skills that write the same thing: pause for a person to decide (the "
+        "default), or merge them with an agent, without a pause (also "
+        f'{conflicts.ENV}, or "skill_conflicts" in the config; arbor/lifecycle/conflicts.py)',
+    )
 
 
 def parser(prog: str = _RUN_PROG) -> argparse.ArgumentParser:
@@ -270,6 +311,7 @@ def _parse(argv: list[str] | None, prog: str = _RUN_PROG) -> argparse.Namespace:
     # Every load of the campaign in this run, and the agents' arbor commands, read it from the environment.
     if args.opt_objective:
         import arbor
+
         arbor.set_by_this_run(objective.ENV, args.opt_objective)
     return args
 
@@ -286,7 +328,7 @@ def _loop(s: master.Session, stretch: worker.Stretch, sides: tuple[str, ...] = B
         if step.kind == "round_end":
             if lifecycle.MASTER not in sides:
                 return master.Step(_STEP_HANDOVER, step.iteration, step.state)
-            stretch.end(*stretch.handover(step.state))   # a round's end is the master's
+            stretch.end(*stretch.handover(step.state))  # a round's end is the master's
             step = master.round_end(s, step.iteration)
             _checkpoint(s)
         if step.kind == _STEP_EXIT:
@@ -331,13 +373,18 @@ def _pause(s: master.Session) -> None:
     except (OSError, ValueError):
         iteration = 0
     done = checkpoints.pause_now(
-        checkpoints.Of(s.campaign.config, s.session_dir, s.campaign, s.arbor_root), iteration,
-        stop=None if s.comp else (lambda cfg: claude_loop._stop_server(cfg, cfg.get("docker_container", ""),
-                                                                       cfg.get("gpu_ids"))))
-    s.exit_detail = (f"after iteration {iteration}, checkpoint {done.get('checkpoint') or 'not written'}"
-                     + (f" ({done['checkpoint_error']})" if done.get("checkpoint_error") else "")
-                     + ("" if done.get("tree_clean") is not False else "; the tree had uncommitted changes")
-                     + (f"; {s.exit_detail}" if s.exit_detail else ""))
+        checkpoints.Of(s.campaign.config, s.session_dir, s.campaign, s.arbor_root),
+        iteration,
+        stop=None
+        if s.comp
+        else (lambda cfg: claude_loop._stop_server(cfg, cfg.get("docker_container", ""), cfg.get("gpu_ids"))),
+    )
+    s.exit_detail = (
+        f"after iteration {iteration}, checkpoint {done.get('checkpoint') or 'not written'}"
+        + (f" ({done['checkpoint_error']})" if done.get("checkpoint_error") else "")
+        + ("" if done.get("tree_clean") is not False else "; the tree had uncommitted changes")
+        + (f"; {s.exit_detail}" if s.exit_detail else "")
+    )
     print(f"[arbor] Paused {s.exit_detail}. Continue: python3 -m arbor run --config {s.config_path}")
 
 
@@ -354,6 +401,7 @@ def launches(args) -> bool:
     not read does too, and that path says why. The config's and the environment's part is
     ``prepare.runs_under_launcher``, which ``arbor check`` asks too."""
     from arbor.launcher import prepare
+
     if args.split not in prepare.LAUNCHED_SPLITS or getattr(args, "exit_at_handover", False):
         return False
     return prepare.runs_under_launcher(args.config)
@@ -380,41 +428,57 @@ def _main(argv: list[str] | None, held: dict) -> int:
     in this process (or, with ``--split processes``, as commands)."""
     args = _parse(argv)
     if args.exit_at_handover and args.split != _SPLIT_LOOP:
-        print(f"[arbor] Run: --exit-at-handover runs the master and a worker in this process, the loop split; "
-              f"--split {args.split} hands over between commands already", file=sys.stderr)
+        print(
+            f"[arbor] Run: --exit-at-handover runs the master and a worker in this process, the loop split; "
+            f"--split {args.split} hands over between commands already",
+            file=sys.stderr,
+        )
         return 2
     if launches(args):
         from arbor import launcher
         from arbor import policy as policies
+
         try:
             wrong = policies.refusal(json.loads(Path(args.config).read_text(encoding=_UTF8)), launched=True)
         except (OSError, ValueError):
-            wrong = None            # a config that does not read is the launcher's to refuse
+            wrong = None  # a config that does not read is the launcher's to refuse
         if wrong:
             print(f"[arbor] run: refusing to start: {wrong}", file=sys.stderr, flush=True)
             return 2
-        how = ("as `python3 -m arbor launch --split workers` does: the master deals its map, the launcher starts "
-               "a worker in each slot of the config's `workers` block and gives each round back to the master, "
-               "which integrates it; each a command of its own" if args.split == _SPLIT_WORKERS else
-               "as `python3 -m arbor launch` does: the master, then each worker, each a command of its own")
-        print(f"[arbor] run: this campaign runs under Arbor's launcher, {how}, with the campaign owning its KEEPs. "
-              "What it runs is in the session's `launcher/` folder: the config Arbor runs, the launcher's record "
-              f"and a log for each command. {STANDALONE_ENV}=1 runs the campaign in this one process as before, "
-              "for this release", file=sys.stderr, flush=True)
+        how = (
+            "as `python3 -m arbor launch --split workers` does: the master deals its map, the launcher starts "
+            "a worker in each slot of the config's `workers` block and gives each round back to the master, "
+            "which integrates it; each a command of its own"
+            if args.split == _SPLIT_WORKERS
+            else "as `python3 -m arbor launch` does: the master, then each worker, each a command of its own"
+        )
+        print(
+            f"[arbor] run: this campaign runs under Arbor's launcher, {how}, with the campaign owning its KEEPs. "
+            "What it runs is in the session's `launcher/` folder: the config Arbor runs, the launcher's record "
+            f"and a log for each command. {STANDALONE_ENV}=1 runs the campaign in this one process as before, "
+            "for this release",
+            file=sys.stderr,
+            flush=True,
+        )
         rc = launcher.main(_launcher_args(argv))
         if rc == component.EXIT_UNREACHABLE:
             # This command's codes stay what they were. A run whose model could not be reached has exited 0 under
             # `arbor run`, its exit record saying `unreachable` and resumable; a host's run exits 3 for it, and so
             # does `arbor launch`, which started it again first.
-            print(f"[arbor] run: the model could not be reached (the exit record says `unreachable`, resumable); "
-                  f"the same command continues the session. `arbor run` exits 0 for it, as before; `python3 -m arbor "
-                  f"launch` exits {rc}", file=sys.stderr, flush=True)
+            print(
+                f"[arbor] run: the model could not be reached (the exit record says `unreachable`, resumable); "
+                f"the same command continues the session. `arbor run` exits 0 for it, as before; `python3 -m arbor "
+                f"launch` exits {rc}",
+                file=sys.stderr,
+                flush=True,
+            )
             return 0
         return rc
     if args.split == "processes":
         return _split(argv, args)
-    if args.split == _SPLIT_WORKERS:                 # in this process: ARBOR_STANDALONE=1, or the older rolling
+    if args.split == _SPLIT_WORKERS:  # in this process: ARBOR_STANDALONE=1, or the older rolling
         from arbor.launcher import dealer
+
         return dealer.run(argv, args)
     s = master.prepare(args, held)
     if not isinstance(s, master.Session):
@@ -464,12 +528,13 @@ def _until_handover(s: master.Session, stretch: worker.Stretch) -> int:
     else:
         stretch.resume(order)
     from arbor import directions
+
     with directions.lane_hands_back():
         step = _loop(s, stretch, (lifecycle.WORKER,))
     if step.kind == _STEP_RETURN:
         return master.handed_off(s, step.rc)
     if step.kind != _STEP_HANDOVER:
-        stretch.end(s.exit_reason, s.exit_detail)      # the last stretch's report, then the campaign's end
+        stretch.end(s.exit_reason, s.exit_detail)  # the last stretch's report, then the campaign's end
         roles.write_exit(s.session_dir, _master_ended(s))
         return master.finish(s)
     stretch.end(*stretch.handover(step.state))
@@ -483,11 +548,12 @@ def _master(argv: list[str] | None, held: dict) -> int:
     if args.delivered:
         # Refused before the session is touched, so a refusal is a start's: refused.json, exit 2.
         from arbor.launcher import intake
+
         try:
             raw = json.loads(Path(args.config).read_text(encoding=_UTF8))
             session_dir = master.session_of(args.config)
         except (OSError, ValueError):
-            raw = session_dir = None            # the start's own checks say what is wrong with the config
+            raw = session_dir = None  # the start's own checks say what is wrong with the config
         why = intake.refusals(session_dir, args.delivered) if session_dir else []
         if why:
             return component.refuse(why, raw, session_dir)
@@ -517,6 +583,7 @@ def _master(argv: list[str] | None, held: dict) -> int:
             # A dealt round is kept under a number the session counts, not under the map's round: a map round
             # that is dealt a second time (a direction was left open) is a new round, with a base of its own.
             from arbor.launcher import intake
+
             dealt = intake.next_round(s.session_dir)
         stretch.start(step.state, dealt)
         return master.hand_over(s, roles.ORDERED, s.session_dir / roles.ORDER_FILE)
@@ -543,9 +610,18 @@ def _take_in(s: master.Session, path) -> int | None:
         kept = {}
     # A round waits only for a next job: at the campaign's own deadline nothing comes after it.
     hands_off = bool(s.comp) and component.bound_of(s.session_dir)[1] == component.HANDOFF
-    got = intake.take(s.config_path, s.session_dir, path, intake.Bounds(
-        left=s.time_left(), ab_s=kept.get("ab_s"), rounds=(slots.block(raw) or {}).get("ab_rounds"),
-        reserve_s=kept.get("reserve_s"), may_wait=hands_off))
+    got = intake.take(
+        s.config_path,
+        s.session_dir,
+        path,
+        intake.Bounds(
+            left=s.time_left(),
+            ab_s=kept.get("ab_s"),
+            rounds=(slots.block(raw) or {}).get("ab_rounds"),
+            reserve_s=kept.get("reserve_s"),
+            may_wait=hands_off,
+        ),
+    )
     if got.get("restore_failed"):
         s.exit_reason = _ABORTED_REASON
         s.exit_detail = f"round {got['round']}: the integration could not put the master's tree back"
@@ -554,6 +630,7 @@ def _take_in(s: master.Session, path) -> int | None:
     elif got.get("unreported"):
         # A run that cannot get a report from its workers ends for a person, as one that cannot measure does.
         from arbor.policy import claude_loop
+
         said = got["unreported"]
         claude_loop._write_aborted(s.session_dir, said["why"], cause=intake.WORKERS_UNREPORTED, by=said["by"])
         s.exit_reason, s.exit_detail = _ABORTED_REASON, said["why"]
@@ -576,8 +653,11 @@ def _dealt(s: master.Session, stretch: worker.Stretch, step: master.Step) -> mas
     kept = slots.round_floor(s.campaign.config, s.campaign, s.session_dir)
     left = s.time_left()
     if left is not None and left < kept["floor_s"]:
-        under = slots.floor_says(kept) if left >= kept["reserve_s"] else slots.floor_says(
-            {**kept, "iteration_from": slots.DEFAULT})        # under the reserve itself: the reserve says it all
+        under = (
+            slots.floor_says(kept)
+            if left >= kept["reserve_s"]
+            else slots.floor_says({**kept, "iteration_from": slots.DEFAULT})
+        )  # under the reserve itself: the reserve says it all
         own = s.campaign_left()
         if own is None or own >= kept["floor_s"]:
             return _hands_over(s, left, own, under + slots.reserve_says(kept))
@@ -611,8 +691,10 @@ def _hands_over(s: master.Session, left: float, own: float | None, under: str) -
     _checkpoint(s)
     s.exit_reason = component.HANDED_OFF
     campaign = "which has no end of its own" if own is None else f"which has {own / _MINUTE_S:.0f} min left"
-    s.exit_detail = (f"{left / _MINUTE_S:.0f} min of this job left, under {under}: no round in this job. "
-                     f"The campaign, {campaign}, goes on in the next job")
+    s.exit_detail = (
+        f"{left / _MINUTE_S:.0f} min of this job left, under {under}: no round in this job. "
+        f"The campaign, {campaign}, goes on in the next job"
+    )
     print(f"[arbor] Master: {s.exit_detail}")
     return master.Step(_STEP_EXIT)
 
@@ -621,17 +703,24 @@ def _apart_refusal(args: argparse.Namespace, order: dict, session_dir, own: bool
     """Why a worker whose session is not its order's cannot start, said, with the command's exit code; None when it
     can. ``own``: the worker was given a config of its own."""
     if not own:
-        print(f"[arbor] Worker: the order's session is {order['session']}, and its config runs in {session_dir}; "
-              f"a worker runs in its master's session, or in its own with --config", file=sys.stderr)
+        print(
+            f"[arbor] Worker: the order's session is {order['session']}, and its config runs in {session_dir}; "
+            f"a worker runs in its master's session, or in its own with --config",
+            file=sys.stderr,
+        )
         return 2
     if not order["map"].get("directions"):
-        print("[arbor] Worker: a worker of its own session works the order's directions, and this order lists none "
-              "(map.directions, roles interface 2)", file=sys.stderr)
+        print(
+            "[arbor] Worker: a worker of its own session works the order's directions, and this order lists none "
+            "(map.directions, roles interface 2)",
+            file=sys.stderr,
+        )
         return 2
     raw = json.loads(Path(args.config).read_text(encoding=_UTF8))
     if component.block(raw).get("plan") is not None:
-        return component.refuse(["a worker's map is its work order's: its config gives no component.plan"],
-                                raw, session_dir)
+        return component.refuse(
+            ["a worker's map is its work order's: its config gives no component.plan"], raw, session_dir
+        )
     return None
 
 
@@ -640,12 +729,15 @@ def _own_order(s: master.Session, order: dict) -> dict:
     renumbered from this session's next iteration and written here, with the session's map seeded from it and the
     master's dossier taken where the session has none."""
     local = roles.load(s.session_dir, roles.ORDER_FILE)
-    if not local or local.get("id") != order["id"]:          # a resume keeps the order it started with
+    if not local or local.get("id") != order["id"]:  # a resume keeps the order it started with
         local = roles.localize(order, s.session_dir, CampaignState.load(s.state_path))
         roles.write_order(s.session_dir, local)
         from arbor import chapters
-        for said in (roles.seed_map(s.session_dir, local),
-                     roles.take_dossier(local, chapters.places(s.campaign, s.session_dir, s.arbor_root)["dossier"])):
+
+        for said in (
+            roles.seed_map(s.session_dir, local),
+            roles.take_dossier(local, chapters.places(s.campaign, s.session_dir, s.arbor_root)["dossier"]),
+        ):
             if said:
                 print(f"[arbor] Worker: {said}")
     return local
@@ -688,8 +780,13 @@ def _worker(argv: list[str] | None, held: dict) -> int:
         return master.handed_off(s, step.rc)
     ended, detail = stretch.handover(step.state) if step.kind == _STEP_HANDOVER else (s.exit_reason, s.exit_detail)
     stretch.end(ended, detail)
-    return master.hand_over(s, roles.REPORTED, s.session_dir / roles.REPORT_FILE,
-                            reason=None if step.kind == _STEP_HANDOVER else s.exit_reason, detail=detail)
+    return master.hand_over(
+        s,
+        roles.REPORTED,
+        s.session_dir / roles.REPORT_FILE,
+        reason=None if step.kind == _STEP_HANDOVER else s.exit_reason,
+        detail=detail,
+    )
 
 
 def _without(argv: list[str], flag: str, value: bool = True) -> list[str]:
@@ -705,7 +802,7 @@ def _without(argv: list[str], flag: str, value: bool = True) -> list[str]:
     return out
 
 
-_stopping: list[int] = []      # the signals --split processes has forwarded: no command starts after one
+_stopping: list[int] = []  # the signals --split processes has forwarded: no command starts after one
 
 
 def _call(argv: list[str]) -> int:
@@ -744,11 +841,12 @@ def _split(argv: list[str] | None, args: argparse.Namespace) -> int:
     rest = _without(list(argv or []), _SPLIT_FLAG)
     for_worker = _without(_without(_without(rest, _CONFIG_FLAG), "--review-gate", False), "--no-review-gate", False)
     rest += ["--started", repr(time.time())]
-    if session_dir:        # this run's own invocation record, which each command it starts names (``by``)
+    if session_dir:  # this run's own invocation record, which each command it starts names (``by``)
         from arbor.cli import payload
+
         payload.started_by(session_dir, args, "run")
     while True:
-        if session_dir:      # a command that ends before it says how leaves no answer from an earlier one
+        if session_dir:  # a command that ends before it says how leaves no answer from an earlier one
             (session_dir / roles.EXIT_FILE).unlink(missing_ok=True)
         rc = _call([sys.executable, "-m", "arbor", "master", *rest])
         done = (roles.load(session_dir, roles.EXIT_FILE) or {}) if session_dir else {}
@@ -806,9 +904,15 @@ def _same_failure(s: master.Session, iteration: int, error: Exception) -> None:
     if f["count"] < SAME_FAILURE_LIMIT:
         print(f"[arbor] this failure {f['count']} time(s) running; the run ends at {SAME_FAILURE_LIMIT}")
         return
-    claude_loop._write_aborted(s.session_dir, (
-        f"Iteration {iteration} failed the same way {f['count']} times running, so another attempt would too: "
-        f"{text}\n\nThe last traceback:\n\n```\n{trace}```"), outcome.HARNESS_ERROR, outcome.HARNESS)
+    claude_loop._write_aborted(
+        s.session_dir,
+        (
+            f"Iteration {iteration} failed the same way {f['count']} times running, so another attempt would too: "
+            f"{text}\n\nThe last traceback:\n\n```\n{trace}```"
+        ),
+        outcome.HARNESS_ERROR,
+        outcome.HARNESS,
+    )
     print(f"[arbor] the same failure {f['count']} times running: ABORTED.md written")
 
 
@@ -816,8 +920,7 @@ def _say_pass(s: master.Session, iteration: int, state: CampaignState) -> None:
     """A pass's first lines, and what the agents' shells inherit for its iteration."""
     campaign, session_dir = s.campaign, s.session_dir
     print(f"[arbor] === Iteration {iteration} ===")
-    print(f"[arbor] tier={state.tier} best={state.best_metric} "
-          f"null_streak={state.null_streak}")
+    print(f"[arbor] tier={state.tier} best={state.best_metric} null_streak={state.null_streak}")
     # The agents' shells inherit these: arbor.knowledge logs and budgets each call per iteration (arbor/knowledge/),
     # and arbor.dossier.check holds a dossier to its knowledge citations when the pack loads knowledge:search.
     # ARBOR_SESSION_DIR tells the trace hooks (evals/arbor_trace.py) where to write. Without it they followed the
@@ -828,11 +931,13 @@ def _say_pass(s: master.Session, iteration: int, state: CampaignState) -> None:
     # this iteration: what the last one left is cleared here, so a turn that starts before the loop has said them
     # (a trigger skill's at the iteration's start) is in no chapter, and does not spend the last chapter's budget.
     os.environ.update({"ARBOR_KNOWLEDGE_CHAPTER": "", "ARBOR_KNOWLEDGE_TURN": ""})
-    os.environ.update(ARBOR_SESSION_DIR=str(session_dir),
-                      ARBOR_KNOWLEDGE_SESSION=str(session_dir), ARBOR_KNOWLEDGE_ITERATION=str(iteration),
-                      ARBOR_KNOWLEDGE_CONFIG=str(s.config_path),
-                      ARBOR_KNOWLEDGE_LOADED="1" if plan is not None and KNOWLEDGE_SKILL in plan.load
-                      else "0")
+    os.environ.update(
+        ARBOR_SESSION_DIR=str(session_dir),
+        ARBOR_KNOWLEDGE_SESSION=str(session_dir),
+        ARBOR_KNOWLEDGE_ITERATION=str(iteration),
+        ARBOR_KNOWLEDGE_CONFIG=str(s.config_path),
+        ARBOR_KNOWLEDGE_LOADED="1" if plan is not None and KNOWLEDGE_SKILL in plan.load else "0",
+    )
 
 
 def _tree_before_pass(s: master.Session, iteration: int, state: CampaignState) -> None:
@@ -848,13 +953,14 @@ def _tree_before_pass(s: master.Session, iteration: int, state: CampaignState) -
         # integration of the workers' KEEPs) is kept too, and an iteration the session never kept goes. A retraction
         # the last run cut before booking it is finished first (arbor/records/retraction.py ``repair``).
         try:
-            retraction.repair(retraction.Run(state, campaign, container=container, workspace=workspace,
-                                             session_dir=session_dir),
-                              save=lambda: state.save(s.state_path))
+            retraction.repair(
+                retraction.Run(state, campaign, container=container, workspace=workspace, session_dir=session_dir),
+                save=lambda: state.save(s.state_path),
+            )
             moved = kept.refresh(container, campaign.config, session_dir, iteration)
             if moved:
                 print(f"[arbor] kept tree: {moved['line']}")
-        except Exception as exc:   # the restore then goes to the older point, as it is recorded
+        except Exception as exc:  # the restore then goes to the older point, as it is recorded
             log.debug("the kept tree was not refreshed before a pass", exc_info=True)
             print(f"[arbor] WARNING: the kept tree was not refreshed: {exc}")
 
@@ -872,8 +978,7 @@ def _say_verdict(s: master.Session, guard, result: dict) -> None:
     is said."""
     s.failures.update(last="", count=0)
     _between(guard)
-    print(f"[arbor] {result.get('decision')}: {result.get('change')} "
-          f"→ {result.get('metric')}")
+    print(f"[arbor] {result.get('decision')}: {result.get('change')} → {result.get('metric')}")
 
 
 def _after_verdict(s: master.Session, iteration: int, result: dict) -> None:
@@ -890,7 +995,7 @@ def _after_verdict(s: master.Session, iteration: int, result: dict) -> None:
             done = kept.after_pass(container, campaign.config, session_dir, iteration, result)
             if done:
                 print(f"[arbor] {done}")
-        except Exception as exc:   # bookkeeping must not cost the verdict
+        except Exception as exc:  # bookkeeping must not cost the verdict
             log.debug("the kept tree was not restored or recorded after a pass", exc_info=True)
             print(f"[arbor] WARNING: the kept tree was not restored or recorded: {exc}")
     # A revisit's verdict on the change it measured again (arbor/directions/revisit.py).
@@ -898,7 +1003,7 @@ def _after_verdict(s: master.Session, iteration: int, result: dict) -> None:
         closed = revisit.close(session_dir, iteration, result)
         if closed:
             print(f"[arbor] revisit: iteration {iteration} {closed['decision']}")
-    except Exception as exc:   # the next pass closes it from the session's record
+    except Exception as exc:  # the next pass closes it from the session's record
         log.debug("a revisit was not closed after its pass", exc_info=True)
         print(f"[arbor] WARNING: the revisit was not closed: {exc}")
     if decided in triggers.FIRED:
@@ -917,20 +1022,31 @@ def _failed_pass(s: master.Session, iteration: int, e: Exception, t_iter: float)
     # same number, the change this attempt committed was never booked. One that raised after its row is booked
     # as it is.
     from arbor import outcome
+
     try:
-        failed = master.book_without_verdict(campaign, session_dir, s.state_path, master.Unfinished(
-            iteration, outcome.HARNESS_ERROR,
-            f"Arbor's own code raised before iteration {iteration}'s verdict: {_words(e)}"[:600],
-            started_at=t_iter, candidate_only=False))
+        failed = master.book_without_verdict(
+            campaign,
+            session_dir,
+            s.state_path,
+            master.Unfinished(
+                iteration,
+                outcome.HARNESS_ERROR,
+                f"Arbor's own code raised before iteration {iteration}'s verdict: {_words(e)}"[:600],
+                started_at=t_iter,
+                candidate_only=False,
+            ),
+        )
         if failed is not None:
             print(f"[arbor] Iteration {iteration} is booked NOT MEASURED: its number is not run again")
             s.fire("invalid", iteration, change=failed.get("change"), metric=None)
             _keep_traceback(session_dir)
-    except Exception as exc:   # noqa: BLE001 - the booking failed too: the repeat counter below still ends it
+    except Exception as exc:  # noqa: BLE001 - the booking failed too: the repeat counter below still ends it
         # Raised while the iteration's own error is handled, so its chain holds that error: redacted as it is.
         log.debug("%s", checkpoints.redact(traceback.format_exc()))
-        print(f"[arbor] WARNING: iteration {iteration} could not be booked after it failed: "
-              f"{checkpoints.redact(str(exc))}")
+        print(
+            f"[arbor] WARNING: iteration {iteration} could not be booked after it failed: "
+            f"{checkpoints.redact(str(exc))}"
+        )
     _same_failure(s, iteration, e)
     if (session_dir / "ABORTED.md").exists():
         print("[arbor] ABORTED.md — exiting.")
@@ -957,8 +1073,7 @@ def _close_pass(s: master.Session, iteration: int, t_iter: float, guard) -> None
     elif campaign.config.get("docker_container"):
         last = state.lessons[-1] if state.lessons else {}
         if last.get("iteration") == iteration and last.get("decision") == "KEEP":
-            flag_keeps.mirror_workspace_config(campaign.config, session_dir, os.environ.get(
-                "SLURM_JOB_ID") or "local")
+            flag_keeps.mirror_workspace_config(campaign.config, session_dir, os.environ.get("SLURM_JOB_ID") or "local")
     keeps = sum(1 for l in state.lessons if l.get("decision") == "KEEP")
     reverts = sum(1 for l in state.lessons if l.get("decision") == "REVERT")
     invalid = sum(1 for l in state.lessons if l.get("decision") == "INVALID")
@@ -966,8 +1081,7 @@ def _close_pass(s: master.Session, iteration: int, t_iter: float, guard) -> None
     # iterations into the REVERT count is what made a harness problem look
     # like a run of scientific failures.
     extra = f", {invalid} NOT MEASURED" if invalid else ""
-    print(f"[arbor] Cumulative: {keeps} KEEPs, {reverts} REVERTs{extra}, "
-          f"{_best_text(state, s.unit)}")
+    print(f"[arbor] Cumulative: {keeps} KEEPs, {reverts} REVERTs{extra}, {_best_text(state, s.unit)}")
 
 
 def _run_pass(s: master.Session, iteration: int, state: CampaignState) -> str:

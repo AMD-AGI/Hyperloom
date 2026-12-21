@@ -15,7 +15,7 @@ class SGLang(FrameworkAdapter):
     stop_patterns = ("sglang.launch_server",)
     # Refused (400) while requests are running; the harness retries for a while.
     flush_cache_path = "/flush_cache"
-    prompt_tokens_metric = "sglang:prompt_tokens_total"     # served with --enable-metrics
+    prompt_tokens_metric = "sglang:prompt_tokens_total"  # served with --enable-metrics
     # NEVER SIGKILL: SGLang holds KFD GPU memory until the Python process exits
     # cleanly. SIGKILL skips that cleanup, leaving 250 GB of zombie VRAM that
     # blocks the next launch with a memory-imbalance error.

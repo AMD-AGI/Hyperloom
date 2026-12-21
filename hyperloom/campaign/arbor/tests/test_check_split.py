@@ -55,10 +55,17 @@ def test_the_plan_s_limits_gain_the_workers_only_when_the_master_deals(tmp_path,
 
     assert doc["ok"] and _said(doc) == [] and doc["runs_under"] == "process", doc["warnings"]
     assert doc["plan"]["bounds"]["workers"] == {
-        "slots": [{"name": "w1", "gpu_ids": [0]}, {"name": "w2", "gpu_ids": [1]}], "size": 1,
-        "reserve_s": 2 * AB, "reserve_from": "default", "ab_s": AB, "ab_from": "default",
-        "iteration_s": 3600.0, "iteration_from": "default", "floor_s": 2 * AB,
-        "worker_s": 600 * 60 - 2 * AB}
+        "slots": [{"name": "w1", "gpu_ids": [0]}, {"name": "w2", "gpu_ids": [1]}],
+        "size": 1,
+        "reserve_s": 2 * AB,
+        "reserve_from": "default",
+        "ab_s": AB,
+        "ab_from": "default",
+        "iteration_s": 3600.0,
+        "iteration_from": "default",
+        "floor_s": 2 * AB,
+        "worker_s": 600 * 60 - 2 * AB,
+    }
     said = plan.text(doc["plan"])
     assert "**2 workers at once,** one in each slot (w1 on cards 0; w2 on cards 1), up to 1 directions an order" in said
     assert "keeps 300 minutes before the campaign's end" in said and "a worker has 300 minutes" in said
@@ -88,8 +95,9 @@ def test_a_campaign_whose_time_is_under_its_reserve_is_warned_before_it_runs(tmp
 
     assert doc["ok"] and doc["refused"] == [] and len(_said(doc)) == 1
     warning = _said(doc)[0]
-    assert ("the campaign has 240 minutes left and its integration's reserve is 300: the master deals no round"
-            in warning), "what is left: true for a session that has spent part of its budget too"
+    assert (
+        "the campaign has 240 minutes left and its integration's reserve is 300: the master deals no round" in warning
+    ), "what is left: true for a session that has spent part of its budget too"
     assert "The reserve is one A/B of 150 min for each slot, a default nothing of this campaign states" in warning
     assert "`workers.reserve_minutes` in the config states another, and so does a longer time budget" in warning
     assert doc["plan"]["bounds"]["workers"]["worker_s"] == 0.0
@@ -110,23 +118,31 @@ def test_a_session_over_its_reserve_and_under_its_floor_is_warned_of(tmp_path, m
     doc = check.check(str(cfg), flags=check.Flags(split="workers"))
 
     assert doc["ok"] and len(_said(doc)) == 1, _said(doc)
-    assert ("the campaign has 330 minutes left, under the 369 a round starts with: its integration's reserve is "
-            "300, and one iteration of this session's workers takes 69 (measured). The master deals no round, and "
-            "the run ends `done` at once. `workers.reserve_minutes` or a longer time budget changes it"
-            ) in _said(doc)[0]
+    assert (
+        "the campaign has 330 minutes left, under the 369 a round starts with: its integration's reserve is "
+        "300, and one iteration of this session's workers takes 69 (measured). The master deals no round, and "
+        "the run ends `done` at once. `workers.reserve_minutes` or a longer time budget changes it"
+    ) in _said(doc)[0]
     dealt = doc["plan"]["bounds"]["workers"]
     assert (dealt["worker_s"], dealt["floor_s"], dealt["iteration_s"], dealt["iteration_from"]) == (
-        0.0, 300 * 60 + 4140.0, 4140.0, "measured")
-    assert ("no round starts now: less is left than the 369 minutes a round starts with, the reserve and one "
-            "worker iteration of 69 minutes, as this session's workers measured") in plan.text(doc["plan"])
+        0.0,
+        300 * 60 + 4140.0,
+        4140.0,
+        "measured",
+    )
+    assert (
+        "no round starts now: less is left than the 369 minutes a round starts with, the reserve and one "
+        "worker iteration of 69 minutes, as this session's workers measured"
+    ) in plan.text(doc["plan"])
 
 
 def test_a_stated_reserve_under_one_ab_a_slot_is_warned_of(tmp_path, monkeypatch):
     cfg = _config(tmp_path, monkeypatch, reserve_minutes=45, time_budget_minutes=600)
     doc = check.check(str(cfg), flags=check.Flags(split="workers"))
     assert doc["ok"] and len(_said(doc)) == 1
-    assert ("`workers.reserve_minutes` is 45 minutes, under one A/B of 150 minutes for each of the 2 slots"
-            in _said(doc)[0])
+    assert (
+        "`workers.reserve_minutes` is 45 minutes, under one A/B of 150 minutes for each of the 2 slots" in _said(doc)[0]
+    )
     assert doc["plan"]["bounds"]["workers"]["reserve_from"] == "config"
     # Under it and under the campaign's time too: both are said, and the second names the keys.
     short = _config(tmp_path / "b", monkeypatch, reserve_minutes=45, time_budget_minutes=30)
@@ -134,17 +150,26 @@ def test_a_stated_reserve_under_one_ab_a_slot_is_warned_of(tmp_path, monkeypatch
     assert len(said) == 2 and "`workers.reserve_minutes` or a longer time budget changes it" in said[1]
 
 
-@pytest.mark.parametrize("changes, said", [
-    ({"workers": None}, "--split workers: the config has no `workers` block"),
-    ({"slots": [{"docker_container": "@host", "workspace_root": "/a", "gpu_ids": "0", "port": 9001},
-                {"docker_container": "@host", "workspace_root": "/b", "gpu_ids": "0", "port": 9002}]},
-     "--split workers: workers: two slots share a card"),
-])
+@pytest.mark.parametrize(
+    "changes, said",
+    [
+        ({"workers": None}, "--split workers: the config has no `workers` block"),
+        (
+            {
+                "slots": [
+                    {"docker_container": "@host", "workspace_root": "/a", "gpu_ids": "0", "port": 9001},
+                    {"docker_container": "@host", "workspace_root": "/b", "gpu_ids": "0", "port": 9002},
+                ]
+            },
+            "--split workers: workers: two slots share a card",
+        ),
+    ],
+)
 def test_workers_that_do_not_plan_refuse_the_start_as_the_run_would(tmp_path, monkeypatch, changes, said):
     cfg = _config(tmp_path, monkeypatch, **changes)
     doc = check.check(str(cfg), flags=check.Flags(split="workers"))
     assert not doc["ok"] and any(said in r for r in doc["refused"]), doc["refused"]
-    assert (doc["plan"]["bounds"].get("workers") is None), "no slots to show"
+    assert doc["plan"]["bounds"].get("workers") is None, "no slots to show"
     assert check.check(str(cfg))["ok"], "the same config starts in one loop"
 
 
@@ -157,8 +182,11 @@ def test_the_kernel_lane_is_said_once_and_reads_off_where_the_master_deals(tmp_p
     lane = dealt["plan"]["bounds"]["kernel_lane"]
 
     assert alone["mode"] == "turns" and alone["asked_by"] == "pack"
-    assert lane == {"mode": "off", "asked_by": "pack",
-                    "why": "the pack's kernel lane is off: this master deals its map to workers of their own"}
+    assert lane == {
+        "mode": "off",
+        "asked_by": "pack",
+        "why": "the pack's kernel lane is off: this master deals its map to workers of their own",
+    }
     assert "kernel_lane" not in dealt["plan"]["bounds"]["workers"], "one answer, in one place"
     assert dealt["ok"], "a pack's default is not a request of this run's"
     assert "**No kernel lane in this run:** the pack's kernel lane is off" in plan.text(dealt["plan"])
@@ -198,7 +226,7 @@ def test_a_host_s_run_that_has_started_counts_its_time_from_its_first_start(tmp_
     first = time.time() - 3 * 3600
     (session / "component.json").write_text(json.dumps({"first_start": first}))
     left = check.check(str(cfg), flags=check.Flags(split="workers"))["plan"]["bounds"]["workers"]["worker_s"]
-    assert 1790 <= left <= 1800, left                         # an hour left, less the half-hour reserve
+    assert 1790 <= left <= 1800, left  # an hour left, less the half-hour reserve
     # The deadline the session records wins: its host may have moved it.
     (session / "component.json").write_text(json.dumps({"first_start": first, "deadline_epoch": time.time() + 7200}))
     moved = check.check(str(cfg), flags=check.Flags(split="workers"))["plan"]["bounds"]["workers"]["worker_s"]

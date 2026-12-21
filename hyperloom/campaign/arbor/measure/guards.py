@@ -55,8 +55,10 @@ def _matched_band(g: dict, metric: str, v: float, m: dict, ref: dict | None) -> 
         ok, change = r >= 1 - band / _PCT, (r - 1) * _PCT
     kept = (ref or {}).get(metric)
     raw = f"; raw {v:g} against {kept:g}" if isinstance(kept, (int, float)) else ""
-    line = (f"{metric} {m['candidate']:g} against the kept tree's {m['kept']:g} on {m['n']} matched requests "
-            f"({change:+.1f} %, band {band:g} %{raw})")
+    line = (
+        f"{metric} {m['candidate']:g} against the kept tree's {m['kept']:g} on {m['n']} matched requests "
+        f"({change:+.1f} %, band {band:g} %{raw})"
+    )
     return ok, line
 
 

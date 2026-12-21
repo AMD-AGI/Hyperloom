@@ -22,8 +22,20 @@ from typing import Any
 
 #: Every option Arbor may pass to ``ClaudeAgentOptions`` (arbor/policy/claude_loop/ ``_run_claude_once``). An SDK
 #: without some of them is made with ``FakeSDK(without=...)``: Arbor then runs the turn as an older SDK allows.
-OPTIONS = ("cwd", "allowed_tools", "permission_mode", "stderr", "add_dirs", "disallowed_tools", "setting_sources",
-           "skills", "plugins", "env", "model", "hooks")
+OPTIONS = (
+    "cwd",
+    "allowed_tools",
+    "permission_mode",
+    "stderr",
+    "add_dirs",
+    "disallowed_tools",
+    "setting_sources",
+    "skills",
+    "plugins",
+    "env",
+    "model",
+    "hooks",
+)
 
 
 class Text:
@@ -43,8 +55,16 @@ class Tool:
 class Msg:
     """One message of a turn, as the SDK streams it: blocks, the model that wrote it, and the result fields."""
 
-    def __init__(self, *blocks, model: str | None = "claude-test", parent: str | None = None, is_error: bool = False,
-                 result: str | None = None, subtype: str | None = None, data: dict | None = None):
+    def __init__(
+        self,
+        *blocks,
+        model: str | None = "claude-test",
+        parent: str | None = None,
+        is_error: bool = False,
+        result: str | None = None,
+        subtype: str | None = None,
+        data: dict | None = None,
+    ):
         self.content = [Text(b) if isinstance(b, str) else b for b in blocks]
         self.model, self.parent_tool_use_id = model, parent
         self.is_error, self.result, self.subtype, self.data = is_error, result, subtype, data
@@ -74,8 +94,13 @@ class FakeSDK:
     a name ``named`` lacks is one message of that text. ``options`` and ``prompts`` record what each turn was
     given."""
 
-    def __init__(self, monkeypatch, turns: list | None = None, without: tuple[str, ...] = (),
-                 named: dict[str, list] | None = None):
+    def __init__(
+        self,
+        monkeypatch,
+        turns: list | None = None,
+        without: tuple[str, ...] = (),
+        named: dict[str, list] | None = None,
+    ):
         self.turns: list = list(turns or [])
         self.named = dict(named or {})
         self.options: list = []
@@ -83,16 +108,16 @@ class FakeSDK:
         self.matchers: list = []
         sdk = self
         fields = [(name, Any, dataclasses.field(default=None)) for name in OPTIONS if name not in without]
-        self.Options = dataclasses.make_dataclass("ClaudeAgentOptions", fields,
-                                                  namespace={"__post_init__": lambda made: sdk.options.append(made)})
+        self.Options = dataclasses.make_dataclass(
+            "ClaudeAgentOptions", fields, namespace={"__post_init__": lambda made: sdk.options.append(made)}
+        )
 
         class HookMatcher:
             def __init__(self, matcher=None, hooks=None):
                 self.matcher, self.hooks = matcher, list(hooks or [])
                 sdk.matchers.append(self)
 
-        self.module = types.SimpleNamespace(ClaudeAgentOptions=self.Options, query=self._query,
-                                            HookMatcher=HookMatcher)
+        self.module = types.SimpleNamespace(ClaudeAgentOptions=self.Options, query=self._query, HookMatcher=HookMatcher)
         monkeypatch.setitem(sys.modules, "claude_agent_sdk", self.module)
         monkeypatch.delenv("ARBOR_AGENT_BACKEND", raising=False)
 
@@ -143,11 +168,11 @@ class FakeAgent:
         for module in into:
             monkeypatch.setattr(module, "_run_claude", self._run)
         if not into:
-            monkeypatch.setattr(claude_loop, "_run_claude", self._run)            # read through it: arbor/triggers.py
-            monkeypatch.setattr(claude_loop.propose, "_run_claude", self._run)    # the proposing turn
-            monkeypatch.setattr(claude_loop.serve, "_run_claude", self._run)      # the server's turn
-            monkeypatch.setattr(claude_loop.measure, "_run_claude", self._run)    # the bench turn
-            monkeypatch.setattr(claude_loop.ruling, "_run_claude", self._run)     # the critic's turn
+            monkeypatch.setattr(claude_loop, "_run_claude", self._run)  # read through it: arbor/triggers.py
+            monkeypatch.setattr(claude_loop.propose, "_run_claude", self._run)  # the proposing turn
+            monkeypatch.setattr(claude_loop.serve, "_run_claude", self._run)  # the server's turn
+            monkeypatch.setattr(claude_loop.measure, "_run_claude", self._run)  # the bench turn
+            monkeypatch.setattr(claude_loop.ruling, "_run_claude", self._run)  # the critic's turn
 
     def prompts(self, label: str = "agent") -> list[str]:
         return [prompt for lab, prompt, _asks in self.calls if lab == label]

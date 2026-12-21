@@ -45,14 +45,19 @@ def test_a_packs_declared_bench_length_raises_the_default_cap_and_minus_one_is_n
     assert component.phase_seconds(endless, "bench") is None
 
     def errors(v):
-        return [e for e in component.config_errors({"mode": "component", "component": {"phase_minutes": {"bench": v}}})
-                if "phase_minutes" in e]
+        return [
+            e
+            for e in component.config_errors({"mode": "component", "component": {"phase_minutes": {"bench": v}}})
+            if "phase_minutes" in e
+        ]
+
     assert errors(-1) == [] and errors(30) == []
     assert errors(-2) and errors(0) and errors(True)
 
 
 def test_the_agentx_pack_declares_its_bench_length() -> None:
     import yaml
+
     pack = yaml.safe_load((Path(component.__file__).parent.parent / "packs/agentx/pack.yaml").read_text())
     assert pack["objective"]["measurement"]["bench_minutes"] == 75
 
@@ -74,8 +79,9 @@ def test_a_standalone_turn_past_its_cap_is_a_phase_timeout() -> None:
 def test_the_critic_is_told_where_the_records_are(tmp_path: Path) -> None:
     it, session = tmp_path / "s" / "iter_9", tmp_path / "s"
     shown, gated = claude_loop._Shown("diff", {}, {"passed": True}), claude_loop._Gated(True, "ok")
-    prompt = claude_loop._build_critic_prompt(CampaignState(), 9, shown, gated,
-                                              claude_loop._CriticForm(paths={"iteration": it, "session": session}))
+    prompt = claude_loop._build_critic_prompt(
+        CampaignState(), 9, shown, gated, claude_loop._CriticForm(paths={"iteration": it, "session": session})
+    )
     assert f"This iteration: `{it}`" in prompt and f"The session: `{session}`" in prompt
     assert "Never search the filesystem for them (`find /`" in prompt
     assert "### Where the records are" not in claude_loop._build_critic_prompt(CampaignState(), 9, shown, gated)
@@ -83,11 +89,12 @@ def test_the_critic_is_told_where_the_records_are(tmp_path: Path) -> None:
 
 # ── the bench turn ends once its output is written ────────────────────────────────────────────────────────────────────
 
+
 def test_the_harness_ends_a_bench_turn_its_agent_does_not_end(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(claude_loop.bounds, "DONE_POLL_S", 0.02)
     done = tmp_path / "bench_output.json"
 
-    async def stuck():                     # an agent waiting on a loop that matches its own shell
+    async def stuck():  # an agent waiting on a loop that matches its own shell
         done.write_text("{}")
         await asyncio.sleep(60)
         return "never"
@@ -100,13 +107,14 @@ def test_the_harness_ends_a_bench_turn_its_agent_does_not_end(tmp_path: Path, mo
 def test_an_old_output_does_not_end_the_turn_and_a_finished_turn_keeps_its_own(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(claude_loop.bounds, "DONE_POLL_S", 0.02)
     done = tmp_path / "bench_output.json"
-    done.write_text("{}")                  # a retry's leftover, older than this turn
+    done.write_text("{}")  # a retry's leftover, older than this turn
 
     async def agent():
         await asyncio.sleep(0.2)
         return "METRIC: 1.0"
 
     import time
+
     watch = claude_loop._Watch(done=done, floor_minutes=None, bench_dir=None, company=None)
     assert asyncio.run(claude_loop._until_done(agent(), watch, since=time.time() + 5, grace=0.05)) == "METRIC: 1.0"
     none = claude_loop._Watch(done=tmp_path / "none.json", floor_minutes=None, bench_dir=None, company=None)
@@ -115,10 +123,12 @@ def test_an_old_output_does_not_end_the_turn_and_a_finished_turn_keeps_its_own(t
 
 # ── a bench turn that ends before its detached bench: the harness waits ───────────────────────────────────────────────
 
+
 def _start_detached(it: Path, block: str) -> int:
     """The harness's detached script for ``block``, started as the agent starts it: the bench's PID."""
     import subprocess
     import time
+
     it.mkdir(parents=True, exist_ok=True)
     step = claude_loop._detach_bench(it, f"1. Run the bench:\n   ```bash\n   {block}\n   ```\n")
     subprocess.run(["bash", "-c", step.split("```bash\n   ", 1)[1].split("\n", 1)[0]], timeout=10)
@@ -132,6 +142,7 @@ def _start_detached(it: Path, block: str) -> int:
 def _end_group(pid: int) -> None:
     import os
     import signal
+
     try:
         os.killpg(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -146,6 +157,7 @@ def test_a_turn_that_ends_before_its_detached_bench_is_waited_for(tmp_path: Path
     """An agent whose wait expires ends its turn over a healthy replay: booked at once, it was "bench_output.json not
     found", and the bench was stopped half way."""
     import time
+
     monkeypatch.setattr(claude_loop.bounds, "DONE_POLL_S", 0.02)
     it, out = tmp_path / "iter_1", tmp_path / "iter_1" / "bench_output.json"
     t = time.time()
@@ -169,8 +181,10 @@ def test_a_turn_that_ends_before_its_detached_bench_is_waited_for(tmp_path: Path
     try:
         watch2 = claude_loop._Watch(done=out2, floor_minutes=None, bench_dir=it2, company=None)
         t0 = time.monotonic()
-        assert asyncio.run(claude_loop._until_done(_agent_whose_wait_ended(), watch2, since=t)) \
+        assert (
+            asyncio.run(claude_loop._until_done(_agent_whose_wait_ended(), watch2, since=t))
             == "my wait ended; the bench still runs"
+        )
         assert not out2.exists() and time.monotonic() - t0 < 10
         with pytest.raises(RuntimeError, match="the CLI died"):
             asyncio.run(claude_loop._until_done(died(), watch2, since=t))
@@ -193,19 +207,24 @@ def test_a_turn_that_ends_before_its_detached_bench_is_waited_for(tmp_path: Path
 def test_the_wait_for_a_detached_bench_ends_at_the_turns_cap(tmp_path: Path, monkeypatch, mode) -> None:
     """The wait is inside the bench turn's bound: standalone its cap, and under a host never past the deadline."""
     import time
+
     monkeypatch.setattr(claude_loop.bounds, "DONE_POLL_S", 0.02)
     it, out = tmp_path / "iter_1", tmp_path / "iter_1" / "bench_output.json"
     pid = _start_detached(it, "sleep 30")
     config = {"phase_minutes": {"bench": 0.005}}
     says = "bench turn ran past its 0-min cap \\(standalone"
-    if mode == "deadline":                       # 0.4 s are left before the deadline's margin; the phase cap is 60 min
+    if mode == "deadline":  # 0.4 s are left before the deadline's margin; the phase cap is 60 min
         config = {"mode": "component", "component": {"seconds": 3600}, "session_root": str(tmp_path)}
         component.resolve_deadline(config, tmp_path, now=time.time() - 3600 + component.DEADLINE_MARGIN_S + 0.4)
         says = "bench phase cut by the deadline"
     try:
         with pytest.raises(component.PhaseTimeout, match=says) as cut:
-            claude_loop._run_phase(_agent_whose_wait_ended(), "bench", config,
-                                   watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=it, company=None))
+            claude_loop._run_phase(
+                _agent_whose_wait_ended(),
+                "bench",
+                config,
+                watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=it, company=None),
+            )
         assert cut.value.by_deadline is (mode == "deadline")
         assert claude_loop._detached_bench_pid(it) == pid, "the wait does not stop the bench: the harness's stop does"
         claude_loop._stop_detached_bench(it)
@@ -222,6 +241,7 @@ def test_a_turn_with_no_cap_still_bounds_the_wait_for_its_detached_bench(tmp_pat
     """With `bench: 0`, or -1 from a host or a pack, nothing bounded the wait: a bench hung behind a turn that had
     ended held the driver without end, no agent left to see it."""
     import time
+
     assert component.bench_wait_seconds({}) == 600 + 1800, "the default bench_timeout, plus 30 min"
     assert component.bench_wait_seconds({"bench_timeout": 6000}) == 6000 + 1800
     assert component.bench_wait_seconds({"bench_timeout": "long"}, floor_minutes=-1) == 600 + 1800
@@ -232,9 +252,18 @@ def test_a_turn_with_no_cap_still_bounds_the_wait_for_its_detached_bench(tmp_pat
     asked = []
     monkeypatch.setattr(component, "bench_wait_seconds", lambda config, floor=None: asked.append(floor) or 0.5)
     try:
-        for config, floor in (({"phase_minutes": {"bench": 0}}, None), ({}, -1),
-                              ({"mode": "component", "session_root": str(tmp_path),
-                                "component": {"seconds": 0, "phase_minutes": {"bench": -1}}}, None)):
+        for config, floor in (
+            ({"phase_minutes": {"bench": 0}}, None),
+            ({}, -1),
+            (
+                {
+                    "mode": "component",
+                    "session_root": str(tmp_path),
+                    "component": {"seconds": 0, "phase_minutes": {"bench": -1}},
+                },
+                None,
+            ),
+        ):
             assert component.turn_seconds(config, "bench", floor_minutes=floor) is None
             t0 = time.monotonic()
             watch = claude_loop._Watch(done=out, floor_minutes=floor, bench_dir=it, company=None)
@@ -243,18 +272,26 @@ def test_a_turn_with_no_cap_still_bounds_the_wait_for_its_detached_bench(tmp_pat
             assert not out.exists() and claude_loop._detached_bench_pid(it) == pid, "left to the harness's stop"
         assert asked == [None, -1, None]
         # A turn with a cap is bounded by it, and asks for no other; nor does a turn with no detached bench.
-        claude_loop._run_phase(_agent_whose_wait_ended(), "bench", {"phase_minutes": {"bench": 0}},
-                               watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=None, company=None))
+        claude_loop._run_phase(
+            _agent_whose_wait_ended(),
+            "bench",
+            {"phase_minutes": {"bench": 0}},
+            watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=None, company=None),
+        )
         with pytest.raises(component.PhaseTimeout):
-            claude_loop._run_phase(_agent_whose_wait_ended(), "bench", {"phase_minutes": {"bench": 0.005}},
-                                   watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=it, company=None))
+            claude_loop._run_phase(
+                _agent_whose_wait_ended(),
+                "bench",
+                {"phase_minutes": {"bench": 0.005}},
+                watch=claude_loop._Watch(done=out, floor_minutes=None, bench_dir=it, company=None),
+            )
         assert asked == [None, -1, None]
     finally:
         _end_group(pid)
 
 
 def test_no_prompt_asks_for_a_sleep_the_cli_refuses(loop_files) -> None:
-    source = "\n".join(loop_files.values())      # every file of the loop's package: a prompt lives in a part
+    source = "\n".join(loop_files.values())  # every file of the loop's package: a prompt lives in a part
     assert "sleep 60 &&" not in source and "one sleep+check per tool call" not in source
     # Nor for the Monitor tool, which refuses in a headless turn any command it cannot check as read-only: each of
     # the three prompts that waited (a server on this host, one in a container, the bench) gives the harness's

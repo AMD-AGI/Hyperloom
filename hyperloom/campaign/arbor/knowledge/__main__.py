@@ -101,8 +101,10 @@ def _check(sources: list, problems: list[str], standing: list) -> int:
     problems += [why for x in checked for why in cache.check(x)]
     for why in problems:
         print(why)
-    print(f"{len(checked)} sources: {len(problems)} problems"
-          + (f"; not checked, opt-in and not named: {', '.join(skipped)}" if skipped else ""))
+    print(
+        f"{len(checked)} sources: {len(problems)} problems"
+        + (f"; not checked, opt-in and not named: {', '.join(skipped)}" if skipped else "")
+    )
     return 1 if problems else 0
 
 
@@ -126,8 +128,10 @@ def _list(ctx: search.Context) -> int:
     """``list``: the campaign's sources, each with its pin, trust, pages and chunks."""
     for x in ctx.sources:
         m = cache.current(x) or {}
-        print(f"{x.id:<22} {x.trust:<15} {(m.get('pin') or 'not synced')[:12]:<12} "
-              f"{m.get('pages', 0):>5} pages {m.get('chunks', 0):>6} chunks  {x.licence}")
+        print(
+            f"{x.id:<22} {x.trust:<15} {(m.get('pin') or 'not synced')[:12]:<12} "
+            f"{m.get('pages', 0):>5} pages {m.get('chunks', 0):>6} chunks  {x.licence}"
+        )
     return 0
 
 
@@ -139,6 +143,7 @@ def _lookup(args: argparse.Namespace, ctx: search.Context) -> int:
             print(json.dumps(r, indent=1) if args.json else search.render_find(r))
         elif args.cmd == "ask":
             from arbor.knowledge import ask
+
             r = ask.ask(ctx, args.query, ask.Asking(model=args.model), search.Within(args.source or None, args.scope))
             print(json.dumps(r, indent=1) if args.json else ask.render_ask(r))
             return 0 if r.get("answer") else 1

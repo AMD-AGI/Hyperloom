@@ -132,8 +132,7 @@ def test_validate_opt_out():
         assert any("opt-out-skills must be a list" in e for e in validate_pack(load_pack(pack_dir), dflt))
         # A default-on skill that does not exist fails every pack that gets it.
         _with_skills(pack_dir, None, None)
-        assert any("skill not found: ghost" in e
-                   for e in validate_pack(load_pack(pack_dir), ("profiler", "ghost")))
+        assert any("skill not found: ghost" in e for e in validate_pack(load_pack(pack_dir), ("profiler", "ghost")))
 
 
 def test_render_default_on_skills():

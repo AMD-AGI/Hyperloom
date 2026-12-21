@@ -68,8 +68,16 @@ def newer_tags(results: list[dict], tag: str, prefix: str) -> list[dict]:
     """The tags sharing `prefix`, newest first, each marked `newer` when pushed after `tag`."""
     rows = sorted((r for r in results if r["name"].startswith(prefix)), key=lambda r: r["last_updated"], reverse=True)
     ours = next((r["last_updated"] for r in rows if r["name"] == tag), None)
-    return [{"tag": r["name"], "pushed": r["last_updated"], "digest": r.get("digest"),
-             "newer": ours is not None and r["last_updated"] > ours, "ours": r["name"] == tag} for r in rows]
+    return [
+        {
+            "tag": r["name"],
+            "pushed": r["last_updated"],
+            "digest": r.get("digest"),
+            "newer": ours is not None and r["last_updated"] > ours,
+            "ours": r["name"] == tag,
+        }
+        for r in rows
+    ]
 
 
 def hub_tags(repo: str, prefix: str) -> list[dict]:
@@ -87,7 +95,7 @@ def kept_paths(diff_text: str, strip: str = "") -> set[str]:
     paths = set()
     for m in re.finditer(r"^diff --git a/(\S+) b/(\S+)$", diff_text, re.M):
         for p in m.groups():
-            paths.add(p[len(strip):] if strip and p.startswith(strip) else p)
+            paths.add(p[len(strip) :] if strip and p.startswith(strip) else p)
     return paths
 
 
@@ -95,18 +103,31 @@ def compare(old: dict, new: dict, kept: set[str] | None = None) -> dict:
     a, b = old["files"], new["files"]
     changed = sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
     kept = kept or set()
-    return {"added": sorted(b.keys() - a.keys()), "removed": sorted(a.keys() - b.keys()), "changed": changed,
-            "meets_kept": [p for p in changed if p in kept], "added_in_kept": sorted((b.keys() - a.keys()) & kept)}
+    return {
+        "added": sorted(b.keys() - a.keys()),
+        "removed": sorted(a.keys() - b.keys()),
+        "changed": changed,
+        "meets_kept": [p for p in changed if p in kept],
+        "added_in_kept": sorted((b.keys() - a.keys()) & kept),
+    }
 
 
 def report(d: dict, old: str, new: str, limit: int) -> str:
-    lines = [f"# Image drift: {old} -> {new}", "",
-             f"{len(d['changed'])} files changed, {len(d['added'])} added, {len(d['removed'])} removed.", ""]
+    lines = [
+        f"# Image drift: {old} -> {new}",
+        "",
+        f"{len(d['changed'])} files changed, {len(d['added'])} added, {len(d['removed'])} removed.",
+        "",
+    ]
     if d["meets_kept"] or d["added_in_kept"]:
-        lines += ["## Where it meets the kept tree", "",
-                  "Each is a file the campaign's patch touches that the newer image also changed (or adds): read "
-                  "both diffs. A hunk the image already has is dropped from the patch (the image is upstream for "
-                  "it); one that conflicts is rebased; one that applies stays ours.", ""]
+        lines += [
+            "## Where it meets the kept tree",
+            "",
+            "Each is a file the campaign's patch touches that the newer image also changed (or adds): read "
+            "both diffs. A hunk the image already has is dropped from the patch (the image is upstream for "
+            "it); one that conflicts is rebased; one that applies stays ours.",
+            "",
+        ]
         lines += [f"- `{p}`" for p in d["meets_kept"]] + [f"- `{p}` (added by both)" for p in d["added_in_kept"]]
         lines.append("")
     for head, key in (("Changed", "changed"), ("Added", "added"), ("Removed", "removed")):

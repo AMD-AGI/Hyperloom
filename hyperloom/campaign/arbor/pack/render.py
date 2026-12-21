@@ -165,8 +165,7 @@ def _drought_rows(state) -> list[dict]:
     n = getattr(state, "barren_streak", 0)
     if n <= 0:
         return []
-    real = [l for l in (state.lessons or [])
-            if l.get("decision") not in _ANNOTATION_DECISIONS]
+    real = [l for l in (state.lessons or []) if l.get("decision") not in _ANNOTATION_DECISIONS]
     return real[-n:]
 
 
@@ -179,8 +178,7 @@ def _barren_act(n: int) -> str:
     # campaign that held many denominator and census ledger entries produced a flat falsehood. A block the agent can
     # catch lying is a block it discounts. Asking instead is always true, and after N landed changes STALENESS is
     # the live question anyway.
-    prov = ("Name the measurement that answer rests on, and when it was "
-            "last taken against the CURRENT tree.")
+    prov = "Name the measurement that answer rests on, and when it was last taken against the CURRENT tree."
     return (
         f"## THE FRAME IS SUSPECT — {n} iterations, no advance\n\n"
         f"{n} consecutive iterations produced no booked advance on either "
@@ -193,7 +191,7 @@ def _barren_act(n: int) -> str:
         f"unrelated changes all read null, the thing they have in common "
         f"is not the changes. It is the DENOMINATOR.\n\n"
         f"Every one of those {n} iterations assumed a particular answer to "
-        f"\"where does the time go\". {prov}\n\n"
+        f'"where does the time go". {prov}\n\n'
         f"The cheap experiment that settles it: **price the WHOLE RUN.** "
         f"Not another component evaluator — an instrument that accounts "
         f"for wall-clock end to end, and that is capable of telling you "
@@ -217,37 +215,39 @@ def _barren_lists(campaign, state, k: int) -> list[str]:
     uncited = []
     if campaign.session_root:
         from arbor.knowledge import ledger as _ledger
+
         try:
-            _all = _ledger.current(
-                _ledger.load(_ledger.ledger_path(campaign.session_root)))
-            uncited = [f for f in _ledger.open_probes(_all)
-                       if (f.iteration or 0) < k]
+            _all = _ledger.current(_ledger.load(_ledger.ledger_path(campaign.session_root)))
+            uncited = [f for f in _ledger.open_probes(_all) if (f.iteration or 0) < k]
         except Exception:  # the program renders without the list of uncited findings
             log.debug("the ledger's open findings were not read", exc_info=True)
             uncited = []
     if uncited:
         parts.append(
             f"**{len(uncited)} open findings nothing in this drought has "
-            f"cited:**\n" + "\n".join(
-                f"- `{f.id}` — {str(f.claim)[:150]}"
-                for f in uncited[:_BARREN_LIST_CAP]) + "\n")
+            f"cited:**\n" + "\n".join(f"- `{f.id}` — {str(f.claim)[:150]}" for f in uncited[:_BARREN_LIST_CAP]) + "\n"
+        )
 
     # (2) Re-land candidates. Previously REVERTed work, re-landed, can clear a
     # bar, and nothing else asks for it.
     # Only intents that BOOK. A `LEARN -> REVERT` is a probe that closed no
     # finding, not a change sitting on the shelf — listing those as re-land
     # candidates (the first draft did) points the agent at nothing.
-    reverts = [l for l in (state.lessons or [])
-               if l.get("verdict") == "REVERT"
-               and (l.get("iteration") or 0) < k
-               and (l.get("intent") or "WIN") != "LEARN"]
+    reverts = [
+        l
+        for l in (state.lessons or [])
+        if l.get("verdict") == "REVERT" and (l.get("iteration") or 0) < k and (l.get("intent") or "WIN") != "LEARN"
+    ]
     if reverts:
         parts.append(
             f"**{len(reverts)} changes REVERTed before iteration {k}.** A "
             f"change that lost against the incumbent of {k} is a different "
-            f"experiment against this one:\n" + "\n".join(
-                f"- iter {l.get('iteration')}: {str(l.get('change'))[:130]}"
-                for l in reverts[-_BARREN_LIST_CAP:]) + "\n")
+            f"experiment against this one:\n"
+            + "\n".join(
+                f"- iter {l.get('iteration')}: {str(l.get('change'))[:130]}" for l in reverts[-_BARREN_LIST_CAP:]
+            )
+            + "\n"
+        )
     return parts
 
 
@@ -255,8 +255,7 @@ def _barren_notice(campaign, state, n: int, k: int, rows: list[dict]) -> str:
     """The BARREN NOTICE block: no booked advance in ``n`` iterations, since iteration ``k``; ``rows`` are the
     drought's own."""
     mix = Counter(l.get("intent") or l.get("claim_class") or "?" for l in rows)
-    mix_s = ", ".join(f"{v}x {kk}" for kk, v in
-                      sorted(mix.items(), key=lambda kv: -kv[1])) or "unrecorded"
+    mix_s = ", ".join(f"{v}x {kk}" for kk, v in sorted(mix.items(), key=lambda kv: -kv[1])) or "unrecorded"
     closed = sum(len(l.get("findings") or []) for l in rows)
 
     parts = [
@@ -274,12 +273,14 @@ def _barren_notice(campaign, state, n: int, k: int, rows: list[dict]) -> str:
     parts += _barren_lists(campaign, state, k)
 
     from arbor.state import MAX_CONSECUTIVE_PROBES
+
     parts.append(
         f"**Your LEARN budget is {state.learn_budget()} consecutive this "
         f"iteration, not {MAX_CONSECUTIVE_PROBES}.** A LEARN touching only "
         f"`eval/` and the ledger skips the server run entirely — minutes "
         f"instead of a full server run. While this drought lasts, knowledge is the cheapest "
-        f"thing on the menu.\n")
+        f"thing on the menu.\n"
+    )
 
     # THE CLOSING PARAGRAPH IS NOT A HEDGE. A forced-diversity rule is the
     # obvious move here and it is wrong: a lead can come entirely from going
@@ -289,7 +290,8 @@ def _barren_notice(campaign, state, n: int, k: int, rows: list[dict]) -> str:
         "You are NOT required to change direction. Going deeper on a seam "
         "that is already paying is frequently the right move. But say which "
         "it is: name the one finding or the one seam the next advance comes "
-        "from, and name what would tell you it is the wrong one.")
+        "from, and name what would tell you it is the wrong one."
+    )
 
     return "\n".join(parts)
 
@@ -322,14 +324,14 @@ def _skill_description(arbor_root: Path, name: str) -> str:
     """A skill's description, its front matter read as YAML, so a folded one (`>-`) reads as its text; a family's
     skill (`family:name`) is found in its family's folder."""
     from arbor import skillcheck
+
     return skillcheck.description(skillcheck.resolve(arbor_root, name).parent)
 
 
 def _render_skills(skills: list[str], arbor_root: Path) -> str:
     lines = [
         "## Skills\n",
-        "Use these through the Skill tool, or read `.claude/skills/<name>/SKILL.md` "
-        "in the Arbor tree:\n",
+        "Use these through the Skill tool, or read `.claude/skills/<name>/SKILL.md` in the Arbor tree:\n",
     ]
     for name in skills:
         rule = _SKILL_RULES.get(name) or _skill_description(arbor_root, name)
@@ -341,6 +343,7 @@ def _render_bundles(campaign) -> str:
     """The catalog's bundles for this framework, when the pack allows claiming one."""
     from arbor.measure import knobs
     from arbor.measure.bundles import members
+
     rows = knobs.bundles((campaign.config.get("framework") or "").lower() or None)
     if not rows:
         return ""
@@ -359,11 +362,14 @@ def _render_bundles(campaign) -> str:
 def _render_accuracy_gate(policy, config: dict | None = None) -> str:
     """What calls for the accuracy gate, on a GSM8K workload (arbor/measure/accuracy.py)."""
     from arbor import component
+
     every = ""
     if component.keep_checks(config or {})["accuracy"]:
-        every = (" In component mode every KEEP is held to it, whatever it changed: the host imports "
-                 "what you keep." if component.host_gates(config or {}) else
-                 " Every KEEP is held to it, whatever it changed.")
+        every = (
+            " In component mode every KEEP is held to it, whatever it changed: the host imports what you keep."
+            if component.host_gates(config or {})
+            else " Every KEEP is held to it, whatever it changed."
+        )
     return (
         "## Accuracy gate\n\n"
         "A change that moves a knob marked NUM in the serving playbook (`knobs.json`: quantized "
@@ -430,6 +436,7 @@ def _opening_sections(campaign, state, arbor_root: Path) -> list[str]:
     # Pack-level knowledge
     # A pack that extends another reads its own files, and those of its base's it does not replace.
     from arbor.pack.loader import pack_files
+
     for f in pack_files(campaign.pack, "knowledge", "*.md"):
         sections.append(f.read_text().strip())
     return sections
@@ -440,29 +447,39 @@ def _objective_sections(campaign, state) -> list[str]:
     sections = []
     # Objective
     obj = campaign.pack.objective
-    unit = obj.get('unit', '')
+    unit = obj.get("unit", "")
     unit_s = f" {unit}" if unit else ""
     # An objective asked in place of the pack's (arbor/objective.py): the pack's own text still names its metric.
     over = obj.get("opt_objective") or {}
     shown = over.get("asked") if isinstance(over.get("asked"), str) else obj["metric"]
-    asked_s = (f"- Asked for this campaign (\"{shown}\") in place of the pack's {over.get('pack_metric')}: "
-               f"where the pack's text names its own metric, read this one. A change is kept for what it does to "
-               f"{obj['metric']}.\n") if over and over.get("pack_metric") != obj["metric"] else ""
+    asked_s = (
+        (
+            f'- Asked for this campaign ("{shown}") in place of the pack\'s {over.get("pack_metric")}: '
+            f"where the pack's text names its own metric, read this one. A change is kept for what it does to "
+            f"{obj['metric']}.\n"
+        )
+        if over and over.get("pack_metric") != obj["metric"]
+        else ""
+    )
     # A host's guards (arbor/measure/guards.py): what a KEEP must not give up.
     guards = (obj.get("measurement") or {}).get("guards") or []
     if guards:
         # A cap is absolute, so it is in the metric's own unit; `%` is only its default. Printing
         # every cap as a percentage told the agent "avg_power_w at most 900 %" for a watt budget.
-        held = "; ".join(f"{g['metric']} at most {g['max_pct']:g} {g.get('unit', '%')}" if "max_pct" in g else
-                         f"{g['metric']} within {g['band_pct']:g} % of the kept tree" for g in guards)
-        asked_s += (f"- Guards: {held}. A change that breaks one is reverted, whatever its gain: buy {obj['metric']} "
-                    f"without them.\n")
+        held = "; ".join(
+            f"{g['metric']} at most {g['max_pct']:g} {g.get('unit', '%')}"
+            if "max_pct" in g
+            else f"{g['metric']} within {g['band_pct']:g} % of the kept tree"
+            for g in guards
+        )
+        asked_s += (
+            f"- Guards: {held}. A change that breaks one is reverted, whatever its gain: buy {obj['metric']} "
+            f"without them.\n"
+        )
     sections.append(
         f"## Objective\n\n"
         f"- Kind: {obj['kind']}\n"
-        f"- Metric: {obj['metric']} ({obj['direction']}){unit_s}\n"
-        + asked_s +
-        f"- Baseline: {state.baseline}\n"
+        f"- Metric: {obj['metric']} ({obj['direction']}){unit_s}\n" + asked_s + f"- Baseline: {state.baseline}\n"
         f"- Best: {state.best_metric}\n"
         f"- Target: {campaign.config.get('target', 'not set')}\n"
     )
@@ -480,6 +497,7 @@ def _editable_sections(campaign) -> list[str]:
     pkgs = campaign.config.get("editable_packages", [])
     from arbor import component
     from arbor.execute.workspace import HOST
+
     if container == HOST and workspace and component.server_on_host(campaign.config):
         # Component mode (arbor/component.py): a serving workspace on this host, under
         # a host that owns the node; the agent prompt ends with the host's rules.
@@ -491,20 +509,26 @@ def _editable_sections(campaign) -> list[str]:
         for pkg in pkgs:
             rebuild = f" — rebuild: `{pkg['rebuild']}`" if pkg.get("rebuild") else ""
             lines.append(f"  - {pkg['name']}: `{pkg['path']}`{rebuild}")
-        lines.append("\n**Only edit files at those paths.** There is no container: the server "
-                     "runs on this host, on the GPUs the host leases to this campaign, beside "
-                     "the host's own. Everything else — the Arbor harness, the pack's validators, "
-                     "the host's files — is read-only.")
+        lines.append(
+            "\n**Only edit files at those paths.** There is no container: the server "
+            "runs on this host, on the GPUs the host leases to this campaign, beside "
+            "the host's own. Everything else — the Arbor harness, the pack's validators, "
+            "the host's files — is read-only."
+        )
         sections.append("\n".join(lines))
     elif container == HOST and workspace:
         # A document campaign: the workspace is a directory on this host.
-        sections.append("\n".join([
-            _EDITABLE_HEADING,
-            f"Workspace on this host (git-tracked by the harness): `{workspace}`\n",
-            "**Only edit files in that directory.** There is no container and no server. "
-            "Everything else — the Arbor harness, the pack's validators, other campaigns' "
-            "files — is read-only.",
-        ]))
+        sections.append(
+            "\n".join(
+                [
+                    _EDITABLE_HEADING,
+                    f"Workspace on this host (git-tracked by the harness): `{workspace}`\n",
+                    "**Only edit files in that directory.** There is no container and no server. "
+                    "Everything else — the Arbor harness, the pack's validators, other campaigns' "
+                    "files — is read-only.",
+                ]
+            )
+        )
     elif container and workspace:
         lines = [
             _EDITABLE_HEADING,
@@ -557,6 +581,7 @@ def _skill_sections(campaign, state, arbor_root: Path) -> list[str]:
     config = getattr(campaign, "config", None) or {}
     if getattr(policy, "accuracy_gate", False):
         from arbor.measure.accuracy import gsm8k_workload
+
         if gsm8k_workload(config, policy)[0]:
             sections.append(_render_accuracy_gate(policy, config))
     sections.append(_render_switches())
@@ -603,6 +628,7 @@ def _ledger_sections(campaign, scope: dict | None) -> list[str]:
     # matters more to the next decision than the order things were tried in.
     if campaign.session_root:
         from arbor.knowledge import ledger as _ledger
+
         findings = _ledger.load(_ledger.ledger_path(campaign.session_root))
         if findings:
             rendered = _ledger.render(findings, campaign.config, scope=scope)
@@ -623,8 +649,7 @@ def _suspect_bar_sections(campaign, state) -> list[str]:
     # The secondary incumbent is suspect — say so before anything else, because
     # every verdict below it is being read through the same instrument.
     if getattr(state, "secondary_bar_suspect", None) and state.secondary_bar_suspect():
-        _sec_key = (campaign.pack.objective.get("measurement", {})
-                    .get("secondary_metric", "the second axis"))
+        _sec_key = campaign.pack.objective.get("measurement", {}).get("secondary_metric", "the second axis")
         sections.append(
             f"## THE `{_sec_key}` BAR IS SUSPECT — measure it before trusting it\n\n"
             f"{state.secondary_only_streak} REVERTs in a row were decided by "
@@ -653,9 +678,9 @@ def _learn_sections(campaign, state, _map, _map_round_open: bool) -> list[str]:
     sections = []
     from arbor import directions as _directions
     from arbor.state import MAX_CONSECUTIVE_PROBES
+
     _streak = getattr(state, "probe_streak", 0)
-    _budget = (state.learn_budget() if hasattr(state, "learn_budget")
-               else MAX_CONSECUTIVE_PROBES)
+    _budget = state.learn_budget() if hasattr(state, "learn_budget") else MAX_CONSECUTIVE_PROBES
     remaining = _budget - _streak
     _levels = getattr(campaign.pack, "levels", None) or None
     _mandated = hasattr(state, "probe_mandated") and state.probe_mandated(_levels)
@@ -695,6 +720,7 @@ def _kv_sections(campaign, state) -> list[str]:
     # KV trace analysis from the most recent iteration (if available)
     if campaign.session_root and state.iteration > 0:
         import json as _json
+
         kv_analysis = campaign.session_root / f"iter_{state.iteration}" / "kv_trace_analysis.json"
         if kv_analysis.exists():
             try:
@@ -714,8 +740,9 @@ def _kv_sections(campaign, state) -> list[str]:
     return sections
 
 
-def render_program(campaign, state, arbor_root: str | Path,
-                   escalation: str | None = None, scope: dict | None = None) -> str:
+def render_program(
+    campaign, state, arbor_root: str | Path, escalation: str | None = None, scope: dict | None = None
+) -> str:
     """Merge harness knowledge + pack knowledge + campaign state into one document.
 
     ``escalation`` is the tier the harness has already applied this iteration.
@@ -736,6 +763,7 @@ def render_program(campaign, state, arbor_root: str | Path,
     # The map (arbor/directions/): the directions this round has explored, or
     # the instruction to write or update the map.
     from arbor import directions as _directions
+
     _map = _directions.current(campaign, state)
     if _map is not None:
         _map_block = _directions.render(_map, state, campaign)

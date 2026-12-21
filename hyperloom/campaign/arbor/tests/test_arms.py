@@ -38,7 +38,7 @@ def test_the_base_arm_has_the_package_s_base_sources_and_builds_its_own_library(
 def test_each_arm_keeps_its_own_library_across_rounds_and_the_current_arm_s_is_the_kept_point_s(tmp_path):
     config, tree, session = _kept_change(tmp_path)
     arms.enter(HOST, config, session, "base", arms.base(session))
-    _build(tree, "aiter/jit/module_gemm.so", "built by the base arm")          # its server's first start
+    _build(tree, "aiter/jit/module_gemm.so", "built by the base arm")  # its server's first start
     arms.leave(HOST, config, session, "base")
 
     said = arms.enter(HOST, config, session, "current", None)
@@ -46,7 +46,7 @@ def test_each_arm_keeps_its_own_library_across_rounds_and_the_current_arm_s_is_t
     assert said["placed"] == [str(tree)] and said["built_anew"] == []
     arms.leave(HOST, config, session, "current")
 
-    said = arms.enter(HOST, config, session, "base", arms.base(session))        # the next round: C B, then B C
+    said = arms.enter(HOST, config, session, "base", arms.base(session))  # the next round: C B, then B C
     assert (_source(tree), _lib(tree)) == ("base\n", "built by the base arm"), "built once, then put in place"
     assert said["placed"] == [str(tree)] and said["built_anew"] == []
 
@@ -74,7 +74,7 @@ def test_an_a_b_killed_in_the_base_arm_is_put_back_by_the_next_pass_s_start(tmp_
     arms.enter(HOST, config, session, "base", arms.base(session))
     assert arms.pending(session) and _source(tree) == "base\n"
 
-    kept.refresh(HOST, config, session, 2)             # the next pass's start, before anything reads the trees
+    kept.refresh(HOST, config, session, 2)  # the next pass's start, before anything reads the trees
 
     assert (_source(tree), _lib(tree)) == ("faster\n", "built from iteration 1") and not arms.pending(session)
     assert "an A/B's arms were still in the editable trees" in capsys.readouterr().out
@@ -96,6 +96,7 @@ def test_a_package_built_into_another_s_tree_takes_that_tree_s_libraries_with_it
 
 def test_a_base_taken_in_a_later_container_is_said_since_it_is_not_the_campaign_s_start(tmp_path, monkeypatch):
     import json
+
     config, tree, session = _kept_change(tmp_path)
     record = json.loads((session / trees.FILE).read_text())
     assert record[trees.STARTED_IN] == record["container"] and trees.rebased(session) is False
@@ -149,6 +150,6 @@ def test_an_arm_names_as_built_anew_only_a_tree_whose_libraries_it_removed(tmp_p
     """A package of Python alone has no library. Its arm was said to have built it anew, on a node, where nothing
     was built: the list is of the trees whose libraries were removed for the arm."""
     config, tree, session = _kept_change(tmp_path)
-    (tree / "aiter" / "jit" / "module_gemm.so").unlink()          # the tree holds no library when the A/B begins
+    (tree / "aiter" / "jit" / "module_gemm.so").unlink()  # the tree holds no library when the A/B begins
     said = arms.enter(HOST, config, session, "base", arms.base(session))
     assert _source(tree) == "base\n" and said["built_anew"] == [] and said["placed"] == []

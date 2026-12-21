@@ -53,15 +53,17 @@ HOST_LAUNCH_SCHEMA = "arbor-host-launch/1"
 # server listens, which model it serves and under which name. Never part of the base.
 OWN_FLAGS = frozenset({"--host", "--port", "--model-path", "--model", "--served-model-name"})
 # One flag, several spellings: vLLM's adapter writes --tensor-parallel-size, a recipe may not.
-ALIASES = {"-tp": _TENSOR_PARALLEL, "--tp": _TENSOR_PARALLEL,
-           "--tp-size": _TENSOR_PARALLEL}
+ALIASES = {"-tp": _TENSOR_PARALLEL, "--tp": _TENSOR_PARALLEL, "--tp-size": _TENSOR_PARALLEL}
 GPU_MASKS = frozenset({"ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"})
 # A variable whose name ends in one of these words, or names a secret or an API or access key
 # anywhere, holds a secret: its value is never written. Whole segments at the end, so knobs keep
 # their values: VLLM_MAX_NUM_BATCHED_TOKENS and SGLANG_SIMULATE_ACC_TOKEN_MODE are knobs, HF_TOKEN
 # a secret. Custom headers can carry a gateway key.
-_SECRET = re.compile(r"(?:^|_)(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?|HEADERS)$"
-                     r"|(?:^|_)(?:SECRET|API_KEY|ACCESS_KEY)(?:_|$)", re.I)
+_SECRET = re.compile(
+    r"(?:^|_)(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?|HEADERS)$"
+    r"|(?:^|_)(?:SECRET|API_KEY|ACCESS_KEY)(?:_|$)",
+    re.I,
+)
 
 
 def block(config) -> dict | None:
@@ -75,7 +77,7 @@ def block(config) -> dict | None:
 def errors(value) -> list[str]:
     """Why ``component.base_launch`` is malformed; [] when it is well formed."""
     if not isinstance(value, dict):
-        return ["component.base_launch must be an object: {\"path\": <the record>, \"digest\": <its digest>}"]
+        return ['component.base_launch must be an object: {"path": <the record>, "digest": <its digest>}']
     out = []
     if not (isinstance(value.get("path"), str) and value["path"]):
         out.append("component.base_launch.path must name the host's base launch record")
@@ -88,8 +90,10 @@ def entrypoint_errors(value) -> list[str]:
     """Why ``component.entrypoint`` is malformed; [] when it is well formed."""
     if isinstance(value, list) and value and all(isinstance(t, str) and t for t in value):
         return []
-    return ["component.entrypoint must be a non-empty list of strings: the server's command, "
-            "such as [\"python3\", \"-m\", \"sglang.launch_server\"]"]
+    return [
+        "component.entrypoint must be a non-empty list of strings: the server's command, "
+        'such as ["python3", "-m", "sglang.launch_server"]'
+    ]
 
 
 def load(path) -> dict:
@@ -99,7 +103,9 @@ def load(path) -> dict:
     except (OSError, ValueError) as exc:
         raise ValueError(f"the base launch record {path} does not read: {exc}") from None
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
-        raise ValueError(f"{path} is not a {SCHEMA} record (schema {doc.get('schema') if isinstance(doc, dict) else None!r})")
+        raise ValueError(
+            f"{path} is not a {SCHEMA} record (schema {doc.get('schema') if isinstance(doc, dict) else None!r})"
+        )
     return doc
 
 
@@ -164,12 +170,14 @@ def secret(name: str) -> bool:
 def masked(env: dict) -> dict:
     """``env`` with every secret's value replaced by its digest's first 12 hex digits; a redacted value
     (``{"sha256": ...}``) shown by its own digest."""
+
     def one(k, v):
         if _redacted(v) is not None:
             return f"<redacted sha256:{_redacted(v)[:12]}>"
         if secret(k):
             return f"<masked sha256:{hashlib.sha256(str(v).encode()).hexdigest()[:12]}>"
         return str(v)
+
     return {k: one(k, v) for k, v in sorted(env.items())}
 
 
@@ -186,9 +194,9 @@ def ours(config) -> dict:
     # The framework's part of the command, then the flags it appends last, split as a host writes
     # them: MB's JSON values are compact and unquoted, which a POSIX split would strip of quotes.
     argv = shlex.split(adapter.serve_cmd(config, "")) + split_flags(server_flags)
-    rest = argv[len(entry):] if argv[:len(entry)] == entry else argv
+    rest = argv[len(entry) :] if argv[: len(entry)] == entry else argv
     model_path = str(config.get("model_path") or "")
-    if rest[:1] == [model_path] and model_path:        # vLLM takes the model as its first positional
+    if rest[:1] == [model_path] and model_path:  # vLLM takes the model as its first positional
         rest = rest[1:]
     env = {str(k): (v if _redacted(v) is not None else str(v)) for k, v in (config.get("server_env") or {}).items()}
     env.update(adapter.extra_env(server_flags))
@@ -261,6 +269,7 @@ def golden_changes(record: dict, before: dict, after: dict) -> list[str]:
 def _redacted(value) -> str | None:
     """The hex digest a record gives for a redacted value (``{"sha256": ...}``); None for a plain value."""
     from arbor import secret_env
+
     return secret_env.digest(value)
 
 
@@ -307,10 +316,14 @@ def _env_differences(launch: dict, record: dict, skip_env) -> list[str]:
         if k not in theirs_env:
             out.append(f"the variable {k}={masked({k: mine_env[k]})[k]} is in Arbor's environment, not in the host's")
         elif k not in mine_env:
-            out.append(f"the variable {k}={_shown_value(k, theirs_env[k])} is in the host's environment, not in Arbor's")
+            out.append(
+                f"the variable {k}={_shown_value(k, theirs_env[k])} is in the host's environment, not in Arbor's"
+            )
         elif not _same_value(mine_env[k], theirs_env[k]):
-            out.append(f"the variable {k} is {masked({k: mine_env[k]})[k]} in Arbor's environment and "
-                       f"{_shown_value(k, theirs_env[k])} in the host's")
+            out.append(
+                f"the variable {k} is {masked({k: mine_env[k]})[k]} in Arbor's environment and "
+                f"{_shown_value(k, theirs_env[k])} in the host's"
+            )
     return out
 
 
@@ -327,8 +340,10 @@ def compare(launch: dict, record: dict) -> list[str]:
     out = []
     want_entry = record.get("entrypoint")
     if isinstance(want_entry, list) and want_entry != launch["entrypoint"]:
-        out.append(f"the entrypoint is {shlex.join(launch['entrypoint'])!r}, the host's is "
-                   f"{shlex.join(str(t) for t in want_entry)!r} (component.entrypoint sets Arbor's)")
+        out.append(
+            f"the entrypoint is {shlex.join(launch['entrypoint'])!r}, the host's is "
+            f"{shlex.join(str(t) for t in want_entry)!r} (component.entrypoint sets Arbor's)"
+        )
     out += _flag_differences(launch, record, skip_flags)
     out += _env_differences(launch, record, skip_env)
     return out
@@ -357,9 +372,14 @@ def check(config) -> tuple[dict | None, list[str]]:
     if given is None:
         return None, []
     launch = ours(config)
-    doc = {"schema": HOST_LAUNCH_SCHEMA, "base_launch": dict(given),
-           "entrypoint": launch["entrypoint"], "args": launch["args"], "env": masked(launch["env"]),
-           "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    doc = {
+        "schema": HOST_LAUNCH_SCHEMA,
+        "base_launch": dict(given),
+        "entrypoint": launch["entrypoint"],
+        "args": launch["args"],
+        "env": masked(launch["env"]),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
     try:
         record = load(given.get("path", ""))
     except ValueError as exc:
@@ -367,8 +387,10 @@ def check(config) -> tuple[dict | None, list[str]]:
         return doc, [str(exc)]
     out = []
     if given.get("digest") and record.get("digest") != given["digest"]:
-        out.append(f"the base launch record {given['path']} has digest {record.get('digest')!r}, not "
-                   f"{given['digest']!r}, the one the host gave: the record changed after the host froze it")
+        out.append(
+            f"the base launch record {given['path']} has digest {record.get('digest')!r}, not "
+            f"{given['digest']!r}, the one the host gave: the record changed after the host froze it"
+        )
     out += compare(launch, record)
     doc.update(same=not out, differences=out, record_digest=record.get("digest"))
     return doc, [f"the launch differs from the host's base launch: {d}" for d in out]

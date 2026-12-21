@@ -28,6 +28,7 @@ class InProcess:
 
     def poll(self):
         from arbor import driver
+
         if self.rc is None:
             self.rc = driver.main_worker(self.argv[4:])
         return self.rc
@@ -55,10 +56,22 @@ def _world(tmp_path: Path, monkeypatch, verdicts: dict, spent: str | None = None
         for args in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "image")):
             _git(mine, *args)
     raw = json.loads(cfg.read_text())
-    raw.update(policy={"map_worked_flag": 2}, workers={
-        "size": 1, "reserve_minutes": 0,
-        "slots": [{"docker_container": HOST, "workspace_root": str(tmp_path / f"w{k}"), "gpu_ids": str(k - 1),
-                   "port": 8006 + 10 * k} for k in (1, 2)]})
+    raw.update(
+        policy={"map_worked_flag": 2},
+        workers={
+            "size": 1,
+            "reserve_minutes": 0,
+            "slots": [
+                {
+                    "docker_container": HOST,
+                    "workspace_root": str(tmp_path / f"w{k}"),
+                    "gpu_ids": str(k - 1),
+                    "port": 8006 + 10 * k,
+                }
+                for k in (1, 2)
+            ],
+        },
+    )
     cfg.write_text(json.dumps(raw))
 
     def iteration(config_path, arbor_root, session_dir, n):
@@ -67,15 +80,19 @@ def _world(tmp_path: Path, monkeypatch, verdicts: dict, spent: str | None = None
         state.iteration = n
         doc = directions.load(session_dir)[0]
         row = {"iteration": n, "decision": "REVERT", "change": "x", "metric": 100.0, "ts": float(n)}
-        if Path(session_dir) == session:                     # the master: the map at 2, the next at the update pass
+        if Path(session_dir) == session:  # the master: the map at 2, the next at the update pass
             if n == 2 or (doc and doc.get("phase") == "active" and directions.exhausted(doc)):
                 doc = doc or directions.new_doc()
                 doc["phase"] = "bootstrap" if n == 2 else "updating"
                 listed = MAP if n == 2 else [dict(MAP[0], id="m-kv", title="fp8 kv cache")]
-                doc["pending"] = {"directions": [dict(e, status="open") for e in listed], "source": "",
-                                  "iteration": n, "from": doc["phase"]}
+                doc["pending"] = {
+                    "directions": [dict(e, status="open") for e in listed],
+                    "source": "",
+                    "iteration": n,
+                    "from": doc["phase"],
+                }
                 directions.save(session_dir, doc)
-        else:                                                # a worker: its one direction
+        else:  # a worker: its one direction
             did = doc["directions"][0]["id"]
             workspace = Path(json.loads(Path(config_path).read_text())["workspace_root"])
             if did == spent:
@@ -117,8 +134,14 @@ def test_a_round_deals_each_slot_a_direction_and_integrates_what_the_workers_kep
     spawned: list = []
     args = driver._parse(["--config", str(cfg), "--split", "workers", *RUN])
 
-    assert dealer.run(["--config", str(cfg), "--split", "workers", *RUN], args,
-                      spawn=lambda argv, log, env: spawned.append(env["ARBOR_ROOT"]) or InProcess(argv)) == 0
+    assert (
+        dealer.run(
+            ["--config", str(cfg), "--split", "workers", *RUN],
+            args,
+            spawn=lambda argv, log, env: spawned.append(env["ARBOR_ROOT"]) or InProcess(argv),
+        )
+        == 0
+    )
 
     assert commands == ["master", "master"] and len(spawned) == 2
     order = json.loads((session / roles.HISTORY / "0003-work_order.json").read_text())
@@ -148,16 +171,18 @@ def test_a_round_deals_each_slot_a_direction_and_integrates_what_the_workers_kep
     assert roles.load(session, roles.EXIT_FILE)["outcome"] == roles.ENDED
 
 
-def test_each_round_the_one_process_deals_has_a_number_a_base_and_a_record_of_its_own(tmp_path: Path,
-                                                                                      monkeypatch) -> None:
+def test_each_round_the_one_process_deals_has_a_number_a_base_and_a_record_of_its_own(
+    tmp_path: Path, monkeypatch
+) -> None:
     """A campaign that deals its later map rounds too, in one process. Each dealt round is kept under a number of
     its own, here the map's (each map round is dealt once), with its own base and its own integration record. The
     count reads what either route leaves of a round: this dealer writes no record of taking a round in, and with a
     count of those alone every round was round 1, its base written over and three rounds' additions in one record."""
     from arbor import driver
 
-    cfg, session, ws, calls = _world(tmp_path, monkeypatch,
-                                     {"m-attn": "confirmed", "m-moe": "confirmed", "m-kv": "confirmed"})
+    cfg, session, ws, calls = _world(
+        tmp_path, monkeypatch, {"m-attn": "confirmed", "m-moe": "confirmed", "m-kv": "confirmed"}
+    )
     _in_process(monkeypatch)
     argv = ["--config", str(cfg), "--split", "workers", "--cooldown", "0", "--max-iters", "13", "--no-review-gate"]
 
@@ -168,8 +193,7 @@ def test_each_round_the_one_process_deals_has_a_number_a_base_and_a_record_of_it
     assert len(dealt) >= 3 and dealt == [(n, n) for n in range(1, len(dealt) + 1)], dealt
     folders = sorted(p.name for p in (session / "integrate").glob("round-*"))
     assert folders == [f"round-{n}" for n in range(1, len(dealt) + 1)], "a folder a round"
-    bases = [json.loads((integrate.where(session, n) / "base" / "base.json").read_text())["commit"]
-             for n in (1, 2, 3)]
+    bases = [json.loads((integrate.where(session, n) / "base" / "base.json").read_text())["commit"] for n in (1, 2, 3)]
     assert len(set(bases)) == 3, "each round's base is the master's tree as it then stood"
     kept = [[(e["directions"], e["outcome"]) for e in integrate.load(session, n)["additions"]] for n in (1, 2)]
     assert kept == [[(["m-attn"], "kept"), (["m-moe"], "kept")], [(["m-kv"], "kept")]], "a record a round"
@@ -185,8 +209,10 @@ def test_a_spent_worker_s_direction_is_settled_and_only_what_held_is_integrated(
 
     assert dealer.run(argv, driver._parse(argv), spawn=lambda argv, log, env: InProcess(argv)) == 0
 
-    closed = {d["id"]: d for d in json.loads((session / roles.HISTORY / "0003-worker_report.json").read_text())
-              ["directions"]["closed"]}
+    closed = {
+        d["id"]: d
+        for d in json.loads((session / roles.HISTORY / "0003-worker_report.json").read_text())["directions"]["closed"]
+    }
     assert closed["m-moe"]["status"] == "killed" and closed["m-moe"]["spent"]
     assert calls == ["m-attn"], "the spent worker kept nothing: no addition"
     assert not (ws / "m-attn.py").exists(), "not confirmed: the master's tree went back"
@@ -227,8 +253,10 @@ def test_a_config_that_says_it_has_no_time_budget_runs_with_workers_too(tmp_path
     argv = ["--config", str(cfg), "--split", "workers", *RUN]
     assert dealer.run(argv, driver._parse(argv), spawn=lambda argv, log, env: InProcess(argv)) == 0
     for d in (session / "workers").iterdir():
-        assert "time_budget_minutes" not in json.loads((d / roles.ORDER_FILE).read_text())["limits"] or not \
-            json.loads((d / roles.ORDER_FILE).read_text())["limits"]["time_budget_minutes"]
+        assert (
+            "time_budget_minutes" not in json.loads((d / roles.ORDER_FILE).read_text())["limits"]
+            or not json.loads((d / roles.ORDER_FILE).read_text())["limits"]["time_budget_minutes"]
+        )
 
 
 def test_workers_need_slots_that_can_run_side_by_side(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -255,12 +283,20 @@ def test_a_worker_that_died_settles_nothing_and_its_direction_stays_open(tmp_pat
     doc["directions"][2]["depends_on"] = ["m-back"]
     directions.save(session, doc)
     order = {"round": 1, "start_iteration": 3, "map": {"directions": [{"id": d["id"]} for d in doc["directions"]]}}
-    r = dealer.Round(dealer.Of(tmp_path / "c.json", {}, session), order, dealer.Workers(None, [], {}, None),
-                     dealer.Timing(None))
+    r = dealer.Round(
+        dealer.Of(tmp_path / "c.json", {}, session), order, dealer.Workers(None, [], {}, None), dealer.Timing(None)
+    )
     slot = types.SimpleNamespace(name="slot-1", gpu_ids=[0])
 
-    r.finish({"slot": slot, "order": {"id": "o1", "map": {"open": ["m-died"], "directions": []}},
-              "dir": tmp_path / "w1", "at": "HEAD"}, 137)
+    r.finish(
+        {
+            "slot": slot,
+            "order": {"id": "o1", "map": {"open": ["m-died"], "directions": []}},
+            "dir": tmp_path / "w1",
+            "at": "HEAD",
+        },
+        137,
+    )
     r.reports.append({"order": "o2", "directions": {"closed": [], "open": ["m-back"], "added": [], "proposals": []}})
 
     assert r.crashed == {"m-died"}
@@ -304,8 +340,9 @@ def test_a_master_that_deals_holds_under_a_host_whose_campaign_owns_its_keeps(tm
     assert calls == [], "nothing is integrated before a round"
 
 
-def test_a_dealing_master_under_a_host_ends_the_campaign_at_the_integration_s_reserve(tmp_path: Path,
-                                                                                    monkeypatch) -> None:
+def test_a_dealing_master_under_a_host_ends_the_campaign_at_the_integration_s_reserve(
+    tmp_path: Path, monkeypatch
+) -> None:
     """The reserve is read against the host's deadline as it is against a time budget: with less left than the
     integration needs, the master starts no round and ends the campaign."""
     from arbor import driver, host
@@ -334,7 +371,7 @@ def test_a_dealing_master_under_the_floor_by_its_job_s_time_alone_hands_over(tmp
     cfg, session, ws, calls = _world(tmp_path, monkeypatch, {})
     _launched(cfg, monkeypatch, seconds=4 * 3600, reserve_minutes=60)
     raw = json.loads(cfg.read_text())
-    raw["component"]["handoff"] = component.iso(time.time() + 1800)       # this job hands off in half an hour
+    raw["component"]["handoff"] = component.iso(time.time() + 1800)  # this job hands off in half an hour
     cfg.write_text(json.dumps(raw))
 
     assert driver.main_master(["--config", str(cfg), "--deal", *RUN]) == component.EXIT_HANDOFF
@@ -355,16 +392,17 @@ def test_a_default_reserve_says_what_it_is_made_of_when_it_ends_the_campaign(tmp
     cfg, session, ws, calls = _world(tmp_path, monkeypatch, {})
     _launched(cfg, monkeypatch, seconds=4 * 3600, reserve_minutes=60)
     raw = json.loads(cfg.read_text())
-    del raw["workers"]["reserve_minutes"]                     # two slots, an A/B of the default 150 minutes each
+    del raw["workers"]["reserve_minutes"]  # two slots, an A/B of the default 150 minutes each
     cfg.write_text(json.dumps(raw))
 
     assert driver.main_master(["--config", str(cfg), "--deal", *RUN]) == 0
 
     done = roles.load(session, roles.EXIT_FILE)
     assert done["outcome"] == roles.ENDED
-    assert ("under the integration's reserve (300 min): no round. The reserve is one A/B of 150 min for each slot, "
-            "a default nothing of this campaign states: `workers.reserve_minutes` in the config states another"
-            ) in json.dumps(done)
+    assert (
+        "under the integration's reserve (300 min): no round. The reserve is one A/B of 150 min for each slot, "
+        "a default nothing of this campaign states: `workers.reserve_minutes` in the config states another"
+    ) in json.dumps(done)
 
 
 def test_a_dealt_worker_runs_in_a_session_of_its_own_under_the_same_host(tmp_path: Path, monkeypatch) -> None:
@@ -388,13 +426,24 @@ def test_a_dealt_worker_runs_in_a_session_of_its_own_under_the_same_host(tmp_pat
     doc = slots.worker_config(raw, slot, where, base.get("config") or {})
     ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3 * 3600))
     doc["component"] = {**LAUNCHED, "deadline": ends}
-    dealt.update(slot={"name": slot.name, "container": slot.container, "gpu_ids": list(slot.gpu_ids),
-                       "port": slot.port, "base": at})
+    dealt.update(
+        slot={
+            "name": slot.name,
+            "container": slot.container,
+            "gpu_ids": list(slot.gpu_ids),
+            "port": slot.port,
+            "base": at,
+        }
+    )
     config = slots.write_config(where, doc)
     (where / roles.ORDER_FILE).write_text(json.dumps(dealt))
 
-    assert driver.main_worker(["--order", str(where / roles.ORDER_FILE), "--config", str(config),
-                               "--cooldown", "0", "--max-iters", "7"]) == 0
+    assert (
+        driver.main_worker(
+            ["--order", str(where / roles.ORDER_FILE), "--config", str(config), "--cooldown", "0", "--max-iters", "7"]
+        )
+        == 0
+    )
 
     mine = where / "session"
     report = roles.load(mine, roles.REPORT_FILE)
@@ -411,9 +460,22 @@ def _measured(session: Path, minutes: float = 60.0, order: str = "o-before") -> 
     """A worker of this master's has run ordinary iterations of ``minutes`` each: its own session says so."""
     theirs = session / "workers" / order / "session"
     theirs.mkdir(parents=True)
-    (theirs / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": n, "decision": "REVERT", "change": "m-x: tried", "wall_s": 60.0 * minutes, "ts": float(n)}
-        for n in (1, 2)]}))
+    (theirs / "session.json").write_text(
+        json.dumps(
+            {
+                "lessons": [
+                    {
+                        "iteration": n,
+                        "decision": "REVERT",
+                        "change": "m-x: tried",
+                        "wall_s": 60.0 * minutes,
+                        "ts": float(n),
+                    }
+                    for n in (1, 2)
+                ]
+            }
+        )
+    )
 
 
 def test_the_round_s_floor_is_the_reserve_until_the_workers_have_measured_an_iteration(tmp_path: Path) -> None:
@@ -422,22 +484,37 @@ def test_the_round_s_floor_is_the_reserve_until_the_workers_have_measured_an_ite
     raw = {"workers": {"reserve_minutes": 60, "slots": []}}
     kept = slots.round_floor(raw, None, tmp_path)
     assert (kept["floor_s"], kept["iteration_from"], kept["iteration_s"]) == (3600.0, "default", 3600.0), (
-        "a guess holds no round back")
+        "a guess holds no round back"
+    )
     assert slots.floor_says(kept) == "the integration's reserve (60 min)"
     _measured(tmp_path)
     (tmp_path / "workers" / "o-torn" / "session").mkdir(parents=True)
-    (tmp_path / "workers" / "o-torn" / "session" / "session.json").write_text("{")     # passed over
+    (tmp_path / "workers" / "o-torn" / "session" / "session.json").write_text("{")  # passed over
     kept = slots.round_floor(raw, None, tmp_path)
     assert (kept["floor_s"], kept["iteration_from"]) == (3600.0 + 4140.0, "measured"), "q75 of 60 min x 1.15"
-    assert slots.floor_says(kept) == ("the round's floor (129 min: the integration's reserve of 60 min and one "
-                                      "worker iteration of 69 min, as this run's workers measured)")
+    assert slots.floor_says(kept) == (
+        "the round's floor (129 min: the integration's reserve of 60 min and one "
+        "worker iteration of 69 min, as this run's workers measured)"
+    )
     # A chapter's own iteration and a forge's are no sample of a worker's ordinary one.
     only = tmp_path / "b"
     theirs = only / "workers" / "o1" / "session"
     theirs.mkdir(parents=True)
-    (theirs / "session.json").write_text(json.dumps({"lessons": [
-        {"iteration": 1, "wall_s": 9000.0, "ts": 1.0, "chapter": "map"},
-        {"iteration": 2, "wall_s": 9000.0, "ts": 2.0, "forge": {"item": "m-x.s2", "status": "done", "seconds": 8000}}]}))
+    (theirs / "session.json").write_text(
+        json.dumps(
+            {
+                "lessons": [
+                    {"iteration": 1, "wall_s": 9000.0, "ts": 1.0, "chapter": "map"},
+                    {
+                        "iteration": 2,
+                        "wall_s": 9000.0,
+                        "ts": 2.0,
+                        "forge": {"item": "m-x.s2", "status": "done", "seconds": 8000},
+                    },
+                ]
+            }
+        )
+    )
     assert slots.round_floor(raw, None, only)["iteration_from"] == "default"
 
 
@@ -446,7 +523,7 @@ def test_a_dealing_master_starts_no_round_under_its_floor(tmp_path: Path, monkey
     hour: one more would not fit before the reserve, and the campaign ends saying the three numbers."""
     from arbor import driver, host, stretch
 
-    monkeypatch.setattr(stretch.modes, "_DEALS", [False])      # a master that deals says so for its process: put back
+    monkeypatch.setattr(stretch.modes, "_DEALS", [False])  # a master that deals says so for its process: put back
     cfg, session, ws, calls = _world(tmp_path, monkeypatch, {})
     _launched(cfg, monkeypatch, seconds=2 * 3600, reserve_minutes=60)
     _measured(session)
@@ -457,8 +534,10 @@ def test_a_dealing_master_starts_no_round_under_its_floor(tmp_path: Path, monkey
     assert done["outcome"] == roles.ENDED, done
     end = host.end(session)
     assert end is not None and end.end == "done", end
-    assert ("under the round's floor (129 min: the integration's reserve of 60 min and one worker iteration of "
-            "69 min, as this run's workers measured): no round") in json.dumps(done) + json.dumps(end.as_dict())
+    assert (
+        "under the round's floor (129 min: the integration's reserve of 60 min and one worker iteration of "
+        "69 min, as this run's workers measured): no round"
+    ) in json.dumps(done) + json.dumps(end.as_dict())
     # Without a measured iteration the same two hours start a round, as they always did.
     other = tmp_path / "first"
     other.mkdir()
@@ -487,8 +566,11 @@ def _stub_round(tmp_path: Path, monkeypatch, deadline, ended: str, detail: str, 
     class Round(dealer.Round):
         def start(self, slot, dealt, base):
             answers = iter([None] * polls + [0])
-            self.running[slot.name] = {"slot": slot, "order": dealt,
-                                       "proc": types.SimpleNamespace(poll=lambda: next(answers))}
+            self.running[slot.name] = {
+                "slot": slot,
+                "order": dealt,
+                "proc": types.SimpleNamespace(poll=lambda: next(answers)),
+            }
 
         def finish(self, w, rc):
             self.reports.append({"order": w["order"]["id"], "ended": ended, "detail": detail})
@@ -503,9 +585,16 @@ def _stub_round(tmp_path: Path, monkeypatch, deadline, ended: str, detail: str, 
 
     order = {"round": 1, "start_iteration": 3, "map": {"open": ["m-1", "m-2", "m-3"], "directions": []}}
     slot = types.SimpleNamespace(name="w1", gpu_ids=[0])
-    return (Round(dealer.Of(tmp_path / "c.json", {}, tmp_path), order, dealer.Workers([slot], [], {}, None),
-                  dealer.Timing(deadline, reserve=0.0, **clock)),
-            todo, closed)
+    return (
+        Round(
+            dealer.Of(tmp_path / "c.json", {}, tmp_path),
+            order,
+            dealer.Workers([slot], [], {}, None),
+            dealer.Timing(deadline, reserve=0.0, **clock),
+        ),
+        todo,
+        closed,
+    )
 
 
 def test_a_round_deals_nothing_more_once_a_worker_ended_for_its_time(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -547,17 +636,20 @@ def test_a_round_whose_time_runs_out_while_its_worker_runs_deals_nothing_more(tm
         slept.append(seconds)
         now[0] += seconds
 
-    r, todo, closed = _stub_round(tmp_path, monkeypatch, now[0] + 150, "map", "", polls=2,
-                                  clock=lambda: now[0], sleep=sleep)
+    r, todo, closed = _stub_round(
+        tmp_path, monkeypatch, now[0] + 150, "map", "", polls=2, clock=lambda: now[0], sleep=sleep
+    )
     monkeypatch.setattr(dealer, "POLL_S", 60)
     assert r.run() == 0
     assert [x["order"] for x in r.reports] == ["o1"] and len(todo) == 2 and closed == [True, "time"]
     assert slept == [60, 60, 60] and r.left() == -30.0
     # The same round with time to spare deals all three.
     now[0], slept[:] = 1_800_000_000.0, []
-    r, todo, closed = _stub_round(tmp_path / "b", monkeypatch, now[0] + 3600, "map", "", polls=2,
-                                  clock=lambda: now[0], sleep=sleep)
+    r, todo, closed = _stub_round(
+        tmp_path / "b", monkeypatch, now[0] + 3600, "map", "", polls=2, clock=lambda: now[0], sleep=sleep
+    )
     assert r.run() == 0 and len(r.reports) == 3 and closed == [False, "drained"] and len(slept) == 9
+
 
 def test_no_order_is_dealt_under_the_round_s_floor(tmp_path: Path, monkeypatch) -> None:
     """Ten minutes over the reserve, and this run's workers take an hour an iteration: a worker dealt now would

@@ -47,11 +47,11 @@ def _keeps(*metrics: float, baseline: float = 100.0) -> list[dict]:
 
 
 def _finding(retracts, kind="FACT", fid="iter7-selection-invalid", iteration=3) -> ledger.Finding:
-    return ledger.Finding(id=fid, type=kind, claim="top-k selection is invalid", retracts=retracts,
-                          iteration=iteration)
+    return ledger.Finding(id=fid, type=kind, claim="top-k selection is invalid", retracts=retracts, iteration=iteration)
 
 
 # ── the ledger field ──────────────────────────────────────────────────────────
+
 
 def test_a_record_names_what_it_retracts_and_one_without_is_written_as_before(tmp_path):
     path = tmp_path / "ledger.jsonl"
@@ -68,14 +68,15 @@ def test_a_record_names_what_it_retracts_and_one_without_is_written_as_before(tm
 
 # ── which records retract ─────────────────────────────────────────────────────
 
+
 def test_a_fact_or_dead_end_retracts_a_standing_keep_once_and_nothing_else_does(capsys):
     lessons = _keeps(110.0, 120.0) + [{"iteration": 3, "decision": "KEEP", "retracts": {"iteration": 1}}]
     findings = [
         _finding(2, fid="a"),
-        _finding("2", fid="again"),                    # the same KEEP twice: once
+        _finding("2", fid="again"),  # the same KEEP twice: once
         _finding(2, kind="ASSUMPTION", fid="belief"),  # a belief does not retract
-        _finding(1, fid="done"),                       # retracted already
-        _finding(9, fid="nothing"),                    # no KEEP of that iteration
+        _finding(1, fid="done"),  # retracted already
+        _finding(9, fid="nothing"),  # no KEEP of that iteration
         ledger.Finding(id="plain", type="FACT", claim="c"),
     ]
 
@@ -91,6 +92,7 @@ def test_a_keep_is_numbered_as_the_keep_count_reached_it():
 
 # ── the bar it goes back to ───────────────────────────────────────────────────
 
+
 def test_the_bar_goes_back_to_where_it_stood_before_the_retracted_keep():
     lessons = _keeps(110.0, 120.0, 125.0)
     lessons[2]["secondary"] = 50.0
@@ -101,23 +103,26 @@ def test_the_bar_goes_back_to_where_it_stood_before_the_retracted_keep():
 
 def test_the_replay_ratchets_as_the_state_does_and_skips_what_does_not_count():
     lessons = _keeps(110.0, 130.0, 120.0, 140.0)
-    lessons[2]["frontier"] = True                                      # a trade moves no bar
+    lessons[2]["frontier"] = True  # a trade moves no bar
     lessons.append({"iteration": 5, "decision": "KEEP", "retracts": {"iteration": 3}})
-    assert retraction.bar_before(lessons, 4) == (110.0, None)          # 3 was retracted since
+    assert retraction.bar_before(lessons, 4) == (110.0, None)  # 3 was retracted since
     assert retraction.bar_before(_keeps(90.0, 80.0, 85.0), 3, direction="min") == (80.0, None)
 
 
 def test_a_rebased_bar_is_replayed_on_one_scale_and_a_later_round_ab_leaves_the_bar_alone():
     # Node 2 reads the same tree at 0.8x: 120 there is 150 on node 1's scale.
-    lessons = _keeps(150.0) + [{"iteration": 1, "decision": "REBASELINE", "metric": 120.0, "bar_before": 150.0},
-                               {"iteration": 2, "decision": "KEEP", "metric": 130.0},
-                               {"iteration": 3, "decision": "KEEP", "metric": 140.0}]
+    lessons = _keeps(150.0) + [
+        {"iteration": 1, "decision": "REBASELINE", "metric": 120.0, "bar_before": 150.0},
+        {"iteration": 2, "decision": "KEEP", "metric": 130.0},
+        {"iteration": 3, "decision": "KEEP", "metric": 140.0},
+    ]
     assert retraction.bar_before(lessons, 3) == (pytest.approx(130.0), None)
     lessons.append({"iteration": 4, "decision": "ROUND_AB", "metric": 141.0})
     assert retraction.bar_before(lessons, 3) == (None, None)
 
 
 # ── the revert ────────────────────────────────────────────────────────────────
+
 
 def test_the_keeps_commit_is_reverted_and_a_later_one_stays(tmp_path):
     ws = _workspace(tmp_path, (1, "a.py", "a\n"), (2, "b.py", "b\n"), (3, "c.py", "c\n"))
@@ -143,10 +148,15 @@ def test_a_revert_that_does_not_apply_leaves_the_tree_as_it_was(tmp_path):
 
 # ── the whole step ────────────────────────────────────────────────────────────
 
+
 def _campaign(tmp_path: Path, ws: Path, mode: str) -> SimpleNamespace:
-    config = {"mode": mode, "docker_container": HOST, "workspace_root": str(ws),
-              "session_root": str(tmp_path / "session"),
-              "component": {"host": "mb-test", "seconds": 3600}}
+    config = {
+        "mode": mode,
+        "docker_container": HOST,
+        "workspace_root": str(ws),
+        "session_root": str(tmp_path / "session"),
+        "component": {"host": "mb-test", "seconds": 3600},
+    }
     (tmp_path / "session").mkdir(exist_ok=True)
     return SimpleNamespace(config=config, session_root=config["session_root"])
 
@@ -161,14 +171,22 @@ def test_a_retraction_reverts_records_a_keep_and_puts_the_bar_back(tmp_path, mod
 
     done = retraction.after_iteration(
         retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=session),
-        findings=[_finding(1)], iteration=3, save=lambda: saved.append(1))
+        findings=[_finding(1)],
+        iteration=3,
+        save=lambda: saved.append(1),
+    )
 
     retracts = {"iteration": 1, "keep": 1, "finding": "iter7-selection-invalid"}
     assert done == [retracts] and saved == [1]
     assert not (ws / "a.py").exists() and (ws / "b.py").exists()
     row = state.lessons[-1]
     assert (row["decision"], row["intent"], row["metric"], row["booked"], row["retracts"]) == (
-        "KEEP", "FIX-CORRECTNESS", None, False, retracts)
+        "KEEP",
+        "FIX-CORRECTNESS",
+        None,
+        False,
+        retracts,
+    )
     assert state.best_metric == 100.0 and component.keep_count(state.lessons) == 3
     snapshot = session / "keeps" / "0003" / "keep.json"
     if mode == "component":
@@ -177,7 +195,10 @@ def test_a_retraction_reverts_records_a_keep_and_puts_the_bar_back(tmp_path, mod
         # The snapshot is told the retraction's own iteration, its change's words and its intent, as its row is:
         # not the retracted KEEP's iteration, an empty change or the intent of the KEEP it takes back.
         assert row["change"] and (keep["iteration"], keep["change"], keep["intent"]) == (
-            3, row["change"], "FIX-CORRECTNESS")
+            3,
+            row["change"],
+            "FIX-CORRECTNESS",
+        )
         assert (session / "keeps" / "LATEST").read_text() == "0003"
     else:
         assert not snapshot.exists()
@@ -192,7 +213,10 @@ def test_a_conflict_writes_its_file_records_nothing_and_leaves_the_tree(tmp_path
 
     done = retraction.after_iteration(
         retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=session),
-        findings=[_finding(1)], iteration=3, save=lambda: None)
+        findings=[_finding(1)],
+        iteration=3,
+        save=lambda: None,
+    )
 
     assert done == [] and len(state.lessons) == 3 and state.best_metric == 120.0
     assert _git(ws, "rev-parse", "HEAD") == head
@@ -226,7 +250,7 @@ def _session(tmp_path, mode: str):
     session = Path(campaign.session_root)
     path = session / "session.json"
     CampaignState(iteration=3, lessons=_keeps(110.0, 120.0), best_metric=120.0, baseline=100.0).save(path)
-    kept.ensure(HOST, campaign.config, session)          # the run's start: the kept point is the tree as it stands
+    kept.ensure(HOST, campaign.config, session)  # the run's start: the kept point is the tree as it stands
     ledger.append(ledger.ledger_path(session), _finding(1))
     return campaign, ws, path
 
@@ -246,9 +270,13 @@ def _cut(campaign, ws, path, monkeypatch, at: str) -> None:
             m.setattr(CampaignState, "record_retraction", kill)
         with pytest.raises(_Killed):
             retraction.after_iteration(
-                retraction.Run(CampaignState.load(path), campaign, container=HOST, workspace=str(ws),
-                               session_dir=session),
-                findings=ledger.load(ledger.ledger_path(session)), iteration=3, save=kill)
+                retraction.Run(
+                    CampaignState.load(path), campaign, container=HOST, workspace=str(ws), session_dir=session
+                ),
+                findings=ledger.load(ledger.ledger_path(session)),
+                iteration=3,
+                save=kill,
+            )
     assert not (ws / "a.py").exists(), "the revert ran before the cut"
     assert CampaignState.load(path).best_metric == 120.0, "and nothing was booked"
 
@@ -291,7 +319,7 @@ def test_a_snapshot_written_before_its_latest_moved_is_booked_and_named_latest(t
     campaign, ws, path = _session(tmp_path, "component")
     _cut(campaign, ws, path, monkeypatch, "snapshot")
     out = component.outbox(campaign.config, campaign.session_root)
-    (out / "LATEST").unlink()                                # cut between the snapshot's rename and LATEST
+    (out / "LATEST").unlink()  # cut between the snapshot's rename and LATEST
     state = _start(campaign, path)
     _agree(state, ws)
     assert (out / "LATEST").read_text() == "0003" and _snapshots(campaign) == ["0003", "LATEST"]
@@ -319,9 +347,10 @@ def test_the_repair_run_twice_books_once(tmp_path, monkeypatch):
     _cut(campaign, ws, path, monkeypatch, "snapshot")
     state = _start(campaign, path)
     head, rows = _git(ws, "rev-parse", "HEAD"), len(state.lessons)
-    again = retraction.repair(retraction.Run(state, campaign, container=HOST, workspace=str(ws),
-                                             session_dir=Path(campaign.session_root)),
-                              save=lambda: state.save(path))
+    again = retraction.repair(
+        retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
+        save=lambda: state.save(path),
+    )
     state = _start(campaign, path)
     assert again == [] and len(state.lessons) == rows and _git(ws, "rev-parse", "HEAD") == head
     _agree(state, ws)
@@ -340,12 +369,21 @@ def test_an_editable_tree_left_unreverted_by_the_cut_is_reverted_by_the_repair(t
         if repo == str(pkg):
             raise _Killed
         return real(container, repo, iteration, root)
+
     monkeypatch.setattr(retraction, "revert", cut_at_the_tree)
     with pytest.raises(_Killed):
         retraction.after_iteration(
-            retraction.Run(CampaignState.load(path), campaign, container=HOST, workspace=str(ws),
-                           session_dir=Path(campaign.session_root)),
-            findings=ledger.load(ledger.ledger_path(campaign.session_root)), iteration=3, save=lambda: None)
+            retraction.Run(
+                CampaignState.load(path),
+                campaign,
+                container=HOST,
+                workspace=str(ws),
+                session_dir=Path(campaign.session_root),
+            ),
+            findings=ledger.load(ledger.ledger_path(campaign.session_root)),
+            iteration=3,
+            save=lambda: None,
+        )
     monkeypatch.setattr(retraction, "revert", real)
     assert (pkg / "kernel.py").exists(), "the cut came before the tree's revert"
 
@@ -361,12 +399,18 @@ def test_a_keep_reverted_with_no_ledger_record_retracting_it_is_no_retraction(tm
     path = Path(campaign.session_root) / "session.json"
     state = CampaignState(iteration=3, lessons=_keeps(110.0, 120.0), best_metric=120.0, baseline=100.0)
     state.save(path)
-    ledger.append(ledger.ledger_path(campaign.session_root), ledger.Finding(id="note", type="ASSUMPTION",
-                                                                            claim="maybe", retracts=1, iteration=3))
+    ledger.append(
+        ledger.ledger_path(campaign.session_root),
+        ledger.Finding(id="note", type="ASSUMPTION", claim="maybe", retracts=1, iteration=3),
+    )
     retraction.revert(HOST, str(ws), 1, _git(ws, "rev-list", "--max-parents=0", "HEAD"))
-    assert retraction.repair(
-        retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
-        save=lambda: state.save(path)) == []
+    assert (
+        retraction.repair(
+            retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
+            save=lambda: state.save(path),
+        )
+        == []
+    )
     assert len(state.lessons) == 3 and state.best_metric == 120.0
 
 
@@ -376,11 +420,16 @@ def test_a_revert_left_that_does_not_apply_writes_the_conflict_and_books_nothing
 
     def conflict(*a, **k):
         raise retraction.Conflict("git revert of iteration 1 does not apply: conflict in a.py")
+
     monkeypatch.setattr(retraction, "revert", conflict)
     state = CampaignState.load(path)
-    assert retraction.repair(
-        retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
-        save=lambda: state.save(path)) == []
+    assert (
+        retraction.repair(
+            retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
+            save=lambda: state.save(path),
+        )
+        == []
+    )
     first = (Path(campaign.session_root) / retraction.CONFLICT_FILE).read_text().splitlines()[0]
     assert first.startswith(f"{FINDING}: KEEP 1 (iteration 1) could not be retracted: git revert of iteration 1")
     assert CampaignState.load(path).best_metric == 120.0
@@ -409,15 +458,21 @@ def test_a_start_with_no_retraction_under_way_says_nothing(tmp_path, capsys):
     state = CampaignState(iteration=3, lessons=rows, best_metric=110.0, baseline=100.0)
     state.save(path)
     root = _git(ws, "rev-list", "--max-parents=0", "HEAD")
-    retraction.revert(HOST, str(ws), 2, root)                   # iteration 2's own REVERT
-    retraction.revert(HOST, str(ws), 1, root)                   # and a revert of KEEP 1 with no retracting record
-    for f in (ledger.Finding(id="guess", type="ASSUMPTION", claim="maybe", retracts=1, iteration=3),
-              ledger.Finding(id="late", type="DEAD_END", claim="no", retracts=2, iteration=3)):
+    retraction.revert(HOST, str(ws), 2, root)  # iteration 2's own REVERT
+    retraction.revert(HOST, str(ws), 1, root)  # and a revert of KEEP 1 with no retracting record
+    for f in (
+        ledger.Finding(id="guess", type="ASSUMPTION", claim="maybe", retracts=1, iteration=3),
+        ledger.Finding(id="late", type="DEAD_END", claim="no", retracts=2, iteration=3),
+    ):
         ledger.append(ledger.ledger_path(campaign.session_root), f)
     capsys.readouterr()
-    assert retraction.repair(
-        retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
-        save=lambda: state.save(path)) == []
+    assert (
+        retraction.repair(
+            retraction.Run(state, campaign, container=HOST, workspace=str(ws), session_dir=Path(campaign.session_root)),
+            save=lambda: state.save(path),
+        )
+        == []
+    )
     assert capsys.readouterr().err == "" and len(state.lessons) == 3
 
 
@@ -436,7 +491,7 @@ def test_a_retraction_that_failed_inside_a_pass_is_finished_at_the_next_pass(tmp
         p = Path(session_dir) / "session.json"
         s = CampaignState.load(p)
         s.iteration = n
-        if n in (1, 2):                                         # KEEPs of a.py (110), then b.py (120)
+        if n in (1, 2):  # KEEPs of a.py (110), then b.py (120)
             name = "a.py" if n == 1 else "b.py"
             (ws / name).write_text("x\n")
             _git(ws, "add", name)
@@ -446,17 +501,21 @@ def test_a_retraction_that_failed_inside_a_pass_is_finished_at_the_next_pass(tmp
         else:
             s.lessons.append({"iteration": n, "decision": "REVERT", "metric": 90.0})
         s.save(p)
-        if n == 2:                                              # its ledger retracts KEEP 1; the save fails
+        if n == 2:  # its ledger retracts KEEP 1; the save fails
             ledger.append(ledger.ledger_path(session_dir), _finding(1, iteration=2))
 
             def full(*a):
                 raise OSError("no space left on device")
+
             try:
                 retraction.after_iteration(
                     retraction.Run(s, campaign, container=HOST, workspace=str(ws), session_dir=session_dir),
-                    findings=ledger.load(ledger.ledger_path(session_dir)), iteration=2, save=full)
+                    findings=ledger.load(ledger.ledger_path(session_dir)),
+                    iteration=2,
+                    save=full,
+                )
             except OSError:
-                pass                                            # as the iteration's own step catches it
+                pass  # as the iteration's own step catches it
         return {"decision": "KEEP" if n < 3 else "REVERT", "change": "x", "metric": None}
 
     monkeypatch.setattr("arbor.driver.run_iteration", iteration)

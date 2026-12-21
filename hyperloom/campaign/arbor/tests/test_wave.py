@@ -45,8 +45,13 @@ class WaveForge(Forge):
             if status == "done":
                 self.pinned_at = at.iteration
                 self.pin(item["id"], GOOD)
-            out[item["id"]] = {"status": status, "seconds": 3600.0, "cost": {"usd": 5.0, "calls": 20},
-                               "task": item.get("forge_task"), "gate": item.get("gate")}
+            out[item["id"]] = {
+                "status": status,
+                "seconds": 3600.0,
+                "cost": {"usd": 5.0, "calls": 20},
+                "task": item.get("forge_task"),
+                "gate": item.get("gate"),
+            }
         return out
 
 
@@ -58,12 +63,16 @@ def world(tmp_path, monkeypatch):
     doc = d.load(root)[0]
     for n, name in enumerate(("y", "z"), start=2):
         (tmp_path / "dossier" / f"11.u1-plan-{name}.md").write_text(PLAN)
-        doc["directions"].append(_entry(f"m-{name}", "rewrite", "plan", why="planned", plan=f"11.u1-plan-{name}.md",
-                                        lane="kernel-plan", rank=n))
+        doc["directions"].append(
+            _entry(
+                f"m-{name}", "rewrite", "plan", why="planned", plan=f"11.u1-plan-{name}.md", lane="kernel-plan", rank=n
+            )
+        )
     d.save(root, doc)
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
     import arbor
+
     monkeypatch.setattr(arbor, "forge", fake, raising=False)
     return root, c, s, fake
 
@@ -120,6 +129,7 @@ def test_the_round_s_first_forged_turn_forges_every_member_in_one_wave_and_the_o
     note = state.iteration_notes["forge"]
     assert note["cost"] == {"usd": 5.0, "calls": 20} and set(note["wave_cost"]) == {"m-y.c.s2", "m-z.c.s2"}
     from arbor.records import usage
+
     assert usage._forged({"forge": note})["usd"] == 15.0, "the wave's whole cost is the iteration's that spent it"
     s.lessons.append({"iteration": 13, "forge": state.iteration_notes["forge"]})
     _pass(w, 13, "m-x.c.s2", GOOD)
@@ -145,8 +155,10 @@ def test_a_peer_s_item_is_given_as_a_forge_takes_it(world):
     assert peers[0]["forge_task"]["reference"] == "m-y.s1" and peers[0]["forge_task"]["artifacts"]
     assert [p["rewrite_snr_db"] for p in peers] == [30.0, 30.0], "each with its own rewrite's first SNR bar"
     # One the forge gave up on is the agent's: it leaves the wave, and the group.
-    s.lessons += [{"iteration": 13, "forge": {"item": "m-x.c.s2", "status": "failed", "wave": {"m-y.c.s2": "failed"}}},
-                  {"iteration": 14, "forge": {"item": "m-y.c.s2", "status": "timeout"}}]
+    s.lessons += [
+        {"iteration": 13, "forge": {"item": "m-x.c.s2", "status": "failed", "wave": {"m-y.c.s2": "failed"}}},
+        {"iteration": 14, "forge": {"item": "m-y.c.s2", "status": "timeout"}},
+    ]
     assert [p["id"] for p in stretch.wave_peers(c, s, root, _map(root))] == ["m-z.c.s2"]
     assert stages.forge_gave_up(s, "m-y.c.s2") == "2 forges of it left nothing to judge"
 
@@ -169,7 +181,7 @@ def test_with_a_forge_the_lookup_before_a_design_is_the_reference_stage_s(world)
     assert st["forge"] == "auto" and st["lookups"] == "owed"
     assert stages.builds(st, "S1") and not stages.builds(st, "S2") and not stages.builds(st, "S3")
     assert not stages.builds({"lookups": "owed"}, "S1") and stages.builds({"lookups": "owed"}, "S2"), "without one"
-    _pass((root, c, s), 2, "m-x.s1")                       # declared with no lookup cited
+    _pass((root, c, s), 2, "m-x.s1")  # declared with no lookup cited
     attempt = stages.load(root)["items"].get("m-x.s1", {}).get("attempts") or []
     found = next(x for x in stretch.campaign_map(_map(root))["directions"] if x["id"] == "m-x")
     tried = attempt or found["lane_state"]["stages"]["m-x.s1"]["attempts"]
@@ -179,9 +191,13 @@ def test_with_a_forge_the_lookup_before_a_design_is_the_reference_stage_s(world)
 def test_a_forge_that_does_not_fit_before_the_hand_off_waits_while_the_increments_run(world, monkeypatch):
     import time
     from arbor import component
+
     w, forge = _to_round_two(world)
     root, c, s = w
-    assert _on(root) == "m-x" and stretch.forge_waits(stretch.Run(c, s, root), _map(root)["parked"]["map"], lane=_map(root)) is None
+    assert (
+        _on(root) == "m-x"
+        and stretch.forge_waits(stretch.Run(c, s, root), _map(root)["parked"]["map"], lane=_map(root)) is None
+    )
     # Eighty minutes are left: an ordinary iteration fits, and a forge does not (its bound of thirty minutes and
     # one ordinary iteration, an hour with none measured).
     monkeypatch.setattr(component, "bound_of", lambda session: (time.time() + 4800, component.HANDOFF))
@@ -191,12 +207,12 @@ def test_a_forge_that_does_not_fit_before_the_hand_off_waits_while_the_increment
     monkeypatch.setattr(component, "bound_of", lambda session: (time.time() + 7200, component.HANDOFF))
     assert stretch.forge_waits(stretch.Run(c, s, root), _map(root)["parked"]["map"], lane=_map(root)) is None
     monkeypatch.setattr(component, "bound_of", lambda session: (time.time() + 4800, component.HANDOFF))
-    d.advance(c, s, root)                                  # the stretch ends with its turn not run, and none starts
+    d.advance(c, s, root)  # the stretch ends with its turn not run, and none starts
     assert _on(root) is None and not forge.waves
     assert _record(root)["group"]["turned"] == [], "the member has its turn still to come"
     _increment(w, 13)
     assert _on(root) is None, "the increments run"
-    monkeypatch.setattr(component, "bound_of", lambda session: (None, None))    # the next job
+    monkeypatch.setattr(component, "bound_of", lambda session: (None, None))  # the next job
     _increment(w, 14)
     assert _on(root) == "m-x", "the forge's turn is due again, as it was"
     # A result pinned to read is a turn long: it never waits.
@@ -208,12 +224,14 @@ def test_a_forge_that_does_not_fit_before_the_hand_off_waits_while_the_increment
 
 def test_a_call_that_only_reads_takes_no_wave_and_is_no_sample_of_a_forge(world):
     from arbor import component
+
     w, forge = _to_round_two(world)
     root, c, s = w
     forge.reads = lambda config, session_dir, item: item["id"] == "m-y.c.s2"
     assert [p["id"] for p in stretch.wave_peers(c, s, root, _map(root))] == ["m-z.c.s2"], (
-        "a peer whose call would only read needs no card ahead of its turn")
-    forge.reads = lambda config, session_dir, item: item["id"] == "m-x.c.s2"      # this turn's own call reads
+        "a peer whose call would only read needs no card ahead of its turn"
+    )
+    forge.reads = lambda config, session_dir, item: item["id"] == "m-x.c.s2"  # this turn's own call reads
     forge.result = {"status": "done", "seconds": 10.1, "read": True}
     state = CampaignState(iteration=13)
     got = claude_loop._forge_step(c, state, dict(CONFIG), root, 13, _map(root))
@@ -229,7 +247,10 @@ def test_the_plan_and_the_map_s_brief_say_the_group(world):
     stated = stretch.plan(c, root)
     assert (stated["forge"], stated["group"], stated["wave_minutes"]) == ("auto", 4, 30)
     assert stated["started"] == stretch.AT_ONCE == "at_once", "a started rewrite is not paced"
-    assert "pace a rewrite whose stage went back to the agent, and one whose last 2 turns closed no item" in stretch.lane_text(c, s)
+    assert (
+        "pace a rewrite whose stage went back to the agent, and one whose last 2 turns closed no item"
+        in stretch.lane_text(c, s)
+    )
     assert "its rounds follow at once" in stretch.says(c)[0]
     assert stated["forge_iteration_minutes"] == 90.0, "the forge's bound and one ordinary iteration, none measured"
     assert "up to 4 ready rewrites together" in stretch.lane_text(c, s)
@@ -243,34 +264,78 @@ def test_usage_shows_a_forged_iteration_and_sums_the_forges_that_ran(tmp_path):
     import json
     from arbor import interface
     from arbor.records import usage
+
     session = tmp_path / "s"
     session.mkdir()
-    rows = [{"iteration": 1, "decision": "PROBE", "verdict": "LEARNED"},
-            {"iteration": 2, "decision": "PROBE", "verdict": "LEARNED",
-             "forge": {"item": "m-x.c.s2", "status": "done", "seconds": 5400.0, "cost": {"usd": 1.25, "calls": 5},
-                       "wave": {"m-y.c.s2": "done", "m-z.c.s2": "timeout", "m-w.c.s2": "deferred"},
-                       "wave_cost": {"m-y.c.s2": {"usd": 10.0}}}},
-            {"iteration": 3, "decision": "PROBE", "verdict": "LEARNED",
-             "forge": {"item": "m-y.c.s2", "status": "done", "pinned": 2}},
-            {"iteration": 4, "decision": "INVALID", "verdict": "NO_CANDIDATE", "cause": "forge_timeout",
-             "forge": {"item": "m-x.c.s3", "status": "timeout", "seconds": 7200.0}},
-            {"iteration": 5, "decision": "PROBE", "verdict": "LEARNED",
-             "forge": {"item": "m-z.c.s2", "status": "skipped", "why": "KernelForge is not installed"}},
-            {"iteration": 6, "decision": "PROBE", "verdict": "LEARNED",
-             "forge": {"item": "m-x.c.s3", "status": "done", "seconds": 10.1, "read": True}},
-            {"iteration": 7, "decision": "INVALID", "verdict": "NO_CANDIDATE", "cause": "handoff",
-             "forge": {"item": "m-z.c.s3", "status": "waits", "why": "the hand-off time leaves it 38 min",
-                       "minutes": {"asked": 120.0, "given": 38.0, "told": 28, "bound": "handoff", "least": 60.0}}}]
+    rows = [
+        {"iteration": 1, "decision": "PROBE", "verdict": "LEARNED"},
+        {
+            "iteration": 2,
+            "decision": "PROBE",
+            "verdict": "LEARNED",
+            "forge": {
+                "item": "m-x.c.s2",
+                "status": "done",
+                "seconds": 5400.0,
+                "cost": {"usd": 1.25, "calls": 5},
+                "wave": {"m-y.c.s2": "done", "m-z.c.s2": "timeout", "m-w.c.s2": "deferred"},
+                "wave_cost": {"m-y.c.s2": {"usd": 10.0}},
+            },
+        },
+        {
+            "iteration": 3,
+            "decision": "PROBE",
+            "verdict": "LEARNED",
+            "forge": {"item": "m-y.c.s2", "status": "done", "pinned": 2},
+        },
+        {
+            "iteration": 4,
+            "decision": "INVALID",
+            "verdict": "NO_CANDIDATE",
+            "cause": "forge_timeout",
+            "forge": {"item": "m-x.c.s3", "status": "timeout", "seconds": 7200.0},
+        },
+        {
+            "iteration": 5,
+            "decision": "PROBE",
+            "verdict": "LEARNED",
+            "forge": {"item": "m-z.c.s2", "status": "skipped", "why": "KernelForge is not installed"},
+        },
+        {
+            "iteration": 6,
+            "decision": "PROBE",
+            "verdict": "LEARNED",
+            "forge": {"item": "m-x.c.s3", "status": "done", "seconds": 10.1, "read": True},
+        },
+        {
+            "iteration": 7,
+            "decision": "INVALID",
+            "verdict": "NO_CANDIDATE",
+            "cause": "handoff",
+            "forge": {
+                "item": "m-z.c.s3",
+                "status": "waits",
+                "why": "the hand-off time leaves it 38 min",
+                "minutes": {"asked": 120.0, "given": 38.0, "told": 28, "bound": "handoff", "least": 60.0},
+            },
+        },
+    ]
     (session / "session.json").write_text(json.dumps({"lessons": rows}))
     doc = usage.report(session)
     by = {i["iteration"]: i.get("forge") for i in doc["iterations"]}
-    assert by[1] is None and by[2] == {"item": "m-x.c.s2", "status": "done", "seconds": 5400.0, "usd": 11.25,
-                                       "wave": {"m-y.c.s2": "done", "m-z.c.s2": "timeout", "m-w.c.s2": "deferred"}}
+    assert by[1] is None and by[2] == {
+        "item": "m-x.c.s2",
+        "status": "done",
+        "seconds": 5400.0,
+        "usd": 11.25,
+        "wave": {"m-y.c.s2": "done", "m-z.c.s2": "timeout", "m-w.c.s2": "deferred"},
+    }
     assert by[3] == {"item": "m-y.c.s2", "status": "done", "pinned": 2} and by[5]["why"].startswith("KernelForge")
     assert doc["forges"] == {"ran": 4, "seconds": 12600.0, "usd": 11.25}, (
         "a wave of three forges is 3 and its wall time is counted once; one deferred was not started; a pinned "
         "result read, a skip, a call whose command only read (`read`) and a forge that waited for the next job "
-        "ran no forge, and add no seconds")
+        "ran no forge, and add no seconds"
+    )
     assert by[6] == {"item": "m-x.c.s3", "status": "done", "seconds": 10.1, "read": True}
     assert by[7] == {"item": "m-z.c.s3", "status": "waits", "why": "the hand-off time leaves it 38 min"}
     assert not interface.validate(doc, json.loads((interface.SCHEMA_DIR / "usage.schema.json").read_text()))
@@ -283,6 +348,7 @@ def test_one_ready_rewrite_takes_the_lane_as_it_always_did(tmp_path, monkeypatch
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
     import arbor
+
     monkeypatch.setattr(arbor, "forge", fake, raising=False)
     d.advance(c, s, root)
     lane = _map(root)
@@ -295,13 +361,19 @@ def test_a_forge_s_cost_reaches_the_row_from_the_module_itself(tmp_path, monkeyp
     from arbor import forge as real
     from arbor.records import usage
     from arbor.tests.test_forge_lane import _lane_at_s2
+
     root, c, s = _lane_at_s2(tmp_path)
     c.config["policy"]["kernel_forge"] = "auto"
     script = tmp_path / "forge.sh"
-    script.write_text("#!/bin/bash" + chr(10) + "printf '%s' '" + '{"stage": "S2", "measured": {"correct": true}, '
-                      '"cost": {"usd": 1.25, "calls": 4, "source": "its own file"}}' + "' > \"$1\"" + chr(10))
-    config = {"docker_container": "@host", "gpu_ids": "0",
-              "forge": {"command": f"bash {script} {{report}}", "minutes": 1}}
+    script.write_text(
+        "#!/bin/bash" + chr(10) + "printf '%s' '" + '{"stage": "S2", "measured": {"correct": true}, '
+        '"cost": {"usd": 1.25, "calls": 4, "source": "its own file"}}' + '\' > "$1"' + chr(10)
+    )
+    config = {
+        "docker_container": "@host",
+        "gpu_ids": "0",
+        "forge": {"command": f"bash {script} {{report}}", "minutes": 1},
+    }
     monkeypatch.setattr(real, "POLL_S", 0.05)
     state = CampaignState(iteration=3)
     got = claude_loop._forge_step(c, state, config, root, 3, _map(root))
@@ -314,6 +386,7 @@ def test_a_pack_that_sets_the_forge_s_knob_checks_clean():
     """The pack check names every policy key Arbor reads: one it does not know is said to do nothing, and a person
     who follows that takes the forge out."""
     from arbor.pack import schema
+
     assert schema.keys()["policy.kernel_forge"].kind == "str"
 
 
@@ -338,6 +411,7 @@ def _attempts(root, rewrite: str, item: str) -> list[dict]:
 def _declared(w, it, item, artifacts, started=None):
     """Iteration ``it``: ``item`` declared passed citing ``artifacts``, booked as a LEARN, then the next advance."""
     from arbor.tests.test_stages import _row, _stage
+
     root, c, s = w
     d.apply_output(d.Run(c, s, root), _stage(item, "pass", {"region_us": 104.0, "gap_x_gate": 4.0}, artifacts), it)
     s.lessons.append(_row(it, "PROBE", "LEARN", f"{item} — measured", started=started))
@@ -360,9 +434,9 @@ def test_a_member_s_reference_stage_may_read_the_served_trace_an_earlier_member_
     _pass(w, 2, "m-x.s1")
     took = d.verdict_row(s.lessons, 2)["started"]
     trace = _artifact(root, 2, "trace.db")
-    os.utime(root / trace, (took + 5, took + 5))                # the first member's turn wrote it
+    os.utime(root / trace, (took + 5, took + 5))  # the first member's turn wrote it
     old = _artifact(root, 1, "before.db")
-    os.utime(root / old, (took - 600, took - 600))              # and this is from before any reference stage
+    os.utime(root / old, (took - 600, took - 600))  # and this is from before any reference stage
     assert _on(root) == "m-y"
     lane = _map(root)
     assert stages._reference_since(lane, stages.load(root), {"stage": "S1"}, s.lessons) == took
@@ -381,7 +455,8 @@ def test_a_member_s_reference_stage_may_read_the_served_trace_an_earlier_member_
     assert tried["harness"] == "refused" and tried["why"] == [
         f"artifact {old} was written before iteration 4 started",
         "every artifact it cites was written before iteration 4 started: a reference stage that reads an earlier "
-        "one's trace cites its own reading of it too"], tried["why"]
+        "one's trace cites its own reading of it too",
+    ], tried["why"]
 
 
 def test_a_member_late_with_its_reference_stage_goes_first_and_is_forged_in_the_same_wave(world):
@@ -392,7 +467,7 @@ def test_a_member_late_with_its_reference_stage_goes_first_and_is_forged_in_the_
     w = (root, c, s)
     d.advance(c, s, root)
     _pass(w, 2, "m-x.s1")
-    _declared(w, 3, "m-y.s1", [])                               # refused: it cites nothing. Not an attempt.
+    _declared(w, 3, "m-y.s1", [])  # refused: it cites nothing. Not an attempt.
     assert _attempts(root, "m-y", "m-y.s1")[-1]["harness"] == "refused"
     _pass(w, 4, "m-z.s1")
 
@@ -400,7 +475,8 @@ def test_a_member_late_with_its_reference_stage_goes_first_and_is_forged_in_the_
     _pass(w, 13, "m-y.s1")
     assert _on(root) == "m-x" and stages.next_item(_map(root))["id"] == "m-x.c.s2"
     assert [p["id"] for p in stretch.wave_peers(c, s, root, _map(root))] == ["m-y.c.s2", "m-z.c.s2"], (
-        "the member that passed its reference stage in this round is forged with the others")
+        "the member that passed its reference stage in this round is forged with the others"
+    )
     state = CampaignState(iteration=14)
     assert claude_loop._forge_step(c, state, dict(CONFIG), root, 14, _map(root))["forged"]
     assert forge.waves == [["m-x.c.s2", "m-y.c.s2", "m-z.c.s2"]]
@@ -413,7 +489,8 @@ def test_a_member_late_with_its_reference_stage_goes_first_and_is_forged_in_the_
     assert state.iteration_notes["forge"]["pinned"] == 14 and len(forge.waves) == 1
     _pass(w, 15, "m-z.c.s2", GOOD)
     assert _on(root) == "m-x" and stages.next_item(_map(root))["id"] == "m-x.c.s3", (
-        "the round is run (the late member had its turn, at its reference stage), and the next opens at once")
+        "the round is run (the late member had its turn, at its reference stage), and the next opens at once"
+    )
     assert stages.forge_pinned(root, "m-y.c.s2", []), "and its forged result waits for its turn of this round"
     assert stages.forge_tried(s, "m-y.c.s2") == [("done", None, False)]
 
@@ -437,7 +514,7 @@ def test_the_fit_check_foresees_a_forge_that_starts_with_the_next_iteration(worl
     monkeypatch.setattr(component, "bound_of", lambda session: (time.time() + 4800, component.HANDOFF))
     _pass(w, 4, "m-z.s1")
     assert _on(root) is None and component.next_kind(c, s, root, root) == component.ITERATION_KIND, "it waits"
-    monkeypatch.setattr(component, "bound_of", lambda session: (None, None))    # the next job: the round is due
+    monkeypatch.setattr(component, "bound_of", lambda session: (None, None))  # the next job: the round is due
     s.lessons.append(_row(12, "REVERT", "WIN", "m-a — another flag"))
     s.iteration = 12
     before = _map(root)
@@ -447,8 +524,14 @@ def test_the_fit_check_foresees_a_forge_that_starts_with_the_next_iteration(worl
     # The estimate is the forge's bound and a turn, and it is no guess: with less left the iteration does not start.
     est, basis = component.estimate(s.lessons, component.FORGE_KIND, c.config)
     assert (est, basis) == ((30 + 60) * 60.0, component.FORGE_BASIS)
-    ok, reason, line = component.gate(root, s.lessons, None, start=component.NextStart(handoff=time.time() + 55 * 60,
-                                      kind=component.FORGE_KIND, guess_starts=True, config=c.config))
+    ok, reason, line = component.gate(
+        root,
+        s.lessons,
+        None,
+        start=component.NextStart(
+            handoff=time.time() + 55 * 60, kind=component.FORGE_KIND, guess_starts=True, config=c.config
+        ),
+    )
     assert not ok and reason == component.HANDED_OFF and "est 90 min" in line, line
     # A forge that waits for the next job while the increments run is an ordinary iteration, and so is a turn
     # that reads a pinned result.
@@ -466,6 +549,7 @@ def test_the_fit_check_foresees_a_forge_that_starts_with_the_next_iteration(worl
 # In a real fork the stretch ended to wait for a job long enough for a forge, no stretch started, and the fit check
 # gave the next iteration a forge's estimate: a job of two hours handed off after fifteen minutes, the stage not
 # started.
+
 
 def _carried(forge, reference: str) -> str:
     """The fork carried the forge directory of the rewrite whose reference stage is ``reference``."""
@@ -530,6 +614,7 @@ def test_in_a_fork_the_fit_check_and_the_stretch_s_start_take_the_agent_s_stage_
     # The lane's own walk hands the session to that rule: the group for the next round is the other two, and the
     # rewrite does not keep the lane as a forge's does.
     import copy
+
     trial = copy.deepcopy(doc)
     stretch._next(c, s, root, trial, 13)
     assert trial[stretch.RECORD][stretch.GROUP]["rewrites"] == ["m-y", "m-z"]
@@ -545,6 +630,7 @@ def test_a_wave_leaves_out_a_member_whose_forge_directory_a_fork_carried(world):
 
 
 # ── with a forge, a rewrite the lane has started is not paced ─────────────────────────────────────────────────────────
+
 
 def _forged_turn(w, forge, it, item, measured=GOOD):
     """Iteration ``it`` of a forged stage's turn: the harness's forge step, then the stage declared passed on what
@@ -563,7 +649,7 @@ def test_a_forged_rewrite_goes_on_at_once_from_its_wave_to_its_read_to_the_tree(
     w, forge = _to_round_two(world)
     root, c, s = w
     it = 5
-    for name in ("x", "y", "z"):                              # the wave's round
+    for name in ("x", "y", "z"):  # the wave's round
         assert _on(root) == f"m-{name}"
         _forged_turn(w, forge, it, f"m-{name}.c.s2")
         it += 1
@@ -587,8 +673,10 @@ def test_the_cadence_paces_a_rewrite_whose_stage_went_back_to_the_agent(world):
     assert not stretch.keeps_lane(c, s, fresh, found["m-y"][1])
     assert stretch._due(c, s, stretch.campaign_map(_map(root)), fresh, found["m-y"][1])[0] is True
     # Two forges of a stage left nothing to judge: the agent does it, over many turns, and is paced as without one.
-    s.lessons += [{"iteration": 13, "forge": {"item": "m-x.c.s2", "status": "failed"}},
-                  {"iteration": 14, "forge": {"item": "m-x.c.s2", "status": "timeout"}}]
+    s.lessons += [
+        {"iteration": 13, "forge": {"item": "m-x.c.s2", "status": "failed"}},
+        {"iteration": 14, "forge": {"item": "m-x.c.s2", "status": "timeout"}},
+    ]
     assert stages.forge_gave_up(s, "m-x.c.s2") and not stretch.keeps_lane(c, s, *found["m-x"])
     assert stretch.keeps_lane(c, s, *found["m-y"])
     # Without a forge nothing changes: a started rewrite waits the cadence, as it always did.
@@ -598,6 +686,7 @@ def test_the_cadence_paces_a_rewrite_whose_stage_went_back_to_the_agent(world):
 
 
 # ── a started rewrite that does not get on ───────────────────────────────────────────────────────────────────────────
+
 
 def _idle(w, it, said="a turn that declared no stage"):
     """Iteration ``it`` of a stretch whose turn closes nothing: no stage declared, then the next advance."""
@@ -621,8 +710,9 @@ def test_a_started_rewrite_that_closes_nothing_is_paced_again_and_an_increment_r
     for it in (5, 6, 7):
         _idle(w, it)
     assert _on(root) is None, "two rounds that closed nothing: the round waits the cadence, and the increments run"
-    idle = {x["id"]: x["lane_state"]["idle"] for x in stretch.campaign_map(_map(root))["directions"]
-            if x.get("lane_state")}
+    idle = {
+        x["id"]: x["lane_state"]["idle"] for x in stretch.campaign_map(_map(root))["directions"] if x.get("lane_state")
+    }
     assert idle == {"m-x": 2, "m-y": 2, "m-z": 2}
     for it in range(8, 8 + stretch.count(stretch.EVERY, c, s) - 1):
         _increment(w, it)
@@ -641,12 +731,12 @@ def test_a_member_that_gets_on_keeps_the_round_opening_at_once(world):
     root, c, s, _forge = world
     w = (root, c, s)
     d.advance(c, s, root)
-    _idle(w, 2)                                              # round 1: m-x declares no stage
+    _idle(w, 2)  # round 1: m-x declares no stage
     _pass(w, 3, "m-y.s1")
     _pass(w, 4, "m-z.s1")
     assert _on(root) == "m-x", "round 2, the reference stage's turn first"
-    _idle(w, 5)                                              # and again
-    _idle(w, 6)                                              # m-y's and m-z's forged turns close nothing, once
+    _idle(w, 5)  # and again
+    _idle(w, 6)  # m-y's and m-z's forged turns close nothing, once
     _idle(w, 7)
     by_id = {x["id"]: x for x in stretch.campaign_map(_map(root))["directions"] if x.get("lane_state")}
     assert {k: v["lane_state"]["idle"] for k, v in by_id.items()} == {"m-x": 2, "m-y": 1, "m-z": 1}
@@ -664,6 +754,7 @@ def test_a_single_rewrite_that_closes_nothing_in_its_stretch_waits_the_cadence(t
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
     import arbor
+
     monkeypatch.setattr(arbor, "forge", fake, raising=False)
     w = (root, c, s)
     d.advance(c, s, root)
@@ -684,11 +775,17 @@ def test_a_plan_with_no_s3_goes_from_its_forged_stage_to_the_next_at_once(world)
     found = {x["id"]: (x, items) for x, items in stretch._ready(c, root, stretch.campaign_map(_map(root)))}
     rewrite, items = found["m-y"]
     forged = {"id": "m-y.c.s2", "stage": "S2", "status": "done"}
-    after = {**rewrite, "lane_state": {**rewrite["lane_state"],
-                                       "directions": {**rewrite["lane_state"]["directions"], "m-y.c.s2": forged}}}
-    short = [i for i in items if i["stage"] != "S3"]         # the plan's items without an S3
+    after = {
+        **rewrite,
+        "lane_state": {
+            **rewrite["lane_state"],
+            "directions": {**rewrite["lane_state"]["directions"], "m-y.c.s2": forged},
+        },
+    }
+    short = [i for i in items if i["stage"] != "S3"]  # the plan's items without an S3
     nxt = stretch.turn_item(after, short)
     assert nxt is not None and nxt["stage"] not in stretch.GROUP_STAGES, "the item after the forged stage"
     assert stretch.keeps_lane(c, s, after, short)
     assert not stretch.keeps_lane(c, s, rewrite, [i for i in short if i["stage"] not in ("S1", "S2")]), (
-        "nothing forged is behind it: not the forge's rule")
+        "nothing forged is behind it: not the forge's rule"
+    )

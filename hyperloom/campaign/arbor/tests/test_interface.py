@@ -25,6 +25,7 @@ def _arbor(*args: str) -> subprocess.CompletedProcess:
 
 # ── the contract is the code's ───────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_every_end_the_code_has_is_in_the_exit_table():
     table = interface.exit_table()
     ends = [e["end"] for e in table]
@@ -34,10 +35,18 @@ def test_every_end_the_code_has_is_in_the_exit_table():
     codes = {e["code"] for e in table}
     # The three ends of a session's hand-over are the mode's own names: every copy of Arbor holds them, also one
     # that does not carry the cluster hand-over (arbor/cluster), whose file names the same three.
-    for code in (0, component.EXIT_REFUSED, component.EXIT_UNREACHABLE, checkpoints.EXIT_PAUSED,
-                 component.EXIT_HANDOFF, component.EXIT_LEASE_HELD, component.EXIT_ROLL_CONFIG, component.EXIT_STUCK):
+    for code in (
+        0,
+        component.EXIT_REFUSED,
+        component.EXIT_UNREACHABLE,
+        checkpoints.EXIT_PAUSED,
+        component.EXIT_HANDOFF,
+        component.EXIT_LEASE_HELD,
+        component.EXIT_ROLL_CONFIG,
+        component.EXIT_STUCK,
+    ):
         assert code in codes, code
-    assert None in codes                                     # any other code: a crash
+    assert None in codes  # any other code: a crash
     assert {e["outcome"] for e in table} <= set(interface.OUTCOMES)
     assert set(interface.exit_codes().values()) == codes - {None}
     # A paused run and an aborted one are the two a host most often reads wrong by their code.
@@ -46,10 +55,18 @@ def test_every_end_the_code_has_is_in_the_exit_table():
     assert (by_end["aborted"]["code"], by_end["aborted"]["outcome"]) == (0, interface.BROKEN)
     # A standalone run exits 0 where a host's exits 3; its record says resumable all the same.
     assert [(e["end"], e["code"], e["standalone_code"]) for e in table if e["code"] != e["standalone_code"]] == [
-        ("unreachable", component.EXIT_UNREACHABLE, 0)]
+        ("unreachable", component.EXIT_UNREACHABLE, 0)
+    ]
     assert interface.end_of("no such end") == by_end["crash"] and interface.end_of("sigterm") == by_end["sigterm"]
     assert {e["end"] for e in table if e["outcome"] in interface.CAMPAIGN_ENDS} == {
-        "done", "deadline", "map_exhausted", "sigterm", "review_rejected", "aborted", "retraction_conflict"}
+        "done",
+        "deadline",
+        "map_exhausted",
+        "sigterm",
+        "review_rejected",
+        "aborted",
+        "retraction_conflict",
+    }
 
 
 def test_the_schemas_take_what_the_code_writes():
@@ -105,7 +122,8 @@ def test_the_contract_changes_only_with_a_fragment_that_says_so():
             f"`python3 -m arbor.contract new <name> --intent ... --author ...`, name the version it will be as "
             f"@since(<name>) wherever a number would stand, and leave the generated pages as they are. A branch "
             f"takes no number: interface.VERSION and interface.FINGERPRINTS are written on main, with the pages "
-            f"(docs/contract-changing.md)")
+            f"(docs/contract-changing.md)"
+        )
     assert changes.problems() == []
     assert max(interface.FINGERPRINTS, key=_semver) == current
     assert interface.ID == f"arbor.host/{current}"
@@ -113,10 +131,13 @@ def test_the_contract_changes_only_with_a_fragment_that_says_so():
 
 def test_the_docs_are_the_contract():
     if changes.pending():
-        pytest.skip("a contract change is pending: the pages are the last numbered contract's, and the numbering "
-                    "writes them (docs/contract-changing.md)")
+        pytest.skip(
+            "a contract change is pending: the pages are the last numbered contract's, and the numbering "
+            "writes them (docs/contract-changing.md)"
+        )
     assert interface.DOC_FILE.read_text().split(interface.DOC_BEGIN)[1].strip() == interface.markdown().strip(), (
-        "docs/interface.md is stale: python3 -m arbor interface --write")
+        "docs/interface.md is stale: python3 -m arbor interface --write"
+    )
 
 
 def test_interface_and_version_print_it():
@@ -142,22 +163,38 @@ def test_validate_says_what_is_wrong():
     assert interface.validate(good, s) == []
     bad = {"schema": "arbor.refused/2", "reasons": [], "extra": 1, "arbor": {"version": 0, "commit": None}}
     errors = interface.validate(bad, s)
-    for said in ("not 'arbor.refused/1'", "no `ts`", "`extra` is not in the schema", "fewer than 1 items",
-                 "$.arbor.version: int where the schema takes string"):
+    for said in (
+        "not 'arbor.refused/1'",
+        "no `ts`",
+        "`extra` is not in the schema",
+        "fewer than 1 items",
+        "$.arbor.version: int where the schema takes string",
+    ):
         assert any(said in e for e in errors), (said, errors)
 
 
 # ── what Arbor writes validates ──────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_every_record_a_component_run_writes_validates(tmp_path, monkeypatch):
     """A component run that keeps a change and is then stopped by its host, and a start the host gets refused: each
     record a host reads carries its schema id and the Arbor that wrote it, and validates against its schema."""
     cfg, session, ws = world(tmp_path, component_mode=True)
-    stub(monkeypatch, ws, session, [Turn(edit="x = 2", bench={"tput": 110.0}, bench_out="METRIC: 110"),
-                                    Turn(edit="x = 3", bench=None, bench_out=component.Terminated())])
+    stub(
+        monkeypatch,
+        ws,
+        session,
+        [
+            Turn(edit="x = 2", bench={"tput": 110.0}, bench_out="METRIC: 110"),
+            Turn(edit="x = 3", bench=None, bench_out=component.Terminated()),
+        ],
+    )
     assert run(cfg, 2) == 0
-    records = {"exit": session / component.EXIT_RECORD, "heartbeat": session / component.HEARTBEAT_FILE,
-               "keep": session / component.OUTBOX / "0001" / component.KEEP_FILE}
+    records = {
+        "exit": session / component.EXIT_RECORD,
+        "heartbeat": session / component.HEARTBEAT_FILE,
+        "keep": session / component.OUTBOX / "0001" / component.KEEP_FILE,
+    }
     for name, path in records.items():
         doc = json.loads(path.read_text())
         assert doc["schema"] == interface.SCHEMAS[name] and doc["arbor"] == version.provenance(), name
@@ -176,19 +213,21 @@ def test_every_record_a_component_run_writes_validates(tmp_path, monkeypatch):
     # A SIGTERM'd run fires `end` too (arbor.host 2.3), after its record and with it.
     end = [e for e in entries if e.get("name") == "end"]
     assert [{k: e[k] for k in ("reason", "detail", "code", "outcome", "resumable")} for e in end] == [
-        {k: ended[k] for k in ("reason", "detail", "code", "outcome", "resumable")}]
+        {k: ended[k] for k in ("reason", "detail", "code", "outcome", "resumable")}
+    ]
     assert entries[-1] == end[0], "the run's last entry"
     assert _arbor("interface", "--check", str(records["keep"])).returncode == 0
 
     config = json.loads(cfg.read_text())
-    config["component"]["deadine"] = 1                      # a key the block does not have: refused
+    config["component"]["deadine"] = 1  # a key the block does not have: refused
     cfg.write_text(json.dumps(config))
     assert run(cfg, 1) == component.EXIT_REFUSED
     refused = json.loads((session / component.REFUSED_RECORD).read_text())
     assert interface.check_record("refused", refused) == [] and "deadine" in " ".join(refused["reasons"])
     assert json.loads((session / component.REFUSED_FILE).read_text()) == refused
     assert component.read_exit(session) is None and not (session / component.EXIT_FILE).exists(), (
-        "a refusal clears the run before it: its end is not this start's")
+        "a refusal clears the run before it: its end is not this start's"
+    )
 
 
 def test_a_copy_without_the_writers_of_the_pages_answers_the_contract_and_says_what_it_lacks(monkeypatch, capsys):
@@ -224,6 +263,7 @@ def test_a_copy_without_the_writers_of_the_pages_answers_the_contract_and_says_w
 
 # ── the contract's module stays a file ──────────────────────────────
 
+
 def test_the_contract_s_module_is_a_file_that_the_client_and_the_tool_read():
     """``arbor/interface.py`` stays a file, with its tables and builders in ``arbor/interface_parts/``, and does
     not become a package of its own name. Two things read the FILE: the reference client takes a folder for
@@ -250,10 +290,16 @@ def test_the_file_gives_each_name_as_its_part_says_it():
     import importlib
 
     tree = ast.parse(Path(interface.__file__).read_text(encoding="utf-8"))
-    taken = [(node.module, alias.name, alias.asname or alias.name) for node in tree.body
-             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("arbor.interface_parts.")
-             for alias in node.names]
+    taken = [
+        (node.module, alias.name, alias.asname or alias.name)
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("arbor.interface_parts.")
+        for alias in node.names
+    ]
     assert taken, "the file takes its tables and builders from arbor/interface_parts"
-    said_again = [given for module, name, given in taken
-                  if getattr(interface, given) is not getattr(importlib.import_module(module), name)]
+    said_again = [
+        given
+        for module, name, given in taken
+        if getattr(interface, given) is not getattr(importlib.import_module(module), name)
+    ]
     assert not said_again, said_again

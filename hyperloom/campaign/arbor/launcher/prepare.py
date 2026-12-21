@@ -92,9 +92,9 @@ def runs_under_launcher(config, env=None) -> bool:
 LAUNCHER, PROCESS, HOST = "launcher", "process", "host"
 RUNS_UNDER: dict[str, str] = {
     LAUNCHER: "Arbor's default launcher: `python3 -m arbor run` starts it on a campaign's own config, in the "
-              "default split and with `--split workers`",
+    "default split and with `--split workers`",
     PROCESS: "the command itself, with no launcher: one process, or a process for each side (`ARBOR_STANDALONE=1`, "
-             "`ARBOR_ROLL=1`, `--split processes`, `--exit-at-handover`)",
+    "`ARBOR_ROLL=1`, `--split processes`, `--exit-at-handover`)",
     HOST: "a host: the config is in component mode, and its host starts each command",
 }
 #: The split a run takes when its command names none (arbor/driver.py ``SPLIT_ENV``).
@@ -171,8 +171,9 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def component_config(doc: dict, minutes: float | None = None, handoff: float | None = None,
-                     deadline: str | None = None) -> tuple[dict, int | None]:
+def component_config(
+    doc: dict, minutes: float | None = None, handoff: float | None = None, deadline: str | None = None
+) -> tuple[dict, int | None]:
     """The campaign's config ``doc`` as a host's, and the deadline's seconds when this gave it one. ``handoff``:
     this job's hand-off time, epoch seconds. ``deadline``: the absolute deadline of a session taken over from
     a run in one process (``takeover``), written in place of the seconds from a first start."""
@@ -191,23 +192,26 @@ def component_config(doc: dict, minutes: float | None = None, handoff: float | N
     if block.get("deadline") is None and not block.get("seconds"):
         budget = minutes if minutes is not None else doc.get(BUDGET_KEY)
         if isinstance(budget, str) and budget.strip().lower() == NO_BUDGET:
-            block["deadline"] = NO_BUDGET       # said, not left out: a config that forgot its budget is refused
+            block["deadline"] = NO_BUDGET  # said, not left out: a config that forgot its budget is refused
         elif deadline:
-            block["deadline"] = deadline        # a session taken over: what was left of the budget, from then
+            block["deadline"] = deadline  # a session taken over: what was left of the budget, from then
         elif not _number(budget) or budget <= 0:
             raise LauncherError(
                 f"a campaign under the launcher needs a time budget, and this config gives none. Add "
-                f"`\"{BUDGET_KEY}\": N` (minutes) to the config: it is the campaign's deadline, counted from its "
+                f'`"{BUDGET_KEY}": N` (minutes) to the config: it is the campaign\'s deadline, counted from its '
                 f"first start. A campaign that is to run without one, as a config with no budget ran before "
-                f"`arbor run` started the launcher, says so: `\"{BUDGET_KEY}\": \"{NO_BUDGET}\"`. For one start, `python3 -m arbor "
-                f"launch --minutes N` gives the budget on the command line")
+                f'`arbor run` started the launcher, says so: `"{BUDGET_KEY}": "{NO_BUDGET}"`. For one start, `python3 -m arbor '
+                f"launch --minutes N` gives the budget on the command line"
+            )
         else:
             seconds = int(round(budget * _MINUTE_S))
             block["seconds"] = seconds
     if handoff is not None:
         if doc.get("checkpoints") is False:
-            raise LauncherError("a campaign that goes from job to job continues from its checkpoints, and the config "
-                                "says `\"checkpoints\": false`: take that out, or give no hand-off time")
+            raise LauncherError(
+                "a campaign that goes from job to job continues from its checkpoints, and the config "
+                'says `"checkpoints": false`: take that out, or give no hand-off time'
+            )
         block["handoff"] = float(handoff)
     out[COMPONENT] = block
     return out, seconds
@@ -236,8 +240,10 @@ def _session(doc: dict, root: Path) -> Path:
     started in (``root``)."""
     raw = doc.get("session_root")
     if not isinstance(raw, str) or not raw.strip():
-        raise LauncherError("the config has no `session_root`: the launcher keeps its records and the config it "
-                            "runs in the campaign's session")
+        raise LauncherError(
+            "the config has no `session_root`: the launcher keeps its records and the config it "
+            "runs in the campaign's session"
+        )
     path = Path(os.path.expandvars(os.path.expanduser(raw)))
     return path if path.is_absolute() else root / path
 
@@ -265,9 +271,16 @@ def take_over(session: Path, budget_s: float, spent_s: float | None, now: float 
         raise LauncherError(
             f"this session was last run in one process (standalone) and has spent its time budget ({spent / _MINUTE_S:.0f} of "
             f"{budget_s / _MINUTE_S:.0f} minutes): give it a larger one with --minutes N (the whole budget, the spent "
-            f"minutes included), or say `\"{BUDGET_KEY}\": \"{NO_BUDGET}\"`")
-    record = {"from": "standalone", "at": _iso(now), "budget_s": int(budget_s), "spent_s": round(spent, 1),
-              "left_s": round(left, 1), "deadline": _iso(now + left)}
+            f'minutes included), or say `"{BUDGET_KEY}": "{NO_BUDGET}"`'
+        )
+    record = {
+        "from": "standalone",
+        "at": _iso(now),
+        "budget_s": int(budget_s),
+        "spent_s": round(spent, 1),
+        "left_s": round(left, 1),
+        "deadline": _iso(now + left),
+    }
     place = session / DIR
     try:
         place.mkdir(parents=True, exist_ok=True)
@@ -314,14 +327,18 @@ def prepare(config, *, minutes: float | None = None, handoff: float | None = Non
     if not isinstance(doc, dict):
         raise LauncherError(f"the config {source} is not a JSON object")
     root = arbor_root(source)
-    session = _session(doc, Path(__file__).resolve().parents[2])      # the client starts each command there
+    session = _session(doc, Path(__file__).resolve().parents[2])  # the client starts each command there
     if doc.get("mode") == COMPONENT:
         if minutes is not None:
-            raise LauncherError(f"--minutes does not apply: {source} is a host's config (`mode: {COMPONENT}`), and "
-                                "its deadline is in its component block")
+            raise LauncherError(
+                f"--minutes does not apply: {source} is a host's config (`mode: {COMPONENT}`), and "
+                "its deadline is in its component block"
+            )
         if handoff is not None:
-            raise LauncherError(f"a hand-off time does not apply: {source} is a host's config (`mode: "
-                                f"{COMPONENT}`), and its host gives each job's in its component block")
+            raise LauncherError(
+                f"a hand-off time does not apply: {source} is a host's config (`mode: "
+                f"{COMPONENT}`), and its host gives each job's in its component block"
+            )
         return Prepared(source, source, session, root, derived=False)
     taken = taken_over(session) if minutes is None else None
     derived, seconds = component_config(doc, minutes, handoff, deadline=taken["deadline"] if taken else None)
@@ -337,7 +354,15 @@ def prepare(config, *, minutes: float | None = None, handoff: float | None = Non
     block = derived[COMPONENT]
     budget = minutes if minutes is not None else doc.get(BUDGET_KEY)
     absolute = block.get("deadline") if block.get("deadline") not in (None, NO_BUDGET) else None
-    return Prepared(source, target, session, root, derived=True, seconds=seconds,
-                    no_deadline=block.get("deadline") == NO_BUDGET, keeps=block.get(KEEPS_KEY),
-                    deadline=absolute if taken and absolute == taken["deadline"] else None,
-                    budget_s=int(round(budget * _MINUTE_S)) if _number(budget) and budget > 0 else None)
+    return Prepared(
+        source,
+        target,
+        session,
+        root,
+        derived=True,
+        seconds=seconds,
+        no_deadline=block.get("deadline") == NO_BUDGET,
+        keeps=block.get(KEEPS_KEY),
+        deadline=absolute if taken and absolute == taken["deadline"] else None,
+        budget_s=int(round(budget * _MINUTE_S)) if _number(budget) and budget > 0 else None,
+    )

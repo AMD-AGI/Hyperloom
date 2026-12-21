@@ -52,16 +52,18 @@ def _top_errors(config: dict) -> list[str]:
     top = []
     if config.get("callbacks") is not None:
         from arbor import triggers
+
         top = list(triggers.callback_errors(config["callbacks"], "callbacks"))
     boot = config.get("server_boot_s")
-    if boot is not None and (isinstance(boot, bool) or not isinstance(boot, int)
-                             or not 0 < boot <= SERVER_BOOT_MAX_S):
+    if boot is not None and (isinstance(boot, bool) or not isinstance(boot, int) or not 0 < boot <= SERVER_BOOT_MAX_S):
         top.append(f"server_boot_s is {boot!r}: a whole number of seconds above 0, at most {SERVER_BOOT_MAX_S}")
     turn = config.get("agent_turn_minutes")
-    if turn is not None and (isinstance(turn, bool) or not isinstance(turn, (int, float))
-                             or not AGENT_TURN_MIN_MINUTES <= turn < _NO_END):   # nor is a NaN, nor no end
+    if turn is not None and (
+        isinstance(turn, bool) or not isinstance(turn, (int, float)) or not AGENT_TURN_MIN_MINUTES <= turn < _NO_END
+    ):  # nor is a NaN, nor no end
         top.append(f"agent_turn_minutes is {turn!r}: a number of minutes, at least {AGENT_TURN_MIN_MINUTES}")
     from arbor.collect.kb import service as kb_service
+
     top += kb_service.errors(config)
     return top
 
@@ -74,8 +76,9 @@ def _choice_errors(raw: dict) -> list[str]:
         if raw["stop_at"] not in STOP_AT:
             errors.append(f"component.stop_at is {raw['stop_at']!r}, not one of {', '.join(STOP_AT)}")
         elif raw.get("plan") is not None:
-            errors.append("component.stop_at \"map\" writes the map a component.plan would give: "
-                          "a dossier pass takes no plan")
+            errors.append(
+                'component.stop_at "map" writes the map a component.plan would give: a dossier pass takes no plan'
+            )
     if raw.get("review") is not None and raw["review"] not in REVIEW_BY:
         errors.append(f"component.review is {raw['review']!r}, not one of {', '.join(REVIEW_BY)}")
     if raw.get("critic") is not None and raw["critic"] not in CRITIC:
@@ -95,9 +98,11 @@ def _given_errors(config: dict, raw: dict) -> list[str]:
         errors += plan_entries(config)[1]
     if raw.get("callbacks") is not None:
         from arbor import triggers
+
         errors += triggers.callback_errors(raw["callbacks"])
     if raw.get("base_launch") is not None or raw.get("entrypoint") is not None:
         from arbor import base_launch
+
         if raw.get("base_launch") is not None:
             errors += base_launch.errors(raw["base_launch"])
         if raw.get("entrypoint") is not None:
@@ -110,8 +115,7 @@ def _time_errors(config: dict, raw: dict) -> list[str]:
     errors = []
     if no_deadline(config):
         if _seconds(raw) is not None:
-            errors.append(f"component.deadline is \"{NO_DEADLINE}\" and component.seconds gives one: state one "
-                          "of them")
+            errors.append(f'component.deadline is "{NO_DEADLINE}" and component.seconds gives one: state one of them')
     elif raw.get("deadline") is not None:
         try:
             parse_deadline(raw["deadline"])
@@ -123,8 +127,7 @@ def _time_errors(config: dict, raw: dict) -> list[str]:
         except ValueError as exc:
             errors.append("component.handoff: " + str(exc).replace(DEADLINE, "hand-off time", 1))
     if _seconds(raw) is not None and not _positive(raw["seconds"]):
-        errors.append(f"component.seconds must be a positive number (0 for none), "
-                      f"not {raw['seconds']!r}")
+        errors.append(f"component.seconds must be a positive number (0 for none), not {raw['seconds']!r}")
     return errors
 
 
@@ -150,6 +153,7 @@ def _native_import_error(config, env) -> str | None:
     server_env's PYTHONPATH over it, by the ``python3`` on its PATH. A package that is not
     found at all, or a check that cannot run, refuses nothing."""
     from arbor import frameworks
+
     module = frameworks.get(config).native_module
     python = shutil.which("python3", path=(env or {}).get("PATH"))
     if not module or not python:
@@ -159,15 +163,22 @@ def _native_import_error(config, env) -> str | None:
     if server_env.get("PYTHONPATH"):
         run_env["PYTHONPATH"] = str(server_env["PYTHONPATH"])
     try:
-        r = subprocess.run([python, "-c", _NATIVE_CHECK, module.split(".")[0], module],
-                           env=run_env, capture_output=True, text=True, timeout=300)
+        r = subprocess.run(
+            [python, "-c", _NATIVE_CHECK, module.split(".")[0], module],
+            env=run_env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 1:
         return None
-    return (f"the framework's compiled extension {module} does not import ({r.stdout.strip()}): a "
-            "workspace without it cannot serve; link or install the image's extension modules "
-            "into it, or point workspace_root at an installed tree")
+    return (
+        f"the framework's compiled extension {module} does not import ({r.stdout.strip()}): a "
+        "workspace without it cannot serve; link or install the image's extension modules "
+        "into it, or point workspace_root at an installed tree"
+    )
 
 
 def _needs_refusals(config: dict, b: dict, env) -> list[str]:
@@ -175,24 +186,34 @@ def _needs_refusals(config: dict, b: dict, env) -> list[str]:
     bench command beside a named one), and no rolling chunk."""
     out = []
     if not config.get("session_root"):
-        out.append("component mode needs a session_root: the host reads the KEEP snapshots, "
-                   "the heartbeat and the exit record there")
+        out.append(
+            "component mode needs a session_root: the host reads the KEEP snapshots, "
+            "the heartbeat and the exit record there"
+        )
     if b.get("deadline") is None and _seconds(b) is None:
-        out.append("component mode needs a deadline: component.deadline (absolute) or "
-                   "component.seconds (from the first launch; 0 is none)")
+        out.append(
+            "component mode needs a deadline: component.deadline (absolute) or "
+            "component.seconds (from the first launch; 0 is none)"
+        )
     container = config.get("docker_container")
     if not isinstance(container, str) or not container.strip():
-        out.append(f"component mode needs a docker_container (it is {container!r}): \"{HOST}\", where "
-                   "Arbor serves as its own process on this host and never calls docker, or the name of "
-                   "the container the workspace and the server live in")
+        out.append(
+            f'component mode needs a docker_container (it is {container!r}): "{HOST}", where '
+            "Arbor serves as its own process on this host and never calls docker, or the name of "
+            "the container the workspace and the server live in"
+        )
     elif container != HOST and isinstance(b.get("bench_command"), str) and b["bench_command"].strip():
-        out.append(f"component.bench_command is refused with a named container (docker_container is "
-                   f"{container!r}): the host's command runs on this host, and the pack's bench runs in "
-                   f"the container. Serve on \"{HOST}\", or leave the command out")
+        out.append(
+            f"component.bench_command is refused with a named container (docker_container is "
+            f"{container!r}): the host's command runs on this host, and the pack's bench runs in "
+            f'the container. Serve on "{HOST}", or leave the command out'
+        )
     if env.get("ARBOR_ROLL") == "1":
-        out.append("ARBOR_ROLL=1 is refused in component mode: the host owns the clock, and "
-                   "a rolling chunk would hand the session to a job the host never started (a host "
-                   "that rolls gives each job its hand-off time: component.handoff)")
+        out.append(
+            "ARBOR_ROLL=1 is refused in component mode: the host owns the clock, and "
+            "a rolling chunk would hand the session to a job the host never started (a host "
+            "that rolls gives each job its hand-off time: component.handoff)"
+        )
     return out
 
 
@@ -201,8 +222,10 @@ def _handoff_refusals(b: dict) -> list[str]:
     out = []
     at = _handoff(b)
     if at is not None and at <= time.time():
-        out.append(f"component.handoff {iso(at)} is already past: a job whose hand-off time has gone would "
-                   "hand off without running anything. Give this job's own hand-off time, or leave the key out")
+        out.append(
+            f"component.handoff {iso(at)} is already past: a job whose hand-off time has gone would "
+            "hand off without running anything. Give this job's own hand-off time, or leave the key out"
+        )
     return out
 
 
@@ -211,16 +234,28 @@ def _root_refusals(config: dict, b: dict) -> list[str]:
     out = []
     ws = config.get("workspace_root")
     root = b.get("root")
-    if (isinstance(root, str) and _SHA.match(root) and ws and config.get("docker_container") == HOST
-            and Path(ws).is_dir()):
+    if (
+        isinstance(root, str)
+        and _SHA.match(root)
+        and ws
+        and config.get("docker_container") == HOST
+        and Path(ws).is_dir()
+    ):
         try:
-            r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{root}^{{commit}}"],
-                               cwd=ws, capture_output=True, text=True, timeout=_TWO_MINUTES_S)
+            r = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", f"{root}^{{commit}}"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                timeout=_TWO_MINUTES_S,
+            )
         except subprocess.TimeoutExpired:
             r = subprocess.CompletedProcess([], 1, "", "git did not answer in 120 s")
         if r.returncode != 0 or not r.stdout.strip():
-            out.append(f"component.root {root} is not a commit of the workspace {ws}: every "
-                       "patch and snapshot is measured against it")
+            out.append(
+                f"component.root {root} is not a commit of the workspace {ws}: every "
+                "patch and snapshot is measured against it"
+            )
     return out
 
 
@@ -230,8 +265,10 @@ def _launch_refusals(config: dict, env) -> list[str]:
     # A server with no flags is not the host's launch: one MB onboarding wrote an empty
     # server_flags, and the base server then failed its CUDA-graph capture.
     if not str(config.get("server_flags") or "").strip():
-        out.append("component mode needs server_flags: the launch the host measures (its "
-                   "start commit's server args); an empty one serves defaults that are not it")
+        out.append(
+            "component mode needs server_flags: the launch the host measures (its "
+            "start commit's server args); an empty one serves defaults that are not it"
+        )
     if config.get("docker_container") == HOST:
         broken = _native_import_error(config, env)
         if broken:
@@ -244,22 +281,31 @@ def _mode_refusals(config: dict, session_dir, mode: str) -> list[str]:
     out = []
     raw = _read_json(Path(session_dir) / _SESSION_FILE) or {}
     recorded = raw.get("mode")
-    if (isinstance(recorded, str) and recorded and recorded != mode
-            and not may_change_hands(config, session_dir, recorded)):
-        by_launcher = (recorded == COMPONENT
-                       and (_read_json(Path(session_dir) / STATE_FILE) or {}).get("host") == LAUNCHER_HOST)
+    if (
+        isinstance(recorded, str)
+        and recorded
+        and recorded != mode
+        and not may_change_hands(config, session_dir, recorded)
+    ):
+        by_launcher = (
+            recorded == COMPONENT and (_read_json(Path(session_dir) / STATE_FILE) or {}).get("host") == LAUNCHER_HOST
+        )
         if by_launcher:
             # The person's own config is standalone by design: the launcher derives the one Arbor runs.
-            out.append(f"{Path(session_dir) / _SESSION_FILE} is a session Arbor's launcher runs, and this "
-                       "command is not the launcher: a session keeps its mode. Continue it with "
-                       "`python3 -m arbor launch --config <this config>`, and check it with the same "
-                       "command and `--check`; the config the launcher runs Arbor on is "
-                       f"{Path(session_dir) / 'launcher' / 'config.json'} (or start a new session_root to "
-                       "run without the launcher)")
+            out.append(
+                f"{Path(session_dir) / _SESSION_FILE} is a session Arbor's launcher runs, and this "
+                "command is not the launcher: a session keeps its mode. Continue it with "
+                "`python3 -m arbor launch --config <this config>`, and check it with the same "
+                "command and `--check`; the config the launcher runs Arbor on is "
+                f"{Path(session_dir) / 'launcher' / 'config.json'} (or start a new session_root to "
+                "run without the launcher)"
+            )
         else:
-            out.append(f"{Path(session_dir) / _SESSION_FILE} was started in {recorded} mode and "
-                       f"this config is {mode}: a session keeps its mode (start a new session_root, "
-                       f"or set \"mode\": \"{recorded}\")")
+            out.append(
+                f"{Path(session_dir) / _SESSION_FILE} was started in {recorded} mode and "
+                f"this config is {mode}: a session keeps its mode (start a new session_root, "
+                f'or set "mode": "{recorded}")'
+            )
     return out
 
 
@@ -298,8 +344,15 @@ def clear_ends(session_dir, names=END_RECORDS) -> None:
 
 # A config that does not load is refused, not crashed: starting it again cannot help. A
 # read error that might pass (an NFS hiccup) is not in this list, and stays a crash.
-UNLOADABLE = (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError,
-              ValueError, KeyError, TypeError)
+UNLOADABLE = (
+    FileNotFoundError,
+    NotADirectoryError,
+    IsADirectoryError,
+    PermissionError,
+    ValueError,
+    KeyError,
+    TypeError,
+)
 
 
 def refuse_unloadable(config_path, exc: BaseException) -> int:

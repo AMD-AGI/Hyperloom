@@ -29,11 +29,13 @@ def test_the_control_test_s_own_commands_go_where_the_workspace_lives(monkeypatc
     def run(argv, **kw):
         ran.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "said\n", "")
+
     monkeypatch.setattr(workspace.subprocess, "run", run)
     assert test_gpu_control._in(HOST, "echo said") == "said\n"
     assert test_gpu_control._in("ci_1_srv", "echo said") == "said\n"
     assert ran == [["bash", "-c", "echo said"], ["docker", "exec", "ci_1_srv", "bash", "-c", "echo said"]], (
-        "on @host no docker is called; in a container the command is docker exec, as before")
+        "on @host no docker is called; in a container the command is docker exec, as before"
+    )
 
 
 def test_the_image_s_rocm_smi_test_is_skipped_on_host_before_any_docker_call(tmp_path, monkeypatch):
@@ -49,9 +51,16 @@ def test_the_image_s_rocm_smi_test_is_skipped_on_host_before_any_docker_call(tmp
 def test_the_arm_check_on_host_reads_the_process_of_the_launch_s_pid_file(tmp_path, monkeypatch):
     """The server here is a stand-in: a process whose command line holds the flags the config claims."""
     from arbor import component
-    config = {"mode": "component", "component": {"host": "a-pod", "seconds": 36000}, "docker_container": HOST,
-              "framework": "sglang", "session_root": str(tmp_path / "session"), "server_flags": "--tp 1 --port 31778",
-              "server_env": {}}
+
+    config = {
+        "mode": "component",
+        "component": {"host": "a-pod", "seconds": 36000},
+        "docker_container": HOST,
+        "framework": "sglang",
+        "session_root": str(tmp_path / "session"),
+        "server_flags": "--tp 1 --port 31778",
+        "server_env": {},
+    }
     assert component.server_on_host(config)
     pid_file, log = component.server_paths(component.session_root(config))
     pid_file.parent.mkdir(parents=True)
@@ -67,6 +76,7 @@ def test_the_arm_check_on_host_reads_the_process_of_the_launch_s_pid_file(tmp_pa
         assert lacking["status"] == "mismatch" and lacking["missing_flags"] == ["--not-there"]
         # Taken the standalone way, a server on @host cannot be read at all: what the tier's test did.
         from arbor.measure import armcheck
+
         assert armcheck.check(config, tmp_path / "old")["reason"] == "no container to read the server from"
     finally:
         server.kill()

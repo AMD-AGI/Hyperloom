@@ -69,8 +69,15 @@ SKILL_LINES = 500
 LIST_KEYS = ("modes", "chapters", "triggers", "after", "before", "produces", "reuse_key", "overlaps")
 ARBOR_KEYS = ("type", *LIST_KEYS, "chapter", "gpu", "blocking", "owed", "unpaid", "lookups")
 #: Each mode's placement keys: a skill naming one without its mode is refused.
-PLACEMENT = {"chapter": _MODE_RUN, "chapters": _MODE_USE, "triggers": "trigger", "blocking": "trigger", "owed": _MODE_USE,
-             "unpaid": _MODE_USE, "lookups": _MODE_RUN}
+PLACEMENT = {
+    "chapter": _MODE_RUN,
+    "chapters": _MODE_USE,
+    "triggers": "trigger",
+    "blocking": "trigger",
+    "owed": _MODE_USE,
+    "unpaid": _MODE_USE,
+    "lookups": _MODE_RUN,
+}
 FRONT = re.compile(r"\A---\s*\n(.*?)\n---\s*(\n|\Z)", re.DOTALL)
 
 
@@ -214,9 +221,12 @@ def skill_problems(skill: Skill) -> tuple[list[str], list[str]]:
     if "run" in skill.modes and front.get("disable-model-invocation") is not True:
         warnings.append(f"{where}: a run skill without disable-model-invocation: true, so agents may pick it")
     triggers = skill.arbor.get("triggers") if isinstance(skill.arbor.get("triggers"), list) else []
-    warnings += [f"{where}: metadata.arbor.triggers: {event} is a retired event, {lifecycle.RETIRED_EVENTS[event]}: "
-                 f"the skill never runs on it (refused as unknown after this release)"
-                 for event in triggers if event in lifecycle.RETIRED_EVENTS]
+    warnings += [
+        f"{where}: metadata.arbor.triggers: {event} is a retired event, {lifecycle.RETIRED_EVENTS[event]}: "
+        f"the skill never runs on it (refused as unknown after this release)"
+        for event in triggers
+        if event in lifecycle.RETIRED_EVENTS
+    ]
     return errors, warnings
 
 
@@ -256,25 +266,36 @@ def _shape_errors(arbor: dict, where: str) -> list[str]:
 
 def _outside_errors(skill: Skill, arbor: dict, where: str) -> list[str]:
     """A skill that takes no part in a campaign: every key that would place it, and a flat one."""
-    errors = [f"{where}.{key}: a {skill.type} skill takes no part in a campaign" for key in ARBOR_KEYS
-              if key != "type" and key in arbor]
+    errors = [
+        f"{where}.{key}: a {skill.type} skill takes no part in a campaign"
+        for key in ARBOR_KEYS
+        if key != "type" and key in arbor
+    ]
     if skill.family is None:
-        errors.append(f"{skill.name}: a {skill.type} skill belongs in a family, which a campaign never "
-                      f"loads; a flat one loads with the project's skills")
+        errors.append(
+            f"{skill.name}: a {skill.type} skill belongs in a family, which a campaign never "
+            f"loads; a flat one loads with the project's skills"
+        )
     return errors
 
 
 def _placed_errors(skill: Skill, arbor: dict, where: str) -> list[str]:
     """Where a campaign's skill is placed: a placement for a mode it does not declare, and its chapters."""
-    errors = [f"{where}.{key} places a {mode} skill, and it does not declare the {mode} mode"
-              for key, mode in PLACEMENT.items() if key in arbor and mode not in skill.modes]
+    errors = [
+        f"{where}.{key} places a {mode} skill, and it does not declare the {mode} mode"
+        for key, mode in PLACEMENT.items()
+        if key in arbor and mode not in skill.modes
+    ]
     chapter = arbor.get("chapter")
     if chapter is not None and chapter not in lifecycle.CHAPTER_NAMES:
         errors.append(f"{where}.chapter: unknown chapter {chapter!r}")
     elif chapter is None and "run" in skill.modes:
         errors.append(f"{where}.chapter: a run skill names the chapter it runs in")
-    errors += [f"{where}.chapters: unknown chapter {name!r}" for name in arbor.get("chapters") or []
-               if isinstance(name, str) and name not in lifecycle.CHAPTER_NAMES]
+    errors += [
+        f"{where}.chapters: unknown chapter {name!r}"
+        for name in arbor.get("chapters") or []
+        if isinstance(name, str) and name not in lifecycle.CHAPTER_NAMES
+    ]
     return errors
 
 
@@ -285,11 +306,14 @@ def _flag_errors(arbor: dict, where: str) -> list[str]:
         for event in arbor.get("triggers") or []
         if event not in lifecycle.EVENT_NAMES and event not in lifecycle.RETIRED_EVENTS
     ]
-    errors += [f"{where}.{key} must be true or false" for key in ("gpu", "blocking")
-               if key in arbor and not isinstance(arbor[key], bool)]
+    errors += [
+        f"{where}.{key} must be true or false"
+        for key in ("gpu", "blocking")
+        if key in arbor and not isinstance(arbor[key], bool)
+    ]
     # A run skill whose turn owes a knowledge lookup (arbor/chapters.py ``owes_lookup``): the one value there is.
     if "lookups" in arbor and arbor["lookups"] != "owed":
-        errors.append(f"{where}.lookups must be \"owed\" (the skill's turn owes a knowledge lookup), or be left out")
+        errors.append(f'{where}.lookups must be "owed" (the skill\'s turn owes a knowledge lookup), or be left out')
     return errors
 
 
@@ -302,11 +326,13 @@ def _owed_errors(arbor: dict, where: str) -> list[str]:
         errors += owed.errors(arbor[owed.KEY], f"{where}.{owed.KEY}")
     if owed.UNPAID_KEY in arbor:
         if arbor[owed.UNPAID_KEY] not in owed.UNPAID:
-            errors.append(f"{where}.{owed.UNPAID_KEY}: {arbor[owed.UNPAID_KEY]!r} is not one of "
-                          f"{', '.join(owed.UNPAID)}")
+            errors.append(
+                f"{where}.{owed.UNPAID_KEY}: {arbor[owed.UNPAID_KEY]!r} is not one of {', '.join(owed.UNPAID)}"
+            )
         if owed.KEY not in arbor:
-            errors.append(f"{where}.{owed.UNPAID_KEY} says what an owed skill costs, and the skill declares no "
-                          f"{owed.KEY}")
+            errors.append(
+                f"{where}.{owed.UNPAID_KEY} says what an owed skill costs, and the skill declares no {owed.KEY}"
+            )
     return errors
 
 
@@ -388,6 +414,7 @@ def _flags(p) -> set[str]:
     """Every option string of an argparse parser and of its sub-commands'."""
 
     import argparse
+
     found: set[str] = set()
     for action in p._actions:
         found.update(s for s in action.option_strings if s.startswith("--"))
@@ -411,12 +438,19 @@ def command_flags() -> dict[str, set[str]]:
         actions = payload.ACTIONS.get(command, (None,))
         found[command] = set().union(*(_flags(payload.parser(command, action=a)) for a in actions))
     found["run"] |= _flags(payload.parser("run", dry_run=True)) | {"--dry-run"}
-    for command, module in (("check", check_cmd), ("status", status), ("send", inbox), ("interface", interface),
-                            ("repin", repin), ("usage", usage)):
+    for command, module in (
+        ("check", check_cmd),
+        ("status", status),
+        ("send", inbox),
+        ("interface", interface),
+        ("repin", repin),
+        ("usage", usage),
+    ):
         found[command] = _flags(module.parser())
-    found["schema"] = {"--markdown", "--write"}                     # its parser is built inside its main
+    found["schema"] = {"--markdown", "--write"}  # its parser is built inside its main
     from arbor.launcher import run as launcher
-    found["launch"] = _flags(launcher.parser()) | found["master"]   # it passes the commands' own flags on
+
+    found["launch"] = _flags(launcher.parser()) | found["master"]  # it passes the commands' own flags on
     return {command: flags | {"--payload", "--help"} for command, flags in found.items()}
 
 
@@ -432,22 +466,24 @@ class Citations:
     @classmethod
     def of(cls) -> Citations:
         from arbor import interface
+
         doc = interface.contract()
         flags = command_flags()
         return cls(interface.ROOT, interface.vocabulary(doc), {c: flags.get(c, {"--help"}) for c in doc["commands"]})
 
     def _name(self, word: str, skills: set[str]) -> bool:
-        return bool(not word or _PLACEHOLDER.match(word) or _LITERAL.match(word) or word in self.names
-                    or word in skills)
+        return bool(
+            not word or _PLACEHOLDER.match(word) or _LITERAL.match(word) or word in self.names or word in skills
+        )
 
     def _known(self, token: str, skills: set[str]) -> bool:
         """A name the contract defines, or a file of the tree, a skill, a placeholder, a number or a literal; a path
         or a dotted name whose every part is one."""
 
         token = token.strip().rstrip(".,;:")
-        if token.endswith(")") and "(" in token:          # a call: the name before it
-            token = token[:token.index("(")]
-        if "=" in token:                                    # KEY=VALUE: the key
+        if token.endswith(")") and "(" in token:  # a call: the name before it
+            token = token[: token.index("(")]
+        if "=" in token:  # KEY=VALUE: the key
             token = token.split("=", 1)[0]
         if self._name(token, skills):
             return True
@@ -456,8 +492,9 @@ class Citations:
         if not token.startswith(("/", "~")) and (self.tree / token.rstrip("/")).exists():
             return True
         parts = [part for part in token.split("/") if part]
-        return bool(parts) and all(self._name(part, skills) or all(self._name(p, skills) for p in part.split("."))
-                                   for part in parts)
+        return bool(parts) and all(
+            self._name(part, skills) or all(self._name(p, skills) for p in part.split(".")) for part in parts
+        )
 
     def errors(self, skill: Skill, skills: set[str]) -> list[str]:
         """What ``skill`` cites that this Arbor does not have."""
@@ -488,8 +525,9 @@ class Citations:
         out = []
         for command in commands:
             if command not in self.commands:
-                out.append(f"{where}: `arbor {command}` is not a command of the contract "
-                           f"({', '.join(sorted(self.commands))})")
+                out.append(
+                    f"{where}: `arbor {command}` is not a command of the contract ({', '.join(sorted(self.commands))})"
+                )
         for module in _MODULE.findall(span):
             path = self.tree / Path(*module.split("."))
             if not path.with_suffix(".py").is_file() and not (path / "__init__.py").is_file():
@@ -499,8 +537,11 @@ class Citations:
             takes = self.commands[commands[0]]
             out += [f"{where}: `arbor {commands[0]}` takes no {flag}" for flag in flags if flag not in takes]
         else:
-            out += [f"{where}: {flag} is no command's flag" for flag in flags
-                    if not any(flag in f for f in self.commands.values())]
+            out += [
+                f"{where}: {flag} is no command's flag"
+                for flag in flags
+                if not any(flag in f for f in self.commands.values())
+            ]
         return out
 
     def _named(self, where: str, span: str, skills: set[str]) -> list[str]:
@@ -510,8 +551,12 @@ class Citations:
             words = [] if span.startswith("--") else [span]
         else:
             words = [w for w in _NAMED.findall(span) if not _FLAG.match(w)] + _KEY.findall(span)
-        return [f"{where}: {word!r} is not a name of the host contract (python3 -m arbor interface --json), nor a "
-                f"file of the tree" for word in dict.fromkeys(words) if not self._known(word, skills)]
+        return [
+            f"{where}: {word!r} is not a name of the host contract (python3 -m arbor interface --json), nor a "
+            f"file of the tree"
+            for word in dict.fromkeys(words)
+            if not self._known(word, skills)
+        ]
 
 
 def check(root: Path) -> tuple[list[str], list[str]]:

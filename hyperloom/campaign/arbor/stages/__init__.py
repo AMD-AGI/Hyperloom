@@ -260,8 +260,9 @@ from arbor.stages.commands import (
 
 def _parser() -> argparse.ArgumentParser:
     """The module's command line: ``check``, ``seed`` and ``show``."""
-    ap = argparse.ArgumentParser(prog="python3 -m arbor.stages",
-                                 description="A kernel plan's items and their stage gates.")
+    ap = argparse.ArgumentParser(
+        prog="python3 -m arbor.stages", description="A kernel plan's items and their stage gates."
+    )
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("check", help="validate a plan's ITEMS block")
     p.add_argument("plan")
@@ -275,8 +276,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--round", type=int, default=1)
     p.add_argument("--lane", help="the lane's ID in its run (default: the direction)")
     p.add_argument("--force", action="store_true", help="replace the session's map")
-    p.add_argument("--lookups", choices=[_LOOKUPS_OWED], help="the lane owes a search of the knowledge packages before a "
-                                                       "design is built and after a stage fails twice")
+    p.add_argument(
+        "--lookups",
+        choices=[_LOOKUPS_OWED],
+        help="the lane owes a search of the knowledge packages before a design is built and after a stage fails twice",
+    )
     p = sub.add_parser("show", help="a lane's items and attempts")
     p.add_argument("--session", required=True)
     return ap
@@ -289,17 +293,20 @@ def _check(plan) -> int:
     for e in errs:
         print(f"REJECTED {e}")
     for it in items:
-        print(f"  {it['id']:<10} {it['stage']:<9} after {', '.join(it['after']) or '-':<12} "
-              f"{gate_text(it)}")
+        print(f"  {it['id']:<10} {it['stage']:<9} after {', '.join(it['after']) or '-':<12} {gate_text(it)}")
     for it in items:
         for f in forge_driver_flags(it):
-            print(f"NOTE {it['id']}: under a forge (kernel_forge auto), `{f}` is read from the task driver on "
-                  f"the kept kernel: S1's driver.py prints `check: {f} True` or `False` (the kernels skill's "
-                  "forge.md)")
+            print(
+                f"NOTE {it['id']}: under a forge (kernel_forge auto), `{f}` is read from the task driver on "
+                f"the kept kernel: S1's driver.py prints `check: {f} True` or `False` (the kernels skill's "
+                "forge.md)"
+            )
         m = forge_turn_measure(it)
         if m:
-            print(f"NOTE {it['id']}: under a forge (kernel_forge auto), `{m}` is in no forge's report: the "
-                  "stage's turn measures it on the served tree and declares it")
+            print(
+                f"NOTE {it['id']}: under a forge (kernel_forge auto), `{m}` is in no forge's report: the "
+                "stage's turn measures it on the served tree and declares it"
+            )
     if items:
         print(f"OK: {len(items)} items; order: {' -> '.join(_order(items))}")
     return 1 if errs else 0
@@ -312,8 +319,13 @@ def main(argv: list[str] | None = None) -> int:
         return _check(a.plan)
     if a.cmd == "seed":
         try:
-            root = seed(a.config, a.direction, a.plan, a.session,
-                        Seeding(a.kind, a.run, a.round, a.lane, a.force, a.lookups == _LOOKUPS_OWED))
+            root = seed(
+                a.config,
+                a.direction,
+                a.plan,
+                a.session,
+                Seeding(a.kind, a.run, a.round, a.lane, a.force, a.lookups == _LOOKUPS_OWED),
+            )
         except (OSError, ValueError) as exc:
             print(f"seed: {exc}", file=sys.stderr)
             return 1

@@ -21,14 +21,30 @@ LOAD = ["dossier:discover", "architecture:performance", "notes", "dossier:read"]
 
 
 def _root(tmp: Path) -> None:
-    _family(tmp, "dossier", {
-        "discover": _run_skill("map.discover", produces=["{dossier}/01-model.md", "{dossier}/03-code.md"]),
-        "read": {"description": "reads", "metadata": {"arbor": {"modes": ["use"], "chapters": ["iterate"]}}},
-    })
-    _family(tmp, "architecture", {"performance": _run_skill(
-        "map.discover", produces=["{dossier}/01-model.md", "{dossier}/13-architecture.md"], after=["dossier:discover"])})
-    _flat(tmp, "notes", {"description": "keeps notes",
-                         "metadata": {"arbor": {"modes": ["use"], "overlaps": ["dossier:read"]}}})
+    _family(
+        tmp,
+        "dossier",
+        {
+            "discover": _run_skill("map.discover", produces=["{dossier}/01-model.md", "{dossier}/03-code.md"]),
+            "read": {"description": "reads", "metadata": {"arbor": {"modes": ["use"], "chapters": ["iterate"]}}},
+        },
+    )
+    _family(
+        tmp,
+        "architecture",
+        {
+            "performance": _run_skill(
+                "map.discover",
+                produces=["{dossier}/01-model.md", "{dossier}/13-architecture.md"],
+                after=["dossier:discover"],
+            )
+        },
+    )
+    _flat(
+        tmp,
+        "notes",
+        {"description": "keeps notes", "metadata": {"arbor": {"modes": ["use"], "overlaps": ["dossier:read"]}}},
+    )
 
 
 def _campaign(tmp: Path, load=LOAD, mode="standalone", config=None) -> SimpleNamespace:
@@ -47,10 +63,17 @@ def _merger(produces=None, chapter="map.discover"):
     def run(prompt: str, label: str) -> str:
         calls.append(label)
         dest = Path(re.search(r"Write the merged skill into\*\* `([^`]+)/`", prompt).group(1))
-        wanted = produces if produces is not None else json.loads(
-            re.search(r"with at least (\[.*?\]);", prompt).group(1).replace("'", '"'))
-        front = {"name": dest.name, "description": "both, merged", "disable-model-invocation": True,
-                 "metadata": {"arbor": {"modes": ["run"], "chapter": chapter, "produces": wanted}}}
+        wanted = (
+            produces
+            if produces is not None
+            else json.loads(re.search(r"with at least (\[.*?\]);", prompt).group(1).replace("'", '"'))
+        )
+        front = {
+            "name": dest.name,
+            "description": "both, merged",
+            "disable-model-invocation": True,
+            "metadata": {"arbor": {"modes": ["run"], "chapter": chapter, "produces": wanted}},
+        }
         (dest / "SKILL.md").write_text(f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# Merged\n")
         return f"MERGED: {dest / 'SKILL.md'}"
 
@@ -73,8 +96,11 @@ def test_the_same_file_a_folder_holding_it_and_a_declared_overlap_are_conflicts(
     assert found_[1].why() == "one declares that it overlaps the other (metadata.arbor.overlaps)"
     whole = conflicts.detect(["whole", "apart"], found)
     assert [c.files for c in whole] == [("{dossier}/ and {dossier}/99-other.md",)]
-    assert conflicts.overlap("a/b.md", "a/b.md/") and not conflicts.overlap("a/b", "a/bc") and not conflicts.overlap(
-        "a/", "ab/c")
+    assert (
+        conflicts.overlap("a/b.md", "a/b.md/")
+        and not conflicts.overlap("a/b", "a/bc")
+        and not conflicts.overlap("a/", "ab/c")
+    )
 
 
 def test_the_switch_reads_the_flag_then_the_environment_then_the_config() -> None:
@@ -94,18 +120,25 @@ def test_a_pick_drops_the_other_side_for_the_session_and_names_a_skill_edited_by
     assert [r["id"] for r in open_] == ["c1", "c2"] and (session / conflicts.CONFLICTS_DOC).is_file()
     assert "architecture:performance" in lifecycle.declared(campaign).runs("map.discover")
     skill = tmp_path / ".claude/skills/architecture/performance/SKILL.md"
-    skill.write_text(skill.read_text() + "\nWhat discover writes of the model goes here too.\n")   # a merge by hand
+    skill.write_text(skill.read_text() + "\nWhat discover writes of the model goes here too.\n")  # a merge by hand
 
     picked = conflicts.Decision("pick", "architecture:performance", note="merged by hand", by="tester")
     assert conflicts.decide(session, "c1", picked, root=tmp_path) == []
     assert conflicts.decide(session, "c2", conflicts.Decision("pick", "nonesuch")) == [
-        "keep one of notes, dossier:read, not 'nonesuch'"]
+        "keep one of notes, dossier:read, not 'nonesuch'"
+    ]
     assert conflicts.decide(session, "c9", conflicts.Decision("pick", "x")) == [
-        f"no conflict 'c9' in {session / 'conflicts.json'}"]
+        f"no conflict 'c9' in {session / 'conflicts.json'}"
+    ]
 
     rec = conflicts.records(session)[0]
     assert (rec["status"], rec["keep"], rec["drop"], rec["by"], rec["changed"]) == (
-        "picked", "architecture:performance", "dossier:discover", "tester", ["architecture:performance"])
+        "picked",
+        "architecture:performance",
+        "dossier:discover",
+        "tester",
+        ["architecture:performance"],
+    )
     plan = lifecycle.declared(campaign)
     assert plan.runs("map.discover") == ("architecture:performance",) and "dossier:discover" not in plan.load
     assert [r["id"] for r in conflicts.check(campaign, tmp_path, session)] == ["c2"], "a decision stays with its pair"
@@ -123,13 +156,19 @@ def test_standalone_pauses_until_a_person_decides_then_goes_on_and_journals_it(t
         return "decided"
 
     assert conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=_merger(), wait_for=person)) == (
-        "go", [])
+        "go",
+        [],
+    )
     assert waited == [2]
     journal = [json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines()]
     assert [(e["kind"], e["name"], e["decision"], e["keep"]) for e in journal] == [
-        ("conflict", "c1", "picked", "dossier:discover"), ("conflict", "c2", "picked", "dossier:read")]
+        ("conflict", "c1", "picked", "dossier:discover"),
+        ("conflict", "c2", "picked", "dossier:read"),
+    ]
     assert conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=_merger(), wait_for=person)) == (
-        "go", [])
+        "go",
+        [],
+    )
     assert waited == [2], "decided once, never asked again"
 
 
@@ -151,14 +190,14 @@ def test_an_agent_merges_both_into_the_kept_skill_which_the_session_runs_and_del
         conflicts.decide(session_dir, "c1", conflicts.Decision("merge", by="tester"))
         return "decided"
 
-    assert conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=merger, wait_for=person)) == (
-        "go", [])
+    assert conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=merger, wait_for=person)) == ("go", [])
 
     rec = conflicts.records(session)[0]
     assert merger.calls == ["merge:c1"] and (rec["status"], rec["keep"]) == ("merged", "dossier:discover")
     journal = [json.loads(line) for line in (session / lifecycle.JOURNAL).read_text().splitlines()]
-    assert [(e["name"], e["decision"], e["status"], e["drop"], e["by"]) for e in journal if e["kind"] == "conflict"] == [
-        ("c1", "merge", "merged", "architecture:performance", "tester")], "one entry for one decision"
+    assert [
+        (e["name"], e["decision"], e["status"], e["drop"], e["by"]) for e in journal if e["kind"] == "conflict"
+    ] == [("c1", "merge", "merged", "architecture:performance", "tester")], "one entry for one decision"
     plan = lifecycle.declared(campaign)
     assert plan.runs("map.discover") == ("dossier:discover",)
     [run] = chapters.turn_runs(campaign, "map", tmp_path)
@@ -179,8 +218,12 @@ def test_a_merge_that_drops_a_file_is_pending_again_and_a_person_decides(tmp_pat
         conflicts.decide(session_dir, "c1", conflicts.Decision("pick", "dossier:discover", by="tester"))
         return "decided"
 
-    outcome = conflicts.gate(campaign, tmp_path, session, conflicts.Gate(
-        cli="merge", run_agent=_merger(produces=["{dossier}/01-model.md"]), wait_for=person))
+    outcome = conflicts.gate(
+        campaign,
+        tmp_path,
+        session,
+        conflicts.Gate(cli="merge", run_agent=_merger(produces=["{dossier}/01-model.md"]), wait_for=person),
+    )
 
     assert outcome == ("go", [])
     assert asked == [[["it does not produce {dossier}/03-code.md, {dossier}/13-architecture.md"]]]
@@ -191,8 +234,12 @@ def test_auto_merge_merges_without_a_pause(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path, load=LOAD[:2], config={"skill_conflicts": "merge"})
     merger = _merger()
 
-    outcome = conflicts.gate(campaign, tmp_path, campaign.session_root, conflicts.Gate(
-        run_agent=merger, wait_for=lambda *a, **k: (_ for _ in ()).throw(AssertionError("no pause"))))
+    outcome = conflicts.gate(
+        campaign,
+        tmp_path,
+        campaign.session_root,
+        conflicts.Gate(run_agent=merger, wait_for=lambda *a, **k: (_ for _ in ()).throw(AssertionError("no pause"))),
+    )
 
     assert outcome == ("go", []) and merger.calls == ["merge:c1"]
     assert conflicts.records(campaign.session_root)[0]["by"] == "auto-merge (config)"
@@ -203,14 +250,16 @@ def test_under_a_host_a_conflict_is_refused_unless_auto_merge_is_set_and_succeed
     under_a_host = conflicts.Gate(hosted=True, run_agent=_merger())
     outcome, reasons = conflicts.gate(hosted, tmp_path / "a", hosted.session_root, under_a_host)
     assert outcome == "refuse" and reasons[0].startswith(
-        "skill conflicts, and no person under a host to decide them: c1 dossier:discover and architecture:performance")
+        "skill conflicts, and no person under a host to decide them: c1 dossier:discover and architecture:performance"
+    )
 
     merged = _campaign(tmp_path / "b", load=LOAD[:2], mode="component", config={"skill_conflicts": "merge"})
     assert conflicts.gate(merged, tmp_path / "b", merged.session_root, under_a_host)[0] == "go"
 
     failed = _campaign(tmp_path / "c", load=LOAD[:2], mode="component", config={"skill_conflicts": "merge"})
-    outcome, reasons = conflicts.gate(failed, tmp_path / "c", failed.session_root,
-                                      conflicts.Gate(hosted=True, run_agent=_merger(chapter="iterate")))
+    outcome, reasons = conflicts.gate(
+        failed, tmp_path / "c", failed.session_root, conflicts.Gate(hosted=True, run_agent=_merger(chapter="iterate"))
+    )
     assert outcome == "refuse" and "its chapter is 'iterate', not 'map.discover'" in reasons[0]
 
 
@@ -221,7 +270,9 @@ def test_a_merged_flat_skill_is_carried_by_the_session_s_merged_plugin(tmp_path:
     session = tmp_path / "session"
     campaign = SimpleNamespace(pack=pack, mode="standalone", config={"skill_conflicts": "merge"}, session_root=session)
 
-    assert conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=_merger(chapter="map.measure")))[0] == "go"
+    assert (
+        conflicts.gate(campaign, tmp_path, session, conflicts.Gate(run_agent=_merger(chapter="map.measure")))[0] == "go"
+    )
 
     assert conflicts.dispatch(session, "alpha") == "merged:alpha" and conflicts.dispatch(session, "beta") == "beta"
     assert lifecycle.declared(campaign).runs("map.measure") == ("alpha",)
@@ -240,7 +291,9 @@ def test_the_command_shows_and_records_decisions(tmp_path: Path, capsys) -> None
     assert conflicts.main(["--session", str(session), "--root", str(tmp_path), "pick", "c2", "notes"]) == 0
     assert conflicts.main(["--session", str(session), "merge", "c1", "--keep", "architecture:performance"]) == 0
     assert [(r["status"], r["keep"]) for r in conflicts.records(session)] == [
-        ("merge", "architecture:performance"), ("picked", "notes")]
+        ("merge", "architecture:performance"),
+        ("picked", "notes"),
+    ]
     assert conflicts.main(["--session", str(session), "pick", "c1", "elsewhere"]) == 1
 
 
@@ -256,6 +309,7 @@ def test_the_review_names_the_conflicts_and_the_checker_takes_overlaps(tmp_path:
 
 
 # ── through the driver ─────────────────────────────────────────────────────────
+
 
 def _driver_world(tmp_path: Path, monkeypatch, **overrides) -> tuple[Path, Path, Path]:
     from arbor.tests.test_component_mode import SERVE_PACK, _world
@@ -289,12 +343,14 @@ def test_with_auto_merge_the_driver_merges_then_runs(tmp_path: Path, monkeypatch
 
     def merge(prompt, label, **kw):
         from arbor import component
-        beating.append((session / component.HEARTBEAT_FILE).is_file())   # the host's heartbeat covers the merge
+
+        beating.append((session / component.HEARTBEAT_FILE).is_file())  # the host's heartbeat covers the merge
         return merger(prompt, label)
 
     from arbor import master
     from arbor.tests.fake_agent import FakeAgent
-    FakeAgent(monkeypatch, into=(master,), default=merge)   # the conflict gate is the master's
+
+    FakeAgent(monkeypatch, into=(master,), default=merge)  # the conflict gate is the master's
     ran: list = []
     _fake_iterations(monkeypatch, ran)
 
@@ -306,9 +362,14 @@ def test_with_auto_merge_the_driver_merges_then_runs(tmp_path: Path, monkeypatch
 def test_a_decision_with_no_login_name_is_signed_unknown(monkeypatch) -> None:
     """``getpass.getuser`` raises KeyError for a uid with no entry (a container's), ImportError where there is no
     password database, and OSError from Python 3.13 on: each is a missing name, never a refused decision."""
-    for error in (KeyError("getpwuid(): uid not found: 4242"), ImportError("no module named pwd"),
-                  OSError("no login name")):
+    for error in (
+        KeyError("getpwuid(): uid not found: 4242"),
+        ImportError("no module named pwd"),
+        OSError("no login name"),
+    ):
+
         def no_name(error=error):
             raise error
+
         monkeypatch.setattr(conflicts.getpass, "getuser", no_name)
         assert conflicts._who(None) == "unknown" and conflicts._who("a name") == "a name"

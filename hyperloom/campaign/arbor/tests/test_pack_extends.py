@@ -39,8 +39,9 @@ def _root(tmp_path: Path) -> Path:
 def _derived(root: Path, doc: dict, files: dict[str, str] | None = None, name: str = "variant") -> Path:
     pack = root / "packs" / name
     pack.mkdir(parents=True, exist_ok=True)
-    (pack / "pack.yaml").write_text(yaml.safe_dump({"schema": schema.ID, "name": name, "extends": "base", **doc},
-                                                   sort_keys=False))
+    (pack / "pack.yaml").write_text(
+        yaml.safe_dump({"schema": schema.ID, "name": name, "extends": "base", **doc}, sort_keys=False)
+    )
     for rel, text in (files or {}).items():
         (pack / rel).parent.mkdir(parents=True, exist_ok=True)
         (pack / rel).write_text(text)
@@ -57,39 +58,67 @@ def _kinds(found) -> list[str]:
 
 # ── the merge ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_mapping_merges_a_value_or_a_list_replaces_and_null_takes_a_key_out():
     base = {"a": 1, "m": {"x": 1, "y": 2}, "l": [1, 2], "gone": True}
-    assert schema.merged(base, {"m": {"y": 3, "z": 4}, "l": [9], "gone": None, "new": "n"}) == \
-        {"a": 1, "m": {"x": 1, "y": 3, "z": 4}, "l": [9], "new": "n"}
+    assert schema.merged(base, {"m": {"y": 3, "z": 4}, "l": [9], "gone": None, "new": "n"}) == {
+        "a": 1,
+        "m": {"x": 1, "y": 3, "z": 4},
+        "l": [9],
+        "new": "n",
+    }
     assert base == {"a": 1, "m": {"x": 1, "y": 2}, "l": [1, 2], "gone": True}, "the base is not changed"
 
 
 def test_a_list_of_the_base_s_is_edited_in_place_by_add_drop_and_replace():
     base = {"rules": ["ONE: the first rule.", "TWO: the second.", "THREE: the third."]}
     misses: list = []
-    found = schema.merged(base, {"rules": {"replace": {"TWO": "TWO, AGAIN."}, "drop": ["THREE: the third."],
-                                           "add": ["FOUR."], "prepend": ["ZERO.", "HALF."]}}, misses)
+    found = schema.merged(
+        base,
+        {
+            "rules": {
+                "replace": {"TWO": "TWO, AGAIN."},
+                "drop": ["THREE: the third."],
+                "add": ["FOUR."],
+                "prepend": ["ZERO.", "HALF."],
+            }
+        },
+        misses,
+    )
     assert found == {"rules": ["ZERO.", "HALF.", "ONE: the first rule.", "TWO, AGAIN.", "FOUR."]} and not misses
     # An item is named whole, or by a beginning only it has. What names none, or several, is left out and reported.
-    schema.merged({"rules": ["T one", "T two"]}, {"rules": {"drop": ["T", "X"], "replace": {"Y": "y"},
-                                                            "add": ["T one"]}}, misses)
-    assert misses == [("rules", "replace", "Y"), ("rules", "drop", "T"), ("rules", "drop", "X"),
-                      ("rules", "add", "T one")]
+    schema.merged(
+        {"rules": ["T one", "T two"]}, {"rules": {"drop": ["T", "X"], "replace": {"Y": "y"}, "add": ["T one"]}}, misses
+    )
+    assert misses == [
+        ("rules", "replace", "Y"),
+        ("rules", "drop", "T"),
+        ("rules", "drop", "X"),
+        ("rules", "add", "T one"),
+    ]
     # A mapping of the base's whose keys happen to be add or drop is a mapping, merged as one.
     assert schema.merged({"m": {"add": 1}}, {"m": {"drop": 2}}) == {"m": {"add": 1, "drop": 2}}
 
 
 # ── a derived pack is its hand-merged copy ───────────────────────────────────────────────────────────────────────────
 
+
 def test_a_derived_pack_loads_as_the_whole_copy_it_stands_for(tmp_path):
     root = _root(tmp_path)
     base = _base(root)
     first = base["constraints"][0]
-    derived = _derived(root, {"objective": {"measurement": {"threshold_rel": 1.02}},
-                              "constraints": {"replace": {first: RULE}, "add": ["A RULE OF ITS OWN."]},
-                              "tools": None},
-                       {"knowledge/own.md": "## A note of the variant's own\n",
-                        "validator/correctness.sh": "#!/bin/bash\necho its own check\n"})
+    derived = _derived(
+        root,
+        {
+            "objective": {"measurement": {"threshold_rel": 1.02}},
+            "constraints": {"replace": {first: RULE}, "add": ["A RULE OF ITS OWN."]},
+            "tools": None,
+        },
+        {
+            "knowledge/own.md": "## A note of the variant's own\n",
+            "validator/correctness.sh": "#!/bin/bash\necho its own check\n",
+        },
+    )
     # The same pack written whole, by hand.
     whole = root / "packs" / "whole"
     shutil.copytree(root / "packs" / "base", whole)
@@ -110,8 +139,9 @@ def test_a_derived_pack_loads_as_the_whole_copy_it_stands_for(tmp_path):
     assert b.base == "" and b.base_dir is None and b.dirs == [whole]
     assert validate_pack(a) == validate_pack(b) == []
     # Its files: its own first, then its base's.
-    assert [(p.name, p.read_text()) for p in a.files("knowledge", "*.md")] == \
-        [(p.name, p.read_text()) for p in b.files("knowledge", "*.md")]
+    assert [(p.name, p.read_text()) for p in a.files("knowledge", "*.md")] == [
+        (p.name, p.read_text()) for p in b.files("knowledge", "*.md")
+    ]
     assert a.find("validator/correctness.sh") == derived / "validator" / "correctness.sh"
     assert a.find("validator/bench.sh") == root / "packs" / "base" / "validator" / "bench.sh"
     assert a.find("validator/none.sh") is None
@@ -137,9 +167,17 @@ def test_the_program_reads_a_derived_pack_s_knowledge_from_both(tmp_path):
 
 # ── what is wrong with an extension ──────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("extends, kind", [("nowhere", "extends.base"), ("variant", "extends.base"),
-                                           ("../base", "extends.base"), (3, "extends.base"),
-                                           ("middle", "extends.chain")])
+
+@pytest.mark.parametrize(
+    "extends, kind",
+    [
+        ("nowhere", "extends.base"),
+        ("variant", "extends.base"),
+        ("../base", "extends.base"),
+        (3, "extends.base"),
+        ("middle", "extends.chain"),
+    ],
+)
 def test_an_extension_that_cannot_be_used_refuses_a_start(tmp_path, extends, kind):
     root = _root(tmp_path)
     _derived(root, {}, name="middle")
@@ -161,15 +199,27 @@ def test_a_derived_pack_that_repeats_its_base_or_edits_what_it_lacks_is_warned_o
     root = _root(tmp_path)
     base = _base(root)
     theirs = root / "packs" / "base"
-    derived = _derived(root, {"validator": {"bench": base["validator"]["bench"]},
-                              "constraints": {"drop": ["NO RULE BEGINS SO"], "add": [base["constraints"][0]]},
-                              "skills": {"add": "not-a-list"}},
-                       {"validator/bench.sh": (theirs / "validator" / "bench.sh").read_text(),
-                        "knowledge/operating-point.md": (theirs / "knowledge" / "operating-point.md").read_text()})
+    derived = _derived(
+        root,
+        {
+            "validator": {"bench": base["validator"]["bench"]},
+            "constraints": {"drop": ["NO RULE BEGINS SO"], "add": [base["constraints"][0]]},
+            "skills": {"add": "not-a-list"},
+        },
+        {
+            "validator/bench.sh": (theirs / "validator" / "bench.sh").read_text(),
+            "knowledge/operating-point.md": (theirs / "knowledge" / "operating-point.md").read_text(),
+        },
+    )
     report = schema.check(derived)
     said = {(f.kind, f.key) for f in report.findings}
-    assert {("extends.same", "validator.bench"), ("extends.same", "knowledge/operating-point.md"),
-            ("extends.same", "constraints"), ("extends.item", "constraints"), ("extends.item", "skills")} <= said
+    assert {
+        ("extends.same", "validator.bench"),
+        ("extends.same", "knowledge/operating-point.md"),
+        ("extends.same", "constraints"),
+        ("extends.item", "constraints"),
+        ("extends.item", "skills"),
+    } <= said
     # A script the same as the base's is no finding: scripts that call each other are kept together.
     assert ("extends.same", "validator/bench.sh") not in said
     refused, warnings = schema.start(derived, "component")
@@ -195,32 +245,42 @@ def test_a_derived_pack_states_its_own_schema_and_its_base_the_same(tmp_path):
 
 # ── the config, the pins and the records ─────────────────────────────────────────────────────────────────────────────
 
+
 def test_a_config_names_the_derived_pack_for_a_script_its_base_holds(tmp_path):
     root = _root(tmp_path)
     derived = _derived(root, {}, {"validator/correctness.sh": "#!/bin/bash\n"})
     pack = load_pack(derived)
-    config = {"bench_script": "/work/Arbor/packs/variant/validator/bench.sh",
-              "correctness_script": "/work/Arbor/packs/variant/validator/correctness.sh",
-              "baseline_script": "/elsewhere/baseline.sh"}
+    config = {
+        "bench_script": "/work/Arbor/packs/variant/validator/bench.sh",
+        "correctness_script": "/work/Arbor/packs/variant/validator/correctness.sh",
+        "baseline_script": "/elsewhere/baseline.sh",
+    }
     turned = loader.resolve_scripts(pack, config)
     assert turned == {"bench_script": "/work/Arbor/packs/variant/validator/bench.sh"}
-    assert config == {"bench_script": "/work/Arbor/packs/base/validator/bench.sh",
-                      "correctness_script": "/work/Arbor/packs/variant/validator/correctness.sh",
-                      "baseline_script": "/elsewhere/baseline.sh"}
+    assert config == {
+        "bench_script": "/work/Arbor/packs/base/validator/bench.sh",
+        "correctness_script": "/work/Arbor/packs/variant/validator/correctness.sh",
+        "baseline_script": "/elsewhere/baseline.sh",
+    }
     # A pack that extends nothing is left as the config wrote it, whatever is missing.
     plain = {"bench_script": "/work/Arbor/packs/base/validator/none.sh"}
-    assert loader.resolve_scripts(load_pack(root / "packs" / "base"), plain) == {} and "none.sh" in plain["bench_script"]
+    assert (
+        loader.resolve_scripts(load_pack(root / "packs" / "base"), plain) == {} and "none.sh" in plain["bench_script"]
+    )
 
 
 def test_the_pins_cover_a_derived_pack_s_own_files_and_its_base_s(tmp_path):
     root = _root(tmp_path)
-    derived = _derived(root, {"validator": {"protected": {"add": ["tools/"]}}},
-                       {"validator/correctness.sh": "#!/bin/bash\n"})
+    derived = _derived(
+        root, {"validator": {"protected": {"add": ["tools/"]}}}, {"validator/correctness.sh": "#!/bin/bash\n"}
+    )
     pack = load_pack(derived)
     for bench in ("/work/Arbor/packs/base/validator/bench.sh", "/work/Arbor/packs/variant/validator/bench.sh"):
-        assert loader.protected_paths(pack, bench) == ["/work/Arbor/packs/variant/validator/",
-                                                       "/work/Arbor/packs/base/validator/",
-                                                       f"{Path(bench).parent.parent.as_posix()}/tools/"]
+        assert loader.protected_paths(pack, bench) == [
+            "/work/Arbor/packs/variant/validator/",
+            "/work/Arbor/packs/base/validator/",
+            f"{Path(bench).parent.parent.as_posix()}/tools/",
+        ]
     base = load_pack(root / "packs" / "base")
     assert loader.protected_paths(base, "/c/packs/base/validator/bench.sh") == ["/c/packs/base/validator/"]
 
@@ -239,6 +299,7 @@ def test_a_session_s_records_hold_the_base_too(tmp_path):
 
 # ── the command ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _run(*args):
     return subprocess.run([sys.executable, "-m", "arbor", "pack", *args], capture_output=True, text=True, cwd=ROOT)
 
@@ -246,8 +307,9 @@ def _run(*args):
 def test_show_prints_a_pack_as_it_is_loaded_and_where_each_part_comes_from(tmp_path):
     root = _root(tmp_path)
     first = _base(root)["constraints"][0]
-    derived = _derived(root, {"constraints": {"replace": {first: RULE}}, "description": "its own"},
-                       {"knowledge/own.md": "own"})
+    derived = _derived(
+        root, {"constraints": {"replace": {first: RULE}}, "description": "its own"}, {"knowledge/own.md": "own"}
+    )
     found = json.loads(_run("show", str(derived), "--json").stdout)
     assert found["pack"] == "variant" and found["extends"] == "base"
     assert found["manifest"]["constraints"][0] == RULE and found["manifest"]["description"] == "its own"
@@ -263,8 +325,11 @@ def test_show_prints_a_pack_as_it_is_loaded_and_where_each_part_comes_from(tmp_p
 
 # ── the tree's derived packs ─────────────────────────────────────────────────────────────────────────────────────────
 
-DERIVED = {"serving-qwen": {"pack.yaml", "validator/correctness.sh", "knowledge/chat-template.md"},
-           "serving-m10": {"pack.yaml"}, "serving-knowledge": {"pack.yaml"}}
+DERIVED = {
+    "serving-qwen": {"pack.yaml", "validator/correctness.sh", "knowledge/chat-template.md"},
+    "serving-m10": {"pack.yaml"},
+    "serving-knowledge": {"pack.yaml"},
+}
 
 
 @pytest.mark.parametrize("name", sorted(DERIVED))
@@ -280,8 +345,9 @@ def test_the_serving_template_s_variants_hold_only_what_differs(name):
 
 def test_serving_qwen_is_the_serving_template_with_its_own_check_and_a_note():
     serving, qwen = load_pack(ROOT / "packs" / "serving"), load_pack(ROOT / "packs" / "serving-qwen")
-    assert {k: v for k, v in qwen.manifest.items() if k != "name"} == \
-        {k: v for k, v in serving.manifest.items() if k != "name"}
+    assert {k: v for k, v in qwen.manifest.items() if k != "name"} == {
+        k: v for k, v in serving.manifest.items() if k != "name"
+    }
     assert qwen.find("validator/correctness.sh").parent.parent.name == "serving-qwen"
     assert "chat-template.md" in [p.name for p in qwen.files("knowledge", "*.md")]
 

@@ -29,13 +29,20 @@ def end_event(s: Session, rec: dict, budget_s: float | None = None) -> None:
     except (OSError, ValueError):
         iteration = None
     try:
-        s.fire("end", iteration, budget_s=budget_s,
-               **{k: rec.get(k, "") if k == "detail" else rec.get(k) for k in END_FIELDS})
+        s.fire(
+            "end",
+            iteration,
+            budget_s=budget_s,
+            **{k: rec.get(k, "") if k == "detail" else rec.get(k) for k in END_FIELDS},
+        )
     except Exception as exc:  # noqa: BLE001 - the record is written: an event is a notice, never a crash
         # The run's last step, which a stop signal reaches too: one unbuffered line on standard error and no logger
         # or print (arbor/rawline.py). The line is the one it was, with where the error came from.
-        rawline.write(f"WARNING: the end event was not fired ({exc}); {component.EXIT_RECORD} says how the run ended",
-                      exc_info=exc, err=True)
+        rawline.write(
+            f"WARNING: the end event was not fired ({exc}); {component.EXIT_RECORD} says how the run ended",
+            exc_info=exc,
+            err=True,
+        )
 
 
 def _guard(s: Session):
@@ -81,8 +88,9 @@ def hand_over(s: Session, outcome: str, path, reason: str | None = None, detail:
     ended), and then ``end``, whose outcome says the command handed over unless the run ended. A paused worker exits
     76, as ``arbor run`` does, so a caller that runs the commands in turn stops (``--split processes``)."""
     side = lifecycle.MASTER if outcome == roles.ORDERED else lifecycle.WORKER
-    detail = detail or (f"{roles.ORDER_FILE} for a worker" if outcome == roles.ORDERED else
-                        f"{roles.REPORT_FILE} for the master")
+    detail = detail or (
+        f"{roles.ORDER_FILE} for a worker" if outcome == roles.ORDERED else f"{roles.REPORT_FILE} for the master"
+    )
     roles.write_exit(s.session_dir, roles.RoleExit(side, outcome, path, reason, detail))
     print(f"[arbor] {side.capitalize()}: {outcome}" + (f" ({reason})" if reason else "") + f": {path}")
     return _ended(s, reason or outcome, detail)

@@ -19,6 +19,7 @@ from arbor.checkpoints.redaction import secrets_in
 
 # ── the store ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def _put(objects: Path, data: bytes) -> str:
     """Store ``data`` once, zlib-compressed, named by the sha256 of its bytes; the digest."""
     sha = hashlib.sha256(data).hexdigest()
@@ -77,6 +78,7 @@ def _objects_of(doc: dict) -> dict[str, str]:
 
 # ── reading ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def numbers(session_dir) -> list[int]:
     """The session's checkpoints, oldest first."""
     return sorted(int(p.stem) for p in (Path(session_dir) / DIR).glob("[0-9]*.json") if p.stem.isdigit())
@@ -124,6 +126,7 @@ def label(ref) -> str:
 
 # ── compatibility ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 def session_format(session_dir) -> int:
     """The session's format: its latest checkpoint's ``session_format``, or 0 when it has none."""
     found = load(session_dir) if session_dir else None
@@ -138,9 +141,11 @@ def refusals(session_dir) -> list[str]:
     fmt = session_format(session_dir)
     if low <= fmt <= high:
         return []
-    return [f"the session {session_dir} is in session format {fmt}; this Arbor ({version.VERSION}) continues formats "
-            f"{low} to {high}. Continue it with an Arbor whose `python3 -m arbor version --json` lists {fmt} in "
-            f"continues.session"]
+    return [
+        f"the session {session_dir} is in session format {fmt}; this Arbor ({version.VERSION}) continues formats "
+        f"{low} to {high}. Continue it with an Arbor whose `python3 -m arbor version --json` lists {fmt} in "
+        f"continues.session"
+    ]
 
 
 def verify(session_dir, ref=None) -> tuple[int | None, dict, list[str]]:
@@ -156,8 +161,10 @@ def verify(session_dir, ref=None) -> tuple[int | None, dict, list[str]]:
     fmt = int(doc.get("session_format", 1))
     low, high = version.CONTINUES["session"]
     if not (max(low, 1) <= fmt <= high):
-        problems.append(f"checkpoint {number:04d} is in session format {fmt}; this Arbor ({version.VERSION}) reads "
-                        f"formats {max(low, 1)} to {high}")
+        problems.append(
+            f"checkpoint {number:04d} is in session format {fmt}; this Arbor ({version.VERSION}) reads "
+            f"formats {max(low, 1)} to {high}"
+        )
     if "id" in doc and doc["id"] != digest_of(doc):
         problems.append(f"checkpoint {number:04d}'s manifest does not match its id: altered or partial")
     objects = Path(session_dir) / DIR / OBJECTS

@@ -62,6 +62,7 @@ def _work_named(context: _Turn, chapter) -> str | None:
             return "no map"
         from arbor import directions
         from arbor.directions import revisit, subfloor
+
         if directions.is_lane(map_doc):
             return "lane"
         if revisit.armed(session_dir, iteration):
@@ -88,11 +89,13 @@ def _pick_lines() -> str:
     form = _decisions.asks(_AGENT)
     if not form:
         return ""
-    return ("Before `INTENT:`, on a line of its own, say which of the map's open directions you took and why "
-            "this one now. One line, valid JSON after the tag, never on the `INTENT:` line:\n\n"
-            f"{form}\n"
-            "`over` names the other open directions you could have taken now, each with why not. The harness keeps "
-            "the line with the iteration's record; it changes no verdict.\n\n")
+    return (
+        "Before `INTENT:`, on a line of its own, say which of the map's open directions you took and why "
+        "this one now. One line, valid JSON after the tag, never on the `INTENT:` line:\n\n"
+        f"{form}\n"
+        "`over` names the other open directions you could have taken now, each with why not. The harness keeps "
+        "the line with the iteration's record; it changes no verdict.\n\n"
+    )
 
 
 def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick: str = "") -> str:
@@ -106,6 +109,7 @@ def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick
 
     # The template: the built-in, or the campaign's prompt profile (arbor/policy/prompts.py).
     from arbor.policy import prompts
+
     prompt_file = prompts.template(config, "main", campaign.session_root, prompts.base_dir(campaign))
     instructions = _fill_intents(prompt_file.read_text()) if prompt_file.exists() else ""
     # A template of a prompt profile that has no placeholder asks for no pick, and the record then owes none.
@@ -117,10 +121,15 @@ def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick
     # (which may say `docker exec` or `pkill`).
     rules = ""
     if component.is_component(config):
-        blocks = (component.dossier_pass_block(config), component.turn_block(config),
-                  component.profile_block(config), component.notes_block(config))
+        blocks = (
+            component.dossier_pass_block(config),
+            component.turn_block(config),
+            component.profile_block(config),
+            component.notes_block(config),
+        )
         rules = "".join(f"\n{b}" for b in blocks if b) + f"\n{_component_rules(config)}"
     from arbor.directions import subfloor
+
     sub = subfloor.block(campaign.session_root, campaign, state)
     if sub:
         instructions = f"{sub}\n{instructions}"
@@ -131,16 +140,14 @@ def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick
         f"{instructions}\n\n"
         f"Container: `{container}`\n"
         f"Workspace: `{workspace}`\n"
-        f"\n{ALONE_RULE}"
-        + _build_rule(config)
-        + (f"\n{notes}" if notes else "")
-        + f"{rules}"
+        f"\n{ALONE_RULE}" + _build_rule(config) + (f"\n{notes}" if notes else "") + f"{rules}"
     )
 
 
 def _build_rule(config: dict) -> str:
     """The proposing turn's rule for a compiled package whose config names its sources (arbor/execute/builds.py)."""
     from arbor.execute import builds
+
     said = builds.prompt_rule(config)
     return f"\n{said}" if said else ""
 
@@ -175,8 +182,10 @@ def _bounded(text: str, limit: int, whole: str) -> str:
     if len(text) <= limit:
         return text
     head, tail = limit * 2 // _THIRDS, limit // _THIRDS
-    return (f"{text[:head]}\n\n[... {len(text) - head - tail:,} of {len(text):,} characters left out here; the whole "
-            f"is {whole} ...]\n\n{text[-tail:]}")
+    return (
+        f"{text[:head]}\n\n[... {len(text) - head - tail:,} of {len(text):,} characters left out here; the whole "
+        f"is {whole} ...]\n\n{text[-tail:]}"
+    )
 
 
 def _critic_instructions(template: Path | None) -> str:
@@ -195,9 +204,7 @@ def _critic_rules_block(constraints: list[str] | None) -> str:
     constraints_block = ""
     if constraints:
         rules = "\n".join(f"- {c}" for c in constraints)
-        constraints_block = (
-            f"### Pack rules — these define what each class may claim\n\n{rules}\n\n"
-        )
+        constraints_block = f"### Pack rules — these define what each class may claim\n\n{rules}\n\n"
     return constraints_block
 
 
@@ -218,8 +225,9 @@ def _critic_bundle_line(bundle: dict | None) -> str:
     # carry its members and nothing that is not the bundle.
     bundle_line = ""
     if bundle and bundle.get("enabled", True):
-        bundle_line = (f"Bundle: `{bundle['id']}` — {', '.join(bundle.get('members', []))} "
-                       f"({bundle.get('reason', '')})\n")
+        bundle_line = (
+            f"Bundle: `{bundle['id']}` — {', '.join(bundle.get('members', []))} ({bundle.get('reason', '')})\n"
+        )
     elif bundle:
         bundle_line = f"Bundle: `{bundle['id']}` declared, but bundles are not enabled in this pack\n"
     return bundle_line
@@ -229,9 +237,11 @@ def _critic_accuracy_line(accuracy: dict | None) -> str:
     """The line of the critic's prompt that gives the accuracy check's result: "" where none ran."""
     accuracy_line = ""
     if accuracy:
-        accuracy_line = (f"Accuracy, full GSM8K (for {', '.join(accuracy.get('by') or [])}): "
-                         f"{accuracy.get('score')} against {accuracy.get('golden')} "
-                         f"− {accuracy.get('tolerance')} ({accuracy.get('source')})\n")
+        accuracy_line = (
+            f"Accuracy, full GSM8K (for {', '.join(accuracy.get('by') or [])}): "
+            f"{accuracy.get('score')} against {accuracy.get('golden')} "
+            f"− {accuracy.get('tolerance')} ({accuracy.get('source')})\n"
+        )
     return accuracy_line
 
 
@@ -242,16 +252,19 @@ def _critic_records_block(paths: dict | None) -> str:
     # storage can run without end).
     paths_block = ""
     if paths and paths.get("iteration"):
-        paths_block = (f"### Where the records are\n"
-                       f"This iteration: `{paths['iteration']}` (bench_output.json, patch.diff, the server log's tail)\n"
-                       + (f"The session: `{paths['session']}`\n" if paths.get("session") else "")
-                       + "Everything you need is above or under these directories. Never search the filesystem for "
-                         "them (`find /`, `grep -r /`): over network storage that runs for hours.\n\n")
+        paths_block = (
+            f"### Where the records are\n"
+            f"This iteration: `{paths['iteration']}` (bench_output.json, patch.diff, the server log's tail)\n"
+            + (f"The session: `{paths['session']}`\n" if paths.get("session") else "")
+            + "Everything you need is above or under these directories. Never search the filesystem for "
+            "them (`find /`, `grep -r /`): over network storage that runs for hours.\n\n"
+        )
     return paths_block
 
 
-def _build_critic_prompt(state: CampaignState, iteration: int, shown: _Shown, gated: _Gated,
-                         form: _CriticForm = _BUILT_IN_FORM) -> str:
+def _build_critic_prompt(
+    state: CampaignState, iteration: int, shown: _Shown, gated: _Gated, form: _CriticForm = _BUILT_IN_FORM
+) -> str:
     obj = state.metric_name or _DEFAULT_METRIC
     direction = state.metric_direction or "max"
     best = state.best_metric
@@ -264,10 +277,12 @@ def _build_critic_prompt(state: CampaignState, iteration: int, shown: _Shown, ga
     paths = form.paths
     here = f"`{paths['iteration']}/" if paths and paths.get("iteration") else "the iteration's directory, `"
     git_diff = _bounded(shown.git_diff, CRITIC_BOUNDS["diff"], f"{here}patch.diff`, or `git show` in the workspace")
-    bench_text = _bounded(json.dumps(shown.bench_output, indent=2), CRITIC_BOUNDS["bench"],
-                          f"{here}bench_output.json`")
-    response = _bounded(str(shown.correctness.get('response', shown.correctness.get('error', _NOT_KNOWN))),
-                        CRITIC_BOUNDS["response"], f"{here}correctness_output.json`")
+    bench_text = _bounded(json.dumps(shown.bench_output, indent=2), CRITIC_BOUNDS["bench"], f"{here}bench_output.json`")
+    response = _bounded(
+        str(shown.correctness.get("response", shown.correctness.get("error", _NOT_KNOWN))),
+        CRITIC_BOUNDS["response"],
+        f"{here}correctness_output.json`",
+    )
     out_of_tree_block = _bounded(shown.out_of_tree_block, CRITIC_BOUNDS["out_of_tree"], "in the iteration's records")
     arm_block = _bounded(shown.arm_block, CRITIC_BOUNDS["arm"], "in the iteration's records")
     paths_block = _critic_records_block(paths)
@@ -321,14 +336,18 @@ def _request_accounting(bench_output: dict) -> str:
         window = total - warm
     if _num(window) and window > 0:
         failed = max(window - ok, 0)
-        text = (f"{int(ok)} of {int(window)} requests in the measured window succeeded "
-                f"({100.0 * failed / window:.1f} % failed).")
+        text = (
+            f"{int(ok)} of {int(window)} requests in the measured window succeeded "
+            f"({100.0 * failed / window:.1f} % failed)."
+        )
         if _num(warm) and warm:
             text += f" {int(warm)} warmup requests ran before the window: neither successes nor failures."
     elif _num(total):
-        text = (f"The bench reports {int(ok)} successful of {int(total)} in all, and no total for the measured window. "
-                f"The total may include a warmup phase the window does not count: a gap that is the same in every "
-                f"run is that warmup, not failures.")
+        text = (
+            f"The bench reports {int(ok)} successful of {int(total)} in all, and no total for the measured window. "
+            f"The total may include a warmup phase the window does not count: a gap that is the same in every "
+            f"run is that warmup, not failures."
+        )
     else:
         return ""
     return f"### Request accounting (the harness's reading, for Check 3)\n{text}\n\n"
@@ -337,13 +356,15 @@ def _request_accounting(bench_output: dict) -> str:
 def _inside(container: str) -> bool:
     """Whether ``container`` is one a command can be run in with ``docker exec`` (not this host itself)."""
     from arbor.execute.workspace import HOST
+
     return bool(container) and container != HOST
 
 
 def _or_inside(container: str, port) -> str:
     """For a prompt's wait on the server's health from this host: ask inside the container too, when there is one."""
-    return (f" || docker exec {container} curl -sf http://localhost:{port}/health >/dev/null"
-            if _inside(container) else "")
+    return (
+        f" || docker exec {container} curl -sf http://localhost:{port}/health >/dev/null" if _inside(container) else ""
+    )
 
 
 def _dq(value) -> str:
@@ -352,6 +373,7 @@ def _dq(value) -> str:
     JSON object) ended its quotes early before, and the bench read another value than the server was started with."""
     value = str(value)
     return f'"{value}"' if not any(c in value for c in '"\\$`') else shlex.quote(value)
+
 
 #: The bench turn's rule for the pinned validators: the integrity check reads the pinned files, never what ran.
 PINNED_VALIDATOR_RULE = (
@@ -377,22 +399,25 @@ _NEVER_WEAKEN = (
 
 
 def _server_ready_steps(config: dict, port, container: str = "") -> str:
-    inside = (f"   If the port does not answer from this host though the server is up (the container has a network "
-              f"of its own, or runs on another node), put `docker exec {container}` in front of each `curl`.\n"
-              if _inside(container) else "")
+    inside = (
+        f"   If the port does not answer from this host though the server is up (the container has a network "
+        f"of its own, or runs on another node), put `docker exec {container}` in front of each `curl`.\n"
+        if _inside(container)
+        else ""
+    )
     return (
         f"4. Once `/health` returns OK, send 3 real inference requests to confirm the server handles actual load:\n"
         f"   ```bash\n"
         f"   for i in 1 2 3; do\n"
         f"     curl -sf http://localhost:{port}/v1/chat/completions \\\n"
         f"       -H 'Content-Type: application/json' \\\n"
-        f"       -d '{{\"model\":\"{config.get('model_name','')}\",\"messages\":[{{\"role\":\"user\",\"content\":\"say hi\"}}],\"max_tokens\":10}}' \\\n"
+        f'       -d \'{{"model":"{config.get("model_name", "")}","messages":[{{"role":"user","content":"say hi"}}],"max_tokens":10}}\' \\\n'
         f"       && echo OK || echo FAIL\n"
         f"   done\n"
         f"   ```\n"
         f"   If any request fails or the server crashes, investigate the server log, fix the root cause, and restart.\n"
-        + inside +
-        "\n5. When health passes AND inference requests succeed, say:\n"
+        + inside
+        + "\n5. When health passes AND inference requests succeed, say:\n"
         "   ```\n"
         "   SERVER_READY\n"
         "   ```\n"
@@ -422,18 +447,22 @@ def _component_rules(config: dict) -> str:
     host = component.block(config).get("host") or "a host"
     container = config.get("docker_container", "")
     serving = (
-        f"- Stop the server only with `{_component_kill(pid_file)}`: its own process group, by "
-        f"the PID its launch wrote. Never `pkill`, `killall` or `pgrep` by pattern, and never "
-        f"`kill -9`: the other servers on this node are the host's, and a server killed with "
-        f"SIGKILL leaks its GPU memory.\n"
-        f"- Never run `docker`: there is no container. The server and the bench run on this host.\n"
-        f"- Never set `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`, in "
-        f"`arbor/config.json` or on a command line: the host sets them for its GPU lease, and "
-        f"the harness drops them from the launch.\n"
-    ) if component.server_on_host(config) else (
-        f"- The workspace, the server and the bench are in the container `{container}`: reach them "
-        f"with `docker exec {container}`. Never stop, remove or recreate it, and leave every other "
-        f"container and process on this node alone: they are the host's.\n"
+        (
+            f"- Stop the server only with `{_component_kill(pid_file)}`: its own process group, by "
+            f"the PID its launch wrote. Never `pkill`, `killall` or `pgrep` by pattern, and never "
+            f"`kill -9`: the other servers on this node are the host's, and a server killed with "
+            f"SIGKILL leaks its GPU memory.\n"
+            f"- Never run `docker`: there is no container. The server and the bench run on this host.\n"
+            f"- Never set `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`, in "
+            f"`arbor/config.json` or on a command line: the host sets them for its GPU lease, and "
+            f"the harness drops them from the launch.\n"
+        )
+        if component.server_on_host(config)
+        else (
+            f"- The workspace, the server and the bench are in the container `{container}`: reach them "
+            f"with `docker exec {container}`. Never stop, remove or recreate it, and leave every other "
+            f"container and process on this node alone: they are the host's.\n"
+        )
     )
     return (
         f"## HARD CONSTRAINTS — Arbor runs inside {host}\n"
@@ -455,16 +484,19 @@ def _component_rules(config: dict) -> str:
 
 
 #: What the server's wait can say, for the prompt (arbor/policy/waits.py ``server_script``).
-SERVER_WAIT_WORDS = ("`HEALTHY`, `EXITED` (the server's process is gone: the log says why) or `TIMEOUT` (still "
-                     "neither when the wait's time is up, which is near the end of this turn's: read the log and "
-                     "report what it shows, without waiting again)")
+SERVER_WAIT_WORDS = (
+    "`HEALTHY`, `EXITED` (the server's process is gone: the log says why) or `TIMEOUT` (still "
+    "neither when the wait's time is up, which is near the end of this turn's: read the log and "
+    "report what it shows, without waiting again)"
+)
 #: A server turn may start the server more than once (a flag it had to take out), and waits for each start.
 SERVER_WAIT_ONCE = "start it once for each start of the server"
 #: What a wait leaves of its turn's time for the turn to read the log and report (``_wait_bound``).
 WAIT_MARGIN_S = _TWO_MINUTES_S
 #: And the bench's (``bench_script``).
-BENCH_WAIT_WORDS = ("`WRITTEN` (the bench's output file is there), `ENDED` (the bench's process is gone without "
-                    "one) or `TIMEOUT`")
+BENCH_WAIT_WORDS = (
+    "`WRITTEN` (the bench's output file is there), `ENDED` (the bench's process is gone without one) or `TIMEOUT`"
+)
 
 
 def _wait_bound(config: dict, phase: str, floor_minutes=None) -> float | None:
@@ -491,10 +523,16 @@ def _component_server_prompt(config: dict, workspace: str, port) -> str:
     PID file in the session, and the component rules in place of the container's."""
     pid_file, log = component.server_paths(component.session_root(config))
     # The wait is the harness's (arbor/policy/waits.py), beside the PID file it reads.
-    wait = _turn_waits.write(pid_file.parent, _turn_waits.SERVER, _turn_waits.server_script(
-        port, process=_turn_waits.Process(pid_file=pid_file),
-        pace=_turn_waits.Pace(bound_s=_wait_bound(config, _SERVER)),
-        health_path=frameworks.get(config).health_path))
+    wait = _turn_waits.write(
+        pid_file.parent,
+        _turn_waits.SERVER,
+        _turn_waits.server_script(
+            port,
+            process=_turn_waits.Process(pid_file=pid_file),
+            pace=_turn_waits.Pace(bound_s=_wait_bound(config, _SERVER)),
+            health_path=frameworks.get(config).health_path,
+        ),
+    )
     return (
         f"The harness has committed your change. Now start the server and confirm it is healthy.\n\n"
         f"{_component_rules(config)}\n"
@@ -512,7 +550,7 @@ def _component_server_prompt(config: dict, workspace: str, port) -> str:
         f"   If you change `arbor/config.json` to get the server up, rebuild the command the\n"
         f"   same way: every `server_env` entry as `env K=V` in front of the server, every\n"
         f"   flag after it, inside the same `setsid bash -c 'echo $$ > <PID file>; exec ...'`.\n"
-        f"   An entry written `{{\"sha256\": ...}}` stays off the command: the server takes that\n"
+        f'   An entry written `{{"sha256": ...}}` stays off the command: the server takes that\n'
         f"   variable from the environment.\n"
         f"   A server started any other way is not the arm being measured, the harness reads\n"
         f"   the live process's env and flags by that PID, and only that PID can be stopped.\n\n"
@@ -521,8 +559,8 @@ def _component_server_prompt(config: dict, workspace: str, port) -> str:
         f"   ```bash\n"
         f"     tail -30 {shlex.quote(str(log))}\n"
         f"   ```\n\n"
-        + _NEVER_WEAKEN +
-        f"4. If the log shows an error (invalid flag, missing module, OOM, crash), **fix it immediately**:\n"
+        + _NEVER_WEAKEN
+        + f"4. If the log shows an error (invalid flag, missing module, OOM, crash), **fix it immediately**:\n"
         f"   - Invalid flag → edit `{workspace}/arbor/config.json` to remove or replace it\n"
         f"   - Missing module → remove the flag that requires it; check valid options with: `{frameworks.get(config).help_cmd()} 2>&1 | grep <flag>`\n"
         f"   - Stop a crashed server with `{_component_kill(pid_file)}`, wait until\n"

@@ -58,8 +58,9 @@ def match_project(text: str, table: list[tuple[str, re.Pattern]]) -> str | None:
     return None
 
 
-def resolve_project(explicit: str | None, candidates: list[tuple[str, str | None]],
-                    table: list[tuple[str, re.Pattern]] | None = None) -> tuple[str, str]:
+def resolve_project(
+    explicit: str | None, candidates: list[tuple[str, str | None]], table: list[tuple[str, re.Pattern]] | None = None
+) -> tuple[str, str]:
     """The project, and how it was chosen.
 
     ``explicit`` (a flag, ``ARBOR_PROJECT``, or the config's ``project``) wins,

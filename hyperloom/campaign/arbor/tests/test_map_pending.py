@@ -14,15 +14,17 @@ def _session(tmp_path, doc: dict):
     session = tmp_path / "s"
     session.mkdir(parents=True)
     (session / "session.json").write_text(json.dumps({"iteration": 1, "lessons": []}))
-    (session / "directions.json").write_text(json.dumps({"version": 1, "map_round": 0, "phase": "bootstrap",
-                                                         "directions": [], **doc}))
+    (session / "directions.json").write_text(
+        json.dumps({"version": 1, "map_round": 0, "phase": "bootstrap", "directions": [], **doc})
+    )
     return session
 
 
 def test_a_map_that_waits_to_start_is_counted(tmp_path):
     waiting = [{"id": f"d{i}", "title": "t", "status": "open"} for i in range(43)]
-    session = _session(tmp_path, {"pending": {"directions": waiting, "from": "bootstrap", "iteration": 1,
-                                              "source": ""}})
+    session = _session(
+        tmp_path, {"pending": {"directions": waiting, "from": "bootstrap", "iteration": 1, "source": ""}}
+    )
     got = component.map_counts(session)
     assert (got["open"], got["pending"], got["closed"], got["phase"]) == (0, 43, 0, "bootstrap")
     spent = component.Ended(detail="the time budget is spent (150 of 211 min)", hosted=False)

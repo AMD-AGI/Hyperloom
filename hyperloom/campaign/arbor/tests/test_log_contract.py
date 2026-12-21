@@ -65,7 +65,7 @@ def printed() -> set[str]:
     heads: set[str] = set()
     for path in (ROOT / "arbor").rglob("*.py"):
         parts = path.relative_to(ROOT / "arbor").parts
-        if parts[0] in ("tests", "collect"):          # the readers' own strings are not prints
+        if parts[0] in ("tests", "collect"):  # the readers' own strings are not prints
             continue
         heads |= _heads(ast.parse(path.read_text(encoding="utf-8")))
     return heads
@@ -73,30 +73,38 @@ def printed() -> set[str]:
 
 @pytest.fixture(scope="module")
 def packs_text() -> str:
-    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "packs").rglob("*")
-                     if p.is_file() and p.suffix in (".sh", ".py"))
+    return "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in (ROOT / "packs").rglob("*")
+        if p.is_file() and p.suffix in (".sh", ".py")
+    )
 
 
 def _printed_by_arbor(prefix: str, printed: set[str]) -> bool:
     """A string starts with ``prefix``, or an f-string's head that names more than the tag starts it (``f"[arbor]
     Running {label}"`` prints ``[arbor] Running agent``)."""
-    return any(head.startswith(prefix) or (len(head) >= len("[arbor] ") + 4 and prefix.startswith(head))
-               for head in printed)
+    return any(
+        head.startswith(prefix) or (len(head) >= len("[arbor] ") + 4 and prefix.startswith(head)) for head in printed
+    )
 
 
 @pytest.mark.parametrize("name", sorted(n for n in vars(kb_session) if n.startswith("_LOG_")))
 def test_each_line_the_kb_export_reads_is_a_line_that_is_printed(name, printed):
     prefix = literal_prefix(getattr(kb_session, name).pattern)
     assert prefix.startswith("[arbor] ") and _printed_by_arbor(prefix, printed), (
-        f"kb session {name}: no code prints a line starting {prefix!r}")
+        f"kb session {name}: no code prints a line starting {prefix!r}"
+    )
 
 
-@pytest.mark.parametrize("pattern,want", [
-    (r"^\[arbor\] === Iteration (\d+) ===", "[arbor] === Iteration "),
-    (r"^\[arbor\] Gate: (\w+)(?: \(([^)]*)\))? — (.*)$", "[arbor] Gate: "),
-    (r"^\[warmed\] warmup pass", "[warmed] warmup pass"),
-    (r"^\[(?!arbor\])[\w.-]+\] .*driver", "["),
-])
+@pytest.mark.parametrize(
+    "pattern,want",
+    [
+        (r"^\[arbor\] === Iteration (\d+) ===", "[arbor] === Iteration "),
+        (r"^\[arbor\] Gate: (\w+)(?: \(([^)]*)\))? — (.*)$", "[arbor] Gate: "),
+        (r"^\[warmed\] warmup pass", "[warmed] warmup pass"),
+        (r"^\[(?!arbor\])[\w.-]+\] .*driver", "["),
+    ],
+)
 def test_the_literal_head_of_a_pattern(pattern, want):
     assert literal_prefix(pattern) == want
 

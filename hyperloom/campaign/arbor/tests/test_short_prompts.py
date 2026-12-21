@@ -53,7 +53,7 @@ class _Fake(BaseHTTPRequestHandler):
 
 
 class _Server(ThreadingHTTPServer):
-    request_queue_size = 128          # the batched half arrives at once
+    request_queue_size = 128  # the batched half arrives at once
     daemon_threads = True
 
 
@@ -78,7 +78,7 @@ def test_the_prompt_set_is_mbs_shape_and_the_same_every_time(server):
     assert a == b and len(a) == 64
     assert [p["length"] for p in a] == list(sp.LENGTHS[sp.SEQUENTIAL]) + list(sp.LENGTHS[sp.BATCHED])
     assert all(len(p["tokens"]) == p["length"] for p in a)
-    assert len({p["tokens"][0] for p in a}) == 64          # no prompt is another's prefix
+    assert len({p["tokens"][0] for p in a}) == 64  # no prompt is another's prefix
     assert [p["mode"] for p in a].count(sp.BATCHED) == 32
 
 
@@ -122,13 +122,13 @@ def test_the_first_keep_sets_the_floor_and_a_later_defect_is_refused(server, tmp
     session, i2 = _iteration(tmp_path, port, "iter_2")
     rec = sp.check_keep({"port": port}, session, i2, relaunch=lambda: True, probe_seconds=lambda: 60)
     assert rec["verdict"] == "ok"
-    session, i3 = _iteration(tmp_path, port, "iter_3")      # its own process healthy...
+    session, i3 = _iteration(tmp_path, port, "iter_3")  # its own process healthy...
 
     def second_process_defective():
-        state["defect"] = True                              # ...the second one in three not
+        state["defect"] = True  # ...the second one in three not
         return True
-    rec = sp.check_keep({"port": port}, session, i3, relaunch=second_process_defective,
-                        probe_seconds=lambda: 60)
+
+    rec = sp.check_keep({"port": port}, session, i3, relaunch=second_process_defective, probe_seconds=lambda: 60)
     assert rec["verdict"] == "defect" and rec["differ"] > 0 and "floor 0" in rec["reason"]
     assert (i3 / "short_prompts_2.json").is_file()
     assert json.loads((i3 / "short_prompts_check.json").read_text())["verdict"] == "defect"
@@ -147,10 +147,12 @@ def test_a_check_that_cannot_finish_refuses_nothing(server, tmp_path, why):
         if why == "second_fails":
             state["fail"] = True
         return why != "no_boot"
-    rec = sp.check_keep({"port": port}, session, i1, relaunch=relaunch,
-                        probe_seconds=lambda: 0 if why == "no_time" else 60)
+
+    rec = sp.check_keep(
+        {"port": port}, session, i1, relaunch=relaunch, probe_seconds=lambda: 0 if why == "no_time" else 60
+    )
     assert rec["verdict"] == "not_run" and rec["reason"]
-    assert bool(relaunched) == (why != "unfinished")         # no boot spent on an unfinished probe
+    assert bool(relaunched) == (why != "unfinished")  # no boot spent on an unfinished probe
     assert not (session / "short_prompts" / "floor.json").exists()
 
 
@@ -165,40 +167,46 @@ def test_batched_differences_alone_refuse_nothing(server, tmp_path):
     # differently and none sent one at a time: only the latter gate.
     port, state = server
     session, i1 = _iteration(tmp_path, port, "iter_1")
-    assert sp.check_keep({"port": port}, session, i1, relaunch=lambda: True,
-                         probe_seconds=lambda: 60)["floor"] == 0
+    assert sp.check_keep({"port": port}, session, i1, relaunch=lambda: True, probe_seconds=lambda: 60)["floor"] == 0
     prompts = json.loads((session / "short_prompts" / "prompts.json").read_text())["prompts"]
     session, i2 = _iteration(tmp_path, port, "iter_2")
 
     def noisy_boot():
         state["corrupt_first"] = {p["tokens"][0] for p in prompts if p["mode"] == sp.BATCHED}
         return True
+
     rec = sp.check_keep({"port": port}, session, i2, relaunch=noisy_boot, probe_seconds=lambda: 60)
     assert rec["verdict"] == "ok" and (rec["sequential"], rec["batched"]) == (0, 32)
     assert "32 of 32 batched differ (recorded only)" in rec["reason"]
 
     def one_single_prompt_wrong():
-        state["corrupt_first"] = {next(p for p in prompts if p["mode"] == sp.SEQUENTIAL and p["length"] == 9)["tokens"][0]}
+        state["corrupt_first"] = {
+            next(p for p in prompts if p["mode"] == sp.SEQUENTIAL and p["length"] == 9)["tokens"][0]
+        }
         return True
+
     state["corrupt_first"] = set()
     session, i3 = _iteration(tmp_path, port, "iter_3")
-    rec = sp.check_keep({"port": port}, session, i3, relaunch=one_single_prompt_wrong,
-                        probe_seconds=lambda: 60)
+    rec = sp.check_keep({"port": port}, session, i3, relaunch=one_single_prompt_wrong, probe_seconds=lambda: 60)
     assert rec["verdict"] == "defect" and rec["sequential"] == 1 and "1 of 32" in rec["reason"]
 
 
-@pytest.mark.parametrize("launch", [
-    {"server_env": {"SGLANG_SIMULATE_ACC_LEN": "3.5"}},
-    {"server_flags": "--speculative-config '{\"rejection_sample_method\": \"synthetic\"}'"},
-])
+@pytest.mark.parametrize(
+    "launch",
+    [
+        {"server_env": {"SGLANG_SIMULATE_ACC_LEN": "3.5"}},
+        {"server_flags": '--speculative-config \'{"rejection_sample_method": "synthetic"}\''},
+    ],
+)
 def test_a_launch_that_simulates_acceptance_is_never_refused_and_spends_no_boot(server, tmp_path, launch):
     """Its outputs are not the model's own, and two processes disagree whatever the tree: the check refuses
     nothing there, as MB records short-prompt answers only on AgentX, and no second boot is spent."""
     port, state = server
     session, i1 = _iteration(tmp_path, port)
     booted: list = []
-    rec = sp.check_keep({"port": port, **launch}, session, i1, relaunch=lambda: booted.append(1) or True,
-                        probe_seconds=lambda: 60)
+    rec = sp.check_keep(
+        {"port": port, **launch}, session, i1, relaunch=lambda: booted.append(1) or True, probe_seconds=lambda: 60
+    )
     assert rec["verdict"] == "not_run" and booted == [], rec
     assert "simulates speculative acceptance" in rec["reason"]
     assert not (session / "short_prompts" / "floor.json").exists(), "no floor from a noisy launch"
@@ -207,26 +215,33 @@ def test_a_launch_that_simulates_acceptance_is_never_refused_and_spends_no_boot(
 
 # ── the second process must be a second process ───────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("where", ["a named container", "the agent's own server on the host"])
-def test_a_relaunch_that_cannot_stop_the_first_server_gives_no_verdict_and_boots_nothing(server, tmp_path,
-                                                                                          monkeypatch, where):
+def test_a_relaunch_that_cannot_stop_the_first_server_gives_no_verdict_and_boots_nothing(
+    server, tmp_path, monkeypatch, where
+):
     """In a named container, and for a server the agent started, Arbor has no PID file of the server: its stop
     stops nothing, the first server keeps the port, and it answers the health wait for the second. The check then
     asked the same warm process twice and booked the difference as the change's defect. It must give no verdict
     (the KEEP stands), and spend no boot on a launch that cannot take the port."""
     from arbor.policy import claude_loop
+
     port, state = server
     session = tmp_path / "s"
-    config = {"port": port, "session_root": str(session),
-              **({"docker_container": "c1"} if where == "a named container" else {})}
+    config = {
+        "port": port,
+        "session_root": str(session),
+        **({"docker_container": "c1"} if where == "a named container" else {}),
+    }
     session, i1 = _iteration(tmp_path, port, "iter_1")
     assert sp.check_keep(config, session, i1, relaunch=lambda: True, probe_seconds=lambda: 60)["verdict"] == "floor"
     boots = []
     monkeypatch.setattr(claude_loop.restarts, "_start_server", lambda config, extra_env=None: boots.append(1) or 4242)
     session, i2 = _iteration(tmp_path, port, "iter_2")
-    state["corrupt_first"] = {p["tokens"][0] for p in json.loads(
-        (session / "short_prompts" / "prompts.json").read_text())["prompts"]}     # the warm process, asked again
-    rec = sp.check_keep(config, session, i2, relaunch=lambda: claude_loop._relaunch_own_server(config),
-                        probe_seconds=lambda: 60)
+    state["corrupt_first"] = {
+        p["tokens"][0] for p in json.loads((session / "short_prompts" / "prompts.json").read_text())["prompts"]
+    }  # the warm process, asked again
+    rec = sp.check_keep(
+        config, session, i2, relaunch=lambda: claude_loop._relaunch_own_server(config), probe_seconds=lambda: 60
+    )
     assert rec["verdict"] == "not_run", rec
     assert "first server still answers" in rec["reason"] and boots == []
     assert not (i2 / "short_prompts_2.json").exists()
@@ -237,19 +252,31 @@ def test_a_relaunch_whose_first_server_went_down_boots_the_second(server, tmp_pa
     second process is probed as before."""
     from arbor.execute import preflight
     from arbor.policy import claude_loop
+
     port, _ = server
     config = {"port": port, "session_root": str(tmp_path / "s")}
     down, boots = [True], []
     monkeypatch.setattr(preflight, "stop_own_server", lambda pid_file, timeout=120: {"status": "stopped"})
     real_curl = claude_loop._curl
-    monkeypatch.setattr(claude_loop.restarts, "_curl", lambda config, args, timeout, **kw: (
-        type("R", (), {"returncode": 7})() if down[0] else real_curl(config, args, timeout, **kw)))
-    monkeypatch.setattr(claude_loop.server, "_curl", lambda config, args, timeout, **kw: (
-        type("R", (), {"returncode": 7})() if down[0] else real_curl(config, args, timeout, **kw)))
+    monkeypatch.setattr(
+        claude_loop.restarts,
+        "_curl",
+        lambda config, args, timeout, **kw: (
+            type("R", (), {"returncode": 7})() if down[0] else real_curl(config, args, timeout, **kw)
+        ),
+    )
+    monkeypatch.setattr(
+        claude_loop.server,
+        "_curl",
+        lambda config, args, timeout, **kw: (
+            type("R", (), {"returncode": 7})() if down[0] else real_curl(config, args, timeout, **kw)
+        ),
+    )
 
     def start(config, extra_env=None):
         boots.append(1)
         down[0] = False
         return 4242
+
     monkeypatch.setattr(claude_loop.restarts, "_start_server", start)
     assert claude_loop._relaunch_own_server(config) is True and boots == [1]

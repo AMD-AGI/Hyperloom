@@ -59,10 +59,15 @@ CHAPTER_NAMES: tuple[str, ...] = tuple(name for name, _ in CHAPTERS)
 #: The events a ``trigger`` skill or a callback can be registered for, each with when Arbor fires it. Every one fires.
 EVENTS: tuple[tuple[str, str], ...] = (
     ("session_start", "a command's start is set up: once for each command (each command of a split run)"),
-    ("review_decided", "the review gate's decision is read, approved or rejected: a new session's start, before "
-                       "session_start"),
-    ("map_set", "the map turns active (a dossier pass exits mapped); a set map waits first for a profile of the served "
-                "config, which a host's component.profile stands for at the root (`profile_before_map`)"),
+    (
+        "review_decided",
+        "the review gate's decision is read, approved or rejected: a new session's start, before session_start",
+    ),
+    (
+        "map_set",
+        "the map turns active (a dossier pass exits mapped); a set map waits first for a profile of the served "
+        "config, which a host's component.profile stands for at the root (`profile_before_map`)",
+    ),
     ("map_exhausted", "a map round closes every direction: its round-end A/B, or the dossier update round, follows"),
     ("iteration_start", "an iteration begins"),
     ("keep", "a KEEP decision"),
@@ -75,8 +80,11 @@ EVENTS: tuple[tuple[str, str], ...] = (
     ("stretch_end", "a worker's stretch ends: its report is written (arbor/launcher/worker.py)"),
     ("message", "a message in the inbox answered: applied, refused, expired or pending (arbor/records/inbox.py)"),
     ("repin", "a person pinned the session's moved validators again, between two commands (arbor/cli/repin.py)"),
-    ("end", "a command's end, after its exit record: once for every start that fired session_start, its outcome "
-            "saying whether the campaign ended"),
+    (
+        "end",
+        "a command's end, after its exit record: once for every start that fired session_start, its outcome "
+        "saying whether the campaign ended",
+    ),
 )
 EVENT_NAMES: tuple[str, ...] = tuple(name for name, _ in EVENTS)
 #: Events named before arbor.host 2.11 that never fired, and why each went. For one release a callback or a trigger
@@ -93,34 +101,66 @@ _DECIDED = {"change": "the iteration's change, in the agent's words", "metric": 
 #: then.
 EVENT_FIELDS: dict[str, dict[str, str]] = {
     "session_start": {
-        "mode": "standalone or component", "arbor": "the Arbor that started: {version, commit}",
+        "mode": "standalone or component",
+        "arbor": "the Arbor that started: {version, commit}",
         "interface": "the host contract this Arbor speaks, arbor.host/2.N",
         "host_interface": "when a host declared one (component.interface): the contract it said it speaks",
-        "interface_warning": "when this Arbor does not serve that contract: why (a warning, never a refusal)"},
-    "review_decided": {"decision": "approved or rejected", "by": "who decided, as review.json says",
-                       "decided_at": "when, ISO 8601: one event per decision", "note": "when the reviewer wrote one"},
-    "map_exhausted": {"map_round": "the round whose every direction closed",
-                      "phase": "the map's phase now: verifying (its round-end A/B runs) or updating (the dossier "
-                               "update round begins)"},
+        "interface_warning": "when this Arbor does not serve that contract: why (a warning, never a refusal)",
+    },
+    "review_decided": {
+        "decision": "approved or rejected",
+        "by": "who decided, as review.json says",
+        "decided_at": "when, ISO 8601: one event per decision",
+        "note": "when the reviewer wrote one",
+    },
+    "map_exhausted": {
+        "map_round": "the round whose every direction closed",
+        "phase": "the map's phase now: verifying (its round-end A/B runs) or updating (the dossier "
+        "update round begins)",
+    },
     "iteration_start": {},
-    "keep": dict(_DECIDED), "revert": dict(_DECIDED), "probe": dict(_DECIDED), "invalid": dict(_DECIDED),
+    "keep": dict(_DECIDED),
+    "revert": dict(_DECIDED),
+    "probe": dict(_DECIDED),
+    "invalid": dict(_DECIDED),
     "agent_failed": {"reason": "why the agent's turn failed"},
     "map_set": {"map_round": "the map's round", "open": "the ids of its open directions"},
-    "round_end": {"outcome": "next (the A/B confirmed the round: the next starts), stop (STOP written for a person), "
-                             "handoff or exit (too little time left for the A/B)"},
-    "deadline_near": {"deadline": "the host's deadline, ISO 8601", "estimate_s": "the iteration's estimated seconds",
-                      "ends": "when the iteration is estimated to end, ISO 8601"},
-    "stretch_end": {"order": "the work order's id", "ended": "why the worker's stretch ended",
-                    "report": "the worker report's path", "first": "the stretch's first iteration"},
-    "message": {"id": "the message's id", "message": "its kind", "status": "applied, refused, expired or pending",
-                "why": "when it says: why it was refused, or what applying it did",
-                "from": "when the message said who"},
-    "repin": {"files": "each file pinned again: [its pinned digest, its digest now]", "reason": "why, as given",
-              "by": "who", "left": "the pinned files still moved (the run stays stopped)",
-              "set_aside": "the name a moved validator's ABORTED.md was given, or null"},
-    "end": {"reason": "the exit record's reason", "detail": "the record's detail, or \"\"",
-            "code": "the code the command exits with", "outcome": "the end's outcome (the contract's `outcomes`)",
-            "resumable": "whether the same command, started again, continues"},
+    "round_end": {
+        "outcome": "next (the A/B confirmed the round: the next starts), stop (STOP written for a person), "
+        "handoff or exit (too little time left for the A/B)"
+    },
+    "deadline_near": {
+        "deadline": "the host's deadline, ISO 8601",
+        "estimate_s": "the iteration's estimated seconds",
+        "ends": "when the iteration is estimated to end, ISO 8601",
+    },
+    "stretch_end": {
+        "order": "the work order's id",
+        "ended": "why the worker's stretch ended",
+        "report": "the worker report's path",
+        "first": "the stretch's first iteration",
+    },
+    "message": {
+        "id": "the message's id",
+        "message": "its kind",
+        "status": "applied, refused, expired or pending",
+        "why": "when it says: why it was refused, or what applying it did",
+        "from": "when the message said who",
+    },
+    "repin": {
+        "files": "each file pinned again: [its pinned digest, its digest now]",
+        "reason": "why, as given",
+        "by": "who",
+        "left": "the pinned files still moved (the run stays stopped)",
+        "set_aside": "the name a moved validator's ABORTED.md was given, or null",
+    },
+    "end": {
+        "reason": "the exit record's reason",
+        "detail": 'the record\'s detail, or ""',
+        "code": "the code the command exits with",
+        "outcome": "the end's outcome (the contract's `outcomes`)",
+        "resumable": "whether the same command, started again, continues",
+    },
 }
 
 #: A skill's three types: a campaign loads runtime skills; development skills are for people working on Arbor;
@@ -175,8 +215,10 @@ def errors(lifecycle: object) -> list[str]:
     if not isinstance(lifecycle, dict):
         return [f"lifecycle must be {{{LOAD}: [skill, ...]}}: {lifecycle!r}"]
     if set(lifecycle) & set(CHAPTER_NAMES):
-        return [f"lifecycle: chapters with run and use lists are gone; list the skills to load, "
-                f"lifecycle: {{{LOAD}: [skill, ...]}}, and each skill's metadata places it"]
+        return [
+            f"lifecycle: chapters with run and use lists are gone; list the skills to load, "
+            f"lifecycle: {{{LOAD}: [skill, ...]}}, and each skill's metadata places it"
+        ]
     found = [f"lifecycle: unknown key {key!r}; it takes only {LOAD}" for key in lifecycle if key != LOAD]
     names = lifecycle.get(LOAD)
     if LOAD not in lifecycle:
@@ -219,8 +261,10 @@ def place(load: list[str] | tuple[str, ...], found: dict) -> tuple[Lifecycle, li
     for chapter, names in run.items():
         ordered[chapter], cycle = _ordered(names, found)
         if cycle:
-            problems.append(f"lifecycle: {chapter}'s run skills {', '.join(cycle)} must each come before another of "
-                            f"them (after and before make a cycle)")
+            problems.append(
+                f"lifecycle: {chapter}'s run skills {', '.join(cycle)} must each come before another of "
+                f"them (after and before make a cycle)"
+            )
     plan = Lifecycle(load=tuple(load), run=ordered, use=_tuples(use), triggers=_tuples(triggers))
     return plan, problems
 
@@ -229,7 +273,7 @@ def _ordered(names: list[str], found: dict) -> tuple[tuple[str, ...], list[str]]
     """``names`` in the order their ``after`` and ``before`` ask, ties in the order given; and the names left in a
     cycle, in the order given (``[]`` when there is none)."""
 
-    first = {name: set() for name in names}          # name -> the names that must come before it
+    first = {name: set() for name in names}  # name -> the names that must come before it
     for name in names:
         meta = found[name].arbor
         first[name] |= {other for other in meta.get("after") or [] if other in first and other != name}
@@ -398,7 +442,7 @@ def plugin_paths(campaign, arbor_root, session_dir) -> list[str]:
     from arbor.lifecycle import conflicts
 
     outside = skillcheck.outside_families(Path(arbor_root))
-    plan = declared(campaign, arbor_root)            # the load list as the session's decisions leave it
+    plan = declared(campaign, arbor_root)  # the load list as the session's decisions leave it
     families = [name.split(":", 1)[0] for name in (plan.load if plan else ()) if ":" in name]
     return conflicts.plugins(arbor_root, session_dir, [f for f in families if f not in outside])
 
@@ -426,8 +470,17 @@ KIND_CHAPTER, KIND_EVENT, KIND_TRIGGER = "chapter", "event", "trigger"
 #: event's error, a trigger skill started or finished, a host's callback called, a launcher's command run to its end
 #: (arbor/measure/commands.py), a plugin's listener told of an event (arbor/plugins.py). Each entry carries ``schema``
 #: (``arbor.event/1``, arbor/interface.py).
-KINDS: tuple[str, ...] = (KIND_CHAPTER, "run", "conflict", KIND_EVENT, "event_error", KIND_TRIGGER, "callback",
-                          "command", "plugin")
+KINDS: tuple[str, ...] = (
+    KIND_CHAPTER,
+    "run",
+    "conflict",
+    KIND_EVENT,
+    "event_error",
+    KIND_TRIGGER,
+    "callback",
+    "command",
+    "plugin",
+)
 #: Beside the journal: the last entry's ``seq`` and the journal's size after it, so the next number needs no count of
 #: the journal's lines. A journal of another size (cut back by a fork, written by an Arbor before ``seq``) is counted.
 SEQ_FILE = "lifecycle.seq"
@@ -452,8 +505,14 @@ def record(session_dir, kind: str, name: str, **detail) -> dict:
         locked = _lock(journal.fileno())
         try:
             seq = _next_seq(path, os.fstat(journal.fileno()).st_size)
-            entry = {"schema": EVENT_SCHEMA, "seq": seq,
-                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind, "name": name, **detail}
+            entry = {
+                "schema": EVENT_SCHEMA,
+                "seq": seq,
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "kind": kind,
+                "name": name,
+                **detail,
+            }
             journal.write(json.dumps(entry) + "\n")
             journal.flush()
             _save_seq(path, seq, os.fstat(journal.fileno()).st_size)
@@ -466,6 +525,7 @@ def record(session_dir, kind: str, name: str, **detail) -> dict:
 def last_seq(session_dir) -> int:
     """The journal's last ``seq``: its line count; 0 for a session with no journal (``arbor status``)."""
     from pathlib import Path
+
     path = Path(session_dir) / JOURNAL
     try:
         size = path.stat().st_size
@@ -486,12 +546,14 @@ def _lock(fd: int) -> bool:
 
 def _unlock(fd: int) -> None:
     import fcntl
+
     fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _next_seq(path, size: int) -> int:
     """The next entry's ``seq``: one past the last, from ``SEQ_FILE`` when it was written at this size, else counted."""
     import json
+
     side = path.with_name(SEQ_FILE)
     try:
         rec = json.loads(side.read_text(encoding=_UTF8))
@@ -509,13 +571,14 @@ def _next_seq(path, size: int) -> int:
 def _save_seq(path, seq: int, size: int) -> None:
     import json
     import os
+
     side = path.with_name(SEQ_FILE)
     tmp = side.with_name(f".{SEQ_FILE}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps({"seq": seq, "size": size}) + "\n", encoding=_UTF8)
         os.replace(tmp, side)
     except OSError:
-        pass        # the next entry counts the journal instead
+        pass  # the next entry counts the journal instead
 
 
 def last(session_dir, kind: str, name: str | None = None) -> dict | None:

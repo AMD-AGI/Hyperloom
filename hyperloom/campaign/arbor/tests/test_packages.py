@@ -21,8 +21,11 @@ from arbor.execute.workspace import HOST
 
 
 def _sums(d: Path) -> dict[str, str]:
-    return packages._sums(subprocess.run(["bash", "-c", f"cd {d} && {packages.PY_SUMS}"],
-                                         capture_output=True, text=True, check=True).stdout)
+    return packages._sums(
+        subprocess.run(
+            ["bash", "-c", f"cd {d} && {packages.PY_SUMS}"], capture_output=True, text=True, check=True
+        ).stdout
+    )
 
 
 @pytest.fixture
@@ -39,12 +42,15 @@ def world(tmp_path: Path):
     ws.mkdir()
     session = tmp_path / "session"
     session.mkdir()
-    config = {"workspace_root": str(ws), "editable_packages": [
-        {"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(live), "rebuild": None}]}
+    config = {
+        "workspace_root": str(ws),
+        "editable_packages": [{"name": "vllm", "path": str(ws)}, {"name": "aiter", "path": str(live), "rebuild": None}],
+    }
 
     def pristine(path: str) -> dict[str, str]:
         assert path == str(live)
         return _sums(image)
+
     return image, live, session, config, pristine
 
 
@@ -54,7 +60,7 @@ def test_capture_lists_what_differs_from_the_image(world):
     (live / "fused_moe.py").write_text("def get_2stage_cfgs(): return 'fused-quant + v2 layout'\n")
     (live / "flydsl_extra.py").write_text("KERNELS = []\n")
     m = packages.capture(HOST, config, session, pristine)
-    assert list(m) == ["aiter"]                          # the workspace is landed.patch's
+    assert list(m) == ["aiter"]  # the workspace is landed.patch's
     a = m["aiter"]
     assert sorted(a["files"]) == ["./flydsl_extra.py", "./fused_moe.py"] and a["added"] == ["./flydsl_extra.py"]
     assert json.loads((session / packages.MANIFEST).read_text()) == m
@@ -92,11 +98,15 @@ def test_restore_puts_back_what_the_container_lost(world, capsys):
 
 def test_nothing_to_capture(world, tmp_path: Path):
     image, live, session, config, pristine = world
-    assert packages.capture(HOST, {"workspace_root": "/w", "editable_packages": [{"name": "vllm", "path": "/w"}]},
-                            session, pristine) == {}
-    assert packages.capture(HOST, config, session) == {}           # no image to compare with here
+    assert (
+        packages.capture(
+            HOST, {"workspace_root": "/w", "editable_packages": [{"name": "vllm", "path": "/w"}]}, session, pristine
+        )
+        == {}
+    )
+    assert packages.capture(HOST, config, session) == {}  # no image to compare with here
     assert not (session / packages.MANIFEST).exists()
-    m = packages.capture(HOST, config, session, pristine)          # an AITER the KEEP never touched
+    m = packages.capture(HOST, config, session, pristine)  # an AITER the KEEP never touched
     assert m["aiter"]["files"] == {} and packages.restore(HOST, session) == {}
 
 
@@ -112,8 +122,9 @@ def test_a_restore_that_cannot_land_fails(world, capsys):
 
 def test_the_bar_counts_the_capture_as_landed_work():
     import importlib.util
+
     root = Path(__file__).resolve().parents[2]
-    f = next(iter(sorted(root.glob("scripts/*/rebase_bar.py"))), None)   # an internal campaign script
+    f = next(iter(sorted(root.glob("scripts/*/rebase_bar.py"))), None)  # an internal campaign script
     if f is None:
         pytest.skip("rebase_bar.py is not in this checkout")
     spec = importlib.util.spec_from_file_location("rebase_bar", f)
@@ -129,8 +140,12 @@ def test_a_capture_in_a_later_container_carries_on_a_table_kept_in_an_earlier_on
     image, live, session, config, pristine = world
 
     def git(*args):
-        return subprocess.run(["git", "-C", str(live), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                              capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(
+            ["git", "-C", str(live), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
 
     def baseline():
         shutil.rmtree(live / ".git", ignore_errors=True)

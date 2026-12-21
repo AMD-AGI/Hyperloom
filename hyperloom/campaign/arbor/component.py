@@ -340,9 +340,28 @@ _logger = logging.getLogger(__name__)
 # a host reads this tuple from the file's text, without importing Arbor, to learn which keys this Arbor takes before
 # it starts a run, and it reads string literals alone. A key written as a name is a key that host does not see, and
 # it then refuses to start (arbor/tests/test_host_reads_text.py holds it).
-BLOCK_KEYS = ("host", "deadline", "seconds", "notes", "bench_command", "outbox", "phase_minutes",
-              "root", "plan", "stop_at", "profile", "review", "callbacks", "base_launch", "entrypoint", "bench_read",
-              "interface", "critic", "handoff", "keeps")
+BLOCK_KEYS = (
+    "host",
+    "deadline",
+    "seconds",
+    "notes",
+    "bench_command",
+    "outbox",
+    "phase_minutes",
+    "root",
+    "plan",
+    "stop_at",
+    "profile",
+    "review",
+    "callbacks",
+    "base_launch",
+    "entrypoint",
+    "bench_read",
+    "interface",
+    "critic",
+    "handoff",
+    "keeps",
+)
 
 
 def _key_errors(raw: dict) -> list[str]:
@@ -370,8 +389,7 @@ def _measure_errors(raw: dict) -> list[str]:
                 if k not in PHASE_MINUTES:
                     errors.append(f"component.phase_minutes.{k} is not a phase ({', '.join(PHASE_MINUTES)})")
                 elif not (_positive(v) or (v == -1 and not isinstance(v, bool))):
-                    errors.append(f"component.phase_minutes.{k} must be a positive number of minutes, or -1 for "
-                                  f"no cap")
+                    errors.append(f"component.phase_minutes.{k} must be a positive number of minutes, or -1 for no cap")
     return errors
 
 
@@ -391,10 +409,16 @@ def config_errors(config) -> list[str]:
         return top
     raw = config.get("component", {})
     if not isinstance(raw, dict):
-        return top + [f"\"component\" must be an object, not {type(raw).__name__}"]
+        return top + [f'"component" must be an object, not {type(raw).__name__}']
     # Each family's lines, in the order a host has always read them.
-    return [*top, *_key_errors(raw), *_choice_errors(raw), *_given_errors(config, raw), *_time_errors(config, raw),
-            *_measure_errors(raw)]
+    return [
+        *top,
+        *_key_errors(raw),
+        *_choice_errors(raw),
+        *_given_errors(config, raw),
+        *_time_errors(config, raw),
+        *_measure_errors(raw),
+    ]
 
 
 def refusals(config, env=None, session_dir=None) -> list[str]:
@@ -411,6 +435,7 @@ def refusals(config, env=None, session_dir=None) -> list[str]:
     out = config_errors(config)
     # A redacted server_env value ({"sha256": ...}): Arbor's environment must hold the value (arbor/secret_env.py).
     from arbor import secret_env
+
     out += [r for r in secret_env.refusals(config, env) if r not in out]
     mode = mode_of(config)
     if mode == COMPONENT and isinstance(config.get("component", {}), dict):
@@ -424,6 +449,7 @@ def refusals(config, env=None, session_dir=None) -> list[str]:
         # host's own file, and a read of something a host hands over stays no deeper than it ran.
         if b.get("base_launch") is not None:
             from arbor import base_launch
+
             if not base_launch.errors(b["base_launch"]):
                 out += base_launch.check(config)[1]
     if session_dir and mode in MODES:
@@ -442,6 +468,7 @@ def exit_record(session_dir, reason: str, ended: Ended | None = None) -> dict:
     (arbor/interface.py): ``code`` is what the process exits with, a standalone run's where it
     differs. A standalone run also ends ``handed_off`` (a rolling chunk's hand-off)."""
     from arbor import interface
+
     ended = Ended() if ended is None else ended
     hosted = ended.hosted
     if reason not in REASONS and (hosted or reason not in interface.STANDALONE_REASONS):
@@ -457,6 +484,7 @@ def exit_record(session_dir, reason: str, ended: Ended | None = None) -> dict:
     # The catch-all for the session's metrics (arbor/records/row_metrics.py): a row booked by a path that did not write it
     # itself is written here, at the command's end. It never raises.
     from arbor.records import row_metrics
+
     row_metrics.emit_rows(session)
     for name in (EXIT_RECORD, *((EXIT_FILE,) if hosted else ())):
         try:
@@ -473,7 +501,7 @@ def exit_record(session_dir, reason: str, ended: Ended | None = None) -> dict:
     # columns and its provenance.
     say("exit " + json.dumps({k: v for k, v in rec.items() if k not in _UNLOGGED}))
     if _heartbeat is not None:
-        _heartbeat.mark("exit", reason=reason)     # no deadline: SIGTERM's own watchdog bounds the way out
+        _heartbeat.mark("exit", reason=reason)  # no deadline: SIGTERM's own watchdog bounds the way out
     return rec
 
 
@@ -498,25 +526,38 @@ def stuck(session_dir, was: dict) -> None:
     Our own server's group gets SIGTERM, and ``iter_N/stuck.json`` says what was stuck, which the next start cites when
     it books the iteration NOT MEASURED (arbor/master/ ``_book_unfinished``). It runs on the heartbeat's thread while
     the loop is stuck: nothing here waits on the loop, and the process is gone within STUCK_EXIT_S whatever blocks."""
-    end = EXIT                     # bound now: the hard exit below ends the process this call was asked to end
+    end = EXIT  # bound now: the hard exit below ends the process this call was asked to end
     hard = threading.Timer(STUCK_EXIT_S, end, args=(EXIT_STUCK,))
     hard.daemon = True
     hard.start()
     name, n = was.get("phase"), was.get("iteration")
-    why = (f"the {name} phase ran past its deadline: it started {iso(was.get('phase_started'))}, and its cap plus "
-           f"{PHASE_GRACE_S // _MINUTE_S} min ended {iso(was.get('phase_deadline'))}")
+    why = (
+        f"the {name} phase ran past its deadline: it started {iso(was.get('phase_started'))}, and its cap plus "
+        f"{PHASE_GRACE_S // _MINUTE_S} min ended {iso(was.get('phase_deadline'))}"
+    )
     numbered = isinstance(n, int) and not isinstance(n, bool)
-    _raw_log(f"stuck: {why}. Ending the run (exit {EXIT_STUCK}), as a crash: start the same command again"
-             + (f"; that start books iteration {n} NOT MEASURED" if numbered else ""), prefix="")
+    _raw_log(
+        f"stuck: {why}. Ending the run (exit {EXIT_STUCK}), as a crash: start the same command again"
+        + (f"; that start books iteration {n} NOT MEASURED" if numbered else ""),
+        prefix="",
+    )
     if numbered:
         try:
-            _write_json(Path(session_dir) / f"iter_{n}" / STUCK_FILE,
-                        {"phase": name, "phase_started": was.get("phase_started"),
-                         "phase_deadline": was.get("phase_deadline"), "ts": iso(time.time()), "why": why})
+            _write_json(
+                Path(session_dir) / f"iter_{n}" / STUCK_FILE,
+                {
+                    "phase": name,
+                    "phase_started": was.get("phase_started"),
+                    "phase_deadline": was.get("phase_deadline"),
+                    "ts": iso(time.time()),
+                    "why": why,
+                },
+            )
         except OSError:
             pass
     try:
         from arbor.execute import preflight
+
         preflight.signal_own_server(server_paths(session_dir)[0])
     except Exception as exc:  # noqa: BLE001 - the exit comes all the same; no logger in a watchdog's last step
         _raw_log(f"could not signal our server: {exc}", prefix="", exc_info=exc)
@@ -528,8 +569,9 @@ def guard_of(held: dict) -> "Stoppable | None":
     return held.get("comp") or held.get("standalone")
 
 
-def phase_seconds(config, phase_name: str, session_dir=None, now: float | None = None,
-                  floor_minutes: float | None = None) -> float | None:
+def phase_seconds(
+    config, phase_name: str, session_dir=None, now: float | None = None, floor_minutes: float | None = None
+) -> float | None:
     """The phase's timeout: min(its cap, seconds left before the deadline less the margin).
 
     None in standalone, where phases have no timeout. Zero or less: no time is left. A cap of -1 (the host's, or a
@@ -543,14 +585,16 @@ def phase_seconds(config, phase_name: str, session_dir=None, now: float | None =
     return min(cap, left)
 
 
-def _phase_bounds(config, phase_name: str, session_dir, now: float | None,
-                  floor_minutes: float | None) -> tuple[float, float | None]:
+def _phase_bounds(
+    config, phase_name: str, session_dir, now: float | None, floor_minutes: float | None
+) -> tuple[float, float | None]:
     """A component phase's two bounds, in seconds: its own cap (infinite for none), and the time left before the
     host's binding time bound, the earlier of the deadline and the hand-off time (``bound_of``), less the margin
     (None without either)."""
     given = block(config).get("phase_minutes") or {}
-    minutes = _capped_minutes(given if isinstance(given, dict) else {}, phase_name,
-                              default_minutes(config, phase_name), floor_minutes)
+    minutes = _capped_minutes(
+        given if isinstance(given, dict) else {}, phase_name, default_minutes(config, phase_name), floor_minutes
+    )
     cap = _NO_END if minutes is None else minutes * _MINUTE_S
     dl, _name = bound_of(session_dir if session_dir is not None else session_root(config))
     if dl is None:
@@ -559,8 +603,9 @@ def _phase_bounds(config, phase_name: str, session_dir, now: float | None,
     return cap, dl - DEADLINE_MARGIN_S - now
 
 
-def deadline_bound(config, phase_name: str, session_dir=None, now: float | None = None,
-                   floor_minutes: float | None = None) -> bool:
+def deadline_bound(
+    config, phase_name: str, session_dir=None, now: float | None = None, floor_minutes: float | None = None
+) -> bool:
     """True when the deadline, not the phase's own cap, is what bounds the phase now (``phase_seconds``). A phase the
     deadline cut says nothing about the change or about the harness: it is booked as a deliberate stop is, and holds
     the not-measured streak. Never standalone, where no deadline bounds a phase."""
@@ -570,8 +615,9 @@ def deadline_bound(config, phase_name: str, session_dir=None, now: float | None 
     return left is not None and left < cap
 
 
-def bound_name(config, phase_name: str, session_dir=None, now: float | None = None,
-               floor_minutes: float | None = None) -> str | None:
+def bound_name(
+    config, phase_name: str, session_dir=None, now: float | None = None, floor_minutes: float | None = None
+) -> str | None:
     """Which of a host's time bounds, not the phase's own cap, bounds the phase now: ``deadline`` or ``handoff``.
     None when the phase's own cap does, and standalone. ``deadline_bound`` is true for either."""
     if not deadline_bound(config, phase_name, session_dir, now, floor_minutes):
@@ -579,8 +625,9 @@ def bound_name(config, phase_name: str, session_dir=None, now: float | None = No
     return bound_of(session_dir if session_dir is not None else session_root(config))[1]
 
 
-def turn_seconds(config, phase_name: str, session_dir=None, now: float | None = None,
-                 floor_minutes: float | None = None) -> float | None:
+def turn_seconds(
+    config, phase_name: str, session_dir=None, now: float | None = None, floor_minutes: float | None = None
+) -> float | None:
     """An agent turn's timeout: component mode's ``phase_seconds``; standalone, ``STANDALONE_TURN_MINUTES`` or the
     config's ``phase_minutes``, never under a pack's declared length (``floor_minutes``). None for no cap: -1 (or 0
     standalone)."""
@@ -610,22 +657,27 @@ def agent_turn_warnings(config, env=None) -> list[str]:
         return []
     backend = other_agent_backend(env)
     if backend:
-        return [f"agent_turn_minutes is {minutes:g}, and ARBOR_AGENT_BACKEND is {backend}: the key bounds the "
-                f"default agent backend's turns only. No turn of this run is ended at it, the agent's prompt says "
-                f"nothing of it, and a note waits for the iteration's end, as without the key"]
+        return [
+            f"agent_turn_minutes is {minutes:g}, and ARBOR_AGENT_BACKEND is {backend}: the key bounds the "
+            f"default agent backend's turns only. No turn of this run is ended at it, the agent's prompt says "
+            f"nothing of it, and a note waits for the iteration's end, as without the key"
+        ]
     config = getattr(config, _CONFIG_ATTR, config) or {}
     try:
         cap = phase_cap_s(config, _AGENT_PHASE) if is_component(config) else turn_seconds(config, _AGENT_PHASE)
-    except (TypeError, ValueError, AttributeError):      # a block ``config_errors`` refuses: that is said there
+    except (TypeError, ValueError, AttributeError):  # a block ``config_errors`` refuses: that is said there
         return []
     if cap is not None and minutes * _MINUTE_S >= cap:
-        return [f"agent_turn_minutes is {minutes:g}, at or above the agent phase's cap of {cap / _MINUTE_S:g} min "
-                f"(`{'component.' if is_component(config) else ''}phase_minutes.agent`, or its default): the cap "
-                f"cuts the iteration first, so no turn is ended at the key's bound and a note waits as without it"]
+        return [
+            f"agent_turn_minutes is {minutes:g}, at or above the agent phase's cap of {cap / _MINUTE_S:g} min "
+            f"(`{'component.' if is_component(config) else ''}phase_minutes.agent`, or its default): the cap "
+            f"cuts the iteration first, so no turn is ended at the key's bound and a note waits as without it"
+        ]
     return []
 
 
 # ── the agent's time ───────────────────────────────────────────────────────────
+
 
 def turn_block(config, session_dir=None, now: float | None = None) -> str:
     """The main agent's time this turn: its phase cap and what is left before the deadline.
@@ -658,7 +710,7 @@ def bench_read_errors(raw, command) -> list[str]:
     metric keys to dotted paths. ``require``, optional, maps dotted paths to the scalar each must equal (a round the
     client did not complete keeps its numbers: ``{"run_status": "completed", "agentx.stopped_by_threshold": false}``)."""
     if not isinstance(raw, dict):
-        return ["component.bench_read must be an object: {\"file\": ..., \"keys\": {metric: path}}"]
+        return ['component.bench_read must be an object: {"file": ..., "keys": {metric: path}}']
     errors = []
     if not isinstance(command, str) or not command.strip():
         errors.append("component.bench_read needs component.bench_command: it reads that command's report")
@@ -668,8 +720,10 @@ def bench_read_errors(raw, command) -> list[str]:
     if _bench_keys_wrong(raw.get("keys")):
         errors.append("component.bench_read.keys must map each metric key to a dotted path in the file")
     if _bench_require_wrong(raw.get("require", {})):
-        errors.append("component.bench_read.require must map dotted paths to the value each must equal "
-                      "(a string, a number, true, false or null)")
+        errors.append(
+            "component.bench_read.require must map dotted paths to the value each must equal "
+            "(a string, a number, true, false or null)"
+        )
     unknown = set(raw) - {"file", "keys", "require"}
     if unknown:
         errors.append(f"component.bench_read has unknown key(s) {sorted(unknown)}")
@@ -685,6 +739,7 @@ def bench_read(config) -> dict | None:
 
 
 # ── the driver's side ──────────────────────────────────────────────────────────
+
 
 class Terminated(BaseException):
     """The host sent SIGTERM. A BaseException, so no `except Exception` on the way out
@@ -715,13 +770,13 @@ class Stoppable:
         self.session = Path(session_dir)
         self.deadline: float | None = None
         self.heartbeat: Heartbeat | None = None
-        self.iteration: int | None = None       # the iteration in flight
+        self.iteration: int | None = None  # the iteration in flight
         self.iteration_started: float | None = None
-        self.record: dict | None = None         # the exit record, once written: ``finish`` or ``terminated``
+        self.record: dict | None = None  # the exit record, once written: ``finish`` or ``terminated``
         # After SIGTERM the process ends this soon whatever happens (None: never; tests).
         self.exit_after: float | None = SIGTERM_EXIT_S
         self._terminating = False
-        self._signalled: int | None = None      # our server's group, once SIGTERM reached it
+        self._signalled: int | None = None  # our server's group, once SIGTERM reached it
         self._prev_handler = None
         self._watchdog: threading.Timer | None = None
 
@@ -736,11 +791,12 @@ class Stoppable:
     def _start_heartbeat(self, interval: float = HEARTBEAT_S) -> None:
         """The heartbeat and its phase watchdog, one per process, and SIGTERM's handler."""
         global _heartbeat
-        provenance()        # read now: the exit record a SIGTERM handler writes must not wait on git
+        provenance()  # read now: the exit record a SIGTERM handler writes must not wait on git
         from arbor import interface
-        interface.end_of(_SIGTERM)     # and the exit table, with what it imports
+
+        interface.end_of(_SIGTERM)  # and the exit table, with what it imports
         if _heartbeat is not None:
-            _heartbeat.stop()           # one per process: the other mode's, before a review changed it
+            _heartbeat.stop()  # one per process: the other mode's, before a review changed it
         session = self.session
         self.heartbeat = Heartbeat(session, interval, on_stuck=lambda was: stuck(session, was)).start()
         _heartbeat = self.heartbeat
@@ -748,14 +804,18 @@ class Stoppable:
             self._prev_handler = signal.signal(signal.SIGTERM, self._on_sigterm)
 
     def _record(self, reason: str, iteration=None, detail: str = "", say=None, book: bool = True) -> dict:
-        return exit_record(self.session, reason, Ended(iteration=iteration, deadline=self.deadline, detail=detail,
-                                                       say=say, hosted=self.hosted, book=book))
+        return exit_record(
+            self.session,
+            reason,
+            Ended(iteration=iteration, deadline=self.deadline, detail=detail, say=say, hosted=self.hosted, book=book),
+        )
 
     def _stop_server(self, timeout: float) -> dict:
         """Our own server; ``{"status": ...}``. On "@host", by the process group in its PID file. In a named
         container (a standalone run's, or a host's since ``arbor.host`` 2.33) there is no PID file: the container's
         servers get SIGTERM, with no wait for their memory, and the next start's launch clears what is left."""
         from arbor.execute import preflight
+
         container = str((getattr(self, _CONFIG_ATTR, None) or {}).get("docker_container") or "")
         if container and container != HOST:
             try:
@@ -813,18 +873,22 @@ class Stoppable:
             return
         self._terminating = True
         if self.record is not None:
-            _raw_log(f"SIGTERM from {self.stopper} after the run's end ({self.record['reason']}): its record stands; "
-                     f"exiting {self.record['code']}")
+            _raw_log(
+                f"SIGTERM from {self.stopper} after the run's end ({self.record['reason']}): its record stands; "
+                f"exiting {self.record['code']}"
+            )
             self._arm(self.record["code"])
             return
-        _raw_log(f"SIGTERM from {self.stopper}: stopping our own server, recording the iteration as "
-                 "not measured, exiting 0")
+        _raw_log(
+            f"SIGTERM from {self.stopper}: stopping our own server, recording the iteration as not measured, exiting 0"
+        )
         try:
-            self._record(_SIGTERM, iteration=self.iteration, say=_raw_log, book=False)   # a handler books nothing
+            self._record(_SIGTERM, iteration=self.iteration, say=_raw_log, book=False)  # a handler books nothing
         except Exception as exc:  # noqa: BLE001 - the stop goes on; no logger in a signal handler
             _raw_log(f"could not write the exit record: {exc}", exc_info=exc)
         try:
             from arbor.execute import preflight
+
             self._signalled = preflight.signal_own_server(server_paths(self.session)[0])
         except Exception as exc:  # noqa: BLE001 - the stop goes on; no logger in a signal handler
             _raw_log(f"could not signal our server: {exc}", exc_info=exc)
@@ -846,6 +910,7 @@ class Stoppable:
         state_path = self.session / _SESSION_FILE
         try:
             from arbor.state import CampaignState, Recorded
+
             state = CampaignState.load(state_path)
             if state.iteration >= self.iteration:
                 return
@@ -854,17 +919,23 @@ class Stoppable:
             held = state.invalid_streak
             # A deliberate stop (arbor/outcome.py): nothing about the change, and its claim says a candidate was
             # committed.
-            out = _outcome.classify(_outcome.Obs("measure" if claim else "propose", _outcome.STOPPED,
-                                                 candidate=bool(claim)))
+            out = _outcome.classify(
+                _outcome.Obs("measure" if claim else "propose", _outcome.STOPPED, candidate=bool(claim))
+            )
             state.iteration_notes.update(cause=out.cause, by=out.by)
-            state.record_invalid(Recorded(
-                iteration=self.iteration,
-                change=str(claim.get("change") or f"iteration {self.iteration} (stopped by {self.stopper})"),
-                tier=state.tier, reason=f"SIGTERM from {self.stopper}: the iteration did not finish",
-                claim_class=str(claim.get("claim_class") or "B"), findings=[],
-                no_candidate=out.verdict == _outcome.NO_CANDIDATE))
+            state.record_invalid(
+                Recorded(
+                    iteration=self.iteration,
+                    change=str(claim.get("change") or f"iteration {self.iteration} (stopped by {self.stopper})"),
+                    tier=state.tier,
+                    reason=f"SIGTERM from {self.stopper}: the iteration did not finish",
+                    claim_class=str(claim.get("claim_class") or "B"),
+                    findings=[],
+                    no_candidate=out.verdict == _outcome.NO_CANDIDATE,
+                )
+            )
             if out.streak == _outcome.HOLD:
-                state.invalid_streak = held     # a deliberate stop holds the unmeasured streak
+                state.invalid_streak = held  # a deliberate stop holds the unmeasured streak
             state.save(state_path)
         except Exception as exc:  # the stop goes on: the next start books what this one could not
             _logger.debug("an iteration cut by a stop could not be recorded as not measured", exc_info=True)
@@ -874,6 +945,7 @@ class Stoppable:
         """How our server ended after SIGTERM: the group the handler signalled, waited for briefly."""
         if self._signalled is not None:
             from arbor.execute import preflight
+
             gone = preflight.wait_group_gone(self._signalled, SIGTERM_SERVER_WAIT_S)
             if gone:
                 server_paths(self.session)[0].unlink(missing_ok=True)
@@ -901,46 +973,70 @@ class Run(Stoppable):
         self.config = getattr(config, _CONFIG_ATTR, config)
         self.clock = clock
         self.heartbeat_s = heartbeat_s
-        self.reason: str | None = None          # the gate's exit reason
+        self.reason: str | None = None  # the gate's exit reason
 
     def start(self, time_budget=None) -> None:
         self.session.mkdir(parents=True, exist_ok=True)
-        clear_ends(self.session)    # a previous run's: this run writes its own exit record
+        clear_ends(self.session)  # a previous run's: this run writes its own exit record
         rec = resolve_deadline(self.config, self.session, self.clock())
         self.deadline = rec["deadline_epoch"]
         seeded = seed_plan(self.config, self.session)
         if seeded:
             log(seeded)
         if self.deadline is None:
-            log(f"run by host {rec['host'] or '(unnamed)'}; no deadline (the host says so): nothing bounds this "
+            log(
+                f"run by host {rec['host'] or '(unnamed)'}; no deadline (the host says so): nothing bounds this "
                 "run but a STOP, a pause, the iteration limit and a job's hand-off time; first start "
-                f"{rec['first_start_iso']}")
+                f"{rec['first_start_iso']}"
+            )
         else:
             left = self.deadline - self.clock()
-            log(f"run by host {rec['host'] or '(unnamed)'}; deadline {rec['deadline']} ({rec['source']}; "
-                f"{left / _MINUTE_S:.0f} min left; first start {rec['first_start_iso']})")
+            log(
+                f"run by host {rec['host'] or '(unnamed)'}; deadline {rec['deadline']} ({rec['source']}; "
+                f"{left / _MINUTE_S:.0f} min left; first start {rec['first_start_iso']})"
+            )
         if rec.get("handoff") is not None:
-            log(f"hand-off time {rec['handoff']} (this job's): no iteration starts that would end after it, and "
-                "the run then ends handed_off; the deadline is the campaign's")
+            log(
+                f"hand-off time {rec['handoff']} (this job's): no iteration starts that would end after it, and "
+                "the run then ends handed_off; the deadline is the campaign's"
+            )
         if time_budget is not None:
-            log(f"time_budget_minutes={time_budget} is ignored: "
-                + ("a host's run reads the host's deadline, and this one has none" if self.deadline is None
-                   else "the deadline is the clock"))
+            log(
+                f"time_budget_minutes={time_budget} is ignored: "
+                + (
+                    "a host's run reads the host's deadline, and this one has none"
+                    if self.deadline is None
+                    else "the deadline is the clock"
+                )
+            )
         uncapped = uncapped_phases(self.config) if self.deadline is None else []
         if uncapped:
-            log(f"WARNING: no cap on the {', '.join(uncapped)} phase (component.phase_minutes -1) and no "
-                "deadline: nothing ends such a turn if it hangs, as in a standalone run with phase_minutes 0")
+            log(
+                f"WARNING: no cap on the {', '.join(uncapped)} phase (component.phase_minutes -1) and no "
+                "deadline: nothing ends such a turn if it hangs, as in a standalone run with phase_minutes 0"
+            )
         if host_gates(self.config):
             log("the target, round ends and the round-end A/B are off: the host gates and merges")
         else:
-            log("the campaign owns its KEEPs (component.keeps): its target and its round ends are read, as in "
-                "a standalone run, within the host's time")
+            log(
+                "the campaign owns its KEEPs (component.keeps): its target and its round ends are read, as in "
+                "a standalone run, within the host's time"
+            )
         self._start_heartbeat(self.heartbeat_s)
 
     def may_start(self, state, kind: str | None = None) -> bool:
-        ok, reason, line = gate(self.session, getattr(state, "lessons", []), self.deadline, self.clock(),
-                                start=NextStart(handoff=handoff_of(self.session), kind=kind,
-                                guess_starts=not host_gates(self.config), config=self.config))
+        ok, reason, line = gate(
+            self.session,
+            getattr(state, "lessons", []),
+            self.deadline,
+            self.clock(),
+            start=NextStart(
+                handoff=handoff_of(self.session),
+                kind=kind,
+                guess_starts=not host_gates(self.config),
+                config=self.config,
+            ),
+        )
         log(line + (" -- starting it" if ok else f" -- exiting ({reason})"))
         self.reason = reason
         return ok

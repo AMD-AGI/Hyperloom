@@ -143,34 +143,40 @@ _DOSSIER_KEEP = "keep"
 #: The contract this client speaks: (major, minor).
 SPEAKS: tuple[int, int] = (2, 95)
 #: The flags of ``arbor run`` that ``arbor check`` takes, each with whether it takes a value.
-CHECK_FLAGS = {"--allow-pack-results": False, "--review-gate": False, "--no-review-gate": False,
-               "--opt-objective": True, "--skill-conflicts": True, "--split": True}
+CHECK_FLAGS = {
+    "--allow-pack-results": False,
+    "--review-gate": False,
+    "--no-review-gate": False,
+    "--opt-objective": True,
+    "--skill-conflicts": True,
+    "--split": True,
+}
 
 #: What the client does, one line each (the contract's ``client``).
 FUNCTIONS: dict[str, str] = {
     "contract": "the contract of the Arbor at hand (`python3 -m arbor interface --json`); another major version is "
-                "refused",
+    "refused",
     "check": "what a start would meet (`arbor check`, with the launch's own flags): arbor.check/1",
     "launch": "check, then start `arbor run` (or master, worker) on a config: a Run; Refused, and nothing started, "
-              "when the check refuses",
+    "when the check refuses",
     "attach": "a Run for a session another process started",
     "Run.events": "the journal's entries after a seq, each with its seq",
     "Run.follow": "the entries as they come: until the launched process has ended, or for an attached run its `end`",
     "Run.send": "a message into the inbox, then its answer, a `message` event: applied, refused or expired (pending "
-                "while it waits for its moment)",
+    "while it waits for its moment)",
     "Run.heartbeat": "heartbeat.json with age_s, loop_age_s, alive, and stuck: the watchdog's phase, or a live run "
-                     "past its phase_deadline",
+    "past its phase_deadline",
     "Run.keeps": "the KEEP snapshots after a number, oldest first, each checked against the one before, back to the "
-                 "root: problems, gap, complete",
+    "root: problems, gap, complete",
     "Run.status": "`arbor status`: where the session is, one object (arbor.status/1)",
     "Run.terminate": "SIGTERM to the launched process: the hard stop, the iteration in flight booked NOT MEASURED",
     "Run.end": "how the command ended, once it has: an ExitInfo (end, code, outcome, resumable, reason, detail)",
     "Run.role_exit": "how a master or worker command ended its side, once it has: a RoleExit (side, outcome, path, "
-                     "next)",
+    "next)",
     "Run.review": "the session's review gate: a Review (status, pending, document, requested_at, decided_at, by, "
-                  "note, changed), or None before the session reaches it",
+    "note, changed), or None before the session reaches it",
     "Run.checkpoint": "the session's latest checkpoint: a Checkpoint (iteration, id, at, session_format, has_tree, "
-                      "tree_error, reason, current), or None when it has none that reads",
+    "tree_error, reason, current), or None when it has none that reads",
     "events": "a session's journal entries after a seq, without a Run",
     "answer": "the last answer to a message, by its id",
     "wait_answer": "the answer that settles a message (applied, refused, expired), waited for",
@@ -182,54 +188,67 @@ FUNCTIONS: dict[str, str] = {
     "review": "a session's review gate (review.json and REVIEW.md), without a Run",
     "checkpoint": "a session's latest checkpoint, as a launcher checks it before it continues from it",
     "restore": "`arbor restore --config C --checkpoint REF --json`: lay a checkpoint into the config's workspace, on "
-               "any node: a Restored (code, ok, done, refused). A refusal is an answer, never an error",
+    "any node: a Restored (code, ok, done, refused). A refusal is an answer, never an error",
     "status": "`arbor status` of a session, or of a config's",
     "slots": "`arbor slots plan|base|prepare|addition` for a launcher that deals: the verb's answer, or `{error, key}` when "
-             "it refuses. A refusal is an answer, never an error",
+    "it refuses. A refusal is an answer, never an error",
     "deal": "`python3 -m arbor.roles deal`: the next order for a free slot written to a file, and the deal line "
-            "(arbor.deal/3), always: its `order` is null when nothing was dealt, and `free`, `held`, `settled` and "
-            "`exhausted` say whether to wait for workers or end the round",
+    "(arbor.deal/3), always: its `order` is null when nothing was dealt, and `free`, `held`, `settled` and "
+    "`exhausted` say whether to wait for workers or end the round",
 }
 
 #: What the client adds to what it reads (the contract's ``client.adds``).
 ADDS: dict[str, dict[str, str]] = {
     "heartbeat": {
-        "age_s": "seconds since the thread wrote it", "loop_age_s": "seconds since the loop itself wrote it",
+        "age_s": "seconds since the thread wrote it",
+        "loop_age_s": "seconds since the loop itself wrote it",
         "alive": "the process runs: as the caller knows it, else a heartbeat written in the last two heartbeat_s by a "
-                 "run that has not ended",
-        "stuck": "the phase watchdog's phase, or a live run past its phase_deadline"},
+        "run that has not ended",
+        "stuck": "the phase watchdog's phase, or a live run past its phase_deadline",
+    },
     "keeps": {
         "dir": "the snapshot's directory",
         "problems": "what is wrong with it: a broken chain, a file missing, a table whose bytes are not its sha256",
         "gap": "snapshots before it failed to be written; their changes are in its change.patch",
-        "complete": "no problem, and nothing left_out"},
+        "complete": "no problem, and nothing left_out",
+    },
     "end": {
         "end": "the exit record's reason; for an end without one, its name in the exit table: stuck, lease_held, "
-               "roll_config, refused or crash",
-        "code": "the code the process exited with, else the record's", "outcome": "the end's outcome",
-        "resumable": "whether the same command, started again, continues", "reason": "the exit record's reason",
-        "detail": "the record's detail", "reasons": "a refusal's reasons", "record": "the file read, or null",
+        "roll_config, refused or crash",
+        "code": "the code the process exited with, else the record's",
+        "outcome": "the end's outcome",
+        "resumable": "whether the same command, started again, continues",
+        "reason": "the exit record's reason",
+        "detail": "the record's detail",
+        "reasons": "a refusal's reasons",
+        "record": "the file read, or null",
         "campaign_ended": "the campaign itself has ended: finished, broken or needs_person",
-        "cause": "what ended a run that stopped itself, or \"\"", "by": "whose fault that is, or \"\"",
+        "cause": 'what ended a run that stopped itself, or ""',
+        "by": 'whose fault that is, or ""',
         "another_node": "true when the run aborted because of its node: the same command continues on another",
         "clearable": "on an aborted end: true when a `clear` message would be accepted (a person puts the cause "
-                     "right, sends it, starts the same command), false when the stop has its own way back; null "
-                     "on any other end",
+        "right, sends it, starts the same command), false when the stop has its own way back; null "
+        "on any other end",
         "handoff": "the exit record's handoff: this start's hand-off time, when its host gave one, else null",
         "intake": "the exit record's intake: {round, deliveries} when a dealt round's intake is pending (give the "
-                  "master the same deliveries file at the next start, before dealing), else null"},
+        "master the same deliveries file at the next start, before dealing), else null",
+    },
     "checkpoint": {
         "file": "the manifest read: checkpoints/NNNN.json",
         "has_tree": "the checkpoint holds the served tree: its `tree` is not null",
         "current": "its iteration is the session's own (session.json): false means do not continue from it by "
-                   "yourself, not an error (a pass's checkpoint failed to write, or the run was killed before it)"},
+        "yourself, not an error (a pass's checkpoint failed to write, or the run was killed before it)",
+    },
     "role_exit": {
         "next": "the command a launcher starts next: `worker` (with `--order` and the record's path) after a master "
-                "that ordered, `master` after a worker that reported, null when the campaign ended"},
+        "that ordered, `master` after a worker that reported, null when the campaign ended"
+    },
     "review": {
         "pending": "a person's decision is still awaited: the status is `pending`",
         "document": "the path of REVIEW.md, the document to show them, when the session has it",
-        "requested_at": "the record's requested_at_iso", "decided_at": "the record's decided_at_iso"},
+        "requested_at": "the record's requested_at_iso",
+        "decided_at": "the record's decided_at_iso",
+    },
 }
 
 
@@ -258,8 +277,10 @@ def _forget_user_settings() -> None:
     package = sys.modules.get(_ARBOR)
     if package is None or not hasattr(package, "forget_user_settings"):
         return
-    if any(name.startswith(f"{_ARBOR}.") and name != __name__ and not name.startswith(f"{__name__}.")
-           for name in sys.modules):
+    if any(
+        name.startswith(f"{_ARBOR}.") and name != __name__ and not name.startswith(f"{__name__}.")
+        for name in sys.modules
+    ):
         return
     package.forget_user_settings()
 
@@ -276,8 +297,11 @@ def _where(arbor=None, python=None) -> tuple[Path, str, str]:
             raise HostError("this copy of arbor.host is not in an Arbor checkout: pass arbor=<the checkout>")
         return here.parent, here.name, python or sys.executable
     root = Path(arbor).resolve()
-    found = [p.name for p in ([root / "arbor"] + sorted(root.iterdir() if root.is_dir() else []))
-             if (p / "__main__.py").is_file() and (p / "interface.py").is_file()]
+    found = [
+        p.name
+        for p in ([root / "arbor"] + sorted(root.iterdir() if root.is_dir() else []))
+        if (p / "__main__.py").is_file() and (p / "interface.py").is_file()
+    ]
     if not found:
         raise HostError(f"no Arbor package under {root}")
     return root, found[0], python or sys.executable
@@ -310,6 +334,7 @@ class _Started:
     """How one of the engine's commands is started, which is also what ``check`` takes by keyword alone: the
     checkout (``arbor``) and the interpreter (``python``) to run, what the command's environment adds to this
     one's (``env``), and its time in seconds (``timeout``)."""
+
     arbor: object = None
     python: object = None
     env: object = None
@@ -322,8 +347,15 @@ def _run(args: list[str], how: _Started | None = None, sub: str = "") -> subproc
     how = _Started() if how is None else how
     root, package, py = _where(how.arbor, how.python)
     try:
-        return subprocess.run([py, "-m", package + sub, *args], cwd=str(root), env=_child_env(how.env, root),
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=how.timeout)
+        return subprocess.run(
+            [py, "-m", package + sub, *args],
+            cwd=str(root),
+            env=_child_env(how.env, root),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=how.timeout,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HostError(f"{package}{sub} {args[0]}: {exc}") from exc
 
@@ -442,6 +474,7 @@ class Restored:
 class _Restoring(_Started):
     """What ``restore`` takes by keyword alone: the start's four (its time an hour), the ``checkpoint`` to lay (a
     name or a number) and what becomes of a ``dossier`` that differs."""
+
     timeout: float = 3600
     checkpoint: str | int = "latest"
     dossier: str = _DOSSIER_KEEP
@@ -463,8 +496,11 @@ def restore(config, **how) -> Restored:
     checkpoint, dossier = how.checkpoint, how.dossier
     if dossier not in DOSSIER_CHOICES:
         raise ValueError(f"dossier must be one of {', '.join(DOSSIER_CHOICES)}: {dossier!r}")
-    r = _run(["restore", _CONFIG_FLAG, str(Path(config).resolve()), "--checkpoint", str(checkpoint), "--json"]
-             + ([] if dossier == _DOSSIER_KEEP else ["--dossier", dossier]), how)
+    r = _run(
+        ["restore", _CONFIG_FLAG, str(Path(config).resolve()), "--checkpoint", str(checkpoint), "--json"]
+        + ([] if dossier == _DOSSIER_KEEP else ["--dossier", dossier]),
+        how,
+    )
     if r.returncode == 0:
         return Restored(0, True, _tail_json(r.stdout))
     said = [line.strip() for line in (r.stderr or r.stdout or "").splitlines() if line.strip()]
@@ -473,12 +509,14 @@ def restore(config, **how) -> Restored:
 
 # ── a run ─────────────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _Running:
     """What ``Run`` takes by keyword alone: the command's ``config``, its process (``proc``), when it ``started``,
     the journal's last entry before it (``since_seq``), what its check answered (``checked``), its ``argv``, the
     checkout and the interpreter (``arbor``, ``python``), its ``log``, and the end records ``found`` at the
     launch."""
+
     config: str | None = None
     proc: subprocess.Popen | None = None
     started: float | None = None
@@ -499,7 +537,7 @@ class Run:
         how = _by_keyword("Run.__init__", _Running, how)
         self.session = Path(session)
         self.config, self.proc, self.started, self.since_seq = how.config, how.proc, how.started, how.since_seq
-        self.found = how.found          # the end records at the launch (``_found``): not this command's
+        self.found = how.found  # the end records at the launch (``_found``): not this command's
         self.checked, self.argv = how.checked, how.argv
         self._arbor, self._python, self._log = how.arbor, how.python, how.log
         self._journal = _Journal(self.session)
@@ -556,8 +594,7 @@ class Run:
                 return
             time.sleep(poll_s)
 
-    def send(self, kind: str, body: dict | None = None, *, wait_s: float = 60.0, poll_s: float = 0.5,
-             **kw) -> Sent:
+    def send(self, kind: str, body: dict | None = None, *, wait_s: float = 60.0, poll_s: float = 0.5, **kw) -> Sent:
         """``send``, then its answer, waited for up to ``wait_s`` seconds (0: not waited for)."""
         start = self._journal.lines
         msg = send(self.session, kind, body, **kw)
@@ -612,8 +649,11 @@ def attach(session, *, arbor=None, python=None) -> Run:
 
 def status(session=None, *, config=None, arbor=None, python=None, timeout: float = _QUERY_TIMEOUT_S) -> dict | None:
     """``arbor status`` (arbor.status/1) of ``session`` (or of ``config``'s); None when there is no session."""
-    args = [_STATUS_COMMAND, "--session", str(session)] if session is not None else [_STATUS_COMMAND, _CONFIG_FLAG,
-                                                                              str(Path(config).resolve())]
+    args = (
+        [_STATUS_COMMAND, "--session", str(session)]
+        if session is not None
+        else [_STATUS_COMMAND, _CONFIG_FLAG, str(Path(config).resolve())]
+    )
     r = _run(args, _Started(arbor, python, timeout=timeout))
     if r.returncode == 2:
         return None
@@ -631,6 +671,7 @@ class _Slotting(_Started):
     """What ``slots`` takes by keyword alone: the start's four (its time ten minutes), and what each verb is told:
     the ``round``, the ``slot``, a dealt order's file (``order``) or its id (``order_id``), the worker's
     ``deadline``, and whether the slot's last order's work is dropped (``drop_last``)."""
+
     timeout: float = 600
     round: int | None = None  # the contract's word for a round, a keyword a host passes
     slot: str | None = None
@@ -668,11 +709,17 @@ def slots(verb: str, config, **how) -> dict:
     if verb not in SLOTS_VERBS:
         raise HostError(f"slots: {verb!r} is not one of {', '.join(SLOTS_VERBS)}")
     if (verb == "addition" and order is not None) or (verb == "prepare" and order_id is not None):
-        raise HostError("slots: `prepare` takes order= (the dealt order's file) and `addition` takes order_id= "
-                        "(its id)")
+        raise HostError(
+            "slots: `prepare` takes order= (the dealt order's file) and `addition` takes order_id= (its id)"
+        )
     args = ["slots", verb, _CONFIG_FLAG, str(Path(config).resolve())]
-    for flag, value in (("--round", how.round), ("--slot", how.slot), ("--order", order), ("--order-id", order_id),
-                        ("--deadline", how.deadline)):
+    for flag, value in (
+        ("--round", how.round),
+        ("--slot", how.slot),
+        ("--order", order),
+        ("--order-id", order_id),
+        ("--deadline", how.deadline),
+    ):
         if value is not None:
             args += [flag, str(value)]
     if how.drop_last:
@@ -688,6 +735,7 @@ def slots(verb: str, config, **how) -> dict:
 class _Dealing(_Started):
     """What ``deal`` takes by keyword alone: the start's four (a query's time), the ``reports`` that settled
     directions, the directions running workers hold (``held``), and an order's ``size``."""
+
     timeout: float = _QUERY_TIMEOUT_S
     reports: object = ()
     held: object = ()
@@ -725,6 +773,7 @@ class _Launching:
     (``arbor``, ``python``), what its environment adds (``env``), its ``log``, whether it is checked first
     (``precheck``), the ``session`` when the check does not name it, and whether it runs in a session of its own
     (``new_session``)."""
+
     command: str = "run"
     arbor: object = None
     python: object = None
@@ -769,12 +818,29 @@ def launch(config, args=(), **how) -> Run:
     out = open(how.log, "ab") if how.log else None  # closed by Run.wait
     started = time.time()
     try:
-        proc = subprocess.Popen(argv, cwd=str(root), env=_child_env(env, root), stdin=subprocess.DEVNULL,
-                                stdout=out if out is not None else subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                                start_new_session=how.new_session)
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(root),
+            env=_child_env(env, root),
+            stdin=subprocess.DEVNULL,
+            stdout=out if out is not None else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            start_new_session=how.new_session,
+        )
     except OSError as exc:
         if out is not None:
             out.close()
         raise HostError(f"could not start {' '.join(argv[:4])}: {exc}") from exc
-    return Run(session, config=config, proc=proc, started=started, since_seq=since, checked=checked, argv=argv,
-               arbor=arbor, python=python, log=out, found=found)
+    return Run(
+        session,
+        config=config,
+        proc=proc,
+        started=started,
+        since_seq=since,
+        checked=checked,
+        argv=argv,
+        arbor=arbor,
+        python=python,
+        log=out,
+        found=found,
+    )

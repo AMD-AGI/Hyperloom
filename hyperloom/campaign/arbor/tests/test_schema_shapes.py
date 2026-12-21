@@ -11,20 +11,35 @@ from arbor.interface_parts import validation as schemas_part
 
 
 def test_a_shape_is_the_schema_without_its_words():
-    schema = {"title": "t", "description": "d", "type": "object", "required": ["a"],
-              "properties": {"a": {"type": "string", "description": "says"},
-                             "description": {"type": "string", "title": "a field of that name"},
-                             "b": {"type": "array", "items": {"enum": ["x", "y"], "$comment": "c"}, "examples": [[]]}}}
+    schema = {
+        "title": "t",
+        "description": "d",
+        "type": "object",
+        "required": ["a"],
+        "properties": {
+            "a": {"type": "string", "description": "says"},
+            "description": {"type": "string", "title": "a field of that name"},
+            "b": {"type": "array", "items": {"enum": ["x", "y"], "$comment": "c"}, "examples": [[]]},
+        },
+    }
     assert interface.shape(schema) == {
-        "type": "object", "required": ["a"],
-        "properties": {"a": {"type": "string"}, "description": {"type": "string"},
-                       "b": {"type": "array", "items": {"enum": ["x", "y"]}}}}
+        "type": "object",
+        "required": ["a"],
+        "properties": {
+            "a": {"type": "string"},
+            "description": {"type": "string"},
+            "b": {"type": "array", "items": {"enum": ["x", "y"]}},
+        },
+    }
 
 
 def test_every_schema_file_has_its_shape_in_the_contract():
     shapes = interface.contract()["schemas"]["shapes"]
-    on_disk = {f"docs/schema/{p.parent.name}/{p.name}"
-               for d in (interface.SCHEMA_DIR, interface.ROLE_SCHEMA_DIR) for p in d.glob("*.schema.json")}
+    on_disk = {
+        f"docs/schema/{p.parent.name}/{p.name}"
+        for d in (interface.SCHEMA_DIR, interface.ROLE_SCHEMA_DIR)
+        for p in d.glob("*.schema.json")
+    }
     assert set(shapes) == on_disk and len(on_disk) == len(interface.SCHEMAS) + len(interface.ROLE_SCHEMAS)
     for name in (*interface.SCHEMAS, *interface.ROLE_SCHEMAS):
         where = "roles" if name in interface.ROLE_SCHEMAS else "host"

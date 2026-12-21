@@ -35,11 +35,11 @@ OK = {"passed": True}
 
 
 def bench(p50, p90):
-    return {"status": "ok", "p50": p50, "p90": p90,
-            "num_requests_successful": 320}
+    return {"status": "ok", "p50": p50, "p90": p90, "num_requests_successful": 320}
 
 
 # ── The gate flags the shape ────────────────────────────────────────────────
+
 
 def test_secondary_only_revert_is_flagged():
     """A secondary-only shape: p50 flat (null), p90 past the band."""
@@ -64,18 +64,28 @@ def test_a_keep_is_never_secondary_decided():
 
 def test_a_neutral_win_short_of_the_bar_is_not_secondary_decided():
     """Both axes fine, the change simply did not clear the threshold."""
-    g = run_gate(OBJ, Reading(bench(400.02, 299.9), OK, True), Kept(400.0, secondary_best=300.0),
-                 Claim(claim_class="B"))
+    g = run_gate(
+        OBJ, Reading(bench(400.02, 299.9), OK, True), Kept(400.0, secondary_best=300.0), Claim(claim_class="B")
+    )
     assert g.verdict == "REVERT"
     assert g.secondary_decided is False
 
 
 # ── The state machine counts the run ────────────────────────────────────────
 
+
 def _revert(s, i, secondary_decided):
-    s.record_revert(Recorded(iteration=i, metric=1.0, change=f"c{i}", tier="kernel",
-                    reason="r", claim_class="A",
-                    secondary_decided=secondary_decided))
+    s.record_revert(
+        Recorded(
+            iteration=i,
+            metric=1.0,
+            change=f"c{i}",
+            tier="kernel",
+            reason="r",
+            claim_class="A",
+            secondary_decided=secondary_decided,
+        )
+    )
 
 
 def test_streak_accumulates_and_fires():
@@ -124,15 +134,16 @@ def test_an_old_session_loads_without_the_field(tmp_path):
     """Resuming a campaign written before this counter existed must work, and
     must start counting from zero rather than crashing."""
     import json
+
     p = tmp_path / "session.json"
-    p.write_text(json.dumps({"iteration": 40, "best_metric": 400.0,
-                             "best_secondary": 300.0, "lessons": []}))
+    p.write_text(json.dumps({"iteration": 40, "best_metric": 400.0, "best_secondary": 300.0, "lessons": []}))
     s = CampaignState.load(p)
     assert s.secondary_only_streak == 0
     assert not s.secondary_bar_suspect()
 
 
 # ── Replay of a campaign's sequence ─────────────────────────────────────────────
+
 
 def test_it_fires_on_the_cuda_graph_sequence():
     """The iterations that motivated this, in order. 38 is included and is
