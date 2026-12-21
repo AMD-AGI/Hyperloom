@@ -260,6 +260,8 @@ export interface ContainerResources {
 export interface AgentResources {
   specialists: SpecialistResources[];
   container: ContainerResources | null;
+  /** Why there are no samples when the runner's file is there and cannot be read. */
+  unreadable: string | null;
 }
 
 /** One measured round of a test that succeeded; `metrics` keeps the names of the round's report.json. */

@@ -21,11 +21,11 @@
     FORCE_H,
     forceLayout,
     layered,
+    layeredHeight,
     lerpPositions,
     NH,
     NW,
     placeLabels,
-    rowCount,
     type Positions,
   } from "./layout";
   import { theme } from "../theme.svelte";
@@ -43,7 +43,7 @@
   const tick = sessionTick(() => store);
   const runNodes = $derived(graphNodes(view, store.streams.decision.length, tick.current));
   const pairs = $derived(pairEdges(view.graph.edges));
-  const height = $derived(ui.layout === "force" ? FORCE_H + 20 : Math.max(220, 40 + rowCount(runNodes) * 100 + 20));
+  const height = $derived(ui.layout === "force" ? FORCE_H + 20 : Math.max(220, layeredHeight(runNodes, W)));
   const filterId = $derived(ui.filter == null ? null : branchId(ui.filter));
 
   // Positions change only when the node set, the layout or the width does; data updates keep them.

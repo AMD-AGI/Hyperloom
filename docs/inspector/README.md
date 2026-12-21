@@ -191,6 +191,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - an error naming a blackboard segment, or the claims folder, that cannot be opened, with the operating system's
     error. The blackboard reads such a segment as empty and keeps that until the file changes, so the badge stays
     until the Inspector is restarted after the permissions are fixed;
+  - an error naming the agent runner's `MB-logs/agents/resources.jsonl` when it is there and cannot be opened (the
+    runner writes it with mode 0600), which Run information then says in place of "sampled no specialist run"; the
+    file is read again on each poll;
   - a warning with the number of rows of the blackboard, the decision log and the judge's log that could not be read
     (a line that is no JSON object, or an entry this build cannot decode);
   - an error when the manifest cannot be read, and when a poll of the session fails, the first one at start-up
@@ -297,9 +300,11 @@ SDK transport), which may keep state of its own, such as in its configuration di
   LLM call; a request without an `Origin` (`curl`) is accepted. The two narrator routes also take only a JSON body,
   which a page on another origin cannot send without a CORS preflight, which is never answered.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
-- Everything it serves is redacted: secret-shaped keys and tokens are masked. A flag under a secret-shaped key, and a
-  number under one ending in `token`, is a figure, not a credential, and stays visible (a round's
-  `joules_per_output_token`, `time_to_first_token`); a number under any other secret-shaped key is masked. Text shown cut short (an
+- Everything it serves is redacted: secret-shaped keys and tokens are masked. Outside an environment mapping, a flag
+  under a secret-shaped key, and a number under one ending in `token`, is a figure, not a credential, and stays visible
+  (a round's `joules_per_output_token`, `time_to_first_token`); a number under any other secret-shaped key is masked.
+  In an environment mapping (`env`, `extra_envs`, `launch_env`) a credential name's value is masked whatever it is
+  but `None` and empty text, numbers and flags included, as Hyperloom masks them before it writes. Text shown cut short (an
   unparsed JSONL row) is masked before it is cut, so a secret the cut runs through is still recognised.
 - Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't
   recognise.

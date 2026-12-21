@@ -60,11 +60,11 @@ export function activityPoints(tl: Timeline, decisions: number[]): number[] {
 
 /**
  * Idle spans in [t0, t1]: stretches longer than max(GAP_MIN, 3% of the range) with no activity, such as the downtime
- * between two legs of a run. *points* must be sorted; the range ends and *now* count as activity.
+ * between two legs of a run. *points* must be sorted; the range ends and *now*, held inside the range, count as activity.
  */
 export function idleGaps(points: number[], t0: number, t1: number, now: number): Gap[] {
   const inside = points.filter((t) => t >= t0 && t <= t1);
-  const pts = [t0, t1, Math.min(now, t1), ...inside].sort((a, b) => a - b);
+  const pts = [t0, t1, Math.min(Math.max(now, t0), t1), ...inside].sort((a, b) => a - b);
   const min = Math.max(GAP_MIN, (t1 - t0) * 0.03);
   const out: Gap[] = [];
   for (let i = 1; i < pts.length; i++) {

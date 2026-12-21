@@ -233,8 +233,9 @@ class SchedulerStatus:
 
 
 def newest_scheduler(pids_file: Path) -> SchedulerStatus | None:
-    """The state of the scheduler ``pids_file`` recorded last by ``started_at`` (each leg of a run records its own);
-    ``None`` when it records none.
+    """The state of the scheduler ``pids_file`` recorded last by ``started_at``; ``None`` when it records none. A
+    ``run`` leg and a ``run --resume`` leg record theirs, and a ``final-only`` leg once it runs FINAL; a ``final-only``
+    leg that runs no FINAL and a ``conc-sweep`` leg record none.
 
     The rules of :func:`live_processes` answer it, but where that function refuses, this one says why it cannot tell:
     the file holds a line that is no record, or the scope here is unobservable. A record of another ownership scope is

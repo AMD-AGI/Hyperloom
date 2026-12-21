@@ -38,6 +38,7 @@ from hyperloom.inspector.watcher import (
 )
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
+from hyperloom_common import amd_smi
 from hyperloom_common.amd_smi import AmdSmiError
 
 SAMPLES = 8
@@ -491,6 +492,24 @@ def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge_until_it_answers(
     assert "GPU metrics" not in str(watcher.snapshot()["badges"])
 
 
+@pytest.mark.parametrize("unread", ["usage", "mem_usage"])
+def test_a_card_whose_amd_smi_section_reads_n_a_lacks_those_figures_and_the_sample_is_kept(monkeypatch, unread):
+    card = {
+        "gpu": 0,
+        "usage": {"gfx_activity": {"value": 37, "unit": "%"}},
+        "mem_usage": {"used_vram": {"value": 1024, "unit": "MB"}, "total_vram": {"value": 196592, "unit": "MB"}},
+    }
+    answer = json.dumps([card, {**card, "gpu": 1, unread: "N/A"}])
+    monkeypatch.setattr(host.shutil, "which", lambda name: f"/opt/rocm/bin/{name}")
+    monkeypatch.setattr(amd_smi.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, answer, ""))
+
+    sample = host.read_host()
+
+    read = host.GpuReading(37.0, 1024.0, 196592.0)
+    partial = host.GpuReading(None, 1024.0, 196592.0) if unread == "usage" else host.GpuReading(37.0, None, None)
+    assert sample.gpu_problem is None and sample.gpus == (read, partial)
+
+
 def test_a_page_request_does_not_wait_for_amd_smi(ran_session, monkeypatch):
     running, release = threading.Event(), threading.Event()
 
@@ -528,6 +547,28 @@ def test_the_agent_runner_s_rows_are_shown_and_a_replay_shows_none_written_after
         watcher.poll()
         return watcher.snapshot()["agent_resources"]
 
-    assert shown(replay, middle - 1) == {"specialists": [], "container": None}
-    assert shown(replay, middle) == {"specialists": [specialist], "container": None}
-    assert _live(session).snapshot()["agent_resources"] == {"specialists": [specialist], "container": container}
+    none = {"unreadable": None}
+    assert shown(replay, middle - 1) == {"specialists": [], "container": None, **none}
+    assert shown(replay, middle) == {"specialists": [specialist], "container": None, **none}
+    live = _live(session).snapshot()["agent_resources"]
+    assert live == {"specialists": [specialist], "container": container, **none}
+
+
+def test_a_runner_file_the_inspector_cannot_open_is_an_error_badge_naming_it_until_it_can(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    rows = SessionLayout(session).logs / RESOURCES_RELATIVE_PATH
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    # A directory in the file's place: no account, root included, can open it as a file.
+    rows.mkdir()
+    watcher = _live(session)
+
+    snap = watcher.snapshot()
+    [badge] = [b for b in snap["badges"] if b["level"] == "error" and str(rows) in b["text"]]
+    assert "Is a directory" in badge["text"] and snap["tests"], "the rest of the session is shown"
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": badge["text"]}
+    rows.rmdir()
+    rows.write_text("", encoding="utf-8")
+    watcher.poll()
+    snap = watcher.snapshot()
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": None}
+    assert badge not in snap["badges"]

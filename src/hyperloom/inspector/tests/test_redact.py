@@ -145,6 +145,15 @@ def test_an_environment_mapping_masks_every_credential_name_hyperloom_does():
     assert out["idempotency_key"] == "baseline-1", "a key outside an environment mapping is a document field"
 
 
+def test_an_environment_mapping_masks_a_credential_name_s_number_and_flag_too_but_not_none_or_empty_text():
+    value = {"HF_TOKEN": 12345678, "MY_API_KEY": True, "KB_STORE_TOKEN": 99, "SECRET": None, "PASSWORD": ""}
+    assert redact({"launch_env": value})["launch_env"] == {
+        **dict.fromkeys(("HF_TOKEN", "MY_API_KEY", "KB_STORE_TOKEN"), MASK),
+        "SECRET": None,
+        "PASSWORD": "",
+    }
+
+
 def test_hyperloom_secret_names_are_masked_as_keys_anywhere():
     assert redact({"task": {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE"}})["task"]["AWS_ACCESS_KEY_ID"] == MASK
 

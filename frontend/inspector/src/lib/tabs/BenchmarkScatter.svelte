@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Output throughput against the picked latency for every measured round of a test that succeeded; upper left is
-  better. A point opens its test. -->
+  better. A point opens its test. A round records no unit: its output is tokens, or images for an xdit workload. -->
 <script lang="ts">
   import { fmtNum } from "../format";
   import { defaultLatency, latencyKeys, scatterPoints, THROUGHPUT, tickDigits } from "../latency";
@@ -28,7 +28,7 @@
 </script>
 
 <p class="muted">
-  {pts.length} measured round(s){ui.filter ? ` on ${ui.filter}` : ""}: {THROUGHPUT} (tok/s) against
+  {pts.length} measured round(s){ui.filter ? ` on ${ui.filter}` : ""}: {THROUGHPUT} (output/s) against
   <select bind:value={() => latency, (v) => (picked = v)} data-testid="latency-pick" disabled={!keys.length}>
     {#each keys as k (k)}<option value={k}>{k}</option>{/each}
   </select>
@@ -59,7 +59,7 @@
           onkeydown={() => {}}
         >
           <title
-            >{p.point.request_id} on {p.point.branch}: {fmtNum(p.throughput)} tok/s, {latency}
+            >{p.point.request_id} on {p.point.branch}: {fmtNum(p.throughput)} output/s, {latency}
             {fmtNum(p.latency, 2)}{p.point.concurrency == null ? "" : ` at concurrency ${p.point.concurrency}`}</title
           >
         </circle>

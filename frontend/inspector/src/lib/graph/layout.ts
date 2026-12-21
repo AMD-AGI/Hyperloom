@@ -15,27 +15,46 @@ export type Positions = Record<string, Point>;
 export type LayoutNode = { id: string; row: number };
 type LayoutEdge = { source: string; target: string };
 
-/** The rows `nodes` take, 100 px apart, before any wraps. */
-export const rowCount = (nodes: LayoutNode[]): number => new Set(nodes.map((n) => n.row)).size;
+/** A row's wrapped lines lie LINE apart, and the next row starts ROW below its last line. */
+const LINE = NH + 10;
+const ROW = 100;
+const [TOP, BOTTOM] = [40, 20];
 
-/** Nodes on their rows, each row sorted by id, centred and wrapped to the width `W`. */
-export function layered(nodes: LayoutNode[], W: number): Positions {
+const nodesPerLine = (W: number): number => Math.max(1, Math.floor((W - 20) / (NW + 12)));
+
+/** The rows of `nodes` in order, each sorted by id. */
+function rowsOf(nodes: LayoutNode[]): LayoutNode[][] {
   const rows = new Map<number, LayoutNode[]>();
   for (const n of nodes) rows.set(n.row, [...(rows.get(n.row) ?? []), n]);
-  const keys = [...rows.keys()].sort((a, b) => a - b);
+  return [...rows.keys()].sort((a, b) => a - b).map((k) => rows.get(k)!.sort((a, b) => a.id.localeCompare(b.id)));
+}
+
+/** How far below the first line of `row` the next row starts. */
+const rowHeight = (row: LayoutNode[], perLine: number): number => (Math.ceil(row.length / perLine) - 1) * LINE + ROW;
+
+/** The height of the layered layout of `nodes` at the width `W`, margins included. */
+export function layeredHeight(nodes: LayoutNode[], W: number): number {
+  const perLine = nodesPerLine(W);
+  return TOP + rowsOf(nodes).reduce((h, row) => h + rowHeight(row, perLine), 0) + BOTTOM;
+}
+
+/** Nodes on their rows, each row sorted by id, centred and wrapped to the width `W`; a row starts below the last line
+ *  of the row above. */
+export function layered(nodes: LayoutNode[], W: number): Positions {
   const pos: Positions = {};
-  const perLine = Math.max(1, Math.floor((W - 20) / (NW + 12)));
-  keys.forEach((k, ri) => {
-    const row = [...rows.get(k)!].sort((a, b) => a.id.localeCompare(b.id));
+  const perLine = nodesPerLine(W);
+  let top = TOP;
+  for (const row of rowsOf(nodes)) {
     row.forEach((n, i) => {
       const line = Math.floor(i / perLine);
       const inLine = Math.min(perLine, row.length - line * perLine);
       const gap = Math.max(12, Math.min(90, (W - 20 - inLine * NW) / Math.max(1, inLine)));
       const span = inLine * (NW + gap);
       const x = (W - span) / 2 + (i % perLine) * (NW + gap) + NW / 2 + gap / 2;
-      pos[n.id] = { x, y: 40 + ri * 100 + line * (NH + 10) };
+      pos[n.id] = { x, y: top + line * LINE };
     });
-  });
+    top += rowHeight(row, perLine);
+  }
   return pos;
 }
 

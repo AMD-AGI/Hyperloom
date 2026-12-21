@@ -50,6 +50,8 @@
     {/if}
     {#if resources.specialists.length}
       <DataTable testid="specialist-resources" rows={resources.specialists} {cols} />
+    {:else if resources.unreadable}
+      <p class="muted" data-testid="resources-unreadable">{resources.unreadable}</p>
     {:else}
       <p class="muted">The agent runner has sampled no specialist run.</p>
     {/if}

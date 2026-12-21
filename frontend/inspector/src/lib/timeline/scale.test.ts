@@ -72,6 +72,16 @@ describe("idleGaps", () => {
       [2120, 9880],
     ]);
   });
+  it("counts a replay clock before a zoomed range as its start, so the range keeps its ticks", () => {
+    const r = { t0: 648, t1: 2568 };
+    const W = 1000;
+    const gaps = idleGaps([0, 50, 100], r.t0, r.t1, 100);
+    const sc = tlScale(r.t0, r.t1, W, gaps);
+    const ticks = axisTicks(r, W, sc);
+    expect(ticks.map((t) => Math.round(sc.X(t))).filter((x) => x >= LABEL && x <= W)).toHaveLength(ticks.length);
+    expect(sc.X(r.t0)).toBe(LABEL);
+    expect(gaps.every((g) => g.a > r.t0 && g.b < r.t1)).toBe(true);
+  });
 });
 
 describe("tlScale", () => {
