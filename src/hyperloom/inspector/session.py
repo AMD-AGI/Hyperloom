@@ -463,9 +463,10 @@ class AgentResources:
 
 @dataclass(frozen=True)
 class RunEnd:
-    """How the run ended: at the time a stop decision or the report recorded (``recorded``), or, for a scheduler that
-    exited without either, at no recorded time; ``at`` is then its last activity: the session's latest record, or
-    the scheduler's start if that is later."""
+    """How the run ended: at the time a stop decision or the report recorded, or the last result or withdrawal of the
+    tests requested after it once each has one (``recorded``, :func:`_recorded_end`); or, for a scheduler that exited
+    without either, at no recorded time; ``at`` is then its last activity: the session's latest record, or the
+    scheduler's start if that is later."""
 
     at: float
     recorded: bool
