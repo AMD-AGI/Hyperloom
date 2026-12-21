@@ -358,7 +358,7 @@ def _torch_card(facts: dict[str, Any]) -> GpuCard:
 
 
 def _card(row: dict[str, Any]) -> GpuCard:
-    asic, vram = _block(row, "asic"), _block(row, "vram")
+    asic, vram = amd_smi.section(row, "asic"), amd_smi.section(row, "vram")
     gfx = _text(asic.get("target_graphics_version")).lower()
     compute_units = _positive_int(asic.get("num_compute_units"))
     memory_mib = _positive_int(vram.get("size"))  # amd-smi's "MB" is binary
@@ -375,11 +375,6 @@ def _card(row: dict[str, Any]) -> GpuCard:
         memory_bandwidth_gbps=_number(vram.get("max_bandwidth")),
         engine_clock_mhz=_engine_clock_mhz(row.get("clock")),
     )
-
-
-def _block(row: Mapping[str, Any], key: str) -> Mapping[str, Any]:
-    block = row.get(key)
-    return block if isinstance(block, dict) else {}
 
 
 def _text(value: Any) -> str:
@@ -412,5 +407,5 @@ def _positive_int(value: Any) -> int | None:
 
 def _engine_clock_mhz(clock: Any) -> int | None:
     """The top level of the system clock. A lower level is the live reading, which can exceed it under load."""
-    levels = _block(_block(clock if isinstance(clock, dict) else {}, "sys"), "frequency_levels")
+    levels = amd_smi.section(amd_smi.section(clock if isinstance(clock, dict) else {}, "sys"), "frequency_levels")
     return _positive_int(list(levels.values())[-1]) if levels else None

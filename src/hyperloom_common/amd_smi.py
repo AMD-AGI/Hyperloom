@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess  # nosec B404 - fixed amd-smi invocations.
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 __all__ = [
     "NPM_ENABLED",
@@ -19,6 +19,7 @@ __all__ = [
     "metric_value",
     "read_amd_smi_json",
     "run_amd_smi",
+    "section",
     "single_clock_limit",
 ]
 
@@ -60,6 +61,13 @@ def metric_value(block: Any) -> float | None:
     if isinstance(block, dict):
         block = block.get("value")
     return float(block) if isinstance(block, (int, float)) and not isinstance(block, bool) else None
+
+
+def section(row: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """The mapping under ``key`` in an ``amd-smi`` row; empty when there is none, as for a section amd-smi cannot read
+    and writes whole as ``"N/A"``."""
+    block = row.get(key)
+    return block if isinstance(block, dict) else {}
 
 
 def gfx_clock_limits(clock: Any) -> frozenset[float]:

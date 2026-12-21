@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, metric_value, read_amd_smi_json
+from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, metric_value, read_amd_smi_json, section
 
 # Short, since a sample is due every few seconds: a hung amd-smi holds the watcher's poll up this long at most.
 _GPU_METRICS_TIMEOUT_SEC = 8.0
@@ -69,9 +69,9 @@ def gpu_metrics() -> tuple[GpuReading, ...]:
     rows = gpu_rows(read_amd_smi_json("metric", "-u", "-m", timeout=_GPU_METRICS_TIMEOUT_SEC))
     return tuple(
         GpuReading(
-            metric_value((row.get("usage") or {}).get("gfx_activity")),
-            metric_value((row.get("mem_usage") or {}).get("used_vram")),
-            metric_value((row.get("mem_usage") or {}).get("total_vram")),
+            metric_value(section(row, "usage").get("gfx_activity")),
+            metric_value(section(row, "mem_usage").get("used_vram")),
+            metric_value(section(row, "mem_usage").get("total_vram")),
         )
         for row in rows
     )
