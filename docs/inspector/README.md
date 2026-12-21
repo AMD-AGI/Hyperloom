@@ -225,8 +225,9 @@ Its limits:
 - `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
   allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
-- Everything it serves is redacted: secret-shaped keys and tokens are masked. A number or a flag under a secret-shaped
-  key is a figure, not a credential, and stays visible (a round's `joules_per_output_token`). Text shown cut short (an
+- Everything it serves is redacted: secret-shaped keys and tokens are masked. A flag under a secret-shaped key, and a
+  number under one ending in `token`, is a figure, not a credential, and stays visible (a round's
+  `joules_per_output_token`, `time_to_first_token`); a number under any other secret-shaped key is masked. Text shown cut short (an
   unparsed JSONL row) is masked before it is cut, so a secret the cut runs through is still recognised.
 - Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't
   recognise.
