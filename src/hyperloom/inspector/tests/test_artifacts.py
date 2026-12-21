@@ -133,12 +133,14 @@ def test_a_bare_repository_and_a_checkout_are_each_one_entry_and_are_not_walked_
 
 def test_index_says_when_it_stops_at_the_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(artifacts, "MAX_FILES", 3)
+    session = tmp_path / "session"
+    session.mkdir()
     for i in range(3):
-        (tmp_path / f"f{i}.txt").write_text("x", encoding="utf-8")
-    full = artifacts.index(tmp_path)
+        (session / f"f{i}.txt").write_text("x", encoding="utf-8")
+    full = artifacts.index(session)
     assert len(full) == 3 and not full.truncated
-    (tmp_path / "f3.txt").write_text("x", encoding="utf-8")
-    cut = artifacts.index(tmp_path)
+    (session / "f3.txt").write_text("x", encoding="utf-8")
+    cut = artifacts.index(session)
     assert [a["path"] for a in cut] == ["f0.txt", "f1.txt", "f2.txt"] and cut.truncated
 
 
@@ -189,7 +191,7 @@ def test_a_torn_json_file_shown_as_text_is_masked_by_key(session_dir):
 _STRUCTURED_SECRETS = {
     "ANTHROPIC_CUSTOM_HEADERS": {"X-Gateway-Auth": "gw-HEADERVALUE"},
     "credentials": ["LISTVALUE1", "LISTVALUE2"],
-    "db_password": 31415926535,
+    "db_password": "31415926535",
 }
 
 

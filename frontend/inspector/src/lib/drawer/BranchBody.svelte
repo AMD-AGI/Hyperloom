@@ -9,7 +9,8 @@
   import { shortId, type Col } from "../tabs/rows";
   import type { Branch, BranchEdge, Commit, Decision, Test } from "../types";
   import type { UiState } from "../ui.svelte";
-  import { branchLine } from "../graph/nodes";
+  import { branchLine, quietUntil } from "../graph/nodes";
+  import { sessionTick } from "../now.svelte";
   import ArtifactLinks from "./ArtifactLinks.svelte";
   import { artifactsNaming, branchRelated } from "./related";
   import Section from "./Section.svelte";
@@ -18,6 +19,7 @@
 
   const rel = $derived(branchRelated(branch.branch, store.view!, store.streams.decision));
   const files = $derived(artifactsNaming(store.artifacts, branch.branch));
+  const tick = sessionTick(() => store);
 
   const testCols: Col<Test>[] = [
     { head: "test", text: (t) => shortId(t.request_id), cls: "mono" },
@@ -54,7 +56,9 @@
     >
   {/if}
 </p>
-<p><b class={toneClass(branchTone(branch))}>{branchLine(branch, rel.tests, store.view!.clock.now)}</b></p>
+<p>
+  <b class={toneClass(branchTone(branch))}>{branchLine(branch, rel.tests, quietUntil(store.view!, tick.current))}</b>
+</p>
 <p class="muted">
   {branch.origin} branch, opened {fmtTime(branch.opened_at)}{#if branch.stopped_at != null}, stopped {fmtTime(
       branch.stopped_at,

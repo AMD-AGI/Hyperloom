@@ -40,3 +40,25 @@ export function sessionClock(getStore: () => InspectorStore): { readonly current
     },
   };
 }
+
+/**
+ * The session time once a second and on every view from the server: for what moves slowly with the clock, as the
+ * timeline's fitted range and how long a branch's log has been quiet. Call it during component setup.
+ */
+export function sessionTick(getStore: () => InspectorStore): { readonly current: number } {
+  let now = $state(untrack(() => getStore().now()));
+  $effect(() => {
+    void getStore().view;
+    now = untrack(() => getStore().now());
+  });
+  $effect(() => {
+    const store = untrack(getStore);
+    const id = setInterval(() => (now = store.now()), 1000);
+    return () => clearInterval(id);
+  });
+  return {
+    get current() {
+      return now;
+    },
+  };
+}

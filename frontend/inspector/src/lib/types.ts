@@ -28,7 +28,6 @@ export interface MemoryReading {
 }
 
 export interface GpuReading {
-  gpu: number;
   gfx_pct: number | null;
   vram_used_mb: number | null;
   vram_total_mb: number | null;
@@ -63,8 +62,9 @@ export interface SchedulerStatus {
   state: SchedulerState;
 }
 
-/** How the run ended: at the time a stop decision or the report recorded, or, when its scheduler exited without
- *  either, at no recorded time, `at` being then its last activity. */
+/** How the run ended: at the time a stop decision or the report recorded, or the last result or withdrawal of the
+ *  tests requested after it once each has one; or, when its scheduler exited without either, at no recorded time, `at`
+ *  being then its last activity. */
 export interface RunEnd {
   at: number;
   recorded: boolean;
@@ -117,7 +117,8 @@ export interface Commit {
 
 /** The blackboard's figures are null while the board is not shown (in replay, until it has been read at the clock). */
 export interface Summary {
-  /** The furthest phase the decisions released record: "", "prelude", "explore" or "final". */
+  /** The phase the released decisions last record the session entering: "" before the first, "prelude", "explore",
+   *  "final", "resume" or "close". */
   phase: string;
   board_at: number | null;
   baseline: Baseline | null;
@@ -206,8 +207,8 @@ export interface Graph {
 
 /** A test on its branch's lane, waiting from its request (`queued`) to `start`, then running to `end`: a measured test
  *  from its measurement's start to its finish; one whose result does not say, or that was withdrawn, from its request
- *  to its measurement or withdrawal; one without a result from its request to the clock, or to the run's end once the
- *  run has ended. */
+ *  to its measurement or withdrawal; one in flight from its request to the clock, a test requested after the run's end
+ *  included; one the run left unfinished to the run's end. */
 export interface TestBar {
   request_id: string;
   branch: string;

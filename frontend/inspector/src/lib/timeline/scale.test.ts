@@ -17,6 +17,7 @@ import {
   TICK_PX,
   tlScale,
   zoomAbout,
+  type Range,
 } from "./scale";
 
 const tl = (over: Partial<Timeline> = {}): Timeline => ({ bars: [], bands: [], ...over });
@@ -134,8 +135,15 @@ describe("helpers", () => {
     expect(barSpans(bar(10, 40, { health: "unfinished" }), 99)).toEqual({ wait: null, run: { t0: 10, t1: 40 } });
   });
   it("zooms about a point and keeps a minimum span", () => {
-    expect(zoomAbout({ t0: 0, t1: 100 }, 25, 0.5)).toEqual({ t0: 12.5, t1: 62.5 });
-    const z = zoomAbout({ t0: 0, t1: 30 }, 15, 0.1);
+    expect(zoomAbout({ t0: 0, t1: 100 }, 25, 0.5, 1000)).toEqual({ t0: 12.5, t1: 62.5 });
+    const z = zoomAbout({ t0: 0, t1: 30 }, 15, 0.1, 1000)!;
     expect(z.t1 - z.t0).toBe(MIN_SPAN);
+  });
+  it("zooms out no further than the fit, however many wheel steps", () => {
+    let r: Range | null = { t0: 400, t1: 450 };
+    for (let i = 0; i < 100 && r; i++) r = zoomAbout(r, 420, 1.25, 1000);
+    expect(r).toBeNull();
+    expect(zoomAbout({ t0: 0, t1: 900 }, 450, 1.25, 1000)).toBeNull();
+    expect(zoomAbout({ t0: 0, t1: 30 }, 15, 0.5, 10)).toBeNull();
   });
 });

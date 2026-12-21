@@ -6,6 +6,7 @@
   import { slide } from "svelte/transition";
   import { fmtDur, fmtTime } from "../format";
   import { ms } from "../motion";
+  import { sessionTick } from "../now.svelte";
   import { phaseColor } from "../phase";
   import { branchTone, healthLabel, testTone, toneColor } from "../health";
   import type { InspectorStore } from "../store.svelte";
@@ -38,21 +39,14 @@
 
   // Two clocks: `tick` (1 s) moves the fitted range and the gaps; `now` (every frame) moves the now line and the
   // bars of tests in flight, so they glide instead of jumping.
-  let tick = $state(untrack(() => store.now()));
+  const ticking = sessionTick(() => store);
+  const tick = $derived(ticking.current);
   let now = $state(untrack(() => store.now()));
-  const timer = setInterval(() => (tick = store.now()), 1000);
   let frame = requestAnimationFrame(function loop() {
     now = prefersReducedMotion.current ? tick : store.now();
     frame = requestAnimationFrame(loop);
   });
-  onDestroy(() => {
-    clearInterval(timer);
-    cancelAnimationFrame(frame);
-  });
-  $effect(() => {
-    void view.clock;
-    tick = untrack(() => store.now());
-  });
+  onDestroy(() => cancelAnimationFrame(frame));
 
   // The range springs to its target: the user's zoom and pan, or the whole run.
   const user = $derived(ui.zoom?.range ?? null);
@@ -119,7 +113,7 @@
       e.preventDefault();
       const base = user ?? range.target;
       const at = Math.max(r.t0, Math.min(r.t1, sc.T(svgX(e.clientX))));
-      ui.setZoom(zoomAbout(base, at, e.deltaY > 0 ? 1.25 : 0.8));
+      ui.setZoom(zoomAbout(base, at, e.deltaY > 0 ? 1.25 : 0.8, fit.t1 - fit.t0));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);

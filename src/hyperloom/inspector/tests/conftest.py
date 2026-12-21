@@ -7,6 +7,9 @@
 (:mod:`hyperloom.tests.test_skeleton`): ``b01`` commits and asks for forks, ``b02`` commits and then holds a
 claim and a process. It is run once and shared, so a test that changes it works on :func:`copy_of` it. The blackboard
 alone comes from :func:`~hyperloom.blackboard.tests.sessions.scripted_session`.
+
+A live watcher samples the host through ``amd-smi``; every test here reads a machine with no GPU tool that answers
+(:mod:`hyperloom.measure.tests.gpu_free_host`), and one about the samples fakes them.
 """
 
 from __future__ import annotations
@@ -17,7 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.tests.gpu_free_host import TEST_SCRATCH_ENV
+from hyperloom.measure.tests.gpu_free_host import (  # noqa: F401  (autouse fixture)
+    TEST_SCRATCH_ENV,
+    machine_without_readable_gpus,
+)
 from hyperloom.tests.test_skeleton import _script, _stage
 
 FAKE_KEY = "sk-ant-api03-" + "x" * 40

@@ -4,23 +4,13 @@
   Replay controls: play/pause, speed and a scrubber. Between server updates the scrubber and time follow the
   interpolated clock (`sessionClock`); dragging previews a time and seeks on release. From the end, play starts over.
   The scrubber is drawn as one segment per phase of the recording, in the phase's colour, and hovering it names the
-  phase under the cursor. A click seeks to the start of the phase under it; a drag seeks to the exact time.
+  phase under the cursor. A click or a drag seeks to the time under the pointer.
 -->
 <script lang="ts">
   import { fmtDur, fmtTime } from "./format";
   import { sessionClock } from "./now.svelte";
   import { phaseColor } from "./phase";
-  import {
-    atEnd,
-    chapterAtPx,
-    chapters,
-    CLICK_SLOP,
-    playAction,
-    progress,
-    seekTarget,
-    segments,
-    speedOptions,
-  } from "./replay";
+  import { atEnd, chapterAtPx, chapters, playAction, progress, segments, speedOptions } from "./replay";
   import type { InspectorStore } from "./store.svelte";
 
   let { store }: { store: InspectorStore } = $props();
@@ -35,8 +25,6 @@
   let busy = $state(false);
   /** The pointer's x on the segments, in pixels, while it is over the scrubber. */
   let hover = $state<number | null>(null);
-  /** Where the current press started and how far it has moved; null between presses and for the keyboard. */
-  let press: { x: number; moved: number } | null = null;
   let px = $state(0);
 
   const shown = $derived(drag ?? now);
@@ -57,20 +45,13 @@
   }
   const toggle = () => clock && send(playAction(clock, now));
   function seek(e: Event) {
-    const t = Number((e.currentTarget as HTMLInputElement).value);
-    const click = press && press.moved < CLICK_SLOP ? { x: press.x, px } : null;
-    press = null;
     drag = null;
-    void send({ t: seekTarget(chs, t, click) });
+    void send({ t: Number((e.currentTarget as HTMLInputElement).value) });
   }
   /** The pointer's x on the segments, which stop INSET inside the input at both ends. */
   function at(e: PointerEvent): number {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return Math.min(px, Math.max(0, e.clientX - r.left - INSET));
-  }
-  function point(e: PointerEvent) {
-    hover = at(e);
-    if (press) press.moved = Math.max(press.moved, Math.abs(hover - press.x));
   }
 </script>
 
@@ -131,9 +112,7 @@
         value={shown}
         oninput={(e) => (drag = Number(e.currentTarget.value))}
         onchange={seek}
-        onkeydown={() => (press = null)}
-        onpointerdown={(e) => (press = { x: at(e), moved: 0 })}
-        onpointermove={point}
+        onpointermove={(e) => (hover = at(e))}
         onpointerleave={() => (hover = null)}
       />
       {#if hover != null && hovered?.phase}

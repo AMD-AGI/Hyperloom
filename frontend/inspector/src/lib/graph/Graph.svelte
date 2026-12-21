@@ -6,6 +6,7 @@
   import type { EdgeTypes, NodeTypes } from "@xyflow/svelte";
   import { untrack } from "svelte";
   import { ms } from "../motion";
+  import { sessionTick } from "../now.svelte";
   import type { InspectorStore } from "../store.svelte";
   import type { Layout, UiState } from "../ui.svelte";
   import FitView from "./FitView.svelte";
@@ -39,7 +40,8 @@
   let width = $state(0);
   const W = $derived(Math.max(600, width || 1100));
   const view = $derived(store.view!);
-  const runNodes = $derived(graphNodes(view, store.streams.decision.length));
+  const tick = sessionTick(() => store);
+  const runNodes = $derived(graphNodes(view, store.streams.decision.length, tick.current));
   const pairs = $derived(pairEdges(view.graph.edges));
   const height = $derived(ui.layout === "force" ? FORCE_H + 20 : Math.max(220, 40 + rowCount(runNodes) * 100 + 20));
   const filterId = $derived(ui.filter == null ? null : branchId(ui.filter));

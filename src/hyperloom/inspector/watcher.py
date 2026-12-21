@@ -332,8 +332,9 @@ class Watcher:
         return max([*decisions[released - 1 : released], *calls], default=-math.inf)
 
     def _ended_at(self, clock: float) -> float | None:
-        """When the run had ended by *clock*, ``None`` while it runs: live, its end (a stop, its report or, for a
-        scheduler that exited without either, its last activity); in replay, its report's close once that is shown."""
+        """When the run had ended by *clock*, ``None`` while it runs: live, its end (a stop or its report, or the last
+        result or withdrawal of the tests requested after it; for a scheduler that exited without either, its last
+        activity); in replay, its report's close once that is shown."""
         if not self.clock.replay:
             return None if self.run_end is None else self.run_end.at
         report = self._report_at(clock)

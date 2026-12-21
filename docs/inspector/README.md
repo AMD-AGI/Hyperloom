@@ -81,7 +81,7 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 - **Times** are in UTC, and say so: `13:22:36 UTC`, with the month and day before a time more than a day from now
   (`12-14 13:22:36 UTC`). Run information shows the manifest's start and deadline and the report's close the same way.
-- **Header**: the session id, the furthest phase, the scheduler's state, the run's end, the spend and the badges.
+- **Header**: the session id, the phase the session last entered, the scheduler's state, the run's end, the spend and the badges.
   "Run information" unfolds the manifest, the baseline, the report and the agent resources.
   - **Scheduler state**: `running since <time>` or `ended`, read from the newest scheduler the session's pid file
     records. When this machine cannot answer for that process it shows `unknown` with the reason: the scheduler runs in
@@ -93,7 +93,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     `ended, time not recorded (last activity <time>)`: the session's latest decision, judge call or blackboard entry,
     or the scheduler's start if that is later; `still running`, also while the scheduler runs and a test requested
     after its stop or report (the concurrency sweep after CLOSE) is in flight; or `cannot tell` while the scheduler's
-    state is unknown. The timeline marks only a recorded end.
+    state is unknown and no stop or report was recorded after its start (one that was ends the run, as for a scheduler
+    that ended). The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
     specialists that ran at once).
@@ -112,9 +113,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
     clock: the session does not record when a test leaves the queue, so it may be queued or running. Once the run has
     ended, a test requested by then and still without a result stops growing at the run's end. A test requested after
-    the run's end (the concurrency sweep after CLOSE, a `final-only` leg) stays in flight, and the timeline runs on to
-    the clock. A leg started from a second process records no scheduler, so the Inspector cannot tell whether it still
-    runs.
+    the run's end (the concurrency sweep after CLOSE) stays in flight, and the timeline runs on to the clock. A
+    `final-only` leg that runs FINAL records its scheduler, so the page shows the run running again while it does; a
+    `conc-sweep` leg started from a second process records none, so the Inspector cannot tell whether it still runs.
   - **Test health**: `in_flight` ("in flight": requested and not measured yet, queued or running), `unfinished`
     ("unfinished: run ended": the run ended, live by its end and in a replay by its report's close, before the test was
     measured, as when its scheduler was killed; a test requested after the run's end stays `in_flight`), `ok`
@@ -282,7 +283,8 @@ SDK transport), which may keep state of its own, such as in its configuration di
   LLM call; a request without an `Origin` (`curl`) is accepted. The two narrator routes also take only a JSON body,
   which a page on another origin cannot send without a CORS preflight, which is never answered.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
-- Everything it serves is redacted: secret-shaped keys and tokens are masked. Text shown cut short (an unparsed JSONL
-  row) is masked before it is cut, so a secret the cut runs through is still recognised.
+- Everything it serves is redacted: secret-shaped keys and tokens are masked. A number or a flag under a secret-shaped
+  key is a figure, not a credential, and stays visible (a round's `joules_per_output_token`). Text shown cut short (an
+  unparsed JSONL row) is masked before it is cut, so a secret the cut runs through is still recognised.
 - Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't
   recognise.

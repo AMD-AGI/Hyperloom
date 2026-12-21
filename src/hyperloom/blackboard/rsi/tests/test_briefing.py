@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -94,6 +95,7 @@ from hyperloom.blackboard.tools import (
     LINE_CHARS,
     MAP_TITLE,
     MAX_LINES,
+    PATCH_SETTINGS_TITLE,
     render_brief,
 )
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
@@ -506,6 +508,59 @@ async def test_the_session_reads_each_commits_recipe_once_to_find_the_champions_
 
     assert first == again and ON_HEAD in first
     assert sorted(repo.reads) == ["c0", "c1", "i1"]
+
+
+def _patched(*patches: PatchRef, **envs: str) -> Recipe:
+    """A recipe whose sglang carries ``patches`` and whose launch sets ``envs``."""
+
+    stack = ComponentPatches("sglang", "https://github.com/sgl-project/sglang", "f" * 40, patches)
+    return Recipe("sha256:" + "a" * 64, LaunchConfig(envs=envs), (stack,))
+
+
+async def test_the_brief_lists_the_settings_its_start_commits_patches_read_and_the_session_reads_each_patch_once(
+    tmp_path: Path,
+) -> None:
+    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
+    chunk, heads = PatchRef("patch/sglang/chunk.patch", "c" * 64), PatchRef("patch/sglang/heads.patch", "d" * 64)
+    texts = {
+        chunk.path: "--- a/sglang/chunk.py\n+++ b/sglang/chunk.py\n@@ -1,0 +1,1 @@\n"
+        '+CHUNK = int(os.environ.get("SGLANG_PREFILL_CHUNK", "64"))\n',
+        heads.path: "--- a/sglang/environ.py\n+++ b/sglang/environ.py\n@@ -1,0 +1,1 @@\n"
+        "+    SGLANG_HEADS_PER_BLOCK = EnvInt(16)\n",
+    }
+    recipes = {"c0": _patched(), "c1": _patched(chunk), "i1": _patched(chunk, heads, SGLANG_PREFILL_CHUNK="128")}
+    repo = FakeRepo({"s3": "i1"}, recipes, patches=texts)
+    briefs = SessionBriefs(blackboard, repo=repo)
+
+    root = await briefs.for_branch("s3").startup_brief("c0")
+    first = await briefs.for_branch("s3").startup_brief("c1")
+    merged = await briefs.for_branch("s4").startup_brief("i1")
+    again = await briefs.text("s3", "i1")
+
+    assert root.patch_settings == ()
+    assert first.patch_settings == (
+        "SGLANG_PREFILL_CHUNK: default 64 in a patch of sglang; the recipe does not set it",
+    )
+    assert merged.patch_settings == (
+        "SGLANG_HEADS_PER_BLOCK: default 16 in a patch of sglang; the recipe does not set it",
+        "SGLANG_PREFILL_CHUNK: default 64 in a patch of sglang; the recipe sets 128",
+    )
+    assert f"{PATCH_SETTINGS_TITLE}\n- {merged.patch_settings[0]}\n- {merged.patch_settings[1]}" in again
+    assert repo.patch_reads == [chunk.path, heads.path] and sorted(repo.reads) == ["c0", "c1", "i1"]
+
+
+async def test_a_brief_that_reads_no_repository_or_cannot_read_a_patch_lists_no_patch_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
+    missing = FakeRepo({"s3": "c1"}, {"c1": _patched(PatchRef("patch/sglang/chunk.patch", "c" * 64))})
+
+    with caplog.at_level(logging.WARNING):
+        unread = await SessionBriefs(blackboard, repo=missing).for_branch("s3").startup_brief("c1")
+    no_repo = await SessionBriefs(blackboard).for_branch("s3").startup_brief("c1")
+
+    assert unread.patch_settings == no_repo.patch_settings == ()
+    assert "could not read the patches of c1 for the settings they read" in caplog.text
 
 
 async def test_another_branchs_tested_change_is_replayed_on_the_branch_head_as_it_was_tested(tmp_path: Path) -> None:

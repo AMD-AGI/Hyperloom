@@ -556,3 +556,164 @@ def test_a_lane_result_is_usable_only_when_it_changed_something_and_nothing_disq
     assert not replace(lane, error="session lost").changed
     assert not replace(lane, sink={"integrity_violation": True}).changed
     assert not replace(lane, diff="  \n").changed
+
+
+def test_lane_round_harvests_completed_lanes_when_a_straggler_hits_round_deadline(tmp_path):
+    """A straggler lane past the round deadline is cancelled while already-completed ALLOW lanes are preserved."""
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=ws, check=True)
+    (ws / "kernel.cu").write_text("// base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=ws, check=True)
+
+    lanes = [LaneAssignment("1", "a"), LaneAssignment("2", "b"), LaneAssignment("3", "straggler")]
+    completed_ids: list[str] = []
+
+    async def _run() -> list[LaneResult]:
+        lr = LaneRound(workspace_dir=str(ws), parent_dir=str(tmp_path), lanes=lanes, hold_limit_sec=60)
+        await lr.open()
+        try:
+
+            async def _session(seat):
+                if seat.assignment.lane_id == "1":
+                    (seat.lane_dir / "kernel.cu").write_text("// lane 1: 1.03x\n", encoding="utf-8")
+                    return "lane 1", {"gate_passed": True, "mean_case_speedup": 1.03}
+                if seat.assignment.lane_id == "2":
+                    (seat.lane_dir / "kernel.cu").write_text("// lane 2: 1.35x\n", encoding="utf-8")
+                    return "lane 2", {"gate_passed": True, "mean_case_speedup": 1.35}
+                await asyncio.sleep(30.0)
+                return "late", {}
+
+            def _on_done(lane: LaneResult) -> None:
+                if not lane.error:
+                    lane.diff = lane_diff(lane.lane_dir)
+                completed_ids.append(lane.lane_id)
+
+            return await lr.run(_session, timeout_sec=0.5, on_lane_complete=_on_done)
+        finally:
+            lr.close()
+
+    results = asyncio.run(_run())
+    by_id = {r.lane_id: r for r in results}
+
+    assert set(completed_ids) == {"1", "2", "3"}
+    assert by_id["1"].verified and by_id["1"].score == 1.03 and "+// lane 1: 1.03x" in by_id["1"].diff
+    assert by_id["2"].verified and by_id["2"].score == 1.35 and "+// lane 2: 1.35x" in by_id["2"].diff
+    assert "timed out at round deadline" in by_id["3"].error
+    assert not by_id["3"].changed
+
+
+def test_lane_round_deadline_cancel_during_teardown_reap_still_harvests_completed_lanes(tmp_path, monkeypatch):
+    """A deadline cancel landing inside a lane's teardown reap converts that lane to timed out instead of aborting run()."""
+    from kernelforge.utils.process_reaping import ReapReport
+    from kernelforge.workflows.forge_loop.iteration import fanout
+
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=ws, check=True)
+    (ws / "kernel.cu").write_text("// base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=ws, check=True)
+
+    reap_calls = {"2": 0}
+
+    async def _slow_reap(lane_dir: Path, description: str = "") -> ReapReport:
+        if (lane_dir.name == "2" or lane_dir.parent.name == "2") and reap_calls["2"] == 0:
+            reap_calls["2"] += 1
+            await asyncio.sleep(5.0)
+        return ReapReport()
+
+    monkeypatch.setattr(fanout, "reap_processes_under", _slow_reap)
+
+    completed_ids: list[str] = []
+
+    async def _run() -> list[LaneResult]:
+        lanes = [LaneAssignment("1", "fast"), LaneAssignment("2", "slow-reap")]
+        lr = LaneRound(workspace_dir=str(ws), parent_dir=str(tmp_path), lanes=lanes, hold_limit_sec=60)
+        await lr.open()
+        try:
+
+            async def _session(seat):
+                if seat.assignment.lane_id == "1":
+                    (seat.lane_dir / "kernel.cu").write_text("// lane 1: 1.35x\n", encoding="utf-8")
+                    return "lane 1", {"gate_passed": True, "mean_case_speedup": 1.35}
+                return "lane 2 entering slow reap", {"gate_passed": True, "mean_case_speedup": 1.05}
+
+            def _on_done(lane: LaneResult) -> None:
+                if not lane.error:
+                    lane.diff = lane_diff(lane.lane_dir)
+                completed_ids.append(lane.lane_id)
+
+            return await lr.run(_session, timeout_sec=0.25, on_lane_complete=_on_done)
+        finally:
+            lr.close()
+
+    results = asyncio.run(_run())
+    by_id = {r.lane_id: r for r in results}
+
+    assert set(completed_ids) == {"1", "2"}
+    assert by_id["1"].verified and by_id["1"].score == 1.35 and "+// lane 1: 1.35x" in by_id["1"].diff
+    assert "timed out at round deadline" in by_id["2"].error
+
+
+def test_bounded_merge_skips_when_only_measurement_budget_remains_and_falls_back_on_timeout(tmp_path):
+    """When remaining budget leaves no room for merge (or merge times out), _run_bounded_merge keeps the leading lane."""
+    from types import SimpleNamespace
+
+    from kernelforge.workflows.forge_loop.iteration.iteration_phases import IterationPhasesMixin
+
+    class _Harness(IterationPhasesMixin):
+        def __init__(self, remaining: float) -> None:
+            self._rem = remaining
+            self.ic = SimpleNamespace(build_command="", build_timeout_sec=900)
+            self.discarded = 0
+            self.reapplied: list[str] = []
+
+        def _time_remaining(self) -> float:
+            return self._rem
+
+        def _git_discard_worktree(self) -> None:
+            self.discarded += 1
+
+        def _apply_lane(self, lane: LaneResult) -> bool:
+            self.reapplied.append(lane.lane_id)
+            return True
+
+    lead = LaneResult(
+        LaneAssignment("2", "gdn"),
+        tmp_path,
+        diff="diff",
+        rationale="lane 2 1.35x",
+        sink={"gate_passed": True, "mean_case_speedup": 1.35, "benchmark_measurement": {"stale": True}},
+    )
+
+    # Case 1: remaining <= MEASUREMENT_SEC -> skip merge, preserve lead
+    h_skip = _Harness(remaining=300.0)
+    frame1 = SimpleNamespace(iteration=1, session_sink={})
+    merge_called = False
+
+    async def _never_called():
+        nonlocal merge_called
+        merge_called = True
+        return None, "merged"
+
+    err1, rat1 = asyncio.run(h_skip._run_bounded_merge(frame1, lead, _never_called, []))
+    assert not merge_called and err1 is None and rat1 == "lane 2 1.35x"
+    assert "benchmark_measurement" not in frame1.session_sink
+
+    # Case 2: remaining leaves 0.1s for merge, merge hangs -> timeout falls back to lead
+    h_timeout = _Harness(remaining=600.1)
+    frame2 = SimpleNamespace(iteration=1, session_sink={})
+
+    async def _slow_merge():
+        await asyncio.sleep(5.0)
+        return None, "late"
+
+    err2, rat2 = asyncio.run(h_timeout._run_bounded_merge(frame2, lead, _slow_merge, []))
+    assert err2 is None and "kept lane 2" in rat2
+    assert h_timeout.discarded == 1 and h_timeout.reapplied == ["2"]

@@ -203,7 +203,7 @@ class TestEntry:
     def ended_by(self, run_ended_at: float | None) -> TestEntry:
         """This test once the run has ended at *run_ended_at* (``None`` while it runs): one requested by then and still
         in flight is unfinished, as no result will come for it. One requested later, by the concurrency sweep after the
-        close or a leg started from a second process, stays in flight."""
+        close, in the same process or a ``conc-sweep`` started from a second one, stays in flight."""
         if run_ended_at is None or self.health is not TestHealth.IN_FLIGHT or self.requested_at > run_ended_at:
             return self
         return replace(self, health=TestHealth.UNFINISHED)
@@ -463,9 +463,10 @@ class AgentResources:
 
 @dataclass(frozen=True)
 class RunEnd:
-    """How the run ended: at the time a stop decision or the report recorded (``recorded``), or, for a scheduler that
-    exited without either, at no recorded time; ``at`` is then its last activity: the session's latest record, or
-    the scheduler's start if that is later."""
+    """How the run ended: at the time a stop decision or the report recorded, or the last result or withdrawal of the
+    tests requested after it once each has one (``recorded``, :func:`_recorded_end`); or, for a scheduler that exited
+    without either, at no recorded time; ``at`` is then its last activity: the session's latest record, or the
+    scheduler's start if that is later."""
 
     at: float
     recorded: bool
@@ -482,21 +483,21 @@ def run_end(
     last recorded anything.
 
     A stop or a report of an earlier leg stays on disk while a resumed leg runs, so only those after the newest
-    scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
-    nothing. A session that records no scheduler has ended once its report is written.
+    scheduler's start end the run, as that scheduler's end does. Those end it too when the scheduler cannot be answered
+    from here, as one in another environment, which ends nothing else; a damaged pid file names no newest scheduler and
+    ends nothing. A session that records no scheduler has ended once its report is written.
 
-    *tests* requested after the stop or the report, by the concurrency sweep after the close or a leg started from a
-    second process (which records no scheduler), still belong to the run: while the scheduler runs, one of them in
-    flight keeps the run going, and the run ends at the latest of the stop or report and their results or withdrawals
-    (:func:`_recorded_end`).
+    *tests* requested after the stop or the report, by the concurrency sweep after the close or a ``conc-sweep``
+    started from a second process (which records no scheduler), still belong to the run: while the scheduler runs, one
+    of them in flight keeps the run going, and the run ends at the latest of the stop or report and their results or
+    withdrawals (:func:`_recorded_end`).
     """
     closed = float(report["closed_at"]) if report is not None else None
     if scheduler is None:
         return None if closed is None else _recorded_end(closed, tests)
-    if scheduler.state not in (SchedulerState.RUNNING, SchedulerState.ENDED):
-        return None
     started = scheduler.started_at
-    assert started is not None  # nosec B101 - only a damaged pid file gives no start, and its state is unknown
+    if started is None:
+        return None
     after = [t for t in (stopped_at(decisions), closed) if t is not None and t > started]
     if after:
         recorded = max(after)
