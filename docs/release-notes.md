@@ -47,8 +47,9 @@ it.
   [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
 
 - **The judge reads each branch's own change.** Each branch row the judge reads carries `own_change`, what the branch
-  changed since the commit it last followed (empty for a branch with no commit of its own since then), and, for a
-  running specialist branch with such a commit, `own_change_from`, the commit that change is taken from, in place of a
+  changed since the commit it last followed, filled for running specialist branches only (empty for a stopped branch,
+  the integration branch and a branch with no commit of its own since then), and, for a running specialist branch
+  with such a commit, `own_change_from`, the commit that change is taken from, in place of a
   precomputed similarity score and `identical` flag (`similar_to`); the judge compares the branches itself, and two
   branches repeat each other only when both fields are the same, so branches re-rooted onto different commits do not.
   `MB-judge.jsonl` shows the new fields. See
@@ -62,8 +63,9 @@ it.
 
 - **Specialists read a test with `wait_test` alone.** **Breaking** for an agent prompt or adapter that calls
   `test_result` or `poll_inbox`, which are removed: `wait_test` returns the same document at once for a test that is
-  over, and for one that is not as soon as its result lands, or its progress after `wait_seconds` (1 to 45 s), and the
-  inbox reaches a branch only in the block each tool reply carries. The `upstream_pr_search` analysis tool is removed,
+  over, and for one that is not as soon as its result lands, or its progress after `wait_seconds` (1 to 45 s); in an
+  AgentX session the first wait on a test returns at once while a test of the branch would start now. The inbox
+  reaches a branch only in the block each tool reply carries. The `upstream_pr_search` analysis tool is removed,
   and the session no longer reads `GITHUB_TOKEN` or `GH_TOKEN`; a workspace `.env` that still sets them loads as before,
   without a warning. See [Upgrade](reference/upgrade.md#required-specialists-read-a-test-with-wait_test-alone).
 
@@ -119,8 +121,10 @@ it.
   does not run `install.sh` must name `[llm]`. `session_breakdown.json` loses `metadata.hosted_measurement` and
   `metadata.measurement_sandboxes`, which only a hosted run wrote, under the same `schema_version`, `multibranch-2`, an
   explicit exception to its stability guarantee. A session an earlier release measured in a hosting platform's sandboxes
-  is refused by `run --resume`, as any session another tree wrote is. Beyond the above, nothing changes for a local
-  `run`, `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
+  is refused by `run --resume`, as any session another tree wrote is. The `environment_changed` event of cards a
+  test's sandbox kept, in `MB-decisions.jsonl` and in what the judge reads, has the reason `cards <ids> of node <node>
+  lost`, where it said `node <node> quarantined`. Beyond the above, nothing changes for a local `run`,
+  `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
   [Upgrade](reference/upgrade.md#required-the-hosted-run-and-the-e2b-sandbox-backend-are-removed).
 
 - **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its

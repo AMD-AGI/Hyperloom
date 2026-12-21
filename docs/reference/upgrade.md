@@ -82,8 +82,9 @@ cards they measure on.
   new `schema_version`. The journal's `sent` line no longer carries `jit_offered`. A runner refused for a `csrc` patch
   without `HYPERLOOM_JIT_CACHE` now says only that the variable is not set.
 
-Beyond the above, nothing changes for a local `hyperloom run`, `run --resume`, `final-only`, `conc-sweep` or
-`enablement`. The Python
+Beyond the above and the reason of the `environment_changed` event of cards a test's sandbox kept (see
+[Lost cards](#recommended-session-report-fields-and-files-that-changed)), nothing changes for a local `hyperloom run`,
+`run --resume`, `final-only`, `conc-sweep` or `enablement`. The Python
 modules that leave are listed in [Python names removed or moved](#required-python-names-removed-or-moved).
 
 ### Required: the Experience KB is removed
@@ -163,7 +164,9 @@ constants, whether or not an RSI archive is configured.
 * A session that would have drawn a challenger (about half of those under the default `--playbook auto` while the pool
   held a playbook on trial), and a session whose archive had crowned a champion other than H0, now plays H0. A session
   that played H0 plays the same rules; their wording and placement in the judge's prompt change, so the `judge_prompt`
-  and `scheduling` versions in `policy_versions` change.
+  version in `policy_versions` changes, and the numbers the playbook held join the scheduling policy
+  (`MB_FAILED_OP_LIMIT`, `MB_CRASHED_OUT_FACTOR`, `MB_PROBATION_SHARE` and `MB_PROBATION_TESTS`), so the `scheduling`
+  version changes.
 * CLOSE makes no LLM call for a playbook and writes no playbook, nor a playbook's trial or standing. The `playbooks/`
   folder beside an
   RSI archive is no longer read or written and may be deleted.
@@ -331,6 +334,12 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `ENABLEMENT_*` constants and `build_enablement_ladder_book` of `hyperloom.enablement.bringup.mandate`; `build_mandate(source_context=...)` | removed; the methodology ships as `mandate.md` |
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
+| `env` of `hyperloom_common.env.env_int` and `env_float` | removed; both read `os.environ` |
+| `ids` of `hyperloom.blackboard.learning_search.first_shown` | removed; it reads the past sessions' ids (`PAST`). A call without `ids`, which read this session's ids (`HERE`) in 1.3.0, now reads the past ones, with no error |
+| `what` of `hyperloom.blackboard.rsi.lessons.published_records` | removed; a record that cannot be read is skipped with a warning that names it a lesson record |
+| `share` of `hyperloom.blackboard.rsi.frontier.drawn_for_probation` | removed; the draw's chance is `PROBATION_SHARE` |
+| `get_openai_client`, `get_anthropic_client`, `chat_completion`, `anthropic_messages` (`hyperloom_common.llm.llm_config`) | removed; `get_async_openai_client`, `get_async_anthropic_client`, `achat_completion` and `aanthropic_messages` stay |
+| `hyperloom_common.secret_values.find_secret_value` | removed; `is_secret_value` and `redact_secret_values` stay |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
 
 `python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
@@ -351,7 +360,8 @@ patch resolver's calls only. Blackboards that hold `critic` usage records still 
 Besides the steps and files named in the entries above:
 
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
-  commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
+  commit it last followed, filled for running specialist branches only (empty for a stopped branch, the integration
+  branch and a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
   with a similarity score and an `identical` flag. Two branches repeat each other only when both `own_change` and
   `own_change_from` are the same; a branch re-rooted onto another commit does not repeat one with the same
