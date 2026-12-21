@@ -105,8 +105,9 @@ left for a new branch's first commit.
 A branch's own_change lists what its head changes from the commit it last followed, own_change_from: its start commit
 or the integration commit it was re-rooted onto. It holds each server argument and environment variable at its new
 value, each patch and kernel added (+) or dropped (-) by content hash, each unexpressed item added or dropped by its
-entry (kind or kind:detail), each component ref it moved and a changed image; it is empty for a branch with no commit
-of its own since then. Two running branches with the same
+entry (kind or kind:detail), each component ref it moved and a changed image. It is filled for running specialist
+branches only: it is empty for a stopped branch, for the integration branch and for a branch with no commit of its own
+since then. Two running branches with the same
 own_change and the same own_change_from spend twice the budget on one result, so stop the one with the lower
 expected_gain_pct. The same own_change from different commits, as after a re-root, is that change on different bases
 and no such duplicate; how much two that overlap otherwise are worth is yours to weigh.
