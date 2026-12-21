@@ -5,7 +5,8 @@
 
 Before an sdist or a wheel is built, ``npm ci && npm run build`` in ``frontend/inspector`` writes the UI to
 ``src/hyperloom/inspector/static/modern/``, where the ``static/modern/**/*`` package-data glob picks it
-up. The Python package stays stdlib-only and the installed Inspector needs no Node.
+up. The backend needs only the standard library and setuptools, the UI adds no dependency to the package, and the
+installed Inspector needs no Node.
 
 When npm is missing or its build fails, an existing build ships as is; with none, the package ships without the UI
 and a warning, and the installed Inspector says how to get it. ``HYPERLOOM_REQUIRE_UI=1`` (release and packaging
