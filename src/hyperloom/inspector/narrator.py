@@ -94,8 +94,9 @@ class EntryKind(str, Enum):
 
 
 class NarratorBusy(Exception):
-    """A call is in flight, a narration was written less than the minimum gap ago, or a replay seek is not read yet;
-    the message says which, and *retry_after_sec* how long to wait before asking again."""
+    """A call is in flight, a narration was written less than the minimum gap ago, or in replay no poll since the
+    latest seek has read the blackboard at or after the clock asked within two poll periods; the message says which,
+    and *retry_after_sec* how long to wait before asking again."""
 
     def __init__(self, message: str, retry_after_sec: float) -> None:
         super().__init__(message)
@@ -227,7 +228,8 @@ class Narrator:
         return self._call(_Call(Operation.EXPLAIN, user, clock, focus, question, item, facts.label))
 
     def _view(self) -> Mapping:
-        """The watcher's view as of its last blackboard read, or :class:`NarratorBusy` while a replay seek is unread."""
+        """The watcher's view as of its last blackboard read, or :class:`NarratorBusy` in replay when no poll since the
+        latest seek has read the blackboard at or after the clock asked within two poll periods."""
         view = self.watcher.board_snapshot()
         if view is None:
             raise NarratorBusy("the replay is still loading this moment; try again", self.watcher.poll_sec)
