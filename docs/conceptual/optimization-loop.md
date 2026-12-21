@@ -26,9 +26,9 @@ session hands on.
 |---|---|
 | Scheduler | Runs the phases, opens and stops branches within the session's caps, applies the judge's decisions and ends the session. |
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
-| Toolbox | Measures every test in a fresh sandbox: on this machine's cards, or in a grant's sandboxes with `--measurement hosted`. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
+| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
-| Judge | An LLM the scheduler asks every `--judge-interval-sec` (600 s by default) and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
+| Judge | An LLM the scheduler asks every 600 s and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
 | Blackboard | The one store the parts coordinate through: test records, claims, branch logs, learnings and each branch's inbox. |
 
@@ -76,9 +76,47 @@ A specialist reads its branch's brief, the profile, the warm-start leads and wha
 other branches learned, then writes a change in its worktree and submits a test
 of it. It claims the state it is about to test, so two branches do not measure
 the same one. It can also start analyses (a trace of a candidate, a `knob_tune`
-sweep of a compile-time kernel parameter), search the pull requests of its
-component's upstream repository, and, with `--dev-leases`, borrow cards for a
-while to check that a kernel runs or to run KernelForge.
+sweep of a compile-time kernel parameter) and, with `--dev-leases`, borrow cards
+for a while to check that a kernel runs or to run KernelForge.
+
+On a local session with one GPU and TP=1, the toolbox normally reserves the
+card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend
+it **between** tests. A running, queued or submitting test takes priority over
+a new lease. A test submitted during a lease waits outside its execution
+timeout until the sandbox stops and the driver confirms the card is free.
+If the driver cannot confirm that, the toolbox keeps checking without a
+timeout. A failed lease watch ends the shared lease and returns the card
+through the same cleanup path.
+
+- A dev sandbox gets up to five minutes. A long KernelForge lease renews in
+  five-minute intervals only while a process runs and no test waits, up to
+  the requested duration or six hours, whichever comes first. A waiting test
+  stops renewals. An idle sandbox yields at the next check; an active one
+  gets a yield notice and a bounded shutdown period. Once a lease ends,
+  that branch waits ten minutes before it can borrow again.
+- For `forge-loop`, prepare a fresh Git workspace below the long lease's
+  root. Call `dev_sandbox_start` with `forge_loop_args` instead of `command`
+  and `cwd`: an array of CLI arguments starting with `--workspace`, its
+  absolute path, `--kernel`, the kernel path, `--driver`, the driver path,
+  and any session options. Run this job alone. Keep reading the same process
+  number with `dev_sandbox_read` while it yields. `dev_sandbox_release`
+  cancels the job, including a pending resume.
+
+  When any test queues, even one from the branch running Forge, Hyperloom
+  creates the workspace's `.stop` file.
+  Forge checks it between iterations. If Forge records a `force_stop` pause,
+  Hyperloom returns the card and resumes the same campaign with `--resume`
+  when the GPU is idle. A paused job keeps the only dev sandbox slot, not
+  the GPU. Waiting counts against the original deadline.
+  The 60-second shutdown budget allows 5 seconds for detection, 25 for
+  voluntary shutdown and 30 for termination. Driver cleanup can take
+  longer. If a long iteration prevents Forge from reaching a checkpoint in
+  time, unsaved work may be lost. Hyperloom preserves the workspace but
+  does not replay a shell command, start over or override an operator stop.
+  Other Forge workflows do not resume automatically.
+
+This does not enable `knob_tune` on the only GPU, and it changes nothing for
+multi-GPU sessions.
 
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on
@@ -108,7 +146,7 @@ candidate's (see [Environment](../how-to/run-multibranch.md#environment)).
 ### The judge
 
 The judge reads the roster and each branch's progress, the remaining budget, how
-similar archived sessions went, which branches made much the same change, how far
+similar archived sessions went, what each branch changed on its own, how far
 each lies behind the integration head, and what is known of each specialist. It
 answers with one decision: the K of each branch, the branches to stop, the
 branches to open (each briefed on a focus, an op of the profile), or
@@ -159,9 +197,9 @@ started is left) and then exports what the session found:
 
 - the chosen commit's recipe to the Recipe KB, when it beats the scope's
   champion;
-- the session's experiences and learnings to the Experience KB, when one is
-  configured, and its search tree to the RSI archive, from which the next
-  sessions' briefs and scheduling playbooks are drawn;
+- its search tree to the RSI archive and its learnings to the lesson pool
+  beside it, from which the next sessions' briefs are
+  drawn;
 - `MB-reports/session_breakdown.json`, `MB-reports/MB-report.json` and
   `MB-reports/MB-report.md`.
 

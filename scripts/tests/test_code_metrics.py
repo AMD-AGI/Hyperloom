@@ -844,7 +844,7 @@ def test_every_package_under_src_is_measured() -> None:
     assert config is not None
     production, _tests = collect.list_files(ROOT, config.roots, config.exclude)
     packages = {p.parent.name for p in (ROOT / "src").glob("*/__init__.py")}
-    assert {"hyperloom", "kernelforge", "hyperloom_kb"} <= packages
+    assert {"hyperloom", "kernelforge"} <= packages
     assert packages <= {Path(path).parts[1] for path in production if path.startswith("src/")}
 
 

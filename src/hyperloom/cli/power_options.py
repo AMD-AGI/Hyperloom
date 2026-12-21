@@ -130,20 +130,8 @@ def add_apply_option(parser: argparse.ArgumentParser) -> None:
             " Needs root, as `amd-smi set` does. Nothing is set, and the command exits 1, without such a mask or on a"
             " card that is partitioned, holds a resident model or cannot be read. A command killed outright leaves"
             " the cards as it set them; the next one with this option and those cards in its mask puts them back"
-            " first. Not kept with the session: run --resume, final-only and conc-sweep each take it again. Not taken"
-            " with --measurement hosted."
+            " first. Not kept with the session: run --resume, final-only and conc-sweep each take it again."
         ),
-    )
-
-
-def apply_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
-    """What is wrong with ``--apply-gpu-power-settings`` as ``run`` is given it: the session's tests run in hosted
-    sandboxes (``hosted``), on cards this process does not hold."""
-
-    return (
-        ["--apply-gpu-power-settings is not taken with --measurement hosted, whose tests run on cards it does not hold"]
-        if args.apply_gpu_power_settings and hosted
-        else []
     )
 
 
@@ -238,11 +226,10 @@ def power_budget_errors(args: argparse.Namespace) -> list[str]:
     return [error for option, watts in given for error in _positive_error(option, watts, "a positive number of watts")]
 
 
-def run_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
-    """What is wrong with the power options ``run`` takes: the GPU settings it declares, the permission to set them
-    (refused when ``hosted``) and its power budget."""
+def run_errors(args: argparse.Namespace) -> list[str]:
+    """What is wrong with the power options ``run`` takes: the GPU settings it declares and its power budget."""
 
-    return [*declared_errors(args), *apply_errors(args, hosted=hosted), *power_budget_errors(args)]
+    return [*declared_errors(args), *power_budget_errors(args)]
 
 
 __all__ = [
@@ -250,7 +237,6 @@ __all__ = [
     "add_gpu_settings_options",
     "add_node_power_options",
     "add_power_budget_options",
-    "apply_errors",
     "declared_errors",
     "declared_hardware",
     "establish_declared_power",

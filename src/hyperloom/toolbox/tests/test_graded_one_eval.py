@@ -44,8 +44,8 @@ class _Grid:
         self.reseeded: dict[str, bool] = {}
         self.called: list[str] = []
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        name = kwargs["grid"][0].name
+    async def __call__(self, **kwargs: Any) -> VariantResult:
+        name = kwargs["variant"].name
         self.called.append(name)
         self.reseeded[name] = kwargs["launch"].warmup_round
         config = yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text())
@@ -53,7 +53,7 @@ class _Grid:
         workspace = self.root / f"variant_00_{name}" / f"suite_run_{len(self.called)}"
         workspace.mkdir(parents=True)
         if kwargs["launch"].lifecycle_boot_only:  # a sweep's boot: run_grid says no round was measured
-            return [VariantResult(name, "", {}, "succeeded", returncode=0, workspace=str(workspace), note=_BOOT_ONLY)]
+            return VariantResult(name, "succeeded", returncode=0, workspace=str(workspace), note=_BOOT_ONLY)
         fixed = {}
         if not is_truthy(envs.get("EVAL_ONLY"), default=False):
             fixed = {"output_throughput": self.throughputs[name], "completed_requests": 8, "requested_requests": 8}
@@ -62,7 +62,7 @@ class _Grid:
             self.evaluated.append(name)
             scores = {FLEXIBLE: self.score}
         write_run_dir(workspace, fixed, scores, eval_code=None if scores is None else 0)
-        return [VariantResult(name, "", {}, "succeeded", returncode=0, workspace=str(workspace))]
+        return VariantResult(name, "succeeded", returncode=0, workspace=str(workspace))
 
 
 def _graded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **plan: Any) -> tuple[_Grid, TestCall, Path]:

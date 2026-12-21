@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.measurement import JitCacheState, TestResult, Validity
 from hyperloom.measure.archive import ArchiveError
 from hyperloom.measure.bundle import RecordedBundle, RejectReason, ResultRejected
 from hyperloom.measure.hosted_log import STATE_FINISHED, Record
+from hyperloom.measure.jit_kinds import AITER_JIT
 from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.toolbox.hosted_executor import HostedExecutor
@@ -357,3 +358,19 @@ async def test_a_clean_result_that_claims_the_warning_of_a_process_is_named(tmp_
 
     difference = executor.difference(forged)
     assert difference is not None and difference.startswith("nonfatal_warnings")
+
+
+async def test_a_result_records_the_compiled_code_cache_states_its_bundle_signs(tmp_path: Path, rig) -> None:
+    _, result = await _accepted(tmp_path, rig, fake_jit="true")
+
+    assert result.jit_cache == (JitCacheState(AITER_JIT.name, "miss"),)
+
+
+async def test_a_record_claiming_cache_states_the_bundle_does_not_sign_is_named(tmp_path: Path, rig) -> None:
+    executor, result = await _accepted(tmp_path, rig, fake_jit="true")
+
+    claimed = replace(result, jit_cache=(JitCacheState(AITER_JIT.name, "hit"),))
+
+    assert (
+        executor.difference(claimed) == f"jit_cache: recorded {claimed.jit_cache}, the bundle signs {result.jit_cache}"
+    )

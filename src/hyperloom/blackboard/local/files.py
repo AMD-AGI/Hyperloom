@@ -3,7 +3,7 @@
 
 """Whole-file writes for files every participant of a session reads.
 
-The participants may be different accounts of one group: each leg of a hosted run may be another account, and the
+The participants may be different accounts of one group: each leg over a session may be another account, and the
 RSI archive is read by every session of a deployment. So below shared storage a published file is readable by them
 (``644``, set by ``fchmod`` whatever the umask) and written by none once it is there, and the directories it goes in
 are the group's (``2775``, :func:`~hyperloom_common.shared_storage.make_shared_dirs`). Anywhere else every participant

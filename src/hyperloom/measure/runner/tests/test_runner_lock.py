@@ -5,7 +5,7 @@
 installs.
 
 A Python with a lock of its own (``src/inference_suite/runner-cpXY.lock``,
-:func:`hyperloom.measure.runner.cache_layout.lock_file`) is held to the same, and to the shared lock's pins but for
+:func:`inference_suite.staging.runner_lock`) is held to the same, and to the shared lock's pins but for
 those its header says it moved.
 
 CI has no framework image to resolve in, so these tests hold the file to what the install relies on: every entry is an
@@ -24,7 +24,6 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from hyperloom.measure.runner.cache_layout import LOCK_FILE
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -41,7 +40,7 @@ def _find_repo_root() -> Path | None:
 
 
 _ROOT = _find_repo_root()
-_LOCK_DIR = Path(LOCK_FILE).parent
+_LOCK_DIR = Path("src", "inference_suite")
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.

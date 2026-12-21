@@ -23,9 +23,16 @@ import pytest_asyncio
 
 from hyperloom.measure import local_templates
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, point_yaml, runner_template, spec_context
-from hyperloom.sandbox.card_occupancy import CardGuard, Holder, read_holders, read_listed
+from hyperloom.sandbox.card_occupancy import CardGuard, CardReading, Holder, read_holders, read_listed
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.contracts.toolbox import RejectionCode, MeasurementCapacity, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import (
+    LeaseCharge,
+    MeasurementCapacity,
+    RejectionCode,
+    RequestRejected,
+    WorkloadKind,
+)
+from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.toolbox import branch_leases, local_hosted
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox, LocalOptions, LocalSession
 from hyperloom.contracts.blackboard import Role, Writer
@@ -44,9 +51,7 @@ from hyperloom.toolbox.toolbox import RealToolbox
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.tests.fake import FakeToolbox
-from hyperloom.toolbox.hosted_leases import HostedBranchLeases
-from hyperloom.toolbox.hosted_toolbox import HostedToolbox
-from hyperloom.toolbox.leased_toolbox import LeasedToolbox, LeaseBook
+from hyperloom.toolbox.leased_toolbox import LeasedToolbox
 
 #: Every code a refusal may carry.
 _CODES = {code.value for code in RejectionCode}
@@ -86,9 +91,12 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         card_guard: CardGuard | None = None,
         card_memory: Callable[..., Any] = read_listed,
         blackboard: Path | None = None,
+        share: bool | None = False,
         **branches: str,
     ) -> Any:
         session = tmp_path / f"session-{len(made)}"
+        if share is not None:
+            monkeypatch.setenv(local_hosted.SHARE_CARDS_ENV, "1" if share else "0")
         freeze_session_base(session)
         points = {
             branch: point_yaml(session, f"{branch}.yaml", tp=tp, **_behaviour(behaviour))
@@ -232,6 +240,148 @@ async def test_a_lease_that_would_leave_less_than_one_test_needs_is_refused(
     assert (
         box.provider.pool.free_cards() == tuple(range(cards)) and (await box.measurement_capacity()).leased_cards == 0
     )
+
+
+@pytest.mark.parametrize("kind", [LeaseKind.DEV, LeaseKind.AUTONOMOUS])
+async def test_a_holder_that_cannot_yield_never_borrows_the_last_card(local: Make, kind: LeaseKind) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList())
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(kind, "agent"))
+    assert refused.value.code == "lease_leaves_no_measurement"
+    assert (await box.measurement_capacity()).leased_cards == 0
+
+
+@pytest.mark.parametrize("kind", [LeaseKind.DEV, LeaseKind.AUTONOMOUS])
+async def test_a_shared_lease_never_reserves_a_running_tests_card(local: Make, kind: LeaseKind) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList(), a=HANG)
+    await box.submit_test(req("a"))
+    # The queue already counts the test as running, before its sandbox has even acquired the card.
+    assert (await box.queue_state()).running == 1
+    assert box.provider.pool.free_cards() == (0,)
+    with pytest.raises(SandboxUnavailable, match="measurement"):
+        await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(kind, "agent", interruptible=True), wait_sec=3600)
+    assert (await box.measurement_capacity()).leased_cards == 0
+    await _until(lambda: _running(box) == 1, "the measurement got the card")
+
+
+async def test_a_test_being_published_has_priority_over_a_shared_lease(
+    local: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList(), a=FAST)
+    publish = box._publish
+    publishing, proceed = asyncio.Event(), asyncio.Event()
+
+    async def paused(*args: Any) -> None:
+        publishing.set()
+        await proceed.wait()
+        await publish(*args)
+
+    monkeypatch.setattr(box, "_publish", paused)
+    submitting = asyncio.create_task(box.submit_test(req("a")))
+    try:
+        await asyncio.wait_for(publishing.wait(), 5)
+        with pytest.raises(SandboxUnavailable, match="measurement"):
+            await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
+    finally:
+        proceed.set()
+    assert await _cards_of(box, await submitting) == (0,)
+
+
+async def test_a_queued_test_beats_a_second_lease_before_the_release_callback_runs(local: Make) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList(), c=FAST)
+    assert box.lease_shares()
+    lease = await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
+    queued = await box.submit_test(req("c"))
+    assert box.leases.tests_at_once() == 0, "a test that started now would wait for the card inside its own timeout"
+    assert (await box.queue_state()).queued_by_branch == {"c": 1}, "no test started on the shared card"
+    await box.release_branch_sandbox(lease.lease_id)
+    assert box.provider.pool.free_cards() == (0,)
+    with pytest.raises(SandboxUnavailable, match="measurement"):
+        await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.DEV, "b02", interruptible=True))
+    assert await _cards_of(box, queued) == (0,)
+    assert box.leases.tests_at_once() == 1
+
+
+@pytest.mark.parametrize("held", [CardReading(unavailable="unreadable"), CardReading((Holder(0, 123, "", queues=1),))])
+async def test_the_shared_card_must_be_confirmed_free_in_both_directions(local: Make, held: CardReading) -> None:
+    reading = held
+    box = await local(cards=1, share=True, card_memory=lambda _: reading, a=FAST)
+    charge = LeaseCharge(LeaseKind.DEV, "agent", interruptible=True)
+    with pytest.raises(SandboxUnavailable, match="confirm"):
+        await box.lease_branch_sandbox("agent", 1, charge=charge)
+    assert box.leases.tests_at_once() == 1
+    reading = CardReading()
+    lease = await box.lease_branch_sandbox("agent", 1, charge=charge)
+    queued = await box.submit_test(req("a"))
+    reading = held
+    await box.release_branch_sandbox(lease.lease_id)
+    assert box.provider.pool.free_cards() == ()
+    assert box.leases.tests_at_once() == 0
+    assert (await box.queue_state()).queued == 1
+    reading = CardReading()
+    assert await _cards_of(box, queued) == (0,)
+
+
+async def test_on_a_pool_of_one_test_a_tool_job_does_not_share(local: Make) -> None:
+    box = await local(cards=1, share=True)
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_branch_sandbox(
+            "b02", 1, charge=LeaseCharge(LeaseKind.TOOL_JOB, "b02", "knob_tune", interruptible=True)
+        )
+    assert refused.value.code == "lease_leaves_no_measurement"
+    assert (await box.measurement_capacity()).leased_cards == 0 and box.leases.tests_at_once() == 1
+
+
+async def test_on_a_pool_of_one_test_an_autonomous_branch_shares_like_a_dev_sandbox(local: Make) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList())
+    lease = await box.lease_branch_sandbox(
+        "b02", 1, charge=LeaseCharge(LeaseKind.AUTONOMOUS, "b02", interruptible=True)
+    )
+    assert box.lease_shares() and (lease.gpu_ids, lease.remaining_cards) == ((0,), 0)
+    assert box.leases.tests_at_once() == 0
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_branch_sandbox("b03", 1, charge=LeaseCharge(LeaseKind.DEV, "b03", interruptible=True))
+    assert refused.value.code == "lease_leaves_no_measurement", "one shared lease at a time"
+    await box.release_branch_sandbox(lease.lease_id)
+    await _until(lambda: box.leases.tests_at_once() == 1, "the shared card back for the tests")
+
+
+@pytest.mark.parametrize("share", [False, True])
+async def test_lost_capacity_never_parks_a_nonsharing_pool(local: Make, share: bool) -> None:
+    box = await local(cards=3, tp=2, share=share)
+    await box.lease_branch_sandbox("agent", 1)
+    box.provider.quarantined.add(1)
+    assert (await box.measurement_capacity()).measurement_cards == 1
+    assert box.leases.tests_at_once() == 1
+
+
+@pytest.mark.parametrize(("cards", "tp", "quarantined"), [(2, 1, ()), (4, 2, ()), (2, 2, ()), (8, 8, ()), (1, 1, (0,))])
+async def test_only_a_single_usable_card_at_tp_one_can_share(
+    local: Make, cards: int, tp: int, quarantined: tuple[int, ...]
+) -> None:
+    box = await local(cards=cards, tp=tp, share=True)
+    box.provider.quarantined.update(quarantined)
+    assert not box.lease_shares()
+    with pytest.raises(RequestRejected, match="fewer"):
+        await box.lease_branch_sandbox("agent", cards, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
+
+
+async def test_the_environment_opts_in(local: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(local_hosted.SHARE_CARDS_ENV, "1")
+    assert (await local(cards=1, share=None)).lease_shares()
+
+
+@pytest.mark.parametrize(("cards", "tp"), [(1, 1), (8, 8)])
+async def test_without_the_opt_in_a_pool_of_one_test_shares_nothing_and_refuses_as_before(
+    local: Make, monkeypatch: pytest.MonkeyPatch, cards: int, tp: int
+) -> None:
+    monkeypatch.delenv(local_hosted.SHARE_CARDS_ENV, raising=False)
+    box = await local(cards=cards, tp=tp, share=None)
+    assert not box.lease_shares()
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.DEV, "b02", interruptible=True))
+    assert refused.value.code == "lease_leaves_no_measurement"
+    assert box.leases.tests_at_once() == 1
 
 
 async def test_the_leases_together_may_not_take_the_last_test_either(local: Make) -> None:
@@ -437,7 +587,8 @@ async def test_a_wait_that_is_not_a_number_of_seconds_is_refused_before_anything
 
 @pytest.mark.parametrize("wait", [None, 0, 0.0, 12.5])
 def test_the_wait_a_lease_takes_is_the_default_for_none_and_the_given_number_otherwise(wait: float | None) -> None:
-    assert branch_leases.lease_wait(wait, 99.0) == (99.0 if wait is None else wait)
+    expected = branch_leases.LEASE_WAIT_SECONDS if wait is None else wait
+    assert branch_leases.lease_wait(wait) == expected
 
 
 # -- a card some process holds is not leased ---------------------------------------------------------------------------
@@ -530,11 +681,8 @@ _LEASES = (
     RealToolbox.lease_branch_sandbox,
     LeasedToolbox.lease_branch_sandbox,
     LocalHostedToolbox.lease_branch_sandbox,
-    HostedToolbox.lease_branch_sandbox,
     FakeToolbox.lease_branch_sandbox,
-    LeaseBook.lease,
     BranchLeases.lease,
-    HostedBranchLeases.lease,
 )
 
 

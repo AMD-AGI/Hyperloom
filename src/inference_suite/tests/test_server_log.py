@@ -235,11 +235,11 @@ def test_death_excerpt_surfaces_config_validation_arch_miss(tmp_path):
     excerpt = death_excerpt(str(log_path))
     assert excerpt is not None
     assert "does not recognize this architecture" in excerpt
-    # The extracted excerpt must classify as missing_model_arch (not unknown),
-    # which is what seeds the deterministic pip-install enablement bridge.
+    # The extracted excerpt must classify as missing_model_arch (not unknown), the kind the enablement ladder
+    # places the failure by, and the classified excerpt still names the model type.
     sig = classify_failure(excerpt)
     assert sig.kind == "missing_model_arch"
-    assert sig.offending_symbol == "deepseek_v4"
+    assert "deepseek_v4" in sig.raw_excerpt
 
 
 def _engine_death_log(tmp_path, *, downstream_errors: int = 4000):

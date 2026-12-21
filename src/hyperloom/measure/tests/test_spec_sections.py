@@ -74,22 +74,13 @@ def test_a_scriptable_session_sheet_runs_its_shipped_script_on_the_staging_infer
     assert _procedure(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base)).base_launch == base
 
 
-def test_a_sheet_of_the_operators_own_script_is_refused_naming_it(tmp_path):
-    own = tmp_path / "custom_mi355x.sh"
-    own.write_text("exit 0\n")
-    base = _scriptable_base(str(own))
-
-    with pytest.raises(SpecRefused, match=f"base_launch_operator_script: .* {own} is the operator's own"):
-        _tools(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base))
-
-
-def test_a_sheet_of_the_operators_own_script_is_written_for_a_runner_that_reads_this_hosts_files(tmp_path):
+def test_a_sheet_of_the_operators_own_script_carries_it_on_the_staging_inferencex_pin(tmp_path):
     own = tmp_path / "custom_mi355x.sh"
     own.write_text("exit 0\n")
     base = _scriptable_base(str(own))
     call = replace(make_call(tmp_path), session_facts=SessionFacts(staging=STAGING, base_launch=base))
 
-    sheet = build_spec(call, request_id="r", ctx=spec_context(tmp_path, operator_scripts=True), deadline_unix=1.0)
+    sheet = build_spec(call, request_id="r", ctx=spec_context(tmp_path), deadline_unix=1.0)
 
     assert sheet.procedure.base_launch == base and sheet.tools.inferencex == STAGING.inferencex
 

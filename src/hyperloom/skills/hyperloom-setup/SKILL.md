@@ -1,6 +1,6 @@
 ---
 name: hyperloom-setup
-description: Configures Hyperloom after pip install --target . by collecting core LLM/runtime settings once, choosing direct baremetal or Docker execution, writing .env, deploying the workspace's local Experience KB service, and running the setup backend directly only in baremetal mode.
+description: Configures Hyperloom after pip install --target . by collecting core LLM/runtime settings once, choosing direct baremetal or Docker execution, writing .env, and running the setup backend directly only in baremetal mode.
 ---
 
 # Hyperloom Setup
@@ -11,9 +11,6 @@ directory in the agent, and installs Hyperloom into the current directory:
 ```bash
 pip install your_package.whl --target .
 ```
-
-The Experience KB service ships inside Hyperloom. Setup deploys one local
-service per workspace; every session reads from and writes to it.
 
 The current directory is the Hyperloom workspace and install target. It is normal
 for this directory to contain many Python package folders; users do not need to
@@ -54,8 +51,7 @@ required values. Ask the user each question, collect the answer, warn before
 writing `.env`, write `.env`, read it back for validation, and continue to the
 setup command. If setup already completed for this workspace and the user is not
 changing provider, model, `USER_DATA_PATH`, run mode, or
-bare-metal framework setup choice, reuse the existing setup, but still run the
-Experience KB service step before handing off to a demo.
+bare-metal framework setup choice, reuse the existing setup.
 
 ## Step 1: Confirm Workspace
 
@@ -168,8 +164,6 @@ value.
      absolute path. Each session still creates its own UTC-stamped
      subdirectory under it.
    - If an existing `USER_DATA_PATH` is visible in the current shell or terminal context, offer that exact value as one option.
-     Say that another workspace using the same value shares its Experience KB data home, which only one workspace's
-     service can serve, unless `HYPERLOOM_KB_HOME` gives each workspace its own.
    - Always offer a custom path option.
    - Do not auto-select; write `USER_DATA_PATH` only after the user explicitly chooses (they may accept the default).
 
@@ -198,7 +192,7 @@ value.
    recommendation:
    1. `none`: use an already-installed vLLM/SGLang/ATOM stack in the selected
       Python environment. This skips framework installation, not setup's
-      credential/runtime configuration or eligible ROCm hotfixes.
+      credential/runtime configuration.
    2. `sglang`: install SGLang ROCm framework components (shared with the host torch).
    3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
       torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
@@ -260,18 +254,6 @@ Write the Anthropic keys plus the common keys:
   `ANTHROPIC_BASE_URL=https://api.anthropic.com`, `CLAUDE_MODEL`.
 - `OpenAI` (Codex or Both): `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `CODEX_MODEL`.
   With `Codex (OpenAI)` alone, write no Anthropic key, token or base URL.
-- `Experience KB`: do not write `HYPERLOOM_KB_URL` or `HYPERLOOM_KB_TOKEN` by
-  hand. After writing the other keys, run:
-
-  ```bash
-  PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service init-env
-  ```
-
-  It points `HYPERLOOM_KB_URL` at the workspace's own local service
-  (`http://127.0.0.1:<port>`, a port derived from the workspace path) and
-  generates `HYPERLOOM_KB_TOKEN`, but only for a key that is missing or
-  still `<PLEASE_FILL_IN>`; it keeps every other value. It prints only whether
-  each key was `written` or `kept`, never the token.
 
 Common keys:
 
@@ -309,7 +291,6 @@ Then read `.env` back and confirm:
 - subscription path: `CLAUDE_CODE_OAUTH_TOKEN` is set, and neither
   `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN` is set in `.env` or the shell
   (either would take precedence over the subscription).
-- `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` are both set.
 
 If any required secret is missing or still a placeholder, stop and ask the user
 to edit `.env` again.
@@ -351,8 +332,7 @@ export HYPERLOOM_FORCE_PYTHON=1
 
 For ATOM, explain any proposed environment changes and obtain approval before
 actual setup in that same shell; `--yes` is an installer option, not consent.
-`none` is not read-only: setup still configures `.env` and can apply eligible
-ROCm hotfixes. Do not repeat completed setup just for the handoff or overwrite
+`none` is not read-only: setup still configures `.env`. Do not repeat completed setup just for the handoff or overwrite
 the already selected `USER_DATA_PATH`.
 
 ```bash
@@ -472,43 +452,6 @@ setup runs inside the container. Read
   the failure. Offer SGLang/vLLM/ATOM installation only for the framework the user
   intends to run. Do not invent a `FRAMEWORK` value or silently switch frameworks.
 
-## Experience KB service
-
-The workspace's Experience KB service runs wherever the sessions run. Its
-data and `service.log` live under `$HYPERLOOM_KB_HOME` when set, otherwise
-`$USER_DATA_PATH/experience-kb`, and every
-session launch starts it again when nothing serves `HYPERLOOM_KB_URL`.
-
-In `docker` mode, skip this step: the service starts inside the container at
-the first session launch.
-
-In `baremetal` mode, start it now and check its health, loading `.env` without
-printing any values:
-
-```bash
-set -a
-. "$PWD/.env"
-set +a
-PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service ensure
-```
-
-It prints whether the service was started, restarted, or already running,
-never the token.
-If it fails, report its message; when another process already serves that port
-with a different token, ask the user to set another port in `HYPERLOOM_KB_URL`
-and rerun this step. Do not continue to a demo until it succeeds.
-
-When the `.env` settings the service uses change (the Anthropic gateway or
-model), or Hyperloom is upgraded, the next run of this step restarts it with
-them; a session launch starts a service that is not serving but leaves a serving
-one as it is.
-
-The same entry point also runs the `hyperloom-kb` skill's commands on the
-workspace's service, such as
-`python3 -m hyperloom.experience_kb_service labels` or
-`restore <label_id>`, defaulting to this workspace's schema. Setup itself
-runs none of them.
-
 ## Step 6: Report Result
 
 Report:
@@ -518,16 +461,13 @@ Report:
 - The setup command that was run (or that host setup was skipped in `docker` mode).
 - Whether setup completed or failed (in `docker` mode, report that host setup was skipped).
 - The detected `FRAMEWORK` value (or that it is unset).
-- Experience KB service: in `baremetal` mode, `ready` with its URL once the
-  service step succeeds, or `failed`; in `docker` mode, that it starts inside
-  the container at the first session launch.
 - The last relevant error lines on failure.
 
 Do not print secret values back to the user.
 
 ## Step 7: Hand Off to a Demo Skill
 
-When setup and the Experience KB service step completed in `baremetal` mode, or
+When setup completed in `baremetal` mode, or
 when `.env` is written in `docker` mode, ask the user whether they want to run a
 demo session now, and if so which option:
 

@@ -147,15 +147,6 @@ class BenchmarkPoint:
         its traces whatever that names."""
         return not self.agentx and bool(str(self.envs.get(DATASET_PATH_ENV) or "").strip())
 
-    @property
-    def holds_accuracy_checks(self) -> bool:
-        """Whether a test of this point keeps its server up after its rounds for the long-context check.
-
-        An AgentX test holds none for it: the toolbox plans no check for one, and a check it carries is recorded as not
-        held.
-        """
-        return not self.agentx
-
 
 def read_benchmark_point(path: Path) -> BenchmarkPoint:
     """Read the point YAML at ``path``.

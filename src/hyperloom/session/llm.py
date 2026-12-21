@@ -3,7 +3,7 @@
 
 """How the scheduling side makes the :data:`~hyperloom.contracts.llm.Completion` the contracts declare.
 
-The judge, the integrator's patch resolver and the fix critic take a ``Completion`` through their constructors, so
+The judge and the integrator's patch resolver take a ``Completion`` through their constructors, so
 tests hand them a deterministic stand-in; production builds one with :func:`completion` over ``llm_config``, sent
 where the session's backend says, over the protocol it names, and priced from the price sheet when it lists the model.
 :func:`recorded` writes what each reply cost to the blackboard as the scheduler's own LLM usage.

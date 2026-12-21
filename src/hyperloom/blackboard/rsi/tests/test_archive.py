@@ -21,7 +21,6 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TARGET, BlackboardSnapshot, Probation, TestRecord
 from hyperloom.contracts.blackboard.vocab import BranchDriver, CommitOrigin, LineageKind
 from hyperloom.blackboard.families import Mechanism, family_of
-from hyperloom_common.env import EnvValueError
 from hyperloom_common.io import group_read_mode
 from hyperloom_common.tests.shared_accounts import other_accounts
 from hyperloom.blackboard.local import files
@@ -31,7 +30,6 @@ from hyperloom.blackboard.rsi.archive import (
     SINGLE_HOST,
     SKIPPED,
     STARTED_WITH_NO_SOURCE_CHANGES,
-    WRITE_ONLY_ENV,
     ArchiveResult,
     TreeArchive,
     TreeDirection,
@@ -367,21 +365,6 @@ def test_the_archive_a_manifest_records_is_the_named_directory_made_absolute(
     assert named_archive({ARCHIVE_ENV: " rsi "}) == str(Path.cwd() / "rsi")
     assert named_archive({ARCHIVE_ENV: str(tmp_path / "shared")}) == str(tmp_path / "shared")
     assert named_archive({}) is None and named_archive({ARCHIVE_ENV: "  "}) is None
-
-
-def test_a_write_only_session_reads_no_archive_and_still_archives_into_it(
-    snapshot: BlackboardSnapshot, tmp_path: Path
-) -> None:
-    env = {ARCHIVE_ENV: str(tmp_path), WRITE_ONLY_ENV: "1"}
-    written = TreeArchive.from_env(env)
-
-    assert TreeArchive.read_from_env(env) is None and written is not None
-    assert TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "0"}) is not None
-    assert TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "true"}) is None
-    with pytest.raises(EnvValueError, match=WRITE_ONLY_ENV):
-        TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "ture"})
-    assert archive_session(snapshot, METRIC, written).status == ARCHIVED
-    assert [item.session_id for item in written.load()] == ["sess-1"]
 
 
 def test_an_archived_tree_is_readable_by_every_account_of_the_deployment_s_group_and_its_folder_is_the_group_s(

@@ -116,26 +116,21 @@ def test_the_close_section_holds_the_merge_statistics_the_scheduler_passes(snaps
     assert close["merges"] == merges and "merges" not in build_breakdown(snapshot)["close"]
 
 
-def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_its_readers_expect(
-    snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_session_block_names_what_the_environment_says_under_the_names_its_readers_expect(
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hosted = {
+    given = {
         "CLAW_SESSION_ID": "claw-7",
         "HYPERLOOM_CODE_REVISION": "not-this-one",
         "HYPERLOOM_ACTIVE_IMAGE_REF": "rocm/sglang:x",
     }
-    sandbox = {"request_id": "r1", "sandbox_id": "sb-1", "node_name": "node-1", "same_node": True}
-    (tmp_path / "hosted").mkdir()
-    (tmp_path / "hosted" / "measurement_sandboxes.jsonl").write_text(
-        json.dumps(sandbox) + '\n{"request_id": "r', "utf-8"
-    )
 
     for name in SESSION_VARIABLES.values():
         monkeypatch.delenv(name, raising=False)
-    local = build_breakdown(snapshot)["metadata"]
-    for name, value in hosted.items():
+    unset = build_breakdown(snapshot)["metadata"]
+    for name, value in given.items():
         monkeypatch.setenv(name, value)
-    metadata = build_breakdown(snapshot, place=SessionPlace(tmp_path, code_revision="38724291b"))["metadata"]
+    metadata = build_breakdown(snapshot, place=SessionPlace(code_revision="38724291b"))["metadata"]
 
     assert metadata["session"] == {
         "session_id": "sess-1",
@@ -146,9 +141,8 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_its
         "created_at_utc": None,
         "ended_at_utc": None,
     }
-    assert metadata["measurement_sandboxes"] == [sandbox]
-    assert not {"specialist_resources", "container_resources", "hosted_measurement"} & set(metadata)
-    assert local["session"]["claw_session_id"] is None and "measurement_sandboxes" not in local
+    assert not {"specialist_resources", "container_resources"} & set(metadata)
+    assert unset["session"]["claw_session_id"] is None
 
 
 def test_the_agent_runners_samples_give_each_specialists_record_and_the_containers_last_reading(

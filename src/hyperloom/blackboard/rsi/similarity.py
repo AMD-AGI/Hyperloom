@@ -21,7 +21,6 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.recipe_kb.identity import RecipeIdentity, recipe_canonical_id
 from hyperloom_common.kb_store import MODEL_LABEL, labels_of
 from hyperloom.contracts.blackboard.records import SessionProfile
@@ -55,7 +54,8 @@ _LOG2_SPAN = 3.0
 
 @dataclass(frozen=True)
 class TaskConditions:
-    """What a session optimizes, in the Experience KB identity vocabulary."""
+    """What a session optimizes: its conditions as labels and sizes, under the names
+    :func:`~hyperloom.blackboard.knowledge.experience.experience_identity` gives them."""
 
     labels: Mapping[str, str] = field(default_factory=dict)
     sizes: Mapping[str, float] = field(default_factory=dict)
@@ -103,12 +103,6 @@ def workload_kind(task: TaskConditions) -> str:
     a scriptable framework's script."""
 
     return task.labels.get(WORKLOAD, INFERENCEX)
-
-
-def agentx_objective(task: TaskConditions) -> AgentXObjective:
-    """What an AgentX session with ``task`` was graded on."""
-
-    return AgentXObjective(task.labels.get(OBJECTIVE, AgentXObjective.P50_INTERACTIVITY.value))
 
 
 def prompt_dataset_of(task: TaskConditions) -> str:
@@ -166,7 +160,6 @@ __all__ = [
     "SIZE_WEIGHTS",
     "WORKLOAD",
     "TaskConditions",
-    "agentx_objective",
     "differing_conditions",
     "model_name",
     "prompt_dataset_of",

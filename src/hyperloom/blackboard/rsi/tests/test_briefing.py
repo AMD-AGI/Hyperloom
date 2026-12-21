@@ -12,9 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
-from hyperloom_kb import RemoteReadResult
 
-from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.measurement import REPRODUCED, AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import (
     ComponentChange,
@@ -43,18 +41,6 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import Conclusion, LearningKind, LineageKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.blackboard.knowledge.recall import (
-    INTERACTIVITY_OBJECTIVE,
-    THROUGHPUT_OBJECTIVE,
-    TOTAL_THROUGHPUT_OBJECTIVE,
-    IdentityIndex,
-)
-from hyperloom.blackboard.knowledge.tests.fakes import (
-    FakeExperienceReader,
-    FakeExport,
-    completed_read,
-    experience_summary,
-)
 from hyperloom.contracts.blackboard.records import PeerReplay, WarmReplay
 from hyperloom.blackboard.knowledge.reference_leads import ReferenceLead
 from hyperloom.blackboard.knowledge.warm_start import (
@@ -72,10 +58,11 @@ from hyperloom.blackboard.rsi.briefing import (
     KNOWN_DEFECT,
     ON_HEAD,
     CrossSessionBriefing,
-    RecallCache,
     SessionBriefs,
 )
 from hyperloom.blackboard.rsi.cases import CasePool, PoolEntry
+from hyperloom.blackboard.rsi.lessons import LessonEvidence, LessonPool, LessonRevision, lesson_id_for, revision_id_for
+from hyperloom.blackboard.rsi.similarity import task_conditions
 from hyperloom.blackboard.rsi.tests.repos import FakeRepo
 from hyperloom.blackboard.tests.factories import (
     START,
@@ -101,16 +88,6 @@ from hyperloom.blackboard.tools import (
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
 
 
-SAME = {
-    "model": "deepseek-ai/DeepSeek-R1",
-    "gpu": "mi355x",
-    "framework": "vllm",
-    "tp": 8,
-    "conc": 64,
-    "bottleneck": "attention",
-    "isl": 1024,
-    "osl": 1024,
-}
 LEAD = WarmLead(
     canonical_id="inference:older",
     session_id="older",
@@ -123,15 +100,6 @@ LEAD = WarmLead(
     pitfalls=("fp8 kv cache fails accuracy",),
     what_failed=("block size 32 regressed",),
 )
-
-
-def _recalled(experience_id: str, decision: str, outcome: float, gpu: str = "mi355x") -> dict[str, object]:
-    identity = {**SAME, "gpu": gpu}
-    return experience_summary(experience_id, identity, decision=decision, outcome=outcome, change="--block-size 16")
-
-
-def _reader(*experiences: dict[str, object]) -> FakeExperienceReader:
-    return FakeExperienceReader(completed_read(*experiences))
 
 
 class _WithExtraFailure:
@@ -151,21 +119,13 @@ class _WithExtraFailure:
         return dataclasses.replace(snapshot, records=(*snapshot.records, extra))
 
 
-async def test_the_brief_holds_this_sessions_lessons_and_both_kinds_of_recall(tmp_path: Path) -> None:
+async def test_the_brief_holds_this_sessions_lessons_and_what_the_warm_start_read(tmp_path: Path) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    reader = _reader(
-        _recalled("exp-faster", "keep", 1100.0),
-        _recalled("exp-slower", "revert", 950.0),
-        _recalled("exp-elsewhere", "keep", 1200.0, gpu="mi300x"),
-    )
     briefing = CrossSessionBriefing(
         _WithExtraFailure(blackboard),
-        recalls=RecallCache(),
         champions={},
         refused={},
         warm=(LEAD,),
-        experiences=reader,
-        metric=METRIC,
         focus="attention",
         branch="s3",
     )
@@ -175,20 +135,13 @@ async def test_the_brief_holds_this_sessions_lessons_and_both_kinds_of_recall(tm
     assert {item.request_id for item in brief.tried} == {"r1", "r2", "r3", "r4", "r5"}
     assert brief.lessons == (
         "this session: attention / split kv failed 2 times on the states this one builds on",
-        "prior: --block-size 16: revert -5.00% [exp-slower]",
-        "to re-verify: --block-size 16: keep +20.00% (gpu differ) [exp-elsewhere]",
         "inference:older: fp8 kv cache fails accuracy",
         "inference:older: block size 32 regressed",
     )
-    assert brief.leads == (
-        "recipe: inference:older: +10.00% `--enable-expert-parallel` [older]",
-        "prior: --block-size 16: keep +10.00% [exp-faster]",
-    )
+    assert brief.leads == ("recipe: inference:older: +10.00% `--enable-expert-parallel` [older]",)
 
 
-async def test_a_reference_launch_is_a_lead_after_the_recipe_kbs_champions_and_before_the_priors(
-    tmp_path: Path,
-) -> None:
+async def test_a_reference_launch_is_a_lead_after_the_recipe_kbs_champions(tmp_path: Path) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     reference = ReferenceLead(
         "dsr1-fp8-mi355x-vllm",
@@ -200,24 +153,20 @@ async def test_a_reference_launch_is_a_lead_after_the_recipe_kbs_champions_and_b
         "rocm/vllm:v0.11",
         "ISL 1024/OSL 1024 at TP 8, conc 4-64",
     )
-    reader = _reader(_recalled("exp-faster", "keep", 1100.0))
-    briefs = SessionBriefs(blackboard, warm=(LEAD,), references=(reference,), experiences=reader, metric=METRIC)
+    briefs = SessionBriefs(blackboard, warm=(LEAD,), references=(reference,))
 
     brief = await briefs.for_branch("s3", "attention").startup_brief("c1")
 
     assert brief.leads == (
         "recipe: inference:older: +10.00% `--enable-expert-parallel` [older]",
         f"reference: {reference.describe()}",
-        "prior: --block-size 16: keep +10.00% [exp-faster]",
     )
 
 
 async def test_the_cap_keeps_the_most_specific_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     monkeypatch.setattr(briefing_module, "MAX_BRIEF_CHARS", 150)
-    briefing = CrossSessionBriefing(
-        _WithExtraFailure(blackboard), recalls=RecallCache(), champions={}, refused={}, warm=(LEAD,)
-    )
+    briefing = CrossSessionBriefing(_WithExtraFailure(blackboard), champions={}, refused={}, warm=(LEAD,))
 
     brief = await briefing.startup_brief("c1")
 
@@ -260,12 +209,10 @@ async def test_a_known_defect_is_clipped_as_every_lesson_is_so_a_long_diagnosis_
     diagnosis = "rope_theta is read as a quarter of its value, so greedy answers drift; " * 60
     await _reproduced_on_the_root(tmp_path / "blackboard", pool, diagnosis)
 
-    brief = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, warm=(LEAD,), cases=pool
-    ).startup_brief("c1")
-    without = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, warm=(LEAD,)
-    ).startup_brief("c1")
+    brief = await CrossSessionBriefing(blackboard, champions={}, refused={}, warm=(LEAD,), cases=pool).startup_brief(
+        "c1"
+    )
+    without = await CrossSessionBriefing(blackboard, champions={}, refused={}, warm=(LEAD,)).startup_brief("c1")
 
     assert len(diagnosis) > briefing_module.MAX_BRIEF_CHARS
     assert brief.lessons == (clipped(f"{KNOWN_DEFECT} past-1 c1: {diagnosis.strip()}"), *without.lessons)
@@ -275,7 +222,7 @@ async def test_a_known_defect_is_clipped_as_every_lesson_is_so_a_long_diagnosis_
 async def test_a_champion_that_removes_an_option_of_the_resolved_launch_says_so_in_its_lead(tmp_path: Path) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     removing = dataclasses.replace(LEAD, remove_args=("--enable-linear-replayssm-spec",))
-    briefing = CrossSessionBriefing(blackboard, recalls=RecallCache(), champions={}, refused={}, warm=(removing,))
+    briefing = CrossSessionBriefing(blackboard, champions={}, refused={}, warm=(removing,))
 
     brief = await briefing.startup_brief("c1")
 
@@ -293,95 +240,13 @@ async def test_the_first_batch_brief_is_cross_session_only(tmp_path: Path) -> No
     await as_role(Role.SCHEDULER).write_session_profile(profile())
     await as_role(Role.SCHEDULER).record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
     await as_role(Role.GATE).write_baseline(BaselineRecord("c0", {METRIC: 1000.0}, {METRIC: 0.8}, {METRIC: 1.6}, ()))
-    briefing = CrossSessionBriefing(
-        as_role(Role.OBSERVER),
-        recalls=RecallCache(),
-        champions={},
-        refused={},
-        warm=(LEAD,),
-        experiences=_reader(_recalled("exp-faster", "keep", 1100.0)),
-    )
+    briefing = CrossSessionBriefing(as_role(Role.OBSERVER), champions={}, refused={}, warm=(LEAD,))
 
     brief = await briefing.startup_brief("c0")
 
     assert brief.tried == ()
     assert brief.lessons == ("inference:older: fp8 kv cache fails accuracy", "inference:older: block size 32 regressed")
-    assert brief.leads == (
-        "recipe: inference:older: +10.00% `--enable-expert-parallel` [older]",
-        "prior: --block-size 16: keep +10.00% [exp-faster]",
-    )
-
-
-async def test_a_recalled_summary_without_conditions_is_sorted_by_the_index_the_briefing_holds(
-    tmp_path: Path,
-) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    bare = {key: value for key, value in _recalled("exp-faster", "keep", 1100.0).items() if key != "identity"}
-    index = IdentityIndex(FakeExport([{"id": "exp-faster", "identity": SAME, "objective": THROUGHPUT_OBJECTIVE}]))
-
-    with_index = CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, experiences=_reader(bare), identities=index
-    )
-    without = CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, experiences=_reader(bare)
-    )
-
-    assert (await with_index.startup_brief("c0")).leads == ("prior: --block-size 16: keep +10.00% [exp-faster]",)
-    assert without.identities is None
-    assert (await without.startup_brief("c0")).leads == ()
-
-
-async def test_an_experience_of_the_other_kind_of_session_is_only_a_lesson_to_reverify_naming_its_objective(
-    tmp_path: Path,
-) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    agentx = {"id": "exp-agentx", "identity": SAME, "objective": INTERACTIVITY_OBJECTIVE}
-    faster = {"id": "exp-faster", "identity": SAME, "objective": THROUGHPUT_OBJECTIVE}
-    reader = _reader(_recalled("exp-agentx", "keep", 1120.0), _recalled("exp-faster", "keep", 1100.0))
-
-    briefing = CrossSessionBriefing(
-        blackboard,
-        recalls=RecallCache(),
-        champions={},
-        refused={},
-        experiences=reader,
-        identities=IdentityIndex(FakeExport([agentx, faster])),
-    )
-    brief = await briefing.startup_brief("c0")
-
-    assert brief.leads == ("prior: --block-size 16: keep +10.00% [exp-faster]",)
-    assert brief.lessons[-1] == (
-        "to re-verify: --block-size 16: keep +12.00% on e2e_interactivity@v1 (objective differ) [exp-agentx]"
-    )
-
-
-async def test_an_agentx_briefing_graded_on_total_throughput_reads_that_objective_and_its_baseline(
-    tmp_path: Path,
-) -> None:
-    class _AgentX(_WithExtraFailure):
-        async def snapshot(self) -> BlackboardSnapshot:
-            snapshot = await self.blackboard.snapshot()
-            assert snapshot.baseline is not None
-            baseline = dataclasses.replace(snapshot.baseline, values={TOTAL_TOKEN_THROUGHPUT: 9000.0})
-            return dataclasses.replace(snapshot, profile=profile(isl=None, osl=None), baselines=(baseline,))
-
-    blackboard = _AgentX(await scripted_session(tmp_path / "blackboard", FakeClock()))
-    reader = _reader()
-
-    await CrossSessionBriefing(
-        blackboard,
-        recalls=RecallCache(),
-        champions={},
-        refused={},
-        experiences=reader,
-        metric=TOTAL_TOKEN_THROUGHPUT,
-    ).startup_brief("c0")
-
-    ((_, context, _),) = reader.calls
-    assert (context["objective"]["id"], context["benchmark_baseline"]["total_throughput"]) == (
-        TOTAL_THROUGHPUT_OBJECTIVE,
-        9000.0,
-    )
+    assert brief.leads == ("recipe: inference:older: +10.00% `--enable-expert-parallel` [older]",)
 
 
 async def test_a_lead_with_a_replay_says_how_to_replay_it_and_the_briefing_replays_it_on_the_branch_head(
@@ -393,9 +258,7 @@ async def test_a_lead_with_a_replay_says_how_to_replay_it_and_the_briefing_repla
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"))
     repo = FakeRepo({"s3": "c3"}, {"c3": head})
     warm = (dataclasses.replace(LEAD, replay=prepared),)
-    briefing = CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, warm=warm, branch="s3", repo=repo
-    )
+    briefing = CrossSessionBriefing(blackboard, champions={}, refused={}, warm=warm, branch="s3", repo=repo)
 
     brief = await briefing.startup_brief("c1")
     replayed = await briefing.warm_replay(LEAD.canonical_id)
@@ -412,7 +275,7 @@ async def test_a_lead_with_a_replay_says_how_to_replay_it_and_the_briefing_repla
         unpacked,
     )
     assert await briefing.warm_replay("inference:none") is None
-    no_repo = CrossSessionBriefing(blackboard, recalls=RecallCache(), champions={}, refused={}, warm=warm, branch="s3")
+    no_repo = CrossSessionBriefing(blackboard, champions={}, refused={}, warm=warm, branch="s3")
     assert await no_repo.warm_replay(LEAD.canonical_id) is None
 
 
@@ -423,7 +286,6 @@ async def test_the_briefing_reads_a_patch_a_launch_only_replay_leaves_out_whatev
     prepared = PreparedReplay(LEAD.canonical_id, None, LaunchConfig("--enable-expert-parallel"), "refused", (patch,))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         warm=(dataclasses.replace(LEAD, replay=prepared),),
@@ -454,9 +316,7 @@ async def test_a_champion_the_start_commit_builds_on_is_named_on_the_head_and_no
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     unpacked = "the record holds no patch or kernel files"
     warm, repo = _champion_merged(unpacked)
-    briefing = CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, warm=warm, branch="s3", repo=repo
-    )
+    briefing = CrossSessionBriefing(blackboard, champions={}, refused={}, warm=warm, branch="s3", repo=repo)
 
     on_head, on_root = await briefing.startup_brief("i1"), await briefing.startup_brief("c0")
 
@@ -480,7 +340,6 @@ async def test_a_replay_preludes_check_refused_is_named_in_the_brief_and_blackbo
     )
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         warm=(dataclasses.replace(warm[0], refusal=refusal),),
@@ -568,7 +427,6 @@ async def test_another_branchs_tested_change_is_replayed_on_the_branch_head_as_i
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -593,7 +451,6 @@ async def test_a_peer_replay_names_the_heads_kernel_its_change_takes_the_place_o
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"), kernels=(own, other))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -619,7 +476,6 @@ async def test_a_peer_replay_gives_a_component_new_to_the_head_the_upstream_its_
     patched = dataclasses.replace(plain, components=(ComponentPatches("sglang", sglang, "f" * 40),))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -644,9 +500,7 @@ async def test_a_peer_replay_says_why_when_there_is_nothing_to_replay_on_the_bra
 
     def replaying(branch: str, recipe: Recipe | None = plain) -> CrossSessionBriefing:
         repo = FakeRepo({branch: "c3"}, {"c3": recipe}) if recipe is not None else None
-        return CrossSessionBriefing(
-            blackboard, recalls=RecallCache(), champions={}, refused={}, branch=branch, repo=repo
-        )
+        return CrossSessionBriefing(blackboard, champions={}, refused={}, branch=branch, repo=repo)
 
     for briefing, request_id, why in (
         (replaying("s3"), "r8", "no longer applies to your head c3: the recipe loads no kernel artifacts"),
@@ -657,7 +511,6 @@ async def test_a_peer_replay_says_why_when_there_is_nothing_to_replay_on_the_bra
         (
             CrossSessionBriefing(
                 blackboard,
-                recalls=RecallCache(),
                 champions={},
                 refused={},
                 branch="s3",
@@ -673,32 +526,6 @@ async def test_a_peer_replay_says_why_when_there_is_nothing_to_replay_on_the_bra
         await replaying("s3").peer_replay("r404")
 
 
-async def test_recalled_leads_take_turns_by_the_layer_they_change(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-
-    def kept(experience_id: str, outcome: float, family: str) -> dict[str, object]:
-        summary = experience_summary(experience_id, SAME, outcome=outcome, change=f"change {experience_id}")
-        return {**summary, "change_family": family}
-
-    reader = _reader(
-        kept("exp-c1", 1100.0, "config_variant"),
-        kept("exp-c2", 1080.0, "config_variant"),
-        kept("exp-c3", 1060.0, "config_variant"),
-        kept("exp-s1", 1050.0, "source_patch"),
-    )
-
-    brief = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, experiences=reader
-    ).startup_brief("c0")
-
-    assert brief.leads == (
-        "prior (config): change exp-c1: keep +10.00% [exp-c1]",
-        "prior (source): change exp-s1: keep +5.00% [exp-s1]",
-        "prior (config): change exp-c2: keep +8.00% [exp-c2]",
-        "prior (config): change exp-c3: keep +6.00% [exp-c3]",
-    )
-
-
 async def test_the_lessons_hold_what_this_session_and_past_sessions_learnt_about_the_focus(tmp_path: Path) -> None:
     clock = FakeClock()
     blackboard = await scripted_session(tmp_path / "blackboard", clock)
@@ -708,19 +535,24 @@ async def test_the_lessons_hold_what_this_session_and_past_sessions_learnt_about
             "s2", LearningKind.PITFALL, "split kv regresses when attention is not the bottleneck", request_ids=("r2",)
         )
     )
-    past = {
-        "experience_id": "exp-past",
-        "source_run_id": "sess-0",
-        "identity": {**SAME, "tp": 4},
-        "change_summary": "attention split kv pays only past conc 128",
-        "decision": "measured",
-    }
+    past = LessonRevision(
+        revision_id_for("past"),
+        lesson_id_for("past"),
+        LearningKind.PITFALL,
+        "attention split kv pays only past conc 128",
+        task_conditions(profile(tp=4)),
+        "specialist:sess-0/b02",
+        START - 60.0,
+        session_id="sess-0",
+        evidence=(LessonEvidence("sess-0", "r7", "improved +3.00%, committed", measured=True),),
+    )
+    pool = LessonPool(tmp_path / "pool")
+    pool.write(past)
     log = tmp_path / LEARNINGS_LOG
-    recall = LessonRecall(FakeExperienceReader(completed_read(past)), log=RetrievalLog(log))
+    recall = LessonRecall(pool=pool, log=RetrievalLog(log))
 
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         focus="attention split kv",
@@ -728,20 +560,20 @@ async def test_the_lessons_hold_what_this_session_and_past_sessions_learnt_about
         learnings=recall,
     )
     brief = await briefing.startup_brief("c0")
-    alone = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="attention split kv"
-    ).startup_brief("c0")
+    alone = await CrossSessionBriefing(blackboard, champions={}, refused={}, focus="attention split kv").startup_brief(
+        "c0"
+    )
     (logged,) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
     assert (logged["branch"], logged["source"], logged["query"]) == ("s3", "brief", "attention split kv")
-    assert (logged["here"], logged["past"]) == ([learnt.entry_id], ["exp-past"])
+    assert (logged["here"], logged["past"]) == ([learnt.entry_id], [past.lesson_id])
 
     assert (
         f"learnt here: [s2, pitfall about attention / split kv] split kv regresses when attention is not the "
         f"bottleneck (r2: regressed -2.00%, recorded_only) [{learnt.entry_id}]"
     ) in brief.lessons
     assert (
-        "learnt before: [sess-0, tp differ, measured] attention split kv pays only past conc 128 [exp-past]"
+        f"learnt before: [sess-0, tp differ, measured] attention split kv pays only past conc 128 [{past.lesson_id}]"
         in brief.lessons
     )
     assert not any(lesson.startswith("learnt before") for lesson in alone.lessons)
@@ -753,15 +585,15 @@ async def test_the_brief_logs_the_leads_it_kept_under_its_cap_with_the_change_ea
 ) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     log = tmp_path / LEARNINGS_LOG
-    recall = LessonRecall(FakeExperienceReader(completed_read()), log=RetrievalLog(log))
-    reader = _reader(_recalled("exp-faster", "keep", 1100.0))
+    recall = LessonRecall(log=RetrievalLog(log))
+    newer = dataclasses.replace(
+        LEAD, canonical_id="inference:newer", session_id="newer", server_args="--block-size 16", gain_pct=5.0
+    )
     full = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
-        warm=(LEAD,),
-        experiences=reader,
+        warm=(LEAD, newer),
         branch="s3",
         learnings=recall,
     )
@@ -772,27 +604,8 @@ async def test_the_brief_logs_the_leads_it_kept_under_its_cap_with_the_change_ea
     first, capped = [json.loads(line)["leads"] for line in log.read_text(encoding="utf-8").splitlines()]
 
     recipe = {"ref": "inference:older", "change": "--enable-expert-parallel"}
-    assert first == [recipe, {"ref": "exp-faster", "change": "--block-size 16"}]
+    assert first == [recipe, {"ref": "inference:newer", "change": "--block-size 16"}]
     assert capped == [recipe]
-
-
-async def test_without_a_kb_or_a_profile_or_a_completed_read_nothing_is_recalled(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    failed = FakeExperienceReader(RemoteReadResult("", "unavailable", "", (), ("planner_timeout",)))
-
-    class _NoProfile(_WithExtraFailure):
-        async def snapshot(self) -> BlackboardSnapshot:
-            return dataclasses.replace(await self.blackboard.snapshot(), profile=None)
-
-    unavailable = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, experiences=failed
-    ).startup_brief("c1")
-    no_profile = await CrossSessionBriefing(
-        _NoProfile(blackboard), recalls=RecallCache(), champions={}, refused={}, experiences=_reader()
-    ).startup_brief("c1")
-    no_kb = await CrossSessionBriefing(blackboard, recalls=RecallCache(), champions={}, refused={}).startup_brief("c1")
-
-    assert unavailable.lessons == unavailable.leads == no_profile.leads == no_kb.leads == ()
 
 
 class _Changing(_WithExtraFailure):
@@ -804,10 +617,9 @@ class _Changing(_WithExtraFailure):
         return await super().snapshot() if self.extra else await self.blackboard.snapshot()
 
 
-async def test_a_brief_built_again_shows_the_blackboard_then_and_reads_the_kb_once(tmp_path: Path) -> None:
+async def test_a_brief_built_again_shows_the_blackboard_then(tmp_path: Path) -> None:
     changing = _Changing(await scripted_session(tmp_path / "blackboard", FakeClock()))
-    reader = _reader(_recalled("exp-faster", "keep", 1100.0))
-    briefs = SessionBriefs(changing, experiences=reader, metric=METRIC)
+    briefs = SessionBriefs(changing)
     repeated = "this session: attention / split kv failed 2 times on the states this one builds on"
 
     briefs.for_branch("s3", "attention")
@@ -816,20 +628,6 @@ async def test_a_brief_built_again_shows_the_blackboard_then_and_reads_the_kb_on
     later = await briefs.text("s3", "c1")
 
     assert repeated not in first and repeated in later
-    assert "prior: --block-size 16: keep +10.00% [exp-faster]" in later
-    ((_, context, _),) = reader.calls
-    assert (context["observations"]["bottleneck"], context["observations"]["branch"]) == ("attention", "s3")
-
-
-async def test_a_read_that_did_not_complete_is_read_again_at_the_next_brief(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    failed = FakeExperienceReader(RemoteReadResult("", "unavailable", "", (), ("planner_timeout",)))
-    briefs = SessionBriefs(blackboard, experiences=failed)
-
-    await briefs.text("s3", "c1")
-    await briefs.text("s3", "c1")
-
-    assert len(failed.calls) == 2
 
 
 async def test_the_brief_names_the_focus_the_scheduler_opened_the_branch_on_and_keeps_it_at_a_restart(
@@ -845,15 +643,15 @@ async def test_the_brief_names_the_focus_the_scheduler_opened_the_branch_on_and_
     assert not any(line.startswith(FOCUS_LINE) for line in unfocused.splitlines())
 
 
-async def test_each_branch_keeps_its_focus_and_every_branch_shares_one_index_and_cache(tmp_path: Path) -> None:
+async def test_each_branch_keeps_its_focus_and_every_branch_shares_what_the_session_read(tmp_path: Path) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    briefs = SessionBriefs(blackboard, experiences=_reader())
+    briefs = SessionBriefs(blackboard)
 
     briefs.for_branch("s3", "attention")
     s3, s4 = briefs.for_branch("s3"), briefs.for_branch("s4")
 
     assert (s3.focus, s4.focus) == ("attention", "")
-    assert s3.recalls is s4.recalls and s3.identities is s4.identities
+    assert s3.champions is s4.champions and s3.recipes is s4.recipes
 
 
 ACT_MUL = "_act_mul_and_dynamic_fp8_group_quant_kernel"
@@ -938,9 +736,9 @@ async def test_the_brief_lists_the_newest_branches_on_the_focus_and_counts_the_r
         LineageEvent(LineageKind.OPEN, "s9", from_commit="c1", focus=ACT_MUL)
     )
 
-    brief = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus=ACT_MUL, branch="s9"
-    ).startup_brief("c1")
+    brief = await CrossSessionBriefing(blackboard, champions={}, refused={}, focus=ACT_MUL, branch="s9").startup_brief(
+        "c1"
+    )
     shown = render_brief(brief).splitlines()
 
     assert [line.split()[1] for line in shown if line.startswith("- t")] == opened[::-1][:FOCUS_BRANCHES]
@@ -958,7 +756,7 @@ async def test_a_focus_that_names_no_op_recalls_only_the_branches_opened_on_the_
     )
 
     brief = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="Tune attention", branch="s9"
+        blackboard, champions={}, refused={}, focus="Tune attention", branch="s9"
     ).startup_brief("c1")
 
     assert [item.branch for item in brief.focus_history] == ["s6"]

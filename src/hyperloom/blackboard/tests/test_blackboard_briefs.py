@@ -104,6 +104,25 @@ async def test_another_branchs_pitfall_briefs_a_branch_holding_a_claim_in_that_d
     assert _briefs(unheld.items) == []
 
 
+async def test_where_no_family_covers_the_claimed_direction_a_pitfall_briefs_the_branch_by_naming_it(
+    open_as: Open, root: Path, clock: FakeClock
+) -> None:
+    s1 = _briefed(root, clock, "s1", BriefTriggers())
+    await s1.acquire(intent("s1", "c0", "log writer", "async flush", IntentLayer.SOURCE), "f1", ttl_seconds=TTL)
+    s2 = open_as(Role.SPECIALIST_RUNTIME, "s2")
+    await s2.append_learning(
+        Learning("s2", LearningKind.PITFALL, "async log flush drops lines", "log writer", "async flush")
+    )
+    await s2.append_learning(
+        Learning("s2", LearningKind.PITFALL, "sync log flush stalls decode", "log writer", "sync flush")
+    )
+
+    page = await s1.poll("s1")
+
+    (brief,) = [item for item in page.items if item.kind is InboxKind.BRIEF]
+    assert "async log flush drops lines" in brief.summary
+
+
 async def test_claims_refused_while_another_branch_tests_the_intent_do_not_count_toward_a_stall(
     open_as: Open, root: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

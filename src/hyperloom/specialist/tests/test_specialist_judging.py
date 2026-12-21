@@ -38,13 +38,11 @@ from hyperloom.blackboard.tests.factories import delta, intent, judgement, reque
 from hyperloom.rulegate.baseline import write_inferencex_baseline
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.inferencex import DROPPED_REQUESTS, GAIN_NOT_CONFIRMED
-from hyperloom.rulegate.critic import CriticVerdict, FixReview
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, pack_case
 from hyperloom.rulegate.regression import ReproRunner
 from hyperloom.rulegate.rules import RETRACTION_ID, InferenceXRule
-from hyperloom.specialist.fix_check import FixChecking, declares_fix
+from hyperloom.specialist.fix_check import declares_fix
 from hyperloom.specialist.judging import NOTICE, BranchJudge, Judging
-from hyperloom.contracts.tests.long_context_checks import long_context_check
 from hyperloom.tests.fakes import (
     InMemoryRepo,
     RecordingScheduler,
@@ -90,17 +88,10 @@ def _request(
     )
 
 
-class _Checked(LocalBlackboard):
-    """The toolbox's blackboard, every result of which ran the long-context check to the end."""
-
-    async def write_result(self, result):
-        return await super().write_result(replace(result, long_context=long_context_check(64, 64)))
-
-
 class _Session:
     """PRELUDE done and s1 open at the root: the fake toolbox measures, the real gate settles, s1's judge acts."""
 
-    def __init__(self, root, driver=BranchDriver.SPECIALIST, checked=False, board=None, **config):
+    def __init__(self, root, driver=BranchDriver.SPECIALIST, board=None, **config):
         self.driver = driver
         toolbox_writer = Writer(Role.TOOLBOX, "toolbox")
         self.toolbox = FakeToolbox(
@@ -108,10 +99,9 @@ class _Session:
                 noise=QUIET,
                 accuracy_metric=ACCURACY_METRICS[0],
                 effects=EFFECTS,
-                accuracy_scores={WRONG.fingerprint(): 0.80},
-                **config,
+                **{"accuracy_scores": {WRONG.fingerprint(): 0.80}, **config},
             ),
-            blackboard=(board or (_Checked if checked else LocalBlackboard))(root, toolbox_writer),
+            blackboard=(board or LocalBlackboard)(root, toolbox_writer),
             autorun=False,
         )
         self.scheduler = LocalBlackboard(root, Writer(Role.SCHEDULER, "scheduler"))
@@ -122,7 +112,7 @@ class _Session:
         self.gate = RuleGate(
             self.gate_blackboard, self.repo, RecordingScheduler(AdmissionStatus.ACCEPTED), self.verifier
         )
-        self.fixes: FixChecking | None = None
+        self.fixes: ReproRunner | None = None
         self.blobs = LocalBlobStore(root.parent / "judge-blobs")
         self.blobs.put(RETRACTION_DOCUMENT)
         self.judge = self.new_judge()
@@ -131,7 +121,7 @@ class _Session:
         rule = InferenceXRule(self.runtime, CONC)
         return BranchJudge(BRANCH, self.runtime, Judging(self.gate, self.toolbox, rule, self.blobs, self.fixes))
 
-    def check_fixes(self, root, critic: "_Critic", *, parent_reproduces: bool = True) -> AttachmentRef:
+    def check_fixes(self, root, *, parent_reproduces: bool = True) -> AttachmentRef:
         """Check declared fixes with a repro toolbox whose case reproduces on an unchanged commit (when
         ``parent_reproduces``) and runs clean on a changed one; returns the case to attach."""
 
@@ -142,7 +132,7 @@ class _Session:
         blobs = LocalBlobStore(root / "blobs")
         repro = ReproToolbox(LocalBlackboard(root / "blackboard", Writer(Role.TOOLBOX, "repro")), answer)
         runner = ReproRunner(repro, self.runtime, RecordingVerifier())
-        self.fixes = FixChecking(runner, critic, blobs, "qwen3-8b on vllm, TP 1, ISL 1024, OSL 1024, concurrency 64")
+        self.fixes = runner
         self.judge = self.new_judge()
         sha = blobs.put(pack_case("curl -s $HL_BASE_URL/v1/completions -d @long.json | grep -q nan && exit 1", "nan"))
         return AttachmentRef(FIX_CASE_ID, "dir", sha)
@@ -315,7 +305,7 @@ async def test_a_commit_whose_notice_a_stop_cut_off_is_announced_by_the_next_jud
 
 
 async def test_a_fork_whose_notice_a_stop_cut_off_is_announced_by_the_next_judge(session, tmp_path):
-    first = await session.declare(SLOW, session.check_fixes(tmp_path, _Critic()))
+    first = await session.declare(SLOW, session.check_fixes(tmp_path))
     _CutOff(session, "goes to a new branch")
     with pytest.raises(asyncio.CancelledError):
         await session.step()
@@ -355,7 +345,7 @@ async def test_a_fix_whose_fork_is_refused_tells_its_specialist_once_though_a_st
     session, tmp_path
 ):
     _refusing_forks(session)
-    first = await session.declare(SLOW, session.check_fixes(tmp_path, _Critic()))
+    first = await session.declare(SLOW, session.check_fixes(tmp_path))
     fork = session.gate.fork
 
     async def stopped_after(*args, **kwargs):
@@ -376,7 +366,7 @@ async def test_a_fix_whose_fork_is_refused_tells_its_specialist_once_though_a_st
 
 async def test_a_fix_whose_fork_is_refused_is_recorded_only_and_its_specialist_told_once(session, tmp_path):
     _refusing_forks(session)
-    first = await session.declare(SLOW, session.check_fixes(tmp_path, _Critic()))
+    first = await session.declare(SLOW, session.check_fixes(tmp_path))
     await session.step()
     await session.new_judge().reconcile()
 
@@ -435,18 +425,18 @@ RETRACTION = AttachmentRef(RETRACTION_ID, "file", hashlib.sha256(RETRACTION_DOCU
 
 
 def _retraction(change: RecipeDelta) -> TestRequest:
-    """An autonomous branch's import of a retraction: marked, with the long-context check forced."""
+    """An autonomous branch's import of a retraction: marked with what it retracts."""
     explore = _request(BRANCH, Purpose.EXPLORE, change)
-    return replace(explore, attachments=(RETRACTION,), long_context_check=True)
+    return replace(explore, attachments=(RETRACTION,))
 
 
 async def _retraction_session(tmp_path, driver=BranchDriver.AUTONOMOUS, **config) -> _Session:
-    session = _Session(tmp_path / "blackboard", driver, checked=True, **config)
+    session = _Session(tmp_path / "blackboard", driver, **config)
     await session.prelude()
     return session
 
 
-async def test_a_retraction_slower_than_its_parent_lands_held_to_its_errors_and_consistency_not_its_speed(tmp_path):
+async def test_a_retraction_slower_than_its_parent_lands_held_to_its_errors_and_accuracy_not_its_speed(tmp_path):
     session = await _retraction_session(tmp_path)
     first = await session.toolbox.submit_test(_retraction(SLOW))
     await session.step()
@@ -476,13 +466,9 @@ async def test_a_landed_retraction_is_announced_once_as_a_retraction_and_never_a
     ("driver", "request_of"),
     [
         (BranchDriver.SPECIALIST, _retraction),
-        (
-            BranchDriver.AUTONOMOUS,
-            lambda change: replace(_request(BRANCH, Purpose.EXPLORE, change), attachments=(RETRACTION,)),
-        ),
         (BranchDriver.AUTONOMOUS, lambda change: _request(BRANCH, Purpose.EXPLORE, change)),
     ],
-    ids=["a-specialist-branch-s-test", "checks-not-forced", "no-mark"],
+    ids=["a-specialist-branch-s-test", "no-mark"],
 )
 async def test_a_slower_test_that_is_no_autonomous_branch_s_retraction_is_recorded_only(tmp_path, driver, request_of):
     session = await _retraction_session(tmp_path, driver)
@@ -492,6 +478,16 @@ async def test_a_slower_test_that_is_no_autonomous_branch_s_retraction_is_record
     record = await session.runtime.record(first)
     assert (record.judgement.verdict, record.conclusion) == (Verdict.REGRESSED, Conclusion.RECORDED_ONLY)
     assert await session.repo.head(BRANCH) == ROOT
+
+
+async def test_a_retraction_whose_accuracy_fails_does_not_land(tmp_path):
+    session = await _retraction_session(tmp_path, accuracy_scores={SLOW.fingerprint(): 0.80})
+    first = await session.toolbox.submit_test(_retraction(SLOW))
+    await session.step()
+
+    record = await session.runtime.record(first)
+    assert (record.judgement.verdict, record.judgement.accuracy) == (Verdict.REGRESSED, AccuracyVerdict.FAILED)
+    assert (record.conclusion, await session.repo.head(BRANCH)) == (Conclusion.ACCURACY_FAILED, ROOT)
 
 
 async def test_a_retraction_that_drops_requests_is_recorded_only(tmp_path):
@@ -504,18 +500,8 @@ async def test_a_retraction_that_drops_requests_is_recorded_only(tmp_path):
     assert (record.conclusion, await session.repo.head(BRANCH)) == (Conclusion.RECORDED_ONLY, ROOT)
 
 
-class _Critic:
-    def __init__(self, reachable: bool = True) -> None:
-        self.reachable, self.reviews = reachable, []
-
-    async def review(self, review: FixReview) -> CriticVerdict:
-        self.reviews.append(review)
-        return CriticVerdict(self.reachable, "a 4k prompt triggers it" if self.reachable else "only 64k prompts do")
-
-
-async def test_a_proven_reachable_fix_that_costs_nothing_lands_with_its_case(session, tmp_path):
-    critic = _Critic()
-    first = await session.declare(FLAT, session.check_fixes(tmp_path, critic))
+async def test_a_proven_fix_that_costs_nothing_lands_with_its_case(session, tmp_path):
+    first = await session.declare(FLAT, session.check_fixes(tmp_path))
     await session.step()
 
     record = await session.runtime.record(first)
@@ -523,13 +509,12 @@ async def test_a_proven_reachable_fix_that_costs_nothing_lands_with_its_case(ses
     assert (record.conclusion, record.commit_id) == (Conclusion.COMMITTED_WITH_REPRO, head)
     assert (record.judgement.fixes_correctness, record.judgement.foundation_fix) == (True, True)
     assert [case.fix_commit for case in await session.runtime.regression_cases_for(head)] == [head]
-    assert critic.reviews[0].case.diagnosis == "nan"
     (notice,) = await session.notices()
     assert "with its repro case, which now guards every later commit" in notice
 
 
-async def test_a_proven_reachable_fix_that_costs_performance_asks_for_its_fork(session, tmp_path):
-    first = await session.declare(SLOW, session.check_fixes(tmp_path, _Critic()))
+async def test_a_proven_fix_that_costs_performance_asks_for_its_fork(session, tmp_path):
+    first = await session.declare(SLOW, session.check_fixes(tmp_path))
     await session.step()
 
     record = await session.runtime.record(first)
@@ -541,18 +526,17 @@ async def test_a_proven_reachable_fix_that_costs_performance_asks_for_its_fork(s
 
 
 @pytest.mark.parametrize(
-    ("checked", "reachable", "parent_reproduces", "why"),
+    ("checked", "parent_reproduces", "why"),
     [
-        (True, True, False, "its fix is not proven: the case did not reproduce on the parent"),
-        (True, False, True, "the reviewer refused its fix: only 64k prompts do"),
-        (False, True, True, "this session does not check correctness fixes"),
+        (True, False, "its fix is not proven: the case did not reproduce on the parent"),
+        (False, True, "this session does not check correctness fixes"),
     ],
-    ids=["not-proven", "refused", "unchecked"],
+    ids=["not-proven", "unchecked"],
 )
 async def test_a_fix_that_does_not_count_is_judged_on_its_performance_alone(
-    session, tmp_path, checked, reachable, parent_reproduces, why
+    session, tmp_path, checked, parent_reproduces, why
 ):
-    case = session.check_fixes(tmp_path, _Critic(reachable), parent_reproduces=parent_reproduces)
+    case = session.check_fixes(tmp_path, parent_reproduces=parent_reproduces)
     if not checked:
         session.fixes = None
         session.judge = session.new_judge()
@@ -565,9 +549,8 @@ async def test_a_fix_that_does_not_count_is_judged_on_its_performance_alone(
     assert notice.startswith(f"{NOTICE} {first} is judged on its performance alone: {why}")
 
 
-async def test_a_gain_that_carries_a_proven_case_lands_on_its_gain_and_keeps_the_case_unreviewed(session, tmp_path):
-    critic = _Critic()
-    first = await session.declare(FAST, session.check_fixes(tmp_path, critic))
+async def test_a_gain_that_carries_a_proven_case_lands_on_its_gain_and_keeps_its_case(session, tmp_path):
+    first = await session.declare(FAST, session.check_fixes(tmp_path))
     await session.step()
     await session.step()
 
@@ -575,7 +558,6 @@ async def test_a_gain_that_carries_a_proven_case_lands_on_its_gain_and_keeps_the
     head = await session.repo.head(BRANCH)
     assert (record.conclusion, record.judgement.fixes_correctness) == (Conclusion.COMMITTED, False)
     assert len(await session.runtime.regression_cases_for(head)) == 1
-    assert critic.reviews == []
 
 
 async def test_a_failed_measurement_takes_no_judgement(session):
@@ -815,7 +797,7 @@ async def test_a_candidate_measured_without_an_eval_below_the_bar_is_recorded_wi
 
 
 async def test_a_flat_fix_measured_without_an_eval_is_not_checked_as_a_fix(skipping, tmp_path):
-    first = await skipping.declare(FLAT, skipping.check_fixes(tmp_path, _Critic()))
+    first = await skipping.declare(FLAT, skipping.check_fixes(tmp_path))
     await skipping.step()
 
     record = await skipping.runtime.record(first)

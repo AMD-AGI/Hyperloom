@@ -14,10 +14,8 @@ RSI.
   signal can still cut the rest of CLOSE short, so ``MB-report.json`` is authoritative for how CLOSE ended.
 * ``metadata``: the session profile, the manifest fingerprint of each activity, and ``session``, the block Pulse reads
   (the session id, the source revision the session ran on, when the session started and when it stopped everything, and
-  the Claw session, framework image and node a hosted run is given). ``task_config``, ``grading`` and ``versions`` are
-  projected from the session profile and absent without one. In a hosted run it also holds, as written, what the run
-  leaves in the session directory: ``hosted_measurement``, and the records ``measurement_sandboxes`` (one per test,
-  keyed by ``request_id`` as ``tests`` are). From the agent runner's samples it holds ``specialist_resources``, one
+  the Claw session, framework image and node the environment names). ``task_config``, ``grading`` and ``versions`` are
+  projected from the session profile and absent without one. From the agent runner's samples it holds ``specialist_resources``, one
   record per specialist, and ``container_resources``, the container's last reading. ``base_launch`` is where the
   session's frozen base was resolved from, its image and its topology, from ``MB-toolbox/base_launch.json``, with the
   locations in ``source`` stripped of credentials.
@@ -36,7 +34,7 @@ RSI.
 * ``agent_manifests``: by autonomous branch, the manifest of the third-party agent that drove it, credentials dropped.
 * ``close``: the commit final selection chose and its recipe, how the scheduler chose it, and the Recipe KB
   write-back; when the scheduler passes them, what CLOSE's knowledge steps
-  did (``knowledge``: the Experiences, the learnings and the archived search tree) and how the session's merges went
+  did (``knowledge``: the learnings and the archived search tree) and how the session's merges went
   (``merges``: the integrator's conflict statistics); given the session's metric, each branch whose lead over
   integration was stranded, for how many minutes and at what peak (``stranded``).
 * ``conc_sweep_summary``: the concurrency sweep's ``MB-reports/conc_sweep_summary.json``, verbatim. Not built here:
@@ -56,7 +54,7 @@ from pathlib import Path
 
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
-from hyperloom_common.jsonio import read_json, read_json_strict, read_jsonl
+from hyperloom_common.jsonio import read_json_strict, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
 from hyperloom.common.benchmark_config import is_agentx_mode
@@ -82,7 +80,7 @@ log = logging.getLogger(__name__)
 SCHEMA_VERSION = "multibranch-2"
 EXPORTER_VERSION = "hyperloom-multibranch-breakdown-3"
 FILENAME = "session_breakdown.json"
-#: The environment variables a hosted run's ``metadata.session`` reads, by key; a run Claw did not host leaves them null.
+#: The environment variables ``metadata.session`` reads, by key; a run Claw did not host leaves them null.
 #: ``image`` is the reference of the framework image the session runs (the active image), which Pulse keys its
 #: leaderboard on.
 SESSION_VARIABLES = {
@@ -90,15 +88,8 @@ SESSION_VARIABLES = {
     "image": IMAGE_REF_VAR,
     "node_name": "NODE_NAME",
 }
-#: The :data:`SESSION_VARIABLES` key of the Claw session a hosted run belongs to, which the manifest records too.
+#: The :data:`SESSION_VARIABLES` key of the Claw session a run belongs to, which the manifest records too.
 CLAW_SESSION_KEY = "claw_session_id"
-#: The records a hosted run appends in the session directory, by the ``metadata`` key the breakdown copies them under.
-HOSTED_RECORDS = {"measurement_sandboxes": Path("hosted/measurement_sandboxes.jsonl")}
-#: The documents a hosted run writes in the session directory, by the ``metadata`` key the breakdown copies them under.
-HOSTED_DOCUMENTS = {
-    "hosted_measurement": Path("hosted/measurement_stats.json"),
-}
-_ABSENT = object()
 
 
 @dataclass
@@ -268,25 +259,6 @@ def _rows(path: Path) -> list[dict[str, object]] | None:
     return read_jsonl(path) if path.is_file() else None
 
 
-def hosted_records(session_dir: Path | None) -> dict[str, object]:
-    """What a hosted run left in ``session_dir``, as written, by its ``metadata`` key: each :data:`HOSTED_DOCUMENTS`
-    file's document, and each :data:`HOSTED_RECORDS` file's rows. A file that is not there gives no key; a document
-    that is no JSON gives none either, and a row that is no JSON, as a half-written last line is, is left out."""
-
-    if session_dir is None:
-        return {}
-    found: dict[str, object] = {}
-    for key, relative in HOSTED_DOCUMENTS.items():
-        document = read_json(session_dir / relative, _ABSENT)
-        if document is not _ABSENT:
-            found[key] = document
-    for key, relative in HOSTED_RECORDS.items():
-        rows = _rows(session_dir / relative)
-        if rows is not None:
-            found[key] = rows
-    return found
-
-
 def agent_resources(runner_dir: Path | None) -> dict[str, object]:
     """What the agent runner sampled under ``runner_dir``, the session directory it was given, by its ``metadata``
     key: each specialist's record as ``specialist_resources``, and as ``container_resources`` the container's last
@@ -395,15 +367,13 @@ class CloseOutcome:
 class SessionPlace:
     """Where the breakdown reads a session's other records, and what the session ran under.
 
-    ``session_dir`` is where a hosted run's records are read from and ``runner_dir`` the agent runner's session
-    directory; ``code_revision`` is the source revision the session's manifest recorded at start, which a process that
+    ``runner_dir`` is the agent runner's session directory; ``code_revision`` is the source revision the session's manifest recorded at start, which a process that
     exports another run's session, such as ``final-only``, does not have in its environment, and ``claw_session_id``
     the Claw session the manifest records, which the breakdown names when the exporting process is given none.
     ``toolbox_dir`` is the directory the session froze its base launch in, and ``started_at`` when the session started
     as its manifest records it (clock seconds).
     """
 
-    session_dir: Path | None = None
     runner_dir: Path | None = None
     code_revision: str | None = None
     claw_session_id: str | None = None
@@ -446,7 +416,6 @@ def build_breakdown(
             "manifest_fingerprints": encode(snapshot.fingerprints),
             "session": session,
             **task_metadata(snapshot.profile, outcome.metric, outcome.benchmark_mode),
-            **hosted_records(place.session_dir),
             **agent_resources(place.runner_dir),
             **base_launch_record(place.toolbox_dir),
         },
@@ -528,8 +497,6 @@ __all__ = [
     "CLAW_SESSION_KEY",
     "EXPORTER_VERSION",
     "FILENAME",
-    "HOSTED_DOCUMENTS",
-    "HOSTED_RECORDS",
     "SCHEMA_VERSION",
     "SESSION_VARIABLES",
     "BuildUsage",
@@ -543,7 +510,6 @@ __all__ = [
     "card_holds",
     "carry_conc_sweep",
     "claw_session_id",
-    "hosted_records",
     "leg_claw_session_id",
     "measurement_usage",
     "session_metadata",

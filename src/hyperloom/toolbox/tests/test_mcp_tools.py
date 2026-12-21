@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import random
 import time
 import urllib.error
 import urllib.request
@@ -21,15 +20,11 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.hosted.mcp_server import (
-    CallContext,
-    McpPrincipal,
+from hyperloom.mcp.server import (
     McpServer,
-    ReplyCall,
 )
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.vocab import InboxKind
-from hyperloom.contracts.blackboard.records import InboxItem, InboxPage, StartupBrief
+from hyperloom.contracts.blackboard.records import StartupBrief
 from hyperloom.contracts.toolbox import (
     Backpressure,
     BuildState,
@@ -49,8 +44,6 @@ from hyperloom.toolbox.analysis import ANALYSIS_TOOLS
 from hyperloom.toolbox.mcp_tools import (
     REPLY_INBOX_HEADER,
     REPLY_INBOX_LINES,
-    POLL_INBOX_MAX_BYTES,
-    POLL_INBOX_MAX_ITEMS,
     SPECIALIST_TOKEN_ENV,
     WAIT_TEST_MAX_SECONDS,
     McpSpecialistTokens,
@@ -190,7 +183,7 @@ def test_a_specialist_sees_exactly_the_specialist_tools(rig: Rig) -> None:
     _, reply = rig.post(rig.token("s1"), message)
     names = sorted(tool["name"] for tool in reply["result"]["tools"])
     assert names == sorted(
-        ["submit_test", "test_result", "wait_test", "cancel_test", "queue_state", "poll_inbox", "start_analysis"]
+        ["submit_test", "wait_test", "cancel_test", "queue_state", "start_analysis"]
         + ["put_kernel_artifact"]
         + [f"blackboard_{name}" for name in ("lookup", "claim", "release", "search", "record", "branch_log")]
         + [
@@ -278,19 +271,19 @@ def test_toolbox_refusals_come_back_as_error_results_with_their_code(rig: Rig) -
     assert rig.failed(token, "submit_test", **args).startswith("backpressure:")
 
 
-def test_test_result_returns_the_branchs_own_record(rig: Rig) -> None:
-    body = json.loads(rig.ok(rig.token("s1"), "test_result", request_id="r1"))
+def test_wait_test_returns_the_branchs_own_record(rig: Rig) -> None:
+    body = json.loads(rig.ok(rig.token("s1"), "wait_test", request_id="r1"))
     assert body["state"] == "measured"
     assert body["result"]["request_id"] == "r1" and body["result"]["validity"] == "succeeded"
 
 
-def test_test_result_of_another_branch_is_forbidden(rig: Rig) -> None:
-    _, reply = rig.call(rig.token("s1"), "test_result", request_id="r2")
+def test_wait_test_of_another_branch_is_forbidden(rig: Rig) -> None:
+    _, reply = rig.call(rig.token("s1"), "wait_test", request_id="r2")
     assert reply["error"] == {"code": -32001, "message": "a specialist reads the tests of its own branch only"}
 
 
-def test_test_result_of_an_unknown_request_is_an_error_result(rig: Rig) -> None:
-    assert "UnknownRequest" in rig.failed(rig.token("s1"), "test_result", request_id="nope")
+def test_wait_test_of_an_unknown_request_is_an_error_result(rig: Rig) -> None:
+    assert "UnknownRequest" in rig.failed(rig.token("s1"), "wait_test", request_id="nope")
 
 
 PAGED_KV = intent("s1", "c1", "attention", "paged kv")
@@ -323,11 +316,11 @@ def _wait(rig: Rig, branch: str = "s1", **arguments: Any) -> dict[str, Any]:
     return json.loads(rig.ok(rig.token(branch), "wait_test", **arguments))
 
 
-def test_wait_test_answers_a_measured_test_at_once_as_test_result_does(rig: Rig) -> None:
+def test_wait_test_answers_a_measured_test_at_once(rig: Rig) -> None:
     started = time.monotonic()
     body = _wait(rig, request_id="r1")
     assert time.monotonic() - started < 5
-    assert body["state"] == "measured" and body == json.loads(rig.ok(rig.token("s1"), "test_result", request_id="r1"))
+    assert body["state"] == "measured" and body["result"]["request_id"] == "r1"
 
 
 async def test_wait_test_returns_as_soon_as_the_result_lands(wait_rig: Rig, waiting: Writers) -> None:
@@ -375,12 +368,12 @@ def test_a_session_of_an_installed_framework_shares_no_baseline_and_describes_it
     forbidden = {"code": -32001, "message": "a specialist reads the tests of its own branch only"}
     described = _descriptions(installed_baselined_rig)
 
-    for tool in ("test_result", "wait_test"):
-        assert (
-            installed_baselined_rig.call(installed_baselined_rig.token("s1"), tool, request_id="b1")[1]["error"]
-            == forbidden
-        )
-        assert "baseline test of the session" not in described[tool] and "timing_lines" not in described[tool]
+    assert (
+        installed_baselined_rig.call(installed_baselined_rig.token("s1"), "wait_test", request_id="b1")[1]["error"]
+        == forbidden
+    )
+    assert "baseline test of the session" not in described["wait_test"]
+    assert "timing_lines" not in described["wait_test"]
 
 
 def test_only_a_checkout_built_session_s_tools_say_a_baseline_is_shared_and_what_timing_lines_are(
@@ -389,19 +382,21 @@ def test_only_a_checkout_built_session_s_tools_say_a_baseline_is_shared_and_what
     described = _descriptions(baselined_rig)
 
     assert (
-        "or of a baseline test of the session (blackboard_search for baseline names them). timing_lines are"
-        in (described["test_result"])
+        "or of a baseline test of the session (blackboard_search for baseline names them): returns"
+        in (described["wait_test"])
     )
-    assert "for any branch's profile test or for a baseline test of the session: returns" in described["wait_test"]
+    assert (
+        " timing_lines are the last lines each server log of the test timed its requests with"
+        in (described["wait_test"])
+    )
 
 
 def test_any_branch_finds_the_session_s_baseline_tests_and_reads_their_results(baselined_rig: Rig) -> None:
     for branch in ("s1", "s2"):
         token = baselined_rig.token(branch)
         assert "test b1 on integration at c0" in baselined_rig.ok(token, "blackboard_search", query="baseline")
-        for tool in ("test_result", "wait_test"):
-            body = json.loads(baselined_rig.ok(token, tool, request_id="b1"))
-            assert body["state"] == "measured" and body["result"]["timing_lines"] == [BASELINE_TIMING]
+        body = json.loads(baselined_rig.ok(token, "wait_test", request_id="b1"))
+        assert body["state"] == "measured" and body["result"]["timing_lines"] == [BASELINE_TIMING]
 
 
 def test_a_baseline_is_no_branch_s_to_take_back_and_the_integration_branch_s_other_tests_stay_its_own(
@@ -412,8 +407,7 @@ def test_a_baseline_is_no_branch_s_to_take_back_and_the_integration_branch_s_oth
 
     assert baselined_rig.call(token, "cancel_test", request_id="b1")[1]["error"] == forbidden
     assert baselined_rig.toolbox.cancelled == []
-    for tool in ("test_result", "wait_test"):
-        assert baselined_rig.call(token, tool, request_id="m1")[1]["error"] == forbidden
+    assert baselined_rig.call(token, "wait_test", request_id="m1")[1]["error"] == forbidden
 
 
 PACED_POLL_SECONDS = 0.037
@@ -526,7 +520,7 @@ def test_wait_test_of_a_test_the_toolbox_no_longer_holds_is_in_flight_with_no_pr
     }
 
 
-def test_wait_test_of_another_branch_is_forbidden_as_test_result_is(wait_rig: Rig) -> None:
+def test_wait_test_of_another_test_s_branch_is_forbidden(wait_rig: Rig) -> None:
     for branch, request_id in (("s2", "r9"), ("s1", "r2")):
         _, reply = wait_rig.call(wait_rig.token(branch), "wait_test", request_id=request_id)
         assert reply["error"] == {"code": -32001, "message": "a specialist reads the tests of its own branch only"}
@@ -555,11 +549,6 @@ def test_queue_state(rig: Rig) -> None:
     body = json.loads(rig.ok(rig.token("s1"), "queue_state"))
     assert body["queued"] == 3 and body["running"] == 1
     assert body["queued_by_priority"]["1"] == 2 and body["running_by_branch"] == {"s1": 1}
-
-
-def test_poll_inbox_reads_the_callers_branch(rig: Rig) -> None:
-    body = json.loads(rig.ok(rig.token("s1"), "poll_inbox"))
-    assert set(body) == {"items", "cursor", "remaining"} and body["remaining"] == 0
 
 
 def test_claims_are_made_for_the_branch_of_the_token(rig: Rig) -> None:
@@ -753,12 +742,6 @@ def _news(rig: Rig, token: str, tool: str = "queue_state", **arguments: Any) -> 
     return texts[1].splitlines() if len(texts) == 2 else []
 
 
-def _item_lines(rig: Rig, token: str) -> list[str]:
-    """What ``poll_inbox`` lists, as the lines a block carries them."""
-    items = json.loads(rig.ok(token, "poll_inbox"))["items"]
-    return [f"{item['kind']} {item['pointer']}: {item['summary']}" for item in items]
-
-
 async def test_a_reply_carries_what_arrived_in_the_branch_inbox_since_the_last_reply(
     wait_rig: Rig, waiting: Writers
 ) -> None:
@@ -768,7 +751,7 @@ async def test_a_reply_carries_what_arrived_in_the_branch_inbox_since_the_last_r
     status, reply = wait_rig.call(token, "queue_state")
     own, block = _texts(reply)
     assert status == 200 and json.loads(own)["queued"] == 3
-    assert block.splitlines() == [REPLY_INBOX_HEADER, *_item_lines(wait_rig, token)[-1:]]
+    assert block.splitlines()[0] == REPLY_INBOX_HEADER and len(block.splitlines()) == 2
     assert block.splitlines()[1].startswith("result r9: ")
     assert _news(wait_rig, token) == []
 
@@ -807,14 +790,20 @@ async def test_what_arrives_while_the_first_call_of_a_token_runs_is_news_for_its
     assert [line.split(":")[0] for line in block.splitlines()] == [REPLY_INBOX_HEADER[:-1], "result x1"]
 
 
-async def test_a_block_lists_at_most_twenty_items_and_counts_the_rest(wait_rig: Rig, waiting: Writers) -> None:
+async def test_a_block_lists_at_most_twenty_items_and_the_next_reply_lists_the_rest(
+    wait_rig: Rig, waiting: Writers
+) -> None:
     token = wait_rig.token("s1")
     _news(wait_rig, token)
     await _land(waiting, REPLY_INBOX_LINES + 5)
     lines = _news(wait_rig, token)
     assert len(lines) == 1 + REPLY_INBOX_LINES + 1
-    assert lines[-1] == "... 5 more, poll_inbox lists them"
+    assert lines[-1] == "... 5 more, listed in your next tool reply"
     assert [line.split(":")[0] for line in lines[1:-1]][-1] == f"result x{REPLY_INBOX_LINES}"
+    rest = _news(wait_rig, token)
+    assert [line.split(":")[0] for line in rest[1:]] == [
+        f"result x{n}" for n in range(REPLY_INBOX_LINES + 1, REPLY_INBOX_LINES + 6)
+    ]
     assert _news(wait_rig, token) == []
 
 
@@ -830,7 +819,7 @@ async def test_an_error_reply_still_gets_the_block_and_moves_the_cursor(wait_rig
     token = wait_rig.token("s1")
     _news(wait_rig, token)
     await _land(waiting, 1)
-    status, reply = wait_rig.call(token, "test_result", request_id="nope")
+    status, reply = wait_rig.call(token, "wait_test", request_id="nope")
     assert status == 200 and reply["result"]["isError"] is True
     assert "UnknownRequest" in _texts(reply)[0] and _texts(reply)[1].splitlines()[1].startswith("result x1: ")
     assert _news(wait_rig, token) == []
@@ -846,7 +835,7 @@ async def test_a_result_reply_leaves_out_the_item_that_names_the_request_it_carr
     carried = _news(wait_rig, token, "wait_test", request_id="r9")
     assert [line.split(":")[0] for line in carried] == [REPLY_INBOX_HEADER[:-1], "result x1"]
     await _land(waiting, 1, first=2)
-    assert [line.split(":")[0] for line in _news(wait_rig, token, "test_result", request_id="r9")][1:] == ["result x2"]
+    assert [line.split(":")[0] for line in _news(wait_rig, token, "wait_test", request_id="r9")][1:] == ["result x2"]
 
 
 async def test_other_replies_list_the_item_of_a_request_a_result_reply_would_leave_out(
@@ -856,265 +845,6 @@ async def test_other_replies_list_the_item_of_a_request_a_result_reply_would_lea
     _news(wait_rig, token)
     await waiting.as_role(Role.TOOLBOX).write_result(result("r9"))
     assert _news(wait_rig, token, "cancel_test", request_id="r9")[1].startswith("result r9: ")
-
-
-async def test_poll_inbox_keeps_its_own_cursor_apart_from_the_reply_block(wait_rig: Rig, waiting: Writers) -> None:
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 1)
-    assert [line.split(":")[0] for line in _news(wait_rig, token)][1:] == ["result x1"]
-    first = json.loads(wait_rig.ok(token, "poll_inbox"))
-    assert any(item["pointer"] == "x1" for item in first["items"])
-    await _land(waiting, 1, first=2)
-    again = json.loads(wait_rig.ok(token, "poll_inbox", cursor=first["cursor"]))
-    assert [item["pointer"] for item in again["items"]] == ["x2"]
-
-
-async def test_a_poll_inbox_reply_carries_no_block_and_its_items_count_as_seen(wait_rig: Rig, waiting: Writers) -> None:
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 1)
-    status, reply = wait_rig.call(token, "poll_inbox")
-    assert status == 200 and len(_texts(reply)) == 1
-    assert _news(wait_rig, token) == []
-
-
-def _pages(rig: Rig, token: str, cursor: str = "") -> list[dict[str, Any]]:
-    """Every page ``poll_inbox`` gives from ``cursor`` until it says nothing remains, each page as the reply read."""
-    pages: list[dict[str, Any]] = []
-    while True:
-        page = json.loads(rig.ok(token, "poll_inbox", cursor=cursor))
-        pages.append(page)
-        if not page["remaining"]:
-            return pages
-        assert page["more"] == f"{page['remaining']} more; call poll_inbox with this cursor"
-        cursor = page["cursor"]
-
-
-def _pointers(pages: list[dict[str, Any]]) -> list[str]:
-    return [item["pointer"] for page in pages for item in page["items"]]
-
-
-def test_a_poll_inbox_cursor_that_is_not_one_says_how_to_get_one(rig: Rig) -> None:
-    """A cursor that is not one the inbox gave (for example ``"latest"``) is refused with a message that says what a
-    cursor is, not with a JSON decode error."""
-    status, reply = rig.call(rig.token("s1"), "poll_inbox", cursor="latest")
-    assert status == 200 and reply["error"] == {
-        "code": -32602,
-        "message": "not an inbox cursor: 'latest'; pass the cursor of an earlier reply, or none to read the whole inbox",
-    }
-
-
-@pytest.mark.parametrize("count", ["\u00b2", "1\u00b9", "\u0661"])
-def test_a_page_cursor_whose_count_is_not_ascii_digits_is_refused_as_invalid_params(rig: Rig, count: str) -> None:
-    cursor = f"page:{count}:abcdef01:"
-    status, reply = rig.call(rig.token("s1"), "poll_inbox", cursor=cursor)
-    assert status == 200 and reply["error"]["code"] == -32602
-    assert reply["error"]["message"].startswith(f"not an inbox cursor: {cursor!r}")
-
-
-async def test_a_large_inbox_is_paged_with_no_item_lost_or_repeated(wait_rig: Rig, waiting: Writers) -> None:
-    await _land(waiting, 3 * POLL_INBOX_MAX_ITEMS + 7)
-    observer = await wait_rig.observer().poll("s1")
-    assert len(observer.items) > 3 * POLL_INBOX_MAX_ITEMS
-    pages = _pages(wait_rig, wait_rig.token("s1"))
-    assert all(len(page["items"]) <= POLL_INBOX_MAX_ITEMS for page in pages)
-    assert [len(page["items"]) for page in pages[:-1]] == [POLL_INBOX_MAX_ITEMS] * (len(pages) - 1)
-    assert _pointers(pages) == [item.pointer for item in observer.items]
-    assert pages[0]["remaining"] == len(observer.items) - POLL_INBOX_MAX_ITEMS
-    assert pages[-1]["cursor"] == observer.cursor and "more" not in pages[-1]
-    assert json.loads(wait_rig.ok(wait_rig.token("s1"), "poll_inbox", cursor=observer.cursor))["items"] == []
-
-
-async def test_a_page_holds_at_most_the_byte_budget_cursor_included(
-    wait_rig: Rig, waiting: Writers, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await _land(waiting, 12)
-    token = wait_rig.token("s1")
-    whole = _pages(wait_rig, token)
-    largest = max(len(json.dumps(item)) for page in whole for item in page["items"])
-    budget = len(json.dumps(whole[-1]["cursor"])) + 2 * largest + 300
-    monkeypatch.setattr(mcp_tools, "POLL_INBOX_MAX_BYTES", budget)
-    texts: list[str] = []
-    cursor = ""
-    while True:
-        texts.append(wait_rig.ok(token, "poll_inbox", cursor=cursor))
-        page = json.loads(texts[-1])
-        if not page["remaining"]:
-            break
-        cursor = page["cursor"]
-    assert len(texts) >= 3 and all(len(text) <= budget for text in texts)
-    assert _pointers([json.loads(text) for text in texts]) == _pointers(whole)
-
-
-async def test_a_full_page_stays_under_the_byte_budget_that_keeps_it_clear_of_the_cli_limit(
-    wait_rig: Rig, waiting: Writers
-) -> None:
-    await _land(waiting, 2 * POLL_INBOX_MAX_ITEMS)
-    first = wait_rig.ok(wait_rig.token("s1"), "poll_inbox")
-    assert len(json.loads(first)["items"]) == POLL_INBOX_MAX_ITEMS and len(first) < POLL_INBOX_MAX_BYTES
-
-
-async def test_items_that_arrive_between_pages_come_after_the_rest_and_nothing_is_repeated(
-    wait_rig: Rig, waiting: Writers
-) -> None:
-    await _land(waiting, 2 * POLL_INBOX_MAX_ITEMS)
-    token = wait_rig.token("s1")
-    first = json.loads(wait_rig.ok(token, "poll_inbox"))
-    await _land(waiting, 5, first=2 * POLL_INBOX_MAX_ITEMS + 1)
-    rest = _pages(wait_rig, token, first["cursor"])
-    every = [item.pointer for item in (await wait_rig.observer().poll("s1")).items]
-    assert [item["pointer"] for item in first["items"]] + _pointers(rest) == every
-
-
-async def test_a_poll_inbox_page_marks_as_seen_only_the_items_it_returned(wait_rig: Rig, waiting: Writers) -> None:
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 25)
-    every = (await wait_rig.observer().poll("s1")).items
-    page = json.loads(wait_rig.ok(token, "poll_inbox"))
-    returned = {item["pointer"] for item in page["items"]}
-    unseen = [item for item in every[-25:] if item.pointer not in returned]
-    assert 0 < len(unseen) <= REPLY_INBOX_LINES
-    block = _news(wait_rig, token)
-    assert block == [REPLY_INBOX_HEADER, *(f"{item.kind.value} {item.pointer}: {item.summary}" for item in unseen)]
-    assert _news(wait_rig, token) == []
-
-
-async def test_a_poll_inbox_that_returns_every_item_still_marks_all_as_seen(wait_rig: Rig, waiting: Writers) -> None:
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 3)
-    assert json.loads(wait_rig.ok(token, "poll_inbox"))["remaining"] == 0
-    assert _news(wait_rig, token) == []
-
-
-async def test_a_cursor_in_the_middle_of_a_page_is_refused_when_it_is_not_one(wait_rig: Rig) -> None:
-    _, reply = wait_rig.call(wait_rig.token("s1"), "poll_inbox", cursor="page:x:")
-    assert reply["error"]["code"] == -32602
-
-
-class ScriptedInbox:
-    """A blackboard whose inbox is a list the test edits between calls; every poll answers the whole list."""
-
-    def __init__(self, count: int) -> None:
-        self.items = [
-            InboxItem(InboxKind.RESULT, "s1", f"x{number}", f"result x{number}", 1.0) for number in range(count)
-        ]
-
-    async def poll(self, branch: str, cursor: str = "") -> InboxPage:
-        return InboxPage(tuple(self.items), f"end-{len(self.items)}")
-
-
-def _scripted_rig(inbox: ScriptedInbox) -> Rig:
-    server = McpServer(campaign="camp")
-    register_specialist_tools(server, toolbox=FakeToolbox(), blackboards=lambda branch: inbox)  # type: ignore[arg-type,return-value]
-    server.start()
-    return Rig(server, FakeToolbox(), Path(), FakeClock())
-
-
-@pytest.mark.parametrize("edit", ["vanishes", "appears"])
-def test_a_page_cursor_resumes_after_the_last_item_it_returned_when_the_feed_moved_under_it(edit: str) -> None:
-    """The blackboard derives some items from the claims a branch holds now, so an item before the cursor can vanish."""
-    inbox = ScriptedInbox(2 * POLL_INBOX_MAX_ITEMS + 5)
-    rig = _scripted_rig(inbox)
-    try:
-        token = rig.token("s1")
-        first = json.loads(rig.ok(token, "poll_inbox"))
-        assert [item["pointer"] for item in first["items"]] == [f"x{n}" for n in range(POLL_INBOX_MAX_ITEMS)]
-        if edit == "vanishes":
-            del inbox.items[3]
-        else:
-            inbox.items.insert(3, InboxItem(InboxKind.BRIEF, "s1", "head", "pitfall", 1.0))
-        rest = _pages(rig, token, first["cursor"])
-        assert _pointers(rest) == [f"x{n}" for n in range(POLL_INBOX_MAX_ITEMS, 2 * POLL_INBOX_MAX_ITEMS + 5)]
-    finally:
-        rig.server.stop()
-
-
-async def test_a_poll_inbox_page_with_none_of_the_unread_items_keeps_the_reply_block_coming(
-    wait_rig: Rig, waiting: Writers, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A ``poll_inbox`` with no cursor on a feed longer than one page returns none of the token's unread items, so the
-    reply cursor moves past none of them: it must stay one the next reply can read, and that reply lists them."""
-    await _land(waiting, POLL_INBOX_MAX_ITEMS + 5)
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 3, first=POLL_INBOX_MAX_ITEMS + 6)
-    page = json.loads(wait_rig.ok(token, "poll_inbox"))
-    assert page["remaining"] and not {item["pointer"] for item in page["items"]} & {"x26", "x27", "x28"}
-    with caplog.at_level("WARNING"):
-        news = _news(wait_rig, token)
-    assert [line.split(":")[0] for line in news] == [REPLY_INBOX_HEADER[:-1], "result x26", "result x27", "result x28"]
-    assert _news(wait_rig, token) == []
-    assert not [record for record in caplog.records if record.levelname == "WARNING"]
-
-
-class CursorInbox:
-    """A blackboard whose cursor is how many items come before it (``at-<n>``); like the blackboard's, a cursor it
-    never gave is a ``ValueError``."""
-
-    def __init__(self) -> None:
-        self.items: list[InboxItem] = []
-
-    def land(self, count: int) -> None:
-        first = len(self.items)
-        self.items += [
-            InboxItem(InboxKind.RESULT, "s1", f"x{n}", f"result x{n}", float(n)) for n in range(first, first + count)
-        ]
-
-    async def poll(self, branch: str, cursor: str = "") -> InboxPage:
-        start = 0
-        if cursor:
-            number = cursor.removeprefix("at-")
-            if not (cursor.startswith("at-") and number.isdigit() and int(number) <= len(self.items)):
-                raise ValueError(f"not an inbox cursor: {cursor!r}")
-            start = int(number)
-        return InboxPage(tuple(self.items[start:]), f"at-{len(self.items)}")
-
-
-_S1 = McpPrincipal("specialist-s1", "s1", "camp")
-
-
-async def _unread(inbox: CursorInbox, cursor: str) -> tuple[InboxItem, ...]:
-    """The items the feed reads from ``cursor``; raises when the feed cannot read it."""
-    return (await mcp_tools._read_feed(inbox, "s1", cursor)).items  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("seed", range(120))
-async def test_every_cursor_the_service_hands_out_reads_back_and_drops_no_unread_item(seed: int) -> None:
-    """Random runs of landings, ``poll_inbox`` pages from every cursor it gave, failed polls and other replies, over
-    feeds from empty to several pages: every cursor a page or a reply note carries is one the feed reads, and the reply
-    cursor drops none of its unread items that the poll did not return."""
-    rng = random.Random(seed)
-    inbox = CursorInbox()
-    annotate = mcp_tools.reply_inbox(lambda branch: inbox)  # type: ignore[arg-type,return-value]
-    poll = mcp_tools._poll_inbox(lambda branch: inbox)  # type: ignore[arg-type,return-value]
-    handed, reply_cursor = [""], None
-    for _ in range(25):
-        step = rng.choice(["land", "land", "poll", "poll", "poll", "failed poll", "reply"])
-        if step == "land":
-            inbox.land(
-                rng.choice([1, 2, 5, POLL_INBOX_MAX_ITEMS - 1, POLL_INBOX_MAX_ITEMS, 2 * POLL_INBOX_MAX_ITEMS + 3])
-            )
-            continue
-        if reply_cursor is None:
-            reply_cursor = (await annotate(ReplyCall(_S1, "queue_state", {}, False), None)).cursor
-        before = await _unread(inbox, reply_cursor)
-        if step == "reply":
-            note = await annotate(ReplyCall(_S1, "queue_state", {}, False), reply_cursor)
-            returned: set[InboxItem] = set(before)
-        else:
-            cursor = rng.choice(handed)
-            page = await poll({"cursor": cursor}, CallContext(_S1, "poll_inbox"))
-            await _unread(inbox, page["cursor"])
-            handed.append(page["cursor"])
-            failed = step == "failed poll"
-            note = await annotate(ReplyCall(_S1, "poll_inbox", {"cursor": cursor}, failed), reply_cursor)
-            returned = set() if failed else {item for item in inbox.items if jsonable(item) in page["items"]}
-        after = await _unread(inbox, note.cursor)
-        assert set(before) - returned <= set(after), (seed, reply_cursor, note.cursor)
-        reply_cursor = note.cursor
 
 
 # --- what start_analysis tells a specialist about each tool ---------------------------------------------------------

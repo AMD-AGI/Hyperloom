@@ -25,7 +25,12 @@ from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
-from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
+from hyperloom.measure.tests import (
+    eval_refusal_logs,
+    test_hf_cache_permission,
+    test_log_causes,
+    test_returncodes_and_failures,
+)
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
@@ -73,15 +78,13 @@ class _Grid:
         workspace.mkdir(parents=True, exist_ok=True)
         fields: dict[str, Any] = {
             "name": name,
-            "extra_server_args": "",
-            "extra_envs": {},
             "status": "succeeded",
             "returncode": 0,
             "workspace": str(workspace),
         }
         return VariantResult(**{**fields, **kwargs})
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
+    async def __call__(self, **kwargs: Any) -> VariantResult:
         self.calls.append(kwargs)
         self.configs.append(yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text()))
         self.datasets.append(os.environ.get("DATASET_PATH"))
@@ -95,8 +98,8 @@ class _Grid:
                 )
             }
         )
-        name = kwargs["grid"][0].name
-        return [self.answers.get(name) or self.result(name)]
+        name = kwargs["variant"].name
+        return self.answers.get(name) or self.result(name)
 
 
 @pytest.fixture
@@ -148,7 +151,7 @@ def test_a_single_point_test_is_one_run_grid_call_with_one_variant(grid, unheld,
     outcome = _run(call)
 
     (kwargs,) = grid.calls
-    assert [v.name for v in kwargs["grid"]] == ["test"]
+    assert kwargs["variant"].name == "test"
     assert kwargs["output_root"] == tmp_path / "out"
     assert kwargs["launch"].server_lifecycle is None
     (config,) = grid.configs
@@ -291,7 +294,7 @@ def test_every_test_runs_warmup_bench_then_measured_bench_and_a_graded_one_evalu
 
     _run(make_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == rounds, (
+    assert [c["variant"].name for c in grid.calls] == rounds, (
         "an explore and a graded test share the order to the bench"
     )
     calls = list(zip(grid.calls, grid.configs))
@@ -432,7 +435,7 @@ def test_a_warmup_that_fails_ends_the_test_with_nothing_measured_and_no_accuracy
 
     outcome = _run(make_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup"]
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 7)] and outcome.returncode == 7
     assert len(server.teardowns) == 1
 
@@ -443,7 +446,7 @@ def test_a_measured_round_that_fails_ends_a_graded_test_before_its_evaluation(gr
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test"]
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 0), ("measure", 5)]
     assert outcome.returncode == 5 and len(server.teardowns) == 1
 
@@ -601,7 +604,7 @@ def test_a_server_that_died_on_an_error_of_its_patched_code_ends_the_test_as_the
     outcome = _run(_graded_call(tmp_path, patched_sources=patched))
 
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup"], "a server that crashed is not booted again"
+    assert [c["variant"].name for c in grid.calls] == ["warmup"], "a server that crashed is not booted again"
 
 
 #: What vLLM's engine logs when the tracer killed a worker under it: a Python exception, which alone reads as unclear.
@@ -653,7 +656,7 @@ def test_a_flag_the_suite_refused_names_the_refusal_its_report_records(grid, ser
     outcome = _run(_graded_call(tmp_path))
 
     assert (outcome.failure_class, outcome.failure_reason) == ("candidate", f"serve_flag: {detail}")
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup"]
 
 
 @pytest.mark.parametrize(
@@ -687,7 +690,7 @@ def test_a_graded_test_the_run_stops_in_a_round_reports_the_stop_and_runs_no_rou
     outcome = _run(_graded_call(tmp_path))
 
     names = ["warmup", "test", "eval"]
-    assert [c["grid"][0].name for c in grid.calls] == names[: names.index(round_name) + 1]
+    assert [c["variant"].name for c in grid.calls] == names[: names.index(round_name) + 1]
     assert outcome.returncode == SESSION_TIME_EXHAUSTED_RETURNCODE and len(server.teardowns) == 1
 
 
@@ -705,7 +708,7 @@ def test_a_graded_test_without_a_warmup_boots_in_its_measured_round_and_evaluate
 
     outcome = _run(_graded_call(tmp_path, **kwargs))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["test", "eval"], why
+    assert [c["variant"].name for c in grid.calls] == ["test", "eval"], why
     assert [c["launch"].server_already_ready for c in grid.calls] == [False, True]
     assert [c["launch"].server_lifecycle["cleanup"] for c in grid.calls] == [False, True]
     assert [r.phase for r in outcome.rounds] == ["measure", "accuracy"]
@@ -723,7 +726,7 @@ def test_an_agentx_test_is_measured_once_with_no_warmup_round_before_it(monkeypa
     outcome = _run(_call(tmp_path, point, rounds=RoundPlan(warmup_rounds=plan)))
 
     (kwargs,) = grid.calls
-    assert kwargs["grid"][0].name == "test"
+    assert kwargs["variant"].name == "test"
     assert not kwargs["launch"].server_already_ready
     assert [r.phase for r in outcome.rounds] == ["measure"]
 
@@ -737,7 +740,7 @@ def test_a_graded_test_on_a_framework_that_cannot_hold_a_server_evaluates_in_its
     outcome = _run(_graded_call(tmp_path))
 
     (kwargs,) = grid.calls
-    assert kwargs["grid"][0].name == "test"
+    assert kwargs["variant"].name == "test"
     assert kwargs["launch"].server_lifecycle is None and kwargs["recipe"].base.extra_envs is None
     assert [r.phase for r in outcome.rounds] == ["measure", "accuracy"]
     assert outcome.rounds[1].accuracy[0].score == 0.64
@@ -749,7 +752,7 @@ def test_the_default_warmup_of_run_grid_decides_for_a_graded_test_that_states_no
 
     _run(_graded_call(tmp_path, rounds=RoundPlan(warmup_rounds=None)))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test", "eval"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test", "eval"]
 
 
 # --- refusals -----------------------------------------------------------------------------------------------------
@@ -824,7 +827,7 @@ def test_the_session_is_a_fresh_empty_directory_and_the_environment_is_put_back(
     seen = grid.env_seen[0]
     assert seen["HYPERLOOM_CURRENT_SESSION_DIR"] != "/the/real/session"
     assert (seen["HL_TEST_FLAG"], seen["INFERENCEX_PATH"]) == ("on", "/ix")
-    assert grid.calls[0]["grid"][0].unset_envs == ["A_PIN", "B_PIN"]
+    assert grid.calls[0]["variant"].unset_envs == ["A_PIN", "B_PIN"]
     assert os.environ["HYPERLOOM_CURRENT_SESSION_DIR"] == "/the/real/session"
     assert "HL_TEST_FLAG" not in os.environ and "INFERENCEX_PATH" not in os.environ
     assert not Path(seen["HYPERLOOM_CURRENT_SESSION_DIR"] or "x").exists()
@@ -852,7 +855,7 @@ def test_a_call_without_a_base_reads_an_empty_base_and_never_the_applications(tm
 
     async def probe(**kwargs):
         seen.append(session_server_base())
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", probe)
 
@@ -876,7 +879,7 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
 
     async def probe(**kwargs):
         seen.append(frozen_session_base())
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", probe)
 
@@ -902,7 +905,7 @@ def test_the_test_session_holds_the_server_pins_the_call_carries(tmp_path, monke
     async def probe(**kwargs):
         session = Path(os.environ["HYPERLOOM_CURRENT_SESSION_DIR"])
         seen.append((read_server_pins(session), server_pins_path(session).exists()))
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", probe)
 
@@ -916,7 +919,7 @@ def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):
 
     async def look(**kwargs):
         captured.append(os.environ.get("HYPERLOOM_BENCHMARK_TIMEOUT_SEC"))
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", look)
 
@@ -933,7 +936,7 @@ def test_the_boot_budget_of_the_call_is_named_to_its_rounds(grid, tmp_path, monk
 
     async def look(**kwargs):
         captured.append(os.environ.get("HYPERLOOM_BOOT_BUDGET_SEC"))
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", look)
 
@@ -951,7 +954,7 @@ def test_the_round_reads_the_boot_budget_the_backend_names(grid, tmp_path, monke
 
     async def look(**kwargs):
         read.append(resolve_boot_budget_sec())
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", look)
 
@@ -974,7 +977,7 @@ def test_an_exported_boot_budget_does_not_reach_a_test_without_one(grid, tmp_pat
 
     async def look(**kwargs):
         captured.append(os.environ.get("HYPERLOOM_BOOT_BUDGET_SEC"))
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", look)
 
@@ -996,7 +999,7 @@ def test_two_tests_in_one_process_do_not_overlap(monkeypatch, tmp_path):
         await __import__("asyncio").sleep(0.05)
         with gate:
             active[0] -= 1
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+        return VariantResult(name="test", status="succeeded", returncode=0)
 
     monkeypatch.setattr(local, "run_grid", slow)
     threads = [threading.Thread(target=_run, args=(_call(tmp_path),)) for _ in range(3)]
@@ -1032,7 +1035,7 @@ def _envs_handed_to_the_round(tmp_path: Path, call: dict[str, Any]) -> dict[str,
 
     candidate = build_variant_yaml(
         call["recipe"],
-        call["grid"][0],
+        call["variant"],
         output_subdir=tmp_path / "candidates" / str(len(list((tmp_path / "candidates").glob("*")))),
     )
     return yaml.safe_load(candidate.read_text())["benchmark"]["envs"]
@@ -1041,7 +1044,7 @@ def _envs_handed_to_the_round(tmp_path: Path, call: dict[str, Any]) -> dict[str,
 def test_a_sweep_boots_the_server_once_and_measures_the_levels_from_high_to_low_on_it(grid, server, tmp_path):
     outcome = _run(_sweep_call(tmp_path, 2, 8, 4))
 
-    names = [c["grid"][0].name for c in grid.calls]
+    names = [c["variant"].name for c in grid.calls]
     assert names == ["c8", "c8", "c4", "c2"]
     boot, *reuse = grid.calls
     assert boot["launch"].lifecycle_boot_only is True and boot["recipe"].base.extra_envs == BOOT_ENVS
@@ -1079,8 +1082,8 @@ def test_the_boot_of_a_sweep_arm_does_not_evaluate_and_asks_one_request_and_no_b
 
     boots = [c for c in grid.calls if c["launch"].lifecycle_boot_only]
     measured = [c for c in grid.calls if not c["launch"].lifecycle_boot_only]
-    assert [c["grid"][0].name for c in boots] == ["c8"]
-    assert [c["grid"][0].name for c in measured] == ["c8", "c4", "c2", "eval"]
+    assert [c["variant"].name for c in boots] == ["c8"]
+    assert [c["variant"].name for c in measured] == ["c8", "c4", "c2", "eval"]
     assert all(c["recipe"].base.extra_envs == BOOT_ENVS for c in boots)
     assert [c["recipe"].base.extra_envs for c in measured] == [
         {"RUN_EVAL": "false"},
@@ -1157,7 +1160,7 @@ def test_a_graded_sweep_benches_every_level_and_then_evaluates_once_on_the_serve
 
     outcome = _run(call)
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c8", "c4", "c2", "eval"]
+    assert [c["variant"].name for c in grid.calls] == ["c8", "c8", "c4", "c2", "eval"]
     calls = list(zip(grid.calls, grid.configs))
     assert [_benches(c, config) for c, config in calls[1:]] == [True, True, True, False]
     assert [_evaluates(c, config) for c, config in calls] == [False, False, False, False, True], (
@@ -1214,7 +1217,7 @@ def test_a_graded_sweep_whose_bench_fails_or_is_stopped_runs_no_evaluation(grid,
 
     outcome = _run(_graded_sweep(tmp_path, 8, 4, 2))
 
-    assert "eval" not in [c["grid"][0].name for c in grid.calls]
+    assert "eval" not in [c["variant"].name for c in grid.calls]
     assert not any(r.phase == "accuracy" for r in outcome.rounds)
     assert outcome.returncode == returncode and len(server.teardowns) == 1
 
@@ -1244,7 +1247,7 @@ def test_a_graded_sweep_on_a_framework_that_cannot_hold_a_server_evaluates_in_ea
 
     outcome = _run(_graded_sweep(tmp_path, 8, 4))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
+    assert [c["variant"].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None and c["recipe"].base.extra_envs is None for c in grid.calls)
     assert [(r.point, r.phase) for r in outcome.rounds] == [
         (0, "measure"),
@@ -1280,7 +1283,7 @@ def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path
 
     outcome = _run(_call(tmp_path, *points, prep="conc_sweep"))
 
-    assert [c["grid"][0].name for c in grid.calls] == [f"c{level}" for level in levels]
+    assert [c["variant"].name for c in grid.calls] == [f"c{level}" for level in levels]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
     assert [(r.point, r.phase) for r in outcome.rounds] == [(i, "measure") for i in range(len(levels))]
     assert COLD_SWEEP_NOTE in outcome.stderr
@@ -1294,7 +1297,7 @@ def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, 
 
     outcome = _run(_call(tmp_path, *points, prep="conc_sweep"))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
+    assert [c["variant"].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
     assert all(c["launch"].measured_cold for c in grid.calls), "a level's one bench is its measured one"
     assert COLD_SWEEP_NOTE in outcome.stderr
@@ -1330,7 +1333,7 @@ def test_a_boot_that_fails_is_the_sweeps_failed_row_and_the_launch_is_not_booted
     outcome = _run(_sweep_call(tmp_path, *levels))
 
     (boot,) = grid.calls
-    assert boot["grid"][0].name == "c8" and boot["launch"].lifecycle_boot_only
+    assert boot["variant"].name == "c8" and boot["launch"].lifecycle_boot_only
     assert [(r.point, r.phase, r.returncode) for r in outcome.rounds] == [(0, "measure", 1)]
     assert outcome.returncode == 1 and "oom" in outcome.stderr
     assert len(server.teardowns) == 1
@@ -1352,7 +1355,7 @@ def test_a_framework_that_cannot_hold_a_server_restarts_per_level_and_says_so(mo
 
     outcome = _run(_sweep_call(tmp_path, 8, 4))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
+    assert [c["variant"].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None for c in grid.calls)
     assert "server restarted per level: not eligible" in outcome.stderr
 
@@ -1364,7 +1367,7 @@ def test_a_sweep_stops_when_the_run_stops_it_and_reports_the_stop_code(grid, ser
 
     outcome = _run(_sweep_call(tmp_path, 8, 4, 2))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c8", "c4"]
+    assert [c["variant"].name for c in grid.calls] == ["c8", "c8", "c4"]
     assert outcome.returncode == SESSION_TIME_EXHAUSTED_RETURNCODE
     assert outcome.failure_class is None and outcome.failure_reason == "session_time_exhausted"
     assert len(server.teardowns) == 1
@@ -1375,7 +1378,7 @@ def test_a_cancel_during_the_boot_ends_the_sweep_without_stepping_down(grid, ser
 
     outcome = _run(_sweep_call(tmp_path, 8, 4))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["c8"]
+    assert [c["variant"].name for c in grid.calls] == ["c8"]
     assert outcome.returncode == RUN_CANCELLED_RETURNCODE
 
 
@@ -1428,7 +1431,7 @@ def test_a_profile_test_is_one_profiled_round_with_no_warmup_before_it(grid, tmp
     outcome = _run(call)
 
     (kwargs,) = grid.calls
-    assert [v.name for v in kwargs["grid"]] == ["test"]
+    assert kwargs["variant"].name == "test"
     assert kwargs["launch"] == GridLaunch(), "a profiled round is not a statistic: run_grid warms no profiled point"
     assert outcome.returncode == 0 and [r.phase for r in outcome.rounds] == ["measure"]
 
@@ -1582,7 +1585,7 @@ def test_a_repro_test_boots_the_server_runs_the_case_against_it_and_reports_the_
     outcome = _run(_repro_call(tmp_path))
 
     (kwargs,) = grid.calls
-    assert [v.name for v in kwargs["grid"]] == ["repro"]
+    assert kwargs["variant"].name == "repro"
     assert kwargs["launch"].lifecycle_boot_only is True
     assert kwargs["recipe"].base.extra_envs == BOOT_ENVS, "the repro boot is not an evaluation"
     assert kwargs["launch"].server_lifecycle["cleanup"] is False and kwargs["launch"].server_lifecycle["port"] == 8123
@@ -1598,7 +1601,7 @@ def test_a_repro_test_runs_no_warmup_even_when_the_call_plans_one(grid, server, 
 
     _run(_repro_call(tmp_path, rounds=RoundPlan(warmup_rounds=1)))
 
-    assert [(c["grid"][0].name, c["launch"].lifecycle_boot_only) for c in grid.calls] == [("repro", True)]
+    assert [(c["variant"].name, c["launch"].lifecycle_boot_only) for c in grid.calls] == [("repro", True)]
 
 
 @pytest.mark.parametrize(
@@ -1696,6 +1699,23 @@ def test_a_round_whose_replay_client_the_hub_refused_is_an_infrastructure_failur
     assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"hub_rate_limited: {refusal}")
 
 
+def test_a_round_whose_replay_client_the_server_refused_a_warmup_request_for_its_length_is_the_candidates(
+    grid, tmp_path
+):
+    """The AgentX client's warmup abort quotes the server's refusal of a request longer than the context it serves."""
+    result = _failed_round_with_logs(grid, tmp_path, server_log="INFO server booted\n")
+    client_log = RunLayout(Path(result.workspace)).agentx_client_log
+    client_log.parent.mkdir(parents=True, exist_ok=True)
+    client_log.write_text(f"{test_returncodes_and_failures.WARMUP_OVERFLOW_LINE}\n", encoding="utf-8")
+    grid.answers["test"] = result
+
+    outcome = _run(_call(tmp_path))
+
+    assert outcome.failure_class == "candidate"
+    assert (outcome.failure_reason or "").startswith("agentx_context_overflow: ")
+    assert "maximum context length is 262144" in (outcome.failure_reason or "")
+
+
 def test_a_failed_round_is_classified_from_the_refused_request_in_its_client_stderr(grid, tmp_path):
     refusal = 'API request failed with error message: {"message":"maximum context length is 5120 tokens","code":400}'
     grid.answers["test"] = _failed_round_with_logs(
@@ -1787,7 +1807,7 @@ def test_an_evaluation_that_fails_is_classified_from_the_logs_it_wrote(grid, ser
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test", "eval"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test", "eval"]
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 0), ("measure", 0), ("accuracy", 1)]
     assert (outcome.returncode, outcome.failure_class) == (1, "candidate")
     reason = outcome.failure_reason or ""
@@ -1866,8 +1886,14 @@ def _warmup_with_logs(grid: _Grid, tmp_path: Path, server_log: str, *, returncod
             "unclear",
             "python_exception: AssertionError: M must be a multiple of 16, got 63",
         ),
+        (
+            test_log_causes.ENGINE_CAPACITY_LOG,
+            "candidate",
+            "engine_capacity: (EngineCore pid=7) ERROR 01-01 00:00:00 [core.py:700] ValueError: max_num_seqs (256) "
+            "exceeds available Mamba cache blocks (237).",
+        ),
     ],
-    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception"],
+    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception", "engine_capacity"],
 )
 def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no_measured_round(
     grid, server, tmp_path, log, failure_class, reason
@@ -1876,7 +1902,7 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup"], "no measured round boots a server that cannot serve"
+    assert [c["variant"].name for c in grid.calls] == ["warmup"], "no measured round boots a server that cannot serve"
     assert [r.phase for r in outcome.rounds] == ["warmup"] and outcome.returncode == 1
     assert outcome.failure_class == failure_class
     assert (outcome.failure_reason or "").startswith(reason)
@@ -1887,6 +1913,12 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
     ("log", "failure_class", "reason"),
     [
         (test_log_causes.PLAIN_LOG, "unclear", "no_known_signature"),
+        (
+            test_log_causes.UNDEFINED_SYMBOL_LOG,
+            "candidate",
+            "hip_kernel_missing: ImportError: /opt/sgl-kernel/common_ops.so: undefined symbol: _ZN4aiter8fmha_fwdEv",
+        ),
+        (test_log_causes.OUT_OF_MEMORY_LOG, "candidate", "resource_constraint"),
         ("OSError: [Errno 98] Address already in use\n", "infra", "port_in_use"),
         (
             'Traceback (most recent call last):\n  File "triton/runtime/cache.py", line 1\n'
@@ -1895,7 +1927,13 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
             "disk_full: OSError: [Errno 122] Disk quota exceeded: '/work/.cache/triton/x.json'",
         ),
     ],
-    ids=["no_known_signature", "port_in_use", "disk_full_in_the_server_log"],
+    ids=[
+        "no_known_signature",
+        "hip_kernel_missing",
+        "resource_constraint",
+        "port_in_use",
+        "disk_full_in_the_server_log",
+    ],
 )
 def test_a_warmup_that_failed_for_a_cause_no_log_names_keeps_the_measured_round_as_before(
     grid, server, tmp_path, log, failure_class, reason
@@ -1904,7 +1942,7 @@ def test_a_warmup_that_failed_for_a_cause_no_log_names_keeps_the_measured_round_
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test"], "a test that failed is not evaluated"
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test"], "a test that failed is not evaluated"
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 1), ("measure", 0)]
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
 
@@ -1917,6 +1955,6 @@ def test_a_warmup_whose_server_log_is_healthy_goes_on_to_the_measured_round(grid
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test", "eval"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test", "eval"]
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 0), ("measure", 0), ("accuracy", 0)]
     assert (outcome.returncode, outcome.failure_class, outcome.failure_reason) == (0, None, None)

@@ -4,24 +4,18 @@
 """A specialist's dev sandbox: a few of the toolbox's cards lent to its branch for a while, to check that a change
 runs and to time a kernel before a full test, through five MCP tools.
 
-The session lends at most :attr:`DevLimits.cap` at once, one a branch, and none while a test waits for cards; a cap
-of 0, the default, lends none. A lease asking for more cards than can be lent now gets those that can, up to
-:attr:`DevLimits.partial_cards`. A short lease lasts at most :attr:`DevLimits.max_s`, and the runtime takes it back, never
-the model: when it expires, when the branch made no call for :attr:`DevLimits.idle_s` with nothing left running (or for
-:attr:`DevLimits.idle_running_s` with something), and once tests have queued for :attr:`DevLimits.queued_s`. A long lease,
-for a tool that runs for hours (Forge), lasts at most :attr:`DevLimits.long_max_s` and is taken back only when it
-expires, or when nothing it started runs and it sat idle. A branch
-whose lease ended leases again only after :attr:`DevLimits.cooldown_s`. A branch refused for capacity (every lease lent
-out, or no card free) joins a line and is told its place; a lease given back is held for the first in line for
-:attr:`DevLimits.hold_s`, then passes to the next, and a stopped branch leaves the line. The branch's sessions give its
-lease back when a run ends or is stopped, unless it is :meth:`DevLeases.busy` (a long one with a process running,
-which outlives the run), and every lease when the branch stops
-(:class:`~hyperloom.specialist.agent_session.DevLeaseHolder`); the toolbox's close releases whatever is left.
+The session lends at most :attr:`DevLimits.cap` sandboxes (default zero), one per branch. Requests may receive fewer
+cards, up to :attr:`DevLimits.partial_cards`. A branch refused for capacity joins a FIFO line; each offer lasts
+:attr:`DevLimits.hold_s`. Short leases expire on idle, timeout or queue pressure. Long leases can outlive a specialist
+session while busy, never their branch or :attr:`DevLimits.long_max_s`. A branch must cool down after its lease ends.
+
+Both terms are interruptible on a shared card. Only an active long lease renews, and only while no test waits.
+A waiting test reclaims the card at idle or after a bounded grace. For a managed :class:`ForgeJob` the branch
+keeps its logical slot while paused, not the GPU. Its original deadline, spend ledger and process number span
+all segments. A resume must win a new idle-only grant. A release cancels the job, including a pending resume.
 
 Commands run in a :class:`~hyperloom.specialist.agent_sandbox.LocalAgentSandbox` on the leased cards, at a
-lower CPU priority, in bubblewrap where it can sandbox an agent here, or, on the hosted backend, in the leased ``dev``
-sandbox (:class:`~hyperloom.specialist.remote_sandbox.RemoteAgentSandbox`), whose root is on the shared
-storage below the branch's directory. Either way they import the branch worktree's source, with every JIT and kernel cache in
+lower CPU priority, in bubblewrap where it can sandbox an agent here. They import the branch worktree's source, with every JIT and kernel cache in
 the sandbox's :attr:`DevSandbox.cache_root`: a cache beside the package it compiles for would be in the worktree, and
 its files in the next patch. A lease's sandbox lives as long as the lease asks, unless the toolbox lets it live less, which then bounds the
 lease. A lease whose sandbox is not up within :attr:`DevLimits.lease_wait_s` answers that it is starting, so the MCP
@@ -40,7 +34,8 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from pathlib import Path
@@ -48,12 +43,11 @@ from typing import Any, Protocol
 
 from hyperloom.common.env_safety import operator_extra_env
 from hyperloom.common.outside_facts.component_layout import TREE_BASE
-from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
+from hyperloom.mcp.server import CallContext, InvalidParamsError, McpServer, ToolError
 from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.user_tree import relocate, session_tree
 from hyperloom.specialist.launch.launch_env import worktree_git_dirs
-from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
@@ -77,12 +71,14 @@ from hyperloom.specialist.agent_sandbox import (
     sandbox_isolation,
 )
 from hyperloom.specialist.agent_session import Processes
+from hyperloom.specialist.agent_watch import GRACE_SECONDS
+from hyperloom.specialist.dev_limits import MINUTE, DevLimits, shared_card_idle
+from hyperloom.specialist.forge_pause import ForgeJob
 from hyperloom.specialist.framework_guard import FrameworksUnguarded
 from hyperloom.specialist.judging import NOTICE
-from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox, forwarded_env
+from hyperloom.specialist.remote_sandbox import forwarded_env
 from hyperloom.specialist.tools import WorktreeFor
 from hyperloom.specialist.worktree import BranchWorktree
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.toolbox.mcp_tools import on_home_loop
 
 logger = logging.getLogger(__name__)
@@ -91,14 +87,17 @@ logger = logging.getLogger(__name__)
 CACHE_DIRS = {"TRITON_CACHE_DIR": "triton", "AITER_JIT_DIR": "aiter-jit", "TORCH_EXTENSIONS_DIR": "torch-extensions"}
 #: Lines of output a reply carries unless the caller asks for others.
 LINES = 100
-MINUTE = 60.0
-#: Where, in a branch's directory, the roots of its hosted dev sandboxes are, one per lease.
-DEV_DIR = "dev"
 CARDS_BUSY = "cards_busy"
-#: The refusals that put a branch in line: every lease lent out, or no card free (the hosted backend's quota included).
+_NO_LEASE = "no_lease"
+_RESUME_REFUSED = "resume_refused"
+#: The refusals that put a branch in line: every lease lent out, or no card free.
 CAPACITY = frozenset({"cap_reached", CARDS_BUSY})
 #: The refusals fewer cards may not meet: too few free, or too few left for a test.
 TOO_MANY = frozenset({CARDS_BUSY, "lease_leaves_no_measurement"})
+_YIELD = "A test is waiting for the shared card. Save progress and yield with dev_sandbox_release now."
+_PAUSE = (
+    "Forge is yielding to tests. Keep this process number: the runtime resumes a verified checkpoint automatically."
+)
 
 
 class LeaseTerm(str, Enum):
@@ -106,40 +105,6 @@ class LeaseTerm(str, Enum):
 
     SHORT = "short"
     LONG = "long"
-
-
-@dataclass(frozen=True)
-class DevLimits:
-    """How many leases the session lends at once, how long one lasts and when the runtime takes it back; how long a
-    call may hold the MCP request, which times out at 60 s; and the ports and CPU priority a lease's commands get."""
-
-    cap: int = 0
-    #: The cards a lease takes when the specialist names none; the hosted backend leases the session's TP only.
-    cards: int = 1
-    #: The most cards a lease asking for more than are free is given instead of a refusal.
-    partial_cards: int = 4
-    max_s: float = 1800.0
-    #: A long lease, for work that runs for hours (a Forge fusion or rewrite): taken back only when it expires, or once
-    #: nothing it started runs and it sat idle.
-    long_max_s: float = 6 * 3600.0
-    #: How often a held lease's Forge spend is charged, so the session's dollar cap sees it during a long lease.
-    spend_s: float = 60.0
-    queued_s: float = 300.0
-    cooldown_s: float = 600.0
-    #: How long a lease given back is held for the first branch in line before it passes to the next.
-    hold_s: float = 300.0
-    idle_s: float = 600.0
-    idle_running_s: float = 900.0
-    #: How long a lease call waits for its sandbox before it answers that the sandbox is starting.
-    lease_wait_s: float = 45.0
-    run_s: float = 40.0
-    read_s: float = 40.0
-    read_poll_s: float = 0.5
-    poll_s: float = 5.0
-    #: The range the measurement's port picker never draws from.
-    port: int = DEV_SANDBOX_PORTS.start
-    ports: int = 10
-    niceness: int = 10
 
 
 class LeaseSource(Protocol):
@@ -208,6 +173,13 @@ class Granted:
 
 
 @dataclass(frozen=True)
+class _SharedGrant(Granted):
+    max_lifetime_s: float
+    notice: str
+    interruptible: bool = True
+
+
+@dataclass(frozen=True)
 class Starting:
     detail: str
     state: str = "starting"
@@ -234,6 +206,11 @@ class Read:
 
 
 @dataclass(frozen=True)
+class _YieldingRead(Read):
+    notice: str = _YIELD
+
+
+@dataclass(frozen=True)
 class Released:
     seconds: float
 
@@ -249,18 +226,27 @@ class _Lease:
     slot: int
     granted: float
     expires: float
+    hard_end: float
     last_call: float
     term: LeaseTerm = LeaseTerm.SHORT
     queued_since: float | None = None
+    commands: set[asyncio.Task[Any]] = field(default_factory=set)
     processes: dict[int, AgentProcess] = field(default_factory=dict)
     charged: dict[Path, Spend] = field(default_factory=dict)
     charged_at: float = 0.0
     #: Whether the branch log says the lease outlived a run, since the branch's last call.
     kept_noted: bool = False
+    forge: ForgeJob | None = None
+    parked: bool = False
+    transfer: asyncio.Lock = field(default_factory=asyncio.Lock)
+    resuming: asyncio.Task[None] | None = None
+
+    def yielding(self) -> bool:
+        return self.parked or (self.forge is not None and (self.forge.marker is not None or self.transfer.locked()))
 
     def busy(self) -> bool:
         """A long lease with something running: its own rules keep it, its specialist's runs aside."""
-        return self.term is LeaseTerm.LONG and self.sandbox.alive()
+        return self.term is LeaseTerm.LONG and (self.yielding() or self.sandbox.alive())
 
 
 class DevLeases:
@@ -302,10 +288,12 @@ class DevLeases:
         if pending is None:
             self._reclaimed.pop(branch, None)
             await self._admit(branch)
-            self._holds.pop(branch, None)
-            slot = min(set(range(self._limits.cap)) - set(self._slots.values()))
+            # A failed shared grant must not re-announce the same offer on every retry.
+            if not self._limits.shared:
+                self._holds.pop(branch, None)
+            slot = min(set(range(self._limits.slots)) - set(self._slots.values()))
             self._slots[branch] = slot
-            longest = self._limits.long_max_s if term is LeaseTerm.LONG else self._limits.max_s
+            longest = self._limits.long_max_s if term is LeaseTerm.LONG else self._limits.short_max_s
             pending = asyncio.get_running_loop().create_task(
                 self._granted(branch, cards, min(minutes * MINUTE, longest), term)
             )
@@ -346,7 +334,10 @@ class DevLeases:
             await self._free(branch)
             raise
         now, seconds = self._clock(), min(seconds, sandbox.lifetime_s)
-        self._held[branch] = _Lease(lease, sandbox, slot, now, now + seconds, now, term)
+        first = min(seconds, self._limits.shared_slice_s) if self._limits.shared else seconds
+        self._held[branch] = _Lease(
+            lease, sandbox, slot, granted=now, expires=now + first, hard_end=now + seconds, last_call=now, term=term
+        )
         self._leave_line(branch)
         self._watching()
         given = len(lease.gpu_ids)
@@ -355,27 +346,86 @@ class DevLeases:
             if given == cards
             else f"{given} of the {cards} card(s) asked for, all that could be lent now"
         )
-        await self._note(branch, f"dev sandbox leased ({term.value}): {what} for up to {seconds / MINUTE:g} min")
+        message = f"dev sandbox leased ({term.value}): {what} for up to {first / MINUTE:g} min"
+        if self._limits.shared:
+            notice = "Interruptible: a queued test can end this shared lease early. Save progress frequently."
+            if term is LeaseTerm.LONG:
+                notice += (
+                    " While a process runs and no test waits, slices renew automatically for up to "
+                    f"{seconds / MINUTE:g} min total. Set Forge's deadline within max_lifetime_s."
+                )
+            await self._note(branch, f"{message}. {notice}")
+            return _SharedGrant(
+                lease.lease_id, given, cards, str(sandbox.root), self._ports(slot), first, seconds, notice
+            )
+        await self._note(branch, message)
         return Granted(lease.lease_id, given, cards, str(sandbox.root), self._ports(slot), seconds)
 
     async def run(self, branch: str, command: str, cwd: str | None, timeout_s: float) -> Ran:
-        held = self._touch(branch)
         timeout = min(timeout_s, self._limits.run_s)
-        try:
+        async with self._command(branch) as held:
             done = await held.sandbox.run(command, _cwd(held, cwd), _caches(held.sandbox.cache_root), timeout)
-        except FrameworksUnguarded as error:
-            raise DevRefused("frameworks_unguarded", str(error)) from error
         return Ran(done.returncode, done.output)
 
     async def start(self, branch: str, command: str, cwd: str | None) -> Started:
-        held = self._touch(branch)
-        try:
+        async with self._command(branch) as held:
             process = await held.sandbox.start(command, _cwd(held, cwd), _caches(held.sandbox.cache_root))
-        except FrameworksUnguarded as error:
-            raise DevRefused("frameworks_unguarded", str(error)) from error
         number = len(held.processes) + 1
         held.processes[number] = process
         return Started(number)
+
+    async def start_forge(self, branch: str, args: list[str]) -> Started:
+        """Start one managed forge-loop, without replaying any setup commands when its card returns."""
+        async with self._command(branch) as held:
+            if not self._limits.shared or held.term is not LeaseTerm.LONG:
+                raise InvalidParamsError("forge_loop_args requires a long shared lease")
+            if len(held.commands) != 1 or held.sandbox.alive():
+                raise DevRefused("sandbox_busy", "start forge-loop alone in its sandbox")
+            left = held.hard_end - self._clock()
+            job = ForgeJob.fresh(len(held.processes) + 1, held.sandbox.root, args, left)
+            held.forge = job
+            try:
+                await self._launch_forge(held, job)
+            except BaseException:
+                held.forge = None
+                raise
+            return Started(job.number)
+
+    async def _launch_forge(self, held: _Lease, job: ForgeJob) -> None:
+        sandbox = held.sandbox
+        held.processes[job.number] = await sandbox.start(job.command(), sandbox.root, _caches(sandbox.cache_root))
+
+    @asynccontextmanager
+    async def _command(self, branch: str) -> AsyncIterator[_Lease]:
+        """A shared lease can lose the card even while a command awaits its pre-launch checks."""
+        held = self._touch(branch)
+        task = None
+        if self._limits.shared:
+            queued = (await self._toolbox.queue_state()).queued
+            if self._held.get(branch) is not held:
+                raise DevRefused(_NO_LEASE, "your dev sandbox ended")
+            if held.forge is not None and (held.busy() or held.commands):
+                raise DevRefused("forge_managed", "use dev_sandbox_read or dev_sandbox_release for managed Forge")
+            held.forge = None
+            await self._check_shared(branch, held, queued)
+            if self._held.get(branch) is not held:
+                raise DevRefused(_NO_LEASE, "your dev sandbox ended: " + self._reclaimed.get(branch, "reclaimed"))
+            if queued:
+                raise DevRefused("tests_waiting", _YIELD)
+            task = asyncio.current_task()
+            if task is not None:
+                held.commands.add(task)
+        try:
+            yield held
+        except FrameworksUnguarded as error:
+            raise DevRefused("frameworks_unguarded", str(error)) from error
+        except asyncio.CancelledError:
+            if task is not None and self._held.get(branch) is not held:
+                raise DevRefused(_NO_LEASE, "your dev sandbox was reclaimed") from None
+            raise
+        finally:
+            if task is not None:
+                held.commands.discard(task)
 
     async def read(self, branch: str, number: int, wait_s: float, until: str | None) -> Read:
         held = self._touch(branch)
@@ -388,8 +438,17 @@ class DevLeases:
             raise InvalidParamsError(f"until is no regular expression: {error}") from error
         deadline = time.monotonic() + min(wait_s, self._limits.read_s)
         while True:
+            process = held.processes[number]
             output = await process.output()
+            if self._held.get(branch) is not held and held.forge:
+                raise DevRefused(_NO_LEASE, "the managed Forge job ended")
+            if process is not held.processes[number]:
+                continue
             matched = pattern is not None and pattern.search(output) is not None
+            if held.yielding() and held.forge and held.forge.number == number:
+                return _YieldingRead(number, True, None, matched, output, _PAUSE)
+            if self._limits.shared and held.queued_since is not None:
+                return _YieldingRead(number, process.returncode is None, process.returncode, matched, output)
             if process.returncode is not None or matched or time.monotonic() >= deadline:
                 break
             await asyncio.sleep(self._limits.read_poll_s)
@@ -457,13 +516,21 @@ class DevLeases:
         await self._offer()
         if not self._held:
             return
-        queued = (await self._toolbox.queue_state()).queued
+        state = await self._toolbox.queue_state()
+        queued = state.queued
         now = self._clock()
         for branch, held in list(self._held.items()):
             # Ending an earlier lease awaits, and a release or reclaim meanwhile may have ended this one.
             if self._held.get(branch) is not held:
                 continue
-            if not queued:
+            if held.parked:
+                await self._resume_forge(branch, held, state)
+                continue
+            if self._limits.shared:
+                await self._check_shared(branch, held, queued)
+                if self._held.get(branch) is not held or held.parked:
+                    continue
+            elif not queued:
                 held.queued_since = None
             elif held.queued_since is None:
                 held.queued_since = now
@@ -474,13 +541,113 @@ class DevLeases:
                 held.charged_at = now
                 await self._charge(branch, held)
 
+    def _stop_at(self, held: _Lease) -> float:
+        """Reserve one poll for queue detection and the local sandbox's shutdown time inside the grace."""
+        if held.parked:
+            return held.hard_end
+        if held.queued_since is None:
+            return held.expires
+        cooperative = max(0.0, self._limits.shared_grace_s - self._limits.poll_s - GRACE_SECONDS)
+        return min(held.expires, held.queued_since + cooperative)
+
+    async def _check_shared(self, branch: str, held: _Lease, queued: int) -> None:
+        now = self._clock()
+        if queued or held.yielding():
+            first = held.queued_since is None
+            if first:
+                held.queued_since = now
+            if now >= self._stop_at(held) or not held.sandbox.alive():
+                if held.yielding():
+                    await self._park_forge(branch, held)
+                else:
+                    await self._end(branch, "a test was waiting for the shared card")
+            elif first:
+                managed = held.forge and held.forge.number in held.processes and held.forge.request_stop()
+                await self._note(branch, _PAUSE if managed else _YIELD)
+            return
+        held.queued_since = None
+        if now >= held.expires:
+            if now >= held.hard_end or not held.busy():
+                await self._end(branch, "it expired")
+            else:
+                held.expires = min(held.hard_end, now + self._limits.shared_slice_s)
+
+    async def _park_forge(self, branch: str, held: _Lease) -> None:
+        """Return the physical lease before waiting. Keep the process handle, workspace, charges and deadline."""
+        async with held.transfer:
+            if held.parked or self._held.get(branch) is not held:
+                return
+            await self._return_card(held)
+            if self._held.get(branch) is not held:
+                return
+            checkpoint = held.forge and held.forge.checkpoint()
+        if not checkpoint:
+            await self._end(branch, "Forge did not leave a resumable checkpoint; its workspace was preserved")
+            return
+        await self._charge(branch, held)
+        await self._note(branch, "Forge paused; its card was returned for measurement")
+
+    async def _resume_forge(self, branch: str, held: _Lease, state: QueueState) -> None:
+        if self._clock() >= held.hard_end or (held.forge and time.time() >= held.forge.deadline):
+            await self._end(branch, "the original lease expired while Forge was paused")
+            return
+        if not shared_card_idle(state):
+            return
+        async with held.transfer:
+            if not held.parked or self._held.get(branch) is not held:
+                return
+            try:
+                await self._restart(branch, held)
+            except DevRefused as error:
+                if error.code in TOO_MANY:
+                    return  # A test won the race or driver cleanup has not finished.
+                reason = str(error)
+            except (asyncio.TimeoutError, OSError, FrameworksUnguarded, SandboxUnavailable) as error:
+                reason = str(error) or "sandbox startup timed out"
+            else:
+                await self._note(branch, "Forge resumed in the same workspace on an idle measurement card")
+                return
+        if self._held.get(branch) is held:
+            await self._end(branch, f"Forge could not resume: {reason}")
+
+    async def _restart(self, branch: str, held: _Lease) -> None:
+        job = held.forge
+        if job is None or not job.ready():
+            raise DevRefused(_RESUME_REFUSED, "the Forge checkpoint changed")
+        lease = await self._lease_now(branch, 1, held.hard_end - self._clock())
+        try:
+            # LocalAgentSandbox.stop closes the holder, not the workspace. A new start creates a fresh holder.
+            if lease.gpu_ids != held.lease.gpu_ids or lease.env != held.lease.env or not job.ready():
+                raise DevRefused(_RESUME_REFUSED, "the GPU, environment or Forge checkpoint changed")
+            now = self._clock()
+            left = min(held.hard_end - now, job.deadline - time.time())
+            if self._held.get(branch) is not held or left <= 0:
+                raise DevRefused(_RESUME_REFUSED, "the lease ended while Forge was waiting for its card")
+            held.lease = lease
+            held.queued_since = None
+            held.expires = min(held.hard_end, now + self._limits.shared_slice_s)
+            held.resuming = asyncio.create_task(self._launch_forge(held, job))
+            await asyncio.wait_for(held.resuming, min(left, self._limits.poll_s))
+            held.parked = False
+        except asyncio.CancelledError:
+            if self._held.get(branch) is not held:
+                raise DevRefused(_RESUME_REFUSED, "the branch cancelled Forge") from None
+            raise
+        finally:
+            held.resuming = None
+            if held.parked:
+                if held.lease is lease:
+                    await self._return_card(held)
+                else:
+                    await self._toolbox.release_branch_sandbox(lease.lease_id)
+
     def _overdue(self, held: _Lease, now: float) -> str:
         limits, quiet = self._limits, now - held.last_call
         if now >= held.expires:
             return "it expired"
         if held.term is LeaseTerm.LONG:
             return "" if held.busy() or quiet < limits.idle_s else f"it sat idle for {quiet / MINUTE:.0f} min"
-        if held.queued_since is not None and now - held.queued_since >= limits.queued_s:
+        if not limits.shared and held.queued_since is not None and now - held.queued_since >= limits.queued_s:
             return f"tests waited {limits.queued_s / MINUTE:g} min for its cards"
         if quiet >= limits.idle_running_s or quiet >= limits.idle_s and not held.sandbox.alive():
             return f"it sat idle for {quiet / MINUTE:.0f} min"
@@ -488,7 +655,7 @@ class DevLeases:
 
     async def _admit(self, branch: str) -> None:
         """Refuse a lease the session's rules do not allow now."""
-        if self._limits.cap < 1:
+        if self._limits.slots < 1:
             raise DevRefused("disabled", "this session lends no dev sandboxes; submit_test is how you measure")
         if branch in self._slots:
             raise DevRefused("lease_exists", "you hold a dev sandbox already; use it or release it")
@@ -498,27 +665,34 @@ class DevLeases:
             raise DevRefused(
                 "cooldown", f"your last dev sandbox ended {since / MINUTE:.0f} min ago; {left:.0f} min left"
             )
-        if (await self._toolbox.queue_state()).queued:
+        state = await self._toolbox.queue_state()
+        if state.queued:
             raise DevRefused("tests_waiting", "tests are waiting for cards; submit your test instead")
         if branch in self._slots:
             raise DevRefused("lease_exists", "you hold a dev sandbox already; use it or release it")
-        await self._offer()
-        if branch not in self._holds and len(self._slots) + len(self._holds) >= self._limits.cap:
+        await self._offer(state)
+        if branch not in self._holds and len(self._slots) + len(self._holds) >= self._limits.slots:
             if branch not in self._line:
                 self._line.append(branch)
             raise DevRefused(
                 "cap_reached",
-                f"the session's {self._limits.cap} dev sandbox(es) are all lent out; {self._place(branch)}",
+                f"the session's {self._limits.slots} dev sandbox(es) are all lent out; {self._place(branch)}",
             )
 
-    async def _offer(self) -> None:
+    async def _offer(self, state: QueueState | None = None) -> None:
         """Pass on the holds that lapsed, and hold each free slot for the next branch in line, telling it so."""
+        if self._limits.shared and self._line:
+            self._watching()
+            if not shared_card_idle(state or await self._toolbox.queue_state()):
+                # Tests take priority even during a hold. Preserve queue order, not a ticking reservation.
+                self._holds.clear()
+                return
         now = self._clock()
         for branch, until in list(self._holds.items()):
             if now >= until:
                 self._leave_line(branch)
                 await self._note(branch, "the dev sandbox held for you passed to the next in line; ask again to rejoin")
-        free = self._limits.cap - len(self._slots)
+        free = self._limits.slots - len(self._slots)
         for branch in [waiting for waiting in self._line if waiting not in self._slots][:free]:
             if branch not in self._holds:
                 self._holds[branch] = now + self._limits.hold_s
@@ -545,7 +719,7 @@ class DevLeases:
 
     async def _leased(self, branch: str, cards: int, lifetime_sec: float) -> BranchLease:
         """``cards`` if they are free now, else as many as are, up to :attr:`DevLimits.partial_cards`; refused as for
-        ``cards`` when not even one is, or when the toolbox takes no other count (the hosted backend's TP)."""
+        ``cards`` when not even one is."""
         try:
             return await self._lease_now(branch, cards, lifetime_sec)
         except DevRefused as refused:
@@ -560,10 +734,11 @@ class DevLeases:
             raise refused
 
     async def _lease_now(self, branch: str, cards: int, lifetime_sec: float) -> BranchLease:
-        """A dev sandbox takes only cards free now: waiting would hold cards a test is about to need."""
+        """Take only cards free now: waiting would reserve cards a test may need."""
+        charge = LeaseCharge(LeaseKind.DEV, branch, interruptible=self._limits.shared)
         try:
             return await self._toolbox.lease_branch_sandbox(
-                branch, cards, wait_sec=0, charge=LeaseCharge(LeaseKind.DEV, branch), lifetime_sec=lifetime_sec
+                branch, cards, wait_sec=0, charge=charge, lifetime_sec=lifetime_sec
             )
         except RequestRejected as error:
             raise DevRefused(error.code, error.reason) from error
@@ -576,7 +751,7 @@ class DevLeases:
             raise DevRefused("lease_not_ready", "your dev sandbox is still starting; call dev_sandbox_lease for it")
         if held is None:
             why = self._reclaimed.pop(branch, "")
-            raise DevRefused("no_lease", "you hold no dev sandbox" + (f": it was taken back, {why}" if why else ""))
+            raise DevRefused(_NO_LEASE, "you hold no dev sandbox" + (f": it was taken back, {why}" if why else ""))
         held.last_call = self._clock()
         held.kept_noted = False
         return held
@@ -587,14 +762,26 @@ class DevLeases:
         del self._slots[branch]
         self._ended[branch] = self._clock()
         self._reclaimed[branch] = reason
-        try:
-            await held.sandbox.stop()
-        finally:
-            await self._toolbox.release_branch_sandbox(held.lease.lease_id)
+        if held.resuming:
+            held.resuming.cancel()
+        async with held.transfer:
+            if not held.parked:
+                await self._return_card(held)
+            if held.forge:
+                held.forge.clear_stop()
         await self._offer()
         minutes = (self._clock() - held.granted) / MINUTE
         await self._note(branch, f"dev sandbox ended after {minutes:.1f} min: {reason}")
         await self._charge(branch, held)
+
+    async def _return_card(self, held: _Lease) -> None:
+        for command in held.commands:
+            command.cancel()
+        try:
+            await held.sandbox.stop()
+        finally:
+            await self._toolbox.release_branch_sandbox(held.lease.lease_id)
+            held.parked = True
 
     async def _charge(self, branch: str, held: _Lease) -> None:
         """Record what the Forge runs under the lease spent since the last charge."""
@@ -618,9 +805,20 @@ class DevLeases:
             self._watch.add_done_callback(_report_failure)
 
     async def _watch_leases(self) -> None:
-        while self._held:
-            await asyncio.sleep(self._limits.poll_s)
-            await self.sweep()
+        while self._held or (self._limits.shared and self._line):
+            delay = self._limits.poll_s
+            if self._limits.shared and self._held:
+                delay = min(delay, min(map(self._stop_at, self._held.values())) - self._clock())
+            await asyncio.sleep(delay)
+            try:
+                await self.sweep()
+            except Exception:
+                if self._limits.shared:
+                    # A new grant during cleanup needs its own watch. This one can no longer enforce handback.
+                    self._watch = None
+                    for branch in list(self._held):
+                        await self._end(branch, "the dev sandbox watch failed")
+                raise
 
     async def _note(self, branch: str, content: str) -> None:
         entry = BranchLogEntry(branch, BranchLogType.RESULT, f"{NOTICE} {content}")
@@ -645,9 +843,11 @@ FORGE_LANE_PREFIX = "forge-lanes-"
 def forge_spend(root: Path) -> dict[Path, Spend]:
     """What each Forge ledger under ``root`` says its runs spent on LLM calls, by ledger path."""
     spent = {}
-    for path in sorted(root.rglob(FORGE_LEDGER)):
-        if any(part.startswith(FORGE_LANE_PREFIX) for part in path.relative_to(root).parts):
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if not name.startswith(FORGE_LANE_PREFIX)]
+        if FORGE_LEDGER not in files:
             continue
+        path = Path(directory) / FORGE_LEDGER
         try:
             ledger = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -673,7 +873,7 @@ def _fell(now: Spend, before: Spend) -> bool:
 
 def _report_failure(task: asyncio.Task[None]) -> None:
     if not task.cancelled() and task.exception() is not None:
-        logger.error("the dev sandbox watch failed; leases end with their branch", exc_info=task.exception())
+        logger.error("the dev sandbox watch failed", exc_info=task.exception())
 
 
 def _cwd(held: _Lease, cwd: str | None) -> Path:
@@ -700,9 +900,6 @@ def local_dev_sandboxes(
     (:func:`~hyperloom.specialist.launch.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
     its worktree, never a lease's command. Else each runs as before, with the image's installed frameworks protected.
     A worktree that holds the operator's own checkout runs with the checkout's paths moved onto it (:func:`_onto_tree`).
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
     """
 
     chosen: list[SandboxIsolation] = []
@@ -758,25 +955,6 @@ def _onto_tree(worktree: BranchWorktree) -> Callable[[Mapping[str, str]], dict[s
     return lambda env: relocate({**env, **named}, moves)
 
 
-def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Path]) -> SandboxFor:
-    """The leased ``dev`` sandboxes of the hosted backend, importing what :func:`local_dev_sandboxes` imports, each
-    rooted on the shared storage at ``dev/<lease id>`` below the branch's directory, ``branch_dir`` gives."""
-
-    def sandbox(branch: str, lease: BranchLease) -> RemoteAgentSandbox:
-        if not isinstance(lease, HostedBranchLease):
-            raise TypeError(f"lease {lease.lease_id} holds no hosted sandbox")
-        return RemoteAgentSandbox(
-            lease.sandbox,
-            branch_dir(branch) / DEV_DIR / lease.lease_id,
-            _sources(worktrees(branch)),
-            len(lease.gpu_ids),
-            forwarded_env(os.environ),
-            lifetime_s=lease.lifetime_sec,
-        )
-
-    return sandbox
-
-
 def _sources(worktree: BranchWorktree) -> tuple[Path, ...]:
     """The source directory of every component ``worktree`` holds, each once."""
 
@@ -825,7 +1003,18 @@ class _DevTool:
 
 
 def _lease_tool(leases: DevLeases) -> _DevTool:
-    most, longest = leases.limits.max_s / MINUTE, leases.limits.long_max_s / MINUTE
+    most, longest = leases.limits.short_max_s / MINUTE, leases.limits.long_max_s / MINUTE
+    terms = (
+        "short (default): taken back when idle or when tests queue for its cards; long: "
+        "kept while a process it started runs, until it expires."
+    )
+    if leases.limits.shared:
+        terms = (
+            "Both terms are interruptible. Short (default): one slice. Long: slices of up to "
+            f"{leases.limits.shared_slice_s / MINUTE:g} min renew automatically while a process runs and no test waits. "
+            f"A queued test takes the card when idle or forces shutdown within {leases.limits.shared_grace_s:g} s. "
+            "Checkpoint frequently. expires_in_s covers the first slice, max_lifetime_s the whole request."
+        )
     return _DevTool(
         "dev_sandbox_lease",
         "Lease cards of your own for a while, to check a change runs and time a kernel before a full test, or, as a "
@@ -846,8 +1035,7 @@ def _lease_tool(leases: DevLeases) -> _DevTool:
                 "term": {
                     "type": "string",
                     "enum": [term.value for term in LeaseTerm],
-                    "description": "short (default): taken back when idle or when tests queue for its cards; long: "
-                    "kept while a process it started runs, until it expires.",
+                    "description": terms,
                 },
             }
         ),
@@ -875,19 +1063,40 @@ def _run_tool(leases: DevLeases) -> _DevTool:
 
 
 def _start_tool(leases: DevLeases) -> _DevTool:
+    properties = {"command": _COMMAND, "cwd": _CWD}
+    if leases.limits.shared:
+        properties["forge_loop_args"] = {
+            "type": "array",
+            "items": {"type": _STRING},
+            "description": (
+                "For a long shared lease, pass fresh forge-loop arguments instead of command and cwd, including "
+                "--workspace and its absolute directory below the lease root. The runtime handles pause and --resume."
+            ),
+        }
+
+    async def start(branch: str, args: dict[str, Any]) -> Started:
+        if "forge_loop_args" in args:
+            if "command" in args or "cwd" in args:
+                raise InvalidParamsError("forge_loop_args replaces command and cwd")
+            return await leases.start_forge(branch, args["forge_loop_args"])
+        if "command" not in args:
+            raise InvalidParamsError("provide command or forge_loop_args")
+        return await leases.start(branch, args["command"], args.get("cwd"))
+
     return _DevTool(
         "dev_sandbox_start",
         "Start a command in your dev sandbox in the background (a server, a longer benchmark).",
-        _schema({"command": _COMMAND, "cwd": _CWD}, ("command",)),
-        lambda branch, a: leases.start(branch, a["command"], a.get("cwd")),
+        _schema(properties, () if leases.limits.shared else ("command",)),
+        start,
     )
 
 
 def _read_tool(leases: DevLeases) -> _DevTool:
+    notice = " A queued test also ends the wait with a notice to yield." if leases.limits.shared else ""
     return _DevTool(
         "dev_sandbox_read",
         f"Wait, at most {leases.limits.read_s:g} s, until a started process exits or its output matches until; "
-        "its state and output's last lines.",
+        f"its state and output's last lines.{notice}",
         _schema(
             {
                 "process": {"type": _INTEGER, "minimum": 1},
@@ -930,7 +1139,6 @@ __all__ = [
     "SandboxFor",
     "Starting",
     "forge_spend",
-    "hosted_dev_sandboxes",
     "local_dev_sandboxes",
     "register_dev_sandbox_tools",
 ]

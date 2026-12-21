@@ -97,7 +97,6 @@ from hyperloom.toolbox.reverify import (
     first_value_difference,
     first_warning_difference,
 )
-from hyperloom.toolbox import long_context
 from hyperloom.toolbox.merge_smoke import MERGE_SMOKE, SMOKE_NOT_RUN, MergeSmoke, SmokeNotRun
 from hyperloom.toolbox.table_hits import read_table_hits, runtime_findings
 from hyperloom.toolbox.timing_lines import read_test_timing_lines
@@ -240,7 +239,6 @@ class HostedExecutor:
         result = self._result(request, accepted, call, outcome, _Span(started, self._clock()))
         result = await self._with_table_hits(result, accepted, call)
         result = await self._with_timing_lines(result, call)
-        result = await self._with_long_context(result, accepted, call)
         return await self._with_request_classes(result, request, outcome, call)
 
     async def _merge_smoke(self, request_id: str, accepted: AcceptedMeasurement) -> TestResult | None:
@@ -308,7 +306,6 @@ class HostedExecutor:
             return (
                 _unlike_bundle(result, derived, landed)
                 or _unlike_classes(result, derived, landed)
-                or _unlike_long_context(result, landed)
                 or _unlike_checkpoint(result, landed)
                 or _unlike_jit_cache(result, derived)
             )
@@ -364,7 +361,6 @@ class HostedExecutor:
             ),
             avoid_nodes=tuple(job.avoid_nodes),
             attachments=request.attachments if request.kind is TestKind.REPRO else (),
-            long_context=accepted.long_context,
             checkpoint=accepted.checkpoint,
             session_facts=self._session_facts,
         )
@@ -444,15 +440,6 @@ class HostedExecutor:
         component = native_component(self._session_facts.base_launch.framework)
         lines = await asyncio.to_thread(read_test_timing_lines, component, Path(call.output_dir))
         return replace(result, timing_lines=lines)
-
-    async def _with_long_context(self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall) -> TestResult:
-        """``result`` with the long-context check the test ran, read from its landed outputs; a test that asked for none, or
-        did not succeed, carries none."""
-        plan = accepted.long_context
-        if plan is None or result.validity is not Validity.SUCCEEDED:
-            return result
-        check = await asyncio.to_thread(long_context.long_context_of, plan, Path(call.output_dir))
-        return replace(result, long_context=check)
 
     async def _with_request_classes(
         self, result: TestResult, request: TestRequest, outcome: TestOutcome, call: TestCall
@@ -621,17 +608,6 @@ def _ruling(request_id: str, call: TestCall, landed: Path | None) -> AgentxCheck
     if ruling is None:
         log.warning("agentx_checkpoint: %s ran under the checkpoint and it ruled on none", request_id)
     return ruling
-
-
-def _unlike_long_context(result: TestResult, landed: Path) -> str | None:
-    """The first field of the long-context check ``result`` records that the verified bundle's outputs do not support.
-
-    A record that holds none is not checked: it makes no claim.
-    """
-    recorded = result.long_context
-    return (
-        None if recorded is None else long_context.first_difference(recorded, long_context.rederive(recorded, landed))
-    )
 
 
 def _unlike_values(result: TestResult, derived: Reverified, landed: Path) -> str | None:

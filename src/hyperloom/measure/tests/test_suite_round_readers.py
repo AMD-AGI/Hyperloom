@@ -35,7 +35,7 @@ def _lm_eval_file(directory: Path, score: float) -> None:
 
 
 def _variant(workspace: Path, returncode: int) -> VariantResult:
-    return VariantResult("test", "", {}, "succeeded", workspace=str(workspace), returncode=returncode)
+    return VariantResult("test", "succeeded", workspace=str(workspace), returncode=returncode)
 
 
 def test_a_run_dirs_accuracy_is_its_reports_eval(tmp_path):

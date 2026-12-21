@@ -27,7 +27,6 @@ from hyperloom.contracts.measurement import (
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
-from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.common.deadline import CancelScope
 from hyperloom.launch.server_pins import ServerPins
 
@@ -132,9 +131,6 @@ class TestCall:
     #: The shared compiled-code cache this test uses: the backend seeds its directories before the server
     #: starts and stages what the compilers added once a test succeeds. ``None`` runs the test as it always did.
     jit: JitCacheSession | None = None
-    #: The long-context check this test runs after its rounds, on the test's own server; it boots none
-    #: (``measure.long_context``); ``None`` runs no check. It never changes the test's rounds or its outcome.
-    long_context: LongContextPlan | None = None
     #: The tuned tables the test's rebuilt aiter patches, by their path below aiter's ``configs``: the patched file, or
     #: ``None`` for one the patch deletes (``measure.farm.patched_configs``). The test's private copies of the tables
     #: (``measure.framework.copies``) carry them, so the server reads, and builds its modules from, the patched tables.

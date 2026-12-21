@@ -10,23 +10,19 @@ There is no switch. :func:`choose_agent_isolation` takes the account tier (:clas
 (:class:`NoIsolation`, carrying both reasons). A launch that runs unconfined says so itself
 (:func:`unconfined_launch`): the process's one WARNING the first time, then one INFO line for each new reason.
 
-Isolation is required in a hosted run (its entry calls :func:`require_agent_isolation` once at start-up, which marks
-the process) and, for a specialist, wherever ``HYPERLOOM_SPECIALIST_USER`` is set. An agent sandbox's commands
-(:func:`choose_sandbox_isolation`) never run as an account, so only a hosted run requires theirs, and so do a local
-test sandbox's processes no account was named for (:func:`choose_test_isolation`).
+Isolation is required for a specialist wherever ``HYPERLOOM_SPECIALIST_USER`` is set. An agent sandbox's commands
+(:func:`choose_sandbox_isolation`) never run as an account, and neither do a local test sandbox's processes no account
+was named for (:func:`choose_test_isolation`); both run unconfined where bubblewrap cannot run them.
 
-A hosted run launches only its hosting layer's bubblewrap, by the path its entry names, never one found on ``PATH``
-(the framework image may carry its own, possibly setuid); a local run uses the ``bwrap`` on ``PATH``, and the probe
-refuses a setuid one. The probe is :func:`hyperloom.common.isolation.bwrap.bwrap_probe`: once per process for each binary,
-interpreter, ids, namespaces and user-namespace sysctls, and an answer that did not come in time is not kept.
+A run uses the ``bwrap`` on ``PATH``, and the probe refuses a setuid one. The probe is
+:func:`hyperloom.common.isolation.bwrap.bwrap_probe`: once per process for each binary, interpreter, ids, namespaces and
+user-namespace sysctls, and an answer that did not come in time is not kept.
 
 Where the root mount cannot be bound, the probe picks the first ``unshare`` tier its canary holds under: ``unshare
 --mount`` (root), else ``unshare --user --map-current-user --mount --propagation private`` (an app that is not root,
-on a node that lets it make user namespaces); a hosted run takes only the ``unshare`` beside the layer's bubblewrap
-(``bin/unshare``, static util-linux whose ``--help`` lists ``--user``, ``--map-current-user``, ``--mount`` and
-``--propagation``; the options are read, not a version). Under the second tier every launch has a user namespace of its
-own, so a sandbox whose commands join a holder's namespaces (agent and dev sandboxes, local tests) cannot use it: they
-are refused in a hosted run, as without bubblewrap, while specialists run under it.
+on a node that lets it make user namespaces). Under the second tier every launch has a user namespace of its own, so a
+sandbox whose commands join a holder's namespaces (agent and dev sandboxes, local tests) cannot use it, while
+specialists run under it.
 
 Under bubblewrap the agent is the app's own kernel uid, confined by its namespaces and an empty root: no app-side trust
 may derive from the ownership, mode, mtime or content of a path the agent can write.
@@ -36,11 +32,9 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import os
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from hyperloom.common.isolation.bwrap import NO_JOIN, BwrapPolicy, BwrapPolicyError, BwrapProbe, bwrap_probe
 from hyperloom_common.env import env_str
@@ -57,8 +51,6 @@ from hyperloom_common.credential_names import is_credential_env_name
 __all__ = [
     "ACCOUNT",
     "BWRAP",
-    "HOST_LAYER_ENV",
-    "LAYER_BWRAP",
     "NONE",
     "REFUSED",
     "SANDBOX_ACCOUNT",
@@ -73,8 +65,6 @@ __all__ = [
     "choose_sandbox_isolation",
     "choose_test_isolation",
     "isolation_required",
-    "layer_bwrap",
-    "require_agent_isolation",
     "unconfined_launch",
 ]
 
@@ -84,14 +74,6 @@ log = logging.getLogger(__name__)
 SANDBOX_ACCOUNT = "an agent sandbox runs its commands as the app's own account"
 #: The account tier's reason for a local test sandbox whose provider names no account for its processes.
 TEST_ACCOUNT = "a test sandbox runs as the app's own account where its provider names none for it"
-#: The hosting layer's directory, as its ``start.sh`` names it.
-HOST_LAYER_ENV = "HYPERLOOM_HOST_LAYER"
-#: The hosting layer's bubblewrap, below its directory.
-LAYER_BWRAP = Path("bin", "bwrap")
-
-#: The bubblewrap tier's reason in a hosted run whose entry named no hosting layer bubblewrap.
-NO_LAYER_BWRAP = "bubblewrap: a hosted run launches agents only with its hosting layer's bubblewrap, and none was named"
-
 #: What a WARNING says of agents that run unconfined.
 UNCONFINED = "run unconfined on this host, as before: they can read this account's files and credentials"
 
@@ -193,8 +175,6 @@ class _Process:
     """What this process was told at start-up and what it has logged (``warned_unconfined``: the WARNING that agents
     run unconfined)."""
 
-    hosted: bool = False
-    layer_bwrap: str | None = None
     logged: set[str] = field(default_factory=set)
     warned_unconfined: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -223,9 +203,9 @@ def _configured(user: str | None) -> str:
 
 
 def isolation_required(user: str | None = None) -> bool:
-    """Whether a specialist launched now must be isolated: in a hosted run, or with an account configured (``user``,
-    default ``HYPERLOOM_SPECIALIST_USER``)."""
-    return _STATE.hosted or bool(_configured(user))
+    """Whether a specialist launched now must be isolated: with an account configured (``user``, default
+    ``HYPERLOOM_SPECIALIST_USER``)."""
+    return bool(_configured(user))
 
 
 def _account(name: str) -> tuple[RunAs | None, str]:
@@ -245,21 +225,13 @@ def _account(name: str) -> tuple[RunAs | None, str]:
 
 
 def _bwrap(known: BwrapProbe | None = None) -> BwrapProbe:
-    """The probe of the bubblewrap this process may use: a hosted run's layer one, else the one on ``PATH``. A hosted
-    run whose layer path is empty or relative is refused without a probe, which takes an empty path for the
-    bubblewrap on ``PATH``. The probe is the module's :func:`bwrap_probe`, looked up at the call, the one source of
-    every answer, unless ``known`` is a failing answer the caller already has for this bubblewrap (a test sandbox
-    whose own paths it cannot bind safely, :func:`choose_test_isolation`). A ``known`` answer that would launch is
-    never taken: only the probe says a bubblewrap may launch, so a hosted run launches its layer's and no other."""
-    probe = bwrap_probe if known is None or known.ok else (lambda _path: known)
-    if not _STATE.hosted:
-        return probe(None)
-    layer = _STATE.layer_bwrap
-    if not layer:
-        return BwrapProbe(None, None, (NO_LAYER_BWRAP,))
-    if not os.path.isabs(layer):
-        return BwrapProbe(layer, None, (f"bubblewrap at {layer} is not an absolute path",))
-    return probe(layer)
+    """The probe of the bubblewrap on ``PATH``. The probe is the module's :func:`bwrap_probe`, looked up at the call,
+    the one source of every answer, unless ``known`` is a failing answer the caller already has for this bubblewrap (a
+    test sandbox whose own paths it cannot bind safely, :func:`choose_test_isolation`). A ``known`` answer that would
+    launch is never taken: only the probe says a bubblewrap may launch."""
+    if known is None or known.ok:
+        return bwrap_probe()
+    return known
 
 
 def _bwrap_reasons(found: BwrapProbe) -> tuple[str, ...]:
@@ -304,27 +276,18 @@ def choose_agent_isolation(user: str | None = None) -> AgentIsolation:
 
 
 def choose_sandbox_isolation(*, known: BwrapProbe | None = None) -> BwrapIsolation | NoIsolation:
-    """How to launch an agent sandbox's commands now: bubblewrap, else unconfined, which only a hosted run refuses.
-    ``known`` as for :func:`choose_test_isolation` (a sandbox whose own paths bubblewrap cannot bind safely,
-    :class:`~hyperloom.specialist.agent_sandbox.LocalAgentSandbox`).
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot run a sandbox.
-    """
-    return _unaccounted(SANDBOX_ACCOUNT, required=_STATE.hosted, warn=False, known=known, joins=True)
+    """How to launch an agent sandbox's commands now: bubblewrap, else unconfined. ``known`` as for
+    :func:`choose_test_isolation` (a sandbox whose own paths bubblewrap cannot bind safely,
+    :class:`~hyperloom.specialist.agent_sandbox.LocalAgentSandbox`)."""
+    return _unaccounted(SANDBOX_ACCOUNT, required=False, warn=False, known=known, joins=True)
 
 
 def choose_test_isolation(*, known: BwrapProbe | None = None) -> BwrapIsolation | NoIsolation:
     """How to launch the processes of a local test sandbox no account was named for (the server a branch's patches
-    run in): bubblewrap, else unconfined, which only a hosted run refuses. ``known``: the probe's answer as the caller
-    already has it (one whose problems say why this sandbox's own paths cannot be bound safely,
-    :meth:`~hyperloom.sandbox.confined.SandboxConfiner.confine`), decided as a fresh probe's would be; one with no
-    problems is not taken, and the probe is asked instead.
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
-    """
-    return _unaccounted(TEST_ACCOUNT, required=_STATE.hosted, warn=False, known=known, joins=True)
+    run in): bubblewrap, else unconfined. ``known``: the probe's answer as the caller already has it (one whose problems
+    say why this sandbox's own paths cannot be bound safely, :meth:`~hyperloom.sandbox.confined.SandboxConfiner.confine`),
+    decided as a fresh probe's would be; one with no problems is not taken, and the probe is asked instead."""
+    return _unaccounted(TEST_ACCOUNT, required=False, warn=False, known=known, joins=True)
 
 
 def bwrap_isolation() -> BwrapIsolation | NoIsolation:
@@ -333,29 +296,6 @@ def bwrap_isolation() -> BwrapIsolation | NoIsolation:
     the probe gave no answer in time."""
     found = _bwrap()
     return BwrapIsolation(found) if found.ok else NoIsolation(_bwrap_reasons(found), found.transient)
-
-
-def layer_bwrap(environ: Mapping[str, str]) -> str | None:
-    """The hosting layer's bubblewrap, in the directory ``environ``'s ``HYPERLOOM_HOST_LAYER`` names; ``None`` when it
-    names none. The one bubblewrap a hosted run launches agents with (:func:`require_agent_isolation`'s ``bwrap``):
-    the framework image may carry its own, maybe setuid, ahead of the layer's on ``PATH``."""
-    layer = environ.get(HOST_LAYER_ENV, "").strip()
-    return str(Path(layer) / LAYER_BWRAP) if layer else None
-
-
-def require_agent_isolation(*, bwrap: str | None) -> AgentIsolation:
-    """At a hosted run's start-up: mark this process as one whose agents must be isolated, with the hosting layer's
-    bubblewrap at ``bwrap`` (an absolute path; ``None`` or empty when the run has none, which refuses every launch
-    bubblewrap would make) and no other, and choose now, so a host where neither tier works refuses before anything
-    runs.
-
-    Raises:
-        IsolationRefused: Neither tier works here.
-    """
-    with _STATE.lock:
-        _STATE.hosted = True
-        _STATE.layer_bwrap = bwrap
-    return choose_agent_isolation()
 
 
 def unconfined_launch(isolation: NoIsolation) -> None:

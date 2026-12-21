@@ -6,47 +6,21 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Mapping
+from typing import Any
 
 from hyperloom.rounds.agentx_workload import is_agentx_client_key, pin_mlperf_round_concurrency
-
-
-def agentx_env_for_conc(conc: int | None = None) -> "Mapping[str, str]":
-    """The environment the AgentX derivations read, carrying a rung's own CONC.
-
-    The operator's ``--extra-env`` pins are already in the process environment,
-    exported by ``_export_operator_launch_shape``, so no layer over it is needed
-    here -- re-merging them would make this reader resolve a knob differently
-    from every other one.
-
-    The AgentX warmup scales with ``CONC``, so every bound derived from it is
-    linear in the concurrency being measured, not in the one the session was
-    launched at.
-
-    Args:
-        conc: The rung's concurrency, or ``None`` to read the session's.
-
-    Returns:
-        The process environment, with ``CONC`` replaced when a rung concurrency
-        is given.
-    """
-    env = dict(os.environ)
-    if conc and conc > 0:
-        env["CONC"] = str(conc)
-    return env
 
 
 def apply_agentx_switch(
     bench: dict[str, Any],
     model_path: str | None = None,
     *,
-    conc: Any = None,
     active: bool,
 ) -> None:
     """Switch serving-framework benchmarks to the independent MLPerf client when ``active`` (an AgentX session).
 
-    ``conc`` is the concurrency this round will run at; the inner benchmark cap
-    and the client's warmup grace are derived from it (see :func:`agentx_env_for_conc`).
+    The AgentX derivations read the process environment with no layer over it, so they resolve each knob as every
+    other reader of that environment does.
     """
     from hyperloom.rounds.agentx_workload import is_mlperf_backend
 
@@ -67,7 +41,7 @@ def apply_agentx_switch(
         mlperf_trajectories,
     )
 
-    _agentx_env = agentx_env_for_conc(conc)
+    _agentx_env = dict(os.environ)
     bench["benchmark_script"] = agentx_client_script(_agentx_env)
     envs["RUN_EVAL"] = "false"
     envs["MODEL"] = str(model_path or bench.get("model") or os.environ.get("MODEL_PATH", "")).strip()
@@ -90,5 +64,5 @@ def apply_agentx_switch(
     )
     # The round's CONC is what the measurement is recorded under. A baseline
     # YAML that already carries AGENTIC_CONCURRENCY must not freeze it.
-    envs["CONC"] = str(conc or envs.get("CONC") or os.environ.get("CONC") or 16)
+    envs["CONC"] = str(envs.get("CONC") or os.environ.get("CONC") or 16)
     pin_mlperf_round_concurrency(envs)

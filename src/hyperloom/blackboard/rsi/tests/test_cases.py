@@ -131,8 +131,6 @@ def test_close_writes_each_case_beside_the_archive_in_a_file_named_for_its_case_
     name = hashlib.sha256(f"{entry.case_id}:{IMAGE}:{entry.model}".encode()).hexdigest()
     document = json.loads((tmp_path / "archive" / CASES_DIR / f"{name}.json").read_text(encoding="utf-8"))
     assert (pooled.written, entry.image_digest, document["format"]) == (1, IMAGE, CASE_FORMAT)
-    then, before = (TreeArchive(tmp_path / "archive", at) for at in (entry.written_at, entry.written_at - 1.0))
-    assert (CasePool.beside(then).entries(), CasePool.beside(before).entries()) == ((entry,), ())
     monkeypatch.setenv(IMAGE_DIGEST_VAR, "sha256:abc")
     assert image_digest_from_env() == ""
 

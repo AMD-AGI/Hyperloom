@@ -34,7 +34,6 @@ from hyperloom.common.outside_facts.rule_pack import default_pack
 _NOT_SCANNED = frozenset(
     {
         "KFD_NODES",
-        "KFD_NODE_GPU_ID",
         "KFD_NODE_PROPERTIES",
         "KFD_PROCESSES",
         "KFD_QUEUES",
@@ -166,7 +165,6 @@ _PROBE = textwrap.dedent(
             str(kfd_topology.KFD_PATH),
             card_occupancy.KFD_PROCESSES,
             kfd_topology.KFD_NODES,
-            kfd_topology.KFD_NODE_GPU_ID,
             card_occupancy.KFD_QUEUES,
             card_occupancy.KFD_QUEUE_GPU_ID,
             card_occupancy.KFD_VRAM_PREFIX,
@@ -276,7 +274,6 @@ _READ = {
         "KFD_ROOT",
         "KFD_PROCESSES",
         "KFD_NODES",
-        "KFD_NODE_GPU_ID",
         "KFD_QUEUES",
         "KFD_QUEUE_GPU_ID",
         "KFD_VRAM_PREFIX",

@@ -110,25 +110,6 @@ def test_materialize_writes_operator_extra_env_but_not_its_credentials_into_vllm
     assert "KB_STORE_TOKEN" not in envs
 
 
-def test_kimi_materialize_enables_remote_client_trust(tmp_path):
-    base = tmp_path / "base.yaml"
-    _write_yaml(base, model="/path/models/moonshotai-Kimi-K2.6")
-    out = tmp_path / "out"
-    out.mkdir()
-
-    materialized = materialize_config_with_envs(
-        base,
-        out,
-        target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
-        options=MaterializeOptions(shape=WorkloadShape()),
-    )
-    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
-
-    assert envs["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
-    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
-    assert "--trust-remote-code" in envs["EXTRA_SGLANG_ARGS"]
-
-
 def test_custom_tokenizer_auto_map_enables_client_and_server_trust(tmp_path):
     model = tmp_path / "custom-tokenizer-model"
     model.mkdir()
@@ -159,28 +140,6 @@ def test_custom_tokenizer_auto_map_enables_client_and_server_trust(tmp_path):
     assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
     assert envs["HF_HUB_TRUST_REMOTE_CODE"] == "1"
     assert "--trust-remote-code" in envs["EXTRA_SGLANG_ARGS"]
-
-
-def test_qwen36_materialize_enables_client_and_server_trust(tmp_path):
-    base = tmp_path / "base.yaml"
-    _write_yaml(
-        base,
-        framework="vllm",
-        model="/path/models/Qwen-Qwen3.6-35B-A3B",
-    )
-    out = tmp_path / "out"
-    out.mkdir()
-
-    materialized = materialize_config_with_envs(
-        base,
-        out,
-        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
-        options=MaterializeOptions(shape=WorkloadShape()),
-    )
-    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
-
-    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
-    assert "--trust-remote-code" in envs["EXTRA_VLLM_ARGS"]
 
 
 def _write_yaml_with_server_args(

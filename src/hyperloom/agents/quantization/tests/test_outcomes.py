@@ -1,112 +1,51 @@
-"""Tests for the 30-row outcome taxonomy."""
+"""Tests for hyperloom.agents.quantization.driver.outcomes: the status each outcome leaves a run in."""
 
 from __future__ import annotations
 
-from hyperloom.agents.quantization.driver.outcomes import (
-    ASK,
-    ASK_RETRYABLE,
-    AUTO_FAIL,
-    AUTO_RECOVER,
-    OutcomeId,
-    SUCCESS_TAGS,
-)
+import pytest
 
+from hyperloom.agents.quantization.driver.outcomes import RETRYABLE, OutcomeId, status_of
 
-# Outcome rows grouped by category; numbers are the table IDs.
-_AUTO_RECOVER_NAMES = {
-    "intent_parse_failed",  # #8
-    "analysis_artifact_invalid_or_missing",  # #10
-    "plan_artifact_invalid_or_missing",  # #11
-    "manifest_artifact_invalid_or_missing",  # #12
-    "must_have_config_missing_or_invalid",  # #14
-    "must_have_tokenizer_missing",  # #15
-    "must_validate_config_mismatch",  # #17
-    "should_have_aux_missing",  # #19
-    "nice_to_have_skipped",  # #20
-    "eval_env_unavailable",  # #22
-    "validation_report_absent",  # #25
-    "must_validate_skipped",  # #27
-    "eval_oom",  # #29
+_FAILED = {
+    OutcomeId.quark_root_missing,
+    OutcomeId.sdk_runtime_error,
+    OutcomeId.unclassified_failure,
+    OutcomeId.blocked,
+    OutcomeId.must_have_weights_missing,
+    OutcomeId.must_have_config_missing_or_invalid,
+    OutcomeId.must_have_tokenizer_missing,
+    OutcomeId.must_validate_md5_mismatch,
+    OutcomeId.fuzzy_check_failed,
+    OutcomeId.quantized_load_failed,
 }
-
-_AUTO_FAIL_NAMES = {
-    "quark_root_missing",  # #1
-    "exec_model_load_failed",  # #4
-    "exec_calibration_data_missing",  # #5
-    "quark_skill_unavailable",  # #7
-    "model_path_unreachable",  # #9
-    "validator_self_test_failed",  # #13
-    "must_validate_md5_mismatch",  # #18
-    "workspace_unwritable",  # #23
-    "sdk_runtime_error",  # #24
-    "quantized_load_failed",  # #28
-    "upstream_change_required",  # derived from #30
-}
-
-_ASK_NAMES = {
-    "checkpoint_aborted",  # #2
-    "exec_oom",  # #3
-    "export_crashed",  # #6
-    "must_have_weights_missing",  # #16
-    "eval_gap_exceeded",  # #21
-    "fuzzy_check_failed",  # #26
+_PARTIAL = {
+    OutcomeId.manifest_artifact_invalid_or_missing,
+    OutcomeId.validation_report_absent,
+    OutcomeId.must_validate_config_mismatch,
+    OutcomeId.should_have_aux_missing,
+    OutcomeId.eval_oom,
+    OutcomeId.eval_env_unavailable,
+    OutcomeId.eval_gap_exceeded,
 }
 
 
-def test_category_sizes_match_design_appendix_a():
-    assert len(AUTO_RECOVER) == 13
-    assert len(AUTO_FAIL) == 11  # 10 from #1..#28 + upstream_change_required
-    assert len(ASK) == 6
+@pytest.mark.parametrize("outcome", sorted(_FAILED | _PARTIAL | {OutcomeId.eval_gap_accepted, None}, key=str))
+def test_every_outcome_leaves_one_status_whatever_the_strictness(outcome) -> None:
+    expected = "failed" if outcome in _FAILED else "partial" if outcome in _PARTIAL else "success"
+    assert status_of(outcome, strict_validation=True) == expected
+    assert status_of(outcome, strict_validation=False) == expected
 
 
-def test_partition_is_disjoint():
-    assert AUTO_RECOVER.isdisjoint(AUTO_FAIL)
-    assert AUTO_RECOVER.isdisjoint(ASK)
-    assert AUTO_FAIL.isdisjoint(ASK)
-    assert OutcomeId.unclassified_failure not in AUTO_RECOVER
-    assert OutcomeId.unclassified_failure not in AUTO_FAIL
-    assert OutcomeId.unclassified_failure not in ASK
+@pytest.mark.parametrize(("strict", "expected"), [(True, "failed"), (False, "partial")])
+def test_a_skipped_check_fails_only_under_strict_validation(strict, expected) -> None:
+    assert status_of(OutcomeId.must_validate_skipped, strict_validation=strict) == expected
 
 
-def test_category_names_match_design():
-    assert {o.value for o in AUTO_RECOVER} == _AUTO_RECOVER_NAMES
-    assert {o.value for o in AUTO_FAIL} == _AUTO_FAIL_NAMES
-    assert {o.value for o in ASK} == _ASK_NAMES
-
-
-def test_unclassified_failure_serializes_by_name():
-    assert OutcomeId.unclassified_failure.value == "unclassified_failure"
-
-
-def test_success_tags_include_none_and_eval_accepted():
-    assert None in SUCCESS_TAGS
-    assert OutcomeId.eval_gap_accepted in SUCCESS_TAGS
-    # eval_gap_exceeded is NOT a success tag — it's an Ask-class failure.
-    assert OutcomeId.eval_gap_exceeded not in SUCCESS_TAGS
-
-
-def test_ask_retryable_subset_of_ask():
-    assert ASK_RETRYABLE.issubset(ASK)
-    # The four CI-auto-retry rows.
-    assert {o.value for o in ASK_RETRYABLE} == {
-        "exec_oom",
-        "export_crashed",
-        "must_have_weights_missing",
-        "fuzzy_check_failed",
+def test_every_outcome_has_a_status_and_only_failed_ones_are_retried() -> None:
+    assert set(OutcomeId) == _FAILED | _PARTIAL | {OutcomeId.eval_gap_accepted, OutcomeId.must_validate_skipped}
+    assert RETRYABLE == {
+        OutcomeId.unclassified_failure,
+        OutcomeId.blocked,
+        OutcomeId.must_have_weights_missing,
+        OutcomeId.fuzzy_check_failed,
     }
-    # checkpoint_aborted and eval_gap_exceeded are Ask but NOT retryable — retrying them won't synthesize missing info
-    # / shrink the gap.
-    assert OutcomeId.checkpoint_aborted not in ASK_RETRYABLE
-    assert OutcomeId.eval_gap_exceeded not in ASK_RETRYABLE
-
-
-def test_enum_is_string_valued():
-    # StrEnum members compare equal to their string values — important for blocked.md parsing and JSON round-trips
-    # through Assessment.to_dict().
-    assert OutcomeId.exec_oom == "exec_oom"
-    assert str(OutcomeId.exec_oom) == "exec_oom"
-
-
-def test_enum_size_is_32_total():
-    # Outcome rows + eval_gap_accepted narrative tag + upstream_change_required.
-    assert len(list(OutcomeId)) == 32

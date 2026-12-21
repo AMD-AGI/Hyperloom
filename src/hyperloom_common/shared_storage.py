@@ -477,27 +477,6 @@ def write_shared_bytes(
                 os.close(flushed)
 
 
-def open_shared_replacement(path: Path) -> int:
-    """A new, empty file with :data:`SHARED_FILE_MODE`, already renamed over ``path``: a descriptor open for writing it.
-
-    For a file a process keeps writing while it runs (a log): the file is made beside ``path`` under a new name of its
-    own (``O_EXCL``, so never through a link there) and put in place before the first byte, so ``path`` names this
-    process's file from the start. What was at ``path`` (another leg's file, a link a member of the group put there)
-    is replaced, never opened. The mode is masked by the umask outside shared storage (:func:`parent_is_shared`). The
-    caller closes the descriptor.
-    """
-    with shared_parent(path) as (directory, name, widen):
-        descriptor, temporary = _new_temporary(directory, name, _final_mode(SHARED_FILE_MODE, widen))
-        try:
-            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
-        except BaseException:
-            os.close(descriptor)
-            with suppress(OSError):
-                os.unlink(temporary, dir_fd=directory)
-            raise
-    return descriptor
-
-
 def _create_new(directory: int, name: str, mode: int) -> int:
     """``name`` in ``directory`` made new with ``mode``, final already: a descriptor open for appending to it.
 
@@ -686,25 +665,6 @@ def writable_problems(dirs: Mapping[str, Path]) -> list[str]:
     return problems
 
 
-def setgid_warnings(dirs: Mapping[str, Path]) -> list[str]:
-    """One line for each named directory without the setgid bit: what an account creates there takes that account's own
-    group, and the helpers of this module keep it as private as the umask leaves it, so the next account of the run may
-    not be able to write it."""
-    warnings = []
-    for name, directory in dirs.items():
-        try:
-            mode = os.stat(directory).st_mode
-        except OSError:
-            continue  # :func:`writable_problems` names a directory that cannot be read
-        if not mode & stat.S_ISGID:
-            warnings.append(
-                f"{name} {directory} is not setgid: what is made in it takes the group of the account that makes it and is "
-                f"not opened to the group, so the next account of the run may not be able to write it "
-                f"(chmod g+s {directory})"
-            )
-    return warnings
-
-
 def _errno_name(exc: OSError) -> str:
     return errno.errorcode.get(exc.errno, str(exc.errno)) if exc.errno is not None else type(exc).__name__
 
@@ -735,14 +695,12 @@ __all__ = [
     "open_shared_existing",
     "read_directory",
     "replace_shared_file",
-    "open_shared_replacement",
     "ownership",
     "parent_is_shared",
     "publish_shared_bytes",
     "share_new_directory",
     "shared_mode",
     "shared_parent",
-    "setgid_warnings",
     "writable_problems",
     "write_shared_bytes",
     "write_shared_text",

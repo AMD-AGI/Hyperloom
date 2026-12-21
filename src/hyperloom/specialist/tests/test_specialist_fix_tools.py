@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.hosted.mcp_server import ToolError
+from hyperloom.mcp.server import ToolError
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom.specialist.fix_tools import register_fix_tools

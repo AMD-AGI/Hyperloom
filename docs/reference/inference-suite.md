@@ -77,8 +77,7 @@ of each response it gave. `upstream` is not part of the digest.
 
 To match a run made at an older InferenceX, pin it with `--inferencex-commit
 <sha>` (`resolve` and `hyperloom run` take
-it, and a hosted multibranch run takes it from its campaign spec's
-`multibranch.inferencex_commit`): a full sha, or a prefix of 7 or more hex digits of a commit on one of
+it): a full sha, or a prefix of 7 or more hex digits of a commit on one of
 InferenceX's branches or at the head of one of its refs, a pull request's
 included. The base records the full sha it read. Only InferenceX is pinned; the
 cookbooks, the vLLM recipes site and ATOM's catalog are still read at `main`. A
@@ -374,7 +373,7 @@ A recipe whose launch sets `DATASET_PATH` is refused, a launch that unsets it le
 it in place, and the dataset is part of a point's `surface_sha256` when it sends one.
 A lesson of another session that sent other prompts, a dataset against random prompts
 in either direction, is recalled less alike, with `dataset` among the conditions that
-differ; a playbook trial pairs only sessions on the same prompts; the session's Recipe
+differ; the session's Recipe
 KB warm start and write-back are skipped. Tree statistics (stall odds, pace, menu
 families) pool sessions across prompt sources, as they do across `ISL` and `OSL`.
 Exported in the environment of `hyperloom run`, the name reaches every rendered
@@ -453,7 +452,7 @@ round finds no `lm_eval` installed in the Python that runs it.
 
 `install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
 lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-the sealed measurement runner installs, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+of the `runner` extra, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python that has its own), which `inference_suite` ships as package data: pip installs only
 distributions that lock pins, each matching a hash it lists, and an install missing the lock
 refuses with `staging_missing`. `check` fails with `staging_missing`
@@ -504,7 +503,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `kv_metrics.json`, `agentx_timeline.jsonl` | KV-cache samples and the AgentX request timeline. |
 | `power.json` | Every power reading the node gave over the whole round; see [Power](#power). |
 | `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md). |
-| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a hosted test's result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
+| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a session's test result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
 | `profile/` | `torch_trace/`, `rocprof_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
 

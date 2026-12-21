@@ -29,19 +29,11 @@ checks}`` signs what the runner says of its cards into the manifest; ``fake_note
 ``fake_phases: [[name, seconds], ...]`` states those phases, back to back, in the manifest's timing (``fake_phases_at``
 is the unix time the first begins, on this fake runner's own clock: 9000 by default); a runner that states none is
 the default.
-``fake_long_context: {broken: [family, ...], served: N}`` leaves the outputs of a long-context check whose server loses those
-task families (``niah``, ``tracking``, ``words``) and serves ``served`` tokens, when the sheet asks for the check.
-``fake_reads_prompt_sets: true`` reads the prompt sets the sheet's checks name as the runner does before it starts a server
-(``measure.local``'s check of the call, in the runner cache this sandbox's ``HYPERLOOM_RUNNER_CACHE`` names): a set that is
-missing or holds other prompts fails the test as the runner does (``status.json`` says ``spec_rejected`` and why), and
-one that is read is listed, with the prompts it holds, in ``prompt_sets_read.json``.
 ``fake_export: [line, ...]`` lists the per-request export of an AgentX round (``aiperf_artifacts/profile_export.jsonl``
 below the round's directory) with those lines.
 ``fake_eval_round: true`` lays the rounds out as a graded test with a warmup leaves them (one evaluation, in a round of
 its own after the measured bench): a warmup round, the measured round and the accuracy round, each on a directory of its
 own, and the accuracy round's report holds the score of ``fake_accuracy``.
-``fake_log_line: <text>`` writes a server log whose last line that is, so the runner's progress reports it as the last
-line of the live output.
 ``fake_round_tree: true`` writes, before it runs, what a real round leaves below its own directory
 (:data:`ROUND_TREE`, below :data:`ROUND_DIR`): the server log, a client log, the phase marks, ``launch.json``, a boot
 stamp and a profiler trace, plus a link out of the sandbox root (:data:`ROUND_LINK`) whose target holds a log.
@@ -53,9 +45,7 @@ round's slot (the directory above :data:`ROUND_DIR`), where a round the checkpoi
 signs it into the manifest as a test that compiled it would; ``fake_jit_swap: true`` changes the staged list after the
 signing, as something that can write ``/out`` could. ``fake_jit: read_only`` signs the kind as a test given the cache
 read only does (a hit, no contribution) while the same files lie staged, as the code of a test the key does not cover
-could leave them there. ``fake_jit_want: true`` asks the host for the aiter kind under :data:`JIT_KEY` as the runner does
-(:func:`hyperloom.measure.jit.serve.ask`) when the host offered the cache, reads what was served as a session does and
-lists, in :data:`JIT_RECEIVED`, whether it was offered, whether the read found a snapshot and the module's bytes.
+could leave them there.
 """
 
 from __future__ import annotations
@@ -74,15 +64,10 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure import signing
 from hyperloom.measure.attachments import place_attachments, substitute
 from hyperloom.measure.repro import REPRO_DIR, find_case, run_case
-from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit_kinds import AITER_JIT
-from hyperloom.measure.jit.store import DirJitStore, Snapshot, StoredFile
+from hyperloom.measure.jit.store import Snapshot, StoredFile
 from hyperloom.measure.manifest import RESULT_SCHEMA, encode_manifest
 from hyperloom.measure.runner.service import Progress
-from hyperloom.measure.local import TestCallRefused, _validate_checks
-from hyperloom.measure.long_context import staging as long_context_staging
-from hyperloom.measure.long_context.tests.support import outputs_files as long_context_outputs
-from hyperloom.measure.socket import TestCall
 from hyperloom.measure.tests.run_dirs import run_dir_report
 from hyperloom.measure.spec import MeasurementSpec, fingerprint, spec_sha256
 
@@ -275,22 +260,6 @@ def _stage_jit(out: Path, read_only: bool = False) -> dict[str, Any]:
     return {"kinds": [kind], "builds_seen": 1, "jit_compile_sec": 3.0}
 
 
-JIT_RECEIVED = "jit_received.json"
-
-
-def _receive_jit(root: Path, inbox: Path, out: Path, progress: Progress) -> bytes:
-    """Ask the host for the aiter kind as the runner does, read what came as a session does, and say what that was."""
-    if not jit_serve.offered(inbox):
-        return json.dumps({"offered": False}).encode()
-    served, private = root / "jit-served", root / "jit-private"
-    notes = jit_serve.ask(inbox, out, [(AITER_JIT, JIT_KEY)], served, progress.phase)
-    private.mkdir()
-    fetched = DirJitStore(served).fetch(AITER_JIT, JIT_KEY, private)
-    module = private / "module_fake.so"
-    found = module.read_bytes().decode("latin-1") if module.is_file() else None
-    return json.dumps({"offered": True, "hit": fetched.snapshot is not None, "module": found, "notes": notes}).encode()
-
-
 def _timing(config: dict[str, Any]) -> dict[str, Any]:
     at = float(config.get("fake_phases_at", 9000.0))
     phases = []
@@ -341,65 +310,15 @@ def _manifest(
     return document
 
 
-def _long_context_files(out: Path, spec: MeasurementSpec, config: dict[str, Any]) -> dict[str, bytes]:
-    """The outputs of the long-context check the sheet asks for, as ``fake_long_context`` says its server behaved."""
-    plan = spec.procedure.long_context
-    if plan is None or "fake_long_context" not in config:
-        return {}
-    behaviour = config["fake_long_context"]
-    files = long_context_outputs(plan, behaviour.get("broken", ()), served=behaviour.get("served"))
-    for relative, data in files.items():
-        _atomic(out / "files" / relative, data)
-    return files
-
-
-PROMPT_SETS_READ = "prompt_sets_read.json"
-
-
-def _read_prompt_sets(spec: MeasurementSpec, root: Path) -> bytes:
-    """The prompt sets the sheet's checks name, read as the runner reads them before it starts a server: its own check of
-    the call (``measure.local``), then the prompts of each, listed by key, hash and count.
-
-    Raises:
-        TestCallRefused: As the runner's check does, naming the set and why it cannot be used.
-    """
-    procedure = spec.procedure
-    call = TestCall(
-        points=(),
-        output_dir=root / "out" / "files",
-        timeout_sec=1,
-        cwd=str(root),
-        task_id=spec.request_id,
-        kind=spec.kind,  # type: ignore[arg-type]
-        long_context=procedure.long_context,
-    )
-    _validate_checks(call)
-    read: dict[str, Any] = {"cache": os.environ.get("HYPERLOOM_RUNNER_CACHE")}
-    if procedure.long_context is not None:
-        plan = procedure.long_context
-        prompts = long_context_staging.load_prompt_set(plan, os.environ)
-        read["long_context"] = {"key": plan.prompt_set, "sha256": plan.prompts_sha256, "prompts": len(prompts)}
-    return json.dumps(read, sort_keys=True).encode()
-
-
 def _publish(
     out: Path,
     spec: MeasurementSpec,
     raw: bytes,
     config: dict[str, Any],
     mode: str,
-    read: bytes | None = None,
-    received: bytes | None = None,
 ) -> None:
     key = signing.load_private_key(Path(os.environ["HYPERLOOM_SIGNING_KEY_FILE"]))
     files = _write_files(out, config, mode)
-    files.update(_long_context_files(out, spec, config))
-    if read is not None:
-        _atomic(out / "files" / PROMPT_SETS_READ, read)
-        files[PROMPT_SETS_READ] = read
-    if received is not None:
-        _atomic(out / "files" / JIT_RECEIVED, received)
-        files[JIT_RECEIVED] = received
     if config.get("fake_repro"):
         files.update(_repro_files(spec, Path(os.environ["HYPERLOOM_SANDBOX_ROOT"]), out))
     if config.get("fake_attached_env"):
@@ -436,8 +355,6 @@ def main() -> int:
         spec = MeasurementSpec.from_bytes(raw)
         config = yaml.safe_load(spec.config[0].yaml) or {}
         mode = str(config.get("fake_mode", "ok"))
-        if "fake_log_line" in config:
-            _atomic(out / "files" / "server.log", f"boot\n{config['fake_log_line']}\n".encode())
         if config.get("fake_round_tree"):
             _round_tree(out / "files", root)
         if "fake_round_ready" in config:
@@ -461,16 +378,7 @@ def main() -> int:
             _atomic(out / "files" / "server.log", b"partial log\n")
             _atomic(out / "status.json", json.dumps(state).encode())
             return 0
-        read = None
-        if config.get("fake_reads_prompt_sets"):
-            try:
-                read = _read_prompt_sets(spec, root)
-            except TestCallRefused as exc:
-                state = {"state": "failed", "error_class": "spec_rejected", "message": str(exc)}
-                _atomic(out / "status.json", json.dumps(state).encode())
-                return 0
-        received = _receive_jit(root, inbox, out, progress) if config.get("fake_jit_want") else None
-        _publish(out, spec, raw, config, mode, read, received)
+        _publish(out, spec, raw, config, mode)
     return 0
 
 

@@ -95,10 +95,7 @@ async def test_a_graded_inferencex_test_has_every_phase_of_its_path_in_order(
         [
             *BEFORE_THE_ROUNDS,
             "round_setup",
-            "server_boot.other",
-            "server_boot.weights_load",
-            "server_boot.compile",
-            "server_boot.graph_capture",
+            "server_boot",
             "warmup",
             "round_collect",
             "round_setup",

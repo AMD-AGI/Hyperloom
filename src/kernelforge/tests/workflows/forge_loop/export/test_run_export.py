@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from hyperloom_kb.collect import collect
 from kernelforge.cli import main
 from kernelforge.workflows.forge_loop.campaign.experiments_layout import (
     CANDIDATE_META,
@@ -198,32 +197,6 @@ def _meta(layout: ExperimentsLayout, iteration: int) -> dict[str, Any]:
     return json.loads((layout.candidate(iteration) / CANDIDATE_META).read_text(encoding="utf-8"))
 
 
-_PUBLISHED_META = (
-    "commit_hash",
-    "decision",
-    "kept",
-    "validation_passed",
-    "wall_ms",
-    "mean_case_speedup",
-    "snr_db",
-    "vgpr",
-    "baseline_wall_ms",
-    "best_wall_ms_before",
-    "best_mean_case_speedup_before",
-    "delta_vs_best_pct",
-    "session_end_reason",
-    "turns",
-    "agent_profile_id",
-    "agent_provider",
-    "agent_model",
-    "blockage_epoch",
-)
-
-
-def _published_meta(meta: dict[str, Any]) -> dict[str, Any]:
-    return {key: meta[key] for key in _PUBLISHED_META if key in meta and meta[key] is not None and meta[key] != ""}
-
-
 def _ref(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
     return {"name": path.name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
@@ -255,6 +228,12 @@ def test_a_kept_candidate_becomes_a_complete_unit(tmp_path: Path) -> None:
         "change_diff_file": str((candidate / "change.diff").resolve()),
         "reasoning": SESSION_LESSON.strip(),
     }
+
+
+def test_a_candidate_whose_iteration_wrote_no_lesson_keeps_an_excerpt_of_its_rationale(tmp_path: Path) -> None:
+    _plain_run(tmp_path)
+
+    assert _units(tmp_path)[f"{WORKSPACE}/iteration-2"]["reasoning"] == SECOND_RATIONALE
 
 
 @pytest.mark.parametrize(
@@ -439,39 +418,6 @@ def test_export_runs_writes_only_the_document(tmp_path: Path) -> None:
     assert document == normalize([tmp_path / "logs"])
     assert list(document) == ["runs"]
     assert list(output.parent.iterdir()) == [output]
-
-
-def test_the_exported_document_collects_through_the_packaged_mapping(tmp_path: Path) -> None:
-    layout = _plain_run(tmp_path / "logs")
-    _loop_log(tmp_path / "logs" / "forge-loop.log")
-    output = tmp_path / "runs.json"
-    assert CliRunner().invoke(main, ["export-runs", str(tmp_path / "logs"), "-o", str(output)]).exit_code == 0
-
-    report = collect("kernelforge-v1", output, dry_run=True)
-
-    row = report.collected[0]
-    assert (row.unit_id, row.experience.run_id, row.experience.seq) == (f"{WORKSPACE}/iteration-1", CAMPAIGN, 1)
-    assert row.experience.objective == "kernel_time_ms@v1"
-    assert row.experience.identity == {
-        "operator": "_softmax_kernel",
-        "kernel": "softmax",
-        "backend": "triton",
-        "gpu": "mi300x",
-    }
-    assert row.experience.baseline == {"best_wall_ms_before": 0.052, "source_ms": 0.052}
-    assert row.experience.outcome == {"decision": "KEEP", "candidate_wall_ms": 0.044}
-    assert row.experience.rationale["reasoning"] == SESSION_LESSON.strip()
-    assert "lesson" not in row.experience.reflection
-    assert "llm_backend" not in row.experience.provenance.extra
-    assert "llm_model" not in row.experience.provenance.extra
-    assert row.experience.provenance.extra["meta"] == _published_meta(_meta(layout, 1))
-    assert row.experience.raw_logs == ()
-    # A round whose sessions wrote no lesson keeps an excerpt of the session's own rationale as its reasoning.
-    assert [(row.unit_id, row.experience.rationale["reasoning"]) for row in report.collected[1:]] == [
-        (f"{WORKSPACE}/iteration-2", SECOND_RATIONALE),
-        (f"{WORKSPACE}/iteration-3", "Merged lane 1 and lane 2 by row length."),
-    ]
-    assert not report.skipped
 
 
 def test_export_runs_names_runs_by_their_workspace_from_a_relative_root(

@@ -10,7 +10,7 @@ refused here and never queues. The result does not come back through this interf
 blackboard, which pushes it to the submitting branch's inbox. The writer protocols it uses are the blackboard's
 :class:`~hyperloom.contracts.blackboard.interfaces.TestRecordSink` (``write_request`` when it accepts,
 ``write_result`` when the result is in, ``write_withdrawal`` when it takes a test back unmeasured) and
-:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the quarantine list).
+:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the cards lost for good).
 
 Like the blackboard's interfaces, every method is a coroutine.
 """
@@ -85,7 +85,9 @@ class RejectionCode(str, Enum):
         "kernel_variable_taken"  # ``put_kernel_artifact``: the variable already loads the table of another target
     )
     TARGET_REQUIRED = "target_required"  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
-    LEASE_LEAVES_NO_MEASUREMENT = "lease_leaves_no_measurement"  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
+    LEASE_LEAVES_NO_MEASUREMENT = (
+        "lease_leaves_no_measurement"  # leasing would leave too few cards for a test without sharing
+    )
     LEASE_EXISTS = "lease_exists"  # ``lease_branch_sandbox``: the branch already holds a lease
     BUILD_AFTER_DEADLINE = "build_after_deadline"  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
     TEST_AFTER_DEADLINE = "test_after_deadline"  # a test that needs no new build: one test of its kind would end past the branch's deadline
@@ -286,8 +288,7 @@ class MeasurementCapacity:
     ``measurement_cards`` (``scheduling.widening``).
 
     ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards that are lost for
-    good (a card whose holder processes were not provably gone is never leased again). Quarantining a node does not
-    reduce ``usable_cards``: quarantine only widens ``avoid_nodes`` and never blocks a test. ``known`` is ``False`` for
+    good (a card whose holder processes were not provably gone is never leased again). ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
     ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are
@@ -319,11 +320,12 @@ class MeasurementCapacity:
 class LeaseCharge:
     """What a lease's cards are for and who pays for them: the blackboard records every lease with its ``kind``, a tool
     job's ``tool``, and the ``branch`` its card time is charged to (the holder's own branch, or the branch that submitted
-    a tool's job)."""
+    a tool's job). ``interruptible`` means the holder can give the card back when a measurement queues."""
 
     kind: LeaseKind
     branch: str
     tool: str = ""
+    interruptible: bool = False
 
 
 @dataclass(frozen=True)

@@ -1,19 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The node quarantine list, kept in the blackboard's ``NodeHealth`` and read back when the toolbox starts.
+"""The cards of this machine lost for good, kept in the blackboard's ``NodeHealth``, and the failures counted against
+its node.
 
-A node enters the list when an attempt on it fails with an infrastructure failure the executor classified, or when a
-second unclear failure that did not reproduce on its rerun happens on it within the session (the toolbox's lifetime;
-the count is not persisted). A single non-reproducing unclear failure does not quarantine a node. Quarantine only widens
-``avoid_nodes``; it never blocks a test: on a single node, avoiding it still creates the sandbox there and the result is
-marked same-node, so a toolbox with one node counts the failures of its node (:meth:`count_failure`) and
-never quarantines it.
-
-A failure that says nothing about its node (``attempts.NODE_BLAMELESS_INFRA_REASONS``) or cards a process outside the
-test held (``foreign_process_on_card``, whose retry waits for the cards to free) never
-quarantines it, and a node quarantine the blackboard holds from such a failure (one recorded before that rule) is not
-read back: :meth:`load` leaves it out, so the node is in service again without an operator.
+Every test runs on this machine's one node, so the node itself is never quarantined: a failure held against it is
+counted for the log (:meth:`Quarantine.count_failure`, for the toolbox's lifetime; the count is not persisted) and the
+node stays in service. A card lost for good is recorded as an event of the node with its ``gpu_ids``
+(:meth:`Quarantine.add_cards`), and recorded back in service when it returns (:meth:`Quarantine.return_cards`).
 """
 
 from __future__ import annotations
@@ -25,31 +19,17 @@ from dataclasses import replace
 from hyperloom.contracts.blackboard.records import QuarantineEvent
 from hyperloom.contracts.blackboard.vocab import QuarantineAction
 from hyperloom.contracts.blackboard.interfaces import NodeHealth
-from hyperloom.toolbox.attempts import node_unquarantined
 
 
 class Quarantine:
     def __init__(self, health: NodeHealth) -> None:
         self._health = health
-        self._nodes: set[str] = set()
-        self._suspected: set[str] = set()
         self._failures: Counter[str] = Counter()
-
-    async def load(self) -> None:
-        """Read the list the blackboard holds, less the node quarantines a failure that never quarantines its node
-        recorded (a blameless one, cards a process outside the test held); called once when the toolbox starts."""
-
-        events = await self._health.quarantined()
-        self._nodes = {event.node for event in events if not event.gpu_ids and not node_unquarantined(event.reason)}
 
     async def cards(self) -> tuple[QuarantineEvent, ...]:
         """The card-level events the blackboard holds (cards lost for good), not the whole-node ones."""
 
         return tuple(event for event in await self._health.quarantined() if event.gpu_ids)
-
-    @property
-    def nodes(self) -> frozenset[str]:
-        return frozenset(self._nodes)
 
     def count_failure(self, node: str) -> int:
         """Count one failure reported against ``node`` and return how many it has now."""
@@ -57,30 +37,8 @@ class Quarantine:
         self._failures[node] += 1
         return self._failures[node]
 
-    async def add(self, node: str, reason: str, request_ids: Iterable[str] = ()) -> bool:
-        """Quarantine ``node``; ``False`` when it already was (nothing is written twice)."""
-
-        if node in self._nodes:
-            return False
-        await self._health.record_quarantine(
-            QuarantineEvent(
-                node=node, action=QuarantineAction.QUARANTINE, reason=reason, request_ids=tuple(request_ids)
-            )
-        )
-        self._nodes.add(node)
-        return True
-
-    async def add_suspect(self, node: str, reason: str, request_ids: Iterable[str] = ()) -> bool:
-        """Count an unclear failure that did not reproduce on ``node``; its second one quarantines it."""
-
-        if node not in self._suspected:
-            self._suspected.add(node)
-            return False
-        return await self.add(node, reason, request_ids)
-
     async def add_cards(self, node: str, gpu_ids: Iterable[int], reason: str) -> None:
-        """Record cards of ``node`` that are lost for good; the node itself stays in service (one event, not a node
-        quarantine: :meth:`load` and :attr:`nodes` ignore it)."""
+        """Record cards of ``node`` that are lost for good, as one event; the node itself stays in service."""
 
         await self._health.record_quarantine(
             QuarantineEvent(

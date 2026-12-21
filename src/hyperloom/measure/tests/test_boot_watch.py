@@ -80,9 +80,9 @@ class _ServerGrid:
         self.script = script
         self.rounds: list[dict[str, Any]] = []
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
+    async def __call__(self, **kwargs: Any) -> VariantResult:
         self.rounds.append(kwargs)
-        name = kwargs["grid"][0].name
+        name = kwargs["variant"].name
         slot = Path(kwargs["output_root"]) / f"variant_00_{name}"
         slot.mkdir(parents=True, exist_ok=True)
         log = slot / "server.log"
@@ -90,19 +90,15 @@ class _ServerGrid:
             run_until_cancelled, [sys.executable, "-c", self.script, str(log)], timeout_sec=30
         )
         stopped = returncode == RUN_CANCELLED_RETURNCODE
-        return [
-            VariantResult(
-                name=name,
-                extra_server_args="",
-                extra_envs={},
-                status="skipped" if stopped else "failed" if returncode else "succeeded",
-                returncode=returncode,
-                workspace=str(slot),
-                server_log_path=str(log),
-                error_class=RUN_CANCELLED_CLASS if stopped else "",
-                error="the round was reaped" if stopped else None,
-            )
-        ]
+        return VariantResult(
+            name=name,
+            status="skipped" if stopped else "failed" if returncode else "succeeded",
+            returncode=returncode,
+            workspace=str(slot),
+            server_log_path=str(log),
+            error_class=RUN_CANCELLED_CLASS if stopped else "",
+            error="the round was reaped" if stopped else None,
+        )
 
 
 def _run(monkeypatch, tmp_path: Path, script: str, **point: Any):
@@ -135,9 +131,9 @@ def test_a_server_that_gets_ready_in_time_is_left_alone(monkeypatch, tmp_path) -
 
 
 def test_a_stop_by_the_session_budget_is_not_taken_for_a_boot_timeout(monkeypatch, tmp_path) -> None:
-    async def out_of_time(**kwargs: Any) -> list[VariantResult]:
+    async def out_of_time(**kwargs: Any) -> VariantResult:
         stopped = {"status": "skipped", "returncode": None, "error_class": "session_time_exhausted"}
-        return [VariantResult(name=kwargs["grid"][0].name, extra_server_args="", extra_envs={}, **stopped)]
+        return VariantResult(name=kwargs["variant"].name, **stopped)
 
     monkeypatch.setattr(local, "run_grid", out_of_time)
     monkeypatch.setattr(boot_watch.BootGuard, "expired_after", property(lambda self: 2.0))

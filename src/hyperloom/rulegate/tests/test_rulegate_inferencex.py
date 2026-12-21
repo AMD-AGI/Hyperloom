@@ -12,7 +12,6 @@ from hyperloom.rulegate.inferencex import (
     FLOOR_PCT,
     GAIN_BELOW_THRESHOLD,
     GAIN_NOT_CONFIRMED,
-    LONG_CONTEXT_DROPPED,
     DispersionThreshold,
     InferenceXBaseline,
     InferenceXReading,
@@ -211,8 +210,8 @@ def test_a_gain_over_the_power_budget_that_the_retest_loses_is_regressed():
 
 
 def test_a_reading_lists_the_power_budget_after_its_other_defects_and_none_when_it_is_kept():
-    broken = InferenceXReading(1030.0, SCORES[True], dropped=2, long_context_dropped=True, power_defect=SUM)
-    assert broken.defects == (DROPPED_REQUESTS, LONG_CONTEXT_DROPPED, SUM)
+    broken = InferenceXReading(1030.0, SCORES[True], dropped=2, power_defect=SUM)
+    assert broken.defects == (DROPPED_REQUESTS, SUM)
     assert InferenceXReading(1030.0, SCORES[True]).defects == ()
 
 

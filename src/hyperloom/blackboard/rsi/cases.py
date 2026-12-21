@@ -75,24 +75,22 @@ class PoolEntry:
 
 @dataclass(frozen=True)
 class CasePool:
-    """``<archive>/cases``, a file a case for each image and model it was found on, written once; with ``as_of``,
-    read as it stood then."""
+    """``<archive>/cases``, a file a case for each image and model it was found on, written once."""
 
     root: Path
-    as_of: float | None = None
 
     @classmethod
     def beside(cls, archive: TreeArchive) -> CasePool:
-        """The pool beside ``archive``, read as of the time it is."""
+        """The pool beside ``archive``."""
 
-        return cls(archive.base / CASES_DIR, archive.as_of)
+        return cls(archive.base / CASES_DIR)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> CasePool | None:
-        """The pool beside the archive a running session reads; ``None`` when it reads none
-        (:meth:`TreeArchive.read_from_env`)."""
+        """The pool beside the archive the environment names; ``None`` when it names none
+        (:meth:`TreeArchive.from_env`)."""
 
-        archive = TreeArchive.read_from_env(env)
+        archive = TreeArchive.from_env(env)
         return None if archive is None else cls.beside(archive)
 
     def write(self, entry: PoolEntry) -> bool:
@@ -112,9 +110,7 @@ class CasePool:
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
                 if document.get("format") == CASE_FORMAT:
-                    entry = decode(PoolEntry, document.get("case"))
-                    if self.as_of is None or entry.written_at <= self.as_of:
-                        found.append(entry)
+                    found.append(decode(PoolEntry, document.get("case")))
             except OSError as exc:
                 log.warning("skipping unreadable case %s%s: %s", path, ownership(path), exc.strerror or exc)
             except (AttributeError, KeyError, TypeError, ValueError):
@@ -226,10 +222,10 @@ class SessionCases:
 
 
 def session_cases(image_digest: str, blackboard: SessionRecords) -> SessionCases | None:
-    """The pool for ``RegressionSet(pool=...)``: beside the archive a running session reads; ``None`` without one or
+    """The pool for ``RegressionSet(pool=...)``: beside the archive the environment names; ``None`` without one or
     without the session's image digest."""
 
-    target = TreeArchive.read_from_env()
+    target = TreeArchive.from_env()
     if target is None or not image_digest:
         return None
     return SessionCases(CasePool.beside(target), image_digest, blackboard)

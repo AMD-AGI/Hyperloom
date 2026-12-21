@@ -39,8 +39,6 @@
 #   HYPERLOOM_CODE_REVISION (default: this checkout's short HEAD; the installed wheel
 #   is not a checkout, and a session without a code revision is refused by consumers
 #   that key on it),
-#   HYPERLOOM_KB_HOME (default: the leg workspace's experience-kb/, so legs sharing a
-#   session root do not contend for one Experience KB home, which serves one service),
 #   LEG_PATH_PREFIX (prepended to PATH before anything runs: the directories the
 #   image's own PATH puts first, e.g. its venv's bin, for a scheduler whose
 #   container env replaces the image's PATH; without them `python3` can be a system
@@ -73,10 +71,10 @@ LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-12h$'
 # Mirrors COMPLETED_REASONS in hyperloom/scheduling/stops.py.
 COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge_stopped finished_after_restart"
 # Keys copied from the caller's env into .env when set. The EXIT trap scrubs the
-# secret ones, and those setup writes there: the subscription token the installers
-# keep and the Experience KB token /hyperloom-setup generates.
+# secret ones, and the one setup writes there: the subscription token the installers
+# keep.
 PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
-SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN HYPERLOOM_KB_TOKEN"
+SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN"
 
 log() {
   local line; line="[run-leg $(date -u +%H:%M:%S)] $*"
@@ -257,7 +255,6 @@ write_dotenv() {
         [ -n "${!k:-}" ] && printf '%s="%s"\n' "$k" "${!k}"
       done
       echo "USER_DATA_PATH=${USER_DATA_PATH}"
-      echo "HYPERLOOM_KB_HOME=${HYPERLOOM_KB_HOME}"
       echo "HYPERLOOM_RUN_MODE=baremetal"
       echo "FRAMEWORK=${BACKEND}"
       echo "MODEL_PATH=${MODEL_PATH}"
@@ -421,9 +418,6 @@ main() {
   LAUNCH_INFO="$ROOT/launch-info.json"
   AGENT_LOG="$ROOT/agent.log"
   RUN_LOG="$ROOT/run-leg.log"
-  # The leg's own Experience KB: a shared session root would otherwise put every
-  # leg's service on one home, which serves one service at a time.
-  export HYPERLOOM_KB_HOME="${HYPERLOOM_KB_HOME:-$ROOT/experience-kb}"
   LEG_T0="$(date +%s)"
   SESSION_UUID="$(leg_session_uuid "$LEG" "$CI_VERSION")"
   trap scrub_dotenv EXIT

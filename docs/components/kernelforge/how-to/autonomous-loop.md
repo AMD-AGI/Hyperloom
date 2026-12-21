@@ -189,7 +189,7 @@ starts it hides `forge_experiments/` from git with a `forge_experiments/.gitigno
 holding `*`, so nothing written there is committed or rejected by the workspace
 guard as a new file, whatever the workspace itself ignores.
 `kernelforge export-runs` turns the whole lesson into the reasoning of a run's
-Experiences; see
+entries; see
 {doc}`the CLI reference </components/kernelforge/reference/cli>`.
 
 What an Analysis session delivers is a brief. `report.md` holds, in order, where

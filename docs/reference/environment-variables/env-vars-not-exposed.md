@@ -13,8 +13,7 @@ agents and tools), which reads them back. Do not set them by hand:
 `FORGE_NPROC_PER_NODE`, `FORGE_NUMERICAL_REQUEST`,
 `KERNELFORGE_REWRITE_{BUILDER_SYMBOL,CANDIDATE_KERNEL,LOGICAL_OP,SOURCE_KERNEL}`,
 `HL_{COMMAND,PATH_PREFIX,PYTHONPATH,ROOT,UMASK}`,
-`HL_{BASE_URL,MODEL}`, `HYPERLOOM_{IN,OUT,SCRATCH}_DIR`, `HYPERLOOM_BOOTSTRAP_{STARTED,ENDED}_UNIX`,
-`HYPERLOOM_SANDBOX_ROOT`, `HYPERLOOM_SIGNING_KEY_FILE`, `HYPERLOOM_AITER_MERGE_DIR`, `HYPERLOOM_BUILD_{GFX,PYTHON}`,
+`HL_{BASE_URL,MODEL}`, `HYPERLOOM_SANDBOX_ROOT`, `HYPERLOOM_SIGNING_KEY_FILE`, `HYPERLOOM_AITER_MERGE_DIR`, `HYPERLOOM_BUILD_{GFX,PYTHON}`,
 `HYPERLOOM_BENCHMARK_CONFIG` (set by the session for an AgentX workload),
 `HYPERLOOM_SETUP_ENV_AUTHORITATIVE`, `HYPERLOOM_CLIENT_TOKENIZER_MODE`,
 `HYPERLOOM_REAP_MARK`, `HYPERLOOM_SPECIALIST_MCP_TOKEN`, `HYPERLOOM_AGENT_PROCESS`, `HYPERLOOM_USER_TREE`,
@@ -31,8 +30,7 @@ Three of them carry state a session or its measurement backend owns:
   the card from it instead of probing the GPU again; each start and resume overwrites or clears it. See
   [GPU card](env-vars-gpu-card.md).
 * `HYPERLOOM_FRAMEWORK_PYTHON`: a point's `benchmark.envs` key naming the interpreter that launches the server of a
-  from-source build, set from a runtime override's `runtime_python_exe`. The measurement runner starts the server
-  with it.
+  from-source build. The measurement runner starts the server with it.
 
 If you find one of these in a log message, treat it as diagnostic
 detail rather than something you should tune.

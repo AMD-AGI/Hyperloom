@@ -6,9 +6,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
-from typing import Any, Callable, Pattern
+from dataclasses import dataclass
+from typing import Pattern
 
 from hyperloom.common.outside_facts import (
     ARGPARSE_INVALID_CHOICE,
@@ -80,34 +79,19 @@ ENGINE_CAPACITY_LINE = re.compile(
 
 @dataclass(frozen=True)
 class FailureSignature:
-    """Structured classification of a launch/import/build failure."""
+    """Which failure a launch/import/build log shows: the kind of its first matching rule and the log from that match.
+
+    ``kind`` places the failure on the bring-up ladder and names a measurement's failure; ``raw_excerpt`` anchors the
+    ladder's excerpt and is shown to the enablement specialist, who reads the rest from the log itself.
+    """
 
     kind: str
-    offending_file: str = ""
-    offending_symbol: str = ""
     raw_excerpt: str = ""
-    confidence: float = 0.0
-    bridge_layer: str = ""
-    secondary_kinds: tuple[str, ...] = ()
 
     @property
     def is_actionable(self) -> bool:
         """True when the signature is anything other than :data:`UNKNOWN`."""
         return self.kind != UNKNOWN
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "FailureSignature":
-        """Rehydrate :meth:`to_dict`'s output after it crossed the task table as JSON.
-
-        JSON hands ``secondary_kinds`` back as a list. A payload without the
-        verdict fails as the dataclass does, naming the missing ``kind``.
-        """
-        signature = cls(**raw)
-        return replace(signature, secondary_kinds=tuple(signature.secondary_kinds))
 
 
 # --- Rule table ------------------------------------------------------------
@@ -115,21 +99,10 @@ class FailureSignature:
 
 @dataclass(frozen=True)
 class _Rule:
-    """One classification rule: patterns + how to extract the offending symbol."""
+    """One classification rule: the kind it names and the patterns that witness it."""
 
     kind: str
-    bridge_layer: str
     patterns: tuple[Pattern[str], ...]
-    confidence: float
-    symbol_from: Callable[[re.Match[str]], str] | None = None
-
-
-def _grp(match: re.Match[str]) -> str:
-    """Return the first non-empty capture group of a match, else ``""``."""
-    for g in match.groups():
-        if g:
-            return g.strip()
-    return ""
 
 
 #: A fast path the framework reports switching off; also scanned on successful runs.
@@ -142,7 +115,6 @@ CAPABILITY_DISABLED_PATTERNS: tuple[Pattern[str], ...] = (
 _RULES: tuple[_Rule, ...] = (
     _Rule(
         kind=MISSING_MODEL_ARCH,
-        bridge_layer="framework",
         patterns=(
             re.compile(r"[Mm]odel architecture[s]?\s+['\"]?([A-Za-z0-9_]+)['\"]?\s+(?:is|are)?\s*not\s+supported"),
             re.compile(r"[Uu]nsupported\s+model\s+architecture[:\s]+['\"]?([A-Za-z0-9_]+)"),
@@ -155,26 +127,20 @@ _RULES: tuple[_Rule, ...] = (
             re.compile(spaced(TRANSFORMERS_UNKNOWN_ARCHITECTURE)),
             re.compile(r"[Tt]he\s+checkpoint\s+.*?model\s+type\s+[`'\"]?([A-Za-z0-9_]+)[`'\"]?"),
         ),
-        confidence=0.95,
-        symbol_from=_grp,
     ),
     _Rule(
         # The eval was cut short because generation never terminated, so the ~0 score says nothing about answer
         # quality.
         kind=EVAL_GENERATION_PATHOLOGY,
-        bridge_layer="",
         patterns=(re.compile(r"eval_generation_pathology"),),
-        confidence=0.95,
     ),
     _Rule(
         # A booting baseline whose accuracy is below the floor.
         kind=ACCURACY_BELOW_FLOOR,
-        bridge_layer="",
         patterns=(
             re.compile(r"accuracy\s+.*?(?:did not meet|below)\s+.*?floor"),
             re.compile(r"baseline[_ ]accuracy[_ ]below[_ ]floor"),
         ),
-        confidence=0.9,
     ),
     _Rule(
         # A kernel over the device's per-launch budget. Ordered ahead of both
@@ -185,7 +151,6 @@ _RULES: tuple[_Rule, ...] = (
         # configuration in the source the enablement is editing. Rules are
         # evaluated in list order.
         kind=KERNEL_RESOURCE_LIMIT,
-        bridge_layer="rocm_hip",
         patterns=(
             re.compile(r"out of resource:\s*(shared memory|registers)"),
             # Anchored to the launch that reported it. ``Required: n, Hardware
@@ -200,49 +165,36 @@ _RULES: tuple[_Rule, ...] = (
             re.compile(r"[Rr]educing block sizes or `?num_stages`?"),
             re.compile(r"uses too much shared data"),
         ),
-        confidence=0.9,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=HIP_KERNEL_MISSING,
-        bridge_layer="rocm_hip",
         patterns=(
             re.compile(HIP_NO_KERNEL_IMAGE),
             re.compile(HIP_NO_BINARY_FOR_GPU),
             re.compile(HIP_UNDEFINED_SYMBOL + r":\s*([A-Za-z0-9_:]+)"),
         ),
-        confidence=0.85,
-        symbol_from=_grp,
     ),
     _Rule(
         # Every other ``hipError`` token (hipErrorIllegalAddress, hipErrorStreamCaptureInvalidated, ...) reports a call
-        # that failed, not a kernel that is absent. It shares the ``rocm_hip`` bridge layer with ``hip_kernel_missing``,
-        # so the ladder and the enablement rung route both alike. A failed HSA call is the same: the ROCr runtime's queue
+        # that failed, not a kernel that is absent. A failed HSA call is the same: the ROCr runtime's queue
         # abort (``Callback: Queue 0x... aborting with error : HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION``) is a GPU
         # fault while a kernel ran, so the kernel was there.
         kind=HIP_RUNTIME_ERROR,
-        bridge_layer="rocm_hip",
         patterns=(
             re.compile(HIP_ERROR_PREFIX + r"[A-Za-z]*"),
             re.compile(r"(" + HSA_STATUS_ERROR + r"[A-Z_]*)"),
         ),
-        confidence=0.85,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=UNSUPPORTED_DTYPE,
-        bridge_layer="framework",
         patterns=(
             re.compile(r"not implemented for\s+['\"]?([A-Za-z0-9_]+)['\"]?"),
             re.compile(r"\b(fp8|bfloat16|bf16|float8|e4m3|e5m2|int4|fp4)\b[^\n]*?(?:unsupported|not\s+supported)"),
             re.compile(r"(?:dtype|data type)\s+['\"]?([A-Za-z0-9_]+)['\"]?\s+(?:is\s+)?not\s+supported"),
         ),
-        confidence=0.8,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=SHAPE_MISMATCH,
-        bridge_layer="framework",
         patterns=(
             re.compile(r"shape\s+['\"]?\[?[\d,\s]+\]?['\"]?\s+(?:is\s+)?invalid for input of size"),
             re.compile(r"size mismatch"),
@@ -251,12 +203,10 @@ _RULES: tuple[_Rule, ...] = (
             # torch .narrow()/.slice() bounds error from weight loaders on shard-width mismatch.
             re.compile(r"start\s*\(\s*\d+\s*\)\s*\+\s*length\s*\(\s*\d+\s*\)\s*exceeds dimension size"),
         ),
-        confidence=0.7,
     ),
     _Rule(
         # Model params mismatch the checkpoint's tensors; the strict weight-init check refuses to boot.
         kind=MISSING_WEIGHT,
-        bridge_layer="framework",
         patterns=(
             re.compile(r"(?:were|was)\s+not\s+initialized\s+from\s+(?:the\s+)?checkpoint"),
             re.compile(r"not\s+initialized\s+from\s+checkpoint"),
@@ -265,28 +215,18 @@ _RULES: tuple[_Rule, ...] = (
             re.compile(r"[Ee]rror\(s\)\s+in\s+loading\s+state_dict"),
             re.compile(r"KeyError:\s*['\"]([\w.]+\.(?:weight|bias))['\"]"),
         ),
-        confidence=0.72,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=NOT_IMPLEMENTED,
-        bridge_layer="framework",
         patterns=(re.compile(r"NotImplementedError:?\s*(.*)"),),
-        confidence=0.75,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=CAPABILITY_DISABLED,
-        bridge_layer="framework",
         patterns=CAPABILITY_DISABLED_PATTERNS,
-        confidence=0.6,
-        symbol_from=_grp,
     ),
     _Rule(
-        # Resource constraints: OOM, insufficient GPU count, TP requirements. bridge_layer="" means no bridge repo is
-        # searched and the gap needs no code acquisition — do not try to patch for these.
+        # Resource constraints: OOM, insufficient GPU count, TP requirements.
         kind=RESOURCE_CONSTRAINT,
-        bridge_layer="",
         patterns=(
             re.compile(r"[Oo]ut\s+of\s+memory"),
             re.compile(r"no\s+GPU\s+memory\s+(?:for|left\s+for)\s+the\s+KV\s+[Cc]ache", re.IGNORECASE),
@@ -297,12 +237,9 @@ _RULES: tuple[_Rule, ...] = (
             re.compile(r"[Tt]ensor\s+[Pp]arallel\s+[Ss]ize\s+.*?(\d+).*?GPU"),
             re.compile(r"available\s+GPU\s+count\s+\((\d+)\)\s+(?:is\s+)?less\s+than"),
         ),
-        confidence=0.88,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=TOKENIZER_ERROR,
-        bridge_layer="framework",
         patterns=(
             re.compile(
                 r"[Tt]okenizer(?:\s+mode)?\s+['\"]?([A-Za-z0-9_]+)['\"]?\s+(?:is\s+)?not\s+(?:supported|found|recognized)"
@@ -312,24 +249,18 @@ _RULES: tuple[_Rule, ...] = (
             re.compile(r"[Cc]annot\s+(?:load|find|locate)\s+tokenizer"),
             re.compile(r"--tokenizer-mode\s+([A-Za-z0-9_]+)\s+(?:is\s+)?not\s+supported"),
         ),
-        confidence=0.75,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=SERVE_FLAG,
-        bridge_layer="framework",
         patterns=(
             re.compile(ARGPARSE_UNRECOGNIZED_ARGUMENTS_RE + r":\s*(-+[A-Za-z0-9_-]+)"),
             re.compile(r"error:\s+argument\s+(-+[A-Za-z0-9_-]+)"),
             re.compile(spaced(ARGPARSE_INVALID_CHOICE) + r".*?for.*?argument\s+(-+[A-Za-z0-9_-]+)"),
             re.compile(r"([A-Za-z][A-Za-z0-9_-]+):\s+error:\s+unrecognized"),
         ),
-        confidence=0.70,
-        symbol_from=_grp,
     ),
     _Rule(
         kind=IMPORT_ERROR,
-        bridge_layer="build",
         patterns=(
             re.compile(
                 _EXCEPTION_START + PY_MODULE_NOT_FOUND_ERROR + r":\s*No module named\s+['\"]([A-Za-z0-9_.]+)['\"]"
@@ -338,108 +269,39 @@ _RULES: tuple[_Rule, ...] = (
                 _EXCEPTION_START + PY_IMPORT_ERROR + r":\s*(?:cannot import name\s+['\"]?([A-Za-z0-9_]+)['\"]?)?"
             ),
         ),
-        confidence=0.7,
-        symbol_from=_grp,
     ),
     _Rule(
         # LAST rule: a generic eval-run crash.
         kind=EVAL_RUNTIME_FAILURE,
-        bridge_layer="",
         patterns=(
             re.compile(r"run_eval failed with exit code"),
             re.compile(r"ERROR: run_eval failed"),
             re.compile(r"accuracy eval (?:failed|crashed|did not run)"),
         ),
-        confidence=0.6,
     ),
 )
-
-
-_TB_FRAME = re.compile(r'File "([^"]+)", line \d+, in (\S+)')
-_INLINE_PATH = re.compile(r"([/\w.\-]+\.(?:py|cpp|cc|cu|hip|h|hpp|cuh))(?::\d+)?")
-
-
-def _extract_offending_file(text: str, *, near: int | None = None) -> str:
-    """Return the most relevant source file from a traceback / build log."""
-    if near is not None:
-        for finder in (_TB_FRAME, _INLINE_PATH):
-            before = [m for m in finder.finditer(text) if m.start() <= near]
-            if before:
-                nearest = max(before, key=lambda m: m.start())
-                return nearest.group(1).strip()
-    frames = _TB_FRAME.findall(text)
-    if frames:
-        return frames[-1][0].strip()
-    paths = _INLINE_PATH.findall(text)
-    if paths:
-        return paths[-1].strip()
-    return ""
 
 
 #: How many characters of the log from the match on an excerpt keeps.
 _EXCERPT_CHARS = 200
 
 
-def _excerpt_for(match: re.Match[str], text: str) -> str:
-    """Return a trimmed one-line-ish excerpt around a regex match."""
-    start = match.start()
-    raw = text[start : start + _EXCERPT_CHARS]
-    return re.sub(r"\s+", " ", raw).strip()
-
-
-@dataclass(frozen=True)
-class _RuleHit:
-    """One rule that matched, with the match used to extract its symbol/excerpt."""
-
-    rule: _Rule
-    match: re.Match[str]
-
-
-def _collect_hits(text: str) -> list[_RuleHit]:
-    """Return the first matching pattern per rule, in :data:`_RULES` order."""
-    hits: list[_RuleHit] = []
-    for rule in _RULES:
-        for pat in rule.patterns:
-            m = pat.search(text)
-            if m is not None:
-                hits.append(_RuleHit(rule=rule, match=m))
-                break
-    return hits
+def _excerpt(text: str) -> str:
+    """``text`` cut to :data:`_EXCERPT_CHARS` and collapsed onto one line."""
+    return re.sub(r"\s+", " ", text[:_EXCERPT_CHARS]).strip()
 
 
 def classify_failure(log_text: str) -> FailureSignature:
-    """Classify a launch/import/build failure into a :class:`FailureSignature`."""
+    """Classify a launch/import/build failure: the first rule of :data:`_RULES`, in order, that any pattern matches."""
     text = log_text or ""
     if not text.strip():
         return FailureSignature(kind=UNKNOWN)
-
-    hits = _collect_hits(text)
-    if not hits:
-        return FailureSignature(
-            kind=UNKNOWN,
-            offending_file=_extract_offending_file(text),
-            raw_excerpt=re.sub(r"\s+", " ", text[-200:]).strip(),
-            confidence=0.0,
-        )
-
-    primary = hits[0]
-    secondary = tuple(h.rule.kind for h in hits[1:])
-
-    symbol = ""
-    if primary.rule.symbol_from is not None:
-        symbol = primary.rule.symbol_from(primary.match)
-
-    confidence = min(1.0, primary.rule.confidence + 0.02 * len(secondary))
-
-    return FailureSignature(
-        kind=primary.rule.kind,
-        offending_file=_extract_offending_file(text, near=primary.match.start()),
-        offending_symbol=symbol,
-        raw_excerpt=_excerpt_for(primary.match, text),
-        confidence=confidence,
-        bridge_layer=primary.rule.bridge_layer,
-        secondary_kinds=secondary,
-    )
+    for rule in _RULES:
+        for pattern in rule.patterns:
+            match = pattern.search(text)
+            if match is not None:
+                return FailureSignature(kind=rule.kind, raw_excerpt=_excerpt(text[match.start() :]))
+    return FailureSignature(kind=UNKNOWN, raw_excerpt=_excerpt(text[-_EXCERPT_CHARS:]))
 
 
 # --- Refused command line --------------------------------------------------

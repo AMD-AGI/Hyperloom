@@ -32,7 +32,8 @@ This page describes the contract from a consumer's perspective.
 
 The top-level `schema_version` is `multibranch-2` and `exporter_version`
 `hyperloom-multibranch-breakdown-3`. `schema_version` has no `vN` prefix to
-parse: compare it as a string.
+parse: compare it as a string. Two fields left under the same `schema_version`;
+see the exception under [Stability guarantee](#stability-guarantee).
 
 Compatibility rules:
 
@@ -76,7 +77,7 @@ report's arms, statuses and skip reasons are under
   "exporter_version": "hyperloom-multibranch-breakdown-3",
   "exported_at_utc": "...",
   "outcome":             { /* how the session ended; once it has */ },
-  "metadata":            { /* session identity, workload, hosted and agent records, base launch */ },
+  "metadata":            { /* session identity, workload, agent records, base launch */ },
   "baseline":            { /* the root's recorded values, dispersion and thresholds */ },
   "lineage":             { /* every commit and branch */ },
   "branches":            [ /* each branch's progress */ ],
@@ -101,7 +102,7 @@ is the detail behind them.
 | Field | Meaning |
 |---|---|
 | `schema_version`, `exporter_version`, `exported_at_utc` | The wire contract, the exporter build, and when this export ran. |
-| `metadata.session.session_id`, `claw_session_id`, `code_revision` | The session, its hosted Claw id (`null` outside a hosted run), and the Hyperloom revision that ran it. |
+| `metadata.session.session_id`, `claw_session_id`, `code_revision` | The session, the Claw session it ran in (`null` where `CLAW_SESSION_ID` is unset), and the Hyperloom revision that ran it. |
 | `metadata.task_config.model_name`, `framework_name`, `gpu_type`, `precision`, `tp`, `conc`, `isl`, `osl` | The workload the session optimised. |
 | `metadata.grading.benchmark_mode` | `agentx` or `synthetic`, the mode the session was graded in. |
 | `outcome.status`, `stop_reason`, `stage_reached` | How the run ended and how far it got. |
@@ -115,7 +116,7 @@ is the detail behind them.
 `metadata.session`: `session_id`, `code_revision` (the source revision the
 session's manifest recorded at start), `created_at_utc` and `ended_at_utc`
 (when the session started and when it last stopped everything,
-second-precision ISO-8601 UTC), and the hosted run's `claw_session_id`, `image`
+second-precision ISO-8601 UTC), and the `claw_session_id`, `image`
 (the framework image the session runs) and `node_name`, read from
 `CLAW_SESSION_ID`, the active image reference and `NODE_NAME`; each `null`
 where unset.
@@ -140,11 +141,7 @@ before PRELUDE recorded it has none of them.
 `metadata.session_profile` is the session profile as recorded, and
 `metadata.manifest_fingerprints` the manifest fingerprint of each activity.
 
-In a hosted run `metadata` also holds, as written, what the run leaves in the
-session directory: `hosted_measurement` (`hosted/measurement_stats.json`), and
-`measurement_sandboxes`, the rows of `hosted/measurement_sandboxes.jsonl`, one
-per test, keyed by `request_id` as `tests` are. From the agent runner's samples
-it holds `specialist_resources`, one record per specialist, and
+From the agent runner's samples `metadata` holds `specialist_resources`, one record per specialist, and
 `container_resources`, the container's last reading.
 
 `metadata.base_launch` — the `source`, `image` and `topology` of the session's
@@ -247,6 +244,11 @@ The Hyperloom team commits to the following compatibility guarantees.
 
 Consumers can rely on these guarantees for production indexing and
 alerting.
+
+One exception to the first: the release that removed the hosted run removed
+`metadata.hosted_measurement` and `metadata.measurement_sandboxes`, which only
+a hosted run wrote, and kept `schema_version` at `multibranch-2`. A consumer
+that read them finds neither in a breakdown of that release or a later one.
 
 ## Related topics
 

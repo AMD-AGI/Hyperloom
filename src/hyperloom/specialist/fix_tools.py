@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
 from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.hosted.mcp_server import CallContext, McpServer, ToolError
+from hyperloom.mcp.server import CallContext, McpServer, ToolError
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, CaseError, pack_case
 

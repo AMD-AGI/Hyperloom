@@ -17,7 +17,7 @@ build that hangs counts again from there, and a boot that does anything else is 
 
 The guard watches a round's server boot only, so a test that hangs anywhere else before ready (a runner that stopped
 making progress, a round that never launched its server) waited out the whole ``timeout_sec``. :class:`PreReadySilence`
-bounds, on the application's side, how long a hosted test may go without output before its server is ready: without
+bounds, on the application's side, how long a test may go without output before its server is ready: without
 it, a test that stalls there sits for most of an hour with an empty attempt directory, holding a lane another test could
 use, until it times out or is cancelled by hand.
 

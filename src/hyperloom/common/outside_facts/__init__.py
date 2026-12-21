@@ -76,7 +76,6 @@ __all__ = [
     "HUB_RATE_LIMITED",
     "INITIAL_PID_NAMESPACE",
     "KFD_NODES",
-    "KFD_NODE_GPU_ID",
     "KFD_NODE_PROPERTIES",
     "KFD_PROCESSES",
     "KFD_QUEUES",
@@ -85,8 +84,6 @@ __all__ = [
     "KFD_ROOT",
     "KFD_VRAM_PREFIX",
     "LLAMACPP_BACKEND_OPS",
-    "LONG_CONTEXT_CHECK",
-    "LONG_CONTEXT_TOUCH",
     "NATIVE_AUX_MODEL_FLAGS",
     "NATIVE_SERVING",
     "NATIVE_TIMING_LINES",
@@ -94,7 +91,6 @@ __all__ = [
     "PY_IMPORT_ERROR",
     "PY_MODULE_NOT_FOUND_ERROR",
     "ROCR_VISIBLE_DEVICES_ENV",
-    "SGLANG_CUDA_GRAPH_CAPTURE_END",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
     "SGLANG_JIT_CACHE_ENV",
@@ -105,8 +101,6 @@ __all__ = [
     "TUNABLEOP_TABLE_ENV",
     "TUNABLEOP_TUNING_ENV",
     "TUNED_LIBTYPE_COLUMN",
-    "UPSTREAM_PR_REPOS",
-    "UPSTREAM_PR_REPO_OF",
     "component_layouts",
     "kernel_knobs",
     "spaced",
@@ -201,22 +195,10 @@ AITER_DEVELOP_MODE = _meta["develop_mode"]
 
 TUNED_LIBTYPE_COLUMN = _PACK.names("aiter_tuned_row_columns", "libtype_column")["libtype_column"]
 
-#: The GitHub repository (``owner/name``) whose pull requests upstream_pr_search may search, by the project's key in the
-#: pack, which is the component's name for a component built from its checkout.
-UPSTREAM_PR_REPO_OF: Mapping[str, str] = MappingProxyType(
-    _PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch", "llamacpp", "atom")
-)
-UPSTREAM_PR_REPOS = tuple(UPSTREAM_PR_REPO_OF.values())
-
 AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")
 AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
-SGLANG_CUDA_GRAPH_CAPTURE_END = _PACK.pattern("sglang_cuda_graph_capture_end")
-
-# The entries keep the ids they had while the short-prompt check also read them, so a pack written then still loads.
-LONG_CONTEXT_CHECK = _PACK.names("short_prompt_check", "always_purposes")
-LONG_CONTEXT_TOUCH = _PACK.pattern("short_prompt_touch")
 
 _image = _PACK.names("sglang_image_layout", "workspace", "aiter_configs")
 SGLANG_IMAGE_WORKSPACE = _image["workspace"]
@@ -250,7 +232,6 @@ _kfd = _PACK.names(
     "root",
     "processes",
     "nodes",
-    "node_gpu_id",
     "queues",
     "queue_gpu_id",
     "vram_prefix",
@@ -260,7 +241,6 @@ _kfd = _PACK.names(
 KFD_ROOT = _kfd["root"]
 KFD_PROCESSES = _kfd["processes"]
 KFD_NODES = _kfd["nodes"]
-KFD_NODE_GPU_ID = _kfd["node_gpu_id"]
 KFD_QUEUES = _kfd["queues"]
 KFD_QUEUE_GPU_ID = _kfd["queue_gpu_id"]
 KFD_VRAM_PREFIX = _kfd["vram_prefix"]

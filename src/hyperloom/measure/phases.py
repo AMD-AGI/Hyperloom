@@ -25,17 +25,11 @@ from hyperloom.contracts.measurement import PhaseTiming
 __all__ = [
     "ACCURACY_EVAL",
     "ACQUIRED",
-    "BOOTSTRAP",
-    "BOOT_COMPILE",
-    "BOOT_GRAPHS",
-    "BOOT_OTHER",
-    "BOOT_WEIGHTS",
     "CLIENT_START",
     "ENV_REBUILD",
     "JIT_CACHE",
     "KERNEL_TABLES",
     "LANDED",
-    "LONG_CONTEXT",
     "MEASURED",
     "OTHER",
     "PREFLIGHT",
@@ -48,7 +42,6 @@ __all__ = [
     "ROUND_SETUP",
     "RUNNER_DONE",
     "RUNNER_HANDOFF",
-    "RUNNER_START",
     "RUNNER_WAIT",
     "SANDBOX_RELEASE",
     "SANDBOX_START",
@@ -72,8 +65,6 @@ RESULT_LANDING = "result_landing"
 SANDBOX_RELEASE = "sandbox_release"
 RESULT_READ = "result_read"
 # The runner's phases, before the server boots, and after the last round.
-BOOTSTRAP = "bootstrap"
-RUNNER_START = "runner_start"
 SHEET_WAIT = "sheet_wait"
 PREFLIGHT = "preflight"
 ENV_REBUILD = "env_rebuild"
@@ -83,10 +74,6 @@ RESULT_SIGNING = "result_signing"
 # One round.
 ROUND_SETUP = "round_setup"
 SERVER_BOOT = "server_boot"
-BOOT_OTHER = "server_boot.other"
-BOOT_WEIGHTS = "server_boot.weights_load"
-BOOT_COMPILE = "server_boot.compile"
-BOOT_GRAPHS = "server_boot.graph_capture"
 CLIENT_START = "client_start"
 WARMUP = "warmup"
 ACCURACY_EVAL = "accuracy_eval"
@@ -94,8 +81,6 @@ MEASURED = "measured"
 ROUND_COLLECT = "round_collect"
 TEARDOWN = "teardown"
 REPRO_CASE = "repro_case"
-#: The long-context check's questions to a server it has just booted (the boot is ``server_boot`` as always).
-LONG_CONTEXT = "long_context"
 #: A round whose marks cannot say where its parts began, and time between stamped phases that nothing stamps.
 ROUND = "round"
 OTHER = "other"

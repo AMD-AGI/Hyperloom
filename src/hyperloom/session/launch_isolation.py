@@ -3,9 +3,8 @@
 
 """How a session's launches on this host are isolated, as the path that makes each one makes it.
 
-A session's manifest and report say how its agents ran, and a hosted run refuses to start one unconfined beside its
-credentials (:func:`~hyperloom.scheduling.hosted_run.require_hosted_isolation`), so each kind is read from
-the path that launches it, never from a chooser that path does not call:
+A session's manifest and report say how its agents ran, so each kind is read from the path that launches it, never
+from a chooser that path does not call:
 
 - a specialist is started by the agent runner as
   :func:`~hyperloom.specialist.launch.launch_env.resolve_launch_isolation` chooses, the function the runner
@@ -15,10 +14,7 @@ the path that launches it, never from a chooser that path does not call:
   function its factory calls, gives it, else unconfined;
 - a test measured on this host's cards runs in a sandbox the local toolbox's provider makes, which names no account
   for it and confines it by the runner's plan: under bubblewrap where
-  :func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation` gives it, else unconfined, or refused in a hosted run.
-
-A session measured in a grant's sandboxes runs its agent and dev sandboxes and its tests there (:data:`HOSTED`), not on
-this host.
+  :func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation` gives it, else unconfined.
 """
 
 from __future__ import annotations
@@ -46,16 +42,13 @@ from hyperloom.specialist.launch.launch_env import resolve_launch_isolation
 
 log = logging.getLogger(__name__)
 
-#: A launch made in a grant's sandboxes, not on this host.
-HOSTED = "hosted"
-
 
 @dataclass(frozen=True)
 class LaunchIsolation:
     """How a session's ``specialists``, its agent and dev ``sandboxes`` and its ``tests`` are launched: each
     :data:`~hyperloom.common.isolation.agent_isolation.BWRAP`, :data:`~hyperloom.common.isolation.agent_isolation.NONE` (unconfined) or
     :data:`~hyperloom.common.isolation.agent_isolation.REFUSED`, specialists also
-    :data:`~hyperloom.common.isolation.agent_isolation.ACCOUNT`, and sandboxes and tests :data:`HOSTED`; ``required`` whether a
+    :data:`~hyperloom.common.isolation.agent_isolation.ACCOUNT`; ``required`` whether a
     launch must be isolated here; ``reasons`` why a launch on this host is not isolated."""
 
     specialists: str
@@ -86,13 +79,12 @@ class LaunchIsolation:
         return text + (": " + "; ".join(self.reasons) if self.reasons else "")
 
 
-def launch_isolation(*, local: bool) -> LaunchIsolation:
-    """How this process launches a session's agents and tests, ``local`` when its sandboxes and tests run on this
-    host's cards; never raises."""
+def launch_isolation() -> LaunchIsolation:
+    """How this process launches a session's agents and tests on this host's cards; never raises."""
 
     specialists, why = _specialist_isolation()
-    where, here = _local_tier(choose_sandbox_isolation) if local else (HOSTED, ())
-    tests, test_why = _local_tier(choose_test_isolation) if local else (HOSTED, ())
+    where, here = _local_tier(choose_sandbox_isolation)
+    tests, test_why = _local_tier(choose_test_isolation)
     reasons = tuple(dict.fromkeys((*why, *here, *test_why)))
     return LaunchIsolation(specialists, where, tests, isolation_required(), reasons)
 
@@ -115,12 +107,9 @@ def _local_tier(choose: Callable[[], BwrapIsolation | NoIsolation]) -> tuple[str
     """How a sandbox or test on this host is launched now, as ``choose`` gives it, and why it is not isolated. This is
     the tier: a test sandbox whose own paths bubblewrap cannot bind safely
     (:meth:`~hyperloom.sandbox.confined.SandboxConfiner.confine`) runs as before even where this says :data:`BWRAP`,
-    which its own WARNING says; a hosted run refuses it."""
+    which its own WARNING says."""
 
-    try:
-        found = choose()
-    except IsolationRefused as refused:
-        return REFUSED, refused.reasons
+    found = choose()
     return (BWRAP, ()) if isinstance(found, BwrapIsolation) else (NONE, found.reasons)
 
 
@@ -137,7 +126,6 @@ def announce_launch_isolation(isolation: LaunchIsolation) -> None:
 
 
 __all__ = [
-    "HOSTED",
     "LaunchIsolation",
     "announce_launch_isolation",
     "launch_isolation",
