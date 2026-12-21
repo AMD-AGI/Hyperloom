@@ -166,6 +166,52 @@ describe("NarratorStore", () => {
     await settle();
     expect(calls).toEqual(["api/ask", "api/narrate?force=0"]);
   });
+  it("asks once more after the wait the second of two triggers for one seek, refused by the gap", async () => {
+    const gap: Reply = [
+      429,
+      { error: "a narration was written 4s ago; the minimum gap is 20s", retry_after_sec: 0.01 },
+    ];
+    const replies: Reply[] = [gap, gap, [200, {}]];
+    const calls: string[] = [];
+    let n: NarratorStore | undefined;
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") calls.push(url);
+      // The status reload after the phase's refused narration leaves the clock with nothing to show.
+      else if (calls.length === 1) n?.onMissing(true);
+      const [code, body] = init?.method === "POST" ? replies.shift()! : [200, ready()];
+      return new Response(JSON.stringify(body), { status: code });
+    }) as typeof fetch;
+    n = await armed(fetcher);
+    n.onPhase("explore");
+    await settle(80);
+    expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0", "api/narrate?force=0"]);
+    expect(replies).toEqual([]);
+  });
+  it("asks once more after the wait a trigger held behind a narration and refused by the gap", async () => {
+    const gap: Reply = [
+      429,
+      { error: "a narration was written 0s ago; the minimum gap is 20s", retry_after_sec: 0.01 },
+    ];
+    const replies: Reply[] = [[200, {}], gap, [200, {}]];
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return new Response(JSON.stringify(ready()), { status: 200 });
+      calls.push(url);
+      if (calls.length === 1) await gate;
+      const [code, body] = replies.shift()!;
+      return new Response(JSON.stringify(body), { status: code });
+    }) as typeof fetch;
+    const n = await armed(fetcher);
+    n.onPhase("baseline");
+    await settle();
+    n.onPhase("explore");
+    release();
+    await settle(80);
+    expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0", "api/narrate?force=0"]);
+    expect(replies).toEqual([]);
+  });
   it("sends a trimmed question and reports failures", async () => {
     const { calls, fetcher } = server(ready(), [
       [200, {}],

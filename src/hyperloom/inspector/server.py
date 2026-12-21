@@ -33,6 +33,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import re
 import sys
 import time
@@ -274,7 +275,8 @@ class Handler(BaseHTTPRequestHandler):
         except ItemNotFound as exc:
             return self._error(HTTPStatus.NOT_FOUND, str(exc))
         except NarratorBusy as exc:
-            refusal = {"error": str(exc), "retry_after_sec": round(exc.retry_after_sec, 1)}
+            # Up to a tenth: a client that waits exactly this long must not arrive before the wait is over.
+            refusal = {"error": str(exc), "retry_after_sec": math.ceil(exc.retry_after_sec * 10) / 10}
             return self._json(refusal, HTTPStatus.TOO_MANY_REQUESTS)
         except CompletionFailed as exc:
             log.warning("inspector: the narrator's LLM call failed: %s", redact_text(str(exc)))

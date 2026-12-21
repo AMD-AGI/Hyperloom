@@ -40,10 +40,15 @@ class FakeModel:
     def __init__(self) -> None:
         self.asked: list[tuple[Operation, str, str]] = []
         self.failure: CompletionFailed | None = None
+        self.answering = threading.Event()
+        self.answer = threading.Event()
+        self.answer.set()
 
     def completion(self, call: SingleCall, *, component: str, operation: str):
         async def complete(system: str, user: str) -> CompletionReply:
             self.asked.append((Operation(operation), system, user))
+            self.answering.set()
+            self.answer.wait(timeout=5)
             if self.failure is not None:
                 raise self.failure
             return CompletionReply(f"- {operation} reply, key {FAKE_KEY}", TokenCounts(), None, None)
@@ -248,6 +253,21 @@ def test_an_explanation_is_served_and_a_failed_call_is_a_masked_bad_gateway(serv
 
     assert status == 200 and reply["entry"]["item"] == {"kind": "test", "id": request_id}
     assert (failed, FAKE_KEY in error["error"], "401" in error["error"]) == (502, False, True)
+
+
+def test_a_call_while_another_is_in_flight_is_a_429_naming_the_wait_rounded_up(served, model, monkeypatch):
+    monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.01)
+    model.answer.clear()
+    asking = threading.Thread(target=_post, args=(served, "/api/ask", {"question": "why?"}))
+    asking.start()
+    assert model.answering.wait(timeout=5)
+
+    refused = _post(served, "/api/narrate?force=1", {})
+    model.answer.set()
+    asking.join()
+
+    assert refused == (429, {"error": "the narrator is already writing; try again in a moment", "retry_after_sec": 0.1})
+    assert [operation for operation, _, _ in model.asked] == [Operation.ASK]
 
 
 def test_without_narrate_the_narrator_is_off_and_calls_nothing(ran_session, model):

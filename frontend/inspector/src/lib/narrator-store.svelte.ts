@@ -187,14 +187,14 @@ export class NarratorStore {
 
   /**
    * One automatic narration. Unforced, so the server hands back the latest one when nothing changed, and quiet about
-   * a refusal. The first attempt is asked again once: when the call in flight it was skipped for ends, or after the
-   * wait the server's refusal names; a failed call is not. A newer trigger drops the retry.
+   * a refusal. One skipped for a call in flight is sent when that call ends; one the server refuses is asked once more
+   * after the wait the refusal names, and a failed one is not. A newer trigger drops the retry.
    */
   async #autoNarrate(trigger: number, first: boolean): Promise<void> {
     if (!first) while (this.#inflight) await this.#inflight;
     if (trigger !== this.#trigger || !this.#isArmed()) return;
     if (this.#inflight) {
-      void this.#inflight.then(() => this.#autoNarrate(trigger, false));
+      void this.#inflight.then(() => this.#autoNarrate(trigger, first));
       return;
     }
     const error = await this.#run("narrate", () => postNarrate(false, this.focus, this.#fetch), false);
