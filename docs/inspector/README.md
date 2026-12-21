@@ -226,8 +226,8 @@ Its limits:
   in the live view.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock. A narration or question
-  waits up to two polls for that read and describes the clock the blackboard was read at; when no poll comes in
-  time, it is refused with a 429.
+  waits up to two polls for a read at or after the clock it was asked at (after a seek, for that read) and describes
+  the clock the blackboard was read at; when no poll comes in time, it is refused with a 429.
 - A file copied without its modification time, or written after the last record, appears only at the end.
 
 ## Narrator

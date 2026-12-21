@@ -412,14 +412,21 @@ class Watcher:
 
     def board_snapshot(self) -> dict | None:
         """Live, :meth:`snapshot`; in replay, the snapshot at the clock the latest poll read the blackboard at, once a
-        poll has read it after the latest seek: ``None`` when none has within two poll periods."""
+        poll after the latest seek has read it at or after the clock this was asked at (any poll after the latest
+        seek, when a seek came since): ``None`` when none has within two poll periods."""
         if not self.clock.replay:
             return self.snapshot()
         with self._board_read:
-            if not self._board_read.wait_for(lambda: self._board_seeks == self._seeks, timeout=2 * self.poll_sec):
-                return None
-            assert self.board is not None, "a poll that read the blackboard left none"
-            return self.snapshot(at=self.board.at)
+            seeks, asked = self._seeks, self.clock.now()
+
+            def read() -> BoardView | None:
+                if self._board_seeks != self._seeks:
+                    return None
+                assert self.board is not None, "a poll that read the blackboard left none"
+                return self.board if self._seeks != seeks or self.board.at >= asked else None
+
+            board = self._board_read.wait_for(read, timeout=2 * self.poll_sec)
+            return None if board is None else self.snapshot(at=board.at)
 
     def snapshot(self, include_streams: bool = True, at: float | None = None) -> dict:
         """Everything a client needs, at *at* (the current clock by default); redacted. The stream is optional (SSE

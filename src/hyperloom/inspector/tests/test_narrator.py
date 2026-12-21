@@ -220,6 +220,20 @@ def test_a_replay_narration_is_refused_while_no_poll_has_read_the_sought_clock(r
     assert model.asked == []
 
 
+def test_a_narration_in_a_running_replay_describes_the_clock_it_was_asked_at(ran_session, model):
+    explore = next(d["at"] for d in _live(ran_session).snapshot()["streams"]["decision"] if d["reason"] == "explore")
+    watcher = _replay_at(ran_session, explore - 0.5)
+    watcher.seek(paused=False)
+    watcher.poll()
+    time.sleep(0.6)
+    threading.Timer(0.5, watcher.poll).start()
+
+    Narrator(watcher, SingleCall(MODEL)).narrate(force=True, focus="")
+
+    [(_, _, user)] = model.asked
+    assert "\nPhase explore\n" in user
+
+
 @pytest.fixture
 def served(ran_session, model):
     watcher = _live(ran_session)
