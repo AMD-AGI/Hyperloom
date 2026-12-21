@@ -104,4 +104,5 @@ def test_without_narrate_no_llm_setting_is_loaded_or_read(ran_session, monkeypat
     monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
 
     assert cli.main(_inspect(ran_session)) == 0
-    assert sorted(name for name in environ.read if _LLM_SETTING.search(name)) == []
+    # The PATH lookup of a shelled-out tool reads bytes names (b"PATH"); none of them names an LLM setting.
+    assert sorted(name for name in environ.read if isinstance(name, str) and _LLM_SETTING.search(name)) == []
