@@ -468,7 +468,8 @@ def _tried(state: BlackboardState, record: TestRecord) -> TriedDirection:
 
 
 def quarantined(state: BlackboardState) -> tuple[QuarantineEvent, ...]:
-    """Every node or GPU set out of service; lifting a whole node returns its GPU sets too."""
+    """Every GPU set out of service, and every node an earlier release took out whole; a lift without ``gpu_ids``,
+    which only an earlier release wrote, returns every GPU set of its node too."""
 
     current: dict[tuple[str, tuple[int, ...]], QuarantineEvent] = {}
     for event in state.quarantine:

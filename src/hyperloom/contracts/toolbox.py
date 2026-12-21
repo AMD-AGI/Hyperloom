@@ -10,7 +10,7 @@ refused here and never queues. The result does not come back through this interf
 blackboard, which pushes it to the submitting branch's inbox. The writer protocols it uses are the blackboard's
 :class:`~hyperloom.contracts.blackboard.interfaces.TestRecordSink` (``write_request`` when it accepts,
 ``write_result`` when the result is in, ``write_withdrawal`` when it takes a test back unmeasured) and
-:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the cards lost for good).
+:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the cards recorded as lost).
 
 Like the blackboard's interfaces, every method is a coroutine.
 """
@@ -287,8 +287,9 @@ class MeasurementCapacity:
     the cards one test needs (``scheduling.events.no_measurement_cards``), and bounds how many tests run at once by
     ``measurement_cards`` (``scheduling.widening``).
 
-    ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards that are lost for
-    good (a card whose holder processes were not provably gone is never leased again). ``known`` is ``False`` for
+    ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards recorded as lost (a
+    card whose holder processes were not provably gone takes no test while anything of the sandbox that held it may
+    still run). ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
     ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are
