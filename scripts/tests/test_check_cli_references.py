@@ -110,10 +110,7 @@ def test_a_vendored_copy_s_program_is_held_to_the_copy_s_files(root: Path, monke
     monkeypatch.setattr(check_cli_references, "_COPY_PROGRAMS", {"tool": "hyperloom/tools/tool/python"})
     _skill(
         root,
-        "python3 -m tool run --out x\n"
-        "python -m tool.report --out x\n"
-        "python -m tool.absent\n"
-        "python -m tool.helper\n",
+        "python3 -m tool run --out x\npython -m tool.report --out x\npython -m tool.absent\npython -m tool.helper\n",
     )
     assert check(root) == [
         "SKILL.md:1: module tool is not a hyperloom/kernelforge module",
