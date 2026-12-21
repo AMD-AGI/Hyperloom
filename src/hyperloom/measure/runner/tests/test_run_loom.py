@@ -18,10 +18,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.contracts.recipe import ComponentChange, RecipeDelta, apply
+from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta, apply
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, EnvironmentCompiler, LocalBlobStore, PatchApplyError
 from hyperloom.measure.loom_package import take_loom_snapshot
-from hyperloom.measure.points import default_canonical, generate_points
+from hyperloom.measure.manifest import ResultManifest
+from hyperloom.measure.points import PointError, default_canonical, generate_points, generate_profile_point
 from hyperloom.measure.runner.tests.test_run import _go, _sheet, _status, env, key  # noqa: F401 - fixtures
 from hyperloom.measure.spec import Config
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, git_patch, put_patch, write_tree
@@ -89,16 +90,24 @@ def _request(tmp_path, package, purpose, changes):
     (root,) = compiled.roots
     assert (root.kind, root.id, root.dist_version) == ("tree", "loom", tree.sha256)
     levels = (1, 64) if purpose == "final" else (64,)
-    points = generate_points(compiled, canonical, tmp_path / "points", concurrency=levels, accuracy=purpose == "final")
+    if purpose == "profile":
+        points = generate_profile_point(compiled, canonical, tmp_path / "points")
+    else:
+        points = generate_points(
+            compiled, canonical, tmp_path / "points", concurrency=levels, accuracy=purpose == "final"
+        )
     sheet = _sheet(config=[Config.of(p.read_text()).to_document() for p in points], environment=compiled.to_document())
     sheet["meta"]["purpose"] = purpose
     sheet["procedure"]["base_launch"] = canonical.frozen_base.to_document()
+    if purpose == "profile":
+        sheet["kind"] = purpose
+        sheet["procedure"]["rounds"]["warmup"] = 0
     if purpose == "final":
         sheet["procedure"].update(prep="conc_sweep", accuracy=True)
     return sheet
 
 
-def _play(monkeypatch, base, *, wrong_model=None):
+def _play(monkeypatch, base, *, wrong_model=None, server_log=""):
     launches = []
 
     def run_round(config, *, cancel=None):
@@ -109,6 +118,7 @@ def _play(monkeypatch, base, *, wrong_model=None):
         launches.append(launch)
         attempt = LaunchAttempt(
             outcome=READY,
+            server_log=server_log,
             metrics={"output_throughput": 42.0, "completed_requests": 64},
             eval_scores={"exact_match,strict-match": 0.9} if config.eval.enabled else None,
         )
@@ -144,6 +154,7 @@ def test_the_native_server_and_client_use_the_tests_package(tmp_path, env, monke
     assert len(launches) >= len(sheet["config"])
     for launch in launches:
         assert launch.argv[0] == "loom-serve" and f"--model={model}" in launch.argv
+        assert not any(arg.startswith(("--print_device_statistics", "--device_profiling_")) for arg in launch.argv)
         assert launch.env["MODEL_PATH"] == str(copy)
     for index in range(len(sheet["config"])):
         point = yaml.safe_load((copy.parents[1] / f"point_{index}.yaml").read_text())["benchmark"]
@@ -204,6 +215,49 @@ def test_the_session_holds_the_loom_preset_even_without_operator_pins(tmp_path, 
     assert pins.args == preset
     assert pins.unset == (() if preset else ("--preset",))
     assert freeze_server_pins(tmp_path, canonical, ("preset",)) == pins
+
+
+@pytest.mark.parametrize("args", ["--print_device_statistics=true", "--device_profiling_mode=dispatch-events"])
+def test_a_measured_recipe_cannot_enable_hal_instrumentation(tmp_path, package, args):
+    _, canonical = package
+    compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE)
+    delta = RecipeDelta(config=ConfigDelta(server_args=args))
+    compiled = compiler.compile(launched_root("loom", os.environ, IMAGE), delta)
+    with pytest.raises(PointError, match="reserved for profile tests"):
+        generate_points(compiled, canonical, tmp_path / "points")
+
+
+def test_loom_profile_collects_shutdown_statistics_without_torch(tmp_path, env, monkeypatch, package):
+    _, canonical = package
+    sheet = _request(tmp_path, package, "profile", {PROGRAM: "candidate\n"})
+    log = "IREE HAL device statistics:\nsession=0 dispatch q4k count=4 total=8.00 ms avg=2.00 ms\n"
+    launches = _play(monkeypatch, canonical.frozen_base, server_log=log)
+    assert _go(tmp_path, env, sheet) == 0, _status(tmp_path)
+    manifest = ResultManifest.from_bytes((tmp_path / "out/manifest.json").read_bytes())
+    assert manifest.outcome.returncode == 0, manifest.outcome
+    assert manifest.surface_sha256 == canonical.surface.sha256
+    assert "profile/loom-hal.json" in {entry.path for entry in manifest.files}
+    (launch,) = launches
+    assert "--print_device_statistics=true" in launch.argv
+    assert "--device_profiling_mode=dispatch-events,executable-metadata" in launch.argv
+    assert "--device_profiling_flush_interval_ms=5" in launch.argv
+    assert launch.env.get("PROFILE") != "1"
+    assert (Path(launch.env["MODEL_PATH"]) / PROGRAM).read_text() == "candidate\n"
+    trace = tmp_path / "out/files/profile/loom-hal.json"
+    assert json.loads(trace.read_text())["dispatches"] == {"q4k": {"count": 4, "total_ms": 8.0}}
+
+
+def test_loom_profile_without_statistics_is_not_a_success(tmp_path, env, monkeypatch, package):
+    _, canonical = package
+    sheet = _request(tmp_path, package, "profile", {})
+    queues_only = (
+        "IREE HAL device statistics:\n  dispatch_function_total=0 ns\n  session=1 host_queue p=0 q=0 execute\n"
+    )
+    _play(monkeypatch, canonical.frozen_base, server_log=queues_only)
+    assert _go(tmp_path, env, sheet) == 0, _status(tmp_path)
+    manifest = json.loads((tmp_path / "out/manifest.json").read_text())
+    assert manifest["outcome"]["returncode"] != 0
+    assert not list((tmp_path / "out").rglob("loom-hal.json"))
 
 
 @pytest.mark.parametrize("path", ["tokenizer.json", "generation_config.json", WEIGHTS])

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
+from hyperloom.frameworks.framework_registry import hal_statistics_flag
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
@@ -61,6 +62,7 @@ from hyperloom.rulegate.power import (
 )
 from hyperloom.specialist.following import REROOT
 from hyperloom.specialist.judging import NOTICE
+from hyperloom.specialist.loom import HAL_GUIDANCE, LOOM_GUIDANCE
 from hyperloom.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
@@ -574,10 +576,12 @@ def role_prompt(
     term, work = SHARED_LEASE if server.shared_card else LONG_LEASE
     gpu_rule = _DEV_SANDBOX.format(term=term, work=work) if dev_leases > 0 else _NO_GPU
     checkouts = _laid_over(server.components, CHECKOUT_BASE)
+    trees = _laid_over(server.components, TREE_BASE)
+    hal = any(map(hal_statistics_flag, trees))
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
+        first_idea=_FIRST_IDEA_CHECKOUT if checkouts or hal else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(_held_to(workload.grading, workload.power_budget)),
         wait_slots=workload.wait_slots,
@@ -585,9 +589,8 @@ def role_prompt(
     sections = (
         _native(native or {}),
         _checkouts(checkouts, server.test_outputs),
-        "".join(
-            _TREE_PROMPTS.get(name, _TREE).format(component=name) for name in _laid_over(server.components, TREE_BASE)
-        ),
+        "".join(_TREE_PROMPTS.get(name, _TREE).format(component=name) for name in trees if workload.source_changes),
+        HAL_GUIDANCE if hal and server.profiled else "",
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
@@ -602,14 +605,7 @@ def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
     return tuple(name for name in components if COMPONENT_LAYOUTS[name].source_base == base)
 
 
-_TREE_PROMPTS = {
-    "loom": """
-Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.
-Each test runs loom-serve on its own patched copy. Inspect program/*.loom and the active preset in model.json:
-rows, prefill_capacity and pending_requests in a preset's execution or the deployment's definition are package edits,
-not flags, and so is draft_depth where the package already drafts. Every other field of model.json and deployment.json
-stays as the snapshot has it, and deployment.json is neither added nor removed: the check refuses anything else."""
-}
+_TREE_PROMPTS = {"loom": LOOM_GUIDANCE}
 
 _TREE = """
 {component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""
@@ -927,6 +923,7 @@ def prompt_versions() -> dict[str, str]:
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, *LONG_LEASE, *SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)
     settings += (*_HOLDS.values(), *agentx)
+    settings += (_TREE, *_TREE_PROMPTS.values(), HAL_GUIDANCE)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {

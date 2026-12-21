@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import stat
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.user_tree import UserTree, UserTreeError, load_snapshot, stage_snapshot
-from hyperloom_common.jsonio import read_json_strict
 
-__all__ = ["TUNABLE", "check_loom_package", "take_loom_snapshot"]
+__all__ = ["TUNABLE", "LoomDocuments", "check_loom_package", "read_loom_document", "take_loom_snapshot"]
 
 _CARD = "model.json"
 _DEPLOYMENT = "deployment.json"
@@ -87,8 +90,31 @@ def _package_files(root: Path, below: Path = Path()) -> Iterator[Path]:
         yield relative
 
 
-def check_loom_package(root: Path, *, snapshot: Path | None = None) -> None:
-    """Validate a snapshotted or patched package's documents before serving it.
+@dataclass(frozen=True)
+class LoomDocuments:
+    """The package as declared, before the server selects a preset and applies any overrides."""
+
+    card: dict[str, Any]
+    deployment: dict[str, Any] | None
+
+
+def read_loom_document(document: Path) -> dict[str, Any]:
+    """Read a top-level JSON object without following a link written by a specialist."""
+    try:
+        fd = os.open(document, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise UserTreeError(f"not a regular Loom document: {document}")
+            data = json.load(stream)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise UserTreeError(f"cannot read Loom document {document}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise UserTreeError(f"expected a JSON object in {document}")
+    return data
+
+
+def check_loom_package(root: Path, *, snapshot: Path | None = None) -> LoomDocuments:
+    """Validate a snapshotted or patched package's documents before serving it, and return them.
 
     Loom resolves paths from each document's directory. Both documents must use this package's files, never an
     absolute path to the original model or a path out of the branch. Against the snapshot, a candidate may change only
@@ -98,7 +124,7 @@ def check_loom_package(root: Path, *, snapshot: Path | None = None) -> None:
     """
     card, deployment = _documents(root)
     if snapshot is None:
-        return
+        return LoomDocuments(card, deployment)
     base_card, base_deployment = _documents(snapshot)
     if (deployment is None) != (base_deployment is None):
         change = "removes" if deployment is None else "adds"
@@ -108,6 +134,7 @@ def check_loom_package(root: Path, *, snapshot: Path | None = None) -> None:
         _same_besides_tunables(_DEPLOYMENT, deployment, base_deployment)
     for where, section in _tunable_sections(card, deployment).items():
         _check_tunables(where, section, _tunable_sections(base_card, base_deployment)[where])
+    return LoomDocuments(card, deployment)
 
 
 def _documents(root: Path) -> tuple[dict, dict | None]:
@@ -192,10 +219,7 @@ def _integer_of_at_least(value: object, least: int) -> bool:
 
 
 def _document(path: Path) -> dict:
-    try:
-        data = read_json_strict(path, require_dict=True)
-    except (OSError, ValueError) as exc:
-        raise UserTreeError(f"cannot read Loom document {path}: {exc}") from exc
+    data = read_loom_document(path)
     if path.name == _DEPLOYMENT and _object(data, "model").get("path") not in (_CARD, f"./{_CARD}"):
         raise UserTreeError(f"{path} must name the package's model.json in model.path")
     if _BASE_DIRECTORY in data:

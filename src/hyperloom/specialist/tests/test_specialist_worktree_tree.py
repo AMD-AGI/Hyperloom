@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A framework run from the operator's own checkout, in the specialists' source base: laid out from the session's
-snapshot at the repository's top, held only where the base laid it, and checked by compiling alone."""
+"""Specialist worktrees of a session snapshot: compile a custom script or check a Loom package's documents."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -96,11 +96,14 @@ async def test_a_change_to_the_tree_is_compiled_not_imported_and_names_the_commi
     assert (change.upstream_repo, change.upstream_ref) == (REMOTE, user_tree.ref)
 
 
-async def test_a_loom_worktree_patch_replays_on_the_package_without_a_git_checkout(tmp_path, monkeypatch):
+@pytest.fixture
+async def loom_session(tmp_path, monkeypatch):
     package = tmp_path / "model"
     (package / "program").mkdir(parents=True)
     (package / "program/llm.loom").write_text("stock\n")
-    (package / "model.json").write_text('{"model":{"id":"demo"}}')
+    (package / "model.json").write_text(
+        '{"model":{"id":"demo"},"programs":{"source":{"libraries":["program/llm.loom"]}}}'
+    )
     tree = take_loom_snapshot(package, tmp_path / "snapshot", COMPONENT_LAYOUTS["loom"])
     monkeypatch.setenv(USER_TREE_ENV, str(tree.directory))
     image = "sha256:" + "a" * 64
@@ -112,20 +115,78 @@ async def test_a_loom_worktree_patch_replays_on_the_package_without_a_git_checko
     base.build(["loom"])
     register_worktree_tools(server, repo=repo, worktrees=lambda branch: base.worktree(branch, tmp_path / branch))
     await server.call("worktree_sync")
+    return server, tree, recipe, blobs
+
+
+async def test_loom_check_finds_broken_inputs_before_a_test(tmp_path, loom_session):
+    server, *_ = loom_session
+    root = tmp_path / "s1"
+    (root / "program/llm.loom").unlink()
+    with pytest.raises(ToolError, match="missing package-relative file.*llm.loom"):
+        await server.call("worktree_check", component="loom")
+    await server.call("worktree_sync")
+    (root / "deployment.json").write_text('{"model":{"path":"/original/model.json"}}')
+    with pytest.raises(ToolError, match="model.path"):
+        await server.call("worktree_check", component="loom")
+    (root / "model.json").write_text("{")
+    with pytest.raises(ToolError, match="cannot read Loom document.*model.json"):
+        await server.call("worktree_check", component="loom")
+
+
+async def test_loom_check_reads_no_linked_documents_and_needs_no_generator(tmp_path, loom_session):
+    server, tree, *_ = loom_session
+    root = tmp_path / "s1"
+    config = root / "llm_config.json"
+    config.write_text("not generator metadata")
+    assert (await server.call("worktree_check", component="loom"))["loom"]["generator_choices"] == {}
+    card = root / "model.json"
+    card.unlink()
+    card.symlink_to(tree.path / "model.json")
+    with pytest.raises(ToolError, match="cannot read Loom document.*model.json"):
+        await server.call("worktree_check", component="loom")
+
+
+async def test_loom_check_reports_declared_presets_and_prior_choices_not_a_guessed_launch(tmp_path, loom_session):
+    server, *_ = loom_session
+    root = tmp_path / "s1"
+    stock = await server.call("worktree_check", component="loom")
+    assert stock["loom"]["presets"] == {} and stock["loom"]["generator_choices"] == {}
+    assert "compiled" not in stock and "imported" not in stock
+    presets = {"chat": {"rows": 4, "draft_depth": 3}, "chat-r9700": {"rows": 64, "draft_depth": 0}}
+    card = {"model": {"id": "demo"}, "presets": {key: {"execution": value} for key, value in presets.items()}}
+    (root / "model.json").write_text(json.dumps(card))
+    deployment = {"name": "demo", "model": {"path": "model.json"}, "definition": {"pending_requests": 128}}
+    (root / "deployment.json").write_text(json.dumps(deployment))
+    choices = {"draft.gate.occ_min": 8, "draft.gate.warm_skip": False, "decode.gdn.state_dtype": "bf16"}
+    records = {key: {"value": value, "evidence": "untrusted text"} for key, value in choices.items()}
+    records["vision.patch_gemm"] = {"value": True}
+    config = {"drafter": {"occ_min": 0}, "resolved": {"choices": records}}
+    (root / "llm_config.json").write_text(json.dumps(config))
+    checked = await server.call("worktree_check", component="loom")
+    assert checked["loom"]["presets"] == presets
+    assert checked["loom"]["deployment_definition"] == deployment["definition"]
+    assert checked["loom"]["generator_choices"] == choices
+    assert "untrusted text" not in str(checked)
+    await server.call("worktree_sync")
+    assert await server.call("worktree_check", component="loom") == stock
+
+
+async def test_a_loom_worktree_patch_replays_on_the_package_without_a_git_checkout(tmp_path, loom_session):
+    server, tree, recipe, blobs = loom_session
     kernel = tmp_path / "s1/program/llm.loom"
     kernel.write_text("candidate\n")
     taken = await server.call("worktree_patch", component="loom")
     kernel.write_text("unsubmitted\n")
 
     delta = RecipeDelta.from_document(taken["delta"])
-    compiler = EnvironmentCompiler(blobs, image)
+    compiler = EnvironmentCompiler(blobs, recipe.base_image_digest)
     compiled = compiler.compile(recipe, delta)
     assert compiled.recipe.components[0].upstream_ref == tree.ref
     replay = compiler.compile(Recipe.from_document(compiled.recipe.to_document()), RecipeDelta())
     assert replay.roots == compiled.roots
     (entry,) = replay.roots[0].entries
     assert entry.path == "program/llm.loom" and blobs.get(entry.blob) == b"candidate\n"
-    assert (package / entry.path).read_text() == (tree.path / entry.path).read_text() == "stock\n"
+    assert (tree.origin / entry.path).read_text() == (tree.path / entry.path).read_text() == "stock\n"
 
 
 async def test_a_component_the_worktree_holds_no_source_of_is_refused_naming_the_ones_it_holds(

@@ -624,9 +624,16 @@ def test_the_role_tells_a_specialist_of_the_operator_s_checkout_the_component_it
 
 
 def test_a_loom_specialist_edits_the_package_not_the_installed_server():
-    prompt = role_prompt(WORKLOAD, server=RoleServer(components=("loom",), profiled=False))
+    server = RoleServer(components=("loom",))
+    prompt = role_prompt(WORKLOAD, server=server)
+    assert "HAL dispatches" in prompt and "a profile test is refused" not in prompt
+    assert "HAL dispatches" not in role_prompt(WORKLOAD)
     assert 'component "loom"' in prompt and "program/*.loom" in prompt and "model.json" in prompt
     assert "only Python takes effect" not in prompt
+    assert "generator_choices" in prompt and "deployment.json" in prompt
+    assert "occupancy gate" in prompt and "greedy answers" in prompt
+    assert "generator_choices" not in role_prompt(WORKLOAD, server=RoleServer(components=("custom",)))
+    assert "generator_choices" not in role_prompt(RoleWorkload(NAMED, source_changes=False), server=server)
 
 
 def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):

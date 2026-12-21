@@ -53,13 +53,14 @@ from hyperloom.common.outside_facts import (
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
+from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV, extra_args_env, hal_statistics_flag
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
+from hyperloom.measure.framework.loom_profile import collect_hal_statistics
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.phases import (
@@ -88,6 +89,7 @@ from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.launch.server_pins import write_server_pins
 from hyperloom.launch.frozen_base import freeze_base
+from inference_suite.argv import canonical_flag_name, flag_occurrences
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 
@@ -253,6 +255,12 @@ def _validate_profile(call: TestCall) -> None:
         raise TestCallRefused("a profile test does not run accuracy")
     point = _point(call.points[0])
     client_profiling = str(point.envs.get("PROFILE", "")).strip() == "1"
+    if flag := hal_statistics_flag(point.framework):
+        args = str(point.envs.get(extra_args_env(point.framework), ""))
+        enabled = dict(flag_occurrences(args)).get(canonical_flag_name(flag))
+        if point.torch_profiler or client_profiling or not is_truthy(enabled, default=False):
+            raise TestCallRefused(f"a HAL profile needs {flag}=true and no torch profiler")
+        return
     if not point.torch_profiler or not (client_profiling or point.agentx):
         raise TestCallRefused(
             f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX)"
@@ -665,7 +673,7 @@ def _model_of(call: TestCall) -> str:
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
     """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE:
+    if call.kind != _PROFILE or hal_statistics_flag(_point(call.points[0]).framework):
         return None
     prepared = second_tracer.prepare(call.points, os.environ)
     if isinstance(prepared, str):
@@ -728,7 +736,11 @@ def _gather_traces(run: Run) -> None:
     """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them."""
     destination = Path(run.call.output_dir) / PROFILE_DIR
     ok = [result for _, result in run.results if result.workspace and not is_failure(result)]
-    moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
+    point = _point(run.call.points[0])
+    if hal_statistics_flag(point.framework):
+        moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
+    else:
+        moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
     if ok and not moved:
         run.traceless = True
         run.notes.append("profile_no_trace: the profiled round left no trace file")

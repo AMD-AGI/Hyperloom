@@ -39,6 +39,7 @@ from hyperloom.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Wo
 from hyperloom_common.gpu_card import session_card
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from hyperloom.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
+from hyperloom.toolbox.tools.loom_hal import hal_digest
 from hyperloom.toolbox.tools.op_shares import MODULE_SHARES_KEY, with_op_shares
 
 TRACE_TOOL = "trace"
@@ -121,24 +122,30 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     started = time.monotonic()
     trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
     hints, workload = _workload(payload)
-    digest = analyse(trace_input, workload=workload, card=session_card())
+    card = session_card()
     out_dir = session_dir / "trace"
-    files = write_digest(digest, out_dir)
+    result = hal_digest(trace_input, out_dir, workload, card)
+    if result is None:
+        digest = analyse(trace_input, workload=workload, card=card)
+        files = write_digest(digest, out_dir)
+        result = {
+            "analysed_trace": str(digest.trace),
+            "capture_folder": str(digest.capture or ""),
+            "digest": files.markdown.read_text(encoding="utf-8"),
+            "digest_md_path": str(files.markdown),
+            "ops_csv_path": str(files.ops),
+            "trace_digest_path": str(files.summary),
+            "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
+            "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
+            **mix_fields(list(digest.wave), digest.mix, files.kernel_shares or out_dir / KERNEL_SHARES_FILE),
+            **tracer_fields(trace_input),
+        }
     return {
         "status": "ok",
         "tool": TRACE_TOOL,
         "trace_input": str(trace_input),
-        "analysed_trace": str(digest.trace),
-        "capture_folder": str(digest.capture or ""),
-        "digest": files.markdown.read_text(encoding="utf-8"),
-        "digest_md_path": str(files.markdown),
-        "ops_csv_path": str(files.ops),
-        "trace_digest_path": str(files.summary),
         "workload_hints": hints,
-        "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
-        "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
-        **mix_fields(list(digest.wave), digest.mix, files.kernel_shares or out_dir / KERNEL_SHARES_FILE),
-        **tracer_fields(trace_input),
+        **result,
         "duration_sec": round(time.monotonic() - started, _TIME_DIGITS),
     }
 
@@ -194,7 +201,7 @@ class TraceTool:
 
 
 def trace_tool() -> TraceTool:
-    """Digest a torch trace that already exists. Params: ``trace_input`` (a trace directory or file); ``commit_id`` (the
+    """Digest an existing torch trace or HAL profile. Params: ``trace_input`` (a trace directory or file); ``commit_id`` (the
     commit the trace was profiled on) and, when the trace came from a PROFILE test, ``profile_request_id``, which the
     pointer carries with the op shares."""
     return TraceTool()

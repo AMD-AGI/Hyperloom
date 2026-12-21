@@ -36,6 +36,7 @@ from hyperloom.scheduling.events import (
     HEAD_MOVED_DURING_PROFILE,
     BIG_GAIN_BARS,
     BOTTLENECK_SHIFT_PP,
+    PROFILE_AGGREGATE,
     PROFILE_EXISTS,
     PROFILE_UNAVAILABLE,
     PROFILED,
@@ -448,6 +449,23 @@ async def test_a_large_merge_profiles_the_integration_head_and_a_moved_bottlenec
     rows = _logged(log)
     assert [(row["kind"], row["reason"]) for row in rows[1:]] == [("profile", PROFILED), ("event", shifted.reason)]
     assert rows[1]["detail"]["request_id"] == request_id and rows[1]["detail"]["analysis"] == "succeeded"
+
+
+async def test_whole_server_dispatch_totals_are_a_digest_but_do_not_move_a_bottleneck(log, monkeypatch):
+    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
+    toolbox = _AnalysingToolbox(shares)
+    monkeypatch.setattr(toolbox, "tool_result", lambda job: {"dispatch_ms": 123.0})
+    events = _events(_Health(), log, toolbox, shares)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+    events.hand_over()
+    await _until(lambda: toolbox.analyses)
+    toolbox.status = JobStatus.SUCCEEDED
+    await _until(lambda: not events.profiling)
+    assert not await events.detect() and events.hand_over() == ()
+    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
+    assert profile["reason"] == PROFILE_AGGREGATE
+    assert profile["detail"]["dispatch_ms"] == 123.0 and "largest_op" not in profile["detail"]
 
 
 async def test_a_profile_whose_analysis_left_no_shares_is_not_a_profile_the_head_has(log: Path) -> None:

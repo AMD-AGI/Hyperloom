@@ -19,8 +19,11 @@ from typing import Any, TypeVar
 from hyperloom.contracts.recipe import ComponentChange, RecipeDelta
 from hyperloom.mcp.server import CallContext, InvalidParamsError, McpServer, ToolError
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
+from hyperloom.frameworks.framework_registry import serves_model_package
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
+from hyperloom.measure.user_tree import UserTreeError
 from hyperloom.contracts.repo import ExperimentRepo
+from hyperloom.specialist.loom import check_loom_worktree
 from hyperloom.specialist.precheck import CheckFailed, check_change, compile_change
 from hyperloom.specialist.worktree import BranchWorktree, component_upstream
 
@@ -90,7 +93,10 @@ def register_worktree_tools(
     )
     server.register(
         "worktree_check",
-        description="Check your worktree's change to one component: its files compile and the package imports with it.",
+        description=(
+            "Check a worktree on CPU: compile changed Python and import installed packages, or validate Loom package "
+            "references and list declared presets and generator choices. Only a server test compiles Loom programs."
+        ),
         schema=_PATCH,
         handler=_check(worktrees),
     )
@@ -128,13 +134,16 @@ def _check(worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], An
             )
         try:
             if layout.source_base == TREE_BASE:
+                if serves_model_package(component):
+                    facts = await asyncio.to_thread(_holding, worktree, lambda: check_loom_worktree(worktree.path))
+                    return {"component": component, "loom": facts}
                 compiled = await asyncio.to_thread(_holding, worktree, lambda: compile_change(worktree, component))
                 return {"component": component, "compiled": compiled}
             package = locate_source(layout)
             compiled = await asyncio.to_thread(
                 _holding, worktree, lambda: check_change(worktree, component, layout, package)
             )
-        except (CheckFailed, UnsupportedComponentError) as error:
+        except (CheckFailed, UnsupportedComponentError, UserTreeError) as error:
             raise ToolError(str(error)) from error
         return {"component": component, "compiled": compiled, "imported": layout.import_name}
 

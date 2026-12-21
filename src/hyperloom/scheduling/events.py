@@ -73,6 +73,7 @@ ANALYSIS_POLL_SECONDS = 5.0
 PROFILE_UNAVAILABLE = "profile not available on this backend"
 HEAD_MOVED_DURING_PROFILE = "integration head moved during profiling"
 PROFILED = "integration head profiled"
+PROFILE_AGGREGATE = "integration head profiled, whole-session dispatch totals only"
 #: The PROFILE test ran, and its analysis left no op shares of that commit behind: nothing a refill can be focused on
 #: and nothing to compare a bottleneck against, so it is not a profile the head has.
 PROFILE_NOT_ANALYSED = "integration head profiled, its trace not analysed"
@@ -369,7 +370,11 @@ class IntegrationProfiler:
         shares = await self._profile_shares(request_id)
         detail.update(job_id=job, analysis=self._toolbox.tool_status(job).value)
         if shares is None:
-            error_class = str(self._toolbox.tool_result(job).get("error_class") or "")
+            result = self._toolbox.tool_result(job)
+            if self._toolbox.tool_status(job) is JobStatus.SUCCEEDED and "dispatch_ms" in result:
+                detail.update(dispatch_ms=result["dispatch_ms"])
+                return ProfileOutcome(PROFILE_AGGREGATE, detail)
+            error_class = str(result.get("error_class") or "")
             detail.update(error_class=error_class)
             if error_class in UNUSABLE_TRACE_CLASSES:
                 return ProfileOutcome(TRACE_UNUSABLE, detail, available=False)
@@ -529,6 +534,7 @@ __all__ = [
     "BIG_GAIN_BARS",
     "BOTTLENECK_SHIFT_PP",
     "PROFILED",
+    "PROFILE_AGGREGATE",
     "PROFILE_NOT_ANALYSED",
     "PROFILE_EXISTS",
     "PROFILE_UNAVAILABLE",

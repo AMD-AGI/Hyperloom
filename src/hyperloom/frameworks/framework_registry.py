@@ -38,6 +38,8 @@ class FrameworkSpec:
     seed_flag: str | None = None
     # Server flags that select the workload and must stay at the base launch's value, including unset.
     pinned_server_args: tuple[str, ...] = ()
+    # A profile-only server option that prints HAL dispatch timings at shutdown, without a torch client.
+    hal_statistics_flag: str | None = None
 
 
 SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
@@ -114,6 +116,7 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         repo_url="https://github.com/ROCm/hrx-system.git",
         source_root=None,
         pinned_server_args=("preset",),
+        hal_statistics_flag="--print_device_statistics",
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
@@ -218,6 +221,11 @@ def torch_profiled(framework: str | None) -> bool:
     """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
     command = _facts(_spec_or_default(framework)).server_command
     return command is None or not command.native
+
+
+def hal_statistics_flag(framework: str | None) -> str | None:
+    """The HAL statistics switch for a native profile, absent for servers without one."""
+    return _spec_or_default(framework).hal_statistics_flag
 
 
 def shipped_config_name(kind: str, framework: str) -> str:
