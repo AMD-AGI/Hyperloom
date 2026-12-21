@@ -482,8 +482,9 @@ def run_end(
     last recorded anything.
 
     A stop or a report of an earlier leg stays on disk while a resumed leg runs, so only those after the newest
-    scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
-    nothing. A session that records no scheduler has ended once its report is written.
+    scheduler's start end the run, as that scheduler's end does. Those end it too when the scheduler cannot be answered
+    from here, as one in another environment, which ends nothing else; a damaged pid file names no newest scheduler and
+    ends nothing. A session that records no scheduler has ended once its report is written.
 
     *tests* requested after the stop or the report, by the concurrency sweep after the close or a ``conc-sweep``
     started from a second process (which records no scheduler), still belong to the run: while the scheduler runs, one
@@ -493,10 +494,9 @@ def run_end(
     closed = float(report["closed_at"]) if report is not None else None
     if scheduler is None:
         return None if closed is None else _recorded_end(closed, tests)
-    if scheduler.state not in (SchedulerState.RUNNING, SchedulerState.ENDED):
-        return None
     started = scheduler.started_at
-    assert started is not None  # nosec B101 - only a damaged pid file gives no start, and its state is unknown
+    if started is None:
+        return None
     after = [t for t in (stopped_at(decisions), closed) if t is not None and t > started]
     if after:
         recorded = max(after)

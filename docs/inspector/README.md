@@ -91,7 +91,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     `ended, time not recorded (last activity <time>)`: the session's latest decision, judge call or blackboard entry,
     or the scheduler's start if that is later; `still running`, also while the scheduler runs and a test requested
     after its stop or report (the concurrency sweep after CLOSE) is in flight; or `cannot tell` while the scheduler's
-    state is unknown. The timeline marks only a recorded end.
+    state is unknown and no stop or report was recorded after its start (one that was ends the run, as for a scheduler
+    that ended). The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
     specialists that ran at once).

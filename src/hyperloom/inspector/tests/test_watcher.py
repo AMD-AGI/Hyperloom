@@ -387,8 +387,8 @@ LATE = "late"
 
 def _close_then_request_late(session: Path, scheduler_pid: int) -> Writers:
     """Record a scheduler of *scheduler_pid* started now, close the report just after, and request :data:`LATE` just
-    after the close, as the concurrency sweep after the close or a leg started from a second process does. The writers
-    returned write on from there."""
+    after the close, as the concurrency sweep after the close or a ``conc-sweep`` started from a second process does.
+    The writers returned write on from there."""
     started = time.time()
     record_scheduler(session, scheduler_pid, started)
     layout = SessionLayout(session)
@@ -450,7 +450,7 @@ def test_a_test_requested_after_the_run_ended_stays_in_flight_and_its_bar_runs_t
     assert bar["end"] == replay["clock"]["now"]
 
 
-def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not_sampled(
+def test_a_scheduler_of_another_environment_ends_the_run_only_at_a_report_after_its_start_and_is_not_sampled(
     ran_session, tmp_path, monkeypatch
 ):
     session = copy_of(ran_session, tmp_path)
@@ -462,7 +462,11 @@ def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not
 
     run = watcher.snapshot()["run"]
     assert run["scheduler"] == {"started_at": closed_at - 0.5, "state": "unknown: other environment"}
-    assert run["end"] is None and watcher.streams[METRICS].items == []
+    assert run["end"] == {"at": closed_at, "recorded": True} and watcher.streams[METRICS].items == []
+
+    record_scheduler(session, os.getpid(), closed_at + 10, ANOTHER_POD)
+    watcher.poll()
+    assert watcher.snapshot()["run"]["end"] is None, "a leg with no stop or report after its start ends nothing"
 
 
 def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge_until_it_answers(ran_session, monkeypatch, caplog):
