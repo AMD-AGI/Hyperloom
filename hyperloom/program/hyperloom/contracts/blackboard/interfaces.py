@@ -138,7 +138,7 @@ class TestRecordSink(Protocol):
 
 
 class NodeHealth(Protocol):
-    """The toolbox's quarantine list, stored in the blackboard."""
+    """The cards the toolbox lost for good, and their return to service, stored in the blackboard."""
 
     async def record_quarantine(self, event: QuarantineEvent) -> None: ...
 

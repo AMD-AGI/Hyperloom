@@ -525,8 +525,7 @@ printed to stdout wrapped in `__FORGE_ROOFLINE_CEILING_RESULT__` sentinels.
 ## export-runs
 
 Writes the runs found under one or more directories as one JSON document,
-`{"runs": [...]}`. Nothing in this release collects the document: the
-Experience KB's collector, which read it, is removed. A run is a plain `forge-loop` run's
+`{"runs": [...]}`. A run is a plain `forge-loop` run's
 `forge_experiments/` directory, which holds `campaign_config.json` and
 `run_state.json`. A directory that never wrote those two files is not a run
 this export reports. Each candidate the run archived

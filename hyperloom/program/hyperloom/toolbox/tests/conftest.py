@@ -21,11 +21,8 @@ from hyperloom.measure.tests.gpu_free_host import (  # noqa: F401
     idle_card_list,
     machine_without_readable_gpus,
 )
-from hyperloom.measure.long_context.build import build_entry
-from hyperloom.measure.long_context.tests.support import encode
 from hyperloom.measure.tests.hosted_fixtures import Rig, freeze_session_base, make_rig
 from hyperloom.toolbox import hosted_executor
-from hyperloom.toolbox import long_context as long_context_module
 from hyperloom.toolbox.local_hosted import JIT_STORE_ENV
 from inference_suite import StagingError
 from inference_suite.contracts import NormalisedManifest
@@ -82,16 +79,3 @@ def rig(tmp_path: Path) -> Iterator[Rig]:
     yield made
     made.backend.close()
     made.provider.close()
-
-
-@pytest.fixture
-def builds(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """The lengths the toolbox staged a long-context set at, built with the test tokenizer in place of the model's."""
-    lengths: list[int] = []
-
-    def built(model_dir: Path, root: Path, *, length: int) -> object:
-        lengths.append(length)
-        return build_entry(model_dir, root, length=length, encode=encode)
-
-    monkeypatch.setattr(long_context_module, "build_entry", built)
-    return lengths

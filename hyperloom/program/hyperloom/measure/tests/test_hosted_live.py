@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the hosted backend keeps of the live output its runners report, and the log reading both sides share."""
+"""The number check of a runner's progress document, and the live log reading."""
 
 from __future__ import annotations
 
@@ -13,78 +13,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure import live_log
-from hyperloom.measure.hosted_live import LiveOutputs, finite_number
+from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.live_log import LINE_CHARS, _tail, clean_line, last_output, last_output_below
-
-
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def _document(line: str = "decode batch 8", age: float = 3.0, updated: float = 500.0) -> dict[str, object]:
-    return {"phase": "running", "updated_unix": updated, "last_log_age_sec": age, "last_line": line}
-
-
-def test_a_report_is_the_runners_age_plus_the_time_since_it_was_read() -> None:
-    clock = _Clock()
-    live = LiveOutputs(clock)
-    assert live.get("r1") is None, "nothing was reported yet"
-    live.note("r1", _document(age=3.0))
-    assert live.get("r1") == (3.0, "decode batch 8")
-    clock.now += 7.5
-    live.note("r1", _document(age=3.0))  # the same file read again: the runner has not refreshed it
-    assert live.get("r1") == (10.5, "decode batch 8"), "the time that passed since the first read still counts"
-    live.note("r1", _document(line="decode batch 9", age=1.0, updated=520.0))
-    assert live.get("r1") == (1.0, "decode batch 9"), "a refreshed file starts again from its own age"
-    clock.now += 2.0
-    assert live.get("r1") == (3.0, "decode batch 9")
-    assert live.get("r2") is None, "each test has its own"
-
-
-def test_the_line_is_cleaned_again_on_this_side_because_it_is_whatever_the_test_printed() -> None:
-    live = LiveOutputs(_Clock())
-    live.note("r1", _document(line="\x1b[31mERROR\x1b[0m\tbad\r\x07\n\nnext line\x00\n" + "y" * 1000 + "END"))
-    seconds, line = live.get("r1") or (None, "")
-    assert seconds == 3.0 and len(line) == LINE_CHARS and line.endswith("yyyEND")
-    assert "\x1b" not in line and "\x00" not in line
-
-
-@pytest.mark.parametrize(
-    "document",
-    [
-        None,
-        {},
-        {"phase": "running"},
-        {"last_line": "a line, but no age"},
-        {"last_log_age_sec": 3.0},
-        {"last_log_age_sec": "3", "last_line": "an age that is a string"},
-        {"last_log_age_sec": True, "last_line": "an age that is a bool"},
-        {"last_log_age_sec": -1.0, "last_line": "an age before the write"},
-        {"last_log_age_sec": math.nan, "last_line": "an age that is not a number"},
-        {"last_log_age_sec": math.inf, "last_line": "an age that never ends"},
-        {"last_log_age_sec": 10**400, "last_line": "an age no float can hold"},
-        {"last_log_age_sec": 3.0, "last_line": ["not", "text"]},
-    ],
-)
-def test_a_document_without_a_usable_live_line_changes_nothing(document: dict[str, object] | None) -> None:
-    live = LiveOutputs(_Clock())
-    live.note("r1", document)
-    assert live.get("r1") is None
-    live.note("r1", _document())
-    live.note("r1", document)
-    assert live.get("r1") == (3.0, "decode batch 8"), "and it does not take back what was reported"
-
-
-def test_a_test_that_is_over_reports_nothing_more() -> None:
-    live = LiveOutputs(_Clock())
-    live.note("r1", _document())
-    live.forget("r1")
-    live.forget("r1")
-    assert live.get("r1") is None
 
 
 @pytest.mark.parametrize(("value", "expected"), [(3, 3.0), (2.5, 2.5), (0, 0.0)])

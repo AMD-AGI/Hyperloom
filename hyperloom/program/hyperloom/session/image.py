@@ -6,7 +6,7 @@
 :func:`pin_local_image` pins it (:func:`~hyperloom.measure.pins.pin_session_image`): the image the launcher names, or,
 when it names none, the identity of this machine's software stack, which every later reader of the image then reads
 from the environment and every recipe of the session carries as its base image. The command line calls it for the
-commands that measure on this machine's cards and never for a hosted one, whose image its launcher must name.
+commands that measure on this machine's cards.
 
 A new session on a stack records the stack's facts in its toolbox directory once, as its directory is made
 (:func:`record_stack`), which is how the session tells, to its end, where its image was named (:func:`image_source`). A session taken up again -- ``run --resume``, ``final-only`` or ``conc-sweep`` -- is refused

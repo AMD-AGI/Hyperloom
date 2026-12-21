@@ -19,7 +19,7 @@ from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom_common.proctree import descendants, running
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.sandbox.reaper import ONE_REAP_SEC
 from hyperloom.contracts.fork import AdmissionStatus, ForkRequest

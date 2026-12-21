@@ -82,9 +82,9 @@ class _Server:
         self.unset: list[list[str]] = []
         self.files: list[set[str]] = []  # the listed tables that existed while the server ran
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
+    async def __call__(self, **kwargs: Any) -> VariantResult:
         config = yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text())
-        unset = list(kwargs["grid"][0].unset_envs)
+        unset = list(kwargs["variant"].unset_envs)
         env = {**os.environ, **{str(k): str(v) for k, v in server_environment(config).items()}}
         env = {k: v for k, v in env.items() if k not in unset}
         self.envs.append(env)
@@ -96,8 +96,8 @@ class _Server:
         self.act(env)
         workspace = self.tmp_path / "ws" / str(len(self.envs))
         workspace.mkdir(parents=True, exist_ok=True)
-        fields = {"extra_server_args": "", "extra_envs": {}, "status": "succeeded", "returncode": 0}
-        return [VariantResult(name="test", workspace=str(workspace), **fields)]
+        fields = {"status": "succeeded", "returncode": 0}
+        return VariantResult(name="test", workspace=str(workspace), **fields)
 
 
 @pytest.fixture

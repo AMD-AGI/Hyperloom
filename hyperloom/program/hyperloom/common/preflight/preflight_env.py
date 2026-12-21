@@ -32,9 +32,6 @@ _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
-    # Legacy: nothing reads these, but they are stripped if present.
-    "LLM_GATEWAY_KEY",
-    "SAFE_API_KEY",
 )
 
 _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
@@ -469,20 +466,20 @@ def _dotenv_not_private(env_file: Path) -> str | None:
     return None
 
 
-def _dotenv_credentials_elsewhere(env_file: Path, parsed: Mapping[str, str] | None = None) -> str | None:
+def _dotenv_credentials_elsewhere(env_file: Path, parsed: Mapping[str, str]) -> str | None:
     """Why the checkout's credentials are in the kernel-agent env file rather than in ``env_file``; None when it keeps them.
 
     Another account can write it (``_dotenv_not_private``), or it carries
     ``HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env``, which ``write_env_file`` leaves in a ``.env`` it kept them out
     of: its own writes turn a ``.env`` another account could write, in a private directory, into one of this
-    account's. The marker is looked for in the environment and in ``parsed``, the file's assignments, when given, so
+    account's. The marker is looked for in the environment and in ``parsed``, the file's assignments, so
     the answer is known before ``.env`` is loaded (load_dotenv_no_clobber looks in both too). A copy of
     ``runtime_env_dotenv_credentials_elsewhere`` in assets/runtime_env.sh, in the same words.
     """
     not_private = _dotenv_not_private(env_file)
     if not_private is not None:
         return f"another account can write it ({not_private})"
-    markers = (os.environ.get(_DOTENV_CREDENTIALS_MARKER), (parsed or {}).get(_DOTENV_CREDENTIALS_MARKER))
+    markers = (os.environ.get(_DOTENV_CREDENTIALS_MARKER), parsed.get(_DOTENV_CREDENTIALS_MARKER))
     if "kernel-agent-env" in markers:
         return f"it carries {_DOTENV_CREDENTIALS_MARKER}=kernel-agent-env"
     return None

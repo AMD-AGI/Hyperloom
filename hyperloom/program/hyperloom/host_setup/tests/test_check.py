@@ -12,8 +12,9 @@ from types import ModuleType
 
 import pytest
 
+from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common import kfd_topology
-from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
+from hyperloom.common.kfd_topology import GpuVram
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
 
 _TOTAL_MIB = 288 * 1024.0
@@ -115,7 +116,7 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
     monkeypatch.setattr(
         preflight,
         "_read_cmdline",
-        lambda pid: f"bash -c hyperloom-multibranch run  # pid {pid}",
+        lambda pid: f"bash -c hyperloom run  # pid {pid}",
     )
     assert [pid for pid, _ in preflight._find_stale_processes()] == ["12"]
 
@@ -125,13 +126,11 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
     [
         ("/venv/bin/python3 -m hyperloom check /m", False),
         ("/venv/bin/python3 /venv/bin/hyperloom check /m", False),
-        ("/venv/bin/python3 /venv/bin/hyperloom-multibranch run --model /m", True),
         ("/venv/bin/python3 /venv/bin/hyperloom run --model /m", True),
         ("/venv/bin/python3 -m hyperloom run --model /m", True),
-        ("/venv/bin/python3 -m hyperloom.cli.session hosted run", True),
+        ("/venv/bin/python3 -m hyperloom.cli.session run --model /m", True),
         ("/venv/bin/python3 -m hyperloom.specialist.agent_watch", True),
         ("/venv/bin/python3 /venv/bin/hyperloom review --session /sessions/s show", True),
-        ("/venv/bin/python3 /venv/bin/hyperloom-multibranch review --session /sessions/s show", True),
     ],
 )
 def test_stale_scan_matches_every_command_a_session_runs_as(
@@ -156,9 +155,9 @@ def test_idle_gpus_do_not_hide_a_multibranch_session(
     monkeypatch.setattr(preflight.os, "getpid", lambda: 11)
     monkeypatch.setattr(preflight, "_parent_pid", lambda pid: 1)
     monkeypatch.setattr(preflight.os, "listdir", lambda path: ["12"])
-    monkeypatch.setattr(preflight, "_read_cmdline", lambda pid: "/venv/bin/hyperloom-multibranch run --model /m")
+    monkeypatch.setattr(preflight, "_read_cmdline", lambda pid: "/venv/bin/hyperloom run --model /m")
     assert preflight.run_checks([str(model)]) == 2
-    assert "existing_process 12: /venv/bin/hyperloom-multibranch run --model /m" in capsys.readouterr().out
+    assert "existing_process 12: /venv/bin/hyperloom run --model /m" in capsys.readouterr().out
 
 
 def test_stale_scan_sees_an_atom_server(preflight: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import logging
 import sys
-import time
 import types
 from pathlib import Path
 from typing import Any
@@ -20,18 +19,15 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_ANTHROPIC_VERSION,
     LLMConfigError,
     achat_completion,
-    chat_completion,
     apply_reasoning_effort,
     build_http_timeout,
     claude_sdk_env_options,
-    get_anthropic_client,
     has_anthropic_side,
     has_openai_side,
     is_anthropic_only,
     is_openai_only,
     get_async_anthropic_client,
     get_async_openai_client,
-    get_openai_client,
     DEFAULT_CLAUDE_MODEL,
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
@@ -465,7 +461,7 @@ def test_claude_sdk_env_options_does_not_copy_openai_custom_headers():
     assert "ANTHROPIC_CUSTOM_HEADERS" not in opts["env"]
 
 
-# ---- client construction (get_openai_client / get_async_openai_client) ----
+# ---- client construction (get_async_openai_client) ----
 class _FakeSDKClient:
     """Stand-in for an ``openai`` SDK client class; records its kwargs."""
 
@@ -475,10 +471,6 @@ class _FakeSDKClient:
         self.kwargs = kwargs
 
 
-class _FakeSyncSDKClient(_FakeSDKClient):
-    kind = "OpenAI"
-
-
 class _FakeAsyncSDKClient(_FakeSDKClient):
     kind = "AsyncOpenAI"
 
@@ -486,21 +478,20 @@ class _FakeAsyncSDKClient(_FakeSDKClient):
 def _install_fake_openai_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the lazy ``import openai`` at recording stand-ins."""
     module = types.ModuleType("openai")
-    module.OpenAI = _FakeSyncSDKClient
     module.AsyncOpenAI = _FakeAsyncSDKClient
     monkeypatch.setitem(sys.modules, "openai", module)
 
 
-def test_get_openai_client_resolves_credentials_and_headers(monkeypatch):
+def test_get_async_openai_client_resolves_credentials_and_headers(monkeypatch):
     _install_fake_openai_sdk(monkeypatch)
-    client = get_openai_client(
+    client = get_async_openai_client(
         env={
             _OPENAI_KEY: "openai-token",
             "OPENAI_BASE_URL": "https://llm.example.invalid/Unified/v1",
             "OPENAI_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ak-header",
         }
     )
-    assert client.kind == "OpenAI"
+    assert client.kind == "AsyncOpenAI"
     assert client.kwargs == {
         "api_key": "openai-token",
         "base_url": "https://llm.example.invalid/Unified/v1",
@@ -526,15 +517,12 @@ def test_get_client_is_never_cached(monkeypatch):
     _install_fake_openai_sdk(monkeypatch)
     env = {_OPENAI_KEY: "tok"}
     assert get_async_openai_client(env=env) is not get_async_openai_client(env=env)
-    assert get_openai_client(env=env) is not get_openai_client(env=env)
 
 
 def test_get_client_raises_clearly_without_the_openai_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "openai", None)
     with pytest.raises(LLMConfigError, match="openai SDK not installed"):
         get_async_openai_client(env={_OPENAI_KEY: "tok"})
-    with pytest.raises(LLMConfigError, match="openai SDK not installed"):
-        get_openai_client(env={_OPENAI_KEY: "tok"})
 
 
 def test_get_client_requires_some_gateway_key(monkeypatch):
@@ -553,10 +541,6 @@ class _FakeHttpxClient:
         self.kwargs = kwargs
 
 
-class _FakeSyncHttpxClient(_FakeHttpxClient):
-    kind = "Client"
-
-
 class _FakeAsyncHttpxClient(_FakeHttpxClient):
     kind = "AsyncClient"
 
@@ -564,7 +548,6 @@ class _FakeAsyncHttpxClient(_FakeHttpxClient):
 def _install_fake_httpx(monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the lazy ``import httpx`` at recording stand-ins."""
     module = types.ModuleType("httpx")
-    module.Client = _FakeSyncHttpxClient
     module.AsyncClient = _FakeAsyncHttpxClient
     monkeypatch.setitem(sys.modules, "httpx", module)
 
@@ -573,12 +556,12 @@ _ANTHROPIC_KEY = "_".join(("ANTHROPIC", "API", "KEY"))
 _ANTHROPIC_TOKEN = "_".join(("ANTHROPIC", "AUTH", "TOKEN"))
 
 
-def test_get_anthropic_client_sets_auth_version_and_base_url(monkeypatch):
+def test_get_async_anthropic_client_sets_auth_version_and_base_url(monkeypatch):
     _install_fake_httpx(monkeypatch)
-    client = get_anthropic_client(
+    client = get_async_anthropic_client(
         env={_ANTHROPIC_KEY: "ak-anthropic", "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/Anthropic/"}
     )
-    assert client.kind == "Client"
+    assert client.kind == "AsyncClient"
     # The Anthropic base URL is used as-is; only the OpenAI side derives.
     assert client.kwargs["base_url"] == "https://llm-api.amd.com/Anthropic"
     assert client.kwargs["headers"]["x-api-key"] == "ak-anthropic"
@@ -593,16 +576,16 @@ def test_get_async_anthropic_client_defaults_the_public_base_url(monkeypatch):
     assert client.kwargs["base_url"] == DEFAULT_ANTHROPIC_BASE_URL
 
 
-def test_get_anthropic_client_falls_back_to_the_auth_token(monkeypatch):
+def test_get_async_anthropic_client_falls_back_to_the_auth_token(monkeypatch):
     _install_fake_httpx(monkeypatch)
-    client = get_anthropic_client(env={_ANTHROPIC_TOKEN: "gateway-token"})
+    client = get_async_anthropic_client(env={_ANTHROPIC_TOKEN: "gateway-token"})
     assert client.kwargs["headers"]["x-api-key"] == "gateway-token"
 
 
-def test_get_anthropic_client_merges_custom_gateway_headers(monkeypatch):
+def test_get_async_anthropic_client_merges_custom_gateway_headers(monkeypatch):
     """AMD's gateway requires ANTHROPIC_CUSTOM_HEADERS; dropping them is a regression."""
     _install_fake_httpx(monkeypatch)
-    client = get_anthropic_client(
+    client = get_async_anthropic_client(
         env={
             _ANTHROPIC_KEY: "ak-anthropic",
             "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}\nX-Team: hyperloom",
@@ -624,7 +607,7 @@ def test_hyperloom_own_clients_expand_only_the_allowlisted_header_references(mon
         "OPENAI_BASE_URL": "https://llm.example.invalid/v1",
         "OPENAI_CUSTOM_HEADERS": "X-Key: ${OPENAI_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
     }
-    anthropic_headers = get_anthropic_client(env=env).kwargs["headers"]
+    anthropic_headers = get_async_anthropic_client(env=env).kwargs["headers"]
     openai_headers = resolve_openai_client_config(env=env).default_headers
     for headers, key in ((anthropic_headers, "ak-anthropic"), (openai_headers, "openai-token")):
         assert (headers["X-Key"], headers["X-Other"]) == (key, "${GITHUB_TOKEN}")
@@ -633,36 +616,33 @@ def test_hyperloom_own_clients_expand_only_the_allowlisted_header_references(mon
 def test_custom_headers_can_override_the_api_version(monkeypatch):
     """Merged last on purpose: a gateway pinned to another version stays reachable."""
     _install_fake_httpx(monkeypatch)
-    client = get_anthropic_client(
+    client = get_async_anthropic_client(
         env={_ANTHROPIC_KEY: "ak-anthropic", "ANTHROPIC_CUSTOM_HEADERS": "anthropic-version: 2099-01-01"}
     )
     assert client.kwargs["headers"]["anthropic-version"] == "2099-01-01"
 
 
-def test_get_anthropic_client_timeout_plumbing(monkeypatch):
+def test_get_async_anthropic_client_timeout_plumbing(monkeypatch):
     _install_fake_httpx(monkeypatch)
-    assert "timeout" not in get_anthropic_client(env={_ANTHROPIC_KEY: "k"}).kwargs
+    assert "timeout" not in get_async_anthropic_client(env={_ANTHROPIC_KEY: "k"}).kwargs
     sentinel = object()
     assert get_async_anthropic_client(env={_ANTHROPIC_KEY: "k"}, timeout=sentinel).kwargs["timeout"] is sentinel
 
 
-def test_get_anthropic_client_is_never_cached(monkeypatch):
+def test_get_async_anthropic_client_is_never_cached(monkeypatch):
     _install_fake_httpx(monkeypatch)
     env = {_ANTHROPIC_KEY: "k"}
-    assert get_anthropic_client(env=env) is not get_anthropic_client(env=env)
     assert get_async_anthropic_client(env=env) is not get_async_anthropic_client(env=env)
 
 
-def test_get_anthropic_client_requires_a_key(monkeypatch):
+def test_get_async_anthropic_client_requires_a_key(monkeypatch):
     _install_fake_httpx(monkeypatch)
     with pytest.raises(LLMConfigError, match="ANTHROPIC_API_KEY"):
-        get_anthropic_client(env={"ANTHROPIC_BASE_URL": "https://api.anthropic.com"})
+        get_async_anthropic_client(env={"ANTHROPIC_BASE_URL": "https://api.anthropic.com"})
 
 
-def test_get_anthropic_client_raises_clearly_without_httpx(monkeypatch):
+def test_get_async_anthropic_client_raises_clearly_without_httpx(monkeypatch):
     monkeypatch.setitem(sys.modules, "httpx", None)
-    with pytest.raises(LLMConfigError, match="httpx not installed"):
-        get_anthropic_client(env={_ANTHROPIC_KEY: "k"})
     with pytest.raises(LLMConfigError, match="httpx not installed"):
         get_async_anthropic_client(env={_ANTHROPIC_KEY: "k"})
 
@@ -703,23 +683,11 @@ class _FakeAnthropicResponse:
         self.status_code = status_code
         self._content = text.encode() if status_code >= 400 else _events(body)
 
-    def read(self) -> bytes:
-        return self._content
-
     async def aread(self) -> bytes:
         return self._content
 
-    def iter_bytes(self) -> Any:
-        yield self._content
-
     async def aiter_bytes(self) -> Any:
         yield self._content
-
-    def __enter__(self) -> "_FakeAnthropicResponse":
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        return None
 
     async def __aenter__(self) -> "_FakeAnthropicResponse":
         return self
@@ -729,7 +697,7 @@ class _FakeAnthropicResponse:
 
 
 class _FakeAnthropicTransport:
-    """Records ``/v1/messages`` streams; the reply serves ``with`` and ``async with`` alike."""
+    """Records ``/v1/messages`` streams; the reply serves ``async with``."""
 
     def __init__(self, response: Any = None) -> None:
         self._response = response
@@ -832,27 +800,12 @@ def _record_dials(
 
 
 _GATEWAY_ENV = {_ANTHROPIC_KEY: "k", "ANTHROPIC_BASE_URL": "https://gw.invalid"}
-# A whole-call budget short enough that one connect timeout spends it, as a real one does when ``timeout`` is unset.
-_BUDGET_S = 0.05
-
-
-@pytest.mark.parametrize("proxy", [None, "http://proxy.invalid:8080"])
-def test_anthropic_messages_redials_a_connection_that_never_came_up(monkeypatch, proxy):
-    """``httpx`` re-dials only on its unproxied branch, so the re-dial sits here, above the route."""
-    httpx = pytest.importorskip("httpx")
-    _proxy_env(monkeypatch, proxy)
-    dials = _record_dials(monkeypatch, httpx, failures=llm_config.ANTHROPIC_CONNECT_RETRIES)
-    client = get_anthropic_client(env=_GATEWAY_ENV)
-    # The proxied client routes through its env-configured mount; the direct one has none.
-    assert bool(client._mounts) is (proxy is not None)
-    result = llm_config.anthropic_messages(client, model="claude")
-    assert result.text == "hello world"
-    assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proxy", [None, "http://proxy.invalid:8080"])
-async def test_aanthropic_messages_redials_the_same_way(monkeypatch, proxy):
+async def test_aanthropic_messages_redials_a_connection_that_never_came_up(monkeypatch, proxy):
+    """``httpx`` re-dials only on its unproxied branch, so the re-dial sits here, above the route."""
     httpx = pytest.importorskip("httpx")
     _proxy_env(monkeypatch, proxy)
     dials = _record_dials(monkeypatch, httpx, failures=llm_config.ANTHROPIC_CONNECT_RETRIES)
@@ -863,51 +816,25 @@ async def test_aanthropic_messages_redials_the_same_way(monkeypatch, proxy):
     assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
 
 
-def test_anthropic_messages_lets_the_last_connect_failure_through(monkeypatch):
+@pytest.mark.asyncio
+async def test_aanthropic_messages_lets_the_last_connect_failure_through(monkeypatch):
     httpx = pytest.importorskip("httpx")
     _proxy_env(monkeypatch, None)
     dials = _record_dials(monkeypatch, httpx, failures=llm_config.ANTHROPIC_CONNECT_RETRIES + 1)
     with pytest.raises(httpx.ConnectError):
-        llm_config.anthropic_messages(get_anthropic_client(env=_GATEWAY_ENV), model="claude")
+        await llm_config.aanthropic_messages(get_async_anthropic_client(env=_GATEWAY_ENV), model="claude")
     assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
 
 
-def test_anthropic_messages_never_redials_a_request_that_was_sent(monkeypatch):
+@pytest.mark.asyncio
+async def test_aanthropic_messages_never_redials_a_request_that_was_sent(monkeypatch):
     """A read timeout may have reached the model; replaying it would bill and run a second completion."""
     httpx = pytest.importorskip("httpx")
     _proxy_env(monkeypatch, None)
     dials = _record_dials(monkeypatch, httpx, failures=1, failure=httpx.ReadTimeout)
     with pytest.raises(httpx.ReadTimeout):
-        llm_config.anthropic_messages(get_anthropic_client(env=_GATEWAY_ENV), model="claude")
+        await llm_config.aanthropic_messages(get_async_anthropic_client(env=_GATEWAY_ENV), model="claude")
     assert len(dials) == 1
-
-
-def test_anthropic_messages_stops_redialling_at_its_deadline(monkeypatch):
-    """``timeout_s`` bounds the whole call: with ``timeout`` unset one connect timeout spends the budget, and a POST
-    sent after it would bill a completion the reader is already bound to drop."""
-    httpx = pytest.importorskip("httpx")
-    _proxy_env(monkeypatch, None)
-    dials: list[Any] = []
-
-    def handle_request(self: Any, request: Any) -> Any:
-        dials.append(request)
-        time.sleep(_BUDGET_S)
-        raise httpx.ConnectTimeout("connect timed out", request=request)
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
-    started = time.monotonic()
-    with pytest.raises(httpx.ConnectTimeout):
-        llm_config.anthropic_messages(
-            get_anthropic_client(env=_GATEWAY_ENV, timeout=_BUDGET_S),
-            model="claude",
-            messages=[],
-            max_tokens=16,
-            timeout_s=_BUDGET_S,
-        )
-    # The connect failure reaches the caller instead of a late dial, so no second POST goes out and the backoff
-    # never runs.
-    assert len(dials) == 1
-    assert time.monotonic() - started < llm_config._ANTHROPIC_CONNECT_BACKOFF_S
 
 
 # ---- build_http_timeout ----
@@ -975,55 +902,12 @@ async def test_achat_completion_propagates_transport_errors():
         await achat_completion(_StubClient(RuntimeError("gateway down")), model="m")
 
 
-# ---- chat_completion ----
-class _SyncStubCompletions:
-    def __init__(self, outcome: Any) -> None:
-        self._outcome = outcome
-        self.calls: list[dict[str, Any]] = []
-
-    def create(self, **params: Any) -> Any:
-        self.calls.append(params)
-        if isinstance(self._outcome, BaseException):
-            raise self._outcome
-        return self._outcome
-
-
-class _SyncStubClient:
-    def __init__(self, outcome: Any) -> None:
-        self.completions = _SyncStubCompletions(outcome)
-        self.chat = types.SimpleNamespace(completions=self.completions)
-
-
-def test_chat_completion_flattens_choice_and_keeps_usage_verbatim():
-    usage = types.SimpleNamespace(prompt_tokens=11, completion_tokens=7)
-    choice = types.SimpleNamespace(message=types.SimpleNamespace(content="hello"), finish_reason="stop")
-    client = _SyncStubClient(types.SimpleNamespace(choices=[choice], usage=usage))
-    result = chat_completion(client, model="m", messages=[])
-    assert (result.text, result.finish_reason) == ("hello", "stop")
-    assert result.usage is usage
-    assert client.completions.calls == [{"model": "m", "messages": []}]
-
-
-def test_chat_completion_tolerates_missing_content_finish_and_usage():
-    choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None))
-    client = _SyncStubClient(types.SimpleNamespace(choices=[choice]))
-    result = chat_completion(client, model="m")
-    assert result.text == ""
-    assert result.finish_reason is None
-    assert result.usage is None
-
-
-def test_chat_completion_propagates_transport_errors():
-    """A dead gateway must reach the caller that tags it with role context."""
-    with pytest.raises(RuntimeError, match="gateway down"):
-        chat_completion(_SyncStubClient(RuntimeError("gateway down")), model="m")
-
-
-def test_chat_completion_does_not_request_a_stream():
+@pytest.mark.asyncio
+async def test_achat_completion_does_not_request_a_stream():
     """The non-streaming entry point must not turn into a streamed request."""
     choice = types.SimpleNamespace(message=types.SimpleNamespace(content="x"))
-    client = _SyncStubClient(types.SimpleNamespace(choices=[choice]))
-    chat_completion(client, model="m", messages=[])
+    client = _StubClient(types.SimpleNamespace(choices=[choice]))
+    await achat_completion(client, model="m", messages=[])
     assert "stream" not in client.completions.calls[0]
 
 

@@ -8,21 +8,20 @@ commit the window names -- the root, or the Recipe KB champion PRELUDE replayed 
 batch; the opening judge call sizes that batch into the slots those branches leave. Gains are still measured from the
 root, which the window names apart.
 
-The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it ends EXPLORE sooner when the window's ``final_cap`` now says so,
-hands the toolbox the quota again, which takes a stopped branch
+The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it hands the toolbox the quota again, which takes a stopped branch
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
 whose specialist gave up, once no candidate of theirs waits for its confirm, in a session of several map rounds keeps
 the next round's slots or opens that round (:mod:`~hyperloom.scheduling.map_rounds`), moves the forks and repairs queued on the
 fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
-every judge interval asks the judge and applies what it decided. A slot the judge's stops free
+every :data:`JUDGE_INTERVAL_SECONDS` asks the judge and applies what it decided. A slot the judge's stops free
 goes to the queued requests first and only then to the branches the judge opens. The judge is asked at once, not at its
 next interval, when the scheduler itself frees a slot: a repair branch stopped at its time limit, a branch whose
 specialist gave up, a fork the gate did not land, or an admitted fork or repair that failed to start; and when an event
 changes what the branches are worth: a merge that moved the integration head by a large gain, the bottleneck of the
-profile taken of the integration head after such a merge moving, or a quarantined measurement node. A branch the
-judge opens after the opening batch starts from the integration head, briefed on a focus; in a session that plays a
-playbook, one opens while the open areas leave no op open only on a focus the judge names. The judge reads the
-frontier-scored progress, how similar archived sessions went, which running branches made much the same change, the
+profile taken of the integration head after such a merge moving, or cards of a measurement node recorded as lost. A
+branch the judge opens after the opening batch starts from the integration head, briefed on a focus; one opens while
+the open areas leave no op open only on a focus the judge names. The judge reads the frontier-scored progress with each
+branch's stall evidence, how similar archived sessions went, what each running branch changed on its own, the
 events since its last call, how far each branch lies behind the integration head, which branches lead it while their
 commits fail to merge, whether a profile of the integration head runs, the GPU hours (tests' GPU time plus card
 time any lease holds) and the LLM dollars the specialists and the scheduler itself spent so far, and what is known
@@ -37,7 +36,7 @@ stops and its tests are withdrawn, so their cards are free. Then the integrator 
 back those still at their first reading; a merge whose first reading the rule gate already judged a gain, and whose
 confirm is queued or running, gets the time of one test for that confirm to end (:func:`confirm_seconds`), else it is
 named in a warning. A round with a merge whose test ended in that time still runs its regression set and lands that
-merge, up to a tick short of the session's deadline, the caller's cap or the hand-off of the leg the session runs in
+merge, up to a tick short of the session's deadline or the hand-off of the leg the session runs in
 (:func:`waits_end`), so FINAL reads that gain, and its merge tests
 still running by then are taken back. Then that task is cancelled and
 the integrator abandons its round, so the integration head the FINAL candidates are read from no longer moves and no
@@ -49,7 +48,7 @@ ends at a tick as well once the toolbox has fewer usable cards than one test nee
 
 A session that runs in a leg, one scheduler job of several, is told when that leg hands it over
 (:attr:`ExploreWindow.hand_off`). EXPLORE then ends no later than that time, and when it is the bound EXPLORE ended at,
-before the session's own end and a caller's cap, EXPLORE ends for the leg's time: no merge is waited for, FINAL does
+before the session's own end, EXPLORE ends for the leg's time: no merge is waited for, FINAL does
 not run in this leg, and the session's next leg takes it up. An EXPLORE that ended sooner, for a reason of its own,
 waits for a merge no later than that time either (:func:`waits_end`): the session is not cut by its leg while
 EXPLORE runs, so EXPLORE itself must be over by then. A session told no hand-off time ends EXPLORE as above.
@@ -61,9 +60,8 @@ import asyncio
 import contextlib
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -74,7 +72,6 @@ from hyperloom.contracts.blackboard.records import BranchProgress, BlackboardSna
 from hyperloom.contracts.toolbox import Toolbox
 from hyperloom.blackboard.rsi.frontier import FrontierScoring, probation_event
 from hyperloom.blackboard.rsi.open_areas import OpenAreas
-from hyperloom.blackboard.rsi.playbook import PlaybookPlay
 from hyperloom.blackboard.rsi.history import judge_history
 from hyperloom.blackboard.rsi.open_areas import judge_open_areas
 from hyperloom.blackboard.rsi.stranded import stranded_leads
@@ -91,10 +88,7 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.events import SessionEvents, behind_integration_pct
 from hyperloom.scheduling.integrator import Integrator
 from hyperloom.scheduling.judge import (
-    ENVELOPE_HOLDS,
-    GRACE_KEY,
     HoldReason,
-    HoldRules,
     Judge,
     JudgeDecision,
     JudgeView,
@@ -103,16 +97,14 @@ from hyperloom.scheduling.judge import (
     held_branches,
     hold_decision,
     queued_intents,
-    session_grace,
 )
 from hyperloom.scheduling.map_rounds import MapRounds, RoundKeeper
-from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.placement import HOME
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, specialist_open
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, Workload
 from hyperloom.scheduling.settle import failure_text, settled
-from hyperloom.scheduling.similarity import BranchSimilarity
+from hyperloom.scheduling.similarity import OwnChanges
 from hyperloom.scheduling.stops import SessionStopper, SessionStopReason
 from hyperloom.scheduling.widening import Widening, refill_focus
 
@@ -123,10 +115,11 @@ logger = logging.getLogger(__name__)
 
 #: How often the loop starts admitted forks and repairs and checks the deadline; the judge runs on its own, longer interval.
 EXPLORE_TICK_SECONDS = 5.0
+#: How often EXPLORE asks the judge when nothing has it asked at once.
+JUDGE_INTERVAL_SECONDS = 600.0
 OPEN_CUT_REASON = "branch slots taken"
 FORK_NOT_LANDED = "the rule gate did not land the fork"
-PLAYBOOK_FALLBACK_REASON = "the challenger playbook broke the safety envelope; the champion plays from now on"
-PLAYBOOK_OPEN_CUT_REASON = "the playbook opens no more branches now"
+RULES_OPEN_CUT_REASON = "the scheduling rules open no more branches now"
 #: The ends of EXPLORE that leave a merge no confirm: the GPU hours EXPLORE has are used, no card is left to measure on,
 #: or the time of the leg the session runs in is used up, whose next leg offers the merge again.
 ENDS_WITHOUT_CONFIRM = frozenset(
@@ -158,10 +151,6 @@ def gave_up_reason(status: SpecialistStatus) -> str:
     return f"{GAVE_UP_AFTER_CRASHES} {status.crashes} crashes{lost}"
 
 
-async def _uncapped() -> float:
-    return math.inf
-
-
 @dataclass(frozen=True)
 class ExploreWindow:
     """The commit every gain is measured against, the commit the first branches start from, the clock times EXPLORE and the budget end at, the GPU seconds the session's tests and
@@ -172,9 +161,7 @@ class ExploreWindow:
 
     ``root_commit`` is the session's measurement anchor and nothing moves it. ``start_commit`` is where EXPLORE opens:
     the root, or the Recipe KB champion PRELUDE replayed onto it. ``test_seconds`` is how long one test of the
-    workload takes, the longest root test of the baseline. ``final_cap`` says, asked every tick, the
-    latest EXPLORE may now end at for FINAL to end inside a limit of the session's caller, which comes sooner as the
-    validation FINAL would run grows; ``explore_end`` moves to it when it is sooner. ``source_changes`` is the
+    workload takes, the longest root test of the baseline. ``source_changes`` is the
     session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``). ``rounds`` is
     how many map rounds the session's component agents run and what a further one takes
     (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more. ``hand_off`` is the clock time
@@ -195,7 +182,6 @@ class ExploreWindow:
     agents: tuple[str, ...]
     agent_plans: tuple[str, ...] = ()
     map_for: tuple[str, ...] = ()
-    final_cap: Callable[[], Awaitable[float]] = _uncapped
     source_changes: bool = True
     rounds: MapRounds = MapRounds()
     hand_off: float = math.inf
@@ -212,8 +198,7 @@ def in_leg(window: ExploreWindow) -> ExploreWindow:
 def clock_end(window: ExploreWindow) -> SessionStopReason:
     """Why EXPLORE is over once the clock reached ``window.explore_end``: the leg's time is used up when the leg's
     hand-off is the bound EXPLORE ended at, the session then being handed over and FINAL not run; else EXPLORE's own
-    time is, which the session's own end and a caller's cap both are. An end that is both is the leg's: the leg ends
-    now, whatever the session has left."""
+    time is. An end that is both is the leg's: the leg ends now, whatever the session has left."""
 
     leg = window.hand_off <= window.explore_end
     return SessionStopReason.LEG_TIME_EXHAUSTED if leg else SessionStopReason.TIME_EXHAUSTED
@@ -221,25 +206,21 @@ def clock_end(window: ExploreWindow) -> SessionStopReason:
 
 @dataclass(frozen=True)
 class Steering:
-    """How the judge steers EXPLORE: the judge, how often it is asked, the frontier-scored progress it reads, against
-    the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, which
-    running branches made much the same change, the events that have the judge asked at once, the specialist
+    """How the judge steers EXPLORE: the judge, the frontier-scored progress it reads, against
+    the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, what
+    each running branch changed on its own, the events that have the judge asked at once, the specialist
     lifecycle, which reports each running branch's specialist, the toolbox the native builds each branch's tests wait
     for are read from, the session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none),
-    and the scheduling playbook the session plays, ``None`` for a session that plays none, with the session's manifest
-    a fallback from it is recorded in, and the session's workload, which the judge's view carries."""
+    and the session's workload, which the judge's view carries."""
 
     judge: Judge
-    interval_seconds: float
     progress: FrontierScoring
     widening: Widening
-    similarity: BranchSimilarity
+    own_changes: OwnChanges
     events: SessionEvents
     specialists: SpecialistLifecycle
     toolbox: Toolbox
     dev_leases: DevLeases | None
-    play: PlaybookPlay | None
-    manifest: Path
     workload: Workload
 
 
@@ -251,24 +232,23 @@ def spent_gpu_seconds(progress: Iterable[BranchProgress]) -> float:
     return sum(row.gpu_seconds + row.held_card_seconds for row in progress)
 
 
-def waits_end(window: ExploreWindow, cap: float) -> float:
-    """The latest clock time a wait for a merge may end at once EXPLORE is over: the session's deadline, ``cap``, what
-    the window's :attr:`~ExploreWindow.final_cap` last said, or the hand-off of the leg the session runs in, whichever
-    comes first. The session's leg does not cut it while EXPLORE runs, so no wait of EXPLORE's may outlast the
-    hand-off."""
+def waits_end(window: ExploreWindow) -> float:
+    """The latest clock time a wait for a merge may end at once EXPLORE is over: the session's deadline or the
+    hand-off of the leg the session runs in, whichever comes first. The session's leg does not cut it while EXPLORE
+    runs, so no wait of EXPLORE's may outlast the hand-off."""
 
-    return min(window.session_deadline, cap, window.hand_off)
+    return min(window.session_deadline, window.hand_off)
 
 
-def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float, cap: float) -> float:
+def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float) -> float:
     """The clock seconds a round's merge tests waiting for their confirm get once EXPLORE ``ended`` at ``now``: one test
-    of the workload, or none where that test would end past :func:`waits_end` (the session's deadline, ``cap`` or the
-    leg's hand-off), or where EXPLORE ended out of GPU hours, of cards to measure on or of the leg's time.
+    of the workload, or none where that test would end past :func:`waits_end` (the session's deadline or the leg's
+    hand-off), or where EXPLORE ended out of GPU hours, of cards to measure on or of the leg's time.
 
     It bounds the merge tests only: a round with a merge whose test ended in it still runs its regression set and lands
     that merge, until one tick short of :func:`waits_end`, so FINAL still starts before the deadline."""
 
-    fits = now + window.test_seconds <= waits_end(window, cap)
+    fits = now + window.test_seconds <= waits_end(window)
     return window.test_seconds if fits and ended not in ENDS_WITHOUT_CONFIRM else 0.0
 
 
@@ -289,7 +269,6 @@ class Explorer:
         stopper: SessionStopper,
     ) -> None:
         self._stopper = stopper
-        self._cap = math.inf
         self._roster = context.roster
         self._branches = branches
         self._rounds = RoundKeeper(context, branches)
@@ -301,16 +280,13 @@ class Explorer:
         self._metric = steering.progress.policy.metric
         self._blackboard = context.blackboard
         self._decisions = context.decisions
-        self._interval = steering.interval_seconds
         self._clock = context.clock
         self._widening = steering.widening
-        self._similarity = steering.similarity
+        self._own_changes = steering.own_changes
         self._events = steering.events
         self._specialists = steering.specialists
         self._toolbox = steering.toolbox
         self._dev_leases = steering.dev_leases
-        self._play = steering.play
-        self._manifest = steering.manifest
         self._workload = steering.workload
         self._scored: tuple[BranchProgress, ...] = ()
         self._areas: OpenAreas | None = None
@@ -364,7 +340,7 @@ class Explorer:
                 await self._integrator.abandon()
 
     async def _wait_for_confirm(self, window: ExploreWindow, ended: SessionStopReason) -> None:
-        seconds = confirm_seconds(window, ended, self._clock.now(), self._cap)
+        seconds = confirm_seconds(window, ended, self._clock.now())
         if not seconds:
             return
         try:
@@ -380,7 +356,7 @@ class Explorer:
                 if not await self._integrator.withdraw_unfinished():
                     return
             # The round is in its regression set. A tick short: a session in EXPLORE at its deadline runs no FINAL.
-            latest = waits_end(window, self._cap) - EXPLORE_TICK_SECONDS
+            latest = waits_end(window) - EXPLORE_TICK_SECONDS
             with contextlib.suppress(asyncio.TimeoutError):
                 await self._clock.wait_for(self._integrator.finish_round(), latest - self._clock.now())
 
@@ -407,11 +383,8 @@ class Explorer:
                 await self._branches.open_map_branch(window.map_for, window.start_commit, window.explore_end)
 
     async def _steer(self, window: ExploreWindow, merging: asyncio.Future[None]) -> SessionStopReason:
-        next_judge = self._clock.now() + self._interval
+        next_judge = self._clock.now() + JUDGE_INTERVAL_SECONDS
         while (now := self._clock.now()) < window.explore_end:
-            window = await self._capped(window)
-            if now >= window.explore_end:
-                break
             if merging.done():
                 merging.result()
             if (spent := await self._budget_spent(window)) is not None:
@@ -427,23 +400,12 @@ class Explorer:
             if await self._events.detect() or freed:
                 next_judge = now
             if now >= next_judge and window.explore_end - now >= SPECIALIST_START_SECONDS:
-                next_judge = now + self._interval
+                next_judge = now + JUDGE_INTERVAL_SECONDS
                 decision = await self._ask(window, opening=False)
                 if decision is not None and await self._apply(decision, await self._refill(window)):
                     return SessionStopReason.JUDGE_STOPPED
             await self._clock.sleep(min(EXPLORE_TICK_SECONDS, window.explore_end - now))
         return clock_end(window)
-
-    async def _capped(self, window: ExploreWindow) -> ExploreWindow:
-        """``window``, ending no later than its :attr:`~ExploreWindow.final_cap` now says, which is kept; the branches'
-        deadlines come forward with it."""
-
-        cap = self._cap = await window.final_cap()
-        if cap >= window.explore_end:
-            return window
-        logger.info("EXPLORE ends sooner, at %.0f: the validation FINAL would run grew", cap)
-        self._branches.bring_deadlines_forward(cap)
-        return replace(window, explore_end=cap)
 
     async def _budget_spent(self, window: ExploreWindow) -> SessionStopReason | None:
         """The budget the session used up, if any: the GPU seconds EXPLORE has, tests' and leases' alike, then the
@@ -529,7 +491,7 @@ class Explorer:
             pending=self._desk.pending(),
             history=judge_history(snapshot, self._progress.history, self._metric),
             widening=await self._widening.signals(),
-            similar_to=await self._similarity.similar_to(snapshot.lineage),
+            own_change=await self._own_changes.of_running(snapshot.lineage),
             events=self._events.hand_over(),
             behind_integration_pct=behind_integration_pct(progress, integration_value, root.values, self._metric),
             stranded_leads=stranded_leads(snapshot, self._metric),
@@ -547,7 +509,7 @@ class Explorer:
             workload=self._workload,
             source_changes=window.source_changes,
         )
-        view = self._with_playbook(view, snapshot)
+        view = self._with_open_areas(view, snapshot)
         view = replace(view, agent_map=render_map(snapshot))
         try:
             decision = await self._clock.wait_for(self._judge.decide(view), window.explore_end - now)
@@ -558,18 +520,13 @@ class Explorer:
             self._decisions.record(Decision(DecisionKind.JUDGE_FAILED, "kept the status quo"))
         return decision
 
-    def _with_playbook(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
-        """``view`` with the playbook the session plays and where a new branch could open under it in what is left of
-        EXPLORE, kept for the round's opens; as it is for a session that plays none."""
+    def _with_open_areas(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
+        """``view`` with where a new branch could open in what is left of EXPLORE, kept for the round's opens."""
 
-        if self._play is None:
-            return view
-        left, playbook = view.explore_remaining_seconds, self._play.playbook
-        self._areas = judge_open_areas(
-            snapshot, self._progress.history, self._metric, seconds_left=left, playbook=playbook
-        )
+        left = view.explore_remaining_seconds
+        self._areas = judge_open_areas(snapshot, self._progress.history, self._metric, seconds_left=left)
         self._areas_profile = snapshot.op_shares.get(self._areas.profiled)
-        return replace(view, open_areas=self._areas.render(), playbook=self._play.render())
+        return replace(view, open_areas=self._areas.render())
 
     async def _specialist_states(self) -> dict[str, SpecialistStatus]:
         """What the specialist lifecycle reports of the specialist of every live specialist branch; a branch it does
@@ -586,27 +543,22 @@ class Explorer:
     async def _held(
         self, specialists: Mapping[str, SpecialistStatus], scored: Iterable[BranchProgress]
     ) -> dict[str, HoldReason]:
-        """The held branches (:func:`held_branches`), under the grace of the playbook the session plays
-        (:func:`session_grace`), with those its safety envelope keeps, read off the frontier ``scored`` rows of the
-        round, and those in line for a dev sandbox, each where a hold before it does not come first. A session that plays no playbook has the grace it always
-        had, and no envelope, as its rows carry no stall evidence."""
+        """The held branches (:func:`held_branches`), with those the safety envelope keeps, read off the frontier
+        ``scored`` rows of the round, and those in line for a dev sandbox, each where a hold before it does not come
+        first."""
 
         snapshot = await self._blackboard.snapshot()
-        rules = HoldRules(self._clock.now(), session_grace(self._play))
-        held = held_branches(self._roster.entries(), snapshot.progress, snapshot.records, specialists, rules)
+        now = self._clock.now()
+        held = held_branches(self._roster.entries(), snapshot.progress, snapshot.records, specialists, now)
         waiting = self._dev_leases.waiting() if self._dev_leases is not None else ()
         return {**dev_wait_holds(waiting, specialists), **envelope_holds(scored, specialists), **held}
 
     async def _record_probations(self, snapshot: BlackboardSnapshot, scored: Iterable[BranchProgress]) -> None:
         """Record each branch the round's stall evidence holds on probation under the stop rule the scoring read, the
-        blackboard keeping one a stall; nothing in a session that plays no playbook, whose rows carry no stall
-        evidence."""
+        blackboard keeping one a stall."""
 
-        if self._progress.stop_rule is None:
-            return
-        rule = self._progress.stop_rule()
         for row in scored:
-            event = probation_event(snapshot, row, rule)
+            event = probation_event(snapshot, row)
             if event is not None:
                 with contextlib.suppress(ConflictingWrite):
                     await self._blackboard.record_lineage(event)
@@ -639,13 +591,6 @@ class Explorer:
 
         held = await self._held(await self._specialist_states(), self._scored)
         decision = hold_decision(decision, held, self._roster.entries())
-        breaches = [
-            f"stop of {item.branch} refused for {item.reason.value}"
-            for item in decision.held
-            if item.reason in ENVELOPE_HOLDS
-        ]
-        if self._play is not None and self._play.fall_back(breaches):
-            await self._fell_back(self._play)
         self._decisions.record(
             Decision(
                 DecisionKind.JUDGE,
@@ -665,70 +610,32 @@ class Explorer:
         if decision.session_stop:
             return True
         self._desk.fill_free_slots()
-        focus = await self._focus(decision, start) if start.origin is BranchOrigin.REFILL else ()
-        await self._open_batch(self._playbook_room(decision.open_count, start, focus), start, focus)
+        areas = self._areas if start.origin is BranchOrigin.REFILL else None
+        focus = self._focus(decision, areas) if areas is not None else ()
+        await self._open_batch(self._rules_room(decision.open_count, areas, focus), start, focus)
         return False
 
-    def _playbook_room(self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...]) -> int:
-        """How many of the ``count`` branches the judge asks for the playbook the session plays lets open, a cut
-        recorded: no more specialist branches running at once than its ``max_open``, no refill once the round's open
-        areas found too little time left for a new branch's first commit, and while they leave no op open, no refill
-        but those briefed on a ``focus`` the judge named. The forks and repairs the rule gate asks for are not the
-        judge's opens."""
+    def _rules_room(self, count: int, areas: OpenAreas | None, focus: tuple[BranchFocus, ...]) -> int:
+        """How many of the ``count`` branches the judge asks for the scheduling rules let open, a cut recorded: no
+        refill once the round's open ``areas`` found too little time left for a new branch's first commit, and while
+        they leave no op open, no refill but those briefed on a ``focus`` the judge named; ``areas`` is ``None`` for the
+        opening batch, which they do not cut. The forks and repairs the rule gate asks for are not the judge's opens."""
 
-        if self._play is None or count <= 0:
+        if areas is None or count <= 0:
             return count
-        cap = self._play.playbook.numbers.max_open
-        room = count
-        if cap is not None:
-            entries = self._roster.entries()
-            running = sum(1 for entry in entries if entry.kind is BranchKind.SPECIALIST and entry.stop is None)
-            room = min(room, max(0, cap - running))
-        areas = self._areas if start.origin is BranchOrigin.REFILL else None
-        too_late, exhausted = areas is not None and areas.too_late, areas is not None and areas.exhausted
-        if too_late:
-            room = 0
-        elif exhausted:
-            room = min(room, len(focus))
+        room = 0 if areas.too_late else min(count, len(focus)) if areas.exhausted else count
         if room < count:
-            detail = {
-                "requested": count,
-                "opened": room,
-                "max_open": cap,
-                "too_late": too_late,
-                "no_open_area": exhausted,
-            }
-            self._decisions.record(Decision(DecisionKind.OPEN, PLAYBOOK_OPEN_CUT_REASON, detail=detail))
+            detail = {"requested": count, "opened": room, "too_late": areas.too_late, "no_open_area": areas.exhausted}
+            self._decisions.record(Decision(DecisionKind.OPEN, RULES_OPEN_CUT_REASON, detail=detail))
         return room
 
-    async def _fell_back(self, play: PlaybookPlay) -> None:
-        """Record that the challenger playbook broke the safety envelope and the champion plays from now on: in the
-        decisions, and with the champion's grace in a manifest fingerprint, which CLOSE reads the session's trial
-        from, and in the session's manifest."""
+    def _focus(self, decision: JudgeDecision, areas: OpenAreas) -> tuple[BranchFocus, ...]:
+        """The focus of each branch a refill opens after the opening batch: the profile op the judge named for it,
+        else the round's open ``areas`` in turn, and only the named ones while those areas leave no op open."""
 
-        detail = {"breach": play.breach, "playing": play.playbook.label}
-        self._decisions.record(Decision(DecisionKind.EVENT, PLAYBOOK_FALLBACK_REASON, detail=detail))
-        played = {**play.versions(), GRACE_KEY: str(session_grace(play))}
-        fingerprints = (await self._blackboard.snapshot()).fingerprints
-        if fingerprints:
-            latest = fingerprints[-1]
-            versions = {**latest.policy_versions, **played}
-            await self._blackboard.write_manifest_fingerprint(replace(latest, policy_versions=versions))
-        await asyncio.to_thread(_record_versions, self._manifest, played)
-
-    async def _focus(self, decision: JudgeDecision, start: BatchStart) -> tuple[BranchFocus, ...]:
-        """The focus of each branch opened from ``start`` after the opening batch: in a session that plays a playbook,
-        the profile op the judge named for it, else the round's open areas in turn, and only the named ones while
-        those areas leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
-
-        if self._areas is None:
-            focus = await self._events.focus_on(start.start_commit, decision.focus, decision.open_count)
-        else:
-            ranked = [item.op for item in self._areas.ops]
-            focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
-            if self._areas.exhausted:
-                return tuple(aim for aim in focus if aim.text)
-        return focus
+        ranked = [item.op for item in areas.ops]
+        focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
+        return tuple(aim for aim in focus if aim.text) if areas.exhausted else focus
 
     async def _open_batch(
         self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
@@ -761,17 +668,12 @@ def _hours_or_none(seconds: float) -> float | None:
     return None if seconds == math.inf else seconds / SECONDS_PER_HOUR
 
 
-def _record_versions(path: Path, versions: Mapping[str, str]) -> None:
-    manifest = read_manifest(path)
-    replace(manifest, policy_versions={**manifest.policy_versions, **versions}).write(path)
-
-
 __all__ = [
     "EXPLORE_TICK_SECONDS",
     "FORK_NOT_LANDED",
+    "JUDGE_INTERVAL_SECONDS",
     "OPEN_CUT_REASON",
-    "PLAYBOOK_FALLBACK_REASON",
-    "PLAYBOOK_OPEN_CUT_REASON",
+    "RULES_OPEN_CUT_REASON",
     "ExploreWindow",
     "Explorer",
     "Steering",

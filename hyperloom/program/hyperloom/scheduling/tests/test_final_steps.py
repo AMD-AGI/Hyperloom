@@ -56,7 +56,7 @@ def _final(bench: Bench) -> Path:
 
 def _selector(bench: Bench, node: str | None = FIRST) -> FinalSelector:
     checks = SessionChecks(bench.tests, bench.gate, bench.regression)
-    return FinalSelector(checks, WORKLOAD, 1, FinalRecords(_final(bench), node))
+    return FinalSelector(checks, WORKLOAD, FinalRecords(_final(bench), node))
 
 
 def _candidates(bench: Bench, state: str = STATE) -> FinalCandidates:

@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,6 @@ from inference_suite.staging import (
 )
 from inference_suite.tests import aiperf_source
 from inference_suite.tests.client_env_fakes import WHEELS, FakeClient
-from hyperloom.measure.runner.cache_layout import LockPin, lock_file, parse_lock
 
 _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
@@ -832,8 +832,32 @@ def test_the_lm_eval_pin_is_the_release_the_runner_extra_locks() -> None:
     assert f'"{LM_EVAL_REQUIREMENT}",' in pyproject
 
 
-def _locked_lm_eval(lock: Path) -> LockPin:
-    return next(pin for pin in parse_lock(lock.read_text()) if pin.name == "lm-eval")
+@dataclass(frozen=True)
+class _Pin:
+    """One ``name==version`` entry of a hash lock and the SHA-256 of every file it allows."""
+
+    name: str
+    version: str
+    hashes: frozenset[str]
+
+
+_PIN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)(?: \\)?")
+_HASH = re.compile(r"\s+--hash=sha256:(?P<digest>[0-9a-f]{64})(?: \\)?")
+
+
+def _parse_lock(text: str) -> list[_Pin]:
+    """The pins of a ``pip-compile --generate-hashes`` file, by their PEP 503 names."""
+    entries: list[tuple[str, str, set[str]]] = []
+    for line in text.splitlines():
+        if pin := _PIN.fullmatch(line):
+            entries.append((canonical_name(pin["name"]), pin["version"], set()))
+        elif (digest := _HASH.fullmatch(line)) and entries:
+            entries[-1][2].add(digest["digest"])
+    return [_Pin(name, version, frozenset(hashes)) for name, version, hashes in entries]
+
+
+def _locked_lm_eval(lock: Path) -> _Pin:
+    return next(pin for pin in _parse_lock(lock.read_text()) if pin.name == "lm-eval")
 
 
 def test_lm_eval_installs_from_a_requirement_file_pinning_its_whole_tree_with_hashes(
@@ -847,16 +871,16 @@ def test_lm_eval_installs_from_a_requirement_file_pinning_its_whole_tree_with_ha
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
     assert _lm_eval_installs(install) == [_lm_eval_install()]
     (requirement,) = install.requirements
-    pins = parse_lock(requirement)
+    pins = _parse_lock(requirement)
     assert all(pin.hashes for pin in pins)
     locked = next(pin for pin in pins if pin.name == "lm-eval")
     assert locked.version == LM_EVAL_VERSION and LM_EVAL_WHEEL_SHA256 in locked.hashes
 
 
 @pytest.mark.parametrize("python_version", ["3.10", "3.12", "3.14", f"{sys.version_info[0]}.{sys.version_info[1]}"])
-def test_the_runner_lock_is_the_one_the_sealed_runner_installs_on_that_python(python_version) -> None:
-    tree = _CHECKOUT
-    expected = tree / lock_file(tree, python_version)
+def test_the_runner_lock_of_a_python_is_its_own_where_one_is_shipped(python_version) -> None:
+    own = _SUITE / f"runner-cp{python_version.replace('.', '')}.lock"
+    expected = own if own.is_file() else _SUITE / "runner.lock"
 
     assert staging._runner_lock(python_version) == expected.resolve()
     assert _locked_lm_eval(expected).version == LM_EVAL_VERSION

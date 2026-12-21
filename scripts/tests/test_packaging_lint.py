@@ -97,7 +97,7 @@ def test_no_command_requirement_or_package_data_names_the_package_hyperloom_kb()
     """The tree holds no ``hyperloom_kb``: a line of ``pyproject.toml`` left behind for it is told here."""
     pyproject = _pyproject()
     project = pyproject["project"]
-    assert project["dependencies"] == []
+    assert not any(requirement.startswith("hyperloom-kb") for requirement in project["dependencies"])
     for name, requirements in project["optional-dependencies"].items():
         assert not any(requirement.startswith("hyperloom-kb") for requirement in requirements), name
     left = {

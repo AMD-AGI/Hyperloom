@@ -43,6 +43,400 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ---
 
+## Upgrading from 1.3.0
+
+This release removes features no session needs and narrows a few interfaces. A session is still resumed only by the
+release that wrote it, so finish in-flight sessions under 1.3.0 first (see
+[finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)).
+
+### Required: the hosted run and the E2B sandbox backend are removed
+
+Hyperloom measures on the cards of the machine it runs on. `hyperloom hosted run`, the campaign spec
+(`hyperloom.campaign-spec/v1`), the hosting layer (`start.sh`, `app_bootstrap.sh`, `scripts/hosted_app_image`), the
+E2B sandbox backend and the sealed runner's start-up are gone. Run sessions with `hyperloom run` on the machine whose
+cards they measure on.
+
+* `run --measurement` is no longer an option: its other value, `hosted`, went with the hosted run, and every session
+  measures as `local` did. Drop `--measurement local` from scripts; `run --measurement ...` is a usage error (exit 2).
+* A session an earlier release wrote, one it measured in a hosting platform's sandboxes included, has no hosted
+  restart to resume it, and `run --resume` refuses it, exit 2, as it refuses any session another tree wrote (`A
+  session is resumed only by the tree that wrote it`). Start a new session.
+* The `hosted` package extra is removed. `cryptography>=42`, which it carried and which a local session needs to
+  verify its tests' signed results, is not a dependency of the package itself: it comes with the `llm` extra, which
+  `install.sh`, the installer the `hyperloom-run` skill runs before each launch, installs with the interpreter that
+  runs the session. An install that does not run it must name `[llm]`. Its compiled binding is built for one Python,
+  so a copy in a `pip install --target` workspace filled by another Python's pip (the Docker route) would shadow the
+  session interpreter's own and fail to load.
+* `python -m hyperloom.measure.runner.cache_build` is removed.
+* The host input variables are no longer read: `HYPERLOOM_INPUT_FILE`, `HYPERLOOM_RUN_ID`, `HYPERLOOM_RUN_CREATED_AT`,
+  `HYPERLOOM_STATE_DIR`, `HYPERLOOM_EVENTS_DIR`, `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT`, `HYPERLOOM_MCP_TOKEN`,
+  `HYPERLOOM_SANDBOX_TEMPLATES`, `E2B_API_URL`, `E2B_SANDBOX_URL`, `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`,
+  `HYPERLOOM_SANDBOX_KEY_DEV`, `HYPERLOOM_SANDBOX_KEY_SUBRUN`, `HYPERLOOM_SANDBOX_METADATA`, `HYPERLOOM_GRANT_LIMITS`,
+  `HYPERLOOM_SOURCE_REPO`, `HYPERLOOM_SOURCE_SHA`, `HYPERLOOM_HOST_LAYER`, `HYPERLOOM_RUNNER_GPU_CARD`,
+  `HYPERLOOM_RUNNER_WHEEL_TARGET`, `HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256`, `HYPERLOOM_BOOTSTRAP_STARTED_UNIX` and
+  `HYPERLOOM_BOOTSTRAP_ENDED_UNIX`. A local session's runner is still started without each of them up to
+  `HYPERLOOM_SOURCE_SHA`; the last six reach it from the session's environment, and nothing reads them.
+* `session_breakdown.json` no longer carries `metadata.measurement_sandboxes` or `metadata.hosted_measurement`, which
+  only a hosted run wrote, and its `schema_version` stays `multibranch-2`: an explicit exception to the breakdown's
+  [stability guarantee](session-breakdown.md#stability-guarantee), which otherwise removes no documented field without a
+  new `schema_version`. The journal's `sent` line no longer carries `jit_offered`. A runner refused for a `csrc` patch
+  without `HYPERLOOM_JIT_CACHE` now says only that the variable is not set.
+
+Beyond the above, nothing changes for a local `hyperloom run`, `run --resume`, `final-only`, `conc-sweep` or
+`enablement`. The Python
+modules that leave are listed in [Python names removed or moved](#required-python-names-removed-or-moved).
+
+### Required: the Experience KB is removed
+
+A session reads and writes no Experience KB, and the workspace's service and its commands are gone.
+
+A workspace that had the Experience KB on no longer has:
+
+* **In a specialist's brief:** the tests of other sessions (the `prior` leads, and the lessons marked `prior` and
+  `to re-verify`) and past sessions' learnings read from the Experience KB. The learnings tool lists none of those
+  either.
+* **At CLOSE:** the publication of the session's tests and learnings.
+* **The service and its commands:** the workspace's own service, which `hyperloom-setup` deployed and a session
+  started; the commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`;
+  `python -m hyperloom.experience_kb_service`; and the `hyperloom-kb` skill. A script that calls one of them fails
+  (`command not found`, `No module named`), and Python that imports `hyperloom_kb` fails with `ImportError`.
+* **KernelForge's documents in it:** `hyperloom-kb-collect` with the `kernelforge-v1` mapping no longer collects
+  `kernelforge export-runs` documents. `kernelforge export-runs` itself, and Forge's own `--experience-kb`
+  (`KNOWLEDGE_STORE_MODE`), are unaffected.
+
+It keeps the RSI archive, the lesson pool with the session's own learnings, which the briefs and the learnings tool
+read as before, and the Recipe KB: PRELUDE's warm start and CLOSE's write-back.
+
+A reader of CLOSE's report meets no new name or value. The steps `experiences`, `learnings` and
+`multibranch_experiences` are still named, under `close.knowledge` in `MB-reports/session_breakdown.json` and
+`exports.knowledge` in `MB-reports/MB-report.json`, and in `MB-reports/MB-report.md`. Each says `disabled` with the
+reason `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did before.
+CLOSE no longer writes the three receipts beside them, `MB-reports/experience_kb_experiences.json`,
+`MB-reports/experience_kb_learnings.json` and `MB-reports/experience_kb_multibranch_experiences.json`, which 1.3.0 wrote
+for a session with no Experience KB configured too: a collector that reads them finds none.
+
+`HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` and `HYPERLOOM_KB_HOME` are no longer read. A session that finds
+`HYPERLOOM_KB_URL` set logs one WARNING, `HYPERLOOM_KB_URL is set and is no longer read`, and runs. Remove the three
+lines from `.env` and from launchers, and with them `LOCAL_KB_PLANNER_MODEL`, `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and
+`LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`, which only the Experience KB read. The data home a workspace stored
+(`$HYPERLOOM_KB_HOME`, or `experience-kb` under `USER_DATA_PATH`) is not read again. No option of a command changes.
+
+**Stop the service 1.3.0 left running.** In bare-metal mode `hyperloom-setup` started the workspace's service, and
+every 1.3.0 session launch started it when nothing served `HYPERLOOM_KB_URL` (in docker mode, inside the container, at
+the first launch). It runs detached from what started it, so it outlives the session and the upgrade, and nothing in
+this release stops it. Once no 1.3.0 session runs, on each host or container where sessions ran, find it with
+`pgrep -af '[h]yperloom_kb --home'`: its command line is `<python> -m hyperloom_kb --home <data home> --host 127.0.0.1
+--port <port>`, the port that of `HYPERLOOM_KB_URL`. Stop it with `kill <pid>`; on SIGTERM it finishes the requests
+in flight and exits. A removed container takes its service with it. The data home can be deleted once the service is
+stopped.
+
+### Required: `hyperloom-multibranch` and `--judge-interval-sec` are removed; one branch by default
+
+* **`hyperloom-multibranch` is no longer installed.** Replace `hyperloom-multibranch <command>` with
+  `hyperloom <command>`; a script that calls it fails with `command not found`. `hyperloom-multibranch run` opened four
+  branches by default: pass `--max-branches 4` to keep that.
+* **A session started as `hyperloom-multibranch` is no longer found.** `hyperloom check` and the process scan of the
+  `hyperloom-run` skill no longer match the session process of a 1.3.0 install started as `hyperloom-multibranch`;
+  they still match its specialist modules and its servers, so between two of its servers the check can pass while
+  the session runs. Finish or stop such sessions before running this release's `hyperloom check` on the machine.
+* **`--max-branches` defaults to 1 everywhere.** `hyperloom run` already opened one branch; `python -m
+  hyperloom.cli.session run` without `--max-branches` now opens one too, where it opened four. `hyperloom run` no
+  longer adds `--max-branches 1` to the command line it hands over: the session command's own default is 1.
+* **`--judge-interval-sec` is removed.** `run --judge-interval-sec ...` is a usage error (exit 2). The judge is asked
+  every 600 s, the former default, and at once when an event changes what the branches are worth. The interval is part
+  of the scheduling policy (`MB_JUDGE_INTERVAL_SECONDS`), so the `scheduling` version in a new session's
+  `policy_versions` changes.
+* **`--workload` alone chooses the workload kind.** `HYPERLOOM_AGENTX=1` no longer makes `agentx` the default of
+  `--workload`: the default is the kind a base launch record given as `--reference-script` was resolved for, else
+  `inferencex`. Give `--workload agentx`, and remove `HYPERLOOM_AGENTX` from the launching shell and from the
+  workspace `.env`, which the session loads before it checks. An environment whose `HYPERLOOM_AGENTX` contradicts the
+  workload is still refused (exit 2, `HYPERLOOM_AGENTX='1' contradicts --workload
+  inferencex, which alone chooses the workload kind`); `HYPERLOOM_AGENTX=1` beside `--workload agentx` still runs.
+
+### Required: every session plays the fixed scheduling rules; `run --playbook` is removed
+
+The self-improving scheduling playbook loop is gone: challenger playbooks, the LLM's playbook authoring at CLOSE, the
+trials and their scoring, and the scheduling replay. Every session plays the rules the H0 playbook held, fixed as
+constants, whether or not an RSI archive is configured.
+
+* `run --playbook auto|champion|challenger` is a usage error (exit 2): drop it from scripts and launchers.
+* A session that would have drawn a challenger (about half of those under the default `--playbook auto` while the pool
+  held a playbook on trial), and a session whose archive had crowned a champion other than H0, now plays H0. A session
+  that played H0 plays the same rules; their wording and placement in the judge's prompt change, so the `judge_prompt`
+  and `scheduling` versions in `policy_versions` change.
+* CLOSE makes no LLM call for a playbook and writes no playbook, nor a playbook's trial or standing. The `playbooks/`
+  folder beside an
+  RSI archive is no longer read or written and may be deleted.
+* `MB-reports/scheduling-replay.md` is no longer written; `session_breakdown.json` and `MB-report.json` no longer list
+  the `close.knowledge` steps `playbook`, `playbook_trial` and `scheduling_replay`; `policy_versions` no longer carries
+  `playbook`, `playbook_champion` or `playbook_fallback`.
+* A refill the rules cut is recorded as `the scheduling rules open no more branches now`, without the `max_open`
+  detail.
+
+A manifest that records `settings.playbook` or a playbook in `policy_versions` still decodes for `inspect` and the RSI
+archive.
+
+### Required: a model that relied on a launch patch keyed on its name needs `hyperloom enablement`
+
+The point renderer no longer patches a launch by the model's directory name. A baseline that relied on one of these
+patches now fails at boot on the images that needed it:
+
+| Model | Patch no longer applied | Fails where |
+|---|---|---|
+| Kimi K2.x (SGLang) | `SGLANG_ROCM_FUSED_DECODE_MLA=0` | TP8 on a gfx942 image whose fused decode-MLA RoPE kernel aborts in CUDA-graph capture |
+| MiMo-V2 | SGLang `--attention-backend triton`; vLLM `TRITON_ATTN` and `--hf-overrides {"architectures":["MiMoV2FlashForCausalLM"]}` | a gfx942 image whose default aiter attention aborts in CUDA-graph capture; a vLLM build that refuses the `MiMoV2ForCausalLM` architecture |
+| Qwen3.6-35B-A3B | `--trust-remote-code` | a recipe or `--reference-script` that omits the flag (the default table rows carry it) |
+| Kimi K2 with an unreadable `config.json` | `--trust-remote-code` | a recipe or launch file without the flag (the default table rows carry it) |
+
+Run `hyperloom enablement` for the model and image first and pass its `base_launch.json` as `--reference-script`, or
+put the setting in your launch file. The rules keyed on the GPU architecture (`SGLANG_USE_AITER_FP8_PER_TOKEN` for an
+SGLang FP8 per-channel checkpoint on gfx942, `--disable-overlap-schedule` for a Qwen3.5 hybrid on gfx1100/gfx1201)
+and the Kimi K2.5 remote-code check stay.
+
+### Required: the long-context check is removed
+
+No test runs the long-context check (long synthetic prompts asked of a candidate's own server after its rounds), and
+no candidate is refused or blocked for a long-context drop (`long_context_dropped`).
+
+* `HYPERLOOM_LONG_CONTEXT` is no longer read, and `python -m hyperloom.measure.long_context.build` no longer exists.
+  Prompt sets staged under the runner cache's `evalsets` directory can be deleted.
+* A test result no longer carries `long_context`, and a test request no longer takes `long_context_check`; a document
+  that holds either still reads.
+* A checked test's output directory no longer holds `long_context/outputs.json`, and its phases (`phases` of a test
+  result) no longer include `long_context`.
+* An autonomous branch's retraction lands when it carries the retraction attachment and its accuracy passes with the
+  rule's speed gates as its only refusals. It no longer has to force the long-context check, nor, under InferenceX,
+  run it to the end.
+* A published rule pack that still holds `short_prompt_check` and `short_prompt_touch` loads; the entries are not read.
+
+### Required: specialists read a test with `wait_test` alone
+
+The specialist MCP tools `poll_inbox` and `test_result` and the `upstream_pr_search` analysis tool are removed. A call
+to either tool is an unknown tool. A `start_analysis` call that names `upstream_pr_search` is refused before it runs,
+with a JSON-RPC invalid-params error that lists the analysis tools the session serves (`invalid arguments:
+arguments.tool must be one of ['trace', 'knob_tune']`, or `['trace']` where `knob_tune` is not served);
+`tool_not_allowed` comes only from a direct `toolbox.submit_analysis` call. An agent prompt or adapter of your own
+that calls them moves to:
+
+* **`wait_test`** for a test's state and result: it returns the document `test_result` returned (state, result,
+  judgement, conclusion) at once for a test that is over; for an unfinished one it returns that document as soon as
+  the result lands, or the test's progress after `wait_seconds` (held to 1 to 45 s, 45 s when omitted). In an AgentX
+  session the first wait on a test returns at once while a test of the branch would start now.
+* **The reply inbox block** every tool reply carries for what reaches the branch's inbox. A block lists at most 20
+  items and ends `... N more, listed in your next tool reply`; the next tool reply lists those first, before what
+  arrived since, again at most 20 with the rest counted, so nothing is lost.
+  It no longer points at `poll_inbox`.
+
+The session no longer reads `GITHUB_TOKEN` or `GH_TOKEN` and no longer logs whether it has one. A workspace `.env`
+that still sets either loads as before, without a warning; drop them from it unless something else there reads them.
+A test's runner and what it starts (the server, the benchmark, a native build) start without them, as without every
+variable named like a credential but `HF_TOKEN`. The commands of a confined agent sandbox start without them too; of
+the other credentials they get `HF_TOKEN`, and the agent CLI's and the LLM gateway's (`CLAUDE_CODE_OAUTH_TOKEN`,
+Bedrock's AWS ones and those named `ANTHROPIC_*` or `OPENAI_*`) unless `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`.
+Processes the session starts from its own environment, such as the commands of an agent sandbox that runs
+unconfined, still get them. A published rule pack that still holds `upstream_pr_repos` loads; the entry is not read.
+
+### Required: the offline RSI studies and the lessons command are removed
+
+* `python -m hyperloom.blackboard.rsi.studies` (all its subcommands) is removed and fails with `No module named`.
+* `python -m hyperloom.blackboard.rsi.lessons` (`list`, `show`, `revise`, `merge`, `retire`, `purge`) has no command
+  line any more, but the module stays: any command line of it, a `purge` with `--yes` included, prints nothing,
+  changes nothing and exits 0, where 1.3.0 ran the command or exited 2 on a usage error. A script that calls it
+  reports success while the pool stays as it was: remove the call. No command edits the lesson pool any more; to take
+  a lesson's text out of the pool, see
+  [Removing a pooled lesson's text by hand](#removing-a-pooled-lessons-text-by-hand).
+* `HYPERLOOM_RSI_AS_OF` and `HYPERLOOM_RSI_WRITE_ONLY` are no longer read: a session reads the whole archive
+  `HYPERLOOM_RSI_ARCHIVE` names. Remove them from `.env` and launchers.
+* In a session that reads an RSI archive, every branch is shown the direction menu: the control group (about a
+  quarter of the branches) that was shown none is gone.
+* CLOSE no longer asks an LLM to merge, rewrite or retire pooled lessons, and records no curator spend. The lesson
+  pool is kept by the specialists' own revisions and retirements and by the lessons' standings; a lesson sessions
+  keep contradicting is weighed down in retrieval and no longer proposed for retirement. A lesson purged earlier stays
+  gone.
+* CLOSE no longer writes `specialist-outcomes.md`, `<archive>/outcomes` or `<archive>/decisions`, a session no longer
+  logs the direction menus it shows to `menus.jsonl`, and `close.knowledge` in `session_breakdown.json` and the CLOSE
+  report no longer list `specialist_outcomes`, `judge_decisions` or `lesson_curation`.
+
+#### Removing a pooled lesson's text by hand
+
+`LessonPool.purge` went with the command, so a text that must not exist is taken out of the pool by hand: find the
+lesson's id, then do what the purge did, in its order. The pool is the `lessons` folder of the RSI archive
+(`HYPERLOOM_RSI_ARCHIVE`, else `rsi-archive` in the workspace). Do it while no session that names this archive runs, on
+any workspace that shares it: a session reads the pool as it runs and CLOSE writes to it.
+
+1. Find the lesson's id (`lsn-` and 12 hex digits). Each file under `lessons/revisions/` is one version of a lesson,
+   one line of JSON whose `record` holds `lesson_id` and `content`; `grep -l '<words of the text>'
+   lessons/revisions/*.json` finds the files that hold the text (non-ASCII characters are written as `\uXXXX`
+   escapes), and `lesson_id` in them names the lesson.
+2. Write the purge record first, as `lessons/purged/<lesson_id>.json`, one line:
+
+   ```text
+   {"format":"multibranch.rsi.lesson-purge.v1","record":{"author":"human:<your name>","lesson_id":"<lesson_id>","purged_at":<unix seconds>,"reason":"<why, without the text>"}}
+   ```
+
+   Make it readable by every account whose sessions read the archive. With it the pool holds the lesson as gone and
+   refuses any later revision of it. A session stopped before its CLOSE whose learning repeats the text still
+   publishes it, as a new lesson, when it is finished (`final-only`) or resumed: purge that lesson the same way.
+3. Delete every file under `lessons/revisions/` whose `lesson_id` is the lesson's (`grep -l
+   '"lesson_id":"<lesson_id>"' lessons/revisions/*.json`), and `lessons/retired/<lesson_id>.json` when it is there.
+
+The standings under `lessons/standings/` name the lesson by its id only and stay. As with the removed `purge`, this
+takes the text out of the pool only: the blackboard of the session the lesson came from keeps the learning it was
+made from.
+
+### Required: setup no longer applies the ROCm 7.2 profiler hotfix
+
+`hyperloom setup` leaves `/opt/rocm/lib` and `torch/lib` untouched, on bare metal and in a container alike: 1.3.0
+applied the hotfix in both, in a container only for an SGLang image. `hyperloom setup -- --verify-hotfix` is gone, and
+`HYPERLOOM_WHEEL_REPO`, `HYPERLOOM_WHEEL_TAG` and the `ROCM_PROFILER_HOTFIX_*` variables are no longer read. For working
+`torch.profiler` traces on ROCm 7.2, move to a later ROCm release with the profiler fix. Libraries an earlier setup
+installed (`*-hotfix` files, `.profiler_hotfix_backup*` directories) stay where they are. The bare-metal ATOM install
+and `install.sh`'s `rocprof-compute` step are unchanged.
+
+### Required: `hyperloom quantize` reports an agent's stop as `blocked`
+
+The command's options, its JSON keys (`status`, `quantized_model_dir`, `run_dir`, `assessment`), its statuses and its
+exit codes are unchanged. Each attempt is judged on the files it left, and the agent says how it ended in `blocked.md`
+or its eval result. What a reader of `assessment` sees changes:
+
+* `assessment.final` and `assessment.attempts` name an agent's stop `blocked`, and an unfinished attempt the old
+  classifier read by phase `unclassified_failure`. These outcome ids are no longer reported: `exec_oom`,
+  `export_crashed`, `checkpoint_aborted`, `upstream_change_required`, `exec_model_load_failed`,
+  `exec_calibration_data_missing`, `model_path_unreachable`, `validator_self_test_failed`, `intent_parse_failed`,
+  `quark_skill_unavailable`, `workspace_unwritable`, `analysis_artifact_invalid_or_missing`,
+  `plan_artifact_invalid_or_missing` and `nice_to_have_skipped`.
+* `assessment.notes` gains `attempt_<n>_raised:<error>`, `blocked:<reason>` and `not_retryable:<id>`; the
+  `auto_fail:*`, `auto_recover_unresolved:*` and `checkpoint_aborted_needs_prompt_change` notes are gone.
+* The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
+* An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
+
+### Required: Python names removed or moved
+
+Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a
+removed argument fails with `TypeError`, and one that reads a removed attribute with `AttributeError`:
+
+| Old | New |
+|---|---|
+| `hyperloom.hosted.mcp_server`, `hyperloom.hosted.schema_check` | `hyperloom.mcp.server`, `hyperloom.mcp.schema_check`; the names in them are unchanged, and the session's MCP service logs as `hyperloom.mcp.server` |
+| `hyperloom.hosted`, `hyperloom.sandbox.e2b`, `hyperloom.scheduling.hosted_run`, `.hosted_peers`, `hyperloom.toolbox.hosted_toolbox`, `.hosted_leases`, `hyperloom.measure.runner.bootstrap`, `.cache_build`, `hyperloom.measure.jit.serve` | removed |
+| `Session.run`, `Session.resume`, `Session.finish` with an explore cap or a restart flag; `cli.options.settings_from` with more than the parsed arguments | they take neither |
+| `hyperloom_kb`, `hyperloom.experience_kb_service`, `hyperloom.session.experience_kb`, `hyperloom.blackboard.knowledge.recall` | removed |
+| `hyperloom.contracts.long_context`, `hyperloom.measure.long_context`, `hyperloom.toolbox.long_context`, `hyperloom.toolbox.check_triggers` | removed |
+| `hyperloom.blackboard.rsi.playbook`, `.authoring`, `.ladder`, `.replay`, `.studies`, `.lesson_curation`, `.decisions`, `.outcomes`, `.generations`, `.learning_eval` | removed; `hyperloom.blackboard.rsi.lessons` stays, without its command line (`main`), `LessonPool.purge`, `LessonPool.live`, `LessonPool`'s `as_of`, `Lesson.revisions`, `human_author`, `curator_author`, `retirement_proposals` and `CONTRADICTING_SESSIONS` |
+| `hyperloom.scheduling.similarity`: `BranchSimilarity`, `similar_pairs`, `SimilarBranch`, `BranchChange`, `SIMILARITY_THRESHOLD` | removed; `OwnChanges.of_running` gives each running branch's own change |
+| `hyperloom.rulegate.critic`; a `critic` of `SessionServices` or `PeerSetup` | removed |
+| `hyperloom.toolbox.tools.upstream_pr`, `hyperloom.toolbox.tools.github_search` | removed |
+| `hyperloom.specialist.prompt_rules` | `BASH_KILL_SAFETY_PREAMBLE`, `LONG_LEASE` and `SHARED_LEASE` are in `hyperloom.specialist.prompts` |
+| `FailureSignature.confidence`, `.bridge_layer`, `.secondary_kinds`, `.offending_file`, `.offending_symbol`, `.to_dict()`, `.from_dict()` (`hyperloom.common.failure_signature`) | removed; `kind` and `raw_excerpt` stay |
+| `ENABLEMENT_*` constants and `build_enablement_ladder_book` of `hyperloom.enablement.bringup.mandate`; `build_mandate(source_context=...)` | removed; the methodology ships as `mandate.md` |
+| `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
+| `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
+| `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
+
+`python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
+prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
+GPU architecture, or exited 2 on another usage error. Drop it from scripts; before each test the runner still checks
+aiter's serving modules against the image's tables and builds, once per container, what that check moves aside.
+
+### Recommended: a declared correctness fix counts on its repro cases alone
+
+The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
+workload. A fix counts once its repro case reproduces the defect on the candidate's parent and runs clean on the
+candidate: a proven fix that the review would have refused, or could not answer for, now commits on FLAT and asks for
+its fork on REGRESSED. The session records no `critic` LLM spend, so `scheduler_llm_usd` holds the judge's and the
+patch resolver's calls only. Blackboards that hold `critic` usage records still read.
+
+### Recommended: session report fields and files that changed
+
+Besides the steps and files named in the entries above:
+
+* **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
+  commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
+  branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
+  with a similarity score and an `identical` flag. Two branches repeat each other only when both `own_change` and
+  `own_change_from` are the same; a branch re-rooted onto another commit does not repeat one with the same
+  `own_change` on a different base. `MB_SIMILARITY_THRESHOLD` leaves the scheduling policy.
+* **Phases:** a server boot is one `server_boot` phase; `server_boot.other`, `server_boot.weights_load`,
+  `server_boot.compile` and `server_boot.graph_capture` are no longer emitted, and the default rule pack drops
+  `sglang_cuda_graph_capture_end`.
+* **Lost cards:** the `environment_changed` event of cards a test's sandbox kept, in `MB-decisions.jsonl` and in what
+  the judge reads, has the reason `cards <ids> of node <node> lost`, where it said `node <node> quarantined`.
+* **Versions:** the prompt and policy versions a new session's manifest records (`judge_prompt`, `scheduling`,
+  `specialist_role`) change.
+* **Logger name:** the session's MCP service logs as `hyperloom.mcp.server`, where it logged as
+  `hyperloom.hosted.mcp_server`. Update a log filter or handler keyed on the old name.
+
+### Recommended: the shipped rule pack is version 33
+
+The shipped pack, `hyperloom/common/outside_facts/packs/default.yaml`, moves from version 32, the version 1.3.0 shipped,
+to 33. It drops four entries no code reads any more, `sglang_cuda_graph_capture_end`, `short_prompt_check`,
+`short_prompt_touch` and `upstream_pr_repos`, and the `node_gpu_id` name of its KFD topology entry. A pack of your own
+named by `HYPERLOOM_RULE_PACK` needs no change: one that still holds them loads, and they are not read. A pack's
+`version` is recorded with what a session measures, so a new session records 33.
+
+### Recommended: drop the variables this release no longer reads
+
+Nothing reads these. Drop them from launchers, `.env` and `kernel-agent.env`:
+
+* Hosted run: the host input variables listed in
+  [the hosted run and the E2B sandbox backend are removed](#required-the-hosted-run-and-the-e2b-sandbox-backend-are-removed).
+* Experience KB: `HYPERLOOM_KB_URL` (a session warns once when it is set), `HYPERLOOM_KB_TOKEN`, `HYPERLOOM_KB_HOME`,
+  `LOCAL_KB_PLANNER_MODEL`, `LOCAL_KB_PLANNER_TIMEOUT_SECONDS`, `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
+* RSI: `HYPERLOOM_RSI_AS_OF`, `HYPERLOOM_RSI_WRITE_ONLY`.
+* Measurement: `HYPERLOOM_LONG_CONTEXT`; `HYPERLOOM_EVAL_MAX_TOKENS`, `HYPERLOOM_EVAL_PROBE`,
+  `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` and `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried: the eval always
+  runs with the former defaults, a 4096-token generation ceiling and the truncation probe on, tripping at 75%
+  truncated after 128 samples. A hand-written point that sets one no longer changes the eval, and the name reaches
+  the server's environment like any other unknown variable. `HYPERLOOM_EVAL_LIMIT`, `HYPERLOOM_EVAL_TASKS` and
+  `HYPERLOOM_EVAL_TOKENIZED_REQUESTS` stay.
+* Setup: `HYPERLOOM_WHEEL_REPO`, `HYPERLOOM_WHEEL_TAG`, `ROCM_PROFILER_HOTFIX_*`.
+* Session: `GITHUB_TOKEN` and `GH_TOKEN`, unless something else in the workspace reads them. A `.env` that still sets
+  them loads as before, without a warning.
+* Partition sweep: `HYPERLOOM_PARTITION_MODE`, `HYPERLOOM_PARTITION_COUNT`, `HYPERLOOM_PARTITION_CU`,
+  `HYPERLOOM_PARTITION_STREAMS_PER_PARTITION` and `HYPERLOOM_PARTITION_TOTAL_STREAMS`, which only the removed sweep
+  script set.
+
+`HYPERLOOM_AGENTX` is still read, but no longer chooses the workload; see
+[`hyperloom-multibranch` and `--judge-interval-sec` are removed](#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+### Recommended: check that `amd-smi` reports ECC counts
+
+The measure runner reads GPU ECC counts only through `amd-smi`; the `rocm-smi` fallback is gone. On an image whose
+`amd-smi` cannot report them for every visible card, the runner records `ECC counts could not be read ... there is no
+ECC verdict` and no longer fails a test on new uncorrectable errors. Use an image whose `amd-smi` reports ECC counts
+to keep that check.
+
+### Recommended: remove `benchmark.speculative_draft_limits` from point YAMLs
+
+The key is no longer validated or enforced; no shipped recipe declared it. A composition that damages a JSON flag
+value no longer logs a `CORRUPTED` error.
+
+### Recommended: PyYAML and packaging are base dependencies
+
+`PyYAML>=6.0` and `packaging>=23.0` are now dependencies of the package itself, so `pip
+install hyperloom-inference_optimizer` installs them and a `pip install --target` workspace gains them. The `[forge]`
+extra no longer lists PyYAML. Before, a workspace installed with `pip install ... --target .` into a Python without
+them could not run `hyperloom setup` or `hyperloom check`: both exited with `ModuleNotFoundError: No module named
+'yaml'`, because they import the rule pack, which imports `yaml`, before installing anything. `hyperloom run`,
+`final-only`, `review`, `inspect`, `enablement` and `conc-sweep` exited the same way even for `--help`, and with PyYAML
+present on `No module named 'packaging'`, which they import on load to parse versions and specifiers (1.3.0 failed the
+same way). An install that passes `--no-deps` must now provide PyYAML and packaging itself. Both import under a
+Python other than the one whose pip filled the workspace: PyYAML falls back to pure Python where its compiled
+extension does not load, and packaging is pure Python.
+
+### Optional: give the specialists domain notes with `--reference`
+
+The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
+aiter tuning experience or the xDiT method section; it is about a third of its former length. To give the specialists
+such notes, pass them as reference material with `--reference NAME=DIR`.
+
+### Optional: compare compute-partition modes by hand
+
+`scripts/partition_mode_sweep.py` is removed. To compare partition modes, set each mode with `amd-smi` and run the
+benchmark per mode by hand. The session's `--compute-partition-mode` check is unchanged.
+
+---
+
 ## Upgrading from 1.2.1
 
 ### Required: `hyperloom optimize` is removed; sessions are started with `hyperloom run`
@@ -679,8 +1073,6 @@ max_runtime_sec alone)`. In 1.2.1 each total was optional and could be 0.
   sandbox reads. `hyperloom.toolbox.hosted_leases.GrantLimits` and
   `hyperloom.scheduling.hosted_run.toolbox_grant` are removed.
 
-See [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md).
-
 ### Required: an inference-suite config or launch names no golden use
 
 The inference suite's golden use setting is removed: a `config.yaml` has no
@@ -937,6 +1329,7 @@ Update a bookmark or a link to one of these pages:
 
 | Old | New |
 |---|---|
+| `docs/experience-kb-framework.md` | removed: it became Experience publication, which went with the Experience KB after 1.3.0 |
 | "Local Recipe KB" in `how-to/run-multibranch.md` | [Integrate Recipe knowledge base](integrate-kb.md#local-recipe-kb) |
 | `components/kernelforge/forge_long_horizon_state.md` | [KernelForge campaign state](../components/kernelforge/reference/campaign-state.md) |
 | `components/kernelforge/reference/deployment-modes.md` | removed: it described an in-session mode that does not exist |
@@ -2157,8 +2550,7 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    with the variable set reads that directory and does not ask the app, and a
    store a sandbox can write is one a candidate can poison. Do it only after
    step 1: a runner on the previous release that loses the variable builds
-   cold and refuses `csrc` patches. See
-   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+   cold and refuses `csrc` patches.
 
 ### Required: a rule pack of your own names ATOM's repository
 
@@ -2299,7 +2691,7 @@ Nothing asks a PrimaTune service for launch proposals.
 Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
 `pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
 `anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
-`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
+`[llm,forge]`, what `install.sh` installs; the PyYAML `[runtime]` added comes with the package itself.
 
 ### Optional: the quick-start image build context is removed
 
@@ -3029,8 +3421,7 @@ A hosted multi-branch session reads its card from the recording of
 and stops before any test when the variable is unset or the recording
 describes no one kind of card. Upgrade the app and its runners together: a
 runner of an earlier build refuses the new measurement sheet with
-`spec.hardware: unknown key 'card'`. See
-[Run hosted multi-branch on a new cluster](../how-to/hosted-multibranch-new-cluster.md).
+`spec.hardware: unknown key 'card'`.
 
 ### Required: the DeepSeek Harness gateway answers Anthropic Messages
 

@@ -21,7 +21,7 @@ def repo_root() -> Path:
     (:func:`~hyperloom_common.checkout.checkout_of`), wherever in it the package sits. Else it is the directory
     above the one holding the ``hyperloom`` package when that has a ``pyproject.toml``, and else the directory
     holding the package: a packaged install (the wheel in site-packages). Deriving it from this file, not the
-    working directory, makes a process started elsewhere (a hosted run's session entry) find what install.sh made.
+    working directory, makes a process started elsewhere find what install.sh made.
     """
     configured = os.environ.get(ENV_REPO_ROOT, "").strip()
     if configured:

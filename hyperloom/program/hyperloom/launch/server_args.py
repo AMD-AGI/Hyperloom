@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shlex
@@ -198,73 +197,15 @@ def compose_server_args(
     """
     mode = str(args_mode or "append").strip().lower()
     if mode == "replace":
-        raw = merge_server_args(base_extra_args, variant_extra_args)
         pruned_base = _argv.remove_server_args(base_extra_args, remove_args)
         pruned_variant = _argv.remove_server_args(variant_extra_args, remove_args)
         composed = merge_server_args(pruned_base, pruned_variant)
     else:
         combined_base = merge_server_args(inherited_args, base_extra_args)
-        raw = merge_server_args(combined_base, variant_extra_args)
         pruned = _argv.remove_server_args(combined_base, remove_args)
         composed = merge_server_args(pruned, variant_extra_args)
-    result = normalize_server_args(composed)
-    # Compare against the RAW inputs, not against ``composed``.
-    _warn_on_damaged_json_values(raw, result)
-    return result
+    return normalize_server_args(composed)
 
-
-def _json_flag_values(args: str) -> dict[str, list[str]]:
-    """Map each :data:`SPACE_VALUE_FLAGS` occurrence to its raw value token."""
-    found: dict[str, list[str]] = {}
-    for flag in SPACE_VALUE_FLAGS:
-        start = 0
-        while True:
-            i = args.find(flag + " ", start)
-            if i < 0:
-                break
-            value = args[i + len(flag) :].strip().split(" ", 1)[0]
-            if value[:1] in ("{", "["):
-                found.setdefault(flag, []).append(value)
-            start = i + len(flag)
-    return found
-
-
-def _warn_on_damaged_json_values(before: str, after: str) -> None:
-    """Log loudly when composition turned a parseable JSON flag value unparseable."""
-    was = _json_flag_values(before)
-    now = _json_flag_values(after)
-    for flag, values in now.items():
-        healthy_before = any(_parses_as_json(v) for v in was.get(flag, []))
-        if healthy_before and not any(_parses_as_json(v) for v in values):
-            log.error(
-                "server-arg composition CORRUPTED %s: its value parsed as JSON "
-                "before composition and does not after. The launched server will "
-                "abort at argv parse. Damaged value: %s",
-                flag,
-                values[0][:200] if values else "<missing>",
-            )
-
-
-def _parses_as_json(value: str) -> bool:
-    try:
-        json.loads(value)
-    except ValueError:
-        return False
-    return True
-
-
-# Flags whose values may be JSON or otherwise space-bearing.
-SPACE_VALUE_FLAGS = (
-    "--json-model-override-args",
-    "--override-generation-config",
-    "--tool-call-parser",
-    # JSON-object-valued flags: after ``compact_json_server_args`` these are a single space-free shell word, but their
-    # value still contains inner double quotes (``{"cudagraph_mode":"PIECEWISE"}``).
-    "--compilation-config",
-    "--speculative-config",
-    "--hf-overrides",
-    "--kv-transfer-config",
-)
 
 _MULTI_VALUE_FLAGS = (
     "--cuda-graph-bs",

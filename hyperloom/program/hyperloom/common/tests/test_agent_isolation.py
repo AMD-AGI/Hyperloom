@@ -20,8 +20,6 @@ from hyperloom.common.isolation.bwrap import NO_JOIN, BwrapPolicy, BwrapProbe
 
 from hyperloom.common.isolation import agent_isolation
 from hyperloom.common.isolation.agent_isolation import (
-    HOST_LAYER_ENV,
-    NO_LAYER_BWRAP,
     SANDBOX_ACCOUNT,
     TEST_ACCOUNT,
     AccountIsolation,
@@ -33,28 +31,24 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_sandbox_isolation,
     choose_test_isolation,
     isolation_required,
-    layer_bwrap,
-    require_agent_isolation,
     unconfined_launch,
 )
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs, RunAsError
 
 ACCOUNT = RunAs(user="hl-specialist", uid=1500, gid=1500, groups=(1500,), home="/home/hl", drop_tool="/usr/bin/setpriv")
-LAYER = "/opt/hyperloom-host/bin/bwrap"
+ELSEWHERE = "/opt/tools/bin/bwrap"
 ON_PATH = BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())
-IN_LAYER = BwrapProbe(LAYER, (0, 13, 1), ())
 DENIED = BwrapProbe("/usr/bin/bwrap", (0, 11, 1), ("bwrap: setting up uid map: Permission denied",))
-LAYER_DENIED = BwrapProbe(LAYER, (0, 13, 1), ("bwrap: setting up uid map: Permission denied",))
 MISSING = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))
-NO_ANSWER = BwrapProbe(LAYER, (0, 13, 1), (f"bubblewrap at {LAYER}: no answer in 10 s",), transient=True)
+NO_ANSWER = BwrapProbe(ELSEWHERE, (0, 13, 1), (f"bubblewrap at {ELSEWHERE}: no answer in 10 s",), transient=True)
 NOT_SET = f"running them as an account: {SPECIALIST_USER_ENV} is not set"
-#: The layer's bubblewrap where only ``unshare --user`` gives it a mount tree it can bind (an app that is not root).
+#: A bubblewrap where only ``unshare --user`` gives it a mount tree it can bind (an app that is not root).
 IN_OWN_USERNS = BwrapProbe(
-    LAYER,
+    ELSEWHERE,
     (0, 13, 1),
     (),
     prefix=(
-        "/opt/hyperloom-host/bin/unshare",
+        "/opt/tools/bin/unshare",
         "--user",
         "--map-current-user",
         "--mount",
@@ -74,10 +68,10 @@ class Probes:
         self.answer: BwrapProbe | None = None
         self.asked: list[str | None] = []
 
-    def __call__(self, path: str | None) -> BwrapProbe:
-        self.asked.append(path)
+    def __call__(self) -> BwrapProbe:
+        self.asked.append(None)
         if self.answer is None:
-            raise AssertionError(f"bubblewrap must not be probed here (asked for {path})")
+            raise AssertionError("bubblewrap must not be probed here")
         return self.answer
 
 
@@ -91,7 +85,7 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> Probes:
 
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A process that has not been marked hosted, with no specialist account configured."""
+    """A process that has logged nothing yet, with no specialist account configured."""
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())
     monkeypatch.delenv(SPECIALIST_USER_ENV, raising=False)
 
@@ -147,77 +141,7 @@ def test_a_blank_account_is_no_account(monkeypatch, value, probe):
     assert not isolation_required()
 
 
-# ---- a hosted run: required, and only the hosting layer's bubblewrap ----
-
-
-def test_a_hosted_run_uses_the_layers_bubblewrap_by_path_for_every_later_launch(probe):
-    probe.answer = IN_LAYER
-    assert require_agent_isolation(bwrap=LAYER) == BwrapIsolation(IN_LAYER, (NOT_SET,))
-    assert isolation_required()
-    assert isinstance(choose_agent_isolation(), BwrapIsolation)
-    assert isinstance(choose_sandbox_isolation(), BwrapIsolation)
-    assert probe.asked == [LAYER, LAYER, LAYER], "never the one on PATH"
-
-
-@pytest.mark.parametrize("named", [None, ""])
-def test_a_hosted_run_that_names_no_layer_bubblewrap_refuses_without_probing_path(named):
-    """An empty path, as a caller reading an unset setting passes, would send the probe to the one on PATH."""
-    with pytest.raises(IsolationRefused) as refused:
-        require_agent_isolation(bwrap=named)
-    assert refused.value.reasons == (NOT_SET, NO_LAYER_BWRAP)
-    for later in (choose_agent_isolation, choose_sandbox_isolation):
-        with pytest.raises(IsolationRefused):
-            later()
-    assert bwrap_isolation() == NoIsolation((NO_LAYER_BWRAP,))
-
-
-@pytest.mark.parametrize("named", ["bwrap", "bin/bwrap"])
-def test_a_hosted_run_given_a_relative_layer_bubblewrap_refuses_without_probing(named):
-    with pytest.raises(IsolationRefused) as refused:
-        require_agent_isolation(bwrap=named)
-    assert refused.value.reasons == (NOT_SET, f"bubblewrap at {named} is not an absolute path")
-
-
-def test_a_hosted_run_where_no_tier_works_refuses_at_start_up_naming_both(probe):
-    probe.answer = LAYER_DENIED
-    with pytest.raises(IsolationRefused) as refused:
-        require_agent_isolation(bwrap=LAYER)
-    assert isinstance(refused.value, RunAsError), "every launch path that refuses on a RunAsError refuses on this"
-    assert str(refused.value) == (
-        f"agents cannot be isolated on this host: running them as an account: {SPECIALIST_USER_ENV} is not set; "
-        f"bubblewrap ({LAYER}, 0.13.1): bwrap: setting up uid map: Permission denied"
-    )
-    assert refused.value.transient is False
-
-
-def test_a_hosted_probe_that_gave_no_answer_refuses_as_transient(probe):
-    probe.answer = NO_ANSWER
-    with pytest.raises(IsolationRefused) as refused:
-        require_agent_isolation(bwrap=LAYER)
-    assert refused.value.transient is True
-
-
-def test_a_hosted_run_refuses_an_unconfined_sandbox_too(probe):
-    probe.answer = IN_LAYER
-    require_agent_isolation(bwrap=LAYER)
-    probe.answer = LAYER_DENIED
-    with pytest.raises(IsolationRefused) as refused:
-        choose_sandbox_isolation()
-    assert refused.value.reasons[0] == f"running them as an account: {SANDBOX_ACCOUNT}"
-
-
-def test_a_hosted_run_under_unshare_user_confines_its_specialists_and_refuses_sandboxes_that_join_a_holder(probe):
-    probe.answer = IN_OWN_USERNS
-    assert require_agent_isolation(bwrap=LAYER) == BwrapIsolation(IN_OWN_USERNS, (NOT_SET,))
-    assert bwrap_isolation() == BwrapIsolation(IN_OWN_USERNS), "a native compile launches alone, never joined"
-    for choose, account in ((choose_sandbox_isolation, SANDBOX_ACCOUNT), (choose_test_isolation, TEST_ACCOUNT)):
-        with pytest.raises(IsolationRefused) as refused:
-            choose()
-        assert refused.value.reasons == (
-            f"running them as an account: {account}",
-            f"bubblewrap ({LAYER}, 0.13.1): {NO_JOIN}",
-        )
-        assert not refused.value.transient
+# ---- unshare --user ----
 
 
 def test_a_local_run_under_unshare_user_runs_joined_sandboxes_unconfined_as_without_bubblewrap(probe):
@@ -225,15 +149,6 @@ def test_a_local_run_under_unshare_user_runs_joined_sandboxes_unconfined_as_with
     found = choose_sandbox_isolation()
     assert isinstance(found, NoIsolation) and found.reasons[1].endswith(NO_JOIN)
     assert isinstance(choose_agent_isolation(), BwrapIsolation)
-
-
-@pytest.mark.parametrize("bwrap", [LAYER, None], ids=["layer-named", "none-named"])
-def test_a_hosted_run_with_an_account_chooses_it_says_nothing_more_and_probes_no_bubblewrap(
-    account, caplog, probe, bwrap
-):
-    with caplog.at_level(logging.INFO, logger=agent_isolation.__name__):
-        assert require_agent_isolation(bwrap=bwrap) == AccountIsolation(ACCOUNT)
-    assert caplog.records == [] and probe.asked == []
 
 
 # ---- the order of the tiers ----
@@ -314,55 +229,24 @@ def test_a_local_test_sandbox_is_bubblewrapped_where_it_works_and_never_refused_
     )
 
 
-def test_a_hosted_run_refuses_an_unconfined_test_sandbox_and_probes_only_its_layer_bubblewrap(probe):
-    probe.answer = IN_LAYER
-    require_agent_isolation(bwrap=LAYER)
-    probe.answer = LAYER_DENIED
-    probe.asked.clear()
-    with pytest.raises(IsolationRefused) as refused:
-        choose_test_isolation()
-    assert refused.value.reasons[0] == f"running them as an account: {TEST_ACCOUNT}"
-    assert probe.asked == [LAYER]
-
-
 @pytest.mark.parametrize("choose", [choose_sandbox_isolation, choose_test_isolation])
 def test_an_answer_the_caller_already_has_is_decided_as_a_fresh_probe_s_and_probes_nothing(probe, choose):
-    failed = BwrapProbe(LAYER, (0, 13, 1), ("the sandbox's own paths cannot be bound safely",))
+    failed = BwrapProbe(ELSEWHERE, (0, 13, 1), ("the sandbox's own paths cannot be bound safely",))
     found = choose(known=failed)
     assert isinstance(found, NoIsolation) and found.reasons[1:] == (
-        f"bubblewrap ({LAYER}, 0.13.1): the sandbox's own paths cannot be bound safely",
+        f"bubblewrap ({ELSEWHERE}, 0.13.1): the sandbox's own paths cannot be bound safely",
     )
-    probe.answer = IN_LAYER
-    require_agent_isolation(bwrap=LAYER)
-    probe.asked.clear()
-    with pytest.raises(IsolationRefused):
-        choose(known=failed)
     assert probe.asked == [], "the answer given, not a probe of the module's"
 
 
-@pytest.mark.parametrize("hosted", [True, False])
-def test_an_answer_the_caller_has_that_would_launch_is_never_taken_so_a_hosted_run_launches_only_its_layer_s(
-    probe, hosted
-):
-    """A ``known`` answer only ever says why a launch cannot be confined: one that would launch (here another
-    bubblewrap than the layer's) is not taken, and the probe of the bubblewrap this process may use decides."""
+def test_an_answer_the_caller_has_that_would_launch_is_never_taken(probe):
+    """A ``known`` answer only ever says why a launch cannot be confined: one that would launch is not taken, and the
+    probe of the bubblewrap this process may use decides."""
     elsewhere = BwrapProbe("/usr/local/bin/bwrap", (0, 13, 1), ())
-    if hosted:
-        probe.answer = IN_LAYER
-        require_agent_isolation(bwrap=LAYER)
-    probe.answer = LAYER_DENIED if hosted else DENIED
-    probe.asked.clear()
-    if hosted:
-        with pytest.raises(IsolationRefused):
-            choose_test_isolation(known=elsewhere)
-        assert probe.asked == [LAYER], "the layer's bubblewrap is probed, the answer given is not used"
-        probe.answer = IN_LAYER
-        found = choose_test_isolation(known=elsewhere)
-        assert isinstance(found, BwrapIsolation) and found.probe == IN_LAYER, found
-    else:
-        found = choose_test_isolation(known=elsewhere)
-        assert isinstance(found, NoIsolation), "the probe's answer, not the one given, decides"
-        assert probe.asked == [None]
+    probe.answer = DENIED
+    found = choose_test_isolation(known=elsewhere)
+    assert isinstance(found, NoIsolation), "the probe's answer, not the one given, decides"
+    assert probe.asked == [None]
 
 
 @pytest.mark.parametrize("choose", [choose_agent_isolation, choose_sandbox_isolation, choose_test_isolation])
@@ -388,16 +272,11 @@ def test_bubblewrap_alone_names_its_probe_s_reasons_where_it_finds_a_problem(pro
     probe.answer = MISSING
     assert bwrap_isolation() == NoIsolation(("bubblewrap: not found on PATH",))
     probe.answer = NO_ANSWER
-    assert bwrap_isolation() == NoIsolation((f"bubblewrap at {LAYER}: no answer in 10 s",), transient=True), (
+    assert bwrap_isolation() == NoIsolation((f"bubblewrap at {ELSEWHERE}: no answer in 10 s",), transient=True), (
         "a probe that gave no answer in time is not a final answer"
     )
     probe.answer = ON_PATH
     assert bwrap_isolation() == BwrapIsolation(ON_PATH)
-    probe.answer = IN_LAYER
-    require_agent_isolation(bwrap=LAYER)
-    probe.asked.clear()
-    assert bwrap_isolation() == BwrapIsolation(IN_LAYER)
-    assert probe.asked == [LAYER]
 
 
 # ---- an unconfined launch says so ----
@@ -466,12 +345,3 @@ def test_a_mark_with_a_secret_shaped_name_never_reaches_the_command_line(tree):
         BwrapIsolation(ON_PATH).launch(
             ["true"], BwrapPolicy(read_only=(str(tree),)), {"GH_TOKEN": "x"}, marks=("GH_TOKEN",)
         )
-
-
-@pytest.mark.parametrize(
-    ("value", "found"), [(" /opt/layer ", "/opt/layer/bin/bwrap"), ("", None), ("  ", None), (None, None)]
-)
-def test_the_layers_bubblewrap_is_found_in_the_layer_directory_the_host_names(
-    value: str | None, found: str | None
-) -> None:
-    assert layer_bwrap({} if value is None else {HOST_LAYER_ENV: value}) == found

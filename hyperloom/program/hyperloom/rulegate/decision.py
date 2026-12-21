@@ -42,8 +42,8 @@ _COMMIT_TABLE = {
 def decide(judgement: Judgement) -> Action:
     """Apply the commit table to one candidate.
 
-    ``fixes_correctness`` means the repro case fails on the parent and passes on the candidate, and review found its
-    trigger reachable under the target workload; it counts only when the accuracy gate passed.
+    ``fixes_correctness`` means the repro case fails on the parent and passes on the candidate; it counts only when
+    the accuracy gate passed.
     """
     passed = judgement.accuracy is AccuracyVerdict.PASSED
     return _COMMIT_TABLE[judgement.verdict, judgement.fixes_correctness and passed]

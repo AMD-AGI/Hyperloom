@@ -219,9 +219,7 @@ def test_run_resume_over_a_session_whose_sweep_is_left_runs_the_sweep_alone(
     announced: list[SessionLayout] = []
 
     def run() -> int:
-        return cli.resume(
-            persisted, ready, ResumeDeadline(LEG_END), None, lambda swept, _workload: announced.append(swept)
-        )  # type: ignore[arg-type]
+        return cli.resume(persisted, ready, ResumeDeadline(LEG_END), lambda swept, _workload: announced.append(swept))  # type: ignore[arg-type]
 
     assert run() == EXIT_HANDED_OVER, "a point is left for the leg's time: the next leg goes on with the sweep"
     assert run() == 0 and not only_sweep_left(layout)
@@ -282,7 +280,7 @@ async def test_a_session_that_failed_keeps_its_exit_code_though_its_sweep_left_p
     assert only_sweep_left(stage.layout), "the points are left all the same, for a run that is asked for them"
 
     # A run that is asked for them: the sweep alone, which has the session's directory and no outcome of it.
-    resume = partial(cli.resume, persisted, ready, ResumeDeadline(LEG_END), None, lambda *_: None)  # type: ignore[arg-type]
+    resume = partial(cli.resume, persisted, ready, ResumeDeadline(LEG_END), lambda *_: None)  # type: ignore[arg-type]
     later = await asyncio.to_thread(resume)
 
     assert later == 1, "not 0: the sweep is over, and the session still failed"

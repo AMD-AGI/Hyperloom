@@ -18,9 +18,15 @@ WORKLOAD = [
 AGENT = ["--autonomous-agent", "/agents/a"]
 
 
+@pytest.fixture(autouse=True)
+def one_test_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One test of the workload's TP fits where the session measures, whatever cards this machine has."""
+    monkeypatch.setattr(cli_options, "machine_parallel_tests", lambda tp: 1)
+
+
 def _settings(*extra: str) -> RunSettings:
     args = cli_options.build_parser().parse_args(["run", *WORKLOAD, *extra])
-    return cli_options.settings_from(args, tests_that_fit=lambda tp: 1, machine=None)
+    return cli_options.settings_from(args)
 
 
 def test_a_session_gets_one_map_round_unless_asked() -> None:

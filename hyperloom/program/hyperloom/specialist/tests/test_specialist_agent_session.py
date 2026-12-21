@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
-from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
+from hyperloom.mcp.server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
 from hyperloom.specialist.launch.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType

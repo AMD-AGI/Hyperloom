@@ -57,16 +57,13 @@ def _explorer(bench: Bench, tmp_path: Path, specialists: GivenStatuses | None = 
     progress = SimpleNamespace(policy=SimpleNamespace(metric="output_throughput"))
     steering = SimpleNamespace(
         judge=None,
-        interval_seconds=60.0,
         progress=progress,
         widening=None,
-        similarity=None,
+        own_changes=None,
         events=None,
         specialists=specialists or bench.runtime,
         toolbox=bench.toolbox,
         dev_leases=None,
-        play=None,
-        manifest=tmp_path / "manifest.json",
         workload=None,
     )
     return Explorer(bench.context(tmp_path), bench.control, None, steering, None)  # type: ignore[arg-type]

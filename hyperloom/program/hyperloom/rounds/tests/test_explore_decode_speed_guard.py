@@ -46,14 +46,13 @@ def _round_measurement(*, intvty_p50: float, tpot_p50_ms: float) -> dict:
 
 
 def _grid_row(tmp_path: Path, measurement: dict):
-    variant = GridVariant(name="v1", extra_server_args="--max-num-seqs 32")
+    variant = GridVariant(name="v1")
     proc = SimpleNamespace(run_dir=tmp_path / "run", returncode=0, detail="")
     measured = SimpleNamespace(round=SimpleNamespace(proc=proc, started_unix=0.0))
-    return variant, _measured_row(_VariantSlot(0, variant, tmp_path), _VariantOutcome(measured, measurement, []))
+    return variant, _measured_row(_VariantSlot(variant, tmp_path), _VariantOutcome(measured, measurement, []))
 
 
 def test_the_grid_row_carries_the_round_s_p50_tpot(tmp_path):
     _, row = _grid_row(tmp_path, _round_measurement(intvty_p50=60.0, tpot_p50_ms=21.0))
 
     assert row.tpot_p50_ms == pytest.approx(21.0)
-    assert row.to_dict()[TPOT_P50_MS] == pytest.approx(21.0)

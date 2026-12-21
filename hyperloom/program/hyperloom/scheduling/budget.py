@@ -9,9 +9,7 @@ run concurrently. FINAL waits for the validation tests it started, past the dead
 its reserve is the time it is expected to take, not a bound on it. CLOSE keeps nothing before the deadline: the deadline
 plus the CLOSE grace is the hard stop, and a FINAL that ends later leaves CLOSE one CLOSE grace from its end. A GPU-hour
 budget keeps FINAL its share (:data:`FINAL_SHARE`): EXPLORE ends once the tests' GPU time plus the card time any
-lease holds has used the rest of it. A session that runs inside a limit of its own caller, such as a hosted run's grant,
-may be given a cap (:data:`ExploreCap`): EXPLORE then ends no later than the cap says, so that FINAL ends inside that
-limit too.
+lease holds has used the rest of it.
 
 A session may run in legs, each a job of a scheduler that holds its node for a few hours. A leg is told when its
 time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`). One CLOSE grace before that time the session hands itself
@@ -20,9 +18,8 @@ over: EXPLORE ends, or what else runs is cut, CLOSE has the grace, and the next 
 
 from __future__ import annotations
 
-import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -38,32 +35,6 @@ CLOSE_GRACE_FRACTION = 0.02
 #: The environment variable that tells a session's process when the leg it runs in is over, in Unix seconds: the
 #: time its scheduler's job ends, less whatever the job needs after the session.
 LEG_UNTIL_ENV = "HYPERLOOM_LEG_UNTIL"
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class FinalWork:
-    """The validation FINAL would run: ``seconds``, the wall seconds of each of its tests once, added up; ``longest``,
-    the longest of them; ``test_seconds``, one test of the workload at its primary conc (``0`` when the session
-    measured none), which an infrastructure retry repeats; and ``parallel``, how many of its tests run at once."""
-
-    seconds: float
-    longest: float
-    test_seconds: float
-    parallel: int
-
-    @property
-    def run_seconds(self) -> float:
-        """How long the tests take at the most on ``parallel`` slots of a queue that leaves no slot idle while a test
-        waits: a slot's share of every test, and the rest of the longest one, which no other slot can take over."""
-
-        return self.seconds / self.parallel + (1.0 - 1.0 / self.parallel) * self.longest
-
-
-#: The latest time, clock seconds, EXPLORE may end at for FINAL to end inside a limit the session's caller has, given
-#: the validation FINAL would run; a hosted run's grant is such a limit.
-ExploreCap = Callable[[FinalWork], float]
 
 
 def leg_hand_off(environ: Mapping[str, str]) -> float:
@@ -134,19 +105,12 @@ class SessionBudget:
     def remaining(self, now: float) -> float:
         return max(0.0, self.deadline - now)
 
-    def explore_end(self, now: float, final_test_seconds: float, cap: float = math.inf) -> float:
+    def explore_end(self, now: float, final_test_seconds: float) -> float:
         """When EXPLORE ends: ``final_test_seconds`` and one CLOSE grace before the deadline, but no sooner than
-        ``now``; and no later than ``cap`` (an :data:`ExploreCap`'s answer), unless that is sooner than ``now``, which
-        is logged."""
+        ``now``."""
 
-        if cap <= now:
-            logger.warning(
-                "EXPLORE gets no time: the session's limit leaves FINAL only what it keeps for its validation"
-                " (EXPLORE had to end %.0f s ago); FINAL validates what the session has",
-                now - cap,
-            )
         reserve = final_test_seconds + self.close_grace_seconds
-        return min(self.deadline - min(reserve, self.remaining(now)), max(now, cap))
+        return self.deadline - min(reserve, self.remaining(now))
 
 
 class HardStop:
@@ -201,8 +165,6 @@ __all__ = [
     "FINAL_SHARE",
     "LEG_UNTIL_ENV",
     "UNLIMITED_HOURS",
-    "ExploreCap",
-    "FinalWork",
     "HardStop",
     "SessionBudget",
     "budget_seconds",

@@ -5,8 +5,7 @@
 
 Every point it plans, a baseline's and a candidate's alike, launches its server with aiter's hit logging on, so a
 result can say whether a kernel table was read (``table_hits``) and a parent and its child run under the same
-conditions. The point is where the server's environment is made, on the local backend and the hosted one, which run
-the same points.
+conditions. The point is where the server's environment is made.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from pathlib import Path
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, RecipeError
-from hyperloom.measure.compile import BlobStore, CompiledEnvironment, EnvironmentCompiler
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
 from hyperloom.measure.jit.native.needs import ModulePlan, NativePlan
 from hyperloom.measure.points import AcceptedMeasurement, CanonicalMeasurement, accept_measurement
 from hyperloom.toolbox.quality_reference import QualityReference
@@ -75,11 +74,6 @@ class HostedPlanner:
         self._canonical = canonical
         self._root = points_root
         self._quality = quality
-
-    @property
-    def blobs(self) -> BlobStore:
-        """The blob store the recipes' patches and kernels are read from."""
-        return self._compiler.compiler.blobs
 
     def with_native(self, plan: NativePlan, modules: ModulePlan | None = None) -> HostedPlanner:
         """This planner compiling with ``plan``, so a stack that changes native sources needs a build instead of being

@@ -24,6 +24,7 @@ from hyperloom.scheduling import lifecycle, resumption, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom.contracts.gate import RegressionOutcome
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
@@ -33,6 +34,7 @@ from hyperloom.scheduling.phases import FINAL_LEFT
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
+from hyperloom.scheduling.tests.peer_fakes import FakeRegressionCheck
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_skeleton import (
     MAPPED,
@@ -44,7 +46,6 @@ from hyperloom.tests.test_skeleton import (
     KEPT_MAP,
     DossierOutcome,
     DossierStart,
-    FailingRegressionSet,
     LeasingToolbox,
     ScriptedCompletion,
     Stage,
@@ -70,6 +71,14 @@ GRACE = BUDGET.close_grace_seconds
 SHORT = GRACE + 0.9 * ONE_TEST_SECONDS
 #: When the first leg of those tests is over: that long after the session's EXPLORE ends by its own budget.
 SHORT_LEG = BUDGET.explore_end(START, ONE_TEST_SECONDS) + SHORT
+
+
+class FailingRegressionSet(FakeRegressionCheck):
+    """A regression set every commit fails, so FINAL finds no eligible candidate and chooses nothing."""
+
+    async def check_every_case(self, commit: str) -> RegressionOutcome:
+        self.every_case.append(commit)
+        return RegressionOutcome(False, "every case failed", 1)
 
 
 async def _leg(stage: Stage, hand_off: float | None, taken_up: bool = False) -> tuple[Stage, SessionOutcome]:
@@ -269,7 +278,6 @@ async def test_a_leg_a_signal_stops_archives_nothing_and_the_leg_that_ends_the_s
         (STEP_SKIPPED, STOPPED_IN_A_LEG)
     }
     assert not list((archive / "trees").glob("*.json")), "a later leg can take the session up: nothing is archived"
-    assert stage.author.calls == [], "and nothing was asked of the playbook's author"
 
     resumed, finished = await _leg(stage, None, taken_up=True)
 
@@ -279,7 +287,6 @@ async def test_a_leg_a_signal_stops_archives_nothing_and_the_leg_that_ends_the_s
     archived = {branch["name"] for branch in json.loads(tree.read_text())["tree"]["branches"]}
     assert resumed.sessions.started, "the leg that took the session up opened branches of its own"
     assert set(stage.sessions.started) | set(resumed.sessions.started) <= archived, "the tree holds both legs"
-    assert resumed.author.calls, "the close that ended the session asked the author, once the tree was archived"
 
 
 async def test_a_final_only_in_a_leg_ends_a_session_a_signal_stopped_and_archives_it(

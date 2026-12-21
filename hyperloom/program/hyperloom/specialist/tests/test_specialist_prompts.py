@@ -17,7 +17,6 @@ from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.launch.frozen_base import ServerBase
-from hyperloom.specialist.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.fork import RepairRequest
 from hyperloom.contracts.intent import Intent, IntentLayer
@@ -70,8 +69,6 @@ TOOLS = (
     "worktree_patch",
     "submit_test",
     "wait_test",
-    "poll_inbox",
-    "test_result",
     "blackboard_append_branch_log",
     "blackboard_learn",
     "request_repair",
@@ -97,7 +94,7 @@ def test_the_role_names_the_workload_every_step_s_tool_and_the_rules():
     assert all(tool in prompt for tool in TOOLS)
     assert 'Never submit purpose "confirm"' in prompt
     assert "target_share_pct" in prompt and "w/(1-w)" in prompt
-    assert BASH_KILL_SAFETY_PREAMBLE in prompt
+    assert prompts.BASH_KILL_SAFETY_PREAMBLE in prompt
     assert "A fixable defect" in prompt and "An inherent trade-off" in prompt
     assert prompt.index("blackboard_learn, citing the candidate") < prompt.index("then call decline_repair")
     with pytest.raises(ValueError, match="names the workload"):
@@ -109,7 +106,6 @@ def test_an_agentx_role_tests_as_a_batch_too_and_alone_reads_the_slots_wait_test
     inferencex = " ".join(role_prompt(WORKLOAD).split())
 
     assert "submit every independent candidate you have for your head as soon as it is ready" in agentx
-    assert "one submitted otherwise waits in the queue" in agentx and "rather than queue it" not in agentx
     assert ("branch_free_slots" in agentx, "branch_free_slots" in inferencex) == (True, False)
 
 
@@ -117,7 +113,6 @@ def test_the_role_tests_independent_candidates_as_a_batch_and_never_to_fill_a_sl
     prompt = " ".join(role_prompt(WORKLOAD).split())
 
     assert "submit every independent candidate you have for your head as soon as it is ready" in prompt
-    assert "do not wait for its result before you submit another independent candidate" in prompt
     assert "Up to K of your tests run at once and the rest wait in the queue" in prompt
     assert "never a test just to fill a slot" in prompt
     assert "you submit that one again on the new head" in prompt
@@ -133,25 +128,21 @@ def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_choos
 
 def test_the_role_reads_a_tuning_value_from_the_environment_as_the_brief_finds_it_and_keeps_a_fact_constant():
     prompt = " ".join(role_prompt(WORKLOAD).split())
-    read = prompt.split("the value you picked, as ", 1)[1].split(" reads one", 1)[0]
+    read = prompt.split("whose default is that value, as ", 1)[1].split(" reads one", 1)[0]
     patch = f"--- a/pkg/kernel.py\n+++ b/pkg/kernel.py\n@@ -1,0 +1,1 @@\n+    chunk = int({read})\n"
 
-    assert "When your change picks a tuning value (a threshold, a chunk size, a cap on a batch), read it from" in prompt
     assert scan_patch(patch).added == (PatchSetting("NAME", "64"),)
-    assert "A fact of the hardware or the format stays a constant." in prompt
-    assert f'When the brief lists "{PATCH_SETTINGS_TITLE.split(" (")[0]}", each line is a tuning value' in prompt
-    assert "the nearest value on each side of it is a config candidate" in prompt
-    assert "A default of 0 or 1 may be a switch, whose one candidate is its other state." in prompt
+    assert f'When it lists "{PATCH_SETTINGS_TITLE.split(" (")[0]}"' in prompt
 
 
 def test_the_role_names_the_config_delta_keys_that_recipe_delta_reads():
     prompt = role_prompt(WORKLOAD)
-    example = prompt.split("with these keys, each optional: ", 1)[1].split(". extra_server_args", 1)[0]
+    example = prompt.split("with these keys, each optional: ", 1)[1].split(". A key the delta", 1)[0]
 
     config = RecipeDelta.from_document(json.loads(example)).config
     assert (config.server_args, dict(config.envs)) == ("--flag value --other-flag", {"NAME": "value"})
     assert (config.remove_args, config.unset_envs) == (("--old-flag",), ("OLD_NAME",))
-    assert "a key the delta does not define is refused, and the error lists the keys it takes" in prompt
+    assert "A key the delta does not define is refused, and the error lists the keys it takes" in prompt
 
 
 def test_the_role_shows_the_session_s_frozen_base_launch_read_only():
@@ -196,7 +187,6 @@ def test_the_role_says_the_inbox_block_a_tool_reply_ends_with_is_not_the_tool_s_
     prompt = role_prompt(WORKLOAD)
 
     assert f'A tool reply can end with a block headed "{REPLY_INBOX_HEADER}"' in prompt
-    assert "it is not part of that tool's result" in prompt
 
 
 def test_the_wake_and_nudge_messages_say_what_arrived_or_that_nothing_did():
@@ -229,19 +219,14 @@ def test_the_role_says_a_cross_image_lead_is_measured_here_and_its_left_out_file
     prompt = role_prompt(WORKLOAD)
 
     assert "its gain was measured on image sha256:old" in shown and "left out: patch fused.patch" in shown
-    assert "whose gain the brief or blackboard_replay says was measured on another image" in prompt
-    assert 'Each "left out: patch" entry' in prompt
-    assert "read its text with blackboard_replay and reference set to that path" in prompt
-    assert "then check your synced worktree" in prompt and "port its intent to your head" in prompt
-    assert "never replay it as is" in prompt
+    assert 'for each "left out: patch" entry, read it with blackboard_replay and reference set to that path' in prompt
 
 
 def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
     role = " ".join(role_prompt(WORKLOAD).split())
 
     assert "clear the session's bar, set from the spread of the baseline measurements" in role
-    assert "the accuracy gate, requests it did not complete (dropped_requests)" in role
-    assert "(long_context_dropped). It waits for your diagnosis" in role
+    assert "the accuracy gate or requests it did not complete (dropped_requests). It waits for your diagnosis" in role
     assert "accuracy whatever the scales. Write the lesson" in role
     assert not any(word in role for word in ("P50", "P90", "interactivity", "output throughput"))
 
@@ -253,8 +238,7 @@ def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quali
     assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
     assert "options of the xDiT CLI, given after the script's own" in role
     assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
-    assert "dropped_requests" not in role and "long_context_dropped" not in role
-    assert prompts._SCRIPTABLE_LEVERS in told
+    assert "dropped_requests" not in role
 
 
 def test_a_scriptable_role_tells_its_latency_cap_only_when_the_session_has_one():
@@ -279,7 +263,6 @@ def test_a_role_of_the_operators_own_script_names_its_report_and_nothing_of_xdit
     assert not any(
         word in role for word in ("xDiT", "xfuser", "images per second", "image-quality", "BF16", "denoising")
     )
-    assert prompts._SCRIPTABLE_LEVERS not in told
     assert ("over the session's cap of 1200.5 ms (latency_budget_exceeded)" in role) == bool(cap)
 
 
@@ -321,13 +304,13 @@ def test_a_p50_interactivity_role_names_the_decode_speed_guard():
 )
 def test_a_role_under_a_power_budget_tells_its_ceilings_where_power_is_read_and_how_breaking_it_is_named(workload):
     role = " ".join(role_prompt(workload).split())
-    judged = role[role.index("How a candidate is judged") : role.index("A gain lands on your branch")]
+    judged = role[role.index("How a candidate is judged") : role.index("Known fake gains")]
     blocked = role[role.index("A blocked candidate held its gain") : role.index("It waits for your diagnosis")]
 
     assert (
         "its test must also keep the session's power budget, at most 2800 W for its serving GPUs together and at most "
         "750.5 W for each of them, as their mean power over its measured rounds (gpu_power_total_w and "
-        "gpu_power_max_w among each round's metrics in test_result), and a test that reports no such power does not "
+        "gpu_power_max_w among each round's metrics in wait_test), and a test that reports no such power does not "
         "keep it; every commit must also pass the accuracy gate."
     ) in judged
     assert (
@@ -384,7 +367,7 @@ def test_the_role_says_a_branch_opened_on_a_focus_starts_from_that_operator():
     prompt = role_prompt(WORKLOAD)
 
     label = FOCUS_LINE.split(",")[0]
-    assert f'When the brief names a "{label}", start from that operator' in prompt
+    assert f'from the operator a brief "{label}" names' in prompt
 
 
 def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reason():
@@ -399,15 +382,15 @@ def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reaso
 def test_the_role_tests_a_replayable_champion_on_the_head_before_other_directions():
     prompt = role_prompt(WORKLOAD)
 
-    assert "get its delta with blackboard_replay and test it on your head before other directions" in prompt
-    assert f'A champion the brief lists as "{ON_HEAD}" is in your head already: build on it' in prompt
+    assert "test a replayable champion the integration head lacks on your head (blackboard_replay)" in prompt
+    assert f'A champion "{ON_HEAD}" is in your head: build on it' in prompt
 
 
 def test_the_role_points_at_the_brief_s_unfinished_leads_by_their_section_title():
     prompt = role_prompt(WORKLOAD)
 
     title = UNFINISHED_TITLE.split(" (")[0]
-    assert f'A lead under "{title}" in the brief' in prompt
+    assert f'Finish a lead under "{title}"' in prompt
 
 
 def test_a_launch_opens_with_the_brief_then_says_where_the_branch_stands():
@@ -488,7 +471,6 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
         ("_scriptable_grading", lambda grade: lambda cap: replace(grade(cap), trade_off=", more"), "specialist_role"),
         ("_LATENCY_CAP", lambda text: text + " One more rule.", "specialist_role"),
-        ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_OPERATOR_SCRIPT_BAR", lambda text: text + " One more rule.", "specialist_role"),
         ("_OPERATOR_SCRIPT_GATE", lambda text: text + " One more rule.", "specialist_role"),
         ("_POWER_BAR", lambda text: text + " One more rule.", "specialist_role"),
@@ -618,7 +600,7 @@ def test_the_role_names_native_sources_only_when_the_session_lays_them_out(tmp_p
 
     native = role_prompt(WORKLOAD, native={"sgl_kernel": tree})
 
-    assert "sgl_kernel" not in role_prompt(WORKLOAD).split("sglang/kernels/jit/csrc")[1]
+    assert "sgl_kernel" not in role_prompt(WORKLOAD)
     assert "python/sglang/kernels/aot" in native and "pending_build" in native and "CMakeLists.txt" in native
     assert native.startswith(role_prompt(WORKLOAD))
 

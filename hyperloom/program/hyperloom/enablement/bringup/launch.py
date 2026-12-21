@@ -52,7 +52,7 @@ def measured_base(launch: Launch, left_in_place: tuple[str, ...] = ()) -> BaseLa
     unexpressed, beside what the session's own base already names.
 
     A launch that sets an env no base may take from a source is not written without it: the repair may reach the server
-    only through that variable, as a runtime the enablement provisioned and an overlay do through a path prefix.
+    only through that variable.
 
     Raises:
         LaunchNotHandedOver: The measured launch holds a credential, or sets an env no base launch may.

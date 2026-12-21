@@ -3,9 +3,9 @@
 
 """Make tests that run the shipped runner independent of the GPUs of the machine they run on.
 
-The shipped runner reads the model and the ECC counts through ``amd-smi`` and ``rocm-smi``. On a GPU host the real
-tools answer and the runner compares them with the stand-in sheet, so a CPU test would see a hardware mismatch
-instead of the outcome it asserts. Tools that exit non-zero ahead of the real ones on ``PATH`` give every host the
+The shipped runner reads the model and the ECC counts through ``amd-smi`` (the session's card detection may also ask
+``rocm-smi``). On a GPU host the real tools answer and the runner compares them with the stand-in sheet, so a CPU test
+would see a hardware mismatch instead of the outcome it asserts. Tools that exit non-zero ahead of the real ones on ``PATH`` give every host the
 same answer: nothing readable, so no hardware check is made.
 
 A conftest imports :func:`machine_without_readable_gpus` to apply it to a whole directory. A module that measures on

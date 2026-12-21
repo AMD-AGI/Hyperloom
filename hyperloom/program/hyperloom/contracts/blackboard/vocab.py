@@ -185,9 +185,10 @@ class BuildOutcome(str, Enum):
 
 
 class UsageSource(str, Enum):
-    """Whose LLM spent the money: a branch's specialist, or the scheduler's judge, resolver, the rule gate's fix
-    critic, the LLM that authors a change to the scheduling playbook at CLOSE, or the one that curates the RSI lesson
-    pool there. The author's spend is stored as ``scorer``, the value every blackboard holds it under."""
+    """Whose LLM spent the money: a branch's specialist, or the scheduler's judge or resolver, or, in the blackboards
+    of earlier releases, the rule gate's fix critic, the LLM that authored a change to the scheduling playbook at
+    CLOSE (stored as ``scorer``) or the one that curated the RSI lesson pool there, which those blackboards still
+    hold."""
 
     SPECIALIST = "specialist"
     JUDGE = "judge"

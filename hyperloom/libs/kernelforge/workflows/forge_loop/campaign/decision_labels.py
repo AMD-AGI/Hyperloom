@@ -1,11 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The decision labels the forge-loop records for each finished iteration, in its events and its candidate archive.
-
-Hyperloom-KB's ``kernelforge-run-v1`` declaration accepts exactly these values for ``outcome.decision``: collect skips
-a candidate whose label it does not list.
-"""
+"""The decision labels the forge-loop records for each finished iteration, in its events and its candidate archive."""
 
 from __future__ import annotations
 
@@ -27,6 +23,3 @@ class DecisionLabel(str, Enum):
     NO_CHANGES = "NO_CHANGES"
     API_ERROR = "API_ERROR"
     AGENT_ERROR = "AGENT_ERROR"
-
-
-DECISION_LABELS = frozenset(label.value for label in DecisionLabel)

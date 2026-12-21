@@ -3,15 +3,14 @@
 
 """Archived search trees: what each past session's branches did over time, what they cost, how noisy it measured.
 
-A tree keeps what the replay, the stall odds and the stop audit need: when each branch opened and stopped and why,
+A tree keeps what the stall odds and the stop audit need: when each branch opened and stopped and why,
 when its tests were requested, the directions they tried, when its commits landed, the cumulative gain they reached
 and whether their merge failed, the stalls the scheduler held it through on probation, the GPU time it spent, the
 session's task conditions, its roofline bound, its baseline's dispersion and where it measured. A tree an older
 version wrote, or one backfilled from a session that recorded no intents, reads with no stop reasons, no directions,
 no probations and no roofline bound, and with every commit merged. Trees are written once, under
 ``<archive>/trees/<session_id>.json``; the archive is a shared folder the deployment names. CLOSE archives its session
-with :func:`archive_session`, which says why when it archives nothing. A no-KB run beside the KB runs reads none of
-the archive (:data:`WRITE_ONLY_ENV`, :meth:`TreeArchive.read_from_env`) and still archives its own tree.
+with :func:`archive_session`, which says why when it archives nothing.
 """
 
 from __future__ import annotations
@@ -23,10 +22,8 @@ import re
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from pathlib import Path
 
-from hyperloom_common.env import env_bool
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.measurement import Purpose, SandboxFacts, TestKind, Validity
@@ -57,14 +54,6 @@ SOURCE_BLACKBOARD = "multibranch-notebook"
 ARCHIVE_ENV = "HYPERLOOM_RSI_ARCHIVE"
 #: The archive of a session measured on this machine's cards, in its workspace, where :data:`ARCHIVE_ENV` names none.
 LOCAL_ARCHIVE_DIR = "rsi-archive"
-#: The time the archive is read as of, for sessions run as repeats or as pairs. Lessons and playbooks are read by
-#: when they were written, a tree by its nominal end, its session's start plus its budget, not by when CLOSE wrote
-#: it: a tree that ended by this time and that CLOSE writes after it is read by a session that loads the archive
-#: after the write and missed by one that loads it before.
-AS_OF_ENV = "HYPERLOOM_RSI_AS_OF"
-#: Set to 1, the session is a no-KB run beside the KB runs on one archive: it reads nothing the archive holds, not its
-#: trees, lessons, menus or playbooks, while CLOSE still writes the session's own outcomes into it.
-WRITE_ONLY_ENV = "HYPERLOOM_RSI_WRITE_ONLY"
 SINGLE_HOST = "local"
 #: A session id that may name its own file in an archive folder as it is.
 SESSION_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
@@ -178,13 +167,12 @@ class MeasurementNoise:
 
 @dataclass(frozen=True)
 class SearchTree:
-    """One past session as the RSI replays it.
+    """One past session as the archive keeps it.
 
     ``roofline_ceiling_pct`` is the roofline bound PRELUDE recorded for the gain metric, as a gain over the baseline;
     ``None`` when it recorded none, or the tree is older. ``longest_root_test_seconds`` is the longest of the root tests
     the baseline anchored on, start to finish, which paces the frontier's window; ``None`` likewise. ``started_at`` is
-    when the session started, in seconds since the epoch, which tells the playbooks registered before it, for which it
-    is evidence, from the ones it could have been fitted to; ``None`` likewise.
+    when the session started, in seconds since the epoch; ``None`` likewise.
     """
 
     session_id: str
@@ -324,7 +312,7 @@ def _environment(snapshot: BlackboardSnapshot) -> str:
     measured = [record for record in snapshot.records if record.measured]
     anchored = [record for record in measured if baseline is not None and record.request_id in baseline.request_ids]
     sampled = anchored or measured
-    # A hosted backend run on one machine still measured on a single host.
+    # A session whose tests all ran on one node measured on a single host.
     nodes = {sandbox.node_name for sandbox in map(_sandbox, sampled) if sandbox is not None and sandbox.node_name}
     if len(nodes) == 1:
         return SINGLE_HOST
@@ -481,33 +469,6 @@ class TreeConflict(FileExistsError):
     """The archive already holds another tree under the session's id."""
 
 
-def session_record_path(folder: Path, session_id: str) -> Path:
-    """The file in ``folder`` of the one record ``session_id`` keeps there, its id with every run of other characters
-    than letters, digits, ``.``, ``_`` and ``-`` made one ``-``."""
-
-    return folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
-
-
-def written_by(as_of: float | None, written_at: float | None) -> bool:
-    """Whether a record written at ``written_at`` is read by an archive read as of ``as_of``: always without
-    ``as_of``, or for a record that has no time."""
-
-    return as_of is None or written_at is None or written_at <= as_of
-
-
-def as_of_from_env(env: Mapping[str, str] | None = None) -> float | None:
-    """The time :data:`AS_OF_ENV` pins the archive's reads at, in seconds since the epoch, given as such or as an ISO
-    8601 time; ``None`` when it names none. Raises ``ValueError`` for anything else."""
-
-    raw = str((os.environ if env is None else env).get(AS_OF_ENV) or "").strip()
-    if not raw:
-        return None
-    try:
-        return float(raw)
-    except ValueError:
-        return datetime.fromisoformat(raw).timestamp()
-
-
 def _archive_variable(env: Mapping[str, str] | None) -> str:
     return str((os.environ if env is None else env).get(ARCHIVE_ENV) or "").strip()
 
@@ -521,32 +482,19 @@ def named_archive(env: Mapping[str, str]) -> str | None:
 
 
 class TreeArchive:
-    """The shared folder of archived search trees; with ``as_of``, only the trees of sessions whose budget ran out by
-    then, whenever CLOSE wrote them (:data:`AS_OF_ENV`). Every archive beside it, the lesson pool and the playbook
-    pool, is read as of then too."""
+    """The shared folder of archived search trees."""
 
-    def __init__(self, root: Path, as_of: float | None = None) -> None:
+    def __init__(self, root: Path) -> None:
         #: The archive's folder, which every pool beside the trees lives under.
         self.base = root
         self.root = root / "trees"
-        self.as_of = as_of
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> TreeArchive | None:
-        """The archive :data:`ARCHIVE_ENV` names, read as of the time :data:`AS_OF_ENV` names; ``None`` when it names
-        none."""
+        """The archive :data:`ARCHIVE_ENV` names; ``None`` when it names none."""
 
         root = _archive_variable(env)
-        return cls(Path(root), as_of_from_env(env)) if root else None
-
-    @classmethod
-    def read_from_env(cls, env: Mapping[str, str] | None = None) -> TreeArchive | None:
-        """The archive a running session reads: the one :meth:`from_env` gives, ``None`` when :data:`WRITE_ONLY_ENV`
-        makes it write-only."""
-
-        if env_bool(WRITE_ONLY_ENV, env=env):
-            return None
-        return cls.from_env(env)
+        return cls(Path(root)) if root else None
 
     def put(self, tree: SearchTree) -> None:
         """Archive ``tree`` once; archiving it again is a no-op, another tree under its session id is an error. Every
@@ -571,9 +519,9 @@ class TreeArchive:
         return (self.root / f"{session_id}.json").is_file()
 
     def load(self) -> list[SearchTree]:
-        """Every readable archived tree, as of ``as_of``; one this version or this account cannot read is skipped with a
-        warning naming it, and its owner and mode when it could not be opened (another account of the deployment wrote
-        it owner-only)."""
+        """Every readable archived tree; one this version or this account cannot read is skipped with a warning naming
+        it, and its owner and mode when it could not be opened (another account of the deployment wrote it
+        owner-only)."""
 
         trees = []
         for path in sorted(self.root.glob("*.json")):
@@ -585,9 +533,7 @@ class TreeArchive:
             except (KeyError, TypeError, ValueError) as exc:
                 log.warning("skipping unreadable search tree %s: %s", path, exc)
                 continue
-            ended = tree.started_at + tree.budget_seconds if tree.started_at is not None else None
-            if written_by(self.as_of, ended):
-                trees.append(tree)
+            trees.append(tree)
         return trees
 
 
@@ -652,10 +598,10 @@ def archive_session(
 
 
 def archived_history(archive: TreeArchive | None = None) -> tuple[SearchTree, ...]:
-    """Every search tree ``archive`` holds, by default the archive a running session reads
-    (:meth:`TreeArchive.read_from_env`); none without one."""
+    """Every search tree ``archive`` holds, by default the one the environment names (:meth:`TreeArchive.from_env`);
+    none without one."""
 
-    target = archive if archive is not None else TreeArchive.read_from_env()
+    target = archive if archive is not None else TreeArchive.from_env()
     if target is None:
         return ()
     try:
@@ -668,9 +614,7 @@ def archived_history(archive: TreeArchive | None = None) -> tuple[SearchTree, ..
 __all__ = [
     "archived_history",
     "SESSION_FILE",
-    "session_record_path",
     "ARCHIVED",
-    "AS_OF_ENV",
     "NO_ARCHIVE",
     "STARTED_WITH_NO_SOURCE_CHANGES",
     "ARCHIVE_ENV",
@@ -679,7 +623,6 @@ __all__ = [
     "SKIPPED",
     "SOURCE_BLACKBOARD",
     "TREE_FORMAT",
-    "WRITE_ONLY_ENV",
     "ArchiveResult",
     "MeasurementNoise",
     "SearchTree",
@@ -690,12 +633,10 @@ __all__ = [
     "TreeDirection",
     "TreeProbation",
     "archive_session",
-    "as_of_from_env",
     "longest_root_test_seconds",
     "named_archive",
     "session_start",
     "tree_document",
     "tree_from_document",
     "tree_from_snapshot",
-    "written_by",
 ]

@@ -73,7 +73,7 @@ def test_a_head_whose_record_nothing_carries_is_worth_its_recorded_value() -> No
 
 def _selector(bench: Bench, node: str | None) -> FinalSelector:
     checks = SessionChecks(bench.tests, bench.gate, bench.regression)
-    return FinalSelector(checks, WORKLOAD, 1, FinalRecords(bench.tmp_path / "MB-final", node))
+    return FinalSelector(checks, WORKLOAD, FinalRecords(bench.tmp_path / "MB-final", node))
 
 
 async def _cold_start_at(tmp_path: Path, value: float) -> Bench:

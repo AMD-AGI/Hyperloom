@@ -318,7 +318,7 @@ class Bench:
         return Anchor(await self.baseline())
 
     def selector(self, workload: Workload = WORKLOAD) -> FinalSelector:
-        return FinalSelector(SessionChecks(self.tests, self.gate, self.regression), workload, 1)
+        return FinalSelector(SessionChecks(self.tests, self.gate, self.regression), workload)
 
     def fail(self, tag: str, fate: Fate, kind: TestKind | None = None) -> None:
         """Every FINAL test of ``tag``'s commit (of ``kind`` when given) ends in ``fate``."""

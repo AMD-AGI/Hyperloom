@@ -216,7 +216,7 @@ async def test_a_claude_without_a_login_a_sandbox_can_show_is_refused_before_any
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(agent_runner, "_launch_isolation", lambda: _tier("bwrap"))
-    monkeypatch.setattr(agent_isolation._STATE, "hosted", True)
+    monkeypatch.setenv(_USER_ENV, "specialist")
     calls: list[tuple[list[str], dict[str, Any]]] = []
     runner = make_runner(tmp_path / "session", popen=_recording_popen(calls))
 

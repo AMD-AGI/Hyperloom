@@ -10,20 +10,16 @@ the frozen base launch, in :data:`BASELINE_ENVIRONMENT_FILE` in its own session 
 and replaced only when the baseline itself is measured again: it names no node while that goes on
 (:meth:`MeasuredOn.withdraw`) and the node it was measured on once it has ended (:meth:`MeasuredOn.replace`).
 
-A hosted session's tests run in the grant's sandboxes, not on the node of the application that submits them, and a
-restart of a hosted run reschedules that application onto another node, often as another account of the run's group.
-:func:`check_hosted_baseline_reusable` is the guard of that restart: it compares the record with what a toolbox started
-now in the same directory would measure on, everything but the node (:data:`HOSTED_COMPARED`), with the card count of
-the runner template the session's tests run on in place of a pool, and raises :class:`BaselineNotReusable` with a
-one-line reason when anything differs or the session recorded nothing. It reads only: it takes no lock and writes
-nothing.
+A check of the record compares it with what a toolbox started now in the same directory would measure on
+(:func:`_environment_now`), field by field (:func:`_compare`; :data:`HOSTED_COMPARED` names every field but the node),
+and raises :class:`BaselineNotReusable` with a one-line reason when anything differs or the session recorded nothing.
 
-A session whose tests run on the cards of the machine that submits them is the other case: there the node is what
-its tests are measured on. A scheduler's next job may land on another node of the same kind, with the same image, as
-many cards and the same base launch, and one launch need not read the same on two such nodes.
-:func:`check_local_baseline` is the guard of that resume: it refuses what a hosted restart refuses, and says
-whether the baseline was measured on this node. Where it was not, the caller measures the commits its next tests are
-judged against again on this node before it judges any, and then records where the baseline now is.
+For a session whose tests run on the cards of the machine that submits them, the node is what its tests are measured
+on. A scheduler's next job may land on another node of the same kind, with the same image, as many cards and the same
+base launch, and one launch need not read the same on two such nodes. :func:`check_local_baseline` is the guard of
+that resume: it refuses a record that differs in any of those fields, and says whether the baseline was measured on
+this node. Where it was not, the caller measures the commits its next tests are judged against again on this node
+before it judges any, and then records where the baseline now is.
 """
 
 from __future__ import annotations
@@ -67,8 +63,7 @@ class MeasurementEnvironment:
         return dataclasses.asdict(self)
 
 
-#: The fields a hosted restart compares, in the order a refusal names them: all but ``node``, the application's, which
-#: a reschedule changes by design and which measures nothing there (the tests run in the grant's sandboxes).
+#: The fields compared where the node may differ by design, in the order a refusal names them: all but ``node``.
 HOSTED_COMPARED = tuple(field.name for field in dataclasses.fields(MeasurementEnvironment) if field.name != "node")
 
 
@@ -145,7 +140,7 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
 
     ``toolbox_dir`` is the session's ``SessionLayout.toolbox``, ``node`` the node this process runs on
     (:func:`hyperloom.sandbox.node.node_name`) and ``cards`` how many cards the resumed session's pool holds. What
-    refuses is what refuses a hosted restart (:data:`HOSTED_COMPARED`), compared the same way. ``False`` is no
+    refuses is a difference in any field but the node (:data:`HOSTED_COMPARED`). ``False`` is no
     refusal: the session may go on once the caller has measured its root and its integration head again on this
     node and recorded it (:meth:`MeasuredOn.replace`). A session that has no record is told the same, and so is one
     whose record names no node (:meth:`MeasuredOn.withdraw`): nothing says where its baseline was measured, and
@@ -165,29 +160,6 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
     recorded = _recorded(toolbox_dir)
     _compare(recorded, now, HOSTED_COMPARED)
     return recorded.get("node") == now.node
-
-
-def check_hosted_baseline_reusable(toolbox_dir: Path, cards: int) -> None:
-    """Refuse the resume of a hosted session whose baseline was measured on something else than what its tests would be
-    measured on now; the guard of a hosted restart, which may run on another node and as another account of the run's
-    group.
-
-    ``toolbox_dir`` is the session's ``SessionLayout.toolbox``, ``cards`` the card count of the runner template the
-    resumed session's tests run on (its TP). The record is compared with the image this process names
-    (``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``), ``cards`` and the base launch the toolbox
-    would launch from now (the one frozen in ``toolbox_dir``, read and checked as a start reads it), and never with the
-    node (:data:`HOSTED_COMPARED`). Reads only; takes no lock and writes nothing. Blocks.
-
-    Raises:
-        BaselineNotReusable: With a one-line reason: the record is missing or unreadable, differs from now on any
-            compared field, or a file the comparison reads is refused to this account.
-    """
-
-    try:
-        now = _environment_now(toolbox_dir, "", cards)
-    except OSError as exc:
-        raise BaselineNotReusable(f"the session's frozen base launch cannot be read: {exc}") from exc
-    _compare(_recorded(toolbox_dir), now, HOSTED_COMPARED)
 
 
 def _compare(recorded: Mapping[str, object], now: MeasurementEnvironment, fields: Sequence[str]) -> None:
@@ -241,6 +213,5 @@ __all__ = [
     "BaselineNotReusable",
     "MeasuredOn",
     "MeasurementEnvironment",
-    "check_hosted_baseline_reusable",
     "check_local_baseline",
 ]

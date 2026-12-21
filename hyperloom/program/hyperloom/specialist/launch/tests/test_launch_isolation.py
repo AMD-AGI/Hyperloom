@@ -25,7 +25,6 @@ import pytest
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.checkout import import_roots
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir
-from hyperloom.common.isolation import agent_isolation
 from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     BwrapIsolation,
@@ -496,15 +495,11 @@ def test_a_claude_cli_with_no_login_a_sandbox_can_show_runs_unconfined_unless_it
     if not refused:
         return
     assert claude_login_isolation(sandbox, env) == NoIsolation((CLAUDE_LOGIN_UNCONFINED,))
-    for must in ({"HYPERLOOM_SPECIALIST_USER": "specialist"}, {"hosted": True}):
-        with monkeypatch.context() as patched:
-            if "hosted" in must:
-                patched.setattr(agent_isolation._STATE, "hosted", True)
-            else:
-                patched.setenv("HYPERLOOM_SPECIALIST_USER", must["HYPERLOOM_SPECIALIST_USER"])
-            with pytest.raises(SpecialistAgentUnavailableError) as refusal:
-                claude_login_isolation(sandbox, env)
-        assert str(refusal.value) == CLAUDE_LOGIN_REFUSAL
+    with monkeypatch.context() as patched:
+        patched.setenv("HYPERLOOM_SPECIALIST_USER", "specialist")
+        with pytest.raises(SpecialistAgentUnavailableError) as refusal:
+            claude_login_isolation(sandbox, env)
+    assert str(refusal.value) == CLAUDE_LOGIN_REFUSAL
 
 
 def test_the_claude_login_reasons_say_why_and_how_to_run_it_confined():

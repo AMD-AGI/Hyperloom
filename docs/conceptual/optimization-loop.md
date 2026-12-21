@@ -26,9 +26,9 @@ session hands on.
 |---|---|
 | Scheduler | Runs the phases, opens and stops branches within the session's caps, applies the judge's decisions and ends the session. |
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
-| Toolbox | Measures every test in a fresh sandbox: on this machine's cards, or in a grant's sandboxes with `--measurement hosted`. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
+| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
-| Judge | An LLM the scheduler asks every `--judge-interval-sec` (600 s by default) and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
+| Judge | An LLM the scheduler asks every 600 s and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
 | Blackboard | The one store the parts coordinate through: test records, claims, branch logs, learnings and each branch's inbox. |
 
@@ -81,9 +81,8 @@ A specialist reads its branch's brief, the profile, the warm-start leads and wha
 other branches learned, then writes a change in its worktree and submits a test
 of it. It claims the state it is about to test, so two branches do not measure
 the same one. It can also start analyses (a trace of a candidate, a `knob_tune`
-sweep of a compile-time kernel parameter), search the pull requests of its
-component's upstream repository, and, with `--dev-leases`, borrow cards for a
-while to check that a kernel runs or to run KernelForge.
+sweep of a compile-time kernel parameter) and, with `--dev-leases`, borrow cards
+for a while to check that a kernel runs or to run KernelForge.
 
 On a local session with one GPU and TP=1, the toolbox normally reserves the
 card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend
@@ -122,8 +121,7 @@ through the same cleanup path.
   Other Forge workflows do not resume automatically.
 
 This does not enable `knob_tune` on the only GPU, and it changes nothing for
-multi-GPU sessions, for tests that run in a grant's sandboxes or for a
-`hosted run` whose host states grant limits.
+multi-GPU sessions.
 
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on
@@ -153,7 +151,7 @@ candidate's (see [Environment](../how-to/run-multibranch.md#environment)).
 ### The judge
 
 The judge reads the roster and each branch's progress, the remaining budget, how
-similar archived sessions went, which branches made much the same change, how far
+similar archived sessions went, what each branch changed on its own, how far
 each lies behind the integration head, and what is known of each specialist. It
 answers with one decision: the K of each branch, the branches to stop, the
 branches to open (each briefed on a focus, an op of the profile), or
@@ -205,7 +203,7 @@ started is left) and then exports what the session found:
 - the chosen commit's recipe to the Recipe KB, when it beats the scope's
   champion;
 - its search tree to the RSI archive and its learnings to the lesson pool
-  beside it, from which the next sessions' briefs and scheduling playbooks are
+  beside it, from which the next sessions' briefs are
   drawn;
 - `MB-reports/session_breakdown.json`, `MB-reports/MB-report.json` and
   `MB-reports/MB-report.md`.

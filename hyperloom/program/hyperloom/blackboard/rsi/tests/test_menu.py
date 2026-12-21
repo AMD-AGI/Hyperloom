@@ -31,25 +31,19 @@ from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
 from hyperloom.blackboard.rsi.similarity import task_conditions
 from hyperloom.blackboard.rsi.menu import (
-    CODE,
     GAIN_PRIOR_COMMITS,
     HOT_OP_SHARE_PCT,
     MENU_ITEMS,
-    MENU_LOG,
-    MENU_LOG_FORMAT,
     ON_INTEGRATION,
     OPS_LINE,
-    SETTINGS,
     TRIED_HERE,
     UNTOUCHED,
     DirectionMenu,
     DirectionMenus,
     MenuEvidence,
     MenuItem,
-    MenuLog,
     direction_menu,
     direction_note,
-    in_control,
 )
 from hyperloom.blackboard.tests.factories import (
     START,
@@ -75,11 +69,8 @@ KV_INTENT = Intent("s1", "c0", "kv cache", "fp8 kv cache", CONFIG)
 KV_CHANGE = RecipeDelta(config=ConfigDelta(server_args="--kv-cache-dtype fp8"))
 
 
-def _shown(snapshot: BlackboardSnapshot) -> str:
-    """A branch of the session that is shown its menu."""
-
-    session = snapshot.profile.session_id if snapshot.profile is not None else ""
-    return next(name for name in (f"s{n}" for n in range(1, 20)) if not in_control(session, name))
+#: A branch of the session, given its menu.
+BRANCH = "s3"
 
 
 def _line(family: Family) -> Family:
@@ -113,70 +104,41 @@ def _missed_on_c1(snapshot: BlackboardSnapshot, *names: str, target: str, mechan
     return dataclasses.replace(snapshot, records=(*snapshot.records, *missed), intents=intents)
 
 
-def test_the_code_list_folds_a_familys_source_and_kernel_layers_into_one_line_and_the_log_keeps_both(
-    snapshot: BlackboardSnapshot, tmp_path: Path
-) -> None:
+def test_the_code_list_folds_a_familys_source_and_kernel_layers_into_one_line(snapshot: BlackboardSnapshot) -> None:
     claim = snapshot.claims[0]
     scheduler = Intent("s1", "c1", "scheduler", "tune max-num-seqs", KERNEL)
     held = dataclasses.replace(claim, status=ClaimStatus.HELD, holder="zz", intent=scheduler)
-    branch = _shown(snapshot)
-    menus = DirectionMenus(metric=METRIC, log=MenuLog(tmp_path / MENU_LOG))
+    branch = BRANCH
+    menus = DirectionMenus(metric=METRIC)
 
     menu = menus.menu(dataclasses.replace(snapshot, claims=(held, *snapshot.claims[1:])), branch, "c1")
 
     (line,) = menu.code
-    assert line.families == (dataclasses.replace(SCHEDULER, layer=SOURCE), SCHEDULER) and not menu.control
+    assert line.families == (dataclasses.replace(SCHEDULER, layer=SOURCE), SCHEDULER)
     assert line.label == "scheduling and batching · kernel tuning · source or kernel"
     assert line.marks == (TRIED_HERE, "held by zz", ON_INTEGRATION)
     # r1 committed and r4 failed on c1 itself, over a base rate between the source layer's and the kernel layer's.
     assert (line.tests, line.odds) == (2.0, pytest.approx((1 + CODE_RATE * PRIOR_TRIALS) / (2 + PRIOR_TRIALS)))
     assert len(menu.settings) == MENU_ITEMS
     assert line.lines()[0].startswith(f"{line.label}: odds 0.34 over 2.0 tests")
-    (logged,) = MenuLog(tmp_path / MENU_LOG).menus()
-    assert (logged.branch, logged.commit, logged.control) == (branch, "c1", False)
-    assert logged.families[-2:] == tuple(family.label for family in line.families)
-    assert logged.sections == (*(SETTINGS,) * MENU_ITEMS, CODE, CODE)
-    assert logged.odds[-2:] == (round(line.odds, 4),) * 2
 
 
-def test_a_session_held_to_launch_configuration_gives_and_logs_a_menu_without_the_code_list(
-    snapshot: BlackboardSnapshot, tmp_path: Path
+def test_a_session_held_to_launch_configuration_gives_a_menu_without_the_code_list(
+    snapshot: BlackboardSnapshot,
 ) -> None:
-    """Its toolbox refuses every line of the code list, so the list is neither shown nor logged as given."""
+    """Its toolbox refuses every line of the code list, so the list is not shown."""
     claim = snapshot.claims[0]
     scheduler = Intent("s1", "c1", "scheduler", "tune max-num-seqs", KERNEL)
     claimed = dataclasses.replace(claim, status=ClaimStatus.HELD, holder="zz", intent=scheduler)
     snapshot = dataclasses.replace(snapshot, claims=(claimed, *snapshot.claims[1:]))
-    branch = _shown(snapshot)
+    branch = BRANCH
     kept = DirectionMenus(metric=METRIC).menu(snapshot, branch, "c1")
 
-    held = DirectionMenus(metric=METRIC, log=MenuLog(tmp_path / MENU_LOG), source_changes=False)
+    held = DirectionMenus(metric=METRIC, source_changes=False)
     menu = held.menu(snapshot, branch, "c1")
 
     assert kept.code and menu.code == ()
     assert menu.settings == kept.settings and len(menu.settings) == MENU_ITEMS
-    (logged,) = MenuLog(tmp_path / MENU_LOG).menus()
-    assert logged.sections == (SETTINGS,) * MENU_ITEMS
-
-
-def test_the_menu_log_reads_on_past_a_line_that_is_not_utf8_json_or_a_menu(tmp_path: Path) -> None:
-    menu = {"format": MENU_LOG_FORMAT, "at": 2.0, "branch": "s1", "commit": "c1", "control": False, "families": ["kv"]}
-    earlier = {**menu, "at": 1.0, "commit": "c0"}
-    rows = [json.dumps(menu).encode(), b"\xff\xfe", json.dumps({"format": "other"}).encode(), b"[1]"]
-    (tmp_path / MENU_LOG).write_bytes(b"\n".join([*rows, json.dumps(earlier).encode()]) + b"\n")
-
-    assert [logged.commit for logged in MenuLog(tmp_path / MENU_LOG).menus()] == ["c0", "c1"]
-
-
-def test_one_branch_in_four_is_the_menus_control_and_its_menu_is_drawn_all_the_same(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    controls = [name for name in (f"b{n}" for n in range(400)) if in_control("sess-1", name)]
-
-    menu = DirectionMenus(metric=METRIC).menu(snapshot, controls[0], "c1")
-
-    assert 60 < len(controls) < 140
-    assert menu.control and menu.settings
 
 
 def test_a_setting_this_session_tried_is_on_no_list_while_another_way_to_set_it_is(
@@ -391,7 +353,7 @@ def test_a_claims_note_says_when_the_archive_tried_its_family_that_often_and_nev
 
 
 def _item(family: Family, odds: float) -> MenuItem:
-    return MenuItem(family, odds, odds, 3.0, 1.5, odds)
+    return MenuItem(family, odds, 3.0, 1.5, odds)
 
 
 def test_a_claim_on_a_line_of_its_menu_is_told_which_and_one_off_it_the_lines_its_list_offers(
@@ -399,10 +361,8 @@ def test_a_claim_on_a_line_of_its_menu_is_told_which_and_one_off_it_the_lines_it
 ) -> None:
     memory = Family(Component.MEMORY.value, Mechanism.TUNING, CONFIG)
     kv_size = Family(Component.KV_CACHE.value, Mechanism.TUNING, CONFIG)
-    on = DirectionMenu(
-        "s1", "c1", START, False, (_item(memory, 0.4), _item(FP8_KV, 0.3)), (_item(_line(SCHEDULER), 0.3),)
-    )
-    off = DirectionMenu("s1", "c1", START, False, (_item(SPLIT, 0.5), _item(memory, 0.4), _item(kv_size, 0.2)))
+    on = DirectionMenu((_item(memory, 0.4), _item(FP8_KV, 0.3)), (_item(_line(SCHEDULER), 0.3),))
+    off = DirectionMenu((_item(SPLIT, 0.5), _item(memory, 0.4), _item(kv_size, 0.2)))
     scheduler = Intent("s1", "c1", "scheduler", "tune max-num-seqs", KERNEL)
 
     def note(menu: DirectionMenu, claim: Intent = KV_INTENT, change: RecipeDelta = KV_CHANGE) -> list[str]:
@@ -420,11 +380,10 @@ def test_a_claim_on_a_line_of_its_menu_is_told_which_and_one_off_it_the_lines_it
     ]
     tried = dataclasses.replace(off, settings=off.settings[:1])
     assert note(tried)[1:] == ["it is on no line of your menu, and this session tried every line of its settings list"]
-    assert note(dataclasses.replace(off, control=True)) == [first]
 
 
 def test_a_claims_note_reads_the_last_menu_its_branch_was_given(snapshot: BlackboardSnapshot) -> None:
-    branch = _shown(snapshot)
+    branch = BRANCH
     menus = DirectionMenus(metric=METRIC)
     claim = dataclasses.replace(KV_INTENT, branch=branch)
     before = menus.note(snapshot, claim, KV_CHANGE)
@@ -444,7 +403,6 @@ async def test_a_code_line_carries_its_familys_best_note_at_either_layer_and_the
     tmp_path: Path,
 ) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    snapshot = await blackboard.snapshot()
     pool = LessonPool(tmp_path / "pool")
     text = "max-num-seqs past 256 starves the decode batches of KV cache"
     pool.write(
@@ -469,7 +427,7 @@ async def test_a_code_line_carries_its_familys_best_note_at_either_layer_and_the
         blackboard,
         champions={},
         refused={},
-        branch=_shown(snapshot),
+        branch=BRANCH,
         menus=menus,
         learnings=recall,
     )
@@ -486,7 +444,7 @@ async def test_a_code_line_carries_its_familys_best_note_at_either_layer_and_the
 
 async def test_a_brief_shows_its_branchs_two_lists_and_a_claims_note_comes_from_the_briefing(tmp_path: Path) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    branch = _shown(await blackboard.snapshot())
+    branch = BRANCH
     briefing = CrossSessionBriefing(
         blackboard,
         champions={},
@@ -505,6 +463,3 @@ async def test_a_brief_shows_its_branchs_two_lists_and_a_claims_note_comes_from_
     assert await no_menus.direction_note(KV_INTENT, KV_CHANGE) == ""
     plain = await CrossSessionBriefing(blackboard, champions={}, refused={}, branch=branch).startup_brief("c1")
     assert plain.settings_menu == () == plain.code_menu
-    control = next(name for name in (f"b{n}" for n in range(400)) if in_control("sess-1", name))
-    held_back = await dataclasses.replace(briefing, branch=control).startup_brief("c1")
-    assert held_back.settings_menu == () == held_back.code_menu

@@ -14,10 +14,16 @@ requires-python = ">=3.10"
 # by setuptools and slated to become a hard error on 2027-Feb-18.
 license = "MIT"
 license-files = ["LICENSE"]
-# Intentionally empty: the bare wheel carries no third-party runtime deps, so a
-# ``pip install --target`` workspace stays clean. Runtime deps come from the
-# ``llm`` and ``forge`` extras, installed by the packaged install.sh.
-dependencies = []
+# The third-party runtime deps of the bare wheel: ``PyYAML`` for the rule pack
+# (``hyperloom.common.outside_facts.rule_pack``), which loads on import of every command, ``hyperloom setup`` and
+# ``hyperloom check`` among them; and ``packaging`` for the version and specifier parsing that ``hyperloom run``,
+# ``final-only``, ``review``, ``inspect``, ``enablement`` and ``conc-sweep`` import on load
+# (``inference_suite.recipe.sources`` among others). Only packages that import under every supported Python belong
+# here: a ``pip install --target`` workspace may be filled by one Python and run by another with the workspace first on
+# ``PYTHONPATH``, where a compiled package would shadow the running interpreter's own. ``packaging`` is pure Python and
+# PyYAML falls back to pure Python without its compiled extension. The other runtime deps, compiled ones included, come
+# from the ``llm`` and ``forge`` extras, which the packaged install.sh installs with the Python that runs the session.
+dependencies = ["PyYAML>=6.0", "packaging>=23.0"]
 
 [project.urls]
 Homepage = "https://github.com/AMD-AGI/Hyperloom"
@@ -27,8 +33,8 @@ Changelog = "https://github.com/AMD-AGI/Hyperloom/releases"
 Security = "https://github.com/AMD-AGI/Hyperloom/security/policy"
 
 [project.optional-dependencies]
-# LLM backend SDKs, lazy-imported by the Claude/Codex roles.
-# ``openai-codex`` is the agent runtime for the OpenAI side: Hyperloom makes no
+# What every session needs beyond the bare wheel: the LLM backend SDKs, lazy-imported by the Claude/Codex roles, and
+# ``cryptography``. ``openai-codex`` is the agent runtime for the OpenAI side: Hyperloom makes no
 # bare LLM API calls, so an OpenAI-only deployment needs it to run at all.
 llm = [
     "claude-agent-sdk>=0.2.110",
@@ -37,6 +43,10 @@ llm = [
     "openai-codex>=0.173",
     "openai>=1.50",
     "httpx>=0.27",
+    # Ed25519 signing: each measurement sandbox's signing identity (``hyperloom.sandbox.identity``) and the check of
+    # the results it signs (``hyperloom.measure.signing``). Here, not a base dep: its wheels are built for one Python
+    # ABI, so the Python that runs the session installs it, as install.sh installs this extra.
+    "cryptography>=42",
 ]
 # The DeepSeek Harness agent runtime, lazy-imported by the harness role. Kept
 # out of ``llm`` because no role selects it on credentials alone: it is reachable
@@ -54,7 +64,6 @@ deepseek = [
 # campaign.
 forge = [
     "click>=8.0",
-    "PyYAML>=6.0",
     # The answer shapes agent sessions are held to are pydantic v2 models.
     "pydantic>=2.0",
     "hyperloom-inference_optimizer[llm]",
@@ -85,18 +94,9 @@ forge-profiling = [
     "textual-fspicker>=0.4.3",
     "tqdm",
 ]
-# Hosted measurement: Ed25519 signing (``cryptography``, imported on first use by ``hyperloom.measure.signing``) and the
-# E2B sandbox SDK, imported only by ``hyperloom.sandbox.e2b``. ``e2b`` 2.53 is the first SDK whose ``connect`` sends the
-# ``E2b-Sandbox-Id`` header the data-plane router needs and whose errors carry a ``status_code``. 2.67 reads
-# ``pausedRetentionSeconds`` and ``expiresAt`` from every sandbox detail without a default, so the sandbox service must
-# send both (null is enough).
-hosted = [
-    "cryptography>=42",
-    "e2b>=2.53.1,<3",
-]
-# The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
-# runner installs ``hyperloom/tools/bench-config-mgr/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
-# itself.
+# The measurement runner: it reads the YAML config and signs its result manifest.
+# ``hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`` is this list compiled with hashes, which staging
+# installs lm-eval from.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
 # ``lm_eval[api]`` is the accuracy pass's client: 0.4.13 (``ddd6722``), the first release whose API model reports a
@@ -111,7 +111,6 @@ runner = [
 ]
 test = [
     "hyperloom-inference_optimizer[llm,forge]",
-    "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",
     "pytest-asyncio>=1.0",
@@ -157,7 +156,6 @@ hyperloom = "hyperloom.cli.main:main"
 # Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
-hyperloom-multibranch = "hyperloom.cli.session:main"
 
 # The adapters of the agents a session runs as a component of a branch
 # (``hyperloom.specialist.component_agent``), by name.
@@ -239,11 +237,12 @@ exclude = [
 hyperloom = [
     "contracts/*.json",
     "specialist/backends/*.yml",
-    "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
     "rounds/configs/*.yaml",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
+    # The methodology part of the enablement mandate, read by hyperloom.enablement.bringup.mandate.
+    "enablement/bringup/mandate.md",
 ]
 # Release-contract shell installers.
 "hyperloom.host_setup" = [
@@ -252,7 +251,6 @@ hyperloom = [
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
-    "README.md",
 ]
 # KernelForge's read-only resources live with their owning features and are
 # resolved through ``kernelforge.config.resources.resource_path``. The globs are
@@ -267,7 +265,7 @@ kernelforge = [
     "resources/**/*",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
-# the sealed runner's locks, which lm-eval and the sealed runner both install from.
+# the runner's locks, which lm-eval installs from.
 inference_suite = [
     "install.sh",
     "agentx-client.lock",
@@ -295,7 +293,6 @@ pythonpath = ["hyperloom/program", "hyperloom/libs", "hyperloom/tools/bench-conf
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
-    "claw_policy: a sandbox contract test of the Claw sandbox service's own policy (sealed paths, signing identity, platform metadata, avoid-nodes); it runs against the local provider and a real Claw service, not against the E2B stand-in.",
     "agent_isolation: launches a real bubblewrap sandbox; skipped where the host has no bubblewrap or no user namespace for it, failed instead where HYPERLOOM_REQUIRE_ISOLATION_TESTS=1.",
 ]
 

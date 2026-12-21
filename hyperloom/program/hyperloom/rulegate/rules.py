@@ -15,7 +15,6 @@ from typing import Protocol
 
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import GRADED_ERROR_RATE, latency_veto_reason
-from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
@@ -49,8 +48,7 @@ RETRACTION_ID = "retraction"
 class Rule(Protocol):
     """How the session's workload is judged; ``accuracy_round`` says whether its tests run the eval it reads, and
     ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent, ``root_gates``
-    those of them that read the candidate against the root's baseline and nothing of its parent's record;
-    ``runs_consistency_checks`` whether its tests can hold their server for the long-context check.
+    those of them that read the candidate against the root's baseline and nothing of its parent's record.
 
     PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
     ``confirms_ahead`` says whether a test is short enough to submit its confirming retest before the judgement asks
@@ -61,7 +59,6 @@ class Rule(Protocol):
     accuracy_round: bool
     speed_gates: frozenset[str]
     root_gates: frozenset[str]
-    runs_consistency_checks: bool
     baseline_tests: int
     min_baselines: int
     confirms_ahead: bool
@@ -80,8 +77,8 @@ class Rule(Protocol):
 @dataclass(frozen=True)
 class InferenceXRule(Rule):
     """Throughput at the graded concurrency against the PRELUDE bar, the eval score against the baseline's, no request
-    the graded rounds sent left uncompleted, long-context answers no worse than the root's beyond the check's own noise,
-    and the graded rounds' power within ``power_budget``, which the root's baseline tests must keep too.
+    the graded rounds sent left uncompleted, and the graded rounds' power within ``power_budget``, which the root's
+    baseline tests must keep too.
 
     Only an explore whose accepted request records that the eval was skipped is judged without a score; any other test
     without one is unreadable.
@@ -93,7 +90,6 @@ class InferenceXRule(Rule):
     accuracy_round = True
     speed_gates = inferencex.SPEED_GATES
     root_gates = inferencex.ROOT_GATES
-    runs_consistency_checks = True
     baseline_tests = inferencex.BASELINE_TESTS
     min_baselines = inferencex.MIN_BASELINES
     confirms_ahead = True
@@ -118,14 +114,11 @@ class InferenceXRule(Rule):
     def _candidate(self, record: TestRecord) -> inferencex.InferenceXReading:
         result = _result(record)
         dropped = dropped_requests(result, self.concurrency)
-        long_context = result.long_context
-        long_context_dropped = long_context is not None and refuses(long_context, long_context.root)
         skipped = record.request.purpose is Purpose.EXPLORE and not ran_accuracy(record.request, self)
         read = unscored_reading if skipped else inferencex_reading
         return replace(
             read(result, self.concurrency),
             dropped=dropped,
-            long_context_dropped=long_context_dropped,
             power_defect=self.power_budget.defect(power_reading(result, self.concurrency)),
         )
 
@@ -133,8 +126,8 @@ class InferenceXRule(Rule):
 @dataclass(frozen=True)
 class ScriptableRule(InferenceXRule):
     """The InferenceX rule over a server-less script's images per second, its image-quality gate the accuracy score (a
-    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies, and it
-    takes no power budget: a script's power window covers its model load and warmup, not the runs it times.
+    failed gate scores 0). The script sends no requests and holds no server, and it takes no power budget: a script's
+    power window covers its model load and warmup, not the runs it times.
 
     ``latency_budget_ms`` is the session's ``--max-latency-ms``, 0 for none: a test whose mean end-to-end latency is
     over it, or missing from a round, carries the veto as a defect whatever it gains, and root tests over it fail the
@@ -143,7 +136,6 @@ class ScriptableRule(InferenceXRule):
 
     power_budget: PowerBudget = field(default=PowerBudget(), init=False)
     latency_budget_ms: float = 0.0
-    runs_consistency_checks = False
 
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
         if self.latency_budget_ms:
@@ -171,8 +163,6 @@ class AgentXRule(Rule):
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
     root_gates = agentx.ROOT_GATES
-    # An AgentX test holds no server for it (BenchmarkPoint.holds_accuracy_checks), so the check is not read.
-    runs_consistency_checks = False
     baseline_tests = 1
     min_baselines = 1
     confirms_ahead = False
@@ -219,35 +209,21 @@ def ran_accuracy(request: TestRequest, rule: Rule) -> bool:
     return request.accuracy == rule.accuracy_round
 
 
-def retracts(record: TestRecord, rule: Rule) -> bool:
+def retracts(request: TestRequest) -> bool:
     """Whether the test undoes a change its own agent found invalid: it carries an attachment under
-    :data:`RETRACTION_ID`, forced the long-context check, as an autonomous branch's import of a retraction does, and,
-    under a rule whose tests can run it, it ran to the end. Only the judge of an autonomous branch reads it: a
-    specialist's own request never counts."""
-    request, result = record.request, record.result
-    if not (_marked(request) and request.forces_long_context_check):
-        return False
-    if not rule.runs_consistency_checks:
-        return True
-    long = None if result is None else result.long_context
-    return long is not None and long.status == LONG_CONTEXT_COMPLETE
-
-
-def _marked(request: TestRequest) -> bool:
+    :data:`RETRACTION_ID`, as an autonomous branch's import of a retraction does. Acceptance runs the eval on every such
+    explore of a session that is not AgentX; only the judge of an autonomous branch lets one land as a retraction
+    (:func:`lands_as_retraction`)."""
     return any(attachment.id == RETRACTION_ID for attachment in request.attachments)
 
 
-def lands_as_retraction(record: TestRecord, judgement: Judgement, rule: Rule) -> bool:
+def lands_as_retraction(judgement: Judgement, rule: Rule) -> bool:
     """Whether a retraction the rule did not find faster lands all the same: undoing a change is slower by
-    construction, so only the rule's errors, guards and accuracy, and a long-context check that ran, hold it back. Under
-    a rule whose tests cannot run that check (AgentX) none ran, so it is not tested. A final verdict whose every refusal is one of the
-    rule's speed gates, on measurements whose accuracy passed, and a long-context check that shows no drop, which the
-    AgentX rule does not read for any other test."""
+    construction, so only the rule's errors, guards and accuracy hold it back. A final verdict whose every refusal is
+    one of the rule's speed gates, on measurements whose accuracy passed."""
     final = judgement.verdict in (Verdict.FLAT, Verdict.REGRESSED)
     passed = judgement.accuracy is AccuracyVerdict.PASSED
-    long_context = _result(record).long_context
-    dropped = long_context is not None and refuses(long_context, long_context.root)
-    return final and passed and not dropped and set(judgement.refused_by) <= rule.speed_gates
+    return final and passed and set(judgement.refused_by) <= rule.speed_gates
 
 
 def repeats(retest: TestRecord, first: TestRecord, rule: Rule) -> bool:
@@ -256,8 +232,9 @@ def repeats(retest: TestRecord, first: TestRecord, rule: Rule) -> bool:
 
 
 def retest_request(first: TestRecord, rule: Rule) -> TestRequest:
-    """The confirming retest of ``first``: the same change and files on the same parent, off the node that measured it.
-    One asked before ``first`` has a result runs on any node."""
+    """The confirming retest of ``first``: the same change and files on the same parent, asking to avoid the node that
+    measured it, which this machine's one node takes anyway (``same_node``). One asked before ``first`` has a result
+    names no node."""
     sandbox = first.result.sandbox if first.result is not None else None
     node = sandbox.node_name if sandbox is not None else None
     return TestRequest(

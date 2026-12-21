@@ -112,8 +112,6 @@ class FakePlanner:
     """Refuses the deltas that ask for ``--does-not-compile``, as a patch that does not apply would, and a request
     whose ``surface_error`` is set, as a changed workload would."""
 
-    blobs = None
-
     def __init__(self) -> None:
         self.calls: list[RecipeDelta] = []
         self.mismatch: str | None = None
@@ -226,7 +224,6 @@ def build(
     aiter_builds_missing: str | None = None,
     infra_backoff: tuple[float, ...] = (),
     sleep: Callable[[float], Awaitable[None]] | None = None,
-    tests_end_by: float | None = None,
     kind: type[RealToolbox] = RealToolbox,
     golden: GoldenLookup | None = None,
     source_changes: bool = True,
@@ -234,8 +231,7 @@ def build(
 ) -> Rig:
     """A toolbox of class ``kind`` over a blackboard directory and a submit log under ``tmp_path``; building again over
     the same ``tmp_path`` is a restart. ``builds`` drives the native builds a test waits for. Infrastructure retries wait
-    ``infra_backoff`` with ``sleep`` (none by default, so a retry goes at once), never past one typical test before
-    ``tests_end_by``."""
+    ``infra_backoff`` with ``sleep`` (none by default, so a retry goes at once)."""
 
     from hyperloom.blackboard.tests.factories import FakeClock
 
@@ -271,7 +267,6 @@ def build(
             clock=clock,
             infra_backoff_seconds=infra_backoff,
             sleep=sleep or asyncio.sleep,
-            tests_end_by=tests_end_by,
         ),
     )
     return Rig(toolbox, executor, fake, repo, blackboard, tmp_path, clock)

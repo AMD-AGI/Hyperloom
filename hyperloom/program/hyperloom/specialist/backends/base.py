@@ -119,9 +119,8 @@ class BackendUnavailable(RuntimeError):
 
 @dataclass(frozen=True)
 class SingleCall:
-    """Where a backend sends the questions of a session that take one reply each (the judge's, the patch resolver's,
-    the fix critic's and the playbook author's): the model they run on, the Anthropic-side variables the Messages
-    request is made with, ``None`` for the process's own, and the protocol they are asked over."""
+    """Where a backend sends the questions of a session that take one reply each (the judge's and the patch
+    resolver's): the model they run on, the Anthropic-side variables the Messages request is made with, ``None`` for the process's own, and the protocol they are asked over."""
 
     model: str
     env: Mapping[str, str] | None = None

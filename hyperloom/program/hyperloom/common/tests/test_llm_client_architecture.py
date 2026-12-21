@@ -28,8 +28,8 @@ _RULES: dict[str, str] = {
 _GUIDANCE = (
     "Sanctioned LLM paths:\n"
     "  * single-shot inference -> hyperloom_common.llm.llm_config: build the client with\n"
-    "    get_openai_client() / get_async_openai_client() and issue the call with\n"
-    "    chat_completion() / achat_completion().\n"
+    "    get_async_openai_client() / get_async_anthropic_client() and issue the call with\n"
+    "    achat_completion() / aanthropic_messages().\n"
     "  * agentic work -> an agent runtime: the Codex SDK (openai_codex) or the Claude Agent SDK\n"
     "    (claude_agent_sdk).\n"
     "Provider client construction lives in hyperloom_common/llm/llm_config.py and nowhere else."
@@ -431,7 +431,7 @@ def test_ignores_sanctioned_and_unrelated_code() -> None:
     # The sanctioned agent runtime is not a raw provider client.
     assert _codes("from claude_agent_sdk import query\n") == []
     # llm_config's helpers are the sanctioned single-shot call path.
-    assert _codes("from common import llm_config\nllm_config.get_openai_client()\n") == []
+    assert _codes("from common import llm_config\nllm_config.get_async_openai_client()\n") == []
     assert _codes("result = await llm_config.achat_completion(client, model='m')\n") == []
     # Workload probes POST to the inference server under optimization.
     assert _codes("client.post(front + '/v1/completions', json=body)\n") == []

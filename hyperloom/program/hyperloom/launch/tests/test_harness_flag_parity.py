@@ -14,6 +14,7 @@ from hyperloom.launch.server_args import (
     refuse_harness_flag_change,
 )
 from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 NO_PC = "--no-enable-prefix-caching"
 
@@ -54,7 +55,7 @@ def test_the_spelling_the_server_reads_last_decides_a_harness_flag(reference, ca
     assert (harness_flag_change_reason(reference, candidate) is not None) is differs
 
 
-def _vllm_recipe(tmp_path, operator_args: str):
+def _vllm_recipe(tmp_path, operator_args: str, layer: LaunchLayer = LaunchLayer()):
     import yaml
 
     from hyperloom.rounds.grid.grid_runner import GridRecipe
@@ -64,17 +65,7 @@ def _vllm_recipe(tmp_path, operator_args: str):
         yaml.safe_dump({"benchmark": {"framework": "vllm", "envs": {"EXTRA_VLLM_ARGS": operator_args}}}),
         encoding="utf-8",
     )
-    return GridRecipe(base_yaml_path=base_yaml)
-
-
-def test_the_launch_refuses_a_variant_that_adds_a_harness_flag(tmp_path):
-    """The launch is the last point every path crosses, integrate_patch included, which skips the filter."""
-    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
-
-    variant = GridVariant("patch_no_prefix_cache", f"--max-num-batched-tokens 16384 {NO_PC}")
-    with pytest.raises(HarnessFlagChangeError, match=NO_PC) as refused:
-        build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
-    assert refused.value.error_class == SERVE_FLAG
+    return GridRecipe(base_yaml_path=base_yaml, base=layer)
 
 
 def test_the_launch_keeps_a_variant_inheriting_the_operators_harness_flag(tmp_path):
@@ -82,10 +73,10 @@ def test_the_launch_keeps_a_variant_inheriting_the_operators_harness_flag(tmp_pa
 
     from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
-    variant = GridVariant("mnbt_16k", "--max-num-batched-tokens 16384")
-    path = build_variant_yaml(
-        _vllm_recipe(tmp_path, f"--max-num-seqs 256 {NO_PC}"), variant, output_subdir=tmp_path / "v"
+    recipe = _vllm_recipe(
+        tmp_path, f"--max-num-seqs 256 {NO_PC}", LaunchLayer(extra_server_args="--max-num-batched-tokens 16384")
     )
+    path = build_variant_yaml(recipe, GridVariant("mnbt_16k"), output_subdir=tmp_path / "v")
     assert NO_PC in yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 
 
@@ -118,9 +109,13 @@ def test_an_agentx_candidate_removing_the_accepted_harness_flag_is_refused():
         apply_launch_changes(_agentx_launch_with_the_operators_flag(), LaunchChanges(remove_args=[NO_PC]))
 
 
-def test_the_launch_refuses_a_harness_flag_set_through_the_variants_env(tmp_path):
+def test_the_launch_refuses_a_harness_flag_set_through_the_layers_env(tmp_path):
     from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
-    variant = GridVariant("env_sets_carrier", "", extra_envs={"EXTRA_VLLM_ARGS": f"--max-num-seqs 256 {NO_PC}"})
+    layer = LaunchLayer(extra_envs={"EXTRA_VLLM_ARGS": f"--max-num-seqs 256 {NO_PC}"})
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
-        build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
+        build_variant_yaml(
+            _vllm_recipe(tmp_path, "--max-num-seqs 256", layer),
+            GridVariant("env_sets_carrier"),
+            output_subdir=tmp_path / "v",
+        )

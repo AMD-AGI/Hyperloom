@@ -356,7 +356,7 @@ def test_a_leg_s_nodes_refused_as_a_whole_are_the_session_s_peers_unavailable(
     host = SimpleNamespace(image=SimpleNamespace(digest=DIGEST))
     layout = SimpleNamespace(root=tmp_path, toolbox=tmp_path / "toolbox", branch_dir=lambda branch: tmp_path / branch)
     setup = SimpleNamespace(layout=layout, workload=workload, agents=())
-    home = BranchSandboxes(dev=lambda lease: None, dev_cards=1, agents=SimpleNamespace())
+    home = BranchSandboxes(dev=lambda lease: None, agents=SimpleNamespace())
 
     with pytest.raises(PeersUnavailable, match=f"other nodes cannot be read: {NODES_ENV}: .*absent.json") as said:
         other_node_sandboxes(host, setup, object(), home)
@@ -384,7 +384,7 @@ async def test_a_session_asks_its_nodes_for_what_its_gate_s_client_reads_only_wh
     monkeypatch.setenv(NODES_ENV, _environ(tmp_path, _node("node-b", 4))[NODES_ENV])
     workload = SimpleNamespace(**vars(WORKLOAD), agentx=False, boot_budget_sec=None)
     host = SimpleNamespace(image=SimpleNamespace(digest=DIGEST))
-    home = BranchSandboxes(dev=lambda lease: None, dev_cards=1, agents=SimpleNamespace())
+    home = BranchSandboxes(dev=lambda lease: None, agents=SimpleNamespace())
 
     def joined(directory: Path, agents: tuple[str, ...], box: object) -> tuple:
         toolbox_dir = directory / "toolbox"

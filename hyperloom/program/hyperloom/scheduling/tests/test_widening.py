@@ -60,7 +60,7 @@ def test_before_the_first_cold_start_the_cold_starts_are_left_out() -> None:
 
 
 class _Leases:
-    """Leases that leave the cards and sandboxes for two tests at once, as a hosted grant's lease does."""
+    """Leases that leave the cards for two tests at once."""
 
     def tests_at_once(self) -> int:
         return 2

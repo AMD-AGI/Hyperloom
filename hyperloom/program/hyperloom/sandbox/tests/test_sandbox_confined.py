@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Local test sandboxes confined by their provider's plan, with a stand-in bubblewrap: which tier launches a sandbox's
-processes, the policy each gets, how unconfined is said, and that a hosted run refuses.
+processes, the policy each gets, and how unconfined is said.
 
 The stand-in records its command line and environment and runs the command after ``--``, setting the ``--setenv``
 marks and the ``--chdir`` directory; no namespace is made (the real launches are ``test_sandbox_confined_bwrap.py``).
@@ -34,7 +34,7 @@ from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.confined import UNCONFINED_TESTS
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
-from hyperloom.sandbox.socket import SandboxDenied, SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.common.isolation.bwrap import BwrapProbe, BwrapSetupError
 from hyperloom_common.tests.host_processes import wait_until
 
@@ -167,7 +167,7 @@ def _system_file() -> Path:
 
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A process that has not been marked hosted and has said nothing yet."""
+    """A process that has said nothing yet."""
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())
     monkeypatch.setattr(confined, "_said", set())
 
@@ -309,7 +309,7 @@ def test_where_bubblewrap_cannot_sandbox_a_test_tests_run_as_before_and_that_is_
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     missing = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))
-    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda _path: missing)
+    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda: missing)
     code = (
         "import os, signal; os.kill(int(os.environ['APP_PID']), 0); print('app pid seen', flush=True); signal.pause()"
     )
@@ -343,7 +343,7 @@ def test_a_probe_that_gave_no_answer_in_time_leaves_only_that_launch_unconfined(
     answers = [late, late, fake.isolation().probe]
     asked: list[BwrapProbe] = []
 
-    def answer(_path: str | None) -> BwrapProbe:
+    def answer() -> BwrapProbe:
         asked.append(answers.pop(0))
         return asked[-1]
 
@@ -369,8 +369,8 @@ def test_a_probe_that_answered_no_is_not_asked_again(
     missing = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))
     asked: list[str | None] = []
 
-    def answer(path: str | None) -> BwrapProbe:
-        asked.append(path)
+    def answer() -> BwrapProbe:
+        asked.append(None)
         return missing
 
     monkeypatch.setattr(agent_isolation, "bwrap_probe", answer)
@@ -383,31 +383,7 @@ def test_a_probe_that_answered_no_is_not_asked_again(
     assert [sandbox._confined is not None for sandbox in made] == [False, False] and asked == [None]
 
 
-@pytest.mark.parametrize("layer", [None, "/nonexistent/hyperloom-host/bin/bwrap"])
-def test_a_hosted_run_where_bubblewrap_cannot_sandbox_a_test_refuses_the_provider(
-    monkeypatch: pytest.MonkeyPatch, layer: str | None
-) -> None:
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap=layer))
-    made: list[str] = []
-    real = tempfile.mkdtemp
-
-    def mkdtemp(*args: object, **kwargs: object) -> str:
-        made.append(real(*args, **kwargs))  # type: ignore[arg-type]
-        return made[-1]
-
-    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
-    with pytest.raises(IsolationRefused) as refused:
-        LocalSandboxProvider([_runner()], gpus=(0,), users=ProcessUsers(plan=RunnerPlan()))
-
-    named = agent_isolation.NO_LAYER_BWRAP if layer is None else f"bubblewrap at {layer}: No such file or directory"
-    assert TEST_ACCOUNT in str(refused.value) and named in str(refused.value)
-    assert made and not os.path.exists(made[0]), "the directory the refused provider made is removed"
-    with pytest.raises(IsolationRefused) as again:
-        choose_test_isolation()
-    assert again.value.reasons == refused.value.reasons, "the provider refuses as the chooser does"
-
-
-def test_a_sandbox_whose_paths_cannot_be_bound_safely_runs_as_before_locally_and_is_refused_hosted(
+def test_a_sandbox_whose_paths_cannot_be_bound_safely_runs_as_before(
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = FakeBwrap(area)
@@ -423,14 +399,9 @@ def test_a_sandbox_whose_paths_cannot_be_bound_safely_runs_as_before_locally_and
     assert f"{area} would expose {area / 'sandboxes'}, which only the app may reach" in caplog.text
     sandbox.kill()
 
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap=str(fake.path)))
-    with pytest.raises(SandboxDenied, match="would expose"):
-        provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    assert provider.pool.free_cards() == (0,), "the refused create gave its card back"
-
 
 @pytest.mark.parametrize("location", ["home", "login-file"])
-def test_a_plan_path_that_is_a_credential_location_runs_the_sandbox_as_before_locally_and_is_refused_hosted(
+def test_a_plan_path_that_is_a_credential_location_runs_the_sandbox_as_before(
     area: Path,
     providers: list[LocalSandboxProvider],
     monkeypatch: pytest.MonkeyPatch,
@@ -460,17 +431,12 @@ def test_a_plan_path_that_is_a_credential_location_runs_the_sandbox_as_before_lo
     assert f"{linked} is a credential location, which its bind would show unmasked" in caplog.text
     sandbox.kill()
 
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap=str(fake.path)))
-    with pytest.raises(SandboxDenied, match="is a credential location"):
-        provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    assert fake.launches() == []
 
-
-def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before_locally_and_is_refused_hosted(
+def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before(
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A plan whose maker found a tree it cannot bind safely (a model link into the home's ``.ssh``) says why; its
-    sandboxes are never launched in bubblewrap without it, nor with it."""
+    sandboxes are never launched in bubblewrap."""
     fake = FakeBwrap(area)
     monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
     (area / "model").mkdir()
@@ -483,12 +449,6 @@ def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before_locally_and_is_re
     assert sandbox._confined is None and fake.launches() == []
     assert "runs unconfined, as before: " in caplog.text and why in caplog.text
     sandbox.kill()
-
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap=str(fake.path)))
-    with pytest.raises(SandboxDenied, match="a hidden entry of a home"):
-        provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    assert fake.launches() == []
-    assert provider.pool.free_cards() == (0,), "the refused create gave its card back"
 
 
 def test_a_plan_s_hidden_checkout_is_masked_below_a_system_root_beside_the_scripts_and_venv_it_reads(
@@ -619,16 +579,12 @@ def test_a_runner_whose_policy_bubblewrap_must_not_launch_is_refused_and_never_r
 def test_how_a_local_test_is_launched_is_chosen_and_named_with_why(monkeypatch: pytest.MonkeyPatch) -> None:
     ok = BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())
     denied = BwrapProbe("/usr/bin/bwrap", (0, 11, 1), ("bwrap: setting up uid map: Permission denied",))
-    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda _path: ok)
+    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda: ok)
     assert isinstance(choose_test_isolation(), BwrapIsolation)
-    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda _path: denied)
+    monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda: denied)
     found = choose_test_isolation()
     why = (
         f"running them as an account: {TEST_ACCOUNT}",
         "bubblewrap (/usr/bin/bwrap, 0.11.1): bwrap: setting up uid map: Permission denied",
     )
     assert isinstance(found, NoIsolation) and found.reasons == why
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap="/usr/bin/bwrap"))
-    with pytest.raises(IsolationRefused) as refused:
-        choose_test_isolation()
-    assert refused.value.reasons == why

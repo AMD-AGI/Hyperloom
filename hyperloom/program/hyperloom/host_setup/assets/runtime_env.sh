@@ -537,9 +537,8 @@ runtime_env_load_kernel_agent_credentials() {
 }
 
 # Print the lines that export the credential $1 with the value $2 from a sourced kernel-agent env file as a fallback,
-# not an override: a value already in the environment is kept, and a different one is announced, never printed. The
-# same lines as install_agent_tools.sh write_env_file's _emit_credential_fallback; test_dotenv_allow_list.py holds
-# the two equal.
+# not an override: a value already in the environment is kept, and a different one is announced, never printed.
+# install_agent_tools.sh write_env_file and runtime_env_write_kernel_agent_credentials both write them.
 runtime_env_emit_credential_fallback() {
   echo "if [ -n \"\${${1}:-}\" ]; then"
   echo "  [ \"\${${1}}\" = '${2}' ] || \\"

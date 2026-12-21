@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 # Injectable subprocess runner
 
@@ -373,13 +373,12 @@ def probe_torch_abi(
 
 def sort_tags_desc(tags: list[str] | tuple[str, ...]) -> list[str]:
     """Return *tags* in descending version order (newest first)."""
-    import packaging.version  # available via pip; already a transitive dep
 
     def _key(t: str):
         try:
-            return (1, packaging.version.Version(t.lstrip("v")))
-        except packaging.version.InvalidVersion:
-            return (0, packaging.version.Version("0"))
+            return (1, Version(t.lstrip("v")))
+        except InvalidVersion:
+            return (0, Version("0"))
 
     return sorted(tags, key=_key, reverse=True)
 

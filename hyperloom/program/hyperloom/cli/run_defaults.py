@@ -5,14 +5,12 @@
 
 Only ``--model`` must be given. A base launch record ``--reference-script`` names gives the framework and the workload
 kind it was resolved for; a flag that contradicts it is a usage error. Otherwise the workload kind is ``inferencex``,
-or ``agentx`` when ``HYPERLOOM_AGENTX`` is on, and the framework is the one whose package this machine holds, refused
-when it holds none or several. An inferencex workload's ISL, OSL and concurrency are its defaults, a scriptable one's
+and the framework is the one whose package this machine holds, refused when it holds none or several. An inferencex workload's ISL, OSL and concurrency are its defaults, a scriptable one's
 concurrency is the one it takes, and an agentx one's must be given. The precision is the one the checkpoint's
 ``config.json`` names, refused when it cannot be read or names none. The GPU type is the label of this machine's cards.
 The TP, when not given, is the one the session's base launch resolves to on this machine's cards: the operator's launch
 file's, else the recipe's, which also chooses the EP unless it is given; a scriptable workload's is 1. An EP not given
-beside a given TP is the launch file's, else 1. What only this machine can tell must be given where the session does not
-measure on its cards. Variables such as ``TP`` or ``FRAMEWORK`` are not read: a value comes from the command line or
+beside a given TP is the launch file's, else 1. Variables such as ``TP`` or ``FRAMEWORK`` are not read: a value comes from the command line or
 from here.
 """
 
@@ -20,16 +18,13 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.benchmark_config import agentx_enabled
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
 from hyperloom.launch.resolve import BaseLaunchUnresolved, resolve_server_base
 from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 from hyperloom_common import gpu_card
-from hyperloom_common.env import EnvValueError
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.session.local_peers import LocalCards, machine_cards, served_frameworks
 from hyperloom.session.peers import PeersUnavailable
@@ -98,17 +93,16 @@ class ThisMachine:
 THIS_MACHINE = ThisMachine()
 
 
-def fill_run_defaults(args: argparse.Namespace, machine: ThisMachine | None) -> dict[str, str]:
+def fill_run_defaults(args: argparse.Namespace) -> dict[str, str]:
     """Set each workload option of ``args`` that was not given but the topology (:func:`settle_topology`), and return
-    where each one's value came from. ``machine`` is ``None`` where the session does not measure on this machine's
-    cards, which leaves what only they tell to be given. Raises ValueError naming an option that must be given."""
+    where each one's value came from; what only this machine's cards tell is read from :data:`THIS_MACHINE`. Raises
+    ValueError naming an option that must be given."""
 
     sources = {name: PASSED for name in RESOLVED if getattr(args, name) is not None}
     _adopt_record(args, sources, _base_record(args.reference_script))
-    if args.workload is None:
-        _default(args, sources, WORKLOAD, _workload_kind())
+    _default(args, sources, WORKLOAD, WorkloadKind.INFERENCEX.value)
     if args.framework is None:
-        _default(args, sources, FRAMEWORK, _on(machine, "--framework").framework(), DETECTED)
+        _default(args, sources, FRAMEWORK, THIS_MACHINE.framework(), DETECTED)
     kind = WorkloadKind(args.workload)
     if kind is WorkloadKind.INFERENCEX:
         _default(args, sources, "isl", DEFAULT_ISL)
@@ -118,19 +112,19 @@ def fill_run_defaults(args: argparse.Namespace, machine: ThisMachine | None) -> 
     _default(args, sources, "conc", SCRIPTABLE_CONC if kind is WorkloadKind.SCRIPTABLE else DEFAULT_CONC)
     _precision(args, sources)
     if args.gpu_type is None:
-        _default(args, sources, "gpu_type", _on(machine, "--gpu-type").gpu_type(), DETECTED)
+        _default(args, sources, "gpu_type", THIS_MACHINE.gpu_type(), DETECTED)
     return sources
 
 
-def settle_topology(args: argparse.Namespace, sources: dict[str, str], machine: ThisMachine | None) -> None:
+def settle_topology(args: argparse.Namespace, sources: dict[str, str]) -> None:
     """Set the TP and EP of ``args`` that were not given, recording where each came from in ``sources``: those the
     session's base launch resolves to, on this machine's cards when no TP is given; raises ValueError when no base
-    can be resolved, or the cards are needed and ``machine`` is ``None``."""
+    can be resolved."""
 
     if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
         _default(args, sources, "tp", DEFAULT_TP)
     if args.tp is None or (args.ep is None and args.reference_script is not None):
-        topology = _base_topology(args, args.tp or _on(machine, "--tp").card_count())
+        topology = _base_topology(args, args.tp or THIS_MACHINE.card_count())
         _default(args, sources, "tp", topology.tp, DETECTED)
         _default(args, sources, "ep", topology.ep, DETECTED)
     _default(args, sources, "ep", DEFAULT_EP)
@@ -151,20 +145,6 @@ def _default(
     if getattr(args, name) is None:
         setattr(args, name, value)
         sources[name] = source
-
-
-def _on(machine: ThisMachine | None, option: str) -> ThisMachine:
-    if machine is None:
-        raise ValueError(f"{option} is required where the session does not measure on this machine's cards")
-    return machine
-
-
-def _workload_kind() -> str:
-    try:
-        agentx = agentx_enabled(os.environ)
-    except EnvValueError as exc:
-        raise ValueError(str(exc)) from exc
-    return (WorkloadKind.AGENTX if agentx else WorkloadKind.INFERENCEX).value
 
 
 def _base_record(path: Path | None) -> BaseLaunch | None:

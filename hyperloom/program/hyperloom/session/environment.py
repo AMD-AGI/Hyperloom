@@ -24,7 +24,7 @@ from hyperloom.common.preflight.preflight_env import load_operator_env_files
 from hyperloom_common.env import EnvValueError, knowledge_local_root
 from hyperloom.recipe_kb.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, expand_custom_header_env_refs, resolve_agent_backend
-from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
+from hyperloom_common.shared_storage import make_shared_dirs, writable_problems
 from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.recipe_kb.client import RemoteRecipeClient, RemoteRecipeConfigurationError
 from hyperloom.contracts.llm_prices import price_of
@@ -60,13 +60,15 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
     except EnvValueError as exc:
         raise ValueError(str(exc)) from exc
     if agentx != (workload.kind is WorkloadKind.AGENTX):
-        raise ValueError(f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}")
+        raise ValueError(
+            f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}, which alone chooses the"
+            " workload kind"
+        )
 
 
 def single_call(env: Mapping[str, str]) -> SingleCall:
-    """Where a session of ``env`` sends the questions that take one reply each (the judge's, the patch resolver's, the
-    fix critic's and the playbook author's): the model and the endpoint of the backend its specialists run on, so
-    one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
+    """Where a session of ``env`` sends the questions that take one reply each (the judge's and the patch resolver's):
+    the model and the endpoint of the backend its specialists run on, so one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
     :class:`EnvironmentIncomplete` when the backend cannot reach its model."""
 
     try:
@@ -77,7 +79,7 @@ def single_call(env: Mapping[str, str]) -> SingleCall:
 
 def require_priced_models(max_llm_usd: float, env: Mapping[str, str]) -> None:
     """Raise ValueError when ``max_llm_usd`` caps the session's LLM dollars and the price sheet lists no rate for the
-    model the judge, the patch resolver and the fix critic ask or the one the specialists of ``env`` run on: their
+    model the judge and the patch resolver ask or the one the specialists of ``env`` run on: their
     calls would record tokens only, which the cap cannot count."""
 
     if not max_llm_usd:
@@ -206,8 +208,8 @@ def name_local_storage(env: MutableMapping[str, str], workspace: Path, session: 
 def local_runner_cache(env: Mapping[str, str], workspace: Path) -> Path:
     """The runner cache of a session measured on this machine's cards: the directory ``HYPERLOOM_RUNNER_CACHE`` names
     in ``env``, its ``~`` expanded, which not every reader of the variable does, else :data:`LOCAL_RUNNER_CACHE_DIR`
-    in ``workspace``, which this account can write. A sandbox's runner and a hosted session take no such default
-    (``cache_root``, ``/runner-cache``)."""
+    in ``workspace``, which this account can write. A runner takes no such default: without the variable it reads
+    ``/runner-cache`` (``hyperloom.measure.runner.cache_layout.DEFAULT_CACHE_DIR``)."""
 
     named = env.get(RUNNER_CACHE_ENV, "").strip()
     return Path(named).expanduser() if named else workspace / LOCAL_RUNNER_CACHE_DIR
@@ -225,26 +227,20 @@ def _made(variable: str, directory: Path) -> Path:
     return directory
 
 
-def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -> None:
-    """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it (a hosted
-    session takes no default: the archive is the deployment's shared folder; :func:`name_local_storage` names a local
-    session's), and otherwise naming, in one message, the archive, the runner cache ``env`` names, if any, and each of
-    ``dirs`` (a directory by the variable that names it) this account cannot create and remove a file in, with its
-    errno, owner and mode. With ``dirs`` (a hosted session, whose legs may be different accounts of one group), a
-    warning is logged for each that is not setgid; a local session's directories are one account's to set up.
+def require_writable_storage(env: Mapping[str, str]) -> None:
+    """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it
+    (:func:`name_local_storage` names it), and otherwise naming, in one message, the archive and the runner cache
+    ``env`` names, if any, that this account cannot create and remove a file in, with its errno, owner and mode.
 
-    A real write (:func:`~hyperloom_common.shared_storage.writable_problems`), not ``os.access``: each leg of a hosted
-    run may be another account of one group, and on NFS and in a user namespace neither ``access()`` nor a comparison
-    of ids says what a write will do."""
+    A real write (:func:`~hyperloom_common.shared_storage.writable_problems`), not ``os.access``: on NFS and in a user
+    namespace neither ``access()`` nor a comparison of ids says what a write will do."""
 
     if not env.get(ARCHIVE_ENV, "").strip():
         raise EnvironmentIncomplete(
             f"{ARCHIVE_ENV} is not set: name the writable shared directory the session archives its search tree in"
         )
     cache = env.get(RUNNER_CACHE_ENV, "").strip()
-    named = {**({RUNNER_CACHE_ENV: Path(cache)} if cache else {}), **dirs, ARCHIVE_ENV: Path(env[ARCHIVE_ENV].strip())}
-    for warning in setgid_warnings(named) if dirs else ():
-        log.warning("%s", warning)
+    named = {**({RUNNER_CACHE_ENV: Path(cache)} if cache else {}), ARCHIVE_ENV: Path(env[ARCHIVE_ENV].strip())}
     problems = writable_problems(named)
     if problems:
         raise EnvironmentIncomplete(
@@ -263,23 +259,8 @@ def require_session_environment(settings: RunSettings, env: Mapping[str, str]) -
     require_priced_models(settings.max_llm_usd, env)
 
 
-def hosted_runner_cache(env: Mapping[str, str]) -> Path:
-    """This host's runner cache directory, which ``HYPERLOOM_RUNNER_CACHE`` must name as an absolute path; raises
-    :class:`EnvironmentIncomplete` naming the variable otherwise. Hosted sessions take no default: a cache built where
-    the measurement sandboxes do not mount it leaves them with no runner, and a sealed sandbox cannot fetch one."""
-
-    value = env.get(RUNNER_CACHE_ENV, "").strip()
-    if not value or not Path(value).is_absolute():
-        raise EnvironmentIncomplete(
-            f"{RUNNER_CACHE_ENV} is not set to an absolute path: name the directory of the runner cache on the shared"
-            " storage the measurement sandboxes mount"
-        )
-    return Path(value)
-
-
 __all__ = [
     "EnvironmentIncomplete",
-    "hosted_runner_cache",
     "load_operator_env",
     "name_local_storage",
     "recipe_kb_from_env",

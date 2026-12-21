@@ -74,8 +74,6 @@ subtrees:
     title: Quantize a model with AMD Quark before a session
   - file: how-to/run-a-flow-of-commands.md
     title: Run several Hyperloom commands as one flow
-  - file: how-to/hosted-multibranch-new-cluster.md
-    title: Run a hosted session on a new cluster
   - file: how-to/engine-branch.md
     title: Run a session with an engine branch
   - file: how-to/multibranch-review-gate.md
@@ -129,8 +127,6 @@ subtrees:
         title: Session / observability hand-off
       - file: reference/environment-variables/env-vars-agentx-performance.md
         title: AgentX performance metric
-      - file: reference/environment-variables/env-vars-hosted-inputs.md
-        title: Hosted run inputs
       - file: reference/environment-variables/env-vars-measurement-guard.md
         title: Measurement card guard
       - file: reference/environment-variables/env-vars-merge-smoke.md

@@ -47,7 +47,7 @@ the markers are set inside only, so the kills and the watch reach the command's 
 environment is its lease's, not the app's (:func:`confined_env`), with a home, Claude config,
 pip install target and Triton cache of the sandbox's own; aiter keeps its JIT modules and FlyDSL cache in its own tree,
 where the image's prebuilt ones are. A sandbox whose paths bubblewrap cannot bind safely runs unconfined, as before,
-with a WARNING; in a hosted run it is refused. Where bubblewrap cannot sandbox an agent at all, commands run as before,
+with a WARNING. Where bubblewrap cannot sandbox an agent at all, commands run as before,
 said once at start-up.
 """
 
@@ -567,9 +567,6 @@ class LocalAgentSandbox:
     and ``forwarded`` (what its commands take from the app's environment besides :func:`confined_env`'s), or
     unconfined, the default; a confined sandbox's frameworks are read-only by its binds, so ``frameworks`` is not
     used.
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot bind the sandbox's paths safely.
     """
 
     cards: tuple[int, ...]
@@ -822,11 +819,7 @@ class LocalAgentSandbox:
     def _confine(self, isolation: BwrapIsolation) -> _Confined | None:
         """The confinement of every command, or ``None`` where bubblewrap cannot bind the sandbox's paths safely
         (:meth:`~hyperloom.common.isolation.bwrap.BwrapPolicy.problems`): the sandbox then runs unconfined, as before, with
-        its frameworks protected as an unconfined sandbox's are, and says so in a WARNING.
-
-        Raises:
-            IsolationRefused: In a hosted run, which refuses that.
-        """
+        its frameworks protected as an unconfined sandbox's are, and says so in a WARNING."""
         home = self.paths.home or self.root / HOME_DIR
         make_shared_dirs(home / STATE_DIRNAME)
         lease = launch_env() if self.lease_env is None else self.lease_env
@@ -937,11 +930,7 @@ def mount_namespaces() -> bool:
 def sandbox_isolation() -> SandboxIsolation:
     """How this host's agent sandboxes run their commands
     (:func:`~hyperloom.common.isolation.agent_isolation.choose_sandbox_isolation`); unconfined is said with the reasons
-    (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`).
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
-    """
+    (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`)."""
     isolation = choose_sandbox_isolation()
     if isinstance(isolation, NoIsolation):
         unconfined_launch(isolation)

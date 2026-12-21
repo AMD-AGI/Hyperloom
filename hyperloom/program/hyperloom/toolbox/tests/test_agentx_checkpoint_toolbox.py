@@ -199,11 +199,11 @@ async def test_a_checkpoint_stop_is_never_retried() -> None:
         def withdraw(self, request_id: str) -> None:
             return None
 
-    async def on_node_failure(node: str, reason: str, reproduced: bool) -> None:
+    async def on_node_failure(node: str, reason: str) -> None:
         raise AssertionError("a ruling on the candidate is no node's failure")
 
     executor = _Executor()
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, max_infra_retries=3)
+    runner = AttemptRunner(executor, on_node_failure=on_node_failure, max_infra_retries=3)
     job = replace(_job(Path("p.yaml"), None), request=req())
 
     result = await runner.run(job)

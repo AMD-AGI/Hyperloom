@@ -6,8 +6,7 @@
 Every agent's branch gets ports of its own: the branch first built takes the first port block, the next the following
 one, and a branch keeps its block for the session, a restart included. Its sandbox runs on the cards its preflight
 leases from the toolbox: on this host (:class:`LocalAgentSandboxes`), in the lease's directory with the lease's
-environment on top of the session's, in bubblewrap where it can sandbox an agent here, or, on the hosted backend, in
-the leased ``dev`` sandbox (:class:`RemoteAgentSandboxes`), rooted in the branch's session directory. Its onboarding
+environment on top of the session's, in bubblewrap where it can sandbox an agent here. Its onboarding
 model is the specialists' CLI (:mod:`agent_onboard`) with its spend recorded in the branch's blackboard, where the
 agent's own spend goes too, read from the transcripts of the Claude CLI's directory the sandbox gives the agent
 (:mod:`agent_spend`). Given the gate's benchmark client (:mod:`gate_client`), each agent's spec names it aimed at the
@@ -31,7 +30,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.specialist.launch.launch_env import worktree_git_dirs
-from hyperloom.sandbox.socket import Sandbox, SandboxGone
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.blackboard.vocab import LeaseKind
@@ -72,7 +71,6 @@ from hyperloom.specialist.remote_sandbox import (
 from hyperloom.specialist.runtime import Session, SessionStart
 from hyperloom.specialist.warm_start import NO_PLAN, WarmStart, warm_start
 from hyperloom.specialist.worktree import WorktreeError
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.toolbox.node_leases import NodeBranchLease
 
 if TYPE_CHECKING:
@@ -82,7 +80,7 @@ if TYPE_CHECKING:
 PORTS_PER_AGENT = 10
 #: Where, in a branch's agent directory, the gate's client writes the results of the agent's measurements.
 BENCH_DIR = "mb-bench"
-#: Where, in a branch's session directory, the root of its agent's hosted sandbox is.
+#: Where, in a branch's session directory, the root of its agent's sandbox is.
 SANDBOX_DIR = "sandbox"
 
 
@@ -102,13 +100,10 @@ class LocalAgentSandboxes:
     once, at the first sandbox, of ``choose``), each runs in one with the lease's root, the branch's agent directory,
     its worktree and that worktree's repository (:func:`~hyperloom.specialist.launch.launch_env.worktree_git_dirs`,
     where the agent commits) writable, the staged tools its gate client runs read-only, and a home of its own in the
-    branch's directory, where its Claude CLI keeps its transcripts, the same place a hosted sandbox's are. Else each
+    branch's directory, where its Claude CLI keeps its transcripts. Else each
     runs as before, with the image's installed frameworks protected (``frameworks``, default
     :func:`~hyperloom.specialist.agent_sandbox.framework_protection`). Where an agent's Claude CLI keeps
     its transcripts is the latest sandbox's of its place to say, as a sandbox bubblewrap cannot bind runs unconfined.
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
     """
 
     processes: Processes
@@ -156,29 +151,6 @@ class LocalAgentSandboxes:
         if isinstance(isolation, BwrapIsolation):
             return claude_config_dir(place.workspace / SANDBOX_DIR)
         return Path(os.environ.get(CONFIG_ENV) or Path.home() / STATE_DIRNAME)
-
-
-@dataclass
-class RemoteAgentSandboxes:
-    """The leased ``dev`` sandboxes of the hosted backend. A run after a crash finds its lease's sandbox here by the
-    lease's id, as the lease file it reads it from holds no handle; a lease this process did not grant has none here,
-    and its sandbox counts as ended."""
-
-    _handles: dict[str, Sandbox] = field(default_factory=dict, init=False)
-
-    def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
-        """Raises :class:`~hyperloom.sandbox.socket.SandboxGone` when no sandbox of ``lease`` is known."""
-
-        if isinstance(lease, HostedBranchLease):
-            self._handles[lease.lease_id] = lease.sandbox
-        handle = self._handles.get(lease.lease_id)
-        if handle is None:
-            raise SandboxGone(f"the sandbox of lease {lease.lease_id} is not this process's")
-        root = place.workspace / SANDBOX_DIR
-        return RemoteAgentSandbox(handle, root, (source,), len(lease.gpu_ids), forwarded_env(os.environ))
-
-    def claude_config(self, place: BranchPlace) -> Path:
-        return claude_config_dir(place.workspace / SANDBOX_DIR)
 
 
 @dataclass
@@ -426,6 +398,5 @@ __all__ = [
     "AgentSandboxes",
     "AgentSessions",
     "LocalAgentSandboxes",
-    "RemoteAgentSandboxes",
     "with_agents",
 ]

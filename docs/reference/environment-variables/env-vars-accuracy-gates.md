@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Accuracy gate variables for Hyperloom: eval generation bounds, per-generation token ceiling, truncation probe settings, and the fixed 5-point tolerance the rule gate holds an InferenceX candidate to."
-        "keywords": "Hyperloom, environment variables, accuracy gates, eval, HYPERLOOM_EVAL_LIMIT, HYPERLOOM_EVAL_MAX_TOKENS, HYPERLOOM_EVAL_PROBE, lm-eval"
+        "description": "Accuracy gate variables for Hyperloom: the eval cap, the fixed eval generation bounds and truncation probe, and the fixed 5-point tolerance the rule gate holds an InferenceX candidate to."
+        "keywords": "Hyperloom, environment variables, accuracy gates, eval, HYPERLOOM_EVAL_LIMIT, lm-eval"
 ---
 # Hyperloom Accuracy gates
 
@@ -43,7 +43,7 @@ depends on the result.
 InferenceX runs lm-eval with `max_tokens=min(16384, ctx-4096)`, so a sample that
 does not converge spends that entire budget, and 1319 of them can consume the
 whole baseline timeout. Every generation is therefore given at most
-`HYPERLOOM_EVAL_MAX_TOKENS` tokens, and never more than the served context
+4096 tokens, and never more than the served context
 leaves after 4096 tokens of prompt room (half the context when it is no larger);
 a launch whose context is unknown is refused with `eval_context_too_short`. Generation also stops on every
 terminator the model's `generation_config.json` and `tokenizer_config.json`
@@ -54,7 +54,7 @@ ahead of the model's, since its answer extraction depends on them, and the first
 four are sent; stop token ids have no such limit.
 
 A truncation probe counts the generations cut at the token limit. Once their
-share reaches the probe's ratio after its minimum samples, every remaining
+share reaches 75% after at least 128 samples, every remaining
 generation is answered empty instead of being sent, so a model that does not
 terminate scores near 0 instead of running the eval out. The round's
 `eval/hyperloom_eval_probe.json` records whether it tripped, how many samples it
@@ -64,14 +64,5 @@ reason.
 All of these are part of the eval's definition, which keeps them equal across the
 baseline and candidate arms. That symmetry is the whole point: the gate
 compares a *difference* of two scores, so a bound that reaches only one arm biases
-the verdict instead of merely limiting it. They are read from the benchmark
-point's environment, which the session renders from the canonical point: no
-operator variable or flag sets them, so a session runs at the defaults below. A
-number that does not parse refuses the round.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HYPERLOOM_EVAL_MAX_TOKENS` | `4096` | Per-generation token ceiling, a positive integer. |
-| `HYPERLOOM_EVAL_PROBE` | On | Set to `0` / `false` / `no` / `off` to let every generation run to its ceiling. |
-| `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` | `128` | Generations the probe counts before it may trip. |
-| `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO` | `0.75` | Share of generations cut at the ceiling that trips the probe. |
+the verdict instead of merely limiting it. They are fixed: no variable or flag
+changes them.

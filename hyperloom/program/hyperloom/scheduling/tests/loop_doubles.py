@@ -172,16 +172,13 @@ def doubled_loop(tmp_path: Path) -> DoubledLoop:
     )
     steering = SimpleNamespace(
         judge=None,
-        interval_seconds=60.0,
         progress=SimpleNamespace(policy=SimpleNamespace(metric="output_throughput")),
         widening=None,
-        similarity=None,
+        own_changes=None,
         events=QuietEvents(),
         specialists=NotedSpecialists(noted),
         toolbox=None,
         dev_leases=None,
-        play=None,
-        manifest=tmp_path / "manifest.json",
         workload=None,
     )
     explorer = UnjudgedExplorer(

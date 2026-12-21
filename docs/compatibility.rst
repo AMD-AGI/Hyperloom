@@ -202,8 +202,8 @@ the interpreter. Keep any activated venv consistent; ``/opt/venv`` is not requir
 Run ``python -m hyperloom setup --check-only --
 --install-framework none --frameworks atom --require-frameworks`` with the
 selected interpreter first. Only after approval, repeat without ``--check-only``:
-``none`` skips framework installation but can still write configuration and
-apply ROCm hotfixes. Preserve the selected ``USER_DATA_PATH``; an existing setup
+``none`` skips framework installation but can still write configuration.
+Preserve the selected ``USER_DATA_PATH``; an existing setup
 need not be repeated. Hyperloom does not assert a minimum ATOM package version
 derived from a Docker tag. Import checks establish local prerequisites, not
 end-to-end validation of every stack.

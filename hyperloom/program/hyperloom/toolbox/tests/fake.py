@@ -5,7 +5,7 @@
 
 :class:`FakeToolbox` is a :class:`~hyperloom.toolbox.toolbox.RealToolbox` whose executor is
 :class:`FakeExecutor`. Acceptance, the queue (priorities, per-branch K, global limit, backpressure), the retry rules,
-quarantine, the submit log and the blackboard writes are the real toolbox's own code, so a test written
+the submit log and the blackboard writes are the real toolbox's own code, so a test written
 against the fake exercises the semantics the hosted executor will have. Only one attempt is faked: the fate drawn for
 it, the node it lands on and the values it measures come from :mod:`hyperloom.toolbox.tests.fake_model`,
 seeded by ``FakeToolboxConfig.seed`` and by the request and attempt number, so a run does not depend on the order tests
@@ -142,8 +142,6 @@ class _Repo:
 
 class _NoPlanner:
     """No environment to compile, no measurement points and no surface to check: every request plans to nothing."""
-
-    blobs = None
 
     def plan(self, request: TestRequest, parent: Recipe) -> object:
         return None
@@ -398,17 +396,11 @@ class FakeToolbox(RealToolbox):
         await self._ensure_started()
         return await super().cancel(request_id)
 
-    @property
-    def single_node(self) -> bool:
-        return len(self.config.nodes) == 1
-
     async def measurement_capacity(self) -> MeasurementCapacity:
-        """Cards of the fake fleet: ``gpu_count`` per node. The fake refuses every test once all nodes are
-        quarantined, so the cards of a quarantined node are not usable here (the real toolbox keeps them usable)."""
+        """Cards of the fake fleet: ``gpu_count`` per node, every one usable."""
 
-        per_node = self.config.gpu_count
-        usable = len(set(self.config.nodes) - self.quarantined)
-        return MeasurementCapacity(len(self.config.nodes) * per_node, usable * per_node)
+        cards = len(self.config.nodes) * self.config.gpu_count
+        return MeasurementCapacity(cards, cards)
 
     async def drain(self) -> None:
         """Release held attempts, run everything queued and wait for every running test."""

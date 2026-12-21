@@ -48,7 +48,7 @@ layers =
     hyperloom.toolbox
     hyperloom.blackboard
     hyperloom.measure | hyperloom.rulegate
-    hyperloom.build_runtime | hyperloom.hosted
+    hyperloom.build_runtime | hyperloom.mcp
     hyperloom.host_setup | hyperloom.sandbox
     hyperloom.rounds
     hyperloom.agents
@@ -203,7 +203,7 @@ unmatched_ignore_imports_alerting = none
 
 
 [importlinter:contract:kf-entry-protected]
-name = only hyperloom.cli and hyperloom.hosted import kernelforge
+name = only hyperloom.cli and hyperloom.mcp import kernelforge
 type = forbidden
 # Every other hyperloom package, listed: a new top-level package is added here.
 source_modules =

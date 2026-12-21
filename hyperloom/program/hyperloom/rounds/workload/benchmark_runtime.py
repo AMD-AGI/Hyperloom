@@ -22,7 +22,6 @@ def apply_runtime_benchmark_overrides(
     model_path: str | None = None,
     gpu_type: str | None = None,
     benchmark_script: str | None = None,
-    conc: Any = None,
 ) -> dict[str, Any]:
     """Apply the run's model, script and runner overrides to a rendered point YAML, whose shape it keeps."""
     agentx_mode = is_agentx_client_script(str(bench.get("benchmark_script") or ""))
@@ -33,7 +32,7 @@ def apply_runtime_benchmark_overrides(
     if benchmark_script:
         bench["benchmark_script"] = str(benchmark_script)
 
-    apply_agentx_switch(bench, model_path, conc=conc, active=agentx_mode)
+    apply_agentx_switch(bench, model_path, active=agentx_mode)
 
     envs: dict[str, Any] = bench.setdefault("envs", {})
     apply_scriptable_runtime_defaults(

@@ -11,7 +11,6 @@ import pytest
 from hyperloom.contracts.toolbox import RequestRejected, UnknownTestRequest
 from hyperloom.toolbox.tests.helpers import build, settle
 from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolOutput, ToolRequest
-from hyperloom.toolbox.tools.upstream_pr import UpstreamPrSearch
 from hyperloom.toolbox.tools.trace import trace_tool
 
 
@@ -30,9 +29,7 @@ def _with_tools(tmp_path: Path, tool: Slow | None = None):
     made: list[ToolJobs] = []
 
     def make(blackboard):
-        made.append(
-            ToolJobs([tool] if tool else [trace_tool(), UpstreamPrSearch()], blackboard, tmp_path / "tool-results")
-        )
+        made.append(ToolJobs([tool] if tool else [trace_tool()], blackboard, tmp_path / "tool-results"))
         return made[0]
 
     return build(tmp_path, tools=make), made[0]
@@ -61,7 +58,7 @@ async def test_a_stopped_branch_has_its_running_tool_jobs_cancelled(tmp_path: Pa
 
 async def test_every_registered_tool_is_served_and_a_toolbox_without_tools_refuses(tmp_path: Path) -> None:
     rig, jobs = _with_tools(tmp_path)
-    assert {"trace", "upstream_pr_search"} <= set(jobs.tool_names)
+    assert "trace" in jobs.tool_names
     with pytest.raises(RequestRejected, match="no asynchronous tools"):
         build(tmp_path / "other").toolbox.submit_tool(ToolRequest("trace", "b1"))
     with pytest.raises(UnknownTestRequest):

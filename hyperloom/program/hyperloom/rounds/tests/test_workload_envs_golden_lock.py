@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-import pytest
+import json
+
 import yaml
 
 from hyperloom.rounds.workload import workload_envs as we
@@ -273,15 +274,25 @@ def test_a_re_materialized_config_carries_the_session_base_once(monkeypatch, tmp
     assert envs["EXTRA_VLLM_ARGS"] == f"{base} --enable-prefix-caching"
 
 
-@pytest.mark.parametrize("model", ["/models/Qwen3.6-35B-A3B-GGUF", "/models/MiMo-V2-Flash-GGUF"])
-def test_a_llamacpp_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, model):
+def _custom_tokenizer_model(tmp_path):
+    """A model directory whose ``config.json`` maps a custom AutoTokenizer: an HF loader would need
+    ``--trust-remote-code`` for it."""
+    model = tmp_path / "model"
+    model.mkdir()
+    auto_map = {"AutoTokenizer": ["tokenization_custom.CustomTokenizer", None]}
+    (model / "config.json").write_text(json.dumps({"model_type": "custom", "auto_map": auto_map}), encoding="utf-8")
+    return str(model)
+
+
+def test_a_llamacpp_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path):
     """llama-server lists neither ``--trust-remote-code`` nor ``--attention-backend`` in its ``--help``, so a launch
     carrying one is refused as ``flag_unknown``."""
     _isolate(monkeypatch)
+    model = _custom_tokenizer_model(tmp_path)
     src = _write(tmp_path / "cfg.yaml", {"framework": "llamacpp", "model": model, "envs": {}})
     rendered = we.materialize_config_with_envs(
         src,
-        tmp_path,
+        tmp_path / "out",
         target=we.BenchmarkTarget(model_path=model),
         options=we.MaterializeOptions(shape=we.WorkloadShape(), server_base=ServerBase(args=_LLAMACPP_BASE)),
     )
@@ -291,15 +302,15 @@ def test_a_llamacpp_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, m
 _LOOM_BASE = "--device amdgpu://?completion_spin_ns=4294967295 --connections 256"
 
 
-@pytest.mark.parametrize("model", ["/models/Qwen3.6-35B-A3B-port", "/models/MiMo-V2-Flash-loom"])
-def test_a_loom_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, model):
+def test_a_loom_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path):
     """loom-serve reads a Loom package's model card, not a checkpoint, and lists neither ``--trust-remote-code`` nor
     ``--attention-backend``, so a baseline launch carrying one stops the session as ``server_argv_invalid``."""
     _isolate(monkeypatch)
+    model = _custom_tokenizer_model(tmp_path)
     src = _write(tmp_path / "cfg.yaml", {"framework": "loom", "model": model, "envs": {}})
     rendered = we.materialize_config_with_envs(
         src,
-        tmp_path,
+        tmp_path / "out",
         target=we.BenchmarkTarget(model_path=model),
         options=we.MaterializeOptions(shape=we.WorkloadShape(), server_base=ServerBase(args=_LOOM_BASE)),
     )

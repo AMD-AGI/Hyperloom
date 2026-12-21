@@ -298,6 +298,18 @@ def test_load_model_meta_sizes_routed_experts_at_their_own_precision(tmp_path):
     assert meta.expert_weight_bytes > 0
 
 
+@pytest.mark.parametrize(
+    ("spelled", "expected"),
+    [({"moe_topk": 2}, 2), ({"num_experts_per_tok": 2, "top_k_experts": 6}, 2)],
+    ids=["moe-topk-alias", "canonical-spelling-wins"],
+)
+def test_load_model_meta_reads_experts_per_token_across_its_spellings(tmp_path, spelled, expected):
+    cfg = {**_DENSE_CFG, "num_experts": 8, "moe_intermediate_size": 256, **spelled}
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
+
+    assert meta.experts_per_tok == expected
+
+
 #: The Quark MXFP4 shape, verbatim from
 #: ``Qwen3.8-2.4T-A95B-Quark-MXFP4/config.json``: ``quant_method`` names the
 #: toolkit, and the weight precision sits on the nested global weight spec.

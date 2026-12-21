@@ -260,8 +260,8 @@ this in Docker mode, where ATOM comes from the image:
   --user-data-path "${USER_DATA_PATH:?USER_DATA_PATH missing}" --yes
 ```
 
-`none` skips framework installation only: actual setup writes `.env` and may
-apply ROCm hotfixes; `--yes` is not user consent. Do not bypass base checks, repeat
+`none` skips framework installation only: actual setup still writes `.env`;
+`--yes` is not user consent. Do not bypass base checks, repeat
 onboarding unnecessarily, or install SGLang/vLLM to compensate for missing ATOM.
 
 For additional serving settings, write a launch script and pass it as

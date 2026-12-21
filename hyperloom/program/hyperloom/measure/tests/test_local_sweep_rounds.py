@@ -69,8 +69,8 @@ class _Rounds:
         self.tmp_path = tmp_path
         self.rounds: list[dict[str, Any]] = []
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        variant = kwargs["grid"][0]
+    async def __call__(self, **kwargs: Any) -> VariantResult:
+        variant = kwargs["variant"]
         candidate = build_variant_yaml(
             kwargs["recipe"],
             variant,
@@ -92,16 +92,12 @@ class _Rounds:
         )
         workspace = self.tmp_path / "ws" / str(len(self.rounds))
         workspace.mkdir(parents=True)
-        return [
-            VariantResult(
-                name=variant.name,
-                extra_server_args="",
-                extra_envs={},
-                status="succeeded",
-                returncode=0,
-                workspace=str(workspace),
-            )
-        ]
+        return VariantResult(
+            name=variant.name,
+            status="succeeded",
+            returncode=0,
+            workspace=str(workspace),
+        )
 
 
 @pytest.fixture

@@ -25,10 +25,8 @@ _REPORTS_THEN_EXITS = (
     'printf \'{"state": "failed", "error_class": "no_spec", "message": "no sheet"}\' > "$HYPERLOOM_SANDBOX_ROOT/out/s";'
     ' mv "$HYPERLOOM_SANDBOX_ROOT/out/s" "$HYPERLOOM_SANDBOX_ROOT/out/status.json"'
 )
-#: What the runner's start step said in a hosted run when the cache entry did not verify (the sandbox then went away).
-_VERIFY_MESSAGE = (
-    "bootstrap.sh or manifest of the cache entry is missing or not the one HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256 pins"
-)
+#: What a runner's start step says when it cannot start, before its sandbox goes away.
+_VERIFY_MESSAGE = "the start step could not set up what the runner runs from"
 _TAIL = "z" * (FAILURE_DETAIL_CHARS + 500)  # a runaway message: only its beginning is kept
 _START_FAILED = (
     f'printf \'{{"state": "failed", "error_class": "runner_start_failed", "message": "{_VERIFY_MESSAGE} {_TAIL}"}}\''

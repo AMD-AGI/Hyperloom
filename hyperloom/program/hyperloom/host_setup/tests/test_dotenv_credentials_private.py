@@ -449,7 +449,7 @@ def test_shell_and_preflight_hold_a_checkout_to_the_same_rule(tmp_path, containe
         check=True,
     ).stdout
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight = preflight_env._dotenv_credentials_elsewhere(dotenv)
+        preflight = preflight_env._dotenv_credentials_elsewhere(dotenv, {})
 
     assert (shell or None) == said
     assert preflight == said

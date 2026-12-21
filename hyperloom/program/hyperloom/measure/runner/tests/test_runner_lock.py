@@ -5,7 +5,7 @@
 runner installs.
 
 A Python with a lock of its own (``runner-cpXY.lock`` beside it,
-:func:`hyperloom.measure.runner.cache_layout.lock_file`) is held to the same, and to the shared lock's pins but for
+:func:`inference_suite.staging.runner_lock`) is held to the same, and to the shared lock's pins but for
 those its header says it moved.
 
 CI has no framework image to resolve in, so these tests hold the file to what the install relies on: every entry is an
@@ -24,8 +24,7 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from hyperloom.measure.runner.cache_layout import LOCK_FILE, lock_file
-from hyperloom_common.checkout import checkout_root
+from hyperloom_common.checkout import checkout_root, package_dir
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -35,8 +34,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
 
 #: The checkout the packages are imported from; ``None`` when the tests run from an installed package.
 _ROOT = checkout_root()
-#: The folder of the locks, as a path in the checkout: where the runner itself reads the shared lock of this tree.
-_LOCK_DIR = Path(lock_file(_ROOT, None) if _ROOT else LOCK_FILE).parent
+_SUITE = package_dir(_ROOT, "inference_suite") if _ROOT else None
+#: The folder of the locks, as a path in the checkout: the suite's own directory, where the runner reads its lock.
+_LOCK_DIR = _SUITE.relative_to(_ROOT) if _SUITE else Path("src", "inference_suite")
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.

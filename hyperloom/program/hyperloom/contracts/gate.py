@@ -57,7 +57,7 @@ class SessionGate(Protocol):
         and their eval score must clear the floor."""
 
     async def compare(self, request_id: str) -> Judgement:
-        """Judge the test against its parent's recorded value, retesting a gain on another node before it counts."""
+        """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
     async def remeasure(self, request_id: str) -> RecordedValue:
         """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.

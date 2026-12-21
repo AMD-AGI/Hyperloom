@@ -188,7 +188,6 @@ class SessionPhases:
             return failed
         self._rooted = await self._prelude.landed()
         self._briefs.references = await asyncio.to_thread(self._reference_leads, self._rooted.profile)
-        await self._adopt_playbook()
         await self._record_versions()
         return None
 
@@ -290,7 +289,6 @@ class SessionPhases:
             self._rooted = await self._root_session()
         except PreludeFailed as exc:
             return SessionOutcome(SessionStopReason.PRELUDE_FAILED, None, None, str(exc))
-        await self._adopt_playbook()
         await self._record_versions()
         return None
 
@@ -394,9 +392,9 @@ class SessionPhases:
         return AgentBranches(tuple(agents[index] for index in opened), shares, (), tuple(opened))
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
-        """EXPLORE, up to the end the budget and the cap give it, and no later than one CLOSE grace before the
-        leg's time is over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's
-        time ended hands the session over; any other leaves why it ended for FINAL."""
+        """EXPLORE, up to the end the budget gives it, and no later than one CLOSE grace before the leg's time is
+        over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's time ended
+        hands the session over; any other leaves why it ended for FINAL."""
 
         if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
             rejected = await self._mapped(self._rooted, taken_up=True)
@@ -404,15 +402,12 @@ class SessionPhases:
                 return rejected
         prelude, opening = self._prelude, self._opening
         budget = self._budget or budget  # a review's pause moved the deadline
-        final_cap = partial(self._final_cap, prelude.longest_root_test)
-        cap = await final_cap()
         now = self._clock.now()
-        own_end, hand_off = budget.explore_end(now, prelude.longest_root_test, cap), self._hand_off
+        own_end, hand_off = budget.explore_end(now, prelude.longest_root_test), self._hand_off
         hand_off -= budget.close_grace_seconds
         explore_end = self._explore_end = min(own_end, hand_off)
         opening = await self._in_time(opening)
-        detail = {"explore_cap": cap} if math.isfinite(cap) else {}
-        detail.update({"hand_off": hand_off} if math.isfinite(hand_off) else {})
+        detail = {"hand_off": hand_off} if math.isfinite(hand_off) else {}
         self._phase(session_flow.EXPLORE, explore_end=explore_end, **detail)
         window = ExploreWindow(
             prelude.root_commit,
@@ -426,7 +421,6 @@ class SessionPhases:
             opening.agents,
             opening.plans,
             opening.map_for,
-            final_cap,
             source_changes=self._settings.source_changes,
             rounds=await self._map_rounds(),
             hand_off=hand_off,
@@ -474,11 +468,8 @@ class SessionPhases:
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
-    async def _final_of_a_finish(
-        self, candidates: FinalCandidates, reason: SessionStopReason, ends: Callable[[SessionOutcome], SessionOutcome]
-    ) -> SessionOutcome:
-        """FINAL over ``candidates`` in a run that finishes the session, which ends for ``reason``; ``ends`` gives
-        how that run ends from how its FINAL did, and what it gives is the outcome.
+    async def _final_of_a_finish(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
+        """FINAL over ``candidates`` in a run that finishes the session, which ends for ``reason``.
 
         Where the session's flow stands at FINAL, its EXPLORE over, this FINAL is that block's job. One that ran to
         its end is booked ended, whether it chose or not, whatever the reason the session keeps: the round is over
@@ -490,11 +481,11 @@ class SessionPhases:
         booked, and a later run goes on with that EXPLORE."""
 
         if not session_flow.final_is_next(self._layout.flow):
-            return ends(await self._final(candidates, reason))
+            return await self._final(candidates, reason)
         flow, ran = session_flow.open_flow(self._layout.flow), []
 
         async def final(out: Path) -> int:
-            ran.append(outcome := ends(await self._final(candidates, reason)))
+            ran.append(outcome := await self._final(candidates, reason))
             if outcome.final is None:
                 return steps.HANDED_OVER
             session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
@@ -515,13 +506,6 @@ class SessionPhases:
             return None
         test_seconds = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
         return FinalWindow(self._hand_off - self._budget.close_grace_seconds, self._clock.now, test_seconds)
-
-    async def _final_cap(self, test_seconds: float) -> float:
-        """:attr:`_explore_cap` of the FINAL the session would run now, one test taking ``test_seconds``."""
-
-        if self._explore_cap is None:
-            return math.inf
-        return self._explore_cap(await self._selector.planned_work(await self._final_candidates(), test_seconds))
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

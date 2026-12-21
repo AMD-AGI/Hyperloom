@@ -53,7 +53,6 @@ from hyperloom.toolbox.attempts import (
     AttemptRunner,
     InfraBackoff,
     TestJob,
-    node_unquarantined,
 )
 
 INERT_REASON = f"{INERT_PATCH}: process 1 imported aiter from /sgl-workspace/aiter/aiter/__init__.py, not from the farm"
@@ -129,10 +128,10 @@ def _runner(executor: Any, **options: Any) -> tuple[AttemptRunner, list[str]]:
     reports failed, in order."""
     reported: list[str] = []
 
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
+    async def on_node_failure(node: str, _reason: str) -> None:
         reported.append(node)
 
-    return AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, **options), reported
+    return AttemptRunner(executor, on_node_failure=on_node_failure, **options), reported
 
 
 async def _run(
@@ -232,25 +231,24 @@ async def test_a_waited_failure_after_a_node_held_one_leaves_the_next_attempt_no
     assert reported == ["n1", "n3", "n4"], "the busy cards of n2 do not report their node"
 
 
-async def test_the_runner_still_adds_the_quarantine_and_the_request_s_own_avoid_to_every_attempt() -> None:
+async def test_the_runner_still_adds_the_request_s_own_avoid_to_every_attempt() -> None:
     executor = _ScriptedExecutor((PORT_REASON, DISK_FULL_REASON, PORT_REASON))
     request = replace(_job().request, avoid_nodes=("confirmed-on",))
 
-    async def on_node_failure(_node: str, _reason: str, _reproduced: bool) -> None:
+    async def on_node_failure(_node: str, _reason: str) -> None:
         return None
 
     runner = AttemptRunner(
         executor,
-        avoid=lambda: frozenset({"quarantined"}),
         on_node_failure=on_node_failure,
         max_infra_retries=2,
         backoff=_backoff(executor.clock),
     )
     await runner.run(replace(_job(), request=request))
     assert [job.avoid_nodes for job in executor.jobs] == [
-        ("confirmed-on", "quarantined"),
-        ("confirmed-on", "n1", "quarantined"),
-        ("confirmed-on", "n2", "quarantined"),
+        ("confirmed-on",),
+        ("confirmed-on", "n1"),
+        ("confirmed-on", "n2"),
     ]
 
 
@@ -331,9 +329,9 @@ class _UnclearOnExecutor(_PlacingExecutor):
 @pytest.mark.parametrize(
     "reason, third_avoids, node, reported",
     [
-        (PORT_REASON, ("n1", "n2"), "n3", [("n2", True), ("n1", False)]),
-        (f"{RUNNER_LOST}: the sandbox is gone", ("n1", "n2"), "n3", [("n1", False)]),
-        (FOREIGN_REASON, ("n1",), "n2", [("n1", False)]),
+        (PORT_REASON, ("n1", "n2"), "n3", ["n2", "n1"]),
+        (f"{RUNNER_LOST}: the sandbox is gone", ("n1", "n2"), "n3", ["n1"]),
+        (FOREIGN_REASON, ("n1",), "n2", ["n1"]),
     ],
     ids=["port_in_use", "runner_lost", "busy_cards"],
 )
@@ -343,12 +341,12 @@ async def test_an_infrastructure_failure_of_an_unclear_rerun_does_not_send_the_r
     """n1 fails every test unclear, the rerun on n2 fails once for an infrastructure reason, n3 is healthy: the attempt
     after the rerun still avoids n1, so a second unclear failure on n1 never charges the test to the candidate."""
     executor = _UnclearOnExecutor(("n1", "n2", "n3"), {"n2": [reason]}, unclear="n1")
-    heard: list[tuple[str, bool]] = []
+    heard: list[str] = []
 
-    async def on_node_failure(failed: str, _reason: str, reproduced: bool) -> None:
-        heard.append((failed, reproduced))
+    async def on_node_failure(failed: str, _reason: str) -> None:
+        heard.append(failed)
 
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    runner = AttemptRunner(executor, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
     result = await runner.run(_job())
     assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), third_avoids]
     assert result.validity is Validity.SUCCEEDED and result.sandbox.node_name == node
@@ -560,7 +558,6 @@ async def test_a_result_download_that_came_back_short_is_retried_after_waits_and
     assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
     assert result.failure_reason == f"4 attempts failed for infrastructure reasons: {DOWNLOAD_REASON}"
     assert reported == [], "the platform's file API, not the node, cut the download short"
-    assert node_unquarantined(DOWNLOAD_REASON), "and it never quarantines the node"
     assert (
         classify_test_failure(returncode=0, error_class=RESULT_DOWNLOAD_INCOMPLETE).failure_class is FailureClass.INFRA
     )

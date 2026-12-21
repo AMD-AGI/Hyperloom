@@ -41,7 +41,6 @@ from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.families import note_family
 from hyperloom.blackboard.knowledge.learnings import measures
 from hyperloom.blackboard.learning_search import (
-    PAST,
     current_learnings,
     first_shown,
     outcome_of,
@@ -236,7 +235,7 @@ def session_standings(
     lessons = pool.lessons()
     latest = {lesson_id: lesson.latest for lesson_id, lesson in lessons.items() if lesson.heads}
     live = {lesson_id: head for lesson_id, head in latest.items() if lessons[lesson_id].retired is None}
-    shown = {pair: at for pair, at in first_shown(log, PAST).items() if pair[1] in latest}
+    shown = {pair: at for pair, at in first_shown(log).items() if pair[1] in latest}
     tests: dict[str, list[TestRecord]] = defaultdict(list)
     for record in snapshot.records:
         if explored(record):

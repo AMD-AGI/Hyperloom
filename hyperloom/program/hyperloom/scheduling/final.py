@@ -80,7 +80,6 @@ from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.codec import decode
-from hyperloom.scheduling.budget import FinalWork
 from hyperloom.scheduling.conc_sweep.plot import ConcCurveOptions
 from hyperloom.scheduling.conc_sweep.points import (
     SCHEMA_VERSION,
@@ -90,9 +89,7 @@ from hyperloom.scheduling.conc_sweep.points import (
     sweep_points,
 )
 from hyperloom.scheduling.conc_sweep.report import (
-    SETTLED,
     keep_measured_summary,
-    read_summary,
     run_facts,
     take_earlier_summary,
     write_curve,
@@ -445,19 +442,16 @@ _REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True)
 
 
 class FinalSelector:
-    """Validates the candidates through the toolbox, the rule gate and the regression set, ``parallel`` tests at
-    once. With ``records`` each step that ended is kept, and a FINAL that carries on one an earlier run began and
-    did not end reads those steps in place of running them again."""
+    """Validates the candidates through the toolbox, the rule gate and the regression set. With ``records`` each
+    step that ended is kept, and a FINAL that carries on one an earlier run began and did not end reads those steps
+    in place of running them again."""
 
-    def __init__(
-        self, checks: SessionChecks, workload: Workload, parallel: int, records: FinalRecords | None = None
-    ) -> None:
+    def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords | None = None) -> None:
         self._tests = checks.tests
         self._gate = checks.gate
         self._regression = checks.regression
         self._workload = workload
         self._metric = workload.metric
-        self._parallel = parallel
         self._records = records
 
     async def select(self, candidates: FinalCandidates, window: FinalWindow | None = None) -> FinalChoice:
@@ -499,20 +493,6 @@ class FinalSelector:
         if left:
             raise FinalUnfinished(left)
         return tuple(checks)
-
-    async def planned_work(self, candidates: FinalCandidates, test_seconds: float) -> FinalWork:
-        """What :meth:`select` would run to validate ``candidates``, ``parallel`` tests at once, one attempt of
-        each, given ``test_seconds``, one test at the primary conc: for each candidate its reproduction and its sweep,
-        if any, a test per conc of :attr:`~hyperloom.session.settings.Workload.final_sweep_concs`, and
-        the regression runs still to make
-        (:meth:`~hyperloom.contracts.gate.RegressionCheck.final_case_seconds`), a run of another session's
-        case as long as one test."""
-
-        sweep = len(self._workload.final_sweep_concs) * test_seconds
-        tests = [test_seconds, sweep] * len(candidates.each)
-        commits = tuple(each.commit for each in candidates.each)
-        tests.extend(await self._regression.final_case_seconds(commits, test_seconds))
-        return FinalWork(sum(tests), max(tests), test_seconds, self._parallel)
 
     async def _validated(
         self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
@@ -583,9 +563,9 @@ class FinalSelector:
         return result
 
     async def _seconds(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> float:
-        """How long ``step`` of ``candidate`` runs at the most, priced as :meth:`planned_work` prices it: the
+        """How long ``step`` of ``candidate`` runs at the most, each test taken once and one after the other: the
         reproduction one test, the sweep a test for each of its concs, the regression set every run it has still
-        to make, one after the other."""
+        to make. It prices a step alone, as if it started now: not the wait behind another step's tests."""
 
         if step is _REPRODUCTION:
             return test_seconds
@@ -620,13 +600,13 @@ class FinalSelector:
     def of_session(
         cls, checks: SessionChecks, settings: RunSettings, layout: SessionLayout, measured_on: MeasuredOn | None
     ) -> FinalSelector:
-        """The selector of the session in ``layout``, as many tests at once as FINAL's quota admits, keeping the
+        """The selector of the session in ``layout``, keeping the
         steps of its validation in the session's FINAL directory. ``measured_on`` is what the session's toolbox
         knows of where its tests run: its node is the one a kept step must have been measured on, unless the
         session is measured in a grant's sandboxes or its toolbox says nothing of it."""
 
         node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
-        return cls(checks, settings.workload, settings.caps.max_parallel_tests, FinalRecords(layout.final, node))
+        return cls(checks, settings.workload, FinalRecords(layout.final, node))
 
     async def _judge_reproduction(self, candidate: FinalCandidate, elsewhere: bool, request_id: str) -> _Reproduction:
         """Judge ``candidate``'s cold start.
@@ -751,17 +731,6 @@ def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch, pins
 def sweep_tests_at_once(settings: RunSettings) -> int:
     """How many of the sweep's tests run at once: ``--conc-sweep-parallel``, within ``--max-parallel-tests``."""
     return min(settings.conc_sweep_parallel, settings.caps.max_parallel_tests)
-
-
-def sweep_unfinished(layout: SessionLayout, settings: RunSettings) -> bool:
-    """Whether the session in ``layout`` closed after FINAL, asked for a conc sweep, and that sweep has not run its
-    course; a session that ended before FINAL is finished first."""
-    if not (settings.conc_sweep and layout.report.is_file()):
-        return False
-    if not read_json_strict(layout.report, require_dict=True).get("final"):
-        return False
-    summary = read_summary(layout.reports)
-    return summary is None or summary["status"] not in SETTLED
 
 
 def points_left_for_time(report: Mapping[str, Any]) -> int:
@@ -1157,6 +1126,5 @@ __all__ = [
     "sweep_curve",
     "sweep_plan",
     "sweep_tests_at_once",
-    "sweep_unfinished",
     "write_skipped",
 ]

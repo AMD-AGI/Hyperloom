@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: MIT
 
 """EXPLORE in a leg that is told its hand-off time: it ends no later than that time, says the leg's time is used up
-when that is the bound it ended at, and then waits for no merge; when its own end or a caller's cap comes first, it
-ends for its own time and waits for a merge only up to the hand-off; and in a session told no hand-off time, it ends
-as it always did."""
+when that is the bound it ended at, and then waits for no merge; when its own end comes first, it ends for its own
+time and waits for a merge only up to the hand-off; and in a session told no hand-off time, it ends as it always
+did."""
 
 from __future__ import annotations
 
 import asyncio
 import math
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -79,12 +78,6 @@ def test_the_clock_ends_explore_for_the_legs_time_only_when_the_hand_off_is_the_
     assert clock_end(in_leg(_window(hand_off))) is reason
 
 
-def test_a_cap_that_came_sooner_than_the_hand_off_ends_explore_for_its_own_time() -> None:
-    capped = replace(in_leg(_window(MIDWAY)), explore_end=NOW + 30.0)
-
-    assert clock_end(capped) is OWN
-
-
 def test_the_legs_time_is_neither_a_session_that_ran_its_course_nor_an_aborted_one() -> None:
     assert LEG.value == "leg_time_exhausted"
     assert LEG not in COMPLETED_REASONS and LEG not in ABORTED_REASONS
@@ -93,16 +86,16 @@ def test_the_legs_time_is_neither_a_session_that_ran_its_course_nor_an_aborted_o
 def test_no_merge_is_waited_for_once_the_legs_time_is_used_up() -> None:
     window, in_time = in_leg(_window(MIDWAY)), MIDWAY - TEST_SECONDS
 
-    assert confirm_seconds(window, OWN, in_time, math.inf) == TEST_SECONDS
-    assert confirm_seconds(window, LEG, in_time, math.inf) == 0.0
+    assert confirm_seconds(window, OWN, in_time) == TEST_SECONDS
+    assert confirm_seconds(window, LEG, in_time) == 0.0
 
 
 def test_a_merge_whose_test_would_end_past_the_hand_off_is_not_waited_for() -> None:
     window = in_leg(_window(END + TEST_SECONDS - 1.0))
 
     assert clock_end(window) is OWN, "EXPLORE's own end comes first, less than one test before the hand-off"
-    assert confirm_seconds(window, OWN, END, math.inf) == 0.0
-    assert confirm_seconds(window, OWN, END - 1.0, math.inf) == TEST_SECONDS, "a test that ends at the hand-off fits"
+    assert confirm_seconds(window, OWN, END) == 0.0
+    assert confirm_seconds(window, OWN, END - 1.0) == TEST_SECONDS, "a test that ends at the hand-off fits"
 
 
 async def test_the_loop_ends_at_the_hand_off_and_says_the_legs_time_is_used_up(tmp_path: Path) -> None:
@@ -120,18 +113,6 @@ async def test_the_loop_ends_for_its_own_time_when_that_comes_before_the_hand_of
     reason = await loop.explorer._steer(in_leg(_window(END + 60.0)), _never_merging())
 
     assert reason is OWN and loop.time.now() == END
-
-
-async def test_the_loop_ends_for_its_own_time_at_a_cap_that_comes_before_the_hand_off(tmp_path: Path) -> None:
-    loop = doubled_loop(tmp_path)
-
-    async def cap() -> float:
-        return NOW + 30.0
-
-    reason = await loop.explorer._steer(in_leg(replace(_window(MIDWAY), final_cap=cap)), _never_merging())
-
-    assert reason is OWN and loop.time.now() == NOW + 30.0
-    assert "deadlines forward to +30" in loop.noted
 
 
 async def test_explore_in_a_leg_opens_by_the_hand_off_ends_there_and_waits_for_no_merge(tmp_path: Path) -> None:

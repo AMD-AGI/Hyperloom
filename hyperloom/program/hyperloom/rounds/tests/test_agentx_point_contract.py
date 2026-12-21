@@ -18,7 +18,7 @@ from hyperloom.rounds.workload.workload_envs import (
     MaterializeOptions,
     WorkloadShape,
 )
-from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
+from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.launch.tests._frozen_base import freeze_session_base
 
@@ -72,18 +72,18 @@ def test_materializer_does_not_turn_native_workload_into_synthetic(source, tmp_p
     assert launch["env"] == {"SGLANG_TEST": "1", "AITER_LOG_TUNED_CONFIG": "1"}
 
 
-def test_grid_composes_accepted_launch_then_candidate(source, tmp_path):
+def test_grid_composes_the_accepted_launch_then_unsets_the_variants_envs(source, tmp_path):
     base = materialize_benchmark_config(
         source,
         tmp_path / "base",
         launch=LaunchLayer(extra_server_args="--chunked-prefill-size 4096", extra_envs={"SGLANG_TEST": "1"}),
         options=MaterializeOptions(shape=WorkloadShape()),
     )
-    variant = GridVariant("candidate", "--chunked-prefill-size 2048", {"SGLANG_NEXT": "1"}, unset_envs=["SGLANG_TEST"])
+    variant = GridVariant("candidate", unset_envs=["SGLANG_TEST"])
     candidate = build_variant_yaml(GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "candidate")
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
-    assert launch["append_args"] == ["--chunked-prefill-size", "2048"]
-    assert launch["env"] == {"AITER_LOG_TUNED_CONFIG": "1", "SGLANG_NEXT": "1"}
+    assert launch["append_args"] == ["--chunked-prefill-size", "4096"]
+    assert launch["env"] == {"AITER_LOG_TUNED_CONFIG": "1"}
     assert launch["unset_env"] == ["SGLANG_TEST"]
     base_env = load_benchmark(base)["agentx"]["launch_overrides"]["env"]
     assert base_env == {"SGLANG_TEST": "1", "AITER_LOG_TUNED_CONFIG": "1"}
@@ -92,25 +92,10 @@ def test_grid_composes_accepted_launch_then_candidate(source, tmp_path):
 def test_a_candidate_that_unsets_hit_logging_runs_without_it(source, tmp_path):
     """Every round logs aiter's tuned-config hits unless a candidate removes the flag itself."""
     base = materialize_benchmark_config(source, tmp_path / "base", options=MaterializeOptions(shape=WorkloadShape()))
-    variant = GridVariant("quiet", "", {}, unset_envs=["AITER_LOG_TUNED_CONFIG"])
+    variant = GridVariant("quiet", unset_envs=["AITER_LOG_TUNED_CONFIG"])
     candidate = build_variant_yaml(GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "candidate")
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert (launch["env"], launch["unset_env"]) == ({}, ["AITER_LOG_TUNED_CONFIG"])
-
-
-@pytest.mark.parametrize("option", ["--cuda-graph-max-bs", "-tp"])
-@pytest.mark.parametrize("appended", [True, False])
-def test_grid_ablation_removes_the_option_from_its_owning_layer(source, tmp_path, appended, option):
-    """An option the accepted layer appends is dropped from it; any other is left for the base to remove."""
-    base = materialize_benchmark_config(source, tmp_path / "base", options=MaterializeOptions(shape=WorkloadShape()))
-    candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=f"{option}=256" if appended else "")),
-        GridVariant("ablate", "--mem-fraction-static 0.85", {}, remove_args=[option]),
-        output_subdir=tmp_path / "candidate",
-    )
-    overrides = load_benchmark(candidate)["agentx"]["launch_overrides"]
-    assert overrides["append_args"] == ["--mem-fraction-static", "0.85"]
-    assert overrides["remove_args"] == ([] if appended else [option])
 
 
 def test_the_session_base_replaces_the_recipe_argv_once_and_candidates_compose_above_it(source, tmp_path, monkeypatch):
@@ -140,33 +125,14 @@ def test_the_session_base_replaces_the_recipe_argv_once_and_candidates_compose_a
     assert argv == ["--mem-fraction-static", "0.8", "--chunked-prefill-size", "4096", "--max-running-requests", "64"]
 
 
-def test_recipe_removal_survives_readding_and_ablating_an_override(source, tmp_path):
-    base = materialize_benchmark_config(
-        source,
-        tmp_path / "base",
-        launch=LaunchLayer(remove_args=["--cuda-graph-max-bs"], extra_server_args="--cuda-graph-max-bs 256"),
-        options=MaterializeOptions(shape=WorkloadShape()),
-    )
-    candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("ablate", "", {}, remove_args=["--cuda-graph-max-bs"]),
-        output_subdir=tmp_path / "candidate",
-    )
-    overrides = load_benchmark(candidate)["agentx"]["launch_overrides"]
-    assert overrides["append_args"] == []
-    assert overrides["remove_args"] == ["--cuda-graph-max-bs"]
-
-
 def test_removal_carrying_a_value_reaches_agentx_as_a_bare_option_name(source, tmp_path):
     base = materialize_benchmark_config(source, tmp_path / "base", options=MaterializeOptions(shape=WorkloadShape()))
     candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant(
-            "uncapped_decode",
-            "",
-            {},
-            remove_args=["--cuda-graph-max-bs-decode 64", "--cuda-graph-max-bs=128"],
+        GridRecipe(
+            base_yaml_path=base,
+            base=LaunchLayer(remove_args=["--cuda-graph-max-bs-decode 64", "--cuda-graph-max-bs=128"]),
         ),
+        GridVariant("uncapped_decode"),
         output_subdir=tmp_path / "candidate",
     )
     removals = load_benchmark(candidate)["agentx"]["launch_overrides"]["remove_args"]
@@ -175,17 +141,15 @@ def test_removal_carrying_a_value_reaches_agentx_as_a_bare_option_name(source, t
     assert all(entry == entry.strip() and " " not in entry and entry.startswith("--") for entry in removals)
 
 
-def test_source_evidence_is_taken_after_application_and_survives_materialization(source, tmp_path):
-    root = tmp_path / "framework"
-    root.mkdir()
-    module = root / "kernel.py"
+def test_source_evidence_survives_materialization(source, tmp_path):
+    from hyperloom.rounds.agentx_point import apply_native_runtime
+
+    overlay = tmp_path / "overlay"
+    overlay.mkdir()
+    module = overlay / "kernel.py"
     module.write_text("new kernel")
-    patch = tmp_path / "candidate.patch"
-    patch.write_text(
-        "diff --git a/kernel.py b/kernel.py\n--- a/kernel.py\n+++ b/kernel.py\n@@ -1 +1 @@\n-old\n+new kernel\n"
-    )
     rendered = materialize_benchmark_config(source, tmp_path / "run", options=MaterializeOptions(shape=WorkloadShape()))
-    bind_source_evidence(rendered, [{"framework_root": str(root), "patch_file": str(patch)}])
+    apply_native_runtime(rendered, {}, str(overlay))
     evidence = load_benchmark(rendered)["agentx"]["launch_overrides"]["source_files"]
     assert str(module) in evidence
     next_round = materialize_benchmark_config(
@@ -272,20 +236,19 @@ def test_json_server_args_survive_every_native_composition(vllm_source, tmp_path
         options=MaterializeOptions(shape=WorkloadShape()),
     )
     assert load_benchmark(base)["agentx"]["launch_overrides"]["append_args"] == args.split(" ")
-    bind_source_evidence(base, [])
     apply_native_runtime(base, {})
     assert load_benchmark(base)["agentx"]["launch_overrides"]["append_args"] == args.split(" ")
 
     candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("candidate", "--max-num-seqs 32", {}),
+        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--max-num-seqs 32")),
+        GridVariant("candidate"),
         output_subdir=tmp_path / "candidate",
     )
     argv = load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"]
     assert _json_values(argv) == _json_values(args.split(" "))
     assert argv[argv.index("--max-num-seqs") + 1] == "32"
     again = build_variant_yaml(
-        GridRecipe(base_yaml_path=candidate), GridVariant("again", "", {}), output_subdir=tmp_path / "again"
+        GridRecipe(base_yaml_path=candidate), GridVariant("again"), output_subdir=tmp_path / "again"
     )
     assert load_benchmark(again)["agentx"]["launch_overrides"]["append_args"] == argv
 
@@ -306,12 +269,11 @@ def test_a_value_with_a_single_quote_survives_repeated_native_composition(vllm_s
         options=MaterializeOptions(shape=WorkloadShape()),
     )
     for _ in range(2):
-        bind_source_evidence(base, [])
         apply_native_runtime(base, {})
         assert load_benchmark(base)["agentx"]["launch_overrides"]["append_args"] == argv
     candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("candidate", "--max-num-seqs 32", {}),
+        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--max-num-seqs 32")),
+        GridVariant("candidate"),
         output_subdir=tmp_path / "candidate",
     )
     assert load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"] == [*argv, "--max-num-seqs", "32"]
@@ -360,7 +322,9 @@ def test_server_args_that_cannot_become_argv_are_refused_as_argv_invalid(vllm_so
     )
     with pytest.raises(ValueError) as refused:
         build_variant_yaml(
-            GridRecipe(base_yaml_path=base), GridVariant("candidate", args, {}), output_subdir=tmp_path / "candidate"
+            GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=args)),
+            GridVariant("candidate"),
+            output_subdir=tmp_path / "candidate",
         )
     assert refused.value.error_class == ARGV_INVALID
     offending = args.split(" ", 1)[1] if " " in args else args.partition("=")[2]
@@ -392,8 +356,8 @@ def test_a_native_variant_drafting_without_a_kernel_is_refused_before_it_is_writ
     output_subdir = tmp_path / "candidate"
     with pytest.raises(ValueError) as refused:
         build_variant_yaml(
-            GridRecipe(base_yaml_path=base),
-            GridVariant("spec_aiter_fp8_k2", _draft_spec_args(tmp_path), {}),
+            GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=_draft_spec_args(tmp_path))),
+            GridVariant("spec_aiter_fp8_k2"),
             output_subdir=output_subdir,
         )
     assert refused.value.error_class == CAPABILITY_UNSUPPORTED
@@ -403,35 +367,11 @@ def test_a_native_variant_drafting_without_a_kernel_is_refused_before_it_is_writ
     # A draft the pinned stack ships a kernel for is composed as any other variant is.
     runnable = _draft_spec_args(tmp_path, heads=64)
     candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base), GridVariant("spec_64", runnable, {}), output_subdir=tmp_path / "runnable"
+        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=runnable)),
+        GridVariant("spec_64"),
+        output_subdir=tmp_path / "runnable",
     )
     assert load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"] == runnable.split(" ")
-
-
-def test_a_native_variant_outside_the_recipes_draft_bounds_is_refused_before_it_is_written(source, tmp_path):
-    from hyperloom.launch.speculative import CAPABILITY_UNSUPPORTED, DRAFT_LIMITS_KEY
-
-    config = yaml.safe_load(source.read_text())
-    config["benchmark"][DRAFT_LIMITS_KEY] = {"draft_tokens": {"max": 4}}
-    source.write_text(yaml.safe_dump(config))
-    base = materialize_benchmark_config(source, tmp_path / "base", options=MaterializeOptions(shape=WorkloadShape()))
-    # The declaration survives materialization, so the round and every variant built from it judge against it.
-    assert load_benchmark(base)[DRAFT_LIMITS_KEY] == {"draft_tokens": {"max": 4}}
-    output_subdir = tmp_path / "candidate"
-    with pytest.raises(ValueError) as refused:
-        build_variant_yaml(
-            GridRecipe(base_yaml_path=base),
-            GridVariant("spec_steps5", "--speculative-num-steps 5 --speculative-num-draft-tokens 6", {}),
-            output_subdir=output_subdir,
-        )
-    assert refused.value.error_class == CAPABILITY_UNSUPPORTED
-    assert "at most 4" in str(refused.value) and "spells 6" in str(refused.value)
-    assert not list(output_subdir.rglob("config.yaml"))
-    within = "--speculative-num-steps 3 --speculative-num-draft-tokens 4"
-    candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base), GridVariant("spec_steps3", within, {}), output_subdir=tmp_path / "within"
-    )
-    assert load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"] == within.split(" ")
 
 
 def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carries(vllm_source, tmp_path):
@@ -447,16 +387,16 @@ def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carri
     args = _draft_spec_args(tmp_path, heads=128)
     with pytest.raises(ValueError) as refused:
         build_variant_yaml(
-            GridRecipe(base_yaml_path=base),
-            GridVariant("spec_aiter_fp8_k2_tp8", args, {}),
+            GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=args)),
+            GridVariant("spec_aiter_fp8_k2_tp8"),
             output_subdir=tmp_path / "candidate",
         )
     assert refused.value.error_class == CAPABILITY_UNSUPPORTED
     assert "16 query heads per rank" in str(refused.value)
     # The same 128-head draft on one rank is a shape the pinned build carries.
     one_rank = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("spec_aiter_fp8_k2_tp1", args, {"TP": "1"}),
+        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args=args, extra_envs={"TP": "1"})),
+        GridVariant("spec_aiter_fp8_k2_tp1"),
         output_subdir=tmp_path / "one_rank",
     )
     assert load_benchmark(one_rank)["agentx"]["launch_overrides"]["env"]["TP"] == "1"
@@ -468,14 +408,12 @@ def test_vllm_attempt_launches_its_server_with_the_python_of_its_runtime(source,
     config = yaml.safe_load(source.read_text())
     config["benchmark"]["framework"] = "vllm"
     source.write_text(yaml.safe_dump(config))
-    bin_dir = tmp_path / "venv" / "bin"
-    bin_dir.mkdir(parents=True)
-    for name in ("python", "vllm"):
-        executable = bin_dir / name
-        executable.write_text("#!/bin/sh\nexit 0\n")
-        executable.chmod(0o755)
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\nexit 0\n")
+    python.chmod(0o755)
     rendered = materialize_benchmark_config(
         source, tmp_path / "candidate", options=MaterializeOptions(shape=WorkloadShape())
     )
-    apply_native_runtime(rendered, {"framework_bin": str(bin_dir / "vllm")})
-    assert load_benchmark(rendered)["agentx"]["launch_overrides"]["executable"] == str(bin_dir / "python")
+    apply_native_runtime(rendered, {"runtime_python_exe": str(python)})
+    assert load_benchmark(rendered)["agentx"]["launch_overrides"]["executable"] == str(python)

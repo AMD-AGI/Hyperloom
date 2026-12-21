@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import builtins
 import io
 import os
@@ -31,17 +30,6 @@ SRC_ROOT = PACKAGE_ROOT.parent
 #: Every directory a process imports the app from: ``SRC_ROOT`` first, then the others a checkout holds
 #: packages in. ``SRC_ROOT`` alone under a wheel install and in a checkout that keeps the packages together.
 IMPORT_ROOTS = import_roots(PACKAGE_ROOT)
-
-#: Two test files import the Experience KB's collector. They are not collected where that package cannot be
-#: imported, as in a tree that does not carry it.
-collect_ignore = (
-    []
-    if importlib.util.find_spec("hyperloom_kb") is not None
-    else [
-        "workflows/forge_loop/campaign/test_decision_labels.py",
-        "workflows/forge_loop/export/test_run_export.py",
-    ]
-)
 
 
 @pytest.fixture(scope="session", autouse=True)

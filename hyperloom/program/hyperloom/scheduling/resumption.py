@@ -6,9 +6,8 @@ resumed (:meth:`~hyperloom.scheduling.lifecycle.Session.resume`), and the deadli
 it up to.
 
 ``run --resume`` admits it with :func:`resumable_run` and gives back the time it was down, and what ``--extend-hours``
-adds (:func:`resume_deadline`); a hosted restart admits it with
-:func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline` and gives nothing back. Both refuse with
-:class:`ResumeRefused`, which leaves the session to be finished instead.
+adds (:func:`resume_deadline`); it refuses with :class:`ResumeRefused`, which leaves the session to be finished
+instead.
 
 A session whose tests run on this machine's cards is held to one thing more, which only the resumed session itself can
 name: what its baseline was measured on (:func:`baseline_is_here`). On another node of the same kind it measures the
@@ -222,9 +221,8 @@ def sweep_left(root: Path) -> PersistedRun | None:
 
 def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun:
     """:func:`persisted_run` for ``run --resume``, given ``--extend-hours`` or not; raises what
-    :func:`require_resumable` raises, and ResumeRefused too when the session was measured in a grant's sandboxes,
-    which a resume on this machine does not lease again: a hosted restart resumes it instead, or when
-    ``extend_hours`` is given to a session ``--max-hours 0`` set no time limit. A session whose phases are over and
+    :func:`require_resumable` raises, and ResumeRefused too when ``extend_hours`` is given to a session
+    ``--max-hours 0`` set no time limit. A session whose phases are over and
     whose conc sweep is still to run is admitted as it is, with no more time asked for (:func:`sweep_left`): the
     resume runs the sweep alone. The GPU hours EXPLORE has do not refuse a session a leg handed over, nor one that
     is taken up at FINAL alone (:func:`needs_no_explore_hours`). Writes nothing."""
@@ -238,11 +236,6 @@ def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun
         raise ResumeRefused(
             f"the session in {root} has no time limit (--max-hours 0), so --extend-hours has nothing to extend"
         )
-    if persisted.layout.runner_source.exists():
-        raise ResumeRefused(
-            f"the session in {root} was measured in a grant's sandboxes and a resume measures on this machine's cards;"
-            " start a new session"
-        )
     return persisted
 
 
@@ -254,7 +247,7 @@ def baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> b
     ``measured_on`` is what the resumed session's own toolbox knows of where its tests run, with the image it was
     built on and the cards it holds, which :func:`resumable_run` cannot name: it admits the resume before the image is
     pinned and the peers are built. So this is asked by the session, before it writes anything. A session measured in
-    a grant's sandboxes has its own guard, at its restart, and a toolbox that records nothing has nothing to hold the
+    a grant's sandboxes is not held to it, and a toolbox that records nothing has nothing to hold the
     baseline to: both go on as they are. Reads only. Blocks.
 
     Raises:

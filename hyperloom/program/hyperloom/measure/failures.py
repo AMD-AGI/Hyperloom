@@ -3,8 +3,10 @@
 
 """Split a failed test into infrastructure, candidate and unclear failures.
 
-One function decides for the local backend, the hosted backend and the runner, so the same log lands in the same class
-wherever it is read. The classes drive different follow-ups in the tool layer:
+The local backend reads a failed test's logs and decides here (``measure.local_outcome``); the runner signs that verdict
+and the host takes it as signed, so a log is classified once, where it was written. A reason found in the logs is the
+cause's kind followed by the line that states it (``<kind>: <line>``): a specialist in a sandbox cannot open the test's
+logs, so the reason is where it reads that line. The classes drive different follow-ups in the tool layer:
 
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
 * ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run
@@ -190,8 +192,8 @@ PROFILER_HUNG = "profiler_hung"
 #: logs name no failure a candidate is known to cause. The profiler killed the server: an image whose activity tracer
 #: crashes a worker on live serving steps crashes it in every sandbox of that image, and the candidate, whose measurement
 #: runs without the profiler, is not what failed. An infrastructure failure a fresh sandbox likely repeats, though not
-#: when the fault was the node's (``hyperloom.toolbox.attempts`` retries it once, on another node). The reason is ``<this>: <the round's
-#: failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
+#: when the fault was the first sandbox's (``hyperloom.toolbox.attempts`` retries it once, in a fresh sandbox). The
+#: reason is ``<this>: <the round's failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
 #: after it closed: after a closing ``/stop_profile`` the server answered, or, for a window that closed before the
 #: round's ``finished`` mark, after that close (``round_marks.died_in_profile_window``).
 PROFILER_DIED = "profiler_died"

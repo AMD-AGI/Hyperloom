@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import ToolError
+from hyperloom.mcp.server import ToolError
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.repo.git_repo import GitExperimentRepo

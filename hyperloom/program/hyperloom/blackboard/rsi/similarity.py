@@ -21,7 +21,6 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.recipe_kb.identity import RecipeIdentity, recipe_canonical_id
 from hyperloom_common.kb_store import MODEL_LABEL, labels_of
 from hyperloom.contracts.blackboard.records import SessionProfile
@@ -106,12 +105,6 @@ def workload_kind(task: TaskConditions) -> str:
     return task.labels.get(WORKLOAD, INFERENCEX)
 
 
-def agentx_objective(task: TaskConditions) -> AgentXObjective:
-    """What an AgentX session with ``task`` was graded on."""
-
-    return AgentXObjective(task.labels.get(OBJECTIVE, AgentXObjective.P50_INTERACTIVITY.value))
-
-
 def prompt_dataset_of(task: TaskConditions) -> str:
     """The prompt dataset a session with ``task`` sent, as its profile recorded it; empty for random prompts."""
 
@@ -167,7 +160,6 @@ __all__ = [
     "SIZE_WEIGHTS",
     "WORKLOAD",
     "TaskConditions",
-    "agentx_objective",
     "differing_conditions",
     "model_name",
     "prompt_dataset_of",

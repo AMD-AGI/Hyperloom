@@ -25,7 +25,6 @@ from hyperloom.specialist.agent_sessions import (
     AgentSessions,
     LocalAgentSandboxes,
     NodeAgentSandboxes,
-    RemoteAgentSandboxes,
     with_agents,
 )
 from hyperloom.specialist.autonomous_session import AutonomousSession
@@ -38,7 +37,6 @@ from hyperloom.specialist.runtime import SessionStart
 from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.toolbox.node_leases import NodeBranchLease
 
 
@@ -352,24 +350,6 @@ def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as
         assert (config.server.port, spec.client_seconds) == (spec.port, 4800)
         assert (spec.metric_file, spec.metric_field) == ("report.json", "agentx.throughput.total_tokens_per_second")
     assert [spec.port for spec in specs] == [31100, 31110]
-
-
-def test_a_hosted_agent_runs_in_its_lease_s_sandbox_found_again_by_the_lease_alone(tmp_path):
-    sandboxes = RemoteAgentSandboxes()
-    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "a1" / "session")
-    handle = SimpleNamespace(sandbox_id="sbx-1")
-    hosted = HostedBranchLease("lease-1", "a1", (0, 1), Path("/app/work"), {}, 6, "dev-2", 3600, handle)
-
-    first = sandboxes.sandbox("a1", place, tmp_path / "src", hosted)
-    again = sandboxes.sandbox(
-        "a1", place, tmp_path / "src", BranchLease("lease-1", "a1", (0, 1), Path("/app/work"), {}, 6)
-    )
-
-    assert first.sandbox is again.sandbox is handle and again.root == place.workspace / "sandbox"
-    assert again.cards == 2 and again.python_path == (tmp_path / "src",)
-    assert sandboxes.claude_config(place) == place.workspace / "sandbox" / "home" / ".claude"
-    with pytest.raises(SandboxGone):
-        sandboxes.sandbox("a1", place, tmp_path / "src", BranchLease("lease-2", "a1", (0,), tmp_path, {}, 6))
 
 
 class _Home:
