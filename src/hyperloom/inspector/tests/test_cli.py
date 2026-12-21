@@ -96,7 +96,9 @@ class _Reads(dict):
 _LLM_SETTING = re.compile(r"^(ANTHROPIC|OPENAI|CLAUDE|CODEX|DEEPSEEK)_|AGENT_BACKEND")
 
 
-def test_without_narrate_no_llm_setting_is_loaded_or_read(ran_session, monkeypatch):
+def test_without_narrate_no_llm_setting_is_loaded_or_read_and_no_narrator_is_announced(
+    ran_session, monkeypatch, capsys
+):
     environ = _Reads(os.environ)
     monkeypatch.setattr(os, "environ", environ)
     monkeypatch.setattr(cli, "load_operator_env", lambda: pytest.fail("the operator's environment was loaded"))
@@ -104,5 +106,6 @@ def test_without_narrate_no_llm_setting_is_loaded_or_read(ran_session, monkeypat
     monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
 
     assert cli.main(_inspect(ran_session)) == 0
+    assert "Narrator" not in capsys.readouterr().out
     # The PATH lookup of a shelled-out tool reads bytes names (b"PATH"); none of them names an LLM setting.
     assert sorted(name for name in environ.read if isinstance(name, str) and _LLM_SETTING.search(name)) == []

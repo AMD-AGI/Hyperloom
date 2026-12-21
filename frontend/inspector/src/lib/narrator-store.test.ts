@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NarratorStore } from "./narrator-store.svelte";
 
 type Call = { url: string; method: string; body?: string; type?: string };
@@ -34,6 +34,24 @@ async function armed(fetcher: typeof fetch): Promise<NarratorStore> {
 }
 
 describe("NarratorStore", () => {
+  afterEach(() => vi.useRealTimers());
+  it("loads the status at start, asking again until the server answers", async () => {
+    vi.useFakeTimers();
+    let answers = 0;
+    const fetcher = (async () => {
+      if (++answers < 3) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ available: false, reason: "off", busy: false, entries: [] }));
+    }) as typeof fetch;
+    const n = new NarratorStore(fetcher);
+    const loading = n.load();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(n.status).toBeNull();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await loading;
+    expect([answers, n.available, n.status?.reason]).toEqual([3, false, "off"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(answers).toBe(3);
+  });
   it("narrates with the pinned focus as JSON and reloads the entries", async () => {
     const { calls, fetcher } = server(ready([entry("1", "narration", "All quiet")]), [[200, {}]]);
     const n = new NarratorStore(fetcher);

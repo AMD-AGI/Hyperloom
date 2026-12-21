@@ -142,24 +142,16 @@
     {:else if !narrator.open && latest.narration}
       <span class="muted peek">{headline(latest.narration.text)}</span>
     {/if}
-    {#if narrator.available}
-      <label class="auto" title="Narrate on open, on a phase change and when the clock has no narration to show">
-        <input type="checkbox" checked={narrator.auto} onchange={(e) => narrator.setAuto(e.currentTarget.checked)} />
-        auto
-      </label>
-      <button data-testid="nar-refresh" onclick={() => narrator.narrate()}>refresh</button>
-    {/if}
+    <label class="auto" title="Narrate on open, on a phase change and when the clock has no narration to show">
+      <input type="checkbox" checked={narrator.auto} onchange={(e) => narrator.setAuto(e.currentTarget.checked)} />
+      auto
+    </label>
+    <button data-testid="nar-refresh" onclick={() => narrator.narrate()}>refresh</button>
   </header>
 
   {#if narrator.open}
     <div class="body" transition:slide={{ duration: ms(180) }}>
-      {#if narrator.status && !narrator.available}
-        <p class="muted" data-testid="nar-off">
-          The narrator is off: {narrator.status.reason}. Start the Inspector with <code>--narrate</code> to have the LLM a
-          run in this environment would use summarize the session here and explain a test, branch, commit, decision or judge
-          call. Without it the Inspector calls no LLM.
-        </p>
-      {:else if latest.narration}
+      {#if latest.narration}
         <div
           class="narration"
           class:stale={Math.abs(sessionNow - latest.narration.clock) > STALE_SEC}
@@ -205,40 +197,38 @@
 
       {#if narrator.error}<p class="err" data-testid="nar-error">{narrator.error}</p>{/if}
 
-      {#if narrator.available}
-        {#if narrator.focus}
-          <p class="focus" data-testid="nar-focus">
-            Focus: <strong>{narrator.focus}</strong>
-            <button onclick={unpin} disabled={!!narrator.pending}>clear</button>
-          </p>
-        {/if}
-        <form onsubmit={ask}>
-          {#if narrator.followUp}
-            {@const label = narrator.followUp.label}
-            <span class="followup" data-testid="nar-followup" title="Questions are about {label} until you remove it">
-              <span class="label">about {label}</span>
-              <button type="button" aria-label="Stop asking about {label}" onclick={() => narrator.clearFollowUp()}
-                >✕</button
-              >
-            </span>
-          {/if}
-          <input
-            data-testid="nar-question"
-            bind:value={question}
-            maxlength="500"
-            placeholder={narrator.followUp
-              ? `Ask a follow-up about ${narrator.followUp.label}`
-              : "Ask about the run, e.g. why did a branch stop?"}
-          />
-          <button type="submit" disabled={!question.trim() || !!narrator.asking}>ask</button>
-          <button
-            type="button"
-            title="Emphasise this in every narration from now on"
-            disabled={!question.trim() || !!narrator.pending}
-            onclick={pin}>pin as focus</button
-          >
-        </form>
+      {#if narrator.focus}
+        <p class="focus" data-testid="nar-focus">
+          Focus: <strong>{narrator.focus}</strong>
+          <button onclick={unpin} disabled={!!narrator.pending}>clear</button>
+        </p>
       {/if}
+      <form onsubmit={ask}>
+        {#if narrator.followUp}
+          {@const label = narrator.followUp.label}
+          <span class="followup" data-testid="nar-followup" title="Questions are about {label} until you remove it">
+            <span class="label">about {label}</span>
+            <button type="button" aria-label="Stop asking about {label}" onclick={() => narrator.clearFollowUp()}
+              >✕</button
+            >
+          </span>
+        {/if}
+        <input
+          data-testid="nar-question"
+          bind:value={question}
+          maxlength="500"
+          placeholder={narrator.followUp
+            ? `Ask a follow-up about ${narrator.followUp.label}`
+            : "Ask about the run, e.g. why did a branch stop?"}
+        />
+        <button type="submit" disabled={!question.trim() || !!narrator.asking}>ask</button>
+        <button
+          type="button"
+          title="Emphasise this in every narration from now on"
+          disabled={!question.trim() || !!narrator.pending}
+          onclick={pin}>pin as focus</button
+        >
+      </form>
     </div>
   {/if}
 </section>

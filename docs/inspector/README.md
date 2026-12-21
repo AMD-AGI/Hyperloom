@@ -232,8 +232,9 @@ Its limits:
 
 ## Narrator
 
-With `--narrate` a panel above the graph summarizes the session at the clock: a headline and a few bullets on what
-runs, what just happened, what looks wrong and what is likely next. While the panel is open and `auto` is ticked it
+With `--narrate` the command prints `Narrator: on, <model>` at start, and a panel above the graph summarizes the
+session at the clock: a headline and a few bullets on what runs, what just happened, what looks wrong and what is
+likely next. Without it the page has no narrator panel and asks for none. While the panel is open and `auto` is ticked it
 narrates when the panel opens, on a phase change and when the clock has no narration to show (a replay started over
 or scrubbed back), and on `refresh` at any time; the server hands back the last narration while nothing it describes
 has changed (the phase, the decisions and judge calls released, each test's and branch's state, the commits, and in

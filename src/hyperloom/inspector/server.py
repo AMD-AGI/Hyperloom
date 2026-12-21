@@ -389,7 +389,8 @@ def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
     watcher = Watcher(Path(session_dir), options.watch)
     watcher.start()
     narrator = Narrator(watcher, options.narration) if options.narration is not None else None
-    print(f"Narrator: {f'on, {narrator.model}' if narrator is not None else f'off: {NARRATOR_OFF}'}", flush=True)
+    if narrator is not None:
+        print(f"Narrator: on, {narrator.model}", flush=True)
     httpd = InspectorServer((options.host, options.port), watcher, narrator)
     _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
     if _modern_page() is None:

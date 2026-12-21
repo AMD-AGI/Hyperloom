@@ -11,6 +11,7 @@ import { current } from "./narrator";
 import type { ItemRef, NarratorEntry, NarratorStatus } from "./types";
 
 const KEY = "hyperloom-inspector.narrator";
+const STATUS_RETRY_MS = 5000;
 
 interface Saved {
   open: boolean;
@@ -74,6 +75,15 @@ export class NarratorStore {
 
   get latest(): { narration: NarratorEntry | null; answers: NarratorEntry[] } {
     return current(this.status?.entries ?? []);
+  }
+
+  /** The status at page load, asked again until the server answers: the page shows the narrator once it says it is on. */
+  async load(): Promise<void> {
+    await this.refresh();
+    while (this.status === null) {
+      await new Promise((r) => setTimeout(r, STATUS_RETRY_MS));
+      await this.refresh();
+    }
   }
 
   async refresh(): Promise<void> {
