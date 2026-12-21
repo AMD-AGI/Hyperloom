@@ -203,7 +203,7 @@ class TestEntry:
     def ended_by(self, run_ended_at: float | None) -> TestEntry:
         """This test once the run has ended at *run_ended_at* (``None`` while it runs): one requested by then and still
         in flight is unfinished, as no result will come for it. One requested later, by the concurrency sweep after the
-        close or a leg started from a second process, stays in flight."""
+        close, in the same process or a ``conc-sweep`` started from a second one, stays in flight."""
         if run_ended_at is None or self.health is not TestHealth.IN_FLIGHT or self.requested_at > run_ended_at:
             return self
         return replace(self, health=TestHealth.UNFINISHED)
@@ -485,10 +485,10 @@ def run_end(
     scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
     nothing. A session that records no scheduler has ended once its report is written.
 
-    *tests* requested after the stop or the report, by the concurrency sweep after the close or a leg started from a
-    second process (which records no scheduler), still belong to the run: while the scheduler runs, one of them in
-    flight keeps the run going, and the run ends at the latest of the stop or report and their results or withdrawals
-    (:func:`_recorded_end`).
+    *tests* requested after the stop or the report, by the concurrency sweep after the close or a ``conc-sweep``
+    started from a second process (which records no scheduler), still belong to the run: while the scheduler runs, one
+    of them in flight keeps the run going, and the run ends at the latest of the stop or report and their results or
+    withdrawals (:func:`_recorded_end`).
     """
     closed = float(report["closed_at"]) if report is not None else None
     if scheduler is None:

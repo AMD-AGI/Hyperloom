@@ -397,15 +397,18 @@ class Session:
         FINAL that chose ends it for ``finished_after_restart`` when ``ended`` is not in :data:`COMPLETED_REASONS`.
 
         The candidates are read before anything else happens, so a session FINAL cannot run over is refused without a
-        stop or a report being written. A session that ended before PRELUDE recorded its baseline has no candidate:
-        its unfinished tests are withdrawn and CLOSE reports :data:`NO_BASELINE` (:meth:`_no_final`). The budget is
-        already spent, which is the state the normal path is in when FINAL overruns the deadline: FINAL is unbounded
-        and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were isolated, as its
-        manifest recorded.
+        stop or a report being written. A FINAL that runs records the scheduler next, as :meth:`run` does, so the
+        directory says the session runs again while it does. A session that ended before PRELUDE recorded its baseline
+        has no candidate: its unfinished tests are withdrawn and CLOSE reports :data:`NO_BASELINE` (:meth:`_no_final`).
+        The budget is already spent, which is the state the normal path is in when FINAL overruns the deadline: FINAL
+        is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
+        isolated, as its manifest recorded.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
         candidates = await self._final_candidates() if landed else None
+        if candidates is not None:
+            self._processes.record_scheduler()
         manifest = read_manifest(self._layout.manifest)
         self._agent_isolation = manifest.agent_isolation
         self._write_leg_manifest(manifest)

@@ -110,9 +110,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
     clock: the session does not record when a test leaves the queue, so it may be queued or running. Once the run has
     ended, a test requested by then and still without a result stops growing at the run's end. A test requested after
-    the run's end (the concurrency sweep after CLOSE, a `final-only` leg) stays in flight, and the timeline runs on to
-    the clock. A leg started from a second process records no scheduler, so the Inspector cannot tell whether it still
-    runs.
+    the run's end (the concurrency sweep after CLOSE) stays in flight, and the timeline runs on to the clock. A
+    `final-only` leg that runs FINAL records its scheduler, so the page shows the run running again while it does; a
+    `conc-sweep` leg started from a second process records none, so the Inspector cannot tell whether it still runs.
   - **Test health**: `in_flight` ("in flight": requested and not measured yet, queued or running), `unfinished`
     ("unfinished: run ended": the run ended, live by its end and in a replay by its report's close, before the test was
     measured, as when its scheduler was killed; a test requested after the run's end stays `in_flight`), `ok`
