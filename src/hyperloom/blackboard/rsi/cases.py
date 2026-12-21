@@ -98,7 +98,9 @@ class CasePool:
     def write(self, entry: PoolEntry) -> bool:
         """Keep ``entry`` unless the pool holds its case for its image and model already."""
 
-        name = hashlib.sha256(f"{entry.case_id}:{entry.image_digest}:{model_key(entry.model)}".encode()).hexdigest()
+        if any(held.case_id == entry.case_id for held in self.cases_for(entry.image_digest, entry.model)):
+            return False
+        name = hashlib.sha256(f"{entry.case_id}:{entry.image_digest}:{entry.model}".encode()).hexdigest()
         return publish_once(self.root / f"{name}.json", encode_json({"format": CASE_FORMAT, "case": encode(entry)}))
 
     def entries(self) -> tuple[PoolEntry, ...]:
@@ -121,11 +123,7 @@ class CasePool:
 
     def cases_for(self, image_digest: str, model: str) -> tuple[PoolEntry, ...]:
         wanted = (image_digest, model_key(model))
-        found: dict[str, PoolEntry] = {}
-        for entry in self.entries():
-            if (entry.image_digest, model_key(entry.model)) == wanted:
-                found.setdefault(entry.case_id, entry)
-        return tuple(found.values())
+        return tuple(entry for entry in self.entries() if (entry.image_digest, model_key(entry.model)) == wanted)
 
 
 @dataclass(frozen=True)

@@ -194,16 +194,20 @@ def test_a_session_on_another_snapshot_of_the_same_repo_is_offered_the_cases_poo
     assert (offered.model, again.written) == (first, 0)
 
 
-def test_a_case_pooled_under_its_old_file_name_is_offered_once(snapshot: BlackboardSnapshot, tmp_path: Path) -> None:
+def test_a_case_pooled_from_a_snapshot_is_filed_under_its_whole_path_and_not_pooled_again_by_the_next_session(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
     blobs, pool = LocalBlobStore(tmp_path / "blobs"), CasePool(tmp_path / "cases")
     model = "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3"
     assert snapshot.profile is not None
     on_snapshot = dataclasses.replace(snapshot, profile=dataclasses.replace(snapshot.profile, model=model))
-    pool_cases(_registered(on_snapshot, blobs, "p1"), blobs, pool, IMAGE)
-    (entry,) = pool.entries()
-    (current,) = pool.root.glob("*.json")
-    legacy = hashlib.sha256(f"{entry.case_id}:{IMAGE}:{model}".encode()).hexdigest()
-    (pool.root / f"{legacy}.json").write_bytes(current.read_bytes())
+    case_id = hashlib.sha256(pack_case(REPRO_SH, DIAGNOSIS)).hexdigest()
+    legacy = pool.root / f"{hashlib.sha256(f'{case_id}:{IMAGE}:{model}'.encode()).hexdigest()}.json"
 
-    assert len(pool.entries()) == 2
-    assert [offered.case_id for offered in pool.cases_for(IMAGE, model)] == [entry.case_id]
+    first = pool_cases(_registered(_of_session(on_snapshot, "past-1"), blobs, "p1"), blobs, pool, IMAGE)
+    again = pool_cases(_registered(_of_session(on_snapshot, "next-2"), blobs, "p1"), blobs, pool, IMAGE)
+
+    assert (first.written, again.written) == (1, 0)
+    assert list(pool.root.glob("*.json")) == [legacy]
+    (offered,) = pool.cases_for(IMAGE, model)
+    assert offered.origin == "past-1 c1"

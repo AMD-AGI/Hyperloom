@@ -14,11 +14,8 @@ _HF_CACHE_PREFIX = "models--"
 
 
 def _identity_leaf(seg: str) -> str:
-    """Reduce one identity segment to its ``org/repo`` (or bare ``repo``) form."""
-    s = seg.strip().strip("/").split("/")[-1]
-    if s.startswith(_HF_CACHE_PREFIX):
-        s = s[len(_HF_CACHE_PREFIX) :]
-    return s.replace("--", "/")
+    """The ``org/repo`` (or bare ``repo``) a ``models--org--repo`` cache directory name stands for."""
+    return seg.strip()[len(_HF_CACHE_PREFIX) :].replace("--", "/")
 
 
 def _is_hf_repo_id(raw: str) -> bool:
