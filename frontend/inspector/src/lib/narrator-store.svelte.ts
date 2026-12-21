@@ -133,14 +133,13 @@ export class NarratorStore {
 
   /**
    * Ask a question; one sent while a narration is being written waits for it rather than being dropped. It is about
-   * `item` when given, else about the follow-up item when there is one.
+   * the follow-up item when there is one.
    */
-  async ask(question: string, item?: ItemRef): Promise<boolean> {
+  async ask(question: string): Promise<boolean> {
     const q = question.trim().slice(0, 500);
     if (!q || this.asking || !this.available) return false;
-    const ref = item ?? this.followUp?.ref;
     this.asking = q;
-    const ok = await this.#question(q, ref);
+    const ok = await this.#question(q, this.followUp?.ref);
     this.asking = "";
     return ok;
   }

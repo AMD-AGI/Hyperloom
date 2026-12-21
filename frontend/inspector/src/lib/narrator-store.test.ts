@@ -20,7 +20,7 @@ function server(status: unknown, posts: Reply[] = []) {
 }
 
 const entry = (id: string, kind: "narration" | "answer", text = "x") => ({ id, kind, text, clock: 1 });
-const ready = (entries: unknown[] = []) => ({ available: true, reason: null, busy: false, entries });
+const ready = (entries: unknown[] = []) => ({ available: true, reason: null, entries });
 const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST").map((c) => c.url);
 
@@ -55,7 +55,7 @@ describe("NarratorStore", () => {
     let answers = 0;
     const fetcher = (async () => {
       if (++answers < 3) throw new TypeError("Failed to fetch");
-      return new Response(JSON.stringify({ available: false, reason: "off", busy: false, entries: [] }));
+      return new Response(JSON.stringify({ available: false, reason: "off", entries: [] }));
     }) as typeof fetch;
     const n = new NarratorStore(fetcher);
     const loading = n.load();
@@ -99,13 +99,13 @@ describe("NarratorStore", () => {
   });
   it("shows the narrator only once the server says it is on", async () => {
     const on = new NarratorStore(server(ready()).fetcher);
-    const off = new NarratorStore(server({ available: false, reason: "off", busy: false, entries: [] }).fetcher);
+    const off = new NarratorStore(server({ available: false, reason: "off", entries: [] }).fetcher);
     expect(on.available).toBe(false);
     await Promise.all([on.refresh(), off.refresh()]);
     expect([on.available, off.available]).toEqual([true, false]);
   });
   it("does nothing when no LLM is configured", async () => {
-    const { calls, fetcher } = server({ available: false, reason: "no LLM credentials", busy: false, entries: [] });
+    const { calls, fetcher } = server({ available: false, reason: "no LLM credentials", entries: [] });
     const n = new NarratorStore(fetcher);
     await n.refresh();
     await n.narrate();

@@ -42,7 +42,6 @@ _SHOWN_ENTRIES = 50
 _EARLIER = 5
 _REPLAY_BUCKET_SEC = 300.0
 _REUSE_SEC = 60.0
-_EPSILON = 1e-6
 
 _RUN = """\
 A Hyperloom run optimizes LLM inference on AMD GPUs with several branches at once. The scheduler opens branches; on \
@@ -136,12 +135,11 @@ class NarratorStatus:
     available: bool
     reason: str | None
     model: str | None
-    busy: bool
     entries: tuple[NarratorEntry, ...]
 
     @classmethod
     def off(cls, reason: str) -> NarratorStatus:
-        return cls(False, reason, None, False, ())
+        return cls(False, reason, None, ())
 
 
 @dataclass(frozen=True)
@@ -175,13 +173,13 @@ class Narrator:
         """Entries at or before *clock* (all of them live), by the session time they describe: a replay sought back
         writes entries out of that order."""
         replay = self.watcher.clock.replay
-        return sorted((e for e in self._entries if not replay or e.clock <= clock + _EPSILON), key=lambda e: e.clock)
+        return sorted((e for e in self._entries if not replay or e.clock <= clock), key=lambda e: e.clock)
 
     def status(self) -> NarratorStatus:
         clock = self.watcher.clock.now()
         with self._lock:
             entries = tuple(self._visible(clock)[-_SHOWN_ENTRIES:])
-            return NarratorStatus(True, None, self.model, self._busy, entries)
+            return NarratorStatus(True, None, self.model, entries)
 
     def narrate(self, force: bool, focus: str) -> NarratorReply:
         """A narration at the clock: the latest one when nothing it describes changed (unless *force*), else a new

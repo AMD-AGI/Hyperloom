@@ -257,11 +257,11 @@ def _judge_call(watcher: Watcher, view: Mapping, number: str) -> _Found:
     return _Found(f"judge call {number}", "\n".join(lines))
 
 
-def _head_and_tail(text: str, n: int = _EXCHANGE) -> str:
-    if len(text) <= n:
+def _head_and_tail(text: str) -> str:
+    if len(text) <= _EXCHANGE:
         return text
-    head = n // 3
-    return f"{text[:head]}\n[… {len(text) - n} characters cut …]\n{text[len(text) - (n - head) :]}"
+    head = _EXCHANGE // 3
+    return f"{text[:head]}\n[… {len(text) - _EXCHANGE} characters cut …]\n{text[len(text) - (_EXCHANGE - head) :]}"
 
 
 _BUILDERS: dict[ItemKind, Callable[[Watcher, Mapping, str], _Found]] = {

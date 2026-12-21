@@ -405,6 +405,5 @@ export interface NarratorStatus {
   available: boolean;
   reason: string | null;
   model: string | null;
-  busy: boolean;
   entries: NarratorEntry[];
 }
