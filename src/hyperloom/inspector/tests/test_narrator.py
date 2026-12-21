@@ -307,6 +307,17 @@ def test_a_secret_typed_into_a_question_or_a_focus_is_masked_before_it_is_sent_o
     assert FAKE_KEY not in status and "is key " in status
 
 
+def test_an_unforced_narration_is_handed_back_until_its_focus_changes_and_a_forced_one_is_always_new(
+    served, model, monkeypatch
+):
+    monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.0)
+    asks = [("/api/narrate", ""), ("/api/narrate", ""), ("/api/narrate", "memory"), ("/api/narrate?force=1", "memory")]
+
+    reused = [_post(served, path, {"focus": focus})[1]["reused"] for path, focus in asks]
+
+    assert reused == [False, True, False, False] and len(model.asked) == 3
+
+
 def test_a_call_while_another_is_in_flight_is_a_429_naming_the_wait_rounded_up(served, model, monkeypatch):
     monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.01)
     model.answer.clear()

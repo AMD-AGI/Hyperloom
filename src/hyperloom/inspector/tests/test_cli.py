@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import os
 import re
+import threading
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -16,6 +20,7 @@ from hyperloom.inspector.cli import resolve_session_dir
 from hyperloom.inspector.server import InspectorServer
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.environment import EnvironmentIncomplete
+from hyperloom.specialist.backends import SingleCall
 
 
 def _session(path: Path, written: float) -> Path:
@@ -71,6 +76,28 @@ def test_narrate_with_an_incomplete_environment_ends_with_its_reason_before_anyt
 
     assert cli.main(_inspect(ran_session, "--narrate")) == 1
     assert capsys.readouterr().err == f"inspect: cannot narrate, {failure}\n"
+
+
+def test_narrate_fills_the_environment_then_serves_a_narrator_on_the_runs_model(ran_session, monkeypatch, capsys):
+    steps: list[str] = []
+    served: list[dict] = []
+
+    def answer_once(httpd: InspectorServer, poll_interval: float = 0.5) -> None:
+        threading.Thread(target=ThreadingHTTPServer.serve_forever, args=(httpd, 0.05), daemon=True).start()
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+        conn.request("GET", "/api/narrator", headers={"Host": "127.0.0.1"})
+        served.append(json.loads(conn.getresponse().read()))
+        conn.close()
+        httpd.shutdown()
+
+    monkeypatch.setattr(cli, "load_operator_env", lambda: steps.append("load"))
+    monkeypatch.setattr(cli, "single_call", lambda env: steps.append("single_call") or SingleCall("a-model"))
+    monkeypatch.setattr(InspectorServer, "serve_forever", answer_once)
+
+    assert cli.main(_inspect(ran_session, "--narrate")) == 0
+    assert steps == ["load", "single_call"]
+    assert [(s["available"], s["model"]) for s in served] == [(True, "a-model")]
+    assert "Narrator: on, a-model\n" in capsys.readouterr().out
 
 
 def _recording(env, read: set[str]) -> dict:

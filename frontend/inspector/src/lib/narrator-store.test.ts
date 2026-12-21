@@ -97,6 +97,13 @@ describe("NarratorStore", () => {
     expect(n.latest.narration?.text).toBe("All quiet");
     expect(n.pending).toBeNull();
   });
+  it("shows the narrator only once the server says it is on", async () => {
+    const on = new NarratorStore(server(ready()).fetcher);
+    const off = new NarratorStore(server({ available: false, reason: "off", busy: false, entries: [] }).fetcher);
+    expect(on.available).toBe(false);
+    await Promise.all([on.refresh(), off.refresh()]);
+    expect([on.available, off.available]).toEqual([true, false]);
+  });
   it("does nothing when no LLM is configured", async () => {
     const { calls, fetcher } = server({ available: false, reason: "no LLM credentials", busy: false, entries: [] });
     const n = new NarratorStore(fetcher);
