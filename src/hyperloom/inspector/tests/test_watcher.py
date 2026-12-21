@@ -547,6 +547,28 @@ def test_the_agent_runner_s_rows_are_shown_and_a_replay_shows_none_written_after
         watcher.poll()
         return watcher.snapshot()["agent_resources"]
 
-    assert shown(replay, middle - 1) == {"specialists": [], "container": None}
-    assert shown(replay, middle) == {"specialists": [specialist], "container": None}
-    assert _live(session).snapshot()["agent_resources"] == {"specialists": [specialist], "container": container}
+    none = {"unreadable": None}
+    assert shown(replay, middle - 1) == {"specialists": [], "container": None, **none}
+    assert shown(replay, middle) == {"specialists": [specialist], "container": None, **none}
+    live = _live(session).snapshot()["agent_resources"]
+    assert live == {"specialists": [specialist], "container": container, **none}
+
+
+def test_a_runner_file_the_inspector_cannot_open_is_an_error_badge_naming_it_until_it_can(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    rows = SessionLayout(session).logs / RESOURCES_RELATIVE_PATH
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    # A directory in the file's place: no account, root included, can open it as a file.
+    rows.mkdir()
+    watcher = _live(session)
+
+    snap = watcher.snapshot()
+    [badge] = [b for b in snap["badges"] if b["level"] == "error" and str(rows) in b["text"]]
+    assert "Is a directory" in badge["text"] and snap["tests"], "the rest of the session is shown"
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": badge["text"]}
+    rows.rmdir()
+    rows.write_text("", encoding="utf-8")
+    watcher.poll()
+    snap = watcher.snapshot()
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": None}
+    assert badge not in snap["badges"]

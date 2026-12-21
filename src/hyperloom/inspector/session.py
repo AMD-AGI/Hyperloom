@@ -27,6 +27,7 @@ from hyperloom.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
 from hyperloom.blackboard.local.segments import SEGMENT_SUFFIX
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.records import (
+    RESOURCES_RELATIVE_PATH,
     BaselineRecord,
     BlackboardSnapshot,
     BranchNode,
@@ -450,15 +451,19 @@ class PhaseBand:
 @dataclass(frozen=True)
 class AgentResources:
     """What the agent runner sampled: a row per specialist run, and the container's last reading (``None`` while there
-    is none), as :func:`~hyperloom.blackboard.knowledge.breakdown.agent_resources` reads them."""
+    is none), as :func:`~hyperloom.blackboard.knowledge.breakdown.agent_resources` reads them; ``unreadable`` says why
+    there are none when the runner's file is there and cannot be read."""
 
     specialists: tuple[Mapping, ...] = ()
     container: Mapping | None = None
+    unreadable: str | None = None
 
     def at(self, clock: float) -> AgentResources:
         """What had been written by ``clock``."""
         container = self.container if self.container is not None and self.container["ts_unix"] <= clock else None
-        return AgentResources(tuple(row for row in self.specialists if row["ts_unix"] <= clock), container)
+        return replace(
+            self, specialists=tuple(row for row in self.specialists if row["ts_unix"] <= clock), container=container
+        )
 
 
 @dataclass(frozen=True)
@@ -574,8 +579,19 @@ class RunSession:
         return newest_scheduler(self.layout.pids)
 
     def agent_resources(self) -> AgentResources:
-        """What the agent runner sampled so far."""
+        """What the agent runner sampled so far. The shared reader takes a file it cannot open for no samples; the runner
+        writes its file with mode 0600, which another account of the session's group cannot open, so that is told apart
+        here."""
 
+        path = self.layout.logs / RESOURCES_RELATIVE_PATH
+        try:
+            path.open("rb").close()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            return AgentResources(
+                unreadable=f"cannot read {path}: {exc.strerror}; what the agent runner sampled is not shown."
+            )
         found = agent_resources(self.layout.logs)
         specialists = found.get("specialist_resources", [])
         container = found.get("container_resources")

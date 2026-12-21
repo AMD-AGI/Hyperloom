@@ -189,6 +189,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - an error naming a blackboard segment, or the claims folder, that cannot be opened, with the operating system's
     error. The blackboard reads such a segment as empty and keeps that until the file changes, so the badge stays
     until the Inspector is restarted after the permissions are fixed;
+  - an error naming the agent runner's `MB-logs/agents/resources.jsonl` when it is there and cannot be opened (the
+    runner writes it with mode 0600), which Run information then says in place of "sampled no specialist run"; the
+    file is read again on each poll;
   - a warning with the number of rows of the blackboard, the decision log and the judge's log that could not be read
     (a line that is no JSON object, or an entry this build cannot decode);
   - an error when the manifest cannot be read, and when a poll of the session fails, the first one at start-up

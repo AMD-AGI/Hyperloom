@@ -434,7 +434,12 @@ class Watcher:
 
     def _badges(self, board_shown: bool) -> list[dict]:
         """A badge for each reason what is shown may be incomplete or stale."""
-        errors = (self.watcher_error, self.files.manifest_error, *self.files.unreadable)
+        errors = (
+            self.watcher_error,
+            self.files.manifest_error,
+            *self.files.unreadable,
+            self.agent_resources.unreadable,
+        )
         badges = [{"level": _ERROR, "text": why} for why in errors if why]
         if self.gpu_problem:
             badges.append({"level": _WARNING, "text": f"GPU metrics unavailable: {self.gpu_problem}"})
