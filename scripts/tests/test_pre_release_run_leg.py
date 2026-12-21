@@ -45,13 +45,21 @@ LEGS = {
 # (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
 # the knobs in session() shape that report. STUB_SETUP=never keeps setup from
 # completing, and a completed setup writes the Experience KB token into .env as
-# /hyperloom-setup does. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# /hyperloom-setup does, and HYPERLOOM_FRAMEWORK_ENV as install_baremetal.sh does.
+# STUB_SETUP=no-install reports completion without that installer line;
+# STUB_SETUP=quoted only quotes the completion line in a sentence declining to
+# report it; STUB_SETUP=backticked prints the line wrapped in backticks. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
 # writes, later and with a future mtime, another run's session under the same root.
 # Every turn appends its background-task switch, CLAW_SESSION_ID and Experience KB
-# home to turns.log.
+# home to turns.log. A --session-id used before is refused, as claude refuses it.
 STUB_CLAUDE = r"""#!/usr/bin/env bash
 # run-leg.sh probes --version before it enters the workspace, so that call must not write .env into the caller's cwd.
 [ "${1:-}" = --version ] && { echo "stub-claude 0.0.0"; exit 0; }
+for arg; do [ "${prev:-}" = --session-id ] && id="$arg"; prev="$arg"; done
+if [ -n "${id:-}" ]; then
+  grep -qx "$id" sessions.log 2>/dev/null && { echo "Error: Session ID $id is already in use." >&2; exit 1; }
+  echo "$id" >> sessions.log
+fi
 prompt="$(cat)"
 echo "bg_disabled=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} claw=${CLAW_SESSION_ID:-unset} kb=${HYPERLOOM_KB_HOME:-unset}" >> turns.log
 echo "${HYPERLOOM_CODE_REVISION:-unset}" >> revisions.log
@@ -88,11 +96,18 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
     printf 'HYPERLOOM_KB_URL=http://127.0.0.1:1\nHYPERLOOM_KB_TOKEN=stub-kb-token\n' >> .env
     echo "CLAUDE_CODE_OAUTH_TOKEN=stub-oauth-token" >> .env
+    [ "${STUB_SETUP:-}" = no-install ] || echo "HYPERLOOM_FRAMEWORK_ENV=shared" >> .env
     if [ -n "${STUB_VENV:-}" ]; then
       mkdir -p "$STUB_VENV/bin"; printf '#!/bin/sh\n' > "$STUB_VENV/bin/python3"; chmod +x "$STUB_VENV/bin/python3"
       echo "VIRTUAL_ENV=$STUB_VENV" >> .env
     fi
-    echo "setup complete: baremetal/$backend" ;;
+    if [ "${STUB_SETUP:-}" = quoted ]; then
+      echo "I'm also not reporting \`setup complete: baremetal/$backend\`, because that would be false."
+    elif [ "${STUB_SETUP:-}" = backticked ]; then
+      echo "\`setup complete: baremetal/$backend\`"
+    else
+      echo "setup complete: baremetal/$backend"
+    fi ;;
 esac
 """
 
@@ -185,6 +200,7 @@ def test_a_model_dir_without_config_json_is_refused(leg_env: dict[str, str], tmp
 def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env: dict[str, str]) -> None:
     result = _run(["docker-vllm-12h"], leg_env)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "setup reported complete on turn 1" in result.stdout
     assert "PASS: stop_reason=time_exhausted" in result.stdout
     workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h"
     dotenv = workspace / ".env"
@@ -286,6 +302,73 @@ def test_setup_that_never_completes_fails_after_its_turn_budget(leg_env: dict[st
     assert "setup incomplete after 3 turns" in result.stdout
     agent_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-12h/agent.log"
     assert agent_log.read_text(encoding="utf-8").count("still installing") == 3
+
+
+def test_a_sentence_quoting_the_completion_line_is_not_a_report(leg_env: dict[str, str]) -> None:
+    # An agent declining to report quotes the line it will not print; with the
+    # installer done, only the line rule stands between that sentence and a 12 h demo.
+    env = {**leg_env, "STUB_SETUP": "quoted", "LEG_SETUP_MAX_TURNS": "2"}
+    result = _run(["baremetal-vllm-12h"], env)
+    assert result.returncode == 1
+    assert "setup incomplete after 2 turns" in result.stdout, result.stdout
+    assert "setup reported complete" not in result.stdout
+
+
+def test_a_completion_line_wrapped_in_backticks_is_a_report(leg_env: dict[str, str]) -> None:
+    # The setup prompts show the line in backticks; a model echoing them still reports.
+    result = _run(["docker-vllm-12h"], {**leg_env, "STUB_SETUP": "backticked"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "setup reported complete on turn 1" in result.stdout
+
+
+def test_a_completion_report_without_the_installer_finishing_fails_the_leg(leg_env: dict[str, str]) -> None:
+    # The report is only the agent's word: an install that died leaves no
+    # HYPERLOOM_FRAMEWORK_ENV, and the leg fails at once instead of running the demo.
+    result = _run(["baremetal-vllm-12h"], {**leg_env, "STUB_SETUP": "no-install"})
+    assert result.returncode == 1
+    assert (
+        "ERROR: the agent reported setup complete but install_baremetal.sh never finished"
+        " (no HYPERLOOM_FRAMEWORK_ENV in .env)" in result.stdout
+    ), result.stdout
+    turns = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-vllm-12h/turns.log"
+    assert len(turns.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_a_restarted_leg_relaunches_the_demo_on_the_setup_it_already_finished(
+    leg_env: dict[str, str], tmp_path: Path
+) -> None:
+    # A rerun of the attempt reuses its workspace and its claude session id, which claude
+    # refuses: the first start's completion line and the lines setup wrote to .env are
+    # what tell the second start that setup is done.
+    venv = tmp_path / "framework-venv"
+    env = {**leg_env, "STUB_VENV": str(venv)}
+    first = _run(["baremetal-vllm-12h"], env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    second = _run(["baremetal-vllm-12h"], env)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "setup reported complete on turn 1" in second.stdout
+    assert "PASS: stop_reason=time_exhausted" in second.stdout
+    workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-vllm-12h"
+    assert "is already in use" in (workspace / "agent.log").read_text(encoding="utf-8")
+    assert (workspace / "pythons.log").read_text(encoding="utf-8").splitlines()[-1] == f"{venv}/bin/python3"
+
+
+def test_a_restart_rewrites_the_runners_dotenv_keys_and_keeps_setups_lines(leg_env: dict[str, str]) -> None:
+    # The second start's values replace the first's, a passthrough key it no longer
+    # sets goes, and the line the installer wrote stays.
+    dotenv = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h/.env"
+    first = _run(["docker-vllm-12h"], {**leg_env, "CODEX_MODEL": "codex-1"})
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert 'CODEX_MODEL="codex-1"' in dotenv.read_text(encoding="utf-8").splitlines()
+    second = _run(["docker-vllm-12h"], {**leg_env, "CLAUDE_MODEL": "test-model-2"})
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert stat.S_IMODE(dotenv.stat().st_mode) == 0o600
+    lines = dotenv.read_text(encoding="utf-8").splitlines()
+    keys = [line.split("=", 1)[0] for line in lines]
+    assert len(keys) == len(set(keys)), lines
+    assert "CLAUDE_MODEL=test-model-2" in lines
+    assert "CODEX_MODEL" not in keys
+    assert "HYPERLOOM_FRAMEWORK_ENV=shared" in lines
 
 
 def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]) -> None:

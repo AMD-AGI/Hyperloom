@@ -48,6 +48,7 @@ from typing import Final
 
 from hyperloom.toolbox.tools.github_search import token_configured
 from hyperloom.common import hf_cache
+from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
 from hyperloom.common.isolation.confinement import credential_paths, passwd_home
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
@@ -139,6 +140,7 @@ __all__ = [
     "LocalSession",
     "MAX_CARDS_PER_NODE",
     "OperatorReadRefused",
+    "SHARE_CARDS_ENV",
     "build_local_toolbox",
     "hide_checkout",
     "host_tool_repos",
@@ -149,6 +151,8 @@ __all__ = [
 
 #: One node serves at most eight cards, so at most ``8 / TP`` tests run at once.
 MAX_CARDS_PER_NODE = 8
+#: Whether a local TP=1 session may lend its only card while no measurement needs it.
+SHARE_CARDS_ENV = "HYPERLOOM_SHARE_MEASUREMENT_CARDS"
 #: The shared compiled-code cache below this host's temporary directory when neither the options nor the environment
 #: name one, followed by ``-<uid>``: each account on the host keeps its own.
 DEFAULT_JIT_STORE = "hyperloom-jit-store"
@@ -208,6 +212,18 @@ class LocalHostedToolbox(LeasedToolbox):
         """Every test runs in a sandbox of the one machine the local provider stands for."""
 
         return True
+
+    def lease_shares(self) -> bool:
+        return self.leases.shares()
+
+    def measurements_idle(self) -> bool:
+        """Read only on the pump's loop. A submit may be publishing an accepted test before it appears in the queue."""
+        return (
+            asyncio.get_running_loop() is self._loop
+            and not self._closed
+            and not self._lock.locked()
+            and not self._queue.items()
+        )
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
         self.leases.release(lease_id)
@@ -400,7 +416,9 @@ class LocalOptions:
     path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
-    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none.
+    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. ``share_cards`` lets
+    an interruptible lease borrow the only card at TP=1 when no measurement needs it. ``None`` takes
+    ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` from the host environment; the default is off.
     """
 
     policy: QueuePolicy | None = None
@@ -422,6 +440,18 @@ class LocalOptions:
     tests_end_by: float | None = None
     operator_reads: Mapping[str, str] | None = None
     operator_checkout: str | None = None
+    share_cards: bool | None = None
+
+
+def _attach_local_leases(
+    toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession, options: LocalOptions
+) -> None:
+    """Only a single-card, TP=1 session can opt in to borrowing the idle measurement card."""
+    if len(session.cards) == session.tp == 1:
+        enabled = options.share_cards if options.share_cards is not None else env_bool(SHARE_CARDS_ENV)
+        if enabled:
+            leases.idle_for_sharing = toolbox.measurements_idle
+    toolbox.attach_leases(leases)
 
 
 def card_guard_of(options: LocalOptions) -> CardGuard:
@@ -898,7 +928,7 @@ def build_local_toolbox(
         ),
     )
     toolbox.backend, toolbox.provider, toolbox.trace_root = backend, provider, directory
-    toolbox.attach_leases(leases)
+    _attach_local_leases(toolbox, leases, session, options)
     toolbox.sandboxes = directory / _SANDBOXES
     toolbox.blobs = spec.blobs
     if base_bins:

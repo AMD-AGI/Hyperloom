@@ -48,9 +48,11 @@ from hyperloom.specialist.runtime import SessionStart
 from hyperloom.contracts.blackboard.records import WarmReplay
 from hyperloom.blackboard.knowledge.warm_start import PATCH_REFERENCE, ReplayReference
 from hyperloom.blackboard.rsi.briefing import ON_HEAD
+from hyperloom.blackboard.patch_settings import PatchSetting, scan_patch
 from hyperloom.blackboard.tools import (
     CODE_TITLE,
     FOCUS_LINE,
+    PATCH_SETTINGS_TITLE,
     SETTINGS_TITLE,
     UNFINISHED_TITLE,
     render_replay,
@@ -129,6 +131,19 @@ def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_choos
     assert "A brief without those lists: choose as you would without them." in prompt
 
 
+def test_the_role_reads_a_tuning_value_from_the_environment_as_the_brief_finds_it_and_keeps_a_fact_constant():
+    prompt = " ".join(role_prompt(WORKLOAD).split())
+    read = prompt.split("the value you picked, as ", 1)[1].split(" reads one", 1)[0]
+    patch = f"--- a/pkg/kernel.py\n+++ b/pkg/kernel.py\n@@ -1,0 +1,1 @@\n+    chunk = int({read})\n"
+
+    assert "When your change picks a tuning value (a threshold, a chunk size, a cap on a batch), read it from" in prompt
+    assert scan_patch(patch).added == (PatchSetting("NAME", "64"),)
+    assert "A fact of the hardware or the format stays a constant." in prompt
+    assert f'When the brief lists "{PATCH_SETTINGS_TITLE.split(" (")[0]}", each line is a tuning value' in prompt
+    assert "the nearest value on each side of it is a config candidate" in prompt
+    assert "A default of 0 or 1 may be a switch, whose one candidate is its other state." in prompt
+
+
 def test_the_role_names_the_config_delta_keys_that_recipe_delta_reads():
     prompt = role_prompt(WORKLOAD)
     example = prompt.split("with these keys, each optional: ", 1)[1].split(". extra_server_args", 1)[0]
@@ -163,6 +178,18 @@ def test_the_role_names_the_flags_the_session_pins_and_the_refusal_of_a_recipe_t
 
 def test_a_role_of_a_session_without_pins_says_nothing_of_them():
     assert "Pinned server flags" not in role_prompt(WORKLOAD, server=RoleServer(ServerBase()))
+
+
+def test_only_a_shared_dev_lease_warns_that_forge_can_be_interrupted():
+    normal = role_prompt(WORKLOAD, dev_leases=1)
+    shared = role_prompt(WORKLOAD, dev_leases=1, server=RoleServer(shared_card=True))
+    assert "up to 6 h, kept while its process runs" in normal
+    assert "While it runs, go on with other work." in normal
+    assert "interruptible: the only GPU" not in normal
+    assert "interruptible: the only GPU" in shared
+    assert "any queued test, even your own, interrupts Forge" in shared
+    assert "go on with other work" not in shared
+    assert "kept while its process runs" not in shared
 
 
 def test_the_role_says_the_inbox_block_a_tool_reply_ends_with_is_not_the_tool_s_result():
