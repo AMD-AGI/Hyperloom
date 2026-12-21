@@ -33,6 +33,8 @@
   const branches = $derived((store.view?.graph.branches ?? []).map((b) => b.branch));
   const split = $derived(chipper(branches));
   const phase = $derived(store.view?.summary.phase ?? "");
+  /** When the phase shown began: its band is the last one, as both come from the decisions released. */
+  const phaseStart = $derived(store.view?.timeline.bands.at(-1)?.start ?? -Infinity);
   const latest = $derived(narrator.latest);
   const replay = $derived(store.view?.clock.mode === "replay");
 
@@ -50,7 +52,7 @@
   });
 
   // Auto narration: the store narrates only when what it was last told changed, so reruns are harmless.
-  $effect(() => narrator.onPhase(phase));
+  $effect(() => narrator.onPhase(phase, phaseStart));
   // A replay that starts over or is scrubbed back hides the later narrations.
   const missing = $derived(narrator.status != null && latest.narration == null);
   $effect(() => narrator.onMissing(missing));

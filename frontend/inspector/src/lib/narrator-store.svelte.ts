@@ -113,22 +113,22 @@ export class NarratorStore {
   /**
    * The automatic trigger on the view: with the panel open, auto ticked and the narrator available, narrate when
    * that becomes so and on each phase change. A call that changes neither narrates nothing, so the status poll never
-   * does.
+   * does. It asks for a narration of the phase, which began at `since` (-Infinity before the first).
    */
-  onPhase(phase: string): void {
+  onPhase(phase: string, since: number): void {
     const armed = this.#isArmed();
     const fire = armed && (!this.#armed || phase !== this.#phase);
     this.#phase = phase;
     this.#armed = armed;
-    if (fire) void this.#autoNarrate(this.#nextTrigger(), true);
+    if (fire) void this.#autoNarrate(this.#nextTrigger(), since, true);
   }
 
   /** The automatic trigger on a gap: narrate when the clock comes to have no narration to show (a replay started over
-   * or scrubbed back), with auto narration armed. */
+   * or scrubbed back), with auto narration armed. Any narration shown answers it. */
   onMissing(missing: boolean): void {
     const fire = missing && !this.#missing && this.#isArmed();
     this.#missing = missing;
-    if (fire) void this.#autoNarrate(this.#nextTrigger(), true);
+    if (fire) void this.#autoNarrate(this.#nextTrigger(), -Infinity, true);
   }
 
   /**
@@ -192,20 +192,25 @@ export class NarratorStore {
   }
 
   /**
-   * One automatic narration. Unforced, so the server hands back the latest one when nothing changed, and quiet about
-   * a refusal. One skipped for a call in flight is sent when that call ends; one the server refuses is asked once more
-   * after the wait the refusal names, and a failed one is not. A newer trigger drops the retry.
+   * One automatic narration for a trigger asking for a narration at or after `since`. Unforced, so the server hands
+   * back the latest one when nothing changed, and quiet about a refusal. One skipped for a call in flight is sent when
+   * that call ends; one the server refuses is asked once more after the wait the refusal names, and a failed one is
+   * not. Either is dropped when the narration shown by then answers the trigger, or a newer trigger came. An attempt
+   * sent at once is not checked: the entries shown may not have caught up with the view yet.
    */
-  async #autoNarrate(trigger: number, first: boolean): Promise<void> {
-    if (!first) while (this.#inflight) await this.#inflight;
-    if (trigger !== this.#trigger || !this.#isArmed()) return;
-    if (this.#inflight) {
-      void this.#inflight.then(() => this.#autoNarrate(trigger, first));
-      return;
-    }
+  async #autoNarrate(trigger: number, since: number, first: boolean): Promise<void> {
+    const late = !first || this.#inflight !== null;
+    while (this.#inflight) await this.#inflight;
+    if (trigger !== this.#trigger || !this.#isArmed() || (late && this.#answers(since))) return;
     const error = await this.#run("narrate", () => postNarrate(false, this.focus, this.#fetch), false);
     if (first && error instanceof ApiError && error.status === 429 && error.retryAfterSec !== undefined)
-      this.#retry = setTimeout(() => void this.#autoNarrate(trigger, false), error.retryAfterSec * 1000);
+      this.#retry = setTimeout(() => void this.#autoNarrate(trigger, since, false), error.retryAfterSec * 1000);
+  }
+
+  /** Whether the narration shown describes a clock at or after `since`. */
+  #answers(since: number): boolean {
+    const shown = this.latest.narration;
+    return shown !== null && shown.clock >= since;
   }
 
   async #question(q: string, item: ItemRef | undefined): Promise<boolean> {

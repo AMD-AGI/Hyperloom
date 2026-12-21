@@ -244,7 +244,8 @@ replay started over or scrubbed back). The server hands back the last narration 
 changed (the phase, the decisions and judge calls released, each test's and branch's state, the commits, and in replay
 the clock to five minutes). An automatic narration skipped for a call in flight is sent when that call ends; one the
 server refuses (the 20 s gap) is asked once more after the wait the refusal names, rounded up to a tenth of a second;
-a failed one is not. Below it a
+a failed one is not. Either is dropped when the narration shown by then answers what asked for it: any narration
+answers a clock that had none, and one of a clock at or after the phase began answers a phase change. Below it a
 box takes questions, and a focus can be pinned for every narration. The drawer's **Explain** button asks the fixed
 question about the test, branch, commit, decision or judge call it shows; the answer lands in the panel, and typed
 questions stay about that item until it is removed. In replay only the entries written at or before the clock are
