@@ -39,7 +39,11 @@ _SECRET_NAMES = (
     r"api[_\-]?key|(?:secret|private|access)[_\-]?key|token|secret|password|passwd|credentials?"
     r"|authorization|custom[_\-]?headers"
 )
-_SECRET_KEY = re.compile(rf"(?:^|[_\-.]|(?<=[a-z0-9])(?=[A-Z]))(?i:{_SECRET_NAMES})$")
+_NAME_START = r"(?:^|[_\-.]|(?<=[a-z0-9])(?=[A-Z]))"
+_SECRET_KEY = re.compile(rf"{_NAME_START}(?i:{_SECRET_NAMES})$")
+# A token is never a bare number, so a number under a key ending in it is a figure (``time_to_first_token``,
+# ``joules_per_output_token``); a number under any other secret name may be a password YAML read as one.
+_TOKEN_KEY = re.compile(rf"{_NAME_START}(?i:token)$")
 
 _TEXT_PATTERNS = [
     # Anthropic / OpenAI style keys.
@@ -149,7 +153,7 @@ def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if isinstance(k, str) and names_secret(k) and _may_hold_a_secret(v):
+            if isinstance(k, str) and names_secret(k) and _may_hold_a_secret(k, v):
                 # A list or dict under a secret key is credentials as a whole, not a document.
                 out[k] = MASK
             else:
@@ -160,7 +164,11 @@ def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
     return value
 
 
-def _may_hold_a_secret(value: Any) -> bool:
-    """Whether *value*, under a key that names a secret, is masked: text, a list or a dict, unless empty; a number or a
-    flag is a figure such as ``joules_per_output_token``, never a credential."""
-    return value is not None and value != "" and not isinstance(value, (bool, int, float))
+def _may_hold_a_secret(key: str, value: Any) -> bool:
+    """Whether *value*, under *key* that names a secret, is masked: text, a list or a dict, unless empty, and a number
+    unless the key ends in ``token``; never a flag, which says only whether something is there."""
+    if value is None or value == "" or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return not _TOKEN_KEY.search(key)
+    return True

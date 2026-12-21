@@ -154,7 +154,7 @@ def test_a_secret_key_masks_any_text_list_or_mapping_it_holds():
         {
             "token": ["a", "b"],
             "credentials": {"user": "u", "pw": "p"},
-            "api_key": "12345",
+            "api_key": 12345,
             "password": "",
             "secret": None,
         }
@@ -162,16 +162,20 @@ def test_a_secret_key_masks_any_text_list_or_mapping_it_holds():
     assert out == {"token": MASK, "credentials": MASK, "api_key": MASK, "password": "", "secret": None}
 
 
-def test_a_number_or_a_flag_under_a_secret_looking_key_stays_visible():
+def test_a_number_under_a_token_key_and_any_flag_stay_visible_and_other_numbers_are_masked():
     metrics = {
         "joules_per_input_token": 0.12,
         "joules_per_output_token": 1.5,
         "joules_per_total_token": 0.4,
+        "time_to_first_token": 0.25,
         "max_token": 8192,
         "use_token": True,
+        "holds_credentials": False,
         "api_token": "abc",
+        "db_password": 12345678,
+        "secret": 42,
     }
-    assert redact(metrics) == {**metrics, "api_token": MASK}
+    assert redact(metrics) == {**metrics, "api_token": MASK, "db_password": MASK, "secret": MASK}
 
 
 def test_masking_time_is_linear_in_the_length_of_a_run():
