@@ -36,11 +36,11 @@ class _JudgedGrid(_Grid):
         super().__init__(tmp_path)
         self.judged: list[str] = []
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        (result,) = await super().__call__(**kwargs)
-        checkpoint = kwargs["stop"].checkpoint
+    async def __call__(self, **kwargs: Any) -> VariantResult:
+        result = await super().__call__(**kwargs)
+        checkpoint = kwargs["checkpoint"]
         if checkpoint is None:
-            return [result]
+            return result
         self.judged.append(result.name)
         slot = Path(kwargs["output_root"]) / f"variant_00_{result.name}"
         slot.mkdir(parents=True, exist_ok=True)
@@ -49,16 +49,14 @@ class _JudgedGrid(_Grid):
         try:
             judge.tick(0.0)
         except AgentxCheckpointMissed as stopped:
-            return [
-                self.result(
-                    result.name,
-                    status="failed",
-                    returncode=AGENTX_EARLY_STOP_RETURNCODE,
-                    error_class=AGENTX_EARLY_STOP_ERROR_CLASS,
-                    error=str(stopped),
-                )
-            ]
-        return [result]
+            return self.result(
+                result.name,
+                status="failed",
+                returncode=AGENTX_EARLY_STOP_RETURNCODE,
+                error_class=AGENTX_EARLY_STOP_ERROR_CLASS,
+                error=str(stopped),
+            )
+        return result
 
 
 @pytest.fixture
@@ -117,7 +115,7 @@ def test_only_the_measured_round_is_judged_not_the_warmup_or_the_evaluation(monk
 
     _run(call)
 
-    assert [c["grid"][0].name for c in grid.calls] == ["warmup", "test", "eval"]
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test", "eval"]
     assert grid.judged == ["test"]
 
 

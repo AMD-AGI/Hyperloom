@@ -31,16 +31,15 @@ INFERENCEX_CLIENT_COMMIT = "41cc713af82bc69204f572e03c2dd8f60485e6ac"
 INFERENCEX_TOOL = "inferencex"
 #: Where staging fetches InferenceX at its pin when it is given no checkout.
 INFERENCEX_REPO_URL = "https://github.com/SemiAnalysisAI/InferenceX.git"
-#: The lm-eval release the eval scores with, installed into the interpreter that runs rounds with the hashes the sealed
-#: runner's lock (``runner.lock`` beside this module, compiled from the ``runner`` extra) lists for it and its
+#: The lm-eval release the eval scores with, installed into the interpreter that runs rounds with the hashes the
+#: runner lock (``runner.lock`` beside this module, compiled from the ``runner`` extra) lists for it and its
 #: dependencies.
 LM_EVAL_VERSION = "0.4.13"
 #: The distribution lm-eval installs as, read back in the interpreter the eval process runs under.
 LM_EVAL_DISTRIBUTION = "lm_eval"
 #: What staging installs: lm-eval with the ``api`` extra its chat-completions model imports.
 LM_EVAL_REQUIREMENT = f"{LM_EVAL_DISTRIBUTION}[api]=={LM_EVAL_VERSION}"
-#: The sha256 of the one wheel PyPI serves for that release; the ``runner*.lock`` beside this module list it for the
-#: sealed runner.
+#: The sha256 of the one wheel PyPI serves for that release; the ``runner*.lock`` beside this module list it.
 LM_EVAL_WHEEL_SHA256 = "5daaa1973bf874005f64f28d3834b875f6886f0d6475878e6a6c821994a5286a"
 #: The relocatable CPython the AgentX client runs under: a python-build-standalone ``install_only`` build for Linux
 #: x86_64, unpacked as is, so a staging can be built in one directory and renamed into another.

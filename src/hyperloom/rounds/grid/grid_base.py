@@ -6,9 +6,9 @@
 A grid round of a session that froze a base launch (:func:`..suite.rounds.suite_route`) runs through
 :func:`run_grid_suite_round`: as a round of the held test it names (:class:`..suite.held_test.HeldPass`), or else on a
 server held as the point's ``server_lifecycle`` block says (:func:`..suite.rounds.point_server`). Either way the round
-is handed back the way the grid reads a finished benchmark process: a round the session deadline or a cancel stopped
-exits with the sentinel the grid reads as the run's own stop, any other failed step exits ``1``, and the grid records
-it under that step's error class (:func:`failed_step_class`).
+is handed back the way the grid reads a finished benchmark process: a round a cancel stopped exits with the sentinel
+the grid reads as the run's own stop, any other failed step exits ``1``, and the grid records it under that step's
+error class (:func:`failed_step_class`).
 """
 
 from __future__ import annotations
@@ -23,13 +23,7 @@ import yaml
 
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.failure_signature import argparse_refusal
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
-from hyperloom.common.env_safety import (
-    BLOCKED_EXTERNAL_ENV_NAMES,
-    filter_untrusted_env_mapping,
-    is_allowed_variant_env_key,
-)
-from hyperloom.common.overlay import is_safe_path_entry
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
 from hyperloom.common.failure_signature import ARGV_INVALID
 from hyperloom.launch.server_args import (
     SGLANG_MOE_RUNNER_BACKEND_RE,
@@ -45,7 +39,7 @@ from ..failed_step import failed_step_error_class
 from ..round_stops import AGENTX_EARLY_STOP_RETURNCODE, STOPPED_BY_FAILED_STEP
 from ..subprocess_kill import sync_agentx_phase_wait
 from ..suite.held_test import HeldPass, HeldRound
-from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
+from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, point_server
 from ..suite.rounds import run_suite_round
 
 log = logging.getLogger(__name__)
@@ -56,6 +50,8 @@ VARIANT_CONFIG_FILE = "config.yaml"
 #: The directory of a variant's slot that its discarded warmup round runs in.
 WARMUP_ROUND_DIR = "warmup_round"
 _SLOT_PREFIX = "variant_"
+#: The index every slot name carries, as the slots of landed tests spell it.
+_SLOT_INDEX = "00"
 
 
 def safe(name: str) -> str:
@@ -63,9 +59,9 @@ def safe(name: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60]
 
 
-def variant_slot(output_root: Path, index: int, name: str) -> Path:
-    """The directory below ``output_root`` that the variant at ``index`` of a grid, named ``name``, runs its rounds in."""
-    return output_root / f"{_SLOT_PREFIX}{index:02d}_{safe(name)}"
+def variant_slot(output_root: Path, name: str) -> Path:
+    """The directory below ``output_root`` that the variant named ``name`` runs its rounds in."""
+    return output_root / f"{_SLOT_PREFIX}{_SLOT_INDEX}_{safe(name)}"
 
 
 def grid_run_dirs(output_root: Path) -> list[Path]:
@@ -119,7 +115,6 @@ class GridRound:
     output_dir: Path
     timeout_sec: int
     server_already_ready: bool = False
-    session_deadline_sec: float | None = None
     warmup: bool = False
     boot_only: bool = False
     checkpoint: AgentxCheckpoint | None = None
@@ -171,7 +166,6 @@ def _held_round(round_: GridRound, env_drop: frozenset[str]) -> HeldRound:
     return HeldRound(
         config_path=round_.config_path,
         round_dir=round_.output_dir,
-        deadline_unix=deadline_unix(round_.session_deadline_sec),
         env_drop=env_drop,
         checkpoint=round_.checkpoint,
     )
@@ -186,7 +180,6 @@ def _run_on_point_server(route: SuiteRoute, round_: GridRound, env_drop: frozens
         lifecycle=server.lifecycle,
         warmup=round_.warmup,
         boot_only=round_.boot_only,
-        deadline_unix=deadline_unix(round_.session_deadline_sec),
         env_drop=env_drop,
         checkpoint=round_.checkpoint,
         port=round_.port,
@@ -211,33 +204,13 @@ def failed_step_class(measurement: Mapping[str, Any]) -> str | None:
 
 @dataclass
 class GridVariant:
-    """One row of the grid we're going to test."""
+    """The round a grid runs: its name, and the environment names the round's launch unsets."""
 
     name: str
-    extra_server_args: str = ""
-    extra_envs: dict[str, str] | None = None
-    remove_args: list[str] | tuple[str, ...] | set[str] | str | None = field(default=None, kw_only=True)
     unset_envs: list[str] | tuple[str, ...] | set[str] | str | None = field(default=None, kw_only=True)
-    args_mode: str = field(default="append", kw_only=True)
-    note: str = ""
 
     def __post_init__(self) -> None:
-        """Drop unsafe envs and normalize the removal and args-mode controls."""
-        self.extra_envs, dropped_envs = filter_untrusted_env_mapping(
-            self.extra_envs,
-            allow_predicate=is_allowed_variant_env_key,
-        )
-        if dropped_envs:
-            log.warning("Variant %s: dropping unsafe extra_envs %s", self.name, ", ".join(sorted(dropped_envs)))
-        self.remove_args = to_str_list(self.remove_args)
         self.unset_envs = to_str_list(self.unset_envs)
-        mode = str(self.args_mode or "append").strip().lower()
-        self.args_mode = mode if mode in {"append", "replace"} else "append"
-        # Optional runtime override; injected into materialized YAML benchmark.envs by build_variant_yaml so the
-        # server subprocess resolves the attempt runtime.
-        self.runtime_override: dict[str, str] = {}
-        self.source_patches: list[dict[str, str]] = []
-        self.overlay_pythonpath: str = ""
 
 
 @dataclass
@@ -245,8 +218,6 @@ class VariantResult:
     """One bench run's parsed result."""
 
     name: str
-    extra_server_args: str
-    extra_envs: dict[str, str]
     status: str
     valid_measurement: bool | None = None
     diagnostic_only: bool | None = None
@@ -279,11 +250,6 @@ class VariantResult:
     note: str = ""
     # Wall-clock seconds the round consumed.
     runtime_sec: float | None = None
-    # True iff reaped by the overtime soft deadline.
-    killed_overtime: bool = False
-    # Rough output tok/s salvaged from server.log on the killed_overtime path; informational only, never feeds winner
-    # selection.
-    estimated_output_throughput: float | None = None
     server_log_path: str | None = None
     launch_evidence: dict[str, Any] = field(default_factory=dict)
     launch_evidence_path: str | None = None
@@ -292,51 +258,6 @@ class VariantResult:
     granted_cap_sec: float | None = None
     # Last, so callers that pass the earlier fields by position keep their bindings.
     tpot_p50_ms: float | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize this result to a plain JSON-friendly dict."""
-        return {
-            "valid_measurement": self.valid_measurement,
-            "diagnostic_only": self.diagnostic_only,
-            "workload_identity": self.workload_identity,
-            "name": self.name,
-            "extra_server_args": self.extra_server_args,
-            "extra_envs": self.extra_envs,
-            "status": self.status,
-            "output_throughput": self.output_throughput,
-            "request_throughput": self.request_throughput,
-            "total_token_throughput": self.total_token_throughput,
-            "completed_requests": self.completed_requests,
-            "duration_seconds": self.duration_seconds,
-            "ttft_mean_ms": self.ttft_mean_ms,
-            "e2el_mean_ms": self.e2el_mean_ms,
-            "gpu_power_avg_w": self.gpu_power_avg_w,
-            "gpu_power_by_gpu_w": self.gpu_power_by_gpu_w,
-            "tpot_mean_ms": self.tpot_mean_ms,
-            "input_throughput": self.input_throughput,
-            "tpot_p50_ms": self.tpot_p50_ms,
-            "tpot_p90_ms": self.tpot_p90_ms,
-            "e2e_norm_intvty_p90": self.intvty_p90,
-            "e2e_norm_intvty_p50": self.intvty_p50,
-            GRADED_INTVTY_P50_CHECKPOINT: self.intvty_p50_checkpoint,
-            "request_error_rate": self.request_error_rate,
-            "workspace": self.workspace,
-            "report_path": self.report_path,
-            "raw_result_path": self.raw_result_path,
-            "reported_success": self.reported_success,
-            "returncode": self.returncode,
-            "nonfatal_warnings": self.nonfatal_warnings,
-            "error": self.error,
-            "error_class": self.error_class,
-            "note": self.note,
-            "runtime_sec": self.runtime_sec,
-            "killed_overtime": self.killed_overtime,
-            "estimated_output_throughput": self.estimated_output_throughput,
-            "server_log_path": self.server_log_path,
-            "launch_evidence": self.launch_evidence,
-            "launch_evidence_path": self.launch_evidence_path,
-            "granted_cap_sec": self.granted_cap_sec,
-        }
 
 
 class RoundError(NamedTuple):
@@ -369,7 +290,7 @@ def apply_base_env(envs, base_extra_envs, base_unset_envs):
 
 
 def apply_variant_env(envs, variant, base_extra_envs, base_unset_envs):
-    """Apply accepted environment edits before the candidate's set/unset operations."""
+    """Apply accepted environment edits, then unset the variant's names; return the base launch's environment."""
     # Composed base-then-variant, so a variant unsetting a key the base sets
     # removes it: the last layer to name a key is the one that decides it.
     base_envs = apply_base_env(envs, base_extra_envs, base_unset_envs)
@@ -379,8 +300,6 @@ def apply_variant_env(envs, variant, base_extra_envs, base_unset_envs):
             log.warning("grid: refusing to unset pinned env %s for variant %s", k, variant.name)
             continue
         envs.pop(str(k), None)
-    for k, v in variant.extra_envs.items():
-        envs[str(k)] = str(v)
     return base_envs
 
 
@@ -397,20 +316,6 @@ def runnable_moe_backend_args(combined: str, *, args_env: str, model_path: str |
         variant.name,
     )
     return remove_moe_runner_backend_arg(combined)
-
-
-def importable_overlay_dir(variant: GridVariant) -> str:
-    """This variant's overlay directory, or ``""`` when it names none the server may import."""
-    overlay = str(getattr(variant, "overlay_pythonpath", "") or "").strip()
-    if not overlay:
-        return ""
-    if is_safe_path_entry(overlay) and Path(overlay).is_dir():
-        return overlay
-    log.warning(
-        "grid: dropping unsafe overlay_pythonpath %r (not a single existing directory / contains separator or traversal)",
-        overlay,
-    )
-    return ""
 
 
 def pin_xdit_tool_path(envs: dict[str, Any], framework: Any) -> None:

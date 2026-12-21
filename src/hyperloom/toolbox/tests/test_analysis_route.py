@@ -22,7 +22,7 @@ from hyperloom.measure.runner.rounds import ROUNDS_FILE, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
 from hyperloom.rounds.grid.grid_base import variant_slot
 from hyperloom.rounds.suite.rounds import _next_run_dir
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BaselineRecord, ToolResultPointer
@@ -326,7 +326,7 @@ async def test_any_other_tool_is_refused_with_its_reason(stack: Stack, tool: str
     assert "must be one of ['trace']" in await stack.refused(tool=tool)
     with pytest.raises(RequestRejected) as raised:  # the toolbox's own refusal, for a caller outside the MCP schema
         await stack.rig.toolbox.submit_analysis("b1", tool, {})
-    assert raised.value.code == "tool_not_allowed" and "trace, knob_tune and upstream_pr_search" in raised.value.reason
+    assert raised.value.code == "tool_not_allowed" and "trace and knob_tune" in raised.value.reason
     assert stack.tools["profile"].requests == []
 
 
@@ -574,8 +574,8 @@ def _land_rounds(landed: Path, measured: str | None, warmup: str | None, *, list
     """A held test's rounds as ``run_grid`` lays them out below ``landed``: the warm-up round in its own slot, then the
     measured round in the test's slot after a warm-up run nested in it, each run_dir holding ``warmup`` or ``measured``
     as its ``kv_metrics.json``; ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
-    held_warmup = _run_dir(variant_slot(landed, 0, ROLE_WARMUP), warmup)
-    slot = variant_slot(landed, 0, "test")
+    held_warmup = _run_dir(variant_slot(landed, ROLE_WARMUP), warmup)
+    slot = variant_slot(landed, "test")
     nested_warmup = _run_dir(slot / WARMUP_ROUND_DIR, warmup)
     rounds = (
         RoundOutcome(0, "warmup", held_warmup, 0),
@@ -663,15 +663,15 @@ def test_the_measuring_rounds_are_the_ones_the_runner_lists(tmp_path: Path) -> N
     """``rounds.json`` names the measuring rounds: a run_dir it does not list is not one, and a listed directory outside
     the landed test is not read."""
     _land_rounds(tmp_path, _kv_metrics(1000.0, 950.0), None, listed=True)
-    rerun = _run_dir(variant_slot(tmp_path, 0, "test"), None)
-    unlisted = _run_dir(variant_slot(tmp_path, 1, "other"), _kv_metrics(10.0, 0.0))
+    rerun = _run_dir(variant_slot(tmp_path, "test"), None)
+    unlisted = _run_dir(variant_slot(tmp_path, "other"), _kv_metrics(10.0, 0.0))
     listing = json.loads((tmp_path / ROUNDS_FILE).read_text(encoding="utf-8"))
     escaping = {"point": 0, "phase": "measure", "dir": "../elsewhere", "returncode": 0}
     (tmp_path / ROUNDS_FILE).write_text(json.dumps([*listing, escaping]), encoding="utf-8")
 
     found = measuring_run_dirs(tmp_path)
 
-    assert found == [(variant_slot(tmp_path, 0, "test") / "suite_run_0").resolve()]
+    assert found == [(variant_slot(tmp_path, "test") / "suite_run_0").resolve()]
     assert rerun.resolve() not in found and unlisted.resolve() not in found
 
 

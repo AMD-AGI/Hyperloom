@@ -89,8 +89,9 @@ from typing import NamedTuple
 
 from hyperloom.common import kfd_topology
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
+from hyperloom_common.kfd import GpuNode, KfdUnreadable, read_number
 from hyperloom_common.secret_values import redact_secret_values
-from hyperloom.common.kfd_topology import GpuNode, KfdUnreadable, list_names, read_number, render_minor, select_gpus
+from hyperloom.common.kfd_topology import list_names, render_minor, select_gpus
 from hyperloom.common.outside_facts import (
     INITIAL_PID_NAMESPACE,
     KFD_PROCESSES,

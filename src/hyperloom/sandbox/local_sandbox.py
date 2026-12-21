@@ -105,9 +105,6 @@ class LocalSandbox:
     Layout under the sandbox directory: ``fs/`` is the root callers see
     (``/in``, ``/out``, ``/work``), ``private/`` holds the signing key and process logs
     and is not reachable through the file API.
-
-    Raises:
-        SandboxDenied: Its runtime must confine it (a hosted run's) and cannot.
     """
 
     def __init__(self, plan: SandboxPlan, runtime: SandboxRuntime) -> None:

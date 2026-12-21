@@ -37,8 +37,8 @@ CONTROL_PLANE_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "LLM_PROXY_API_KEY",
         "OPENAI_API_KEY",
         "OPENAI_CUSTOM_HEADERS",
-        # Hosted measurement: a sandbox API key per role, the application's MCP token and the path of a sealed
-        # runner's signing key.
+        # A sandbox service's API key per role, an application's MCP token, which a hosting platform may still set in
+        # the environment Hyperloom runs in, and the path of a sealed runner's signing key.
         "HYPERLOOM_MCP_TOKEN",
         "HYPERLOOM_SANDBOX_KEY_DEV",
         "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",

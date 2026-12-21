@@ -5,9 +5,8 @@
 
 A card is numbered as ``ROCR_VISIBLE_DEVICES`` numbers it. The memory in use is read from the driver's counters of each
 card and the kernel's list of the processes holding it (:mod:`hyperloom.common.kfd_topology`), the rest through
-``amd-smi`` and ``rocm-smi``, which number the cards by PCI
-address instead: an amd-smi row is a card's by its KFD node (:func:`~hyperloom_common.amd_smi.gpus_in_rocm_order`), a
-rocm-smi row by the PCI address the card's node of the topology states. Each is ``None`` when it cannot be read. A value
+``amd-smi``, which numbers the cards by PCI address instead: an amd-smi row is a card's by its KFD node
+(:func:`~hyperloom_common.amd_smi.gpus_in_rocm_order`). Each is ``None`` when it cannot be read. A value
 that could not be read is never filled in, and a check that needs it is not made (the runner records that it was not).
 A setting the sheet declares is the exception: one that cannot be read counts as differing from the declaration. The
 settings check (:func:`check_settings`) finds the test's cards by the same KFD nodes and names each, in its problems
@@ -19,9 +18,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import re
-import shutil
-import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -29,6 +25,7 @@ from typing import Any
 
 from hyperloom_common.amd_smi import NPM_ENABLED, AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
 from hyperloom_common.gpu_card import GpuCard, cards_of
+from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS, PartitionError, read_partition_modes
 from hyperloom.common.gpu_power_settings import (
     NODE_POWER_LIMIT_W,
@@ -45,7 +42,7 @@ from hyperloom.common.gpu_power_settings import (
     socket_power_cap_w,
     visible_gpu_indices,
 )
-from hyperloom.common.kfd_topology import KfdUnreadable, card_pci_addresses, card_vram, vram_busy
+from hyperloom.common.kfd_topology import card_vram, vram_busy
 from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.measure.declared_hardware import DeclaredHardware
 
@@ -75,7 +72,6 @@ _UNREAD_CARD: dict[str, Any] = dict.fromkeys((POWER_CAP_W, PERF_LEVEL, SCLK_MAX_
 #: a server that exited, which frees its memory in seconds.
 CARD_RELEASE_WAIT_SEC = 60.0
 _RELEASE_STEP_SEC = 1.0
-_TIMEOUT_SEC = 30.0
 Runner = Callable[[Sequence[str]], str | None]
 
 
@@ -95,17 +91,6 @@ class EccCounts:
     uncorrectable: int
 
 
-def _run_tool(tool: str, args: Sequence[str]) -> str | None:
-    """The stdout of ``<tool> <args>``, or ``None`` when the tool is missing, fails or times out."""
-    if not shutil.which(tool):
-        return None
-    try:
-        done = subprocess.run([tool, *args], capture_output=True, text=True, timeout=_TIMEOUT_SEC)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def amd_smi_or_none(args: Sequence[str]) -> str | None:
     """The stdout of ``amd-smi <args>``, or ``None`` where :func:`~hyperloom_common.amd_smi.run_amd_smi`
     raises (amd-smi missing, failing or timing out): a reading the runner cannot make is recorded, not fatal."""
@@ -113,11 +98,6 @@ def amd_smi_or_none(args: Sequence[str]) -> str | None:
         return run_amd_smi(args)
     except AmdSmiError:
         return None
-
-
-def rocm_smi_or_none(args: Sequence[str]) -> str | None:
-    """The stdout of ``rocm-smi <args>``, or ``None`` when it is missing, fails or times out."""
-    return _run_tool("rocm-smi", args)
 
 
 def _gpu_data(args: Sequence[str], run: Runner) -> list[dict[str, Any]] | None:
@@ -181,63 +161,14 @@ def _ecc(item: dict[str, Any]) -> EccCounts | None:
     return None
 
 
-def _amd_smi_ecc(visible: Sequence[int], run: Runner) -> dict[int, EccCounts] | None:
+def ecc_counts(visible: Sequence[int], run: Runner = amd_smi_or_none) -> dict[int, EccCounts] | None:
+    """Accumulated correctable and uncorrectable ECC counts per visible GPU from ``amd-smi metric --ecc``, or ``None``
+    when it is missing or does not give every visible GPU."""
     data = _gpu_data(["metric", "--ecc", _JSON], run)
     cards = None if data is None else _amd_smi_cards(visible)
     if cards is None:
         return None
     return _every_card(visible, cards, {item["gpu"]: counts for item in data if (counts := _ecc(item)) is not None})
-
-
-_RAS_GPU = re.compile(r"^GPU\[(\d+)\]:")
-_RAS_BLOCK = re.compile(r"^\s*\w+\s+(?:ENABLED|DISABLED)\s+(\d+)\s+(\d+)\s*$")
-_BUS = re.compile(r"^GPU\[(\d+)\]\s*:\s*PCI Bus:\s*(\S+)\s*$")
-
-
-def _rocm_smi_cards(visible: Sequence[int], run: Runner) -> dict[int, int]:
-    """The rocm-smi index of each visible card ``rocm-smi --showbus`` lists at the PCI address of the card's node of the
-    topology; none when those addresses cannot be read."""
-    try:
-        addresses = card_pci_addresses(visible)
-    except KfdUnreadable as exc:
-        log.warning("the PCI addresses of GPUs %s cannot be read: %s", list(visible), exc)
-        return {}
-    matches = map(_BUS.match, (run(["--showbus"]) or "").splitlines())
-    listed = {match[2].lower(): int(match[1]) for match in matches if match}
-    return {card: listed[address] for card, address in addresses.items() if address in listed}
-
-
-def _ras_totals(raw: str) -> dict[int, EccCounts]:
-    """The counts ``rocm-smi --showrasinfo`` prints per block, summed per rocm-smi index; a block without counts adds
-    nothing, so a GPU whose section has none is not in the result: it says nothing about its errors."""
-    totals: dict[int, list[int]] = {}
-    gpu: int | None = None
-    for line in raw.splitlines():
-        header, block = _RAS_GPU.match(line), _RAS_BLOCK.match(line)
-        if header:
-            gpu = int(header.group(1))
-        elif block and gpu is not None:
-            sums = totals.setdefault(gpu, [0, 0])
-            sums[0] += int(block.group(1))
-            sums[1] += int(block.group(2))
-    return {index: EccCounts(*sums) for index, sums in totals.items()}
-
-
-def _rocm_smi_ras(visible: Sequence[int], run: Runner) -> dict[int, EccCounts] | None:
-    raw = run(["--showrasinfo"])
-    return None if raw is None else _every_card(visible, _rocm_smi_cards(visible, run), _ras_totals(raw))
-
-
-def ecc_counts(
-    visible: Sequence[int], run: Runner = amd_smi_or_none, ras: Runner = rocm_smi_or_none
-) -> dict[int, EccCounts] | None:
-    """Accumulated correctable and uncorrectable ECC counts per visible GPU, or ``None`` when they cannot be read.
-
-    ``amd-smi metric --ecc`` first; when it is missing or does not give every visible GPU, the RAS information of
-    ``rocm-smi``.
-    """
-    counts = _amd_smi_ecc(visible, run)
-    return counts if counts is not None else _rocm_smi_ras(visible, ras)
 
 
 def busy_gpus(visible: Sequence[int]) -> list[int] | None:

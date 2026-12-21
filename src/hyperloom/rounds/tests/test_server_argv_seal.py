@@ -377,8 +377,7 @@ def test_sealing_twice_adds_the_expert_parallel_flag_once():
     assert seal_server_argv(envs, "sglang").argv == ("--tp", "8", "--ep-size", "8")
 
 
-@pytest.mark.parametrize(("variant_mode", "base_mode"), [("replace", "append"), ("append", "replace")])
-def test_a_replacing_grid_variant_keeps_the_expert_parallel_flag(tmp_path, variant_mode, base_mode):
+def test_a_replacing_grid_layer_keeps_the_expert_parallel_flag(tmp_path):
     """Replacing the argument string does not replace the run's EP."""
     base = tmp_path / "base.yaml"
     base.write_text(
@@ -393,13 +392,11 @@ def test_a_replacing_grid_variant_keeps_the_expert_parallel_flag(tmp_path, varia
         ),
         encoding="utf-8",
     )
-    variant = GridVariant(name="v", extra_server_args="--max-num-seqs 64", args_mode=variant_mode)
-
     config = grid_runner.build_variant_yaml(
         grid_runner.GridRecipe(
-            base_yaml_path=base, base=LaunchLayer(extra_server_args="--max-num-seqs 32", args_mode=base_mode)
+            base_yaml_path=base, base=LaunchLayer(extra_server_args="--max-num-seqs 32", args_mode="replace")
         ),
-        variant,
+        GridVariant(name="v"),
         output_subdir=tmp_path / "v",
     )
 
@@ -408,8 +405,8 @@ def test_a_replacing_grid_variant_keeps_the_expert_parallel_flag(tmp_path, varia
     assert argv.count("--enable-expert-parallel") == 1
 
 
-def test_a_grid_variant_ep_that_does_not_divide_tp_adds_no_flag(tmp_path, caplog):
-    """A variant's extra_envs reach the seal unfiltered, so the seal is where EP meets TP."""
+def test_a_grid_layer_ep_that_does_not_divide_tp_adds_no_flag(tmp_path, caplog):
+    """A layer's extra_envs reach the seal unfiltered, so the seal is where EP meets TP."""
     base = tmp_path / "base.yaml"
     base.write_text(
         yaml.safe_dump(
@@ -423,11 +420,11 @@ def test_a_grid_variant_ep_that_does_not_divide_tp_adds_no_flag(tmp_path, caplog
         ),
         encoding="utf-8",
     )
-    variant = GridVariant(name="v", extra_envs={"EP": "3"})
-
     with caplog.at_level("WARNING"):
         config = grid_runner.build_variant_yaml(
-            grid_runner.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v"
+            grid_runner.GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_envs={"EP": "3"})),
+            GridVariant(name="v"),
+            output_subdir=tmp_path / "v",
         )
 
     assert "--ep-size" not in _launch_argv(config)

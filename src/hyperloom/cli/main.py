@@ -4,8 +4,7 @@
 """Unified ``hyperloom <command>`` entry point; forwards the remaining argv to each command's ``main``.
 
 ``run``, ``final-only``, ``review``, ``inspect``, ``enablement`` and ``conc-sweep`` are the session command's
-(:mod:`hyperloom.cli.session`), run in this process, with one default of ``run`` stated on the command line handed
-over: one branch, unless ``--max-branches`` or ``--resume`` is given.
+(:mod:`hyperloom.cli.session`), run in this process.
 """
 
 from __future__ import annotations
@@ -16,9 +15,6 @@ import sys
 from hyperloom.common.python_module import put_interpreter_first_on_path
 
 _SESSION = "hyperloom.cli.session"
-_RUN = "run"
-#: The options of ``run`` that settle the branch count: the count itself, and the session whose manifest holds one.
-_BRANCH_COUNT_OPTIONS = ("--max-branches", "--resume")
 
 # command -> (module whose ``main(argv)`` runs it, argv prefix, one-line help)
 COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
@@ -35,7 +31,6 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
         "Sweep a closed multi-branch session's root and FINAL's choice over CONC",
     ),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
-    "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
 }
 
 
@@ -57,23 +52,5 @@ def main(argv: list[str] | None = None) -> int:
     module, prefix, _ = COMMANDS[args[0]]
     command = [*prefix, *args[1:]]
     if module == _SESSION:
-        command = _with_branch_default(command)
         put_interpreter_first_on_path()
     return importlib.import_module(module).main(command)
-
-
-def _with_branch_default(argv: list[str]) -> list[str]:
-    """``argv`` with ``--max-branches 1`` added to a ``run`` that gives neither its branch count nor a session."""
-    if argv[0] == _RUN and not any(_gives_branch_count(arg) for arg in argv[1:]):
-        return [*argv, "--max-branches", "1"]
-    return argv
-
-
-def _gives_branch_count(arg: str) -> bool:
-    """Whether ``arg`` is ``--max-branches`` or ``--resume`` as the session command reads them: abbreviated, or
-    ``--opt=value``.
-
-    A prefix another option shares is refused by that command whatever is added to the command line.
-    """
-    name = arg.split("=", 1)[0]
-    return len(name) > len("--") and any(option.startswith(name) for option in _BRANCH_COUNT_OPTIONS)

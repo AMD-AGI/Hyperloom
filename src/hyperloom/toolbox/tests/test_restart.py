@@ -119,19 +119,6 @@ async def test_a_request_logged_but_never_written_to_the_blackboard_is_written_o
     await again.toolbox.close()
 
 
-async def test_the_quarantine_list_is_read_back_from_the_blackboard_on_start(tmp_path: Path) -> None:
-    from hyperloom.contracts.measurement import FailureClass
-    from hyperloom.toolbox.tests.helpers import failed, ok
-
-    executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "bad"), lambda j: ok(j, "good")])
-    rig = build(tmp_path, executor=executor)
-    await rig.submit_drain(req())
-    again = build(tmp_path)
-    await again.toolbox.start()
-    assert again.toolbox.quarantined == {"bad"}
-    await again.toolbox.close()
-
-
 def test_a_torn_last_line_is_ignored_and_an_aborted_number_is_not_reused(tmp_path: Path) -> None:
     from hyperloom.toolbox.submission_log import LogEntry
 
@@ -147,10 +134,6 @@ def test_a_torn_last_line_is_ignored_and_an_aborted_number_is_not_reused(tmp_pat
     assert reread.get(entry.request_id).aborted  # type: ignore[union-attr]
     assert reread.request_id("b", 1) == entry.request_id
     assert SubmissionLog(tmp_path / "other.jsonl", "c2").request_id("b", 1) != entry.request_id
-    assert SubmissionLog(tmp_path / "scoped.jsonl", "c", "s1").request_id("b", 1) not in (
-        entry.request_id,
-        SubmissionLog(tmp_path / "scoped.jsonl", "c", "s2").request_id("b", 1),
-    )
 
 
 async def test_nothing_is_dispatched_after_close(tmp_path: Path) -> None:

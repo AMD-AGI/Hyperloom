@@ -23,7 +23,7 @@ import pytest
 from hyperloom.common.isolation import confinement
 from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_NUM_PROMPTS, ENV_NUM_WARMUPS, ENV_OSL
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, load_pack
-from hyperloom.contracts.measurement import FailureClass, Purpose, TestResult, Validity
+from hyperloom.contracts.measurement import FailureClass, TestResult, Validity
 from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.framework.base import FRAMEWORK_BASE_FILE, SNAPSHOT_ENV, load_snapshot, take_snapshot
@@ -40,7 +40,6 @@ from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.local import LocalSandboxProvider
 from hyperloom.common.tests._bwrap_host import usable_bwrap
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.measure.farm import BASE_BINS_ENV
@@ -782,21 +781,6 @@ async def test_a_runner_that_cannot_start_says_why_and_leaves_no_log_traceback(
         assert "could not be saved" not in caplog.text, "a runner with no out/files has no logs: that is not a warning"
     finally:
         await toolbox.close()
-
-
-@pytest.mark.parametrize("tests_end_by", [None, 1_800_000_000.0])
-async def test_final_s_retries_on_the_integration_branch_wait_no_later_than_the_time_the_tests_must_end_by(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tests_end_by: float | None
-) -> None:
-    """A hosted run measured on this container's cards hands the grant's ``tests_end_by`` here: the integration branch
-    has no exploration end, so it is the only time that keeps FINAL's infrastructure retries inside the grant."""
-    commit = "0" * 40
-    pin_inferencex_at(commit, monkeypatch)
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox_of(blackboard, tmp_path, tmp_path / "session", commit, tests_end_by=tests_end_by)
-    await toolbox.close()
-
-    assert toolbox._latest_retry_start(req(INTEGRATION_BRANCH, purpose=Purpose.FINAL)) == tests_end_by
 
 
 @pytest.mark.parametrize(

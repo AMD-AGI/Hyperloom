@@ -1,25 +1,17 @@
-"""Assessment dataclass + ``classify_attempt`` — turn one attempt's workspace state into a single ``OutcomeId``."""
+"""Assessment dataclass + ``judge_attempt``: check what one attempt left against what the agent says it did.
+
+The agent reports how an attempt ended (``blocked.md``, or an eval result or the reason eval did not run). Nothing it
+writes about its own model is taken on trust: the manifest's model directory, the validator's report and the eval gap
+are read and checked here.
+"""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
 from .eval import decide as decide_eval
-from .outcomes import (
-    ASK,
-    AUTO_FAIL,
-    AUTO_RECOVER,
-    MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT,
-    OutcomeId,
-    SUCCESS_TAGS,
-)
+from .outcomes import SUCCESS_TAGS, OutcomeId
 from .result_collector import CollectedArtifacts
-
-
-_BLOCKED_OUTCOME_RE = re.compile(r"(?:^|\n)\s*outcome_id\s*:\s*([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
-
-_GAP_NARRATIVE_EPSILON = 1e-4  # gaps smaller than this are clean success
 
 
 @dataclass(frozen=True)
@@ -43,9 +35,14 @@ class Assessment:
         }
 
 
-# pattern banks
-
-_SDK_RUNTIME_PATTERNS = (
+#: Gaps within the threshold but no smaller than this are named (``eval_gap_accepted``); smaller ones are a clean
+#: success.
+_GAP_NARRATIVE_EPSILON = 1e-4
+#: How a reason eval did not run names an out-of-memory eval, and a quantized model the serving engine would not load.
+_OOM_PATTERNS = ("out of memory", "cuda out of memory", "oom", "torch.outofmemoryerror")
+_QUANTIZED_LOAD_PATTERNS = ("vllm", "sglang", "engine.start", "engine startup")
+#: What an error of the agent's session itself (the model API or the connection to it) says, whatever the agent did.
+_SESSION_FAILURE_PATTERNS = (
     "rate limit",
     "rate_limit",
     "ratelimit",
@@ -63,247 +60,86 @@ _SDK_RUNTIME_PATTERNS = (
     "claude_agent_sdk",
 )
 
-_OOM_PATTERNS = ("out of memory", "cuda out of memory", "oom", "torch.outofmemoryerror")
 
-_MODEL_LOAD_PATTERNS = (
-    "safetensorerror",
-    "missing keys",
-    "no such file",
-    "from_pretrained",
-    "transformers.utils.import_utils",
-    "weight shape",
-    "dtype mismatch",
-)
-
-_EXPORT_PATTERNS = (
-    "save_pretrained",
-    "safetensors.write",
-    "ioerror",
-    "no space left",
-    "stale file handle",
-    "nfs",
-)
-
-_QUANTIZED_LOAD_PATTERNS = (
-    "vllm",
-    "sglang",
-    "engine.start",
-    "engine startup",
-)
+def _why_eval_did_not_run(reason: str) -> OutcomeId:
+    """What the reason eval did not run says: out of memory, a quantized model the engine would not load (which fails
+    the run, whatever the agent called it), or an environment eval could not run in."""
+    lowered = reason.lower()
+    if any(pattern in lowered for pattern in _OOM_PATTERNS):
+        return OutcomeId.eval_oom
+    if any(pattern in lowered for pattern in _QUANTIZED_LOAD_PATTERNS):
+        return OutcomeId.quantized_load_failed
+    return OutcomeId.eval_env_unavailable
 
 
-def _contains_any(haystack: str, needles: tuple[str, ...]) -> bool:
-    """Return whether any needle substring appears in ``haystack``."""
-    for n in needles:
-        if n in haystack:
-            return True
-    return False
+def _model_outcome(art: CollectedArtifacts) -> OutcomeId | None:
+    """What the model directory the manifest names lacks; ``None`` when it holds weights, config.json and a
+    tokenizer."""
+    if not art.has_weights:
+        return OutcomeId.must_have_weights_missing
+    if not art.has_config_json:
+        return OutcomeId.must_have_config_missing_or_invalid
+    if not art.has_tokenizer:
+        return OutcomeId.must_have_tokenizer_missing
+    return None
 
 
-def _parse_blocked_outcome(text: str | None) -> OutcomeId | None:
-    """Extract an explicit ``BLOCKED`` outcome id from agent output text."""
-    if not text:
-        return None
-    m = _BLOCKED_OUTCOME_RE.search(text)
-    if not m:
-        return None
-    raw = m.group(1).lower()
-    try:
-        oid = OutcomeId(raw)
-    except ValueError:
-        return None
-    if oid in SUCCESS_TAGS:
-        return None
-    return oid
+def _validation_outcome(art: CollectedArtifacts) -> OutcomeId | None:
+    """What the validator's report says of the model; ``None`` when every check passed. A failed step outranks a
+    skipped one, in the order MD5, config.json, tensor names, auxiliary files."""
+    if not art.validation_report_present:
+        return OutcomeId.validation_report_absent
+    steps = art.validation_steps
+    for status, outcome in (
+        (steps.md5, OutcomeId.must_validate_md5_mismatch),
+        (steps.config, OutcomeId.must_validate_config_mismatch),
+        (steps.fuzzy, OutcomeId.fuzzy_check_failed),
+        (steps.auxiliary, OutcomeId.should_have_aux_missing),
+    ):
+        if status == "FAIL":
+            return outcome
+    if "skipped" in (steps.md5, steps.config):
+        return OutcomeId.must_validate_skipped
+    return None
 
 
-def _classify_eval_outcome(
-    art: CollectedArtifacts,
-    *,
-    acceptable_eval_gap: float | None,
-) -> OutcomeId | None:
-    """Map eval-phase artifacts to an outcome."""
-
-    if art.eval_skipped_reason:
-        reason = art.eval_skipped_reason.lower()
-        if _contains_any(reason, _OOM_PATTERNS):
-            return OutcomeId.eval_oom
-        if _contains_any(reason, _QUANTIZED_LOAD_PATTERNS):
-            return OutcomeId.quantized_load_failed
-        return OutcomeId.eval_env_unavailable
-
-    if not art.eval_report_present:
-        return None  # eval was not run this attempt
-
-    decision = decide_eval(
-        art.eval_report_data,
-        workspace=art.workspace,
-        acceptable_eval_gap=acceptable_eval_gap,
-    )
+def _eval_outcome(art: CollectedArtifacts, *, acceptable_eval_gap: float | None) -> OutcomeId | None:
+    """What the eval says of the model; ``None`` when its gap is within the threshold and too small to name."""
+    if art.eval_skipped_reason is not None:
+        return _why_eval_did_not_run(art.eval_skipped_reason)
+    decision = decide_eval(art.eval_report_data, workspace=art.workspace, acceptable_eval_gap=acceptable_eval_gap)
     if decision.status == "missing":
-        # File present but unparsable — treat as env-unavailable, not a pass.
         return OutcomeId.eval_env_unavailable
     if decision.status == "exceeded":
         return OutcomeId.eval_gap_exceeded
-    # "within" — narrative tag only when gap is large enough to mention
     if decision.relative_gap and decision.relative_gap > _GAP_NARRATIVE_EPSILON:
         return OutcomeId.eval_gap_accepted
     return None
 
 
-def _classify_sdk_phase_error(
-    sdk_error: str,
-    phase: str | None,
+def judge_attempt(
+    art: CollectedArtifacts, *, sdk_error: str = "", acceptable_eval_gap: float | None = None
 ) -> OutcomeId | None:
-    """Map an SDK error under a known phase to a phase-specific outcome."""
+    """Judge one attempt on the files it left; ``None`` is a clean success.
 
-    msg = sdk_error.lower()
-    if phase == "exec":
-        if _contains_any(msg, _OOM_PATTERNS):
-            return OutcomeId.exec_oom
-        if _contains_any(msg, _MODEL_LOAD_PATTERNS):
-            return OutcomeId.exec_model_load_failed
-        if "calibration" in msg or "dataloader" in msg:
-            return OutcomeId.exec_calibration_data_missing
-    if phase == "export":
-        if _contains_any(msg, _EXPORT_PATTERNS):
-            return OutcomeId.export_crashed
-    if phase == "eval":
-        if _contains_any(msg, _OOM_PATTERNS):
-            return OutcomeId.eval_oom
-        if _contains_any(msg, _QUANTIZED_LOAD_PATTERNS):
-            return OutcomeId.quantized_load_failed
-        return OutcomeId.eval_env_unavailable
-    if phase == "intake":
-        if "config.json" in msg or "no such file" in msg or "not a directory" in msg:
-            return OutcomeId.model_path_unreachable
-    return None
-
-
-_MANIFEST_REQUIRED_PHASES = frozenset({"manifest", "exec", "export", "validate", "eval"})
-
-
-def _classify_phase_artifact_gap(
-    art: CollectedArtifacts,
-    phase: str | None,
-) -> OutcomeId | None:
-    """Detect disk-evidence gaps relative to the last-written phase."""
-
-    if phase == "intake" and not art.model_analysis_present:
-        return OutcomeId.analysis_artifact_invalid_or_missing
-    if phase == "plan" and not art.quant_plan_present:
-        return OutcomeId.plan_artifact_invalid_or_missing
-    if not art.manifest_present and phase in _MANIFEST_REQUIRED_PHASES:
-        return OutcomeId.manifest_artifact_invalid_or_missing
-    if art.manifest_present and art.manifest_parse_error:
-        if art.manifest_parse_error == "pyyaml_missing":
-            return OutcomeId.nice_to_have_skipped
-        return OutcomeId.manifest_artifact_invalid_or_missing
-    return None
-
-
-def _classify_bootstrap_sdk_error(sdk_error: str) -> OutcomeId | None:
-    """Classify a bootstrap-phase SDK error message into an outcome."""
-    msg = sdk_error.lower()
-    if "quark_root" in msg or ("quark root" in msg and ("missing" in msg or "not found" in msg)):
-        return OutcomeId.quark_root_missing
-    if "permissionerror" in msg and ("workspace" in msg or "permission denied" in msg):
-        return OutcomeId.workspace_unwritable
-    if "skill.md" in msg and ("missing" in msg or "not found" in msg):
-        return OutcomeId.quark_skill_unavailable
-    if _contains_any(msg, _SDK_RUNTIME_PATTERNS):
-        return OutcomeId.sdk_runtime_error
-    return None
-
-
-# main entry
-
-
-def classify_attempt(
-    art: CollectedArtifacts,
-    *,
-    sdk_error: str | None = None,
-    acceptable_eval_gap: float | None = None,
-) -> OutcomeId | None:
-    """Classify a single attempt's collected workspace artifacts."""
-
-    phase = art.last_phase
-
-    # (1) Bootstrap-class sdk_error wins over disk evidence.
-    if sdk_error:
-        boot = _classify_bootstrap_sdk_error(sdk_error)
-        if boot is not None:
-            return boot
-
-    # (2) Explicit blocked.md marker.
-    blocked_oid = _parse_blocked_outcome(art.blocked_reason)
-    if blocked_oid is not None:
-        return blocked_oid
-
-    # (3) Phase-aware artifact gaps before the model is fully produced.
-    phase_gap = _classify_phase_artifact_gap(art, phase)
-    if phase_gap is not None:
-        return phase_gap
-
-    # (3b) Phase-tagged sdk_error before generic artifact checks — can fire even when partial artifacts remain on disk
-    # from a prior run.
-    if sdk_error:
-        phase_outcome = _classify_sdk_phase_error(sdk_error, phase)
-        if phase_outcome is not None:
-            return phase_outcome
-
-    # (4) MUST-have files on the quantized directory, then (5) validator results.
-    if art.manifest_present:
-        if not art.quantized_dir_exists or not art.has_weights:
-            return OutcomeId.must_have_weights_missing
-        if not art.has_config_json:
-            return OutcomeId.must_have_config_missing_or_invalid
-        if not art.has_tokenizer:
-            return OutcomeId.must_have_tokenizer_missing
-        if not art.validation_report_present:
-            return OutcomeId.validation_report_absent
-        steps = art.validation_steps
-        for status, outcome in (
-            (steps.md5, OutcomeId.must_validate_md5_mismatch),
-            (steps.config, OutcomeId.must_validate_config_mismatch),
-            (steps.fuzzy, OutcomeId.fuzzy_check_failed),
-            (steps.auxiliary, OutcomeId.should_have_aux_missing),
-        ):
-            if status == "FAIL":
-                return outcome
-        if "skipped" in (steps.md5, steps.config):
-            # Tier mapping (strict/lenient) is the retry loop's job.
-            return OutcomeId.must_validate_skipped
-
-    # (6) Eval phase.
-    eval_outcome = _classify_eval_outcome(art, acceptable_eval_gap=acceptable_eval_gap)
-    if eval_outcome is not None:
-        return eval_outcome
-
-    # (7) Residual sdk_error with no specific bucket.
-    if sdk_error:
-        return OutcomeId.unclassified_failure
-
-    # Clean success.
-    return None
-
-
-def classify_unfinished_attempt(sdk_error: str | None, *, phase: str | None) -> OutcomeId:
-    """Classify an attempt that wrote no end: no ``blocked.md``, eval report or eval-skipped reason.
-
-    Only what the attempt raised can say why it stopped: the model, manifest
-    and reports on disk may all be an earlier attempt's. That is also why the
-    outcome is never an auto-recover one: those end the run ``partial`` and
-    hand back the model on disk as this run's result.
+    A session that failed on the model API or its connection fails the attempt whatever the agent wrote. An attempt
+    that wrote no end of its own is unfinished whatever the run directory holds: the model and reports there may all
+    be an earlier attempt's. A session that raised otherwise after the agent wrote its end is judged by what the error
+    says, as an eval that did not run.
     """
+    if any(pattern in sdk_error.lower() for pattern in _SESSION_FAILURE_PATTERNS):
+        return OutcomeId.sdk_runtime_error
+    if art.blocked_reason is not None:
+        return OutcomeId.blocked
+    if not art.ended:
+        return OutcomeId.unclassified_failure
+    if art.quantized_model_dir is None:
+        return OutcomeId.manifest_artifact_invalid_or_missing
     if sdk_error:
-        outcome = _classify_bootstrap_sdk_error(sdk_error) or _classify_sdk_phase_error(sdk_error, phase)
-        if outcome is not None and outcome not in AUTO_RECOVER:
-            return outcome
-    return OutcomeId.unclassified_failure
-
-
-# Assessment assembly
+        return _why_eval_did_not_run(sdk_error)
+    return (
+        _model_outcome(art) or _validation_outcome(art) or _eval_outcome(art, acceptable_eval_gap=acceptable_eval_gap)
+    )
 
 
 def build_assessment(
@@ -337,44 +173,8 @@ def build_assessment(
     )
 
 
-def derive_status(assessment: Assessment, artifacts: CollectedArtifacts) -> str:
-    """Map an ``Assessment`` to a public status string."""
-
-    final = assessment.final
-    # Clean / accepted success.
-    if final is None or final == OutcomeId.eval_gap_accepted:
-        return "success"
-
-    # Auto-fail buckets always fail.
-    if final in AUTO_FAIL:
-        return "failed"
-
-    # eval_gap_exceeded is partial: model usable, but quality bar not met.
-    if final == OutcomeId.eval_gap_exceeded:
-        return "partial"
-
-    # must_validate_skipped — STRICT controls demotion.
-    if final == OutcomeId.must_validate_skipped:
-        return "failed" if artifacts.strict_validation else "partial"
-
-    # Auto-recover outcomes reaching the final attempt are partial (model usable, audit/eval chain incomplete) unless
-    # a MUST-have file is missing.
-    if final in AUTO_RECOVER:
-        if final in MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT and not (
-            artifacts.has_config_json and artifacts.has_tokenizer
-        ):
-            return "failed"
-        return "partial"
-
-    if final in ASK or final == OutcomeId.unclassified_failure:
-        return "failed"
-
-    raise AssertionError(f"unhandled outcome: {final}")
-
-
 __all__ = [
     "Assessment",
-    "classify_attempt",
     "build_assessment",
-    "derive_status",
+    "judge_attempt",
 ]

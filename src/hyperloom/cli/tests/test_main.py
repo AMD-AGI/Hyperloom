@@ -39,7 +39,6 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
         (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
         (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
-        (["hosted", "run"], ("hyperloom.hosted.entry", ["run"])),
     ],
 )
 def test_forwards_remaining_argv(
@@ -72,34 +71,31 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
-    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize hosted".split())
+    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize".split())
 
 
 SESSION = "hyperloom.cli.session"
 WORKLOAD = ["--model", "m", "--max-hours", "6"]
 
 
-def test_run_is_a_one_branch_run_of_the_session_command_in_this_process_with_this_interpreter_first_on_path(
+def test_run_is_the_session_command_in_this_process_with_this_interpreter_first_on_path(
     calls: list[tuple[str, list[str]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No ``hyperloom-multibranch`` is on ``PATH``, as in a ``pip install --target`` workspace, whose console scripts
-    land in a ``bin`` no ``PATH`` names: what the session starts by name has to resolve beside this interpreter."""
+    """No console script of this install is on ``PATH``, as in a ``pip install --target`` workspace, whose console
+    scripts land in a ``bin`` no ``PATH`` names: what the session starts by name has to resolve beside this
+    interpreter."""
     monkeypatch.setenv("PATH", "/opt/elsewhere/bin")
 
     assert cli.main(["run", *WORKLOAD]) == 0
 
-    assert calls == [(SESSION, ["run", *WORKLOAD, "--max-branches", "1"])]
+    assert calls == [(SESSION, ["run", *WORKLOAD])]
     assert os.environ["PATH"] == f"{Path(sys.executable).parent}{os.pathsep}/opt/elsewhere/bin"
 
 
 @pytest.mark.parametrize(
     "argv",
     [
-        ["run", *WORKLOAD, "--max-branches", "3"],
-        ["run", *WORKLOAD, "--max-branches=3"],
-        ["run", *WORKLOAD, "--max-b", "3"],
         ["run", "--resume", "s"],
-        ["run", "--res=s"],
         ["final-only", "s"],
         ["review", "--session", "s", "approve"],
         ["inspect", "--session-dir", "s", "--replay"],
@@ -107,9 +103,7 @@ def test_run_is_a_one_branch_run_of_the_session_command_in_this_process_with_thi
         ["enablement", "--model", "m", "--out", "d"],
     ],
 )
-def test_a_run_that_gives_its_branch_count_or_a_session_and_the_other_commands_are_handed_over_as_given(
-    calls: list[tuple[str, list[str]]], argv: list[str]
-) -> None:
+def test_the_session_commands_are_handed_over_as_given(calls: list[tuple[str, list[str]]], argv: list[str]) -> None:
     assert cli.main(argv) == 0
 
     assert calls == [(SESSION, argv)]

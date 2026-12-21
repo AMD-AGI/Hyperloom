@@ -633,32 +633,26 @@ def no_ambient_store(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("no_ambient_store")
-async def test_both_builders_with_nothing_configured_drive_no_build_and_tell_the_runners_nothing(
+async def test_the_builder_with_nothing_configured_drives_no_build_and_tells_the_runners_nothing(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "hosted").mkdir()
     local, _ = await options_tests._built(tmp_path)
-    hosted = options_tests._hosted(tmp_path / "hosted")
 
-    assert local._builds._driver is None and hosted._builds._driver is None
+    assert local._builds._driver is None
     assert BUILD_STORE_ENV not in options_tests._runner_env(local)
-    assert BUILD_STORE_ENV not in hosted.backend._config.create_envs
 
 
 @pytest.mark.usefixtures("no_ambient_store")
-async def test_both_builders_with_a_store_configured_drive_it_and_tell_the_runners_where_it_is(
+async def test_the_builder_with_a_store_configured_drives_it_and_tells_the_runners_where_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name, value in _configured(tmp_path / "config").items():
         monkeypatch.setenv(name, value)
-    (tmp_path / "hosted").mkdir()
 
     local, _ = await options_tests._built(tmp_path)
-    hosted = options_tests._hosted(tmp_path / "hosted")
 
-    assert isinstance(local._builds._driver, StoreBuildDriver) and isinstance(hosted._builds._driver, StoreBuildDriver)
+    assert isinstance(local._builds._driver, StoreBuildDriver)
     assert options_tests._runner_env(local)[BUILD_STORE_ENV] == str(tmp_path / "config" / "store")
-    assert hosted.backend._config.create_envs[BUILD_TRUST_ENV] == str(tmp_path / "config" / "trust.json")
 
 
 def test_a_sheet_names_exactly_the_builds_its_environment_needs(rig: Rig) -> None:

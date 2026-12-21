@@ -129,15 +129,13 @@ export REPO_ROOT="$(pwd -P)"
 PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup
 ```
 
-The backend runs `install_baremetal.sh` in five phases:
+The backend runs `install_baremetal.sh` in four phases:
 
 1. **Base preflight**: Checks ROCm, GPU arch, ROCm torch, torch/triton alignment,
    and serving framework imports.
 2. **Framework install**: Optionally installs the SGLang, vLLM or ATOM framework layer.
-3. **ROCm hotfix**: Applies the profiler hotfix when the ROCm stack is eligible,
-   covering both `/opt/rocm/lib` and PyTorch's bundled `torch/lib/`.
-4. **Credentials**: Resolves LLM gateway credentials into `.env`.
-5. **Runtime env**: Persists bare-metal runtime vars (framework, ROCm/venv roots,
+3. **Credentials**: Resolves LLM gateway credentials into `.env`.
+4. **Runtime env**: Persists bare-metal runtime vars (framework, ROCm/venv roots,
    etc.) into `.env`.
 
 A session (`hyperloom run`) on bare metal needs no image
@@ -148,9 +146,6 @@ root `hipconfig --rocmpath` prints. It still looks for the framework
 only in the interpreter it runs under, in `site-packages` or as an editable
 tree inside the image roots, so a vLLM in the isolated framework venv is not
 found and the session is refused at its start.
-
-The wheel also installs `hyperloom-multibranch`; see
-[Starting a session with `hyperloom run`](../how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
@@ -195,9 +190,7 @@ container. The `hyperloom-run` skill's § Docker container starts and owns the
 container, and `hyperloom-setup` § Step 4 `docker` gives the setup command to
 run inside it.
 
-The setup backend runs inside the container, so Phase 3 applies
-the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
-ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
+Setup reads the run mode from `.env`, so keep
 `HYPERLOOM_RUN_MODE=docker` for container runs even though the backend itself
 runs inside the container.
 

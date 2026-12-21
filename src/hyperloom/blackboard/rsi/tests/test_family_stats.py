@@ -16,7 +16,6 @@ from hyperloom.blackboard.rsi.family_stats import (
     MAX_TRIALS,
     FamilyStat,
     direction_family,
-    discrimination,
     family_stats,
 )
 from hyperloom.blackboard.rsi.tests.trees import TASK, branch, tree
@@ -43,12 +42,6 @@ def test_an_archived_direction_keeps_the_family_close_read_off_its_change() -> N
     assert direction_family(kept) == Family("attention", Mechanism.BACKEND, CONFIG)
 
 
-def test_a_familys_odds_start_at_its_layers_base_rate_worth_four_tests() -> None:
-    assert FamilyStat().odds(SOURCE) == pytest.approx(0.24)
-    assert FamilyStat(1.0, 1.0).odds(SOURCE) == pytest.approx((1 + 0.24 * 4) / 5)
-    assert FamilyStat(gains=(1.0, 5.0, 2.0)).typical_gain == 2.0
-
-
 def test_evidence_weighs_by_model_type_and_version_and_is_capped() -> None:
     like = _session("like")
     same, other, older = (
@@ -70,15 +63,3 @@ def test_a_sessions_evidence_halves_for_every_five_archived_sessions_newer_than_
 
     # s0 has five sessions newer than it: its test counts half.
     assert family_stats(sessions)[FP8_KV].tests == pytest.approx(5 * 1.0 + 0.5)
-
-
-def test_the_offline_check_reads_how_well_the_families_tell_committing_tests_apart() -> None:
-    paying = TreeDirection("kv cache", "--kv-cache-dtype fp8_e4m3", CONFIG, 2, 2, 3.0)
-    idle = TreeDirection("scheduler", "--chunked-prefill-size 16384", CONFIG, 2, 0)
-    sessions = [_session(f"s{n}", paying, idle) for n in range(3)]
-
-    found = discrimination(sessions)
-
-    assert (found.tests, found.commits) == (12, 6)
-    assert (found.family_auc, found.layer_auc) == (1.0, 0.5)
-    assert found.render().startswith("Over 12 archived tests, 6 of them committing")

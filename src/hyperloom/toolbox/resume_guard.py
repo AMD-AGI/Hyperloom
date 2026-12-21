@@ -9,13 +9,9 @@ that test is measured on (:class:`MeasurementEnvironment`): the node, the image 
 the frozen base launch, in :data:`BASELINE_ENVIRONMENT_FILE` in its own session directory. The record is written once
 and never replaced.
 
-A hosted session's tests run in the grant's sandboxes, not on the node of the application that submits them, and a
-restart of a hosted run reschedules that application onto another node, often as another account of the run's group.
-:func:`check_hosted_baseline_reusable` is the guard of that restart: it compares the record with what a toolbox started
-now in the same directory would measure on, everything but the node (:data:`HOSTED_COMPARED`), with the card count of
-the runner template the session's tests run on in place of a pool, and raises :class:`BaselineNotReusable` with a
-one-line reason when anything differs or the session recorded nothing. It reads only: it takes no lock and writes
-nothing.
+A check of the record compares it with what a toolbox started now in the same directory would measure on
+(:func:`_environment_now`), field by field (:func:`_compare`; :data:`HOSTED_COMPARED` names every field but the node),
+and raises :class:`BaselineNotReusable` with a one-line reason when anything differs or the session recorded nothing.
 """
 
 from __future__ import annotations
@@ -59,8 +55,7 @@ class MeasurementEnvironment:
         return dataclasses.asdict(self)
 
 
-#: The fields a hosted restart compares, in the order a refusal names them: all but ``node``, the application's, which
-#: a reschedule changes by design and which measures nothing there (the tests run in the grant's sandboxes).
+#: The fields compared where the node may differ by design, in the order a refusal names them: all but ``node``.
 HOSTED_COMPARED = tuple(field.name for field in dataclasses.fields(MeasurementEnvironment) if field.name != "node")
 
 
@@ -99,29 +94,6 @@ class MeasuredOn:
             return False
         text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
         return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE)
-
-
-def check_hosted_baseline_reusable(toolbox_dir: Path, cards: int) -> None:
-    """Refuse the resume of a hosted session whose baseline was measured on something else than what its tests would be
-    measured on now; the guard of a hosted restart, which may run on another node and as another account of the run's
-    group.
-
-    ``toolbox_dir`` is the session's ``SessionLayout.toolbox``, ``cards`` the card count of the runner template the
-    resumed session's tests run on (its TP). The record is compared with the image this process names
-    (``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``), ``cards`` and the base launch the toolbox
-    would launch from now (the one frozen in ``toolbox_dir``, read and checked as a start reads it), and never with the
-    node (:data:`HOSTED_COMPARED`). Reads only; takes no lock and writes nothing. Blocks.
-
-    Raises:
-        BaselineNotReusable: With a one-line reason: the record is missing or unreadable, differs from now on any
-            compared field, or a file the comparison reads is refused to this account.
-    """
-
-    try:
-        now = _environment_now(toolbox_dir, "", cards)
-    except OSError as exc:
-        raise BaselineNotReusable(f"the session's frozen base launch cannot be read: {exc}") from exc
-    _compare(_recorded(toolbox_dir), now, HOSTED_COMPARED)
 
 
 def _compare(recorded: Mapping[str, object], now: MeasurementEnvironment, fields: Sequence[str]) -> None:
@@ -175,5 +147,4 @@ __all__ = [
     "BaselineNotReusable",
     "MeasuredOn",
     "MeasurementEnvironment",
-    "check_hosted_baseline_reusable",
 ]

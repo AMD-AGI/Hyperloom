@@ -13,6 +13,7 @@ import os
 import pathlib
 import sys
 
+from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common import kfd_topology
 
 
@@ -29,12 +30,10 @@ from hyperloom.common import kfd_topology
 #: descent from the wrapper reaches them, which is teardown's job and not this
 #: scan's. A multi-branch session is matched on each command line it runs as,
 #: whatever the subcommand: ``hyperloom <session command>`` (the console script
-#: or ``python -m hyperloom``), the ``hyperloom-multibranch`` console script, the
-#: session module a hosted leg runs, and the specialist modules it starts as
-#: children. Its scheduler holds no VRAM, so between two benchmark servers the
+#: or ``python -m hyperloom``), the session module, and the specialist modules it
+#: starts as children. Its scheduler holds no VRAM, so between two benchmark servers the
 #: VRAM check reads the session's cards as free. ``hyperloom check`` matches none.
 STALE_PROCESS_PATTERNS = (
-    "hyperloom-multibranch",
     "hyperloom run",
     "hyperloom final-only",
     "hyperloom review",
@@ -105,7 +104,7 @@ def _check_gpu_occupancy() -> bool:
     """Print per-GPU VRAM usage and report whether every GPU is idle."""
     try:
         snapshots = kfd_topology.card_vram()
-    except kfd_topology.KfdUnreadable:
+    except KfdUnreadable:
         snapshots = {}
     if not snapshots:
         print("gpu_vram=unreadable")

@@ -254,7 +254,7 @@ def test_a_map_only_session_which_starts_no_specialist_is_not_asked_about_the_ac
         def __init__(self, settings: object, *_: object) -> None:
             built.append(settings)
 
-        async def run(self, cap: object) -> object:
+        async def run(self) -> object:
             return type("Outcome", (), {"exit_code": 0})()
 
     monkeypatch.setattr(cli, "Session", MapOnly)

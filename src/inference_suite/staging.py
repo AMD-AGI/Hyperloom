@@ -18,7 +18,7 @@ The file manifest names bytes, some of which hold the directory the staging was 
 
 ``python -m inference_suite.staging stage --source <InferenceX repository> --tool-cache <dir>`` stages; without
 ``--source`` it stages nothing and only completes a cache that already verifies. Either installs the pinned lm-eval
-into the interpreter running it, from the sealed runner's hash lock (:func:`runner_lock`). ``check --tool-cache <dir>``
+into the interpreter running it, from the runner's hash lock (:func:`runner_lock`). ``check --tool-cache <dir>``
 reports whether a round could identify the staging: the cache holds the current pins intact and the interpreter running
 it has the pinned lm-eval.
 :func:`ensure_staged`, behind ``python -m inference_suite stage`` and this package's ``install.sh``, stages only what
@@ -121,9 +121,8 @@ INFERENCEX_REQUIRED = (
 #: The prefix of a staging :func:`publish` has not renamed into place yet; no reader looks below one.
 PUBLISHING_PREFIX = ".staging-"
 
-#: Where this package ships the sealed runner's locks, which pin the lm-eval a round's eval runs and that release's
-#: dependency tree, with hashes. The sealed runner installs from the same files
-#: (:data:`hyperloom.measure.runner.cache_layout.LOCK_FILE`).
+#: Where this package ships the runner's locks, which pin the lm-eval a round's eval runs and that release's
+#: dependency tree, with hashes: ``runner.lock``, and ``runner-cpXY.lock`` for a Python that has its own.
 _LOCK_DIR = Path(__file__).resolve().parent
 _RUNNER_LOCK = "runner.lock"
 _VERSION_LOCK = "runner-cp{digits}.lock"
@@ -415,14 +414,12 @@ def _lm_eval_off_pin() -> str | None:
 
 
 def _runner_lock(python_version: str) -> Path:
-    # The rule of hyperloom.measure.runner.cache_layout.lock_file, which this package may not import; a test holds the
-    # two to the same file for every Python.
     own = _LOCK_DIR / _VERSION_LOCK.format(digits=python_version.replace(".", ""))
     return own if own.is_file() else _LOCK_DIR / _RUNNER_LOCK
 
 
 def runner_lock() -> Path:
-    """The hash lock the sealed runner installs on this interpreter's Python, as this package ships it."""
+    """The hash lock of this interpreter's Python, as this package ships it."""
     return _runner_lock(f"{sys.version_info[0]}.{sys.version_info[1]}")
 
 

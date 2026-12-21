@@ -813,14 +813,16 @@ def test_an_unshare_without_the_user_namespace_flags_is_not_tried(fake: FakeBwra
     assert fake.runs == ["plain"]
 
 
-def test_the_field_unbindable_root_runs_under_the_layer_unshare_2_37_2(fake: FakeBwrap, tmp_path: Path) -> None:
-    # The target pool: the layer's bwrap fails every bind from the root mount, and its static unshare from
+def test_the_field_unbindable_root_runs_under_the_unshare_2_37_2_beside_a_named_bubblewrap(
+    fake: FakeBwrap, tmp_path: Path
+) -> None:
+    # The target pool: the named bwrap fails every bind from the root mount, and its static unshare from
     # util-linux 2.37.2 lists --map-current-user and --propagation, so the user-namespace tier is taken.
     layer = FakeBwrap(tmp_path / "layer")
     layer.configure(unbindable=FIELD_UNBINDABLE)
     layer.configure_unshare(allows=("user",))
 
-    found = bwrap_probe(str(layer.path))
+    found = probe_bwrap(str(layer.path))
 
     assert found.ok and layer.runs == ["plain", "user"] and not found.joins
     assert found.prefix == (str(layer.directory / "unshare"), *USER_MOUNTS)
@@ -897,13 +899,13 @@ def test_an_unbindable_root_where_neither_unshare_tier_runs_is_refused(fake: Fak
     assert fake.runs == ["plain"]
 
 
-def test_a_layer_bubblewrap_takes_unshare_user_only_from_beside_it(fake: FakeBwrap, tmp_path: Path) -> None:
+def test_a_named_bubblewrap_takes_unshare_user_only_from_beside_it(fake: FakeBwrap, tmp_path: Path) -> None:
     layer = FakeBwrap(tmp_path / "layer")
     layer.configure(unbindable=UNBINDABLE)
     layer.configure_unshare(allows=("user",))
     fake.configure_unshare(allows=("1", "user"))
 
-    found = bwrap_probe(str(layer.path))
+    found = probe_bwrap(str(layer.path))
 
     assert found.ok and found.prefix == (str(layer.directory / "unshare"), *USER_MOUNTS) and not found.joins
     assert layer.runs == ["plain", "user"] and fake.runs == []
@@ -912,24 +914,23 @@ def test_a_layer_bubblewrap_takes_unshare_user_only_from_beside_it(fake: FakeBwr
 def test_a_bubblewrap_given_by_path_retries_only_with_the_unshare_beside_it(
     fake: FakeBwrap, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A hosted run names its layer's bubblewrap; an unshare from PATH is the image's, which the layer does not vouch
-    # for. The fake on PATH has an unshare beside it.
+    # A bubblewrap named by path does not vouch for an unshare from PATH. The fake on PATH has an unshare beside it.
     layer = FakeBwrap(tmp_path / "layer")
     layer.configure(unbindable=UNBINDABLE)
     bare = FakeBwrap(tmp_path / "bare", unshare=False)
     bare.configure(unbindable=UNBINDABLE)
 
     beside = probe_bwrap(str(layer.path))
-    refused = bwrap_probe(str(bare.path))
+    refused = probe_bwrap(str(bare.path))
 
     assert beside.ok and beside.prefix == (str(layer.directory / "unshare"), *ROOT_MOUNTS)
     assert layer.runs == ["plain", "1"]
     assert refused.problems == (
         UNBINDABLE,
         f"no unshare beside {bare.path} to give a launch its own mounts, and none is taken from PATH for a bubblewrap "
-        "named by path: the host must make the root mount private first (mount --make-rprivate /), or the layer "
-        "must carry a static unshare (util-linux; its --help must list --user, --map-current-user, --mount and "
-        "--propagation) as bin/unshare",
+        "named by path: the host must make the root mount private first (mount --make-rprivate /), or a static "
+        "unshare (util-linux; its --help must list --user, --map-current-user, --mount and --propagation) must sit "
+        "beside it",
     )
     assert bare.runs == ["plain"] and fake.runs == []
     assert main(["probe", "--bwrap", str(bare.path)]) == 1
@@ -951,7 +952,7 @@ def test_the_probe_of_a_bubblewrap_named_by_path_is_not_the_one_found_on_path(
     monkeypatch.setenv("PATH", f"{bare.directory}{os.pathsep}{other.directory}")
 
     found = bwrap_probe()
-    named = bwrap_probe(str(bare.path))
+    named = probe_bwrap(str(bare.path))
 
     assert found.ok and found.prefix == (str(other.directory / "unshare"), *ROOT_MOUNTS)
     assert not named.ok and "no unshare beside" in named.problems[1]
@@ -996,8 +997,7 @@ def test_the_probe_runs_the_bubblewrap_it_is_given(
 ) -> None:
     layer = FakeBwrap(tmp_path / "layer", version="0.13.1")
 
-    assert bwrap_probe(str(layer.path)).path == str(layer.path) and layer.runs == ["plain"] and fake.runs == []
-    assert bwrap_probe(str(layer.path)) is bwrap_probe(str(layer.path)) and layer.runs == ["plain"]
+    assert probe_bwrap(str(layer.path)).path == str(layer.path) and layer.runs == ["plain"] and fake.runs == []
     assert bwrap_probe().path == str(fake.path) and fake.runs == ["plain"] and layer.runs == ["plain"]
     assert probe_bwrap("bin/bwrap").problems == ("bubblewrap at bin/bwrap is not an absolute path",)
 

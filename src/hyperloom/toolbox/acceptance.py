@@ -30,7 +30,7 @@ from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.env_safety import launch_settings_naming_path_under
 from hyperloom.launch.frozen_base import ServerBase
-from hyperloom.measure.compile import BaseImageMismatchError, BlobStore, CompiledEnvironment
+from hyperloom.measure.compile import BaseImageMismatchError, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
 from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
 from hyperloom.measure.fake_gain import (
@@ -45,10 +45,8 @@ from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom.frameworks.traits import framework_traits
+from hyperloom.rulegate.rules import retracts
 from hyperloom.toolbox.agentx_checkpoint import CheckpointReferences
-from hyperloom.toolbox.check_triggers import blob_patch_files, no_patch_files
-from hyperloom.toolbox.long_context import LongContextSetup, ServedLongContext, launch_served_context
-from hyperloom.toolbox.long_context import decide as decide_long_context
 from hyperloom.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom.toolbox.weight_precision import (
     SPEED_ONLY_LOAD_FORMATS,
@@ -289,11 +287,6 @@ class MeasurementPlanner(Protocol):
     The returned object is handed to the executor with every attempt.
     """
 
-    @property
-    def blobs(self) -> BlobStore | None:
-        """The blob store the planner compiles from, which the long-context check reads the files a recipe's patch
-        changes from; ``None`` for a planner that compiles from none, whose every patch then counts as touching."""
-
     def plan(self, request: TestRequest, parent: Recipe) -> object:
         """The compiled environment, points and surface check of ``request`` on ``parent``, for the executor."""
 
@@ -306,19 +299,14 @@ class AcceptanceSetup:
     campaign every ``explore`` and ``confirm`` request is accepted with ``accuracy=True``; AgentX leaves requests as
     submitted. A recipe on an image other than ``active_image_digest`` is refused; ``None`` skips the check.
     ``supported_kinds`` are the kinds the backend runs (a sweep counts as ``test``); any other kind is refused at
-    acceptance as ``unsupported_kind``, and ``None`` accepts every kind. ``long_context`` is the staged prompt set of the
-    long-context check: with it, a test whose change touches attention, the KV cache or prefill (the rule pack's lever
-    list says which), whose purpose the pack always checks, or whose request sets ``long_context_check``, runs the check;
-    ``None`` runs none. A
-    :class:`~.long_context.ServedLongContext` gives each test the model's own set at the context its planned launch serves.
-    An AgentX campaign runs no long-context check: its tests' servers are not held up past their rounds for one.
+    acceptance as ``unsupported_kind``, and ``None`` accepts every kind.
 
-    ``explore_accuracy`` off leaves the accuracy evaluation (GSM8K) out of a plain ``explore`` test (one that does not
-    force the long-context check), whose accepted request then records ``accuracy=False``: the check was skipped, and the
-    result carries no score that could read as a pass. Confirm, integration, FINAL and baseline tests, and an explore
-    that forces the long-context check (a retraction), still run it. It is on by default because the rule gate
-    still reads an eval score from every explore (``rulegate.readings.eval_score``); once the gate judges an explore
-    without one, the default turns off and this field goes.
+    ``explore_accuracy`` off leaves the accuracy evaluation (GSM8K) out of a plain ``explore`` test (one that is not a
+    retraction, ``rulegate.rules.retracts``), whose accepted request then records ``accuracy=False``: the check was
+    skipped, and the result carries no score that could read as a pass. Confirm, integration, FINAL and baseline tests,
+    and an explore that is a retraction, whose landing needs its accuracy to pass, still run it. It is on by default
+    because the rule gate still reads an eval score from every explore (``rulegate.readings.eval_score``); once the gate
+    judges an explore without one, the default turns off and this field goes.
 
     ``aiter_builds_missing`` says why this toolbox's tests cannot build the aiter modules a patch to aiter's ``csrc`` or
     ``hsa`` touches (its runners would refuse every attempt of such a test); with it such a candidate is refused at
@@ -345,7 +333,6 @@ class AcceptanceSetup:
     active_image_digest: str | None
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX
     supported_kinds: Collection[str] | None = None
-    long_context: LongContextSetup | ServedLongContext | None = None
     explore_accuracy: bool = True
     aiter_builds_missing: str | None = None
     checkpoint: CheckpointReferences | None = None
@@ -380,9 +367,6 @@ class Acceptance:
         self._is_accepted = is_accepted
         self._live_profile = live_profile
         self._workload = setup.workload_kind
-        blobs = setup.planner.blobs
-        self._patch_files = no_patch_files if blobs is None else blob_patch_files(blobs)
-        self._long_context = setup.long_context
         self._explore_accuracy = setup.explore_accuracy
         self._aiter_builds_missing = setup.aiter_builds_missing
         self._checkpoint = setup.checkpoint
@@ -403,7 +387,7 @@ class Acceptance:
 
         if self._workload is WorkloadKind.AGENTX or request.purpose not in _ACCURACY_PURPOSES:
             return request
-        plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_long_context_check
+        plain_explore = request.purpose is Purpose.EXPLORE and not retracts(request)
         exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY
         wanted = self._workload is WorkloadKind.SCRIPTABLE or not exempt
         return request if request.accuracy == wanted else replace(request, accuracy=wanted)
@@ -441,9 +425,7 @@ class Acceptance:
         if not replay:
             _check_aiter_sources(planned, self._aiter_builds_missing)
             _check_ranks(planned)
-        setup = await self._long_context_setup(planned)
-        accepted = self._with_long_context(planned, recipe, candidate, request, setup)
-        return Prepared(await self._with_checkpoint(accepted, request), digest)
+        return Prepared(await self._with_checkpoint(planned, request), digest)
 
     async def _with_checkpoint(self, accepted: object, request: TestRequest) -> object:
         """``accepted`` with the AgentX checkpoint its measured round is held to, when it is judged and ``accepted`` can
@@ -452,30 +434,6 @@ class Acceptance:
             return accepted
         plan = await self._checkpoint.plan(request)
         return accepted if plan is None else replace(accepted, checkpoint=plan)
-
-    async def _long_context_setup(self, planned: object) -> LongContextSetup | None:
-        """The prompt set a test planned as ``planned`` would run the long-context check with: the named one, or the
-        model's own at the context the planned launch serves (read, and staged, in a worker thread: staging builds the
-        prompts with the model's tokenizer). An AgentX test gets none: its server is not held up for the check."""
-        source = self._long_context
-        if self._workload is not WorkloadKind.INFERENCEX:
-            return None
-        if not isinstance(source, ServedLongContext):
-            return source
-        if not isinstance(planned, AcceptedMeasurement) or not planned.points:
-            return None
-        return await asyncio.to_thread(lambda: source.at(launch_served_context(planned.points[0])))
-
-    def _with_long_context(
-        self, accepted: object, parent: Recipe, candidate: Recipe, request: TestRequest, setup: LongContextSetup | None
-    ) -> object:
-        """``accepted`` with the long-context check this request runs, when it runs one and ``accepted`` can carry it."""
-        plan = decide_long_context(request, parent, candidate, setup, self._patch_files)
-        return (
-            replace(accepted, long_context=plan)
-            if plan is not None and isinstance(accepted, AcceptedMeasurement)
-            else accepted
-        )
 
     def _check_profile_exists(self, request: TestRequest, recipe_digest: str) -> None:
         """Refuse a PROFILE of a recipe that already has a live one, and name that one.

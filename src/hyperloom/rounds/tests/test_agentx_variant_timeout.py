@@ -16,7 +16,6 @@ from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
     build_variant_yaml,
-    variant_conc,
 )
 from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.subprocess_kill import composed_benchmark_timeout_sec
@@ -147,22 +146,22 @@ def granted_cap(tmp_path, monkeypatch):
 
 def test_a_rung_is_granted_the_cap_the_workload_it_inherits_asks_for(granted_cap):
     """The pin that sizes the work is as often inherited as set: this rung moves only server args."""
-    variant = GridVariant("args_only", extra_server_args="--chunked-prefill-size 2048")
-    assert variant_conc(variant) is None, "nothing in the variant spec names this rung's workload"
+    variant = GridVariant("args_only")
     assert granted_cap({"CONC": "20"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="20"))[1] > 7800.0
 
 
 def test_a_pin_from_the_recipes_base_layer_sizes_the_grant_too(granted_cap):
     """``GridRecipe.base`` is composed into the launch env the same way the base YAML is."""
-    variant = GridVariant("args_only", extra_server_args="--chunked-prefill-size 2048")
-    cap = granted_cap({}, variant, LaunchLayer(extra_envs={"CONC": "20"}))
+    cap = granted_cap({}, GridVariant("args_only"), LaunchLayer(extra_envs={"CONC": "20"}))
     assert cap == resolve_benchmark_timeouts(_canonical_env(CONC="20"))[1] > 7800.0
 
 
 def test_rungs_of_one_grid_are_capped_by_their_own_workload(granted_cap):
-    """The ladder's rungs share one base config: the cap has to follow the rung, not that."""
-    low = granted_cap({"CONC": "14"}, GridVariant("low", extra_envs={"CONC": "14", "NUM_PROMPTS": "70"}))
-    high = granted_cap({"CONC": "14"}, GridVariant("high", extra_envs={"CONC": "28", "NUM_PROMPTS": "140"}))
+    """The ladder's rungs share one base config: the cap has to follow the rung's own layer, not that."""
+    low = granted_cap({"CONC": "14"}, GridVariant("low"), LaunchLayer(extra_envs={"CONC": "14", "NUM_PROMPTS": "70"}))
+    high = granted_cap(
+        {"CONC": "14"}, GridVariant("high"), LaunchLayer(extra_envs={"CONC": "28", "NUM_PROMPTS": "140"})
+    )
     assert high > low == resolve_benchmark_timeouts(_canonical_env(CONC="14"))[1]
 
 
@@ -177,8 +176,11 @@ def test_a_rung_cannot_grant_itself_time_through_its_config(granted_cap):
     What a rung's config carries under that name went through no such validation, so the
     grant ignores it rather than letting a rung buy time nobody granted it.
     """
-    variant = GridVariant("capped", extra_envs={"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "two hours"})
-    assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
+    capped = LaunchLayer(extra_envs={"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "two hours"})
+    assert (
+        granted_cap({"CONC": "28"}, GridVariant("capped"), capped)
+        == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
+    )
 
 
 def test_a_workload_pin_the_grant_cannot_read_is_refused_rather_than_guessed(granted_cap):
@@ -187,15 +189,13 @@ def test_a_workload_pin_the_grant_cannot_read_is_refused_rather_than_guessed(gra
     Sizing a grant for a workload the launch is going to refuse would spend a slot on a
     run that cannot start; the grid runner files the refusal as that variant's failure.
     """
-    variant = GridVariant("unreadable", extra_envs={"HYPERLOOM_AGENTX": "maybe"})
     with pytest.raises(EnvValueError, match="HYPERLOOM_AGENTX"):
-        granted_cap({"CONC": "20"}, variant)
+        granted_cap({"CONC": "20"}, GridVariant("unreadable"), LaunchLayer(extra_envs={"HYPERLOOM_AGENTX": "maybe"}))
 
 
 def test_the_operators_cap_holds_every_rung(granted_cap, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
-    variant = GridVariant("args_only", extra_server_args="--chunked-prefill-size 2048")
-    assert granted_cap({"CONC": "28"}, variant) == 1234.0
+    assert granted_cap({"CONC": "28"}, GridVariant("args_only")) == 1234.0
 
 
 def test_a_rung_that_clears_the_operators_cap_falls_back_to_its_workloads_size(granted_cap, monkeypatch):

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ from hyperloom.contracts.blackboard.vocab import QuarantineAction
 from hyperloom.contracts.toolbox import MeasurementCapacity, ToolboxError, WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.toolbox.tests.fake import FakeToolbox
-from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig
+from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.toolbox.local_hosted import (
     FREED_CARDS_REASON,
@@ -121,31 +122,15 @@ async def test_leaked_cards_shrink_usable_and_are_written_once_per_new_set(
     assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 5)
 
 
-async def test_a_leaked_card_does_not_quarantine_the_node(
-    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+async def test_a_local_toolbox_is_one_node_and_counts_its_failures_without_quarantining_it(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox, caplog: pytest.LogCaptureFixture
 ) -> None:
-    toolbox.provider.quarantined.add(2)
-    await toolbox.tick()
-    assert toolbox.quarantined == frozenset()
-    reloaded = Quarantine(blackboard)
-    await reloaded.load()
-    assert reloaded.nodes == frozenset(), "a card event must not read back as a whole-node quarantine"
-
-
-async def test_a_local_toolbox_is_one_node_and_never_quarantines_it(
-    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
-) -> None:
-    assert toolbox.single_node
-    await toolbox._node_failed(NODE, "infra failure", reproduced=True)
-    await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
-    await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
-    assert toolbox.quarantined == frozenset() and await blackboard.quarantined() == ()
-
-
-async def test_node_quarantine_leaves_usable_cards_unchanged(toolbox: LocalHostedToolbox) -> None:
-    assert await toolbox._quarantine.add(NODE, "infra failure") is True
-    assert toolbox.quarantined == {NODE}
-    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
+    caplog.set_level(logging.INFO, logger="hyperloom.toolbox.toolbox")
+    await toolbox._node_failed(NODE, "infra failure")
+    await toolbox._node_failed(NODE, "unclear failure")
+    await toolbox._node_failed(NODE, "unclear failure")
+    assert f"node {NODE} not quarantined: single node (3 failures counted; latest: unclear failure)" in caplog.text
+    assert await blackboard.quarantined() == ()
 
 
 async def test_a_refused_write_is_retried_and_the_cards_are_not_marked_reported(
@@ -237,16 +222,6 @@ async def test_cards_leaked_during_a_test_are_reported_when_it_settles(
 async def test_the_fake_fleet_capacity_is_its_cards() -> None:
     box = FakeToolbox(FakeToolboxConfig(nodes=("a", "b", "c"), gpu_count=2))
     assert await box.measurement_capacity() == MeasurementCapacity(6, 6)
-
-
-async def test_the_fake_loses_the_cards_of_a_quarantined_node_and_every_test_then_fails() -> None:
-    box = FakeToolbox(FakeToolboxConfig(nodes=("a", "b"), gpu_count=4))
-    box.script(lambda r: True, [Fate.INFRA] * 10)
-    request_id = await box.submit_test(req())
-    await box.drain()
-    assert box.quarantined == {"a", "b"}
-    assert await box.measurement_capacity() == MeasurementCapacity(8, 0)
-    assert box.results[request_id].validity.value == "measurement_failed"
 
 
 async def test_cards_an_earlier_run_lost_stay_lost_after_a_restart(tmp_path: Path, blackboard: LocalBlackboard) -> None:

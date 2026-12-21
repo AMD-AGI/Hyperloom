@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
 from hyperloom.toolbox.jit_store import REFUSED_LOCAL
 from hyperloom.toolbox.local_hosted import (
@@ -35,6 +36,8 @@ from hyperloom.toolbox.local_hosted import (
 )
 from hyperloom.toolbox.tests.helpers import lineage_blackboard
 from hyperloom.toolbox.tests.test_local_hosted import _toolbox_of
+from hyperloom.measure.jit.prune import RETIRED_DIR
+from hyperloom.measure.jit_kinds import AITER_JIT
 
 _RUNNER = "runner-1"
 #: An account other than the one running the suite.
@@ -105,6 +108,17 @@ def test_a_relative_directory_is_made_absolute_because_the_runner_starts_elsewhe
     assert jit_store_root(LocalOptions(), {JIT_STORE_ENV: "store"}) == Path.cwd() / "store"
 
 
+async def test_a_relative_runner_cache_is_made_absolute_because_the_runner_starts_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(RUNNER_CACHE_ENV, "cache")
+
+    toolbox, _ = await _closing_build(tmp_path)
+
+    assert _runner_env(toolbox)[RUNNER_CACHE_ENV] == str((tmp_path / "cache").resolve())
+
+
 async def test_a_toolbox_built_without_a_directory_publishes_to_the_default_and_its_runners_read_it(
     tmp_path: Path, host_temp_dir: Path
 ) -> None:
@@ -127,6 +141,19 @@ async def test_a_directory_in_the_options_is_where_the_host_publishes_and_the_ru
     assert published is not None and published.root == store
     assert _runner_env(toolbox)[JIT_CACHE_ENV] == str(store)
     assert JIT_CACHE_ENV not in branch_env, "the agent's own sandboxes are not told where the cache is"
+
+
+async def test_building_the_toolbox_prunes_a_key_no_test_has_used_for_long(tmp_path: Path) -> None:
+    store = tmp_path / "store"
+    idle = store / "snapshots" / AITER_JIT.name / ("e" * 64)
+    idle.mkdir(parents=True)
+    store.chmod(0o700)
+    long_ago = idle.stat().st_mtime - 30 * 24 * 3600
+    os.utime(idle, (long_ago, long_ago))
+
+    await _closing_build(tmp_path, jit_store=store)
+
+    assert not idle.exists() and len(list((store / RETIRED_DIR).iterdir())) == 1
 
 
 async def test_a_directory_in_the_host_environment_turns_the_cache_on_for_a_caller_that_passes_no_options(
@@ -165,9 +192,9 @@ def _another_accounts(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _refused_build(tmp_path: Path, **extra: Any) -> str:
-    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same, inside a
-    session a hosted run would start again into the same refusal had it raised: it publishes nothing, its runners are
-    not told the store, even where the runner environment names one, and the session logs why, once."""
+    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same: it
+    publishes nothing, its runners are not told the store, even where the runner environment names one, and the session
+    logs why, once."""
     runner_envs = {JIT_CACHE_ENV: str(tmp_path / "named-by-the-runner-environment")}
     with _jit_warnings() as warnings:
         toolbox, branch_env = await _closing_build(tmp_path, runner_envs=runner_envs, **extra)

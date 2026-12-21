@@ -41,7 +41,6 @@ from hyperloom.measure.failures import (
     SPEC_REJECTED,
     Disposition,
     FailureClassification,
-    FailureEvidence,
     classify_test_failure,
     is_disk_full,
 )
@@ -49,11 +48,9 @@ from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.sandbox.socket import NODE_NAME_ENV, SIGNING_KEY_FILE_ENV
 from hyperloom.measure.manifest import encode_manifest, manifest_notes, ManifestFile, RESULT_SCHEMA
 from hyperloom.measure.phases import (
-    BOOTSTRAP,
     ENV_REBUILD,
     PREFLIGHT,
     RESULT_SIGNING,
-    RUNNER_START,
     SHEET_WAIT,
     PhaseRecorder,
     manifest_document,
@@ -61,7 +58,6 @@ from hyperloom.measure.phases import (
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR
 from hyperloom.measure.jit.native.config import store_from_environment
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
-from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
@@ -83,7 +79,6 @@ from hyperloom.measure.farm import (
     verify_farm,
 )
 from hyperloom.measure.runner.jit import (
-    JIT_CACHE_ENV,
     STAGING_DIR,
     Surroundings,
     build_session,
@@ -129,13 +124,8 @@ __all__ = ["run"]
 
 log = logging.getLogger(__name__)
 
-#: Below the test's compile directory: what the host served of the compiled-code cache, read as the session's store.
-_SERVED_DIR = "jit-served"
 _FAILED = "failed"
 _FILES_DIR = "files"
-#: The unix times the start-up script began and ended, which the script sets (``measure.runner.bootstrap``).
-_BOOTSTRAP_STARTED_ENV = "HYPERLOOM_BOOTSTRAP_STARTED_UNIX"
-_BOOTSTRAP_ENDED_ENV = "HYPERLOOM_BOOTSTRAP_ENDED_UNIX"
 _TIMED_OUT_RC = 124
 
 
@@ -392,7 +382,6 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         ),
         attachments=_case_attachments(spec),
         phases=ctx.phases,
-        long_context=p.long_context,
         checkpoint=p.checkpoint,
     )
 
@@ -435,15 +424,15 @@ def _execute_watched(ctx: _Context, call: TestCall):
 
 
 def _verdict_of(outcome) -> FailureClassification:
-    """The backend's verdict when it gave a failure class, else a classification of the outcome's stderr.
+    """The backend's verdict: the failure class it read off the test's logs, else what the return code says.
 
-    The backend read the server log and the benchmark's stderr of every failed round, which hold the causes the outcome's
-    own stderr lacks and which this process does not know the paths of.
+    The backend classified the test (``measure.local_outcome``) and gives a failure class for every failure; an outcome
+    without one succeeded, stopped or is a program error, which its return code alone decides.
     """
     if outcome.failure_class is not None and outcome.failure_reason:
         failure_class = FailureClass(getattr(outcome.failure_class, "value", outcome.failure_class))
         return FailureClassification(Disposition.FAILED, failure_class, outcome.failure_reason)
-    return classify_test_failure(returncode=outcome.returncode, evidence=FailureEvidence(logs=(outcome.stderr,)))
+    return classify_test_failure(returncode=outcome.returncode)
 
 
 def _outcome_document(outcome, timed_out: bool) -> dict:
@@ -593,27 +582,10 @@ def _jit_session(
     ctx: _Context, spec: MeasurementSpec, points: list[Path], farm: Farm | None, facts
 ) -> JitCacheSession | None:
     """The test's use of the shared compiled-code cache, or ``None`` when none is configured (``measure.runner.jit``);
-    its private directories lie in the test's compile directory, its staged contribution in the output, and what the
-    host serves (:func:`_ask_host`) in a directory of the test's own the session reads as its store."""
+    its private directories lie in the test's compile directory and its staged contribution in the output."""
     compile_dir = _compile_dir(ctx, spec.request_id)
-    served = compile_dir / _SERVED_DIR if _served(ctx) else None
-    around = Surroundings(ctx.environ, compile_dir / "jit", ctx.out_dir / STAGING_DIR, ctx.read_blob, ctx.notes, served)
+    around = Surroundings(ctx.environ, compile_dir / "jit", ctx.out_dir / STAGING_DIR, ctx.read_blob, ctx.notes)
     return build_session(spec, points, farm, facts[0] if facts else None, around)
-
-
-def _served(ctx: _Context) -> bool:
-    """Whether the host offered to serve the cache and no ``HYPERLOOM_JIT_CACHE`` names a store to read directly."""
-    return not ctx.environ.get(JIT_CACHE_ENV, "").strip() and jit_serve.offered(ctx.in_dir)
-
-
-def _ask_host(ctx: _Context, spec: MeasurementSpec, session: JitCacheSession | None, progress: Progress) -> None:
-    """Ask the host that offered the cache for the keys of this test, now that they are known and before any server
-    starts (``measure.jit.serve``)."""
-    if session is None or not _served(ctx):
-        return
-    served = _compile_dir(ctx, spec.request_id) / _SERVED_DIR
-    ctx.notes.extend(jit_serve.ask(ctx.in_dir, ctx.out_dir, session.wanted, served, progress.phase))
-    progress.phase("preparing")
 
 
 def _own_directories(
@@ -653,7 +625,6 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     surface = _surface_sha256(points)
     _build_image_own_once()
     session = _jit_session(ctx, spec, points, farm, facts)
-    _ask_host(ctx, spec, session, progress)
     arch = card_arch(spec, facts[0] if facts else None)
     linking = time.monotonic()
     with local_datasets_cache(
@@ -710,23 +681,8 @@ def _inventory(ctx: _Context, spec: MeasurementSpec, outcome: dict) -> tuple[Man
         raise RunnerFailure(exc.error_class, str(exc)) from exc
 
 
-def _unix_time(ctx: _Context, name: str) -> float | None:
-    """The unix time the start-up script left in ``name``, when it is one this run could have started after."""
-    try:
-        said = float(ctx.environ.get(name, ""))
-    except ValueError:
-        return None
-    return said if 0.0 < said <= ctx.started else None
-
-
 def _begin_phases(ctx: _Context) -> None:
-    """Start the run's phases: the start-up script (when it said when it began and ended), the interpreter's start to this
-    point, then the wait for the sheet."""
-    began, ended = _unix_time(ctx, _BOOTSTRAP_STARTED_ENV), _unix_time(ctx, _BOOTSTRAP_ENDED_ENV)
-    if began is not None:
-        ctx.phases.begin(BOOTSTRAP, at=began)
-        if ended is not None and ended >= began:
-            ctx.phases.begin(RUNNER_START, at=ended)
+    """Start the run's phases: the wait for the sheet, from the interpreter's start."""
     ctx.phases.begin(SHEET_WAIT, at=ctx.started)
 
 

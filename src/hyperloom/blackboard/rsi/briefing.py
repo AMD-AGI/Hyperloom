@@ -9,14 +9,10 @@ Its brief has three parts:
 * tried: what specialists tried on the start commit and on every state it builds on, from the blackboard;
 * lessons: this session's repeated failures in one direction on those states (from the lineage analysis), then the
   notes about ``focus``, this session's learnings and past sessions' lessons in one list, its family first, then
-  Experiences recalled from other sessions, labelled ``prior`` when measured under this session's conditions and ``to
-  re-verify`` otherwise, then the pitfalls and failures the warm-start records list;
-* leads: the Recipe KB champions the warm start read, and recalled priors with a positive gain, taking turns by the
-  layer they change (configuration, source, kernel), so that one kind of change does not fill them all. A kernel
-  change is recalled from ``multibranch-recipe-v1`` only, the schema the shared one leaves kernel artifacts to;
+  the pitfalls and failures the warm-start records list;
+* leads: the Recipe KB champions the warm start read, then the reference launches the run was given;
 * the menu: the direction families ranked for the branch on its start commit (:mod:`rsi.menu`), each with its best note
-  under it, none for a branch of the menu's control. A claim's reply says the same of the claimed direction's family
-  (:meth:`direction_note`);
+  under it. A claim's reply says the same of the claimed direction's family (:meth:`direction_note`);
 * the patch settings: the tuning values the start commit's patches read from the environment
   (:mod:`blackboard.patch_settings`), each with its default and the value the recipe sets, so that a branch that did
   not write a patch can test another value of its setting as a config change;
@@ -39,25 +35,22 @@ At the root before anything was tried, the brief is the first batch's: cross-ses
 together stay under :data:`MAX_BRIEF_CHARS`, the most specific first.
 
 :class:`SessionBriefs` is the session's one source of briefs, so a branch's brief can be rebuilt at every launch of its
-specialist, on its head then: the Experience KB is read once per focus and branch, and only the blackboard's part is read
-again. It keeps the focus each branch was given, and each head ``blackboard_replay`` refused to replay an unfinished lead
-on, because its change no longer applies there or the head has it already: the lead leaves the briefs from that head
-and from every commit that builds on it, for the rest of the session.
+specialist, on its head then. It keeps the focus each branch was given, and each head ``blackboard_replay`` refused to
+replay an unfinished lead on, because its change no longer applies there or the head has it already: the lead leaves
+the briefs from that head and from every commit that builds on it, for the rest of the session.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import zip_longest
 from typing import Protocol
 
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, RecipeError, apply
 from hyperloom.contracts.blackboard.interfaces import Blackboard, StartupBriefProvider
-from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.intent import Intent
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     FocusBranch,
@@ -70,16 +63,7 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.blackboard.families import direction_names_op
 from hyperloom.blackboard.knowledge.learning_recall import Notes
 from hyperloom.blackboard.knowledge.replay_tables import StackSlot, stack_added_kernels
-from hyperloom.blackboard.knowledge.lessons import MAX_ITEMS, clipped, listed
-from hyperloom.blackboard.knowledge.recall import (
-    ExperienceReader,
-    IdentityIndex,
-    Recall,
-    RecalledExperience,
-    RecallQuery,
-    RecallTier,
-    recall_experiences,
-)
+from hyperloom.blackboard.knowledge.lessons import clipped, listed
 from hyperloom.blackboard.knowledge.reference_leads import ReferenceLead
 from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
 from hyperloom.blackboard.learning_search import (
@@ -102,7 +86,6 @@ from hyperloom.blackboard.tools import render_brief
 log = logging.getLogger(__name__)
 
 MAX_BRIEF_CHARS = 4000
-KEPT = "keep"
 #: How many notes a brief lists about its focus at most, this session's and past sessions' in one list.
 LEARNINGS = 5
 #: How a family's note sits under its line of the menu.
@@ -130,56 +113,11 @@ class _Item:
     lead: ShownLead | None = None
 
 
-@dataclass(frozen=True)
-class _Recalled:
-    """Recalled priors with a positive gain (leads), and the other priors and those to re-verify (lessons)."""
-
-    leads: tuple[_Item, ...] = ()
-    lessons: tuple[str, ...] = ()
-
-
-def _by_layer(items: Sequence[RecalledExperience]) -> list[RecalledExperience]:
-    """``items`` taking turns by the layer they change, each layer in its own order, the first layer seen first."""
-
-    layers: dict[IntentLayer | None, list[RecalledExperience]] = {}
-    for item in items:
-        layers.setdefault(item.layer, []).append(item)
-    return [item for turn in zip_longest(*layers.values()) for item in turn if item is not None]
-
-
-def _lead(item: RecalledExperience) -> _Item:
-    layer = f" ({item.layer.value})" if item.layer is not None else ""
-    return _Item(False, f"prior{layer}: {item.describe()}", ShownLead(item.experience_id, item.change_summary))
-
-
 def _recipe(lead: WarmLead) -> _Item:
     envs = (f"{name}={value}" for name, value in sorted(lead.envs.items()))
     removed = (f"without {name}" for name in lead.remove_args)
     change = " ".join(part for part in (lead.server_args, *envs, *removed) if part)
     return _Item(False, f"recipe: {lead.describe()}", ShownLead(lead.canonical_id, change))
-
-
-def _listed(items: Iterable[_Item]) -> list[_Item]:
-    """``items`` as :func:`listed` keeps texts: without repeats, each clipped, at most :data:`MAX_ITEMS` of them."""
-
-    kept: dict[str, _Item] = {}
-    for item in items:
-        kept.setdefault(clipped(item.text), replace(item, text=clipped(item.text)))
-    return list(kept.values())[:MAX_ITEMS]
-
-
-def _recalled(recall: Recall | None) -> _Recalled:
-    if recall is None or not recall.available:
-        return _Recalled()
-    priors = recall.of(RecallTier.PRIOR)
-    positive = [item for item in priors if (item.gain_pct or 0.0) > 0 and item.decision == KEPT]
-    return _Recalled(
-        leads=tuple(_lead(item) for item in _by_layer(positive)),
-        lessons=(
-            *(f"prior: {item.describe()}" for item in priors if item not in positive),
-            *(f"to re-verify: {item.describe()}" for item in recall.of(RecallTier.REVERIFY)),
-        ),
-    )
 
 
 def _fit(items: Iterable[_Item]) -> list[_Item]:
@@ -253,38 +191,16 @@ def _learnt_lines(notes: Notes) -> list[str]:
     return [f"{'learnt here' if mine else 'learnt before'}: {line[2:]}" for line, mine in zip(notes.lines, notes.mine)]
 
 
-class RecallCache:
-    """The completed Experience KB reads of one session, by focus, branch and baseline; a read that did not complete
-    is not kept, so the next brief tries again."""
-
-    def __init__(self) -> None:
-        self._reads: dict[tuple[str, str, float | None], Recall] = {}
-        self._lock = threading.Lock()
-
-    def get(self, key: tuple[str, str, float | None]) -> Recall | None:
-        with self._lock:
-            return self._reads.get(key)
-
-    def keep(self, key: tuple[str, str, float | None], recall: Recall) -> None:
-        if recall.available:
-            with self._lock:
-                self._reads[key] = recall
-
-
 @dataclass(frozen=True)
 class CrossSessionBriefing(StartupBriefProvider):
     """A startup brief with this session's lessons and what other sessions left.
 
     ``warm`` are the leads PRELUDE read; ``references`` the reference launches the run was given, listed after them and
-    never replayed; ``experiences`` the Experience KB, read for ``focus`` (the bottleneck the specialist attacks) on
-    ``branch``; ``metric`` the metric the session is graded on, whose baseline the read carries and whose objective
-    an AgentX session's read asks for.
-    ``identities`` looks up the conditions a read's summaries leave out; by default one is built on ``experiences``,
-    and passing one index to every briefing of a session reads the export once. ``learnings`` is the session's one
-    recall of the specialists' learnings; without it the brief holds this session's only. ``recalls`` keeps the
-    completed reads, so a brief built again reads the Experience KB no more. ``champions`` keeps the champions each
-    commit read is, by commit, so each commit's recipe is read once a session. ``refused`` keeps, by test, the heads
-    :meth:`peer_replay` found its change no longer applies to or already in, which the briefs from them leave out.
+    never replayed; ``focus`` is the bottleneck the specialist attacks on ``branch``. ``learnings`` is the session's one
+    recall of the specialists' learnings; without it the brief holds this session's only. ``champions`` keeps the
+    champions each commit read is, by commit, so each commit's recipe is read once a session. ``refused`` keeps, by
+    test, the heads :meth:`peer_replay` found its change no longer applies to or already in, which the briefs from
+    them leave out.
     ``menus`` draws the branch's two lists of directions (:mod:`rsi.menu`); without it the brief has neither.
     ``cases`` is the case pool (:mod:`rsi.cases`): a pooled case that reproduced on the root is a defect the root
     carries, which the brief names first among its lessons. ``recipes`` keeps each commit's recipe the brief read and
@@ -293,16 +209,12 @@ class CrossSessionBriefing(StartupBriefProvider):
     """
 
     blackboard: Blackboard
-    recalls: RecallCache
     champions: dict[str, frozenset[str]]
     refused: dict[str, set[str]]
     warm: tuple[WarmLead, ...] = ()
     references: tuple[ReferenceLead, ...] = ()
-    experiences: ExperienceReader | None = None
-    metric: str = ""
     focus: str = ""
     branch: str = ""
-    identities: IdentityIndex | None = None
     learnings: LessonRecall | None = None
     repo: RecipeReads | None = None
     stack_slot: StackSlot | None = None
@@ -310,10 +222,6 @@ class CrossSessionBriefing(StartupBriefProvider):
     cases: CasePool | None = None
     recipes: dict[str, Recipe] = field(default_factory=dict)
     patch_scans: dict[str, PatchScan] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if self.identities is None and self.experiences is not None:
-            object.__setattr__(self, "identities", IdentityIndex.of(self.experiences))
 
     async def warm_replay(self, canonical_id: str) -> WarmReplay | None:
         """The change that replays the champion ``canonical_id`` on this branch's head, a gain landing only on the head
@@ -470,24 +378,6 @@ class CrossSessionBriefing(StartupBriefProvider):
             changes.append(change)
         return replace(delta, components=tuple(changes))
 
-    async def _recall(self, snapshot: BlackboardSnapshot) -> Recall | None:
-        if self.experiences is None or snapshot.profile is None:
-            return None
-        baseline = snapshot.baseline.values.get(self.metric) if snapshot.baseline is not None else None
-        key = (self.focus, self.branch, baseline)
-        if (kept := self.recalls.get(key)) is not None:
-            return kept
-        recall = await asyncio.to_thread(
-            recall_experiences,
-            self.experiences,
-            snapshot.profile,
-            baseline,
-            RecallQuery(self.focus, self.branch, self.metric),
-            identities=self.identities,
-        )
-        self.recalls.keep(key, recall)
-        return recall
-
     async def _learnt(self, snapshot: BlackboardSnapshot) -> Notes:
         """The notes about ``focus`` in one list of :data:`LEARNINGS`: this session's learnings, and with a recall
         past sessions' too."""
@@ -500,11 +390,10 @@ class CrossSessionBriefing(StartupBriefProvider):
         return Notes(lines, here, (), (True,) * len(here))
 
     async def _menu(self, snapshot: BlackboardSnapshot, start_commit: str) -> tuple[dict[str, tuple[str, ...]], Notes]:
-        """The branch's two lists, each family's best note under its line, and those notes; none without menus or for
-        a branch of the menu's control."""
+        """The branch's two lists, each family's best note under its line, and those notes; none without menus."""
 
         menu = self.menus.menu(snapshot, self.branch, start_commit) if self.menus is not None and self.branch else None
-        if menu is None or menu.control:
+        if menu is None:
             return {}, Notes()
         lists: dict[str, tuple[str, ...]] = {}
         shown = Notes()
@@ -546,7 +435,6 @@ class CrossSessionBriefing(StartupBriefProvider):
         tried = await self.blackboard.startup_brief(start_commit)
         snapshot = await self.blackboard.snapshot()
         on_head = await self._on_line(snapshot, start_commit)
-        recalled = _recalled(await self._recall(snapshot))
         notes = await self._learnt(snapshot)
         kb_lessons = [
             f"{lead.canonical_id}: {text}" for lead in self.warm for text in (*lead.pitfalls, *lead.what_failed)
@@ -558,8 +446,7 @@ class CrossSessionBriefing(StartupBriefProvider):
             *(_Item(True, text) for text in _learnt_lines(notes)),
             *(_recipe(lead) for lead in self.warm if lead.canonical_id not in on_head),
             *(_Item(False, f"reference: {lead.describe()}") for lead in self.references),
-            *_listed(recalled.leads),
-            *(_Item(True, text) for text in listed([*recalled.lessons, *kb_lessons])),
+            *(_Item(True, text) for text in listed(kb_lessons)),
         ]
         kept = _fit(ordered)
         lists, noted = await self._menu(snapshot, start_commit)
@@ -599,31 +486,23 @@ class CrossSessionBriefing(StartupBriefProvider):
 class SessionBriefs:
     """The session's briefs for every branch, each built on demand from the blackboard as it stands then.
 
-    The fields are :class:`CrossSessionBriefing`'s for the whole session. One identity index and one cache of the
-    Experience KB reads serve every branch. A branch keeps the ``focus`` it was last given, so a later call without
-    one, at a restart of its specialist, briefs it on the same bottleneck.
+    The fields are :class:`CrossSessionBriefing`'s for the whole session. A branch keeps the ``focus`` it was last
+    given, so a later call without one, at a restart of its specialist, briefs it on the same bottleneck.
     """
 
     blackboard: Blackboard
     warm: tuple[WarmLead, ...] = ()
     references: tuple[ReferenceLead, ...] = ()
-    experiences: ExperienceReader | None = None
-    metric: str = ""
     learnings: LessonRecall | None = None
     repo: RecipeReads | None = None
     stack_slot: StackSlot | None = None
     menus: DirectionMenus | None = None
     cases: CasePool | None = None
-    _identities: IdentityIndex | None = field(init=False, default=None)
-    _recalls: RecallCache = field(init=False, default_factory=RecallCache)
     _champions: dict[str, frozenset[str]] = field(init=False, default_factory=dict)
     _focus: dict[str, str] = field(init=False, default_factory=dict)
     _refused: dict[str, set[str]] = field(init=False, default_factory=dict)
     _recipes: dict[str, Recipe] = field(init=False, default_factory=dict)
     _patch_scans: dict[str, PatchScan] = field(init=False, default_factory=dict)
-
-    def __post_init__(self) -> None:
-        self._identities = IdentityIndex.of(self.experiences) if self.experiences is not None else None
 
     def for_branch(self, branch: str, focus: str | None = None) -> CrossSessionBriefing:
         """The briefing of ``branch``, on ``focus`` when given and else on the focus it was last given."""
@@ -634,13 +513,9 @@ class SessionBriefs:
             self.blackboard,
             warm=self.warm,
             references=self.references,
-            experiences=self.experiences,
-            metric=self.metric,
             focus=self._focus.get(branch, ""),
             branch=branch,
-            identities=self._identities,
             learnings=self.learnings,
-            recalls=self._recalls,
             repo=self.repo,
             champions=self._champions,
             stack_slot=self.stack_slot,
@@ -663,7 +538,6 @@ __all__ = [
     "KNOWN_DEFECT",
     "ON_HEAD",
     "CrossSessionBriefing",
-    "RecallCache",
     "RecipeReads",
     "SessionBriefs",
 ]

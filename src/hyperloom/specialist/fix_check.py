@@ -3,11 +3,11 @@
 
 """Checking the correctness fix a candidate declares with its repro case, before the gate settles the candidate.
 
-The case runs on the candidate's parent, on the candidate and on the session's root (``prove_fix``). A proven fix the
-gate would otherwise only record (flat or regressed) also goes to the critic: only a fix whose trigger is reachable
-under the workload counts, and lands or forks as a fix. A proven gain lands on its gain and keeps its case as a
-regression case. A fix that is not proven, or that the critic refuses, leaves the candidate judged on its performance
-alone, and says why.
+The case runs on the candidate's parent, on the candidate and on the session's root (``prove_fix``). A fix is proven
+when the case reproduces the defect on the parent and runs clean on the candidate. A proven fix the gate would
+otherwise only record (flat or regressed) counts as a fix and lands or forks as one; a proven gain lands on its gain
+and keeps its case as a regression case. A fix that is not proven leaves the candidate judged on its performance alone,
+and says why.
 """
 
 from __future__ import annotations
@@ -15,30 +15,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from hyperloom.common.perf_metric import LATENCY_VETO_REASONS
-from hyperloom.contracts.measurement import AttachmentRef, TestRequest
-from hyperloom.measure.compile import BlobError, BlobStore
+from hyperloom.contracts.measurement import TestRequest
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery
-from hyperloom.rulegate.critic import FixReview, FixReviewer, ReproVerdicts
-from hyperloom.rulegate.fix_case import FIX_CASE_ID, CaseError, case_of, read_case
+from hyperloom.rulegate.fix_case import FIX_CASE_ID, CaseError, case_of
 from hyperloom.rulegate.power import POWER_REFUSALS
 from hyperloom.rulegate.regression import FixNotProven, FixProof, ReproRunner, prove_fix
 
-#: Characters of one patch the critic is shown; a longer patch is cut, and says so.
-PATCH_CHARS = 20_000
 #: A fix is checked only on a final verdict the gate would land or record; the rest wait for their retest.
 CHECKED = (Verdict.FLAT, Verdict.REGRESSED, Verdict.IMPROVED)
-
-
-@dataclass(frozen=True)
-class FixChecking:
-    """How a session checks a declared fix: the runner its repro tests go through, the critic, the blob store its case
-    and patches are read from, and the workload the critic judges reachability under."""
-
-    runner: ReproRunner
-    critic: FixReviewer
-    blobs: BlobStore
-    workload: str
 
 
 @dataclass(frozen=True)
@@ -61,9 +46,10 @@ def declares_fix(request: TestRequest, judgement: Judgement) -> bool:
 
 
 async def check_fix(
-    checking: FixChecking, blackboard: CommitQuery, request: TestRequest, judgement: Judgement
+    runner: ReproRunner, blackboard: CommitQuery, request: TestRequest, judgement: Judgement
 ) -> FixCheck:
-    """Prove the fix ``request`` declares and, unless it gained, have the critic review it."""
+    """Prove the fix ``request`` declares, its repro tests run through ``runner``; unless it gained, a proven fix
+    counts as one."""
     try:
         case = case_of(request)
     except CaseError as error:
@@ -71,37 +57,12 @@ async def check_fix(
     if case is None:
         raise ValueError(f"{request.request_id} declares no fix")
     try:
-        proof = await prove_fix(checking.runner, blackboard, request, (case,))
+        proof = await prove_fix(runner, blackboard, request, (case,))
     except FixNotProven as error:
         return FixCheck(judgement, None, f"its fix is not proven: {error.reason}")
     if judgement.verdict is Verdict.IMPROVED:
         return FixCheck(judgement, proof)
-    try:
-        review = _review(checking, case, request, judgement, proof)
-    except (BlobError, CaseError) as error:
-        return FixCheck(judgement, None, f"its fix cannot be reviewed: {error}")
-    verdict = await checking.critic.review(review)
-    if not verdict.reachable:
-        return FixCheck(judgement, None, f"the reviewer refused its fix: {verdict.reason}")
     return FixCheck(replace(judgement, fixes_correctness=True, foundation_fix=proof.foundation), proof)
 
 
-def _review(
-    checking: FixChecking, case: AttachmentRef, request: TestRequest, judgement: Judgement, proof: FixProof
-) -> FixReview:
-    patches = {
-        patch.path: _clipped(checking.blobs.get(patch.sha256).decode("utf-8", errors="replace"))
-        for change in request.delta.components
-        for patch in change.add_patches
-    }
-    root = proof.root.outcome if proof.root.request_id != proof.parent.request_id else ""
-    verdicts = ReproVerdicts(proof.parent.outcome, proof.candidate.outcome, root)
-    text = read_case(checking.blobs.get(case.sha256))
-    return FixReview(request.delta, patches, text, checking.workload, judgement, verdicts)
-
-
-def _clipped(text: str) -> str:
-    return text if len(text) <= PATCH_CHARS else f"{text[:PATCH_CHARS]}\n[cut at {PATCH_CHARS} characters]"
-
-
-__all__ = ["CHECKED", "PATCH_CHARS", "FixCheck", "FixChecking", "check_fix", "declares_fix"]
+__all__ = ["CHECKED", "FixCheck", "check_fix", "declares_fix"]

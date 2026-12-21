@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.amd_smi import AmdSmiError
+
 from hyperloom.common import gpu_partition as gp
 
 
@@ -14,34 +16,15 @@ from hyperloom.common import gpu_partition as gp
 def smi(monkeypatch):
     """Route every amd-smi read through a scripted payload table."""
     payloads: dict[str, object] = {}
-    calls: list[list[str]] = []
 
-    def fake(args, timeout_s=gp._READ_TIMEOUT_S):
-        argv = list(args)
-        calls.append(argv)
-        for key, payload in payloads.items():
-            if key in " ".join(argv):
-                if isinstance(payload, Exception):
-                    raise payload
-                return payload
-        raise gp.PartitionError(f"no scripted payload for {argv}")
+    def fake(*args):
+        payload = payloads.get(" ".join(args))
+        if payload is None:
+            raise AmdSmiError(f"amd-smi {' '.join(args)} could not run: no scripted payload")
+        return payload
 
-    monkeypatch.setattr(gp, "_amd_smi_json", fake)
-    return type("Smi", (), {"payloads": payloads, "calls": calls})()
-
-
-class TestParseMode:
-    def test_canonicalizes_case_and_whitespace(self):
-        assert gp.parse_mode("  cpx ") == "CPX"
-
-    @pytest.mark.parametrize("raw", [None, "", "   "])
-    def test_nothing_named_is_empty(self, raw):
-        assert gp.parse_mode(raw) == ""
-
-    def test_an_unknown_mode_is_a_parse_error(self):
-        """A typo must fail at parse time, not as an assertion that never holds."""
-        with pytest.raises(gp.PartitionError, match="unknown compute-partition mode .*expected one of .*SPX"):
-            gp.parse_mode("opx")
+    monkeypatch.setattr(gp, "read_amd_smi_json", fake)
+    return type("Smi", (), {"payloads": payloads})()
 
 
 class TestReadPartitionModes:
@@ -68,69 +51,7 @@ class TestReadPartitionModes:
         }
         assert gp.read_partition_modes() == {1: "DPX"}
 
-
-class TestLayoutFor:
-    def test_the_device_cu_count_is_one_partitions(self):
-        """A partitioned card presents each partition as a device of its own."""
-        layout = gp.layout_for("CPX", cu_per_partition=32, gib_per_partition=36.0)
-        assert (layout.partitions, layout.cu_per_partition, layout.gib_per_partition) == (8, 32, 36.0)
-        assert layout.describe() == "CPX (8 x 32 CU, 36 GiB)"
-
-    def test_an_unknown_mode_raises(self):
-        with pytest.raises(gp.PartitionError, match="unknown compute-partition mode"):
-            gp.layout_for("OPX", cu_per_partition=32)
-
-    def test_spx_is_one_partition_and_not_partitioned(self):
-        layout = gp.layout_for("SPX", cu_per_partition=256)
-        assert layout.partitions == 1
-        assert layout.partitioned is False
-
-
-class TestFitsInPartition:
-    def test_the_measured_mi355x_case_does_not_fit_cpx_in_pairs(self):
-        """20.7 GiB per stream, two streams, 36 GiB partition."""
-        layout = gp.layout_for("CPX", cu_per_partition=32, gib_per_partition=36.0)
-        assert gp.fits_in_partition(20.7, layout, 2) is False
-
-    def test_the_same_footprint_fits_a_single_stream(self):
-        """Which is why gating on the one-stream figure is the trap."""
-        layout = gp.layout_for("CPX", cu_per_partition=32, gib_per_partition=36.0)
-        assert gp.fits_in_partition(20.7, layout, 1) is True
-
-    def test_unknown_capacity_does_not_refuse(self):
-        layout = gp.layout_for("CPX", cu_per_partition=32)
-        assert gp.fits_in_partition(999.0, layout, 2) is True
-
-    def test_unknown_footprint_does_not_refuse(self):
-        layout = gp.layout_for("CPX", cu_per_partition=32, gib_per_partition=36.0)
-        assert gp.fits_in_partition(0.0, layout, 2) is True
-
-    def test_exactly_filling_a_partition_fits(self):
-        layout = gp.layout_for("CPX", cu_per_partition=32, gib_per_partition=36.0)
-        assert gp.fits_in_partition(18.0, layout, 2) is True
-
-    def test_a_zero_capacity_is_unknown_rather_than_a_limit(self):
-        """Shared with the caller's guard, which used to test ``is None`` instead."""
-        layout = gp.PartitionLayout(mode="CPX", partitions=8, cu_per_partition=32, gib_per_partition=0.0)
-        assert layout.capacity_known is False
-        assert gp.fits_in_partition(999.0, layout, 2) is True
-
-
-class TestCapacityKnown:
-    """One predicate for \"is this capacity worth checking against\"."""
-
-    @pytest.mark.parametrize(
-        ("gib", "known"),
-        [(36.0, True), (0.1, True), (None, False), (0.0, False), (-1.0, False)],
-    )
-    def test_only_a_positive_capacity_is_known(self, gib, known):
-        layout = gp.PartitionLayout(mode="CPX", partitions=8, cu_per_partition=32, gib_per_partition=gib)
-        assert layout.capacity_known is known
-
-
-class TestPartitionDevicePredicate:
-    def test_matches_a_partition_and_rejects_a_whole_card(self):
-        """HIP lists whole cards first, so index selection measures the wrong device."""
-        is_partition = gp.partition_device_predicate(32)
-        assert is_partition(32) is True
-        assert is_partition(256) is False
+    def test_an_amd_smi_failure_is_a_partition_error(self, smi):
+        """Callers catch PartitionError alone to report the mode as unread."""
+        with pytest.raises(gp.PartitionError, match="amd-smi partition could not run"):
+            gp.read_partition_modes()

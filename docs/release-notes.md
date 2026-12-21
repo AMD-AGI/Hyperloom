@@ -22,6 +22,193 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+### Changed
+
+- **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
+  hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
+  unchanged. `hyperloom run` no longer rewrites the command line it hands over: the session command's own default is
+  one. Pass `--max-branches 4` to keep four. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+- **`--workload` alone chooses the workload kind.** **Breaking** for a launcher that relied on `HYPERLOOM_AGENTX=1`
+  to make `agentx` the default: the default is the kind of a base launch record given as `--reference-script`, else
+  `inferencex`, and a shell whose `HYPERLOOM_AGENTX` contradicts the workload is refused (exit 2) as before. Give
+  `--workload agentx`. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+- **Every session plays the fixed scheduling rules.** The rules the H0 playbook held are constants, and the judge
+  reads them in its system prompt. A session that would have drawn a challenger playbook, or whose RSI archive had
+  crowned a champion other than H0, now plays H0, and so does a session without an archive. The `judge_prompt` and
+  `scheduling` versions in `policy_versions` change. See
+  [Upgrade](reference/upgrade.md#required-every-session-plays-the-fixed-scheduling-rules-run---playbook-is-removed).
+
+- **The session's MCP service logs as `hyperloom.mcp.server`.** It logged as `hyperloom.hosted.mcp_server`; the
+  service moved out of `hyperloom.hosted` unchanged. A log filter keyed on the old name needs the new one. See
+  [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
+
+- **The judge reads each branch's own change.** Each branch row the judge reads carries `own_change`, what the branch
+  changed since the commit it last followed (empty for a branch with no commit of its own since then), and, for a
+  running specialist branch with such a commit, `own_change_from`, the commit that change is taken from, in place of a
+  precomputed similarity score and `identical` flag (`similar_to`); the judge compares the branches itself, and two
+  branches repeat each other only when both fields are the same, so branches re-rooted onto different commits do not.
+  `MB-judge.jsonl` shows the new fields. See
+  [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
+
+- **The specialist role prompt is about a third of its former length.** It keeps the session's protocol and rules
+  and drops the hand-written ROCm, SGLang and aiter tuning experience and the xDiT method section; tool mechanics are
+  left to the tool descriptions. To give the specialists such notes, pass them with `--reference NAME=DIR`.
+  `hyperloom.specialist.prompt_rules` is removed. See
+  [Upgrade](reference/upgrade.md#optional-give-the-specialists-domain-notes-with---reference).
+
+- **Specialists read a test with `wait_test` alone.** **Breaking** for an agent prompt or adapter that calls
+  `test_result` or `poll_inbox`, which are removed: `wait_test` returns the same document at once for a test that is
+  over, and for one that is not as soon as its result lands, or its progress after `wait_seconds` (1 to 45 s), and the
+  inbox reaches a branch only in the block each tool reply carries. The `upstream_pr_search` analysis tool is removed,
+  and the session no longer reads `GITHUB_TOKEN` or `GH_TOKEN`; a workspace `.env` that still sets them loads as before,
+  without a warning. See [Upgrade](reference/upgrade.md#required-specialists-read-a-test-with-wait_test-alone).
+
+- **A declared correctness fix counts on its repro cases alone.** A fix declared with `fix_case` counts when its repro
+  case fails on the parent and passes on the candidate; the LLM review of whether its trigger is reachable under the
+  workload is removed, and with it that call's cost (`scheduler_llm_usd` holds the judge's and the patch resolver's
+  calls only). `hyperloom.rulegate.critic` is removed. See
+  [Upgrade](reference/upgrade.md#recommended-a-declared-correctness-fix-counts-on-its-repro-cases-alone).
+
+- **An autonomous branch's retraction no longer needs the long-context check.** It lands when it carries the
+  retraction attachment and its accuracy passes with the rule's speed gates as its only refusals. See
+  [Upgrade](reference/upgrade.md#required-the-long-context-check-is-removed).
+
+- **The lesson pool is kept by the specialists and the standings.** CLOSE no longer asks an LLM to merge, rewrite or
+  retire pooled lessons and records no curator spend; a lesson sessions keep contradicting is weighed down in retrieval,
+  and is no longer proposed for retirement. In a session that reads an RSI archive, every branch is shown the direction
+  menu: its control group is gone. See
+  [Upgrade](reference/upgrade.md#required-the-offline-rsi-studies-and-the-lessons-command-are-removed).
+
+- **A failed test is classified once, in the runner.** Its class, its reason and its retry policy are unchanged; a
+  reason found in the logs still quotes the log line that states the cause, since a specialist in a sandbox cannot
+  open the test's logs. A server boot is reported as one `server_boot` phase. See
+  [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
+
+- **The measure runner reads GPU ECC counts only through `amd-smi`.** On an image whose `amd-smi` cannot report them,
+  a test gets no ECC verdict, where the runner read them from `rocm-smi` before. See
+  [Upgrade](reference/upgrade.md#recommended-check-that-amd-smi-reports-ecc-counts).
+
+- **`hyperloom quantize` judges each attempt on the files it left.** **Breaking** for a reader of `assessment`: an
+  agent's stop is reported as `blocked`, fourteen outcome ids only the agent named are gone, and the notes change. The
+  command's options, JSON keys, statuses and exit codes are unchanged. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-quantize-reports-an-agents-stop-as-blocked).
+
+- **The `hyperloom enablement` repair task is shorter.** Its methodology ships as a resource file, and the
+  hand-written failure-kind to repair-rung table and the guessed offending file and symbol are no longer part of it.
+  Classification, the bring-up ladder and the handover are unchanged. `FailureSignature` keeps `kind` and
+  `raw_excerpt` only. See [Upgrade](reference/upgrade.md#required-python-names-removed-or-moved).
+
+- **The eval generation bounds are fixed.** The eval always runs with a 4096-token generation ceiling and the
+  truncation probe on; `HYPERLOOM_EVAL_MAX_TOKENS`, `HYPERLOOM_EVAL_PROBE`, `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` and
+  `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
+  [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
+
+### Removed
+
+- **The hosted run and the E2B sandbox backend are removed.** **Breaking** for a hosting platform and for scripts that
+  pass `--measurement`: Hyperloom measures on the cards of the machine it runs on. `hyperloom hosted run`, the campaign
+  spec, the hosting layer, the E2B backend, `python -m hyperloom.measure.runner.cache_build` and the host input
+  variables are gone, and `run --measurement` is a usage error. The `hosted` extra is removed; `cryptography>=42`, which
+  a local session needs to verify its tests' signed results, comes with the `llm` extra, which `install.sh`, the
+  installer the `hyperloom-run` skill runs before each launch, installs with the interpreter that runs the session, not
+  as a base dependency, so a `pip install --target` workspace holds no copy built for another Python. An install that
+  does not run `install.sh` must name `[llm]`. `session_breakdown.json` loses `metadata.hosted_measurement` and
+  `metadata.measurement_sandboxes`, which only a hosted run wrote, under the same `schema_version`, `multibranch-2`, an
+  explicit exception to its stability guarantee. A session an earlier release measured in a hosting platform's sandboxes
+  is refused by `run --resume`, as any session another tree wrote is. Beyond the above, nothing changes for a local
+  `run`, `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
+  [Upgrade](reference/upgrade.md#required-the-hosted-run-and-the-e2b-sandbox-backend-are-removed).
+
+- **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its
+  commands. A session reads and writes no Experience KB: a specialist's brief no longer lists other sessions' tests (the
+  `prior` leads, and the lessons marked `prior` and `to re-verify`) or past sessions' learnings read from it, the
+  learnings tool lists none of those, and CLOSE publishes no tests or learnings. The workspace's service, the commands
+  `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`, `python -m hyperloom.experience_kb_service`, the
+  `hyperloom-kb` skill and the Python package `hyperloom_kb` are gone, and `hyperloom-setup` deploys no service. With
+  `hyperloom-kb-collect` goes the collection of `kernelforge export-runs` documents into the Experience KB; `kernelforge
+  export-runs` itself and Forge's own `--experience-kb` are unaffected. A session keeps the RSI archive, the lesson pool
+  with its own learnings, and the Recipe KB (PRELUDE's warm start and CLOSE's write-back). CLOSE's report still names
+  the steps `experiences`, `learnings` and `multibranch_experiences`: each says `disabled` with the reason
+  `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did before, so a
+  reader of the report meets no new name or value; CLOSE no longer writes the receipts
+  `MB-reports/experience_kb_experiences.json`, `experience_kb_learnings.json` and
+  `experience_kb_multibranch_experiences.json`, which 1.3.0 wrote for a session with no Experience KB configured too.
+  Nothing stops the service a 1.3.0 setup or session launch left running detached: stop it by hand (`pgrep -af
+  '[h]yperloom_kb --home'`, then `kill <pid>`). `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` and `HYPERLOOM_KB_HOME` are no
+  longer read; a session that finds `HYPERLOOM_KB_URL` set logs one WARNING and runs, and the lines can be removed from
+  `.env`, with the three `LOCAL_KB_PLANNER_*`, which nothing reads either. A workspace's stored data home is not read
+  again. See [Upgrade](reference/upgrade.md#required-the-experience-kb-is-removed).
+
+- **`hyperloom-multibranch` and `--judge-interval-sec` are removed.** **Breaking:** the console script is no longer
+  installed (use `hyperloom <command>`, with `--max-branches 4` where `hyperloom-multibranch run` relied on its
+  default), and `--judge-interval-sec` is a usage error; the judge is asked every 600 s, the former default. `hyperloom
+  check` and the `hyperloom-run` skill's process scan no longer match the session process of a 1.3.0 session started as
+  `hyperloom-multibranch`, only its specialists and servers: finish such sessions first. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+- **The scheduling playbook loop is removed.** **Breaking** for scripts that pass `run --playbook`, now a usage error.
+  Challenger playbooks, the LLM's playbook authoring at CLOSE, the trials, their replay scoring and
+  `MB-reports/scheduling-replay.md` are gone; the `playbooks/` folder beside an RSI archive is no longer read or
+  written. See
+  [Upgrade](reference/upgrade.md#required-every-session-plays-the-fixed-scheduling-rules-run---playbook-is-removed).
+
+- **The long-context check is removed.** Tests no longer ask a candidate's own server the long synthetic prompts after
+  its rounds, and no candidate is refused for a long-context drop (`long_context_dropped`). `HYPERLOOM_LONG_CONTEXT` and
+  `python -m hyperloom.measure.long_context.build` are gone; a document that holds `long_context` or
+  `long_context_check` still reads. A checked test's output directory no longer holds `long_context/outputs.json`, and
+  its phases no longer include `long_context`. See
+  [Upgrade](reference/upgrade.md#required-the-long-context-check-is-removed).
+
+- **The offline RSI studies and the lessons command are removed.** **Breaking** for a script that lists, revises,
+  retires or purges a pooled lesson. `python -m hyperloom.blackboard.rsi.studies` is gone, with the data collected only
+  for the studies (the judge conversation archive, the specialist outcomes, the menu log). `python -m
+  hyperloom.blackboard.rsi.lessons` has no command line any more while the module stays, so every command line of it, a
+  `purge` included, prints nothing, changes nothing and exits 0. `LessonPool.purge` is gone too: a text that must not
+  exist is taken out of the pool by hand, as the upgrade guide describes. `HYPERLOOM_RSI_AS_OF` and
+  `HYPERLOOM_RSI_WRITE_ONLY` are no longer read: a session reads the whole archive. See
+  [Upgrade](reference/upgrade.md#required-the-offline-rsi-studies-and-the-lessons-command-are-removed).
+
+- **Launch patches keyed on a model name are removed.** **Breaking** for Kimi K2.x, MiMo-V2 and Qwen3.6-35B-A3B
+  baselines that relied on them, which now fail at boot on the images that needed them: run `hyperloom enablement`
+  for the model first and pass its `base_launch.json` as `--reference-script`, or put the setting in the launch file.
+  The rules keyed on the GPU architecture stay. See
+  [Upgrade](reference/upgrade.md#required-a-model-that-relied-on-a-launch-patch-keyed-on-its-name-needs-hyperloom-enablement).
+
+- **Setup no longer applies the ROCm 7.2 profiler hotfix.** **Breaking** for a script that passes setup
+  `--verify-hotfix`, which is gone. 1.3.0 applied it on bare metal and in a container, there only for an SGLang image;
+  setup now applies it in neither. For `torch.profiler` traces on ROCm 7.2, move to a later ROCm release with the
+  profiler fix. See
+  [Upgrade](reference/upgrade.md#required-setup-no-longer-applies-the-rocm-72-profiler-hotfix).
+
+- **Smaller removals.** `scripts/partition_mode_sweep.py` (compare partition modes with `amd-smi` and a benchmark per
+  mode by hand), the `python -m hyperloom.measure.runner.native.prewarm` command line (the module stays, so the command
+  now prints nothing, builds nothing and exits 0; before each test the runner still checks aiter's serving modules and
+  builds, once per container, what that check moves aside), the four entries of the shipped rule pack no code reads
+  (`sglang_cuda_graph_capture_end`, `short_prompt_check`, `short_prompt_touch`, `upstream_pr_repos`; the pack moves from
+  version 32 to 33, and a pack of your own that holds them still loads), and the `benchmark.speculative_draft_limits`
+  point key, which no shipped recipe declared and is no longer read. See
+  [Upgrade](reference/upgrade.md#optional-compare-compute-partition-modes-by-hand),
+  [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33) and
+  [Upgrade](reference/upgrade.md#recommended-remove-benchmarkspeculative_draft_limits-from-point-yamls).
+
+### Resolved Issues
+
+- **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel was
+  installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and
+  `hyperloom check` exited with `ModuleNotFoundError: No module named 'yaml'` before doing anything: setup imports
+  `preflight_env` and check imports the KFD topology reader, and both reach the rule pack, which imports `yaml`.
+  `hyperloom run`, `final-only`, `review`, `inspect`, `enablement` and `conc-sweep` exited the same way even for
+  `--help`, and with PyYAML present on `No module named 'packaging'`, which they import on load to parse versions and
+  specifiers. 1.3.0 failed the same way; in 1.2.1, setup and check started, but the session commands failed the same
+  way. `PyYAML>=6.0` and `packaging>=23.0` are now base dependencies, so `pip install` brings them along with the wheel.
+  `cryptography` is not one: it comes with the `llm` extra, which `install.sh`, the installer the `hyperloom-run` skill
+  runs before each launch, installs with the interpreter that runs the session. See
+  [Upgrade](reference/upgrade.md#recommended-pyyaml-and-packaging-are-base-dependencies).
+
 ## Hyperloom 1.3.0 release
 
 ### Release notes
@@ -2299,8 +2486,7 @@ variables, report fields and defaults move; see the
   variable is unset or the recording describes no one kind of card. The
   roofline and TraceLens tools default to the session's GPU type. **Upgrade
   note:** set `HYPERLOOM_RUNNER_GPU_CARD` on every hosted app host before
-  upgrading; see [Run hosted multi-branch on a new
-  cluster](how-to/hosted-multibranch-new-cluster.md).
+  upgrading.
 
 - **KernelForge maps only gfx ids and its four stored labels** (`mi300x`,
   `mi355x`, `w7900`, `radeon8060s`) to an arch: pass `gfx942` or `gfx1201` for
@@ -3580,7 +3766,7 @@ not 1.1.5.
 
 - **`hyperloom-multibranch` runs one optimization session as several branches at once.** The new command (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` takes a fixed workload (`--workload inferencex` or `agentx`, `--model`, `--framework`, `--gpu-type` of `mi300x`, `mi325x`, `mi350x` or `mi355x`, `--tp`, `--ep`, `--conc`) and runs PRELUDE (baseline and profile), EXPLORE, FINAL and CLOSE. In EXPLORE up to `--max-branches` (default 4) specialist branches each work in a worktree of their own, a judge opens, holds and stops them, and an integration branch merges what they keep; every test is measured through InferenceSuite on cards the session leases (`--measurement local`, or `hosted` in a grant's sandboxes) and kept or refused by a fixed rule. Before a test gets a card, the Python its patches change is compiled and imported on CPU (`merge_smoke`; `HYPERLOOM_MERGE_SMOKE=off` skips it). `--autonomous-agent SOURCE` adds a third-party agent; an adapter package declared under the `hyperloom_multibranch.component_agents` entry-point group makes it a component agent, and Hyperloom ships none. `run --resume SESSION_DIR` continues a session that stopped before FINAL without a second PRELUDE, and `final-only SESSION_DIR` finishes one that cannot be resumed. A session needs `HYPERLOOM_RSI_ARCHIVE`, the shared archive it reads earlier sessions from and archives its search tree into; `python -m hyperloom_multibranch.blackboard.rsi.lessons` lists and edits that archive's lessons. The image check runs before PRELUDE as `HYPERLOOM_IMAGE_CHECK` says (`warn`, the default, `strict` or `off`). The session writes `MB-manifest.json`, `MB-decisions.jsonl` and `MB-report.md`, stops at `--max-hours` (default 2), `--max-gpu-hours` or `--max-llm-usd`, and exits 0, 1 or 2. See [Running a multi-branch session](how-to/run-multibranch.md).
 
-- **A hosting platform can run a multi-branch session.** `hyperloom hosted run` on a multi-branch campaign spec runs the packaged `install.sh` first (`install.log` in `$HYPERLOOM_STATE_DIR`; a failing installer ends the run for good with exit 2) and then hands the run to `hyperloom-multibranch hosted run`, which reads the campaign spec and host inputs and measures in the grant's sandboxes or, with `placement.measurement: local`, on the app container's own cards. `multibranch.reference_script` becomes the session's `--reference-script` and `hardware.ep` its `--ep`. A restart resumes a session past its baseline, up to the deadline its first start set, or finishes it; a restart that finishes a preempted session whose FINAL chose ends with exit 0 and `stop_reason: finished_after_restart`. EXPLORE ends early enough for FINAL's validation to finish inside the grant. The run refuses a spec that sets `launch.server_args` or `launch.extra_env` (exit 2), a host where its specialists cannot be isolated (exit 1, `agents cannot be isolated on this host`), and a leg whose account cannot write the runner cache or the RSI archive. The hosting layer image now ships a static, non-setuid bubblewrap as `/layer/bin/bwrap`. See [Run hosted multi-branch on a new cluster](how-to/hosted-multibranch-new-cluster.md).
+- **A hosting platform can run a multi-branch session.** `hyperloom hosted run` on a multi-branch campaign spec runs the packaged `install.sh` first (`install.log` in `$HYPERLOOM_STATE_DIR`; a failing installer ends the run for good with exit 2) and then hands the run to `hyperloom-multibranch hosted run`, which reads the campaign spec and host inputs and measures in the grant's sandboxes or, with `placement.measurement: local`, on the app container's own cards. `multibranch.reference_script` becomes the session's `--reference-script` and `hardware.ep` its `--ep`. A restart resumes a session past its baseline, up to the deadline its first start set, or finishes it; a restart that finishes a preempted session whose FINAL chose ends with exit 0 and `stop_reason: finished_after_restart`. EXPLORE ends early enough for FINAL's validation to finish inside the grant. The run refuses a spec that sets `launch.server_args` or `launch.extra_env` (exit 2), a host where its specialists cannot be isolated (exit 1, `agents cannot be isolated on this host`), and a leg whose account cannot write the runner cache or the RSI archive. The hosting layer image now ships a static, non-setuid bubblewrap as `/layer/bin/bwrap`.
 
 - **A multi-branch session runs on MI325X.** `hyperloom-multibranch run`
   accepts `--gpu-type mi325x`. Before, it refused MI325X, a limit left from

@@ -24,7 +24,6 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.blackboard.knowledge.experience import candidate_row
 from hyperloom.blackboard.knowledge.lessons import LessonKind, lesson_of
 from hyperloom.blackboard.rsi.archive import tree_from_snapshot
 from hyperloom.blackboard.tests.factories import intent, judgement, profile, request, result
@@ -116,17 +115,3 @@ async def test_the_tests_that_brought_the_change_in_still_worked_and_name_its_re
         ["r-c1", "m1"] if retracting else []
     )
     assert "retracted" not in lessons["r-c2"].text
-
-
-async def test_the_import_that_brought_the_change_in_is_still_a_keep_whose_reflection_names_its_retraction(
-    session,
-) -> None:
-    snapshot, retracting = session
-
-    brought, built = (
-        candidate_row(_record(snapshot, name), snapshot, snapshot.profile, METRIC) for name in ("r-c1", "r-c2")
-    )
-
-    assert (brought["decision"], built["decision"]) == ("keep", "keep")
-    assert (brought["learn"], brought["learn_source"]) == ((SAID, "retraction") if retracting else ("", ""))
-    assert (built["learn"], built["learn_source"]) == ("", "")

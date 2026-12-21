@@ -1,7 +1,7 @@
 """The image the current machine runs.
 
 The image digest has no file or environment variable the platform fills in, so it comes
-from two environment variables the operator or the hosting layer sets. A local session
+from two environment variables the operator or the launcher sets. A local session
 whose launcher sets neither runs on the identity of its software stack instead
 (:func:`pin_session_image`, :mod:`hyperloom.measure.stack_identity`), which it writes into
 the same two variables as it starts, so every later reader of the image reads it.
@@ -91,7 +91,7 @@ def active_image(env: Mapping[str, str] | None = None) -> ActiveImage:
     """The image from ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``.
 
     Nothing inside a SaFE container states its own image digest, so the operator or the
-    hosting layer sets both. Missing or malformed values raise.
+    launcher sets both. Missing or malformed values raise.
     """
 
     env = os.environ if env is None else env
@@ -107,8 +107,7 @@ def pin_session_image(framework: str, environ: MutableMapping[str, str]) -> Pinn
     software stack (:func:`~hyperloom.measure.stack_identity.stack_identity`), written into both variables. Raises
     :class:`ImagePinError` when the named image cannot be pinned or the stack cannot be identified. Blocks.
 
-    Only a session measured on this machine's cards may run on its stack: a hosted sandbox runs another image, which
-    its launcher names.
+    A session runs on this machine's stack only where its tests are measured on this machine's cards.
     """
 
     from hyperloom.measure.stack_identity import StackProbeError, stack_identity

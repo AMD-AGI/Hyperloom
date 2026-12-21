@@ -26,6 +26,7 @@ from types import FrameType
 from typing import Any, Callable, Iterator, Mapping
 
 from hyperloom_common.amd_smi import AmdSmiError, gpus_in_rocm_order
+from hyperloom_common.kfd import KfdUnreadable
 
 from hyperloom.common.gpu_power_control import (
     GPU_POWER_LEDGER_DIR,
@@ -47,7 +48,7 @@ from hyperloom.common.gpu_power_settings import (
     reading_matches,
     visible_gpu_indices,
 )
-from hyperloom.common.kfd_topology import KfdUnreadable, card_vram, vram_busy
+from hyperloom.common.kfd_topology import card_vram, vram_busy
 
 __all__ = [
     "AppliedPowerSettings",
