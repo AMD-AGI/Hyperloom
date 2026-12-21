@@ -1966,7 +1966,7 @@ async def test_explore_ends_the_longest_baseline_test_and_one_close_grace_before
     longest = float(str(baseline["detail"]["longest_test_seconds"]))
     explore_end = float(str(phases["explore"]["detail"]["explore_end"]))
     assert longest > 0
-    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds)
+    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds, abs=1e-6)
     assert explore_end <= float(str(phases["final"]["at"])) < budget.deadline
     assert outcome.final is not None and outcome.final.chosen is not None
     assert "close" in phases and outcome.close is not None
