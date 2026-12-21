@@ -95,7 +95,8 @@ class EntryKind(str, Enum):
 
 
 class NarratorBusy(Exception):
-    """A call is in flight, or a narration was written less than the minimum gap ago; the message says which."""
+    """A call is in flight, a narration was written less than the minimum gap ago, or a replay seek is not read yet;
+    the message says which."""
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,7 @@ class Narrator:
         """A narration at the clock: the latest one when nothing it describes changed (unless *force*), else a new
         one. Raises :class:`NarratorBusy`, and ``CompletionFailed`` when the model gave no reply."""
         focus = _clean(focus, MAX_FOCUS)
-        view = self.watcher.snapshot()
+        view = self._view()
         clock = digest.clock_of(view)
         fingerprint = _fingerprint(view, focus, self.watcher.clock.replay)
         with self._lock:
@@ -204,7 +205,7 @@ class Narrator:
         question, focus = _clean(question, MAX_QUESTION), _clean(focus, MAX_FOCUS)
         if not question:
             raise ValueError("empty question")
-        view = self.watcher.snapshot()
+        view = self._view()
         clock = digest.clock_of(view)
         facts = explain.facts(self.watcher, view, item) if item is not None else None
         with self._lock:
@@ -222,6 +223,13 @@ class Narrator:
         if facts is None:
             return self._call(_Call(Operation.ASK, user, clock, focus, question))
         return self._call(_Call(Operation.EXPLAIN, user, clock, focus, question, item, facts.label))
+
+    def _view(self) -> Mapping:
+        """The watcher's view as of its last blackboard read, or :class:`NarratorBusy` while a replay seek is unread."""
+        view = self.watcher.board_snapshot()
+        if view is None:
+            raise NarratorBusy("the replay is still loading this moment; try again")
+        return view
 
     @staticmethod
     def _digest(view: Mapping, earlier: list[NarratorEntry]) -> str:

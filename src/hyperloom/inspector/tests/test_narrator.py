@@ -28,6 +28,7 @@ from hyperloom.inspector.server import NARRATOR_OFF, InspectorServer
 from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom.inspector.tests.test_server import _stop
 from hyperloom.inspector.tests.test_watcher import _live, _replay_at, record_scheduler
+from hyperloom.inspector.watcher import Watcher, WatchOptions
 from hyperloom.specialist.backends import SingleCall
 
 MODEL = "a-model"
@@ -170,6 +171,37 @@ def _serve(watcher, narrator):
     httpd = InspectorServer(("127.0.0.1", 0), watcher, narrator)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return httpd
+
+
+def _tests_line(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("Tests: "))
+
+
+def test_a_narration_right_after_a_replay_seek_describes_the_blackboard_at_the_sought_clock(ran_session, model):
+    sought = max(t["requested_at"] for t in _live(ran_session).snapshot()["tests"]) + 1.0
+    expected = _tests_line(digest.build(_replay_at(ran_session, sought).snapshot()))
+    watcher = Watcher(ran_session, WatchOptions(replay=True, poll_sec=1.0))
+    watcher.start()
+    httpd = _serve(watcher, Narrator(watcher, SingleCall(MODEL)))
+    try:
+        assert _post(httpd, f"/api/replay?t={sought}&paused=1", {})[0] == 200
+        status, _ = _post(httpd, "/api/narrate", {})
+    finally:
+        watcher.stop()
+        _stop(httpd)
+
+    [(_, _, user)] = model.asked
+    assert status == 200 and _tests_line(user) == expected != "Tests: none"
+
+
+def test_a_replay_narration_is_refused_while_no_poll_has_read_the_sought_clock(ran_session, model):
+    watcher = _replay_at(ran_session, float("inf"))
+    watcher.poll_sec = 0.05
+    watcher.seek(watcher.clock.start, paused=True)
+
+    with pytest.raises(NarratorBusy, match="still loading"):
+        Narrator(watcher, SingleCall(MODEL)).narrate(force=True, focus="")
+    assert model.asked == []
 
 
 @pytest.fixture

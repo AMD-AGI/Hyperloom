@@ -205,8 +205,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   narration and `POST /api/ask` (JSON `{question, focus, item}`) asks a question, about `item` when given:
   `{"kind": "test" | "branch" | "commit" | "decision" | "judge_call", "id": ...}`, where the id is the request id,
   the branch, the commit id, or the decision's or judge call's number. A malformed body or item is a 400, an item the
-  view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last)
-  a 429, a failed LLM call a 502 with the masked error, and either route without `--narrate` a 503.
+  view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last,
+  or in replay before a poll has read the blackboard at the clock) a 429, a failed LLM call a 502 with the masked
+  error, and either route without `--narrate` a 503.
 
 ### Replay
 
@@ -223,7 +224,9 @@ Its limits:
 - The report is hidden until the clock passes its `closed_at`, and from the first later decision or judge call on, as
   in the live view.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
-  shows no blackboard (a badge says it is being read) rather than one later than the clock.
+  shows no blackboard (a badge says it is being read) rather than one later than the clock. A narration or question
+  waits up to two polls for that read and describes the clock the blackboard was read at; when no poll comes in
+  time, it is refused with a 429.
 - A file copied without its modification time, or written after the last record, appears only at the end.
 
 ## Narrator

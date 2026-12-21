@@ -234,8 +234,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._error(HTTPStatus.BAD_REQUEST, "t and speed must be numbers")
         paused = {"1": True, "true": True, "0": False, "false": False}.get(q.get("paused", "").lower())
-        with self.server.watcher.lock:
-            clock.seek(t, speed=speed, paused=paused)
+        self.server.watcher.seek(t, speed=speed, paused=paused)
         return self._json(clock.info())
 
     def _body(self) -> dict:
