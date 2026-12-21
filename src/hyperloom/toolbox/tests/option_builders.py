@@ -1,20 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Both toolbox builders over plain values, for the tests of what a builder's options and host environment wire up."""
+"""The local toolbox builder over plain values, for the tests of what its options and host environment wire up."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-import pytest
 
-from hyperloom.measure.tests.hosted_fixtures import point_yaml, spec_context
+from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.toolbox import local_hosted
-from hyperloom.toolbox.hosted_toolbox import HostedOptions, HostedToolbox, build_hosted_toolbox
 from hyperloom.toolbox.local_hosted import (
     LocalHostedToolbox,
     LocalOptions,
@@ -24,21 +21,9 @@ from hyperloom.toolbox.local_hosted import (
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, lineage_blackboard
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.tests.test_hosted_toolbox import _inputs
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 _RUNNER = "runner-1"
-
-
-@pytest.fixture
-def nothing_may_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A build that makes the sandbox provider or starts the backend before it has refused fails the test it is in."""
-
-    def started(*args: object, **kwargs: object) -> None:
-        raise AssertionError("the provider or the backend was made before the prompt set was checked")
-
-    monkeypatch.setattr(local_hosted, "LocalSandboxProvider", started)
-    monkeypatch.setattr(local_hosted, "started_backend", started)
 
 
 def _acceptance(tmp_path: Path, **fields: Any) -> AcceptanceSetup:
@@ -73,17 +58,3 @@ async def _built(
 
 def _runner_env(toolbox: LocalHostedToolbox) -> dict[str, str]:
     return dict(toolbox.provider._templates[_RUNNER].envs)
-
-
-def _hosted(
-    tmp_path: Path, acceptance: AcceptanceSetup | None = None, options: HostedOptions | None = None
-) -> HostedToolbox:
-    """The hosted toolbox over plain values; no service is reached until it starts."""
-    point = point_yaml(tmp_path, "planned.yaml")
-    return build_hosted_toolbox(
-        _inputs(None, tmp_path),
-        lineage_blackboard(tmp_path / "blackboard"),
-        acceptance or AcceptanceSetup(FakeRepo(), PointPlanner(point), IMAGE, WorkloadKind.AGENTX),
-        spec_context(tmp_path),
-        options=options or HostedOptions(policy=QueuePolicy(per_branch_k=2, global_concurrency=64)),
-    )

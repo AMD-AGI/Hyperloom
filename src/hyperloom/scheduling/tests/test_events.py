@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The events the judge is shown: a merge that moved the integration head by a large gain, the bottleneck of the
-integration head's profile moving, a quarantined node, and how far each branch lies behind the integration head."""
+integration head's profile moving, cards of a node lost, and how far each branch lies behind the integration head."""
 
 from __future__ import annotations
 
@@ -185,6 +185,10 @@ class _Shares:
         return TestRecord(self.toolbox.requests[request_id])
 
 
+def _largest(shares: OpShares | None, count: int) -> list[str]:
+    return [op for op, _ in shares.largest(count)] if shares is not None else []
+
+
 def _events(
     health: _Health,
     log: Path,
@@ -234,23 +238,23 @@ async def test_a_card_shortage_is_recorded_and_never_shown_to_the_judge(log: Pat
     assert (row["kind"], row["detail"]["event"]) == ("event", "no_measurement_cards")
 
 
-async def test_a_whole_node_quarantine_is_shown_once_and_recorded(log: Path) -> None:
+async def test_lost_cards_are_shown_once_and_recorded(log: Path) -> None:
     health = _Health()
     events = _events(health, log)
-    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "sandbox lost"))
+    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "sandbox kept", (2, 3)))
 
     assert await events.detect()
     [shown] = events.hand_over()
 
     assert (shown.kind, shown.detail) == (
         EventKind.ENVIRONMENT_CHANGED,
-        {"node": "node-0", "gpu_ids": [], "quarantine_reason": "sandbox lost"},
+        {"node": "node-0", "gpu_ids": [2, 3], "quarantine_reason": "sandbox kept"},
     )
     assert not await events.detect() and events.hand_over() == ()
     [row] = _logged(log)
     assert (row["kind"], row["reason"], row["detail"]["event"]) == (
         "event",
-        "node node-0 quarantined",
+        "cards 2, 3 of node node-0 lost",
         "environment_changed",
     )
 
@@ -564,7 +568,7 @@ async def test_a_head_whose_recipe_a_branch_is_profiling_waits_for_that_profile_
         branch_profile,
         "job-1",
     )
-    assert [aim.op for aim in await events.focus_on("c-merged", (), 1)] == ["gemm"]
+    assert _largest(await shares.op_shares("c-merged"), 1) == ["gemm"]
 
 
 @pytest.mark.parametrize("ended", ["failed", "withdrawn"])
@@ -777,7 +781,7 @@ async def test_an_agentx_merge_leaves_the_head_unprofiled_until_branches_open_on
     [shifted] = events.hand_over()
     assert (shifted.kind, shifted.detail["previous_commit"]) == (EventKind.BOTTLENECK_MOVED, "c-root")
     assert [request.parent_commit for request in toolbox.requests.values()] == ["c-merged"]
-    assert [aim.op for aim in await events.focus_on("c-merged", (), 2)] == ["gemm", "attn"]
+    assert _largest(await shares.op_shares("c-merged"), 2) == ["gemm", "attn"]
 
 
 async def test_an_agentx_profile_that_ended_unread_is_reported_before_the_next_head_opened_on_is_profiled(
@@ -832,6 +836,6 @@ async def test_an_agentx_head_whose_recipe_a_branch_profiled_reads_that_profiles
     [shifted] = events.hand_over()
     assert (shifted.kind, shifted.detail["commit"]) == (EventKind.BOTTLENECK_MOVED, "c-b01")
     assert list(toolbox.requests) == [branch_profile] and toolbox.analyses == []
-    assert [aim.op for aim in await events.focus_on("c-merged", ("moe",), 2)] == ["moe", "gemm"]
+    assert _largest(await shares.op_shares("c-merged"), 1) == ["gemm"]
     [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
     assert (profile["reason"], profile["detail"]["request_id"]) == (PROFILE_EXISTS, branch_profile)

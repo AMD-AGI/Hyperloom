@@ -3,7 +3,7 @@
 
 """The toolbox's runner plan (:func:`~hyperloom.toolbox.local_hosted.runner_plan`) under real bubblewrap:
 a test whose model links into the app's home reads what the links name and none of the home's logins, and one whose
-model links to a login there never runs confined with it: as before with a WARNING, or refused in a hosted run."""
+model links to a login there never runs confined with it: as before with a WARNING."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ import pytest
 from hyperloom.common.isolation import agent_isolation
 from hyperloom.sandbox import confined
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
-from hyperloom.sandbox.socket import SandboxDenied
 from hyperloom.common.tests._bwrap_host import unavailable, usable_bwrap
 from hyperloom.toolbox.local_hosted import runner_plan
 
@@ -115,10 +114,8 @@ def _read_in_sandbox(plan: RunnerPlan, session: Path, reads: dict[str, str]) -> 
                 time.sleep(0.05)
 
 
-def _refused_twice(
-    plan: RunnerPlan, session: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, bwrap: str
-) -> tuple[bool, str]:
-    """Whether a test sandbox of ``plan`` ran confined, said at WARNING, and why a hosted run refused one."""
+def _confined(plan: RunnerPlan, session: Path, caplog: pytest.LogCaptureFixture) -> bool:
+    """Whether a test sandbox of ``plan`` ran confined; one that does not is said at WARNING."""
     template = LocalTemplate(
         "runner", "measurement", command=(sys.executable, "-c", "import time; time.sleep(600)"), sealed=True
     )
@@ -126,10 +123,7 @@ def _refused_twice(
         with caplog.at_level(logging.WARNING):
             sandbox = provider.create("runner", role="measurement", timeout_sec=120, metadata={})
         sandbox.kill()
-        monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap=bwrap))
-        with pytest.raises(SandboxDenied, match="must run confined") as refused:
-            provider.create("runner", role="measurement", timeout_sec=120, metadata={})
-    return sandbox._confined is not None, str(refused.value)
+    return sandbox._confined is not None
 
 
 def test_a_model_linking_into_the_home_shows_its_test_what_the_links_name_and_none_of_the_home_s_logins(
@@ -184,20 +178,19 @@ def test_a_model_linking_to_a_login_in_the_home_never_runs_its_test_confined_wit
 ) -> None:
     """A mask hides a login below a bound path, never one the bound path is in: a model entry linking to the home's
     ``.ssh``, ``.claude``, ``.config``, ``.aws`` or ``.netrc`` would show it whole. The plan refuses the link, so its
-    test runs as before, said at WARNING, and a hosted run refuses it, though bubblewrap could sandbox it."""
-    probe = usable_bwrap()
+    test runs as before, said at WARNING, though bubblewrap could sandbox it."""
+    usable_bwrap()
     home, model = _home_and_model(area)
     (model / name).symlink_to(home / login)
     monkeypatch.setenv("HOME", str(home))
     session = area / "session"
     _hub_from_home(monkeypatch)
     plan = runner_plan(session, model, {}, sys.executable)
-    confined_, refused = _refused_twice(plan, session, monkeypatch, caplog, probe.path)
+    confined_ = _confined(plan, session, caplog)
 
     why = f"{model / name} links to {home / login}, in {home / login}, a hidden entry of a home"
     assert not confined_
     assert "runs unconfined, as before" in caplog.text and why in caplog.text
-    assert why in refused
     assert home / login not in plan.readable and home / "tokdir" in plan.readable
 
 
@@ -207,8 +200,8 @@ def test_a_hub_cache_above_the_home_masks_the_home_s_logins_and_a_model_link_to_
     """The plan reads the hub cache whole, here the home's parent, and masks the home's logins in it; a model entry
     linking to the home's ``.ssh`` would open that mask up around it. Without that link the test runs confined and
     reads the tokenizer the model links to, and no login; with it the plan refuses the link, so its test runs as
-    before, said at WARNING, and a hosted run refuses it."""
-    probe = usable_bwrap()
+    before, said at WARNING."""
+    usable_bwrap()
     hub = area / "hp"
     home, model, session = hub / "home", area / "model", area / "session"
     for path, text in ((home / ".ssh" / "id_rsa", "SECRET-SSH"), (home / "tokdir" / "tok.json", "tokenizer")):
@@ -231,11 +224,10 @@ def test_a_hub_cache_above_the_home_masks_the_home_s_logins_and_a_model_link_to_
 
     (model / "keys").symlink_to(home / ".ssh")
     plan = runner_plan(session, model, {}, sys.executable)
-    confined_, refused = _refused_twice(plan, area / "session-2", monkeypatch, caplog, probe.path)
+    confined_ = _confined(plan, area / "session-2", caplog)
 
     why = f"{model / 'keys'} links to {home / '.ssh'}, in {home / '.ssh'}, a hidden entry of a home"
     assert plan.refused == (f"{why} where tools keep their logins, which its bind would show unmasked",)
     assert not confined_
     assert "runs unconfined, as before" in caplog.text and why in caplog.text
-    assert why in refused
     assert home / ".ssh" not in plan.readable

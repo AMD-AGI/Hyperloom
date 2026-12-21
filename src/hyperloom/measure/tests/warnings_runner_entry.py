@@ -32,10 +32,10 @@ from hyperloom.sandbox.card_occupancy import CardReading
 WARNINGS = ["warmup_round_seed:1", "served_slowly", "warmup_round_seed:1"]
 
 
-async def fake_run_grid(*, grid: list[Any], output_root: Path, **_: Any) -> list[VariantResult]:
-    name = grid[0].name
+async def fake_run_grid(*, variant: Any, output_root: Path, **_: Any) -> VariantResult:
+    name = variant.name
     workspace = write_run_dir(Path(output_root) / name / "suite_run_0")
-    return [result(name, workspace, nonfatal_warnings=list(WARNINGS))]
+    return result(name, workspace, nonfatal_warnings=list(WARNINGS))
 
 
 def _idle_machine() -> None:

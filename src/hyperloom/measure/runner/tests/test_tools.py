@@ -252,7 +252,7 @@ def test_no_published_staging_that_verifies_is_a_tool_error_and_nothing_is_stage
         if held == "damaged":
             (published / "staging_manifest.json").write_bytes(STAGING_MANIFEST.replace(b"inferencex", b"other"))
 
-    with pytest.raises(ToolError, match="no published staging .* that verifies; cache_build publishes it"):
+    with pytest.raises(ToolError, match="no published staging .* that verifies; the session publishes it"):
         _ensure(tmp_path)
     assert identified == []
     assert not (runner_cache / "inference-suite" / staging_key()).exists() or held == "damaged"

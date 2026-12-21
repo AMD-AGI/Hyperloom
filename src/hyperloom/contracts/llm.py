@@ -5,7 +5,7 @@
 what they cost and why the model stopped out.
 
 It sits in the contracts so that a module building the call over a transport and a module taking one through its
-constructor — the scheduler and the rule gate's fix critic — name the same type without importing each other.
+constructor — the scheduler's judge and patch resolver — name the same type without importing each other.
 A call that fails raises :class:`CompletionFailed` whatever the transport, so every caller names one error.
 """
 

@@ -4,11 +4,10 @@
 """The blackboard's record of the toolbox's leases: a start when cards are granted, an end as cards go back.
 
 A lease's card time counts against the session's GPU budget, and the blackboard's lease records are the one place it is
-read from (``BranchProgress.held_card_seconds``). The lease classes of both backends tell a :class:`LeaseLedger`:
+read from (``BranchProgress.held_card_seconds``). The toolbox's leases tell a :class:`LeaseLedger`:
 
 - :meth:`LeaseLedger.started` when the cards are granted, before the lease is handed out, at the toolbox's clock;
-- :meth:`LeaseLedger.returned` as cards go back to the pool: a local lease's cards one return at a time as the drain
-  frees them, a hosted lease's sandbox at once (no card list: every card still out);
+- :meth:`LeaseLedger.returned` as cards go back to the pool, one return at a time as the drain frees them;
 - :meth:`LeaseLedger.close` at the toolbox's close, which ends every lease still out with ``session_close``;
 - :meth:`LeaseLedger.recover` at the toolbox's start, before it writes anything else, which ends every lease an earlier
   process left open with ``toolbox_lost`` at the last time the blackboard saw that toolbox.
@@ -23,7 +22,7 @@ A write that fails is handled by which way the error would bend the budget:
   out would starve the tests. The lease then stays open in the blackboard and keeps charging its branch until the close
   ends it with ``session_close``, or the next start with ``toolbox_lost``: the budget is overcharged, never undercharged.
 
-Ends may come from any thread (a local lease's drain thread); they are written on the toolbox's event loop, the one
+Ends may come from any thread (a lease's drain thread); they are written on the toolbox's event loop, the one
 thread that writes the blackboard, in the order they were given.
 """
 

@@ -139,8 +139,8 @@ class SessionLayout:
 
     @property
     def runner_source(self) -> Path:
-        """A hosted session's clones of the commits its runs execute, one directory per commit, which their runner cache
-        entries are built from: a later run of other code, such as a sweep of the closed session, clones its own."""
+        """Where a session measured in a hosting platform's sandboxes kept the clones of the commits its runs executed,
+        one directory per commit; a session measured on this machine's cards makes none."""
         return self.root / RUNNER_SOURCE_DIR
 
     @property
@@ -223,7 +223,7 @@ def create_session(workspace: Path, model_basename: str, clock: Clock) -> Sessio
     """Create a fresh session directory with every subdirectory; an existing one is an error.
 
     Below shared storage each is ``2775`` (:func:`~hyperloom_common.shared_storage.make_shared_dirs`), whatever the
-    umask: a later leg of a hosted run, and the sandboxes it lends, may be other accounts of the group, and they write
+    umask: a later leg over the session, and the sandboxes it lends, may be other accounts of the group, and they write
     in it. Elsewhere the umask decides."""
     root = workspace / fs_safe_id(model_basename) / session_dir_name(clock.now())
     make_shared_dirs(root.parent)

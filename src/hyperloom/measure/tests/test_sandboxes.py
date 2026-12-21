@@ -10,8 +10,6 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-from urllib.parse import unquote
 
 import pytest
 
@@ -26,27 +24,9 @@ from hyperloom.measure.sandboxes import (
     SandboxPool,
     sandbox_priority,
 )
-from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
-from hyperloom.sandbox.tests.test_sandbox_e2b import (
-    CREATE_FAILED_BODY,
-    CREATE_FAILED_MESSAGE,
-    FAST,
-    GATEWAY_CUTS,
-    KEY_SPENT_BODY,
-    KEY_MEASUREMENT,
-    PENDING_TIMEOUT_MESSAGE,
-    SANDBOX,
-    _listed,
-    key_spent_body,
-    _Service,
-    service,  # noqa: F401 (the canned service the end-to-end case runs against)
-)
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
-    PENDING_TIMEOUT_KEY,
-    RESERVED_METADATA_KEYS,
-    RESERVED_METADATA_PREFIX,
     CreateOptions,
     SandboxCreateFailed,
     SandboxGone,
@@ -136,10 +116,10 @@ def provider() -> _Provider:
     return _Provider()
 
 
-def _pool(provider, create_envs=None, **kwargs) -> SandboxPool:
+def _pool(provider, **kwargs) -> SandboxPool:
     run_id = kwargs.pop("run_id", "run-1")
     templates = {1: "runner-1", 8: "runner-8"}
-    return SandboxPool(provider, templates, run_id=run_id, limits=PoolLimits(**kwargs), create_envs=create_envs)
+    return SandboxPool(provider, templates, run_id=run_id, limits=PoolLimits(**kwargs))
 
 
 def _acquire(pool: SandboxPool, request_id: str = "req-1", attempt: int = 1, **kwargs):
@@ -347,7 +327,7 @@ def test_a_create_that_finds_every_key_spent_is_gone_and_gives_the_slot_back(pro
 
 
 def test_a_sandbox_that_failed_before_it_ran_ends_the_attempt_without_another_key(provider) -> None:
-    provider.failures = [SandboxCreateFailed(f"500: {CREATE_FAILED_MESSAGE}")]
+    provider.failures = [SandboxCreateFailed("500: sandbox_create_failed: workload sbx-1 phase Failed")]
     pool = _pool(provider, max_parallel_tests=1)
     with pytest.raises(SandboxCreateFailed, match="phase Failed"):
         _acquire(pool)
@@ -356,83 +336,6 @@ def test_a_sandbox_that_failed_before_it_ran_ends_the_attempt_without_another_ke
     provider.failures = []
     runner = _acquire(pool, attempt=2)
     assert runner.metadata[IDEMPOTENCY_KEY] == "run-1:req-1:2", "the next attempt is a new key"
-
-
-def test_a_failed_sandbox_is_created_once_against_a_platform_that_replays_a_spent_key(service: _Service) -> None:
-    """Agent Sandbox answers a failed sandbox with a 500, then reports its key spent (410); a new key would make another
-    sandbox that fails the same way, so one acquire must create exactly one sandbox."""
-    _platform_answers(service, *[(500, CREATE_FAILED_BODY), (410, KEY_SPENT_BODY)] * 20)
-    with pytest.raises(SandboxCreateFailed, match="sandbox_create_failed"):
-        _acquire(_e2b_pool(service))
-    assert _keys_created(service) == ["run-1:req-1:1"]
-
-
-def test_a_sandbox_that_failed_while_its_create_was_cut_is_not_created_again_under_another_key(
-    service: _Service,
-) -> None:
-    """The gateway cuts the create while the sandbox is pending; it then fails, and the replay is told the key is spent.
-    That ends the attempt: replacing the key would make another sandbox that fails the same way."""
-    _platform_answers(service, GATEWAY_CUTS[0], *[(410, KEY_SPENT_BODY), (500, CREATE_FAILED_BODY)] * 20)
-    pool = _e2b_pool(service)
-    with pytest.raises(SandboxCreateFailed, match="idempotency_key_spent"):
-        _acquire(pool)
-    assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1"]
-    assert pool.active == 0
-
-
-@pytest.mark.parametrize(
-    "answers",
-    [
-        [GATEWAY_CUTS[0], (410, key_spent_body(PENDING_TIMEOUT_MESSAGE))],
-        [(410, key_spent_body(PENDING_TIMEOUT_MESSAGE))],
-        [(503, {"code": 503, "message": PENDING_TIMEOUT_MESSAGE})],
-    ],
-    ids=["spent_while_the_create_was_cut", "spent_by_an_earlier_process", "refused_at_the_pending_limit"],
-)
-def test_a_sandbox_that_timed_out_pending_is_asked_for_again_under_the_attempts_fresh_key(
-    service: _Service, answers: list[tuple[int, Any]]
-) -> None:
-    """The service deleted the sandbox still queued at its pending limit: the provider asks again under ``<key>:p1``,
-    within the same attempt and its one wait. It is not the pool's ``<key>:r1``, which replaces a key whose sandbox
-    ended otherwise; both keep the attempt's key first and the same sequence every time, and the sandbox carries the
-    run's and the request's metadata whatever its key, so a restart still finds and adopts it."""
-    _platform_answers(service, *answers)
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    runner = _acquire(_e2b_pool(service))
-    assert runner.sandbox_id == "sbx-1"
-    assert _keys_created(service) == ["run-1:req-1:1"] * len(answers) + ["run-1:req-1:1:p1"]
-    last = service.calls("POST", "/v2/sandboxes")[-1].body["metadata"]
-    assert (last[RUN_ID_KEY], last[sandboxes.REQUEST_ID_KEY]) == ("run-1", "req-1"), (
-        "found by the run's scope, not the key"
-    )
-
-
-def test_a_key_an_earlier_process_spent_on_a_failed_sandbox_is_replaced_not_the_end_of_the_attempt(
-    service: _Service,
-) -> None:
-    """The first send is told the key is spent, and the stored reason names the failure of that earlier sandbox: this
-    create made nothing, so the pool moves on to the attempt's next key."""
-    _platform_answers(service, (410, key_spent_body(CREATE_FAILED_MESSAGE)))
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    runner = _acquire(_e2b_pool(service))
-    assert runner.sandbox_id == "sbx-1"
-    assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1:r1"]
-
-
-def _platform_answers(service: _Service, *answers) -> None:
-    service.reply("POST", "/v2/sandboxes", *answers, (201, SANDBOX))
-    service.reply("GET", "/v2/sandboxes", (200, []))  # the pool counts the run's live sandboxes before it creates
-
-
-def _e2b_pool(service: _Service) -> SandboxPool:
-    provider = E2BSandboxProvider(
-        {"measurement": KEY_MEASUREMENT}, api_url=service.url, sandbox_url=service.url, retry=FAST
-    )
-    return SandboxPool(provider, {1: "runner-1"}, run_id="run-1", limits=PoolLimits(max_parallel_tests=1))
-
-
-def _keys_created(service: _Service) -> list[str]:
-    return [call.body["metadata"][IDEMPOTENCY_KEY] for call in service.calls("POST", "/v2/sandboxes")]
 
 
 def test_a_slot_freed_twice_is_freed_once(provider) -> None:
@@ -521,15 +424,6 @@ def test_a_pool_that_closes_while_a_create_waits_closes_the_sandbox_that_create_
     assert provider.live == {} and pool.active == 0
 
 
-def test_a_sweep_closes_the_runs_sandboxes_no_unfinished_attempt_names(provider) -> None:
-    named = provider.create("runner-1", role="measurement", timeout_sec=60, metadata=_THIS_RUN)
-    stray = provider.create("runner-1", role="measurement", timeout_sec=60, metadata=_THIS_RUN)
-    other = provider.create("runner-1", role="measurement", timeout_sec=60, metadata={RUN_ID_KEY: "run-2"})
-    pool = _pool(provider)
-    assert pool.sweep({named.sandbox_id}) == [stray.sandbox_id]
-    assert set(provider.live) == {named.sandbox_id, other.sandbox_id}, "another run's sandbox is never touched"
-
-
 def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_key_sees(provider) -> None:
     other = provider.create("runner-1", role="measurement", timeout_sec=10, metadata={RUN_ID_KEY: "run-2"})
     unmarked = provider.create("runner-1", role="measurement", timeout_sec=10, metadata={})
@@ -573,44 +467,6 @@ def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_desig
         "hyperloom.purpose": "confirm",
         "hyperloom.branch-id": "b9",
     }
-
-
-def test_every_key_a_test_sandbox_create_carries_is_one_a_host_may_not_add(provider) -> None:
-    """A host's ``HYPERLOOM_SANDBOX_METADATA`` is refused when it names a key Hyperloom writes; a key added here that
-    is not refused there would let the host's value and Hyperloom's collide."""
-    pool = _pool(provider)
-    _acquire(pool, "req-7", avoid_nodes=("n1",), meta={"priority": 3, "purpose": "confirm", "branch_id": "b9"})
-    sent = {*provider.calls[0]["metadata"], PENDING_TIMEOUT_KEY}  # the provider adds the pending timeout
-    assert {key for key in sent if not key.startswith(RESERVED_METADATA_PREFIX)} <= RESERVED_METADATA_KEYS
-
-
-def test_a_test_sandbox_carries_the_metadata_the_host_adds_beside_its_own(service: _Service) -> None:
-    added = {"agent-sandbox.io/workspace": "my-gpu-workspace"}
-    provider = E2BSandboxProvider(
-        {"measurement": KEY_MEASUREMENT}, api_url=service.url, sandbox_url=service.url, retry=FAST, metadata=added
-    )
-    pool = SandboxPool(provider, {1: "runner-1"}, run_id="run-1", limits=PoolLimits(max_parallel_tests=1))
-    _platform_answers(service)
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    _acquire(pool)
-    (sent,) = [call.body["metadata"] for call in service.calls("POST", "/v2/sandboxes")]
-    assert sent["agent-sandbox.io/workspace"] == "my-gpu-workspace"
-    assert (sent[RUN_ID_KEY], sent[IDEMPOTENCY_KEY]) == ("run-1", "run-1:req-1:1")
-    (listed,) = service.calls("GET", "/v2/sandboxes")
-    assert "workspace" not in unquote(listed.query.get("metadata", [""])[0]), "a find matches on the run alone"
-
-
-def test_the_create_environment_reaches_every_create_of_the_pool(provider) -> None:
-    provider.spent = {"run-1:req-1:1"}  # the first key is spent: the same attempt creates again with its next key
-    given = {"SOURCE_REPO": "https://source.invalid/repo.git", "SOURCE_SHA": "ab" * 20}
-    pool = _pool(provider, create_envs=given)
-    given["SOURCE_SHA"] = "changed after the pool was built"
-    _acquire(pool)
-    _acquire(pool, "req-2")
-    assert len(provider.calls) == 3
-    assert [call["envs"] for call in provider.calls] == [
-        {"SOURCE_REPO": given["SOURCE_REPO"], "SOURCE_SHA": "ab" * 20}
-    ] * 3
 
 
 def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot(provider) -> None:

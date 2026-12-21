@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 import pytest
+import yaml
 
 
 # ───────────────────────────────────────────────────────────────────────────── workspace builder
@@ -56,10 +57,7 @@ _VALIDATION_REPORTS: dict[str, str] = {
 
 
 def _write_manifest(workspace: Path, quantized_dir: Path) -> None:
-    """Write a minimal run_manifest.yaml. PyYAML required (skip otherwise)."""
-
-    pytest.importorskip("yaml")
-    import yaml
+    """Write a minimal run_manifest.yaml."""
 
     payload = {
         "version": "1",
@@ -101,7 +99,6 @@ class WorkspaceBuilder:
     include_eval_report: bool = True
     eval_report: dict[str, Any] | None = None
     eval_skipped_reason: str | None = None
-    last_phase: str | None = None
     blocked_md: str | None = None
     eval_gap_threshold: float | None = None
     model_analysis: bool = True
@@ -150,9 +147,6 @@ class WorkspaceBuilder:
 
         if self.eval_skipped_reason is not None:
             (ws / "eval_skipped.txt").write_text(self.eval_skipped_reason, encoding="utf-8")
-
-        if self.last_phase is not None:
-            (ws / "last_phase.txt").write_text(self.last_phase, encoding="utf-8")
 
         if self.blocked_md is not None:
             (ws / "blocked.md").write_text(self.blocked_md, encoding="utf-8")

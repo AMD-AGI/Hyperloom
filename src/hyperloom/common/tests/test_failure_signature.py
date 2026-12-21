@@ -5,9 +5,6 @@
 
 from __future__ import annotations
 
-import dataclasses
-import json
-
 import pytest
 
 from hyperloom.common.failure_signature import (
@@ -27,8 +24,6 @@ from hyperloom.common.failure_signature import (
     TOKENIZER_ERROR,
     UNKNOWN,
     UNSUPPORTED_DTYPE,
-    FailureSignature,
-    _extract_offending_file,
     classify_failure,
 )
 
@@ -39,7 +34,6 @@ from hyperloom.common.failure_signature import (
 def test_accuracy_below_floor_kind() -> None:
     sig = classify_failure("baseline accuracy did not meet floor: accuracy=0.12 floor=0.30 task=gsm8k")
     assert sig.kind == ACCURACY_BELOW_FLOOR
-    assert sig.bridge_layer == ""
 
 
 def test_generation_pathology_outranks_accuracy_below_floor() -> None:
@@ -49,7 +43,6 @@ def test_generation_pathology_outranks_accuracy_below_floor() -> None:
         "eval_generation_pathology: 128/128 sampled responses stopped at the 16384-token cap"
     )
     assert sig.kind == EVAL_GENERATION_PATHOLOGY
-    assert ACCURACY_BELOW_FLOOR in sig.secondary_kinds
 
 
 def test_eval_runtime_failure_kind() -> None:
@@ -66,18 +59,16 @@ def test_eval_crash_with_import_error_classifies_as_import_error() -> None:
 
 
 def test_missing_model_arch() -> None:
-    """Unsupported architecture message -> missing_model_arch + arch symbol."""
+    """Unsupported architecture message -> missing_model_arch, the excerpt naming the architecture."""
     log = "ValueError: Model architecture 'Glm5ForCausalLM' is not supported for now."
     sig = classify_failure(log)
     assert sig.kind == MISSING_MODEL_ARCH
-    assert sig.offending_symbol == "Glm5ForCausalLM"
-    assert sig.bridge_layer == "framework"
-    assert sig.confidence > 0.9
+    assert "Glm5ForCausalLM" in sig.raw_excerpt
     assert sig.is_actionable
 
 
 def test_missing_model_arch_transformers_unrecognized() -> None:
-    """Transformers 'does not recognize this architecture' (the DeepSeek-V4 brand-new-arch-on-old-stack signature, wrapped in a vLLM ModelConfig ValidationError) -> missing_model_arch with the model_type as symbol."""
+    """Transformers 'does not recognize this architecture' (the DeepSeek-V4 brand-new-arch-on-old-stack signature, wrapped in a vLLM ModelConfig ValidationError) -> missing_model_arch, the excerpt naming the model_type."""
     log = (
         "pydantic_core._pydantic_core.ValidationError: 1 validation error for ModelConfig\n"
         "  Value error, The checkpoint you are trying to load has model type "
@@ -85,17 +76,14 @@ def test_missing_model_arch_transformers_unrecognized() -> None:
     )
     sig = classify_failure(log)
     assert sig.kind == MISSING_MODEL_ARCH
-    assert sig.offending_symbol == "deepseek_v4"
-    assert sig.bridge_layer == "framework"
-    assert sig.confidence > 0.9
+    assert "deepseek_v4" in sig.raw_excerpt
     assert sig.is_actionable
 
 
 def test_hip_kernel_missing_no_binary() -> None:
-    """hipErrorNoBinaryForGpu -> hip_kernel_missing at the rocm_hip layer."""
+    """hipErrorNoBinaryForGpu -> hip_kernel_missing."""
     sig = classify_failure("RuntimeError: hipErrorNoBinaryForGpu: no kernel image is available")
     assert sig.kind == HIP_KERNEL_MISSING
-    assert sig.bridge_layer == "rocm_hip"
 
 
 def test_a_bare_no_binary_error_is_a_missing_kernel() -> None:
@@ -105,17 +93,17 @@ def test_a_bare_no_binary_error_is_a_missing_kernel() -> None:
 
 
 def test_hip_undefined_symbol_captured() -> None:
-    """undefined symbol is classified as a HIP kernel gap and the symbol captured."""
+    """undefined symbol is classified as a HIP kernel gap, the excerpt naming the symbol."""
     sig = classify_failure("ImportError: /x/_C.so: undefined symbol: _ZN4aiter8fmha_fwdEv")
     assert sig.kind == HIP_KERNEL_MISSING
-    assert sig.offending_symbol == "_ZN4aiter8fmha_fwdEv"
+    assert "_ZN4aiter8fmha_fwdEv" in sig.raw_excerpt
 
 
 def test_unsupported_dtype() -> None:
     """fp8 unsupported -> unsupported_dtype."""
     sig = classify_failure("RuntimeError: \"addmm\" not implemented for 'Float8_e4m3fn'")
     assert sig.kind == UNSUPPORTED_DTYPE
-    assert sig.offending_symbol == "Float8_e4m3fn"
+    assert "Float8_e4m3fn" in sig.raw_excerpt
 
 
 def test_shape_mismatch() -> None:
@@ -140,7 +128,6 @@ def test_missing_weight_not_initialized() -> None:
     sig = classify_failure(log)
     assert sig.kind == MISSING_WEIGHT
     assert sig.is_actionable
-    assert sig.bridge_layer == "framework"
 
 
 def test_missing_weight_state_dict_keys() -> None:
@@ -164,59 +151,34 @@ def test_not_implemented() -> None:
     """NotImplementedError -> not_implemented with the trailing message."""
     sig = classify_failure("NotImplementedError: sliding window attention on ROCm")
     assert sig.kind == NOT_IMPLEMENTED
-    assert "sliding window" in sig.offending_symbol
+    assert "sliding window" in sig.raw_excerpt
 
 
 def test_capability_disabled_supported_predicate() -> None:
     """A *_supported() predicate returning False -> capability_disabled."""
     sig = classify_failure("INFO: fp8_mfma_supported() returned False; using reference path")
     assert sig.kind == CAPABILITY_DISABLED
-    assert sig.offending_symbol == "fp8_mfma_supported"
+    assert "fp8_mfma_supported" in sig.raw_excerpt
 
 
 def test_import_error_module_not_found() -> None:
-    """ModuleNotFoundError -> import_error at the build layer with module name."""
+    """ModuleNotFoundError -> import_error, the excerpt naming the module."""
     sig = classify_failure("ModuleNotFoundError: No module named 'aiter.ops'")
     assert sig.kind == IMPORT_ERROR
-    assert sig.offending_symbol == "aiter.ops"
-    assert sig.bridge_layer == "build"
+    assert "aiter.ops" in sig.raw_excerpt
 
 
 def test_unknown_on_unrecognized() -> None:
-    """Text with no known signature -> unknown, not actionable, zero confidence."""
+    """Text with no known signature -> unknown, not actionable."""
     sig = classify_failure("everything is fine, server ready on port 30000")
     assert sig.kind == UNKNOWN
     assert not sig.is_actionable
-    assert sig.confidence == 0.0
 
 
 def test_empty_log_is_unknown() -> None:
     """Blank input -> unknown without raising."""
     assert classify_failure("").kind == UNKNOWN
     assert classify_failure("   \n  ").kind == UNKNOWN
-
-
-# --- offending-file extraction ---------------------------------------------
-
-
-def test_offending_file_from_last_traceback_frame() -> None:
-    """The last traceback frame (closest to raise) wins over earlier frames."""
-    log = (
-        "Traceback (most recent call last):\n"
-        '  File "/opt/vllm/entrypoint.py", line 10, in main\n'
-        '  File "/opt/vllm/model_executor/registry.py", line 88, in resolve\n'
-        "ValueError: Model architecture 'FooForCausalLM' is not supported"
-    )
-    sig = classify_failure(log)
-    assert sig.kind == MISSING_MODEL_ARCH
-    assert sig.offending_file == "/opt/vllm/model_executor/registry.py"
-
-
-def test_offending_file_from_inline_cpp_path() -> None:
-    """Compiler-style inline path is picked up when no traceback frame exists."""
-    sig = classify_failure("/opt/rocm/aiter/csrc/fmha.hip:210:5: error: no kernel image is available")
-    assert sig.kind == HIP_KERNEL_MISSING
-    assert sig.offending_file.endswith("fmha.hip")
 
 
 # --- rule ordering ---------------------------------------------------------
@@ -229,11 +191,8 @@ def test_hip_symbol_beats_import_error_ordering() -> None:
     assert sig.kind == HIP_KERNEL_MISSING
 
 
-# --- multi-signature (secondary_kinds) ------------------------------------
-
-
 def test_stacked_import_error_masking_hip_symbol() -> None:
-    """A stacked traceback (ImportError wrapping an undefined HIP symbol) keeps the actionable hip_kernel_missing as primary and surfaces import_error as a secondary kind rather than discarding it."""
+    """A stacked traceback (ImportError wrapping an undefined HIP symbol) classifies as the actionable hip_kernel_missing, not the import_error that wraps it."""
     log = (
         "Traceback (most recent call last):\n"
         '  File "/opt/vllm/_custom_ops.py", line 5, in <module>\n'
@@ -243,54 +202,6 @@ def test_stacked_import_error_masking_hip_symbol() -> None:
     )
     sig = classify_failure(log)
     assert sig.kind == HIP_KERNEL_MISSING
-    assert IMPORT_ERROR in sig.secondary_kinds
-    assert HIP_KERNEL_MISSING not in sig.secondary_kinds
-    assert sig.confidence > 0.85
-
-
-def test_single_signature_has_empty_secondary() -> None:
-    """A log matching exactly one rule reports no secondary kinds."""
-    sig = classify_failure("ModuleNotFoundError: No module named 'aiter.ops'")
-    assert sig.kind == IMPORT_ERROR
-    assert sig.secondary_kinds == ()
-
-
-def test_offending_file_prefers_frame_near_primary_hit() -> None:
-    """With two matching rules, the offending file is taken near the primary (earlier, more-specific) hit rather than the last frame overall."""
-    log = (
-        "Traceback (most recent call last):\n"
-        '  File "/opt/vllm/loader.py", line 3, in load\n'
-        "RuntimeError: hipErrorNoBinaryForGpu: no kernel image is available\n"
-        '  File "/opt/vllm/fallback.py", line 9, in retry\n'
-        "ImportError: cannot import name '_C'"
-    )
-    sig = classify_failure(log)
-    assert sig.kind == HIP_KERNEL_MISSING
-    assert sig.offending_file == "/opt/vllm/loader.py"
-
-
-# --- wire round-trip -------------------------------------------------------
-
-
-def test_signature_survives_the_task_table() -> None:
-    """A classified verdict crosses task params intact, so no downstream reader re-classifies a log."""
-    sig = dataclasses.replace(
-        classify_failure(
-            'Traceback (most recent call last):\n  File "/opt/vllm/registry.py", line 3, in resolve\n'
-            "ValueError: Model architecture 'Glm5ForCausalLM' is not supported"
-        ),
-        secondary_kinds=(IMPORT_ERROR,),
-    )
-    assert FailureSignature.from_dict(json.loads(json.dumps(sig.to_dict()))) == sig
-
-
-def test_a_payload_without_a_verdict_is_rejected() -> None:
-    """An absent verdict is not an unknown one; rendering it as unknown is what the round was dispatched past."""
-    with pytest.raises(TypeError, match="'kind'"):
-        FailureSignature.from_dict({})
-
-
-# --- New kinds: tokenizer_error, serve_flag, resource_constraint -----------
 
 
 def test_tokenizer_error_classified() -> None:
@@ -382,7 +293,6 @@ def test_a_hip_call_that_failed_while_running_is_not_a_missing_kernel(log: str) 
 
     assert sig.kind == HIP_RUNTIME_ERROR
     assert sig.kind != HIP_KERNEL_MISSING
-    assert sig.bridge_layer == "rocm_hip"
 
 
 #: The HIP runtime's queue abort when a kernel that is running faults, as it prints it to stderr before the process dies.
@@ -409,9 +319,7 @@ def test_an_hsa_queue_abort_is_a_gpu_fault_not_a_missing_kernel(log: str, status
     sig = classify_failure("INFO decode batch\n" + log + "Aborted (core dumped)\n")
 
     assert sig.kind == HIP_RUNTIME_ERROR
-    assert HIP_KERNEL_MISSING not in sig.secondary_kinds
-    assert sig.offending_symbol == status
-    assert sig.bridge_layer == "rocm_hip"
+    assert sig.raw_excerpt.startswith(status)
 
 
 @pytest.mark.parametrize(
@@ -427,7 +335,6 @@ def test_an_absent_kernel_stays_a_missing_kernel_beside_an_hsa_queue_abort(log: 
     assert classify_failure(log).kind == HIP_KERNEL_MISSING
     both = classify_failure(log + HSA_QUEUE_ABORT_LINE)
     assert both.kind == HIP_KERNEL_MISSING
-    assert HIP_RUNTIME_ERROR in both.secondary_kinds
 
 
 def test_an_absent_symbol_beside_a_runtime_error_stays_a_missing_kernel() -> None:
@@ -436,7 +343,6 @@ def test_an_absent_symbol_beside_a_runtime_error_stays_a_missing_kernel() -> Non
     )
 
     assert sig.kind == HIP_KERNEL_MISSING
-    assert HIP_RUNTIME_ERROR in sig.secondary_kinds
 
 
 def test_a_host_out_of_memory_is_still_not_a_kernel_budget() -> None:
@@ -486,29 +392,6 @@ def test_engine_capacity_is_a_resource_constraint_not_a_kernel_or_arch_gap() -> 
 def test_resource_constraint_no_kv_cache() -> None:
     sig = classify_failure("No GPU memory left for the KV cache. Please try enabling quantization")
     assert sig.kind == RESOURCE_CONSTRAINT
-
-
-# --- _extract_offending_file -----------------------------------------------
-
-
-def test_extract_offending_file_falls_back_to_last_traceback_frame() -> None:
-    """With no ``near`` offset, the last traceback ``File "..."`` frame wins."""
-    text = (
-        "Traceback (most recent call last):\n"
-        '  File "/opt/vllm/first.py", line 10, in boot\n'
-        '  File "/opt/vllm/last.py", line 42, in load_model\n'
-        "RuntimeError: boom"
-    )
-    assert _extract_offending_file(text) == "/opt/vllm/last.py"
-
-
-def test_failure_signature_to_dict_round_trips_fields() -> None:
-    """``FailureSignature.to_dict`` serializes all dataclass fields."""
-    sig = FailureSignature(kind=MISSING_MODEL_ARCH, confidence=0.9, offending_file="m.py")
-    d = sig.to_dict()
-    assert d["kind"] == MISSING_MODEL_ARCH
-    assert d["offending_file"] == "m.py"
-    assert d["confidence"] == 0.9
 
 
 @pytest.mark.parametrize(

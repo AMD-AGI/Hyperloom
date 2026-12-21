@@ -8,7 +8,7 @@ application verifies with the public key the platform reports for that sandbox. 
 key, so a process on the application side can produce a signature only for a key of its own, which fails against the
 public key taken from the sandbox information: :func:`verify` therefore never reads a key from the data it checks.
 
-``cryptography`` is an optional dependency (``hyperloom[hosted]`` or ``hyperloom[runner]``) and is imported on first use.
+``cryptography`` comes with ``hyperloom-inference_optimizer[llm]`` (or ``[runner]``) and is imported on first use.
 Errors never carry key material.
 """
 
@@ -26,7 +26,9 @@ if TYPE_CHECKING:
 SIGNATURE_BYTES = 64
 _ASCII = "ascii"
 FINGERPRINT_PREFIX = "sha256:"
-_INSTALL_HINT = "Ed25519 signing needs the 'cryptography' package: install hyperloom[hosted] (or hyperloom[runner])"
+_INSTALL_HINT = (
+    "Ed25519 signing needs the 'cryptography' package: install hyperloom-inference_optimizer[llm] (or [runner])"
+)
 
 
 class SigningError(Exception):

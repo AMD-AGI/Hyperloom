@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml, run_grid
 from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
 from hyperloom.rounds.workload.workload_envs import (
@@ -309,86 +309,22 @@ def _build(tmp_path: Path, base: Path, variant: GridVariant, stack: LaunchLayer 
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
 
 
-@pytest.mark.parametrize(
-    "variant",
-    [
-        pytest.param(
-            GridVariant("v", extra_server_args=_spec_config(num_speculative_tokens=5)), id="changes-the-draft"
-        ),
-        pytest.param(
-            GridVariant("v", extra_server_args="--max-num-seqs 64", args_mode="replace"), id="replace-drops-it"
-        ),
-        pytest.param(GridVariant("v", remove_args=["--speculative-config"]), id="removes-it"),
-    ],
-)
-def test_building_a_variant_refuses_a_change_to_the_inherited_synthetic_draft(tmp_path, variant):
-    base = _base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})
-    with pytest.raises(SpeculativeDecodingPinnedError):
-        _build(tmp_path, base, variant)
-
-
-def test_building_a_variant_keeps_other_knobs_open_on_a_synthetic_base(tmp_path):
-    base = _base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})
-    envs = _build(tmp_path, base, GridVariant("v", extra_server_args="--max-num-seqs 256"))
-    assert "--max-num-seqs 256" in envs["EXTRA_VLLM_ARGS"]
-    assert '"synthetic_acceptance_length":2.78' in envs["EXTRA_VLLM_ARGS"]
-
-
-def test_building_a_variant_pins_the_draft_a_replacing_stack_carries(tmp_path):
-    base = _base_yaml(tmp_path, "vllm", "", {})
-    stack = LaunchLayer(extra_server_args=VLLM_SYNTHETIC, args_mode="replace")
-    _build(tmp_path, base, GridVariant("ok", extra_server_args="--max-num-seqs 256", args_mode="replace"), stack)
-    with pytest.raises(SpeculativeDecodingPinnedError):
-        _build(
-            tmp_path,
-            base,
-            GridVariant("v", extra_server_args=_spec_config(synthetic_acceptance_length=3.0), args_mode="replace"),
-            stack,
-        )
-
-
-@pytest.mark.parametrize(
-    "variant",
-    [
-        pytest.param(GridVariant("v", unset_envs=["SGLANG_SIMULATE_ACC_LEN"]), id="unsets-acc-len"),
-        pytest.param(GridVariant("v", extra_server_args="--speculative-num-steps 3"), id="changes-steps"),
-    ],
-)
-def test_building_a_variant_refuses_a_change_to_the_simulated_acceptance_env(tmp_path, variant):
+def test_building_a_variant_refuses_an_unset_of_the_simulated_acceptance_env(tmp_path):
     base = _base_yaml(tmp_path, "sglang", SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV)
     with pytest.raises(SpeculativeDecodingPinnedError):
-        _build(tmp_path, base, variant)
+        _build(tmp_path, base, GridVariant("v", unset_envs=["SGLANG_SIMULATE_ACC_LEN"]))
 
 
-def test_building_a_variant_leaves_a_real_draft_base_open(tmp_path):
-    base = _base_yaml(tmp_path, "sglang", SGLANG_EAGLE, {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"})
-    envs = _build(tmp_path, base, GridVariant("v", extra_server_args="--speculative-num-steps 3"))
-    assert "--speculative-num-steps 3" in envs["EXTRA_SGLANG_ARGS"]
-    assert "--speculative-num-steps 5" not in envs["EXTRA_SGLANG_ARGS"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("candidate", "key"),
-    [
-        pytest.param(_spec_config(num_speculative_tokens=5), "num_speculative_tokens", id="draft-length"),
-        pytest.param(
-            "--speculative-config.enable_adaptive_verification true",
-            "enable_adaptive_verification",
-            id="adaptive-verification",
-        ),
-    ],
-)
-async def test_a_variant_touching_golden_fails_as_serve_flag_naming_the_key(tmp_path, monkeypatch, candidate, key):
+async def test_a_variant_the_build_refuses_fails_as_the_refusals_class(tmp_path, monkeypatch):
     monkeypatch.setattr(gr, "run_grid_suite_round", lambda *_a, **_k: pytest.fail("a refused variant was launched"))
-    results = await run_grid(
-        grid=[GridVariant("touches-golden", extra_server_args=candidate)],
+    result = await run_grid(
+        variant=GridVariant("unsets-acc-len", unset_envs=["SGLANG_SIMULATE_ACC_LEN"]),
         output_root=tmp_path / "out",
-        recipe=GridRecipe(base_yaml_path=_base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})),
+        recipe=GridRecipe(base_yaml_path=_base_yaml(tmp_path, "sglang", SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV)),
     )
-    assert [(r.status, r.error_class) for r in results] == [("failed", SERVE_FLAG)]
-    assert f"{SERVE_FLAG}: golden-owned --speculative-config.{key}" in results[0].error
-    assert not results[0].launch_evidence
+    assert (result.status, result.error_class) == ("failed", SERVE_FLAG)
+    assert f"{SERVE_FLAG}: golden-owned SGLANG_SIMULATE_ACC_LEN" in result.error
+    assert not result.launch_evidence
 
 
 def _native_receipt(config: Path, argv: list[str], env: dict[str, str | None]) -> dict:
@@ -454,27 +390,14 @@ def _build_native(tmp_path: Path, config: Path, variant: GridVariant, stack: Lau
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
 
 
-def test_building_a_native_variant_keeps_other_knobs_open(tmp_path):
-    config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, SGLANG_SYNTHETIC_ENV)
-    launch = _build_native(tmp_path, config, GridVariant("v", extra_server_args="--mem-fraction-static 0.85"))
-    assert launch["append_args"] == ["--mem-fraction-static", "0.85"]
-
-
-def test_a_variable_the_recipe_cleared_is_not_a_setting_it_pinned(tmp_path):
-    """A ``None`` in the receipt records a name the launch cleared, so this recipe verifies a real draft."""
-    config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, {"SGLANG_SIMULATE_ACC_LEN": None})
-    launch = _build_native(tmp_path, config, GridVariant("v", extra_server_args="--speculative-num-draft-tokens 6"))
-    assert launch["append_args"] == ["--speculative-num-draft-tokens", "6"]
-
-
 def test_building_a_native_variant_pins_the_draft_the_accepted_stack_carries(tmp_path):
     """The session's own accepted layer is what the pin is measured against, not a candidate to refuse."""
     config = _native_recipe(tmp_path)
     stack = LaunchLayer(extra_server_args=SGLANG_EAGLE, extra_envs=SGLANG_SYNTHETIC_ENV)
-    launch = _build_native(tmp_path, config, GridVariant("ok", extra_server_args="--mem-fraction-static 0.85"), stack)
+    launch = _build_native(tmp_path, config, GridVariant("ok"), stack)
     assert "--speculative-num-steps" in launch["append_args"]
     with pytest.raises(SpeculativeDecodingPinnedError):
-        _build_native(tmp_path, config, GridVariant("v", extra_server_args="--speculative-num-steps 3"), stack)
+        _build_native(tmp_path, config, GridVariant("v", unset_envs=["SGLANG_SIMULATE_ACC_LEN"]), stack)
 
 
 def test_resolving_the_session_launch_may_restate_the_recipes_draft(tmp_path):

@@ -12,7 +12,7 @@ output tokens per request, so output-only grading optimises about 1% of the
 token budget, and a variant can lift decode tok/s while degrading user-perceived
 latency with no visible cost.
 
-An AgentX workload (`--workload agentx`, the default when `HYPERLOOM_AGENTX=1`; the
+An AgentX workload (`--workload agentx`; the
 session writes its workload YAML from the flags) adopts the 2-D grading shape InferenceX uses. Upstream
 sweeps a concurrency ladder, keeps TTFT / ITL / TPOT percentiles separately, and
 publishes a Pareto frontier with E2E normalised interactivity as the x-axis
@@ -95,7 +95,7 @@ output-throughput grading.
 
 ## MLPerf agentic backend
 
-`HYPERLOOM_AGENTIC_BACKEND=mlperf` (with `HYPERLOOM_AGENTX=1`) swaps the
+`HYPERLOOM_AGENTIC_BACKEND=mlperf` (with `--workload agentx`) swaps the
 AgentX client for the MLCommons `inference-endpoint` harness
 (`utility/run_agentic.sh`), replaying `agentic_combined_v6` trajectories instead
 of aiperf Weka traces. Each round runs on inference_suite: it serves the
@@ -126,7 +126,7 @@ harness requests, on the round's `PORT`, which the harness is given.
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_AGENTIC_BACKEND` | — | `mlperf` selects the separate MLPerf client together with `HYPERLOOM_AGENTX=1`; `inferencex` or unset does not, and any other value is refused. Otherwise `HYPERLOOM_AGENTX=1` selects native AgentX; an explicit AgentX YAML also selects it. |
+| `HYPERLOOM_AGENTIC_BACKEND` | — | `mlperf` selects the separate MLPerf client for an AgentX workload; `inferencex` or unset does not, and any other value is refused. Otherwise an AgentX workload runs native AgentX. |
 | `MLPERF_ENDPOINTS_DIR` | `/opt/mlperf-endpoints` | Checkout of `mlcommons/endpoints` holding `utility/run_agentic.sh`. Checked at preflight. |
 | `AGENTIC_DATASET_PATH` | — (required) | Path to `agentic_combined_v6.jsonl`. Checked at preflight; its stem is recorded as the corpus. |
 | `MLPERF_TOKENIZER_DIR` | — (required) | Kimi-K3 fast-tokenizer directory the harness counts tokens with. Checked at preflight. |
@@ -140,7 +140,7 @@ defaults to `trajectories × 26 s × 2 + 1800 s` (26 s per trajectory measured o
 8×MI355X at concurrency 16, doubled for a cold first round, plus boot), and never
 below the stock 7800 s: about 9600 s for smoke and 33,700 s for `full`.
 
-With `HYPERLOOM_AGENTX=1`, Hyperloom generates and archives the AgentX workload YAML
+With `--workload agentx`, Hyperloom generates and archives the AgentX workload YAML
 from its ordinary workload flags. `--docker-image` supplies an explicit serving
 image identity, required for custom models.
 

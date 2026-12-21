@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A lease on the local backend: cards out of the measurement pool and a directory of their own.
+"""A lease of this machine's cards: cards out of the measurement pool and a directory of their own.
 
 An autonomous branch runs its own agent, which serves its own models on cards of its own; a tool job (``knob_tune``)
 times on a card of its own. The lease takes those cards from the provider's :class:`~hyperloom.sandbox.gpu_pool.GpuPool`,
 the pool every measurement sandbox takes its cards from, so a test never runs on a leased card and a leased card is never
 measured on, whoever holds it. The cards are promised from the moment the request is checked, while it waits for running
 tests to give some back, so the toolbox starts no test the cards would not run. The lease owns only the cards and the
-directory: there is no PID namespace on this backend, and confining the agent's processes is its sandbox wrapper's job.
+directory: there is no PID namespace here, and confining the agent's processes is its sandbox wrapper's job.
 
 A lease's cards go back only once nothing is listed on them. The holder's processes are stopped before the release, but
 the kernel lists the memory of a process that ended until the driver has freed it, and a card handed out before that is
@@ -55,7 +55,6 @@ __all__ = [
     "CardDrain",
     "LEASE_WAIT_SECONDS",
     "lease_wait",
-    "refuse_unfit_cards",
 ]
 
 logger = logging.getLogger(__name__)
@@ -192,7 +191,7 @@ class BranchLeases:
                 :class:`~hyperloom.toolbox.lease_ledger.LeaseLedger`); the cards go back.
         """
 
-        wait = lease_wait(wait_sec, LEASE_WAIT_SECONDS)
+        wait = lease_wait(wait_sec)
         shared = self._promise(holder, cards, charge)
         gpu_ids: tuple[int, ...] = ()
         try:
@@ -393,24 +392,23 @@ class BranchLeases:
         self.on_release()
 
 
-def lease_wait(wait_sec: float | None, default: float) -> float:
-    """How long a lease waits for cards: ``default`` for ``None``, else ``wait_sec``, where ``0`` waits not at all.
-
-    Every backend's lease takes the wait the same way, so a caller reads one meaning of it.
+def lease_wait(wait_sec: float | None) -> float:
+    """How long a lease waits for cards: :data:`LEASE_WAIT_SECONDS` for ``None``, else ``wait_sec``, where ``0`` waits
+    not at all.
 
     Raises:
         RequestRejected: ``invalid_request`` for a negative wait or one that is not a finite number.
     """
 
     if wait_sec is None:
-        return default
+        return LEASE_WAIT_SECONDS
     if not math.isfinite(wait_sec) or wait_sec < 0:
         raise RequestRejected(f"wait_sec is a finite number of seconds, not negative: {wait_sec}")
     return float(wait_sec)
 
 
 def refuse_unfit_cards(cards: int, measuring: int, cards_per_test: int) -> None:
-    """The refusals every backend's lease shares: ``measuring`` is the cards tests can run on now.
+    """The refusals of a lease of ``cards`` cards: ``measuring`` is the cards tests can run on now.
 
     Raises:
         RequestRejected: ``invalid_request`` for fewer than one card, ``lease_leaves_no_measurement`` when fewer than

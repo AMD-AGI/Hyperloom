@@ -51,9 +51,7 @@ from hyperloom.toolbox.toolbox import RealToolbox
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.tests.fake import FakeToolbox
-from hyperloom.toolbox.hosted_leases import HostedBranchLeases
-from hyperloom.toolbox.hosted_toolbox import HostedToolbox
-from hyperloom.toolbox.leased_toolbox import LeasedToolbox, LeaseBook
+from hyperloom.toolbox.leased_toolbox import LeasedToolbox
 
 #: Every code a refusal may carry.
 _CODES = {code.value for code in RejectionCode}
@@ -97,6 +95,8 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         **branches: str,
     ) -> Any:
         session = tmp_path / f"session-{len(made)}"
+        if share is not None:
+            monkeypatch.setenv(local_hosted.SHARE_CARDS_ENV, "1" if share else "0")
         freeze_session_base(session)
         points = {
             branch: point_yaml(session, f"{branch}.yaml", tp=tp, **_behaviour(behaviour))
@@ -114,7 +114,6 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                 card_holders=card_holders,
                 card_guard=card_guard,
                 card_memory=card_memory,
-                share_cards=share,
             ),
         )
         made.append(toolbox)
@@ -367,12 +366,9 @@ async def test_only_a_single_usable_card_at_tp_one_can_share(
         await box.lease_branch_sandbox("agent", cards, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
 
 
-async def test_the_environment_opts_in_where_the_options_say_nothing(
-    local: Make, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_environment_opts_in(local: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(local_hosted.SHARE_CARDS_ENV, "1")
     assert (await local(cards=1, share=None)).lease_shares()
-    assert not (await local(cards=1, share=False)).lease_shares(), "the option wins over the environment"
 
 
 @pytest.mark.parametrize(("cards", "tp"), [(1, 1), (8, 8)])
@@ -591,7 +587,8 @@ async def test_a_wait_that_is_not_a_number_of_seconds_is_refused_before_anything
 
 @pytest.mark.parametrize("wait", [None, 0, 0.0, 12.5])
 def test_the_wait_a_lease_takes_is_the_default_for_none_and_the_given_number_otherwise(wait: float | None) -> None:
-    assert branch_leases.lease_wait(wait, 99.0) == (99.0 if wait is None else wait)
+    expected = branch_leases.LEASE_WAIT_SECONDS if wait is None else wait
+    assert branch_leases.lease_wait(wait) == expected
 
 
 # -- a card some process holds is not leased ---------------------------------------------------------------------------
@@ -684,11 +681,8 @@ _LEASES = (
     RealToolbox.lease_branch_sandbox,
     LeasedToolbox.lease_branch_sandbox,
     LocalHostedToolbox.lease_branch_sandbox,
-    HostedToolbox.lease_branch_sandbox,
     FakeToolbox.lease_branch_sandbox,
-    LeaseBook.lease,
     BranchLeases.lease,
-    HostedBranchLeases.lease,
 )
 
 

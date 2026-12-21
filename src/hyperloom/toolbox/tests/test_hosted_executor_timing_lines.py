@@ -5,7 +5,7 @@
 
 The executor is the real one over the hosted backend and the local sandbox provider; the server log the sandbox's rounds
 leave in the landed output holds llama-server's timing lines. What is read from the result is what the blackboard stored
-and what ``test_result`` shows.
+and what ``wait_test`` shows.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ async def test_a_test_of_a_checkout_built_server_carries_the_last_timing_lines_o
     assert outcome.validity is Validity.SUCCEEDED
     for result in (stored, outcome):
         assert result.timing_lines == (f"{ROUND_LOG}: {EVAL}", f"{ROUND_LOG}: {DRAFT}")
-    assert jsonable(stored)["timing_lines"] == [f"{ROUND_LOG}: {EVAL}", f"{ROUND_LOG}: {DRAFT}"], "test_result shows"
+    assert jsonable(stored)["timing_lines"] == [f"{ROUND_LOG}: {EVAL}", f"{ROUND_LOG}: {DRAFT}"], "wait_test shows"
 
 
 def test_each_log_s_lines_are_led_by_its_path_and_a_line_another_log_copied_is_shown_once(tmp_path: Path) -> None:

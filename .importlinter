@@ -28,7 +28,6 @@
 root_packages =
     hyperloom
     hyperloom_common
-    hyperloom_kb
     kernelforge
     inference_suite
 include_external_packages = False
@@ -49,12 +48,12 @@ layers =
     hyperloom.toolbox
     hyperloom.blackboard
     hyperloom.measure | hyperloom.rulegate
-    hyperloom.build_runtime | hyperloom.hosted
+    hyperloom.build_runtime | hyperloom.mcp
     hyperloom.host_setup | hyperloom.sandbox
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -86,7 +85,6 @@ type = forbidden
 source_modules = hyperloom_common
 forbidden_modules =
     hyperloom
-    hyperloom_kb
     kernelforge
     inference_suite
 ignore_imports =
@@ -204,7 +202,7 @@ unmatched_ignore_imports_alerting = none
 
 
 [importlinter:contract:kf-entry-protected]
-name = only hyperloom.cli and hyperloom.hosted import kernelforge
+name = only hyperloom.cli and hyperloom.mcp import kernelforge
 type = forbidden
 # Every other hyperloom package, listed: a new top-level package is added here.
 source_modules =
@@ -227,7 +225,6 @@ source_modules =
     hyperloom.roofline
     hyperloom.trace_analysis
     hyperloom.recipe_kb
-    hyperloom.experience_kb_service
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -276,7 +273,6 @@ type = forbidden
 source_modules = inference_suite
 forbidden_modules =
     hyperloom
-    hyperloom_kb
     kernelforge
 ignore_imports =
     inference_suite.tests.** -> **

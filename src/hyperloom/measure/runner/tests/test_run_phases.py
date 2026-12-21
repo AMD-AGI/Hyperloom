@@ -60,49 +60,6 @@ def test_the_signed_result_states_the_runners_phases_in_order_with_the_backends_
     assert all(a.started_at + a.seconds <= b.started_at + 1e-6 for a, b in zip(timing.phases, timing.phases[1:]))
 
 
-def test_the_start_up_script_and_the_interpreters_start_are_the_first_phases_of_the_run(
-    tmp_path, env, ok_backend
-) -> None:
-    now = time.time()
-    env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = f"{now - 30.0:.6f}"
-    env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = f"{now - 2.0:.6f}"
-
-    assert _go(tmp_path, env, _sheet()) == 0
-
-    first, second, third, *_ = _timing(tmp_path).phases
-    assert (first.name, second.name, third.name) == ("bootstrap", "runner_start", "sheet_wait")
-    assert (first.seconds, second.seconds) == (pytest.approx(28.0, abs=1e-3), pytest.approx(2.0, abs=1.0))
-    assert first.started_at + first.seconds == pytest.approx(second.started_at, abs=1e-3), (
-        "the script ends where it said"
-    )
-    assert second.started_at + second.seconds == pytest.approx(third.started_at, abs=1e-3), "the runner starts the wait"
-
-
-def test_a_script_that_said_when_it_began_but_not_when_it_ended_is_one_phase_up_to_the_runner(
-    tmp_path, env, ok_backend
-) -> None:
-    env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = f"{time.time() - 30.0:.6f}"
-    env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = ""
-
-    assert _go(tmp_path, env, _sheet()) == 0
-
-    first, second, *_ = _timing(tmp_path).phases
-    assert (first.name, second.name) == ("bootstrap", "sheet_wait") and first.seconds == pytest.approx(30.0, abs=1.0)
-
-
-@pytest.mark.parametrize("said", [None, "", "not a time", "%N", "nan", "inf", "-5", "99999999999.0"])
-def test_a_start_time_that_is_not_one_the_runner_could_have_started_after_is_no_phase(
-    tmp_path, env, ok_backend, said
-) -> None:
-    if said is not None:
-        env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = said
-        env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = said
-
-    assert _go(tmp_path, env, _sheet()) == 0
-
-    assert not {"bootstrap", "runner_start"} & {p.name for p in _timing(tmp_path).phases}
-
-
 def test_a_test_that_failed_is_a_signed_result_with_the_phases_up_to_its_failure(tmp_path, env, monkeypatch) -> None:
     def failing_boot(call: TestCall) -> TestOutcome:
         call.phases.begin("server_boot", point=0)
@@ -130,3 +87,9 @@ def test_a_test_that_timed_out_is_a_signed_timeout_with_the_phases_up_to_it(tmp_
     manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
     assert manifest.outcome.timed_out
     assert [p.name for p in manifest.timing.phases][-2:] == ["server_boot", "result_signing"]
+
+
+def test_the_wait_for_the_sheet_is_the_first_phase_of_the_run(tmp_path, env, ok_backend) -> None:
+    assert _go(tmp_path, env, _sheet()) == 0
+
+    assert _timing(tmp_path).phases[0].name == "sheet_wait"

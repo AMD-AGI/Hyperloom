@@ -172,17 +172,6 @@ async def test_an_unclear_failure_is_rerun_on_another_node_and_one_that_did_not_
     assert [(a.node, a.failure and a.failure.value) for a in record.result.attempts] == [("n1", "infra"), ("n2", None)]
     assert executor.jobs[1].avoid_nodes == ("n1",) and executor.jobs[1].attempt == 2
     assert await rig.blackboard.quarantined() == ()
-    assert rig.toolbox.quarantined == frozenset()
-
-
-async def test_a_second_unclear_failure_that_did_not_reproduce_quarantines_its_node(tmp_path: Path) -> None:
-    unclear_then_ok = [lambda j: failed(j, FailureClass.UNCLEAR, "n1"), lambda j: ok(j, "n2")]
-    executor = ScriptedExecutor(unclear_then_ok * 2)
-    rig = build(tmp_path, executor=executor)
-    for flag in ("--a", "--b"):
-        await rig.submit_drain(req(server_args=flag))
-    assert [event.node for event in await rig.blackboard.quarantined()] == ["n1"]
-    assert rig.toolbox.quarantined == {"n1"}
 
 
 async def test_unclear_failures_that_did_not_reproduce_on_different_nodes_quarantine_none(tmp_path: Path) -> None:
@@ -195,13 +184,6 @@ async def test_unclear_failures_that_did_not_reproduce_on_different_nodes_quaran
         await rig.submit_drain(req(branch))
     assert [job.attempt for job in executor.jobs] == [1, 2, 1, 2]
     assert await rig.blackboard.quarantined() == ()
-
-
-async def test_an_infrastructure_failure_quarantines_its_node_at_once(tmp_path: Path) -> None:
-    executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "n1"), lambda j: ok(j, "n2")])
-    rig = build(tmp_path, executor=executor)
-    await rig.submit_drain(req())
-    assert [event.node for event in await rig.blackboard.quarantined()] == ["n1"]
 
 
 async def test_an_unclear_failure_that_repeats_is_the_candidates_failure(tmp_path: Path) -> None:
@@ -238,7 +220,6 @@ async def test_infra_failures_retry_up_to_the_limit_then_measurement_failed_is_s
     assert record.result is not None and record.result.validity is Validity.MEASUREMENT_FAILED
     assert record.withdrawn_at is None and request_id not in rig.blackboard._state().withdrawals
     assert rig.toolbox._log.get(request_id).settled  # type: ignore[union-attr]
-    assert {event.node for event in await rig.blackboard.quarantined()} == {"n1", "n2", "n3", "n4"}
 
 
 @pytest.mark.parametrize(
@@ -278,20 +259,18 @@ async def test_infra_retries_wait_their_backoff_only_when_not_the_node_s_and_nev
 
 
 @pytest.mark.parametrize(
-    "branch, deadline_in, end_in, waits",
+    "branch, deadline_in, waits",
     [
-        (INTEGRATION_BRANCH, None, None, [60.0, 120.0, 240.0]),
-        (INTEGRATION_BRANCH, None, 100.0, [60.0, 40.0]),
-        ("b1", 300.0, 100.0, [60.0, 40.0]),
-        ("b1", 100.0, 300.0, [60.0, 40.0]),
+        (INTEGRATION_BRANCH, None, [60.0, 120.0, 240.0]),
+        ("b1", 100.0, [60.0, 40.0]),
     ],
-    ids=["integration_no_end", "integration_tests_end", "tests_end_first", "branch_deadline_first"],
+    ids=["integration_no_end", "branch_deadline"],
 )
-async def test_infra_retries_never_wait_past_the_time_every_test_must_have_ended(
-    tmp_path: Path, branch: str, deadline_in: float | None, end_in: float | None, waits: list[float]
+async def test_infra_retries_never_wait_past_the_branch_s_exploration_end(
+    tmp_path: Path, branch: str, deadline_in: float | None, waits: list[float]
 ) -> None:
-    """FINAL's validation runs on the integration branch, which has no exploration end: a grant's end (``tests_end_by``)
-    is what keeps its retries from waiting past the time a last attempt can still run."""
+    """A branch's retries never wait past the time a last attempt can still run before its exploration ends; FINAL's
+    validation on the integration branch has no such end."""
     from hyperloom.measure.failures import FOREIGN_PROCESS_ON_CARD
     from hyperloom.blackboard.tests.factories import FakeClock
     from hyperloom.toolbox.attempts import INFRA_BACKOFF_SECONDS
@@ -312,7 +291,6 @@ async def test_infra_retries_never_wait_past_the_time_every_test_must_have_ended
         policy=QueuePolicy(branch_deadline=deadline),
         infra_backoff=INFRA_BACKOFF_SECONDS,
         sleep=sleep,
-        tests_end_by=None if end_in is None else clock.now + end_in,
     )
     await rig.toolbox.submit_test(
         req(branch, purpose=Purpose.FINAL if branch == INTEGRATION_BRANCH else Purpose.EXPLORE)
@@ -382,16 +360,6 @@ async def test_on_a_single_node_avoiding_it_still_runs_there_and_marks_same_node
     assert outcome["result"]["sandbox"]["same_node"] is True  # type: ignore[index]
     first_outcome = rig.toolbox._log.get(first).outcome  # type: ignore[union-attr]
     assert first_outcome["result"]["sandbox"]["same_node"] is False  # type: ignore[index]
-
-
-async def test_a_quarantined_node_is_passed_to_every_later_test_as_avoided(tmp_path: Path) -> None:
-    executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "bad"), lambda j: ok(j, "good")])
-    rig = build(tmp_path, executor=executor)
-    await rig.submit_drain(req(server_args="--a"))
-    executor.script = [lambda j: ok(j, "good")]
-    await rig.submit_drain(req(server_args="--b"))
-    assert executor.jobs[-1].avoid_nodes == ("bad",)
-    assert rig.toolbox.quarantined == {"bad"}
 
 
 async def test_the_priority_is_handed_to_the_executor(tmp_path: Path) -> None:

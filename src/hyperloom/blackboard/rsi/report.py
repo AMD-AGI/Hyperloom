@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Markdown for the RSI study reports: a table, and numbers that may be missing."""
+"""Markdown for the RSI reports CLOSE writes: a table, and the mark of a missing value."""
 
 from __future__ import annotations
 
@@ -19,16 +19,4 @@ def table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]
     return [line(headers), line(["---"] * len(headers)), *(line(row) for row in rows)]
 
 
-def number(value: float | None, digits: int = 2) -> str:
-    """``value`` with ``digits`` decimals; :data:`NOT_AVAILABLE` when there is none."""
-
-    return NOT_AVAILABLE if value is None else f"{value:.{digits}f}"
-
-
-def share(part: int, whole: int) -> str:
-    """``part`` of ``whole`` as a percentage with both counts; :data:`NOT_AVAILABLE` of nothing."""
-
-    return NOT_AVAILABLE if whole == 0 else f"{part / whole:.0%} ({part}/{whole})"
-
-
-__all__ = ["NOT_AVAILABLE", "number", "share", "table"]
+__all__ = ["NOT_AVAILABLE", "table"]

@@ -1,19 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the direction families (:mod:`blackboard.families`) of past sessions came to, and whether that tells tests apart.
+"""What the direction families (:mod:`blackboard.families`) of past sessions came to.
 
 :func:`family_stats` adds up the families' outcomes over archived sessions: a session of the same model type counts in
 full, another half, one on another framework version half again, and half again for every :data:`AGE_SESSIONS`
 archived sessions newer than it; each family's evidence is capped at :data:`MAX_TRIALS` tests, so no rate is ever read
-as certain. A family's commit odds (:meth:`FamilyStat.odds`) start at
-its layer's base rate (:data:`BASE_RATES`), worth :data:`PRIOR_TRIALS` tests: a family tried once, with one commit,
-reads 0.39 at the source layer, not 1.0.
+as certain. A family's commit odds on the menu (:class:`~.menu.FamilyOdds`) start at its layer's base rate
+(:data:`BASE_RATES`), worth :data:`PRIOR_TRIALS` tests: a family tried once, with one commit, reads 0.39 at the source
+layer, not 1.0.
 
-:func:`discrimination` is the menu's offline check: leaving each session out, how well the families' commit odds tell
-its tests that committed from the rest, beside the layers' base rates alone. An archived direction keeps the family
-CLOSE classified from its change; an older one, or one whose mechanism this version does not know, is classified from
-its words.
+An archived direction keeps the family CLOSE classified from its change; an older one, or one whose mechanism this
+version does not know, is classified from its words.
 """
 
 from __future__ import annotations
@@ -27,7 +25,6 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.blackboard.families import Family, family_of
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeDirection
 from hyperloom.blackboard.rsi.history import OTHER_MODEL_WEIGHT
-from hyperloom.blackboard.rsi.report import table
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 
 #: The families' commit odds before any evidence: the base rate of their layer.
@@ -48,10 +45,6 @@ OTHER_VERSION_WEIGHT = OTHER_MODEL_WEIGHT
 #: What a session's evidence keeps for every :data:`AGE_SESSIONS` archived sessions newer than it.
 AGE_WEIGHT = OTHER_MODEL_WEIGHT
 AGE_SESSIONS = 5
-#: What a tie between a committing test and another counts for in the area under the curve.
-_TIE = 0.5
-#: How many families a report lists.
-REPORT_ROWS = 20
 
 
 def direction_family(direction: TreeDirection) -> Family:
@@ -74,22 +67,11 @@ class FamilyStat:
     commits: float = 0.0
     gains: tuple[float, ...] = ()
 
-    def odds(self, layer: IntentLayer | None) -> float:
-        """The family's commit odds: its evidence over the base rate of ``layer``, worth :data:`PRIOR_TRIALS`
-        tests."""
-
-        return (self.commits + base_rate(layer) * PRIOR_TRIALS) / (self.tests + PRIOR_TRIALS)
-
     @property
     def barren(self) -> bool:
         """Whether the family was tried :data:`BARREN_TRIALS` times or more and never committed."""
 
         return self.tests >= BARREN_TRIALS and not self.commits
-
-    @property
-    def typical_gain(self) -> float | None:
-        ordered = sorted(self.gains)
-        return ordered[len(ordered) // 2] if ordered else None
 
 
 def _weight(tree: SearchTree, like: TaskConditions | None, newer: int) -> float:
@@ -130,88 +112,6 @@ def family_stats(trees: Sequence[SearchTree], like: TaskConditions | None = None
     return found
 
 
-@dataclass(frozen=True)
-class Discrimination:
-    """How well commit odds tell the tests that committed from the rest, leaving each session out: the area under
-    the curve of the families' odds and of the layers' base rates alone, 0.5 being chance, over ``tests`` tests."""
-
-    family_auc: float | None
-    layer_auc: float | None
-    tests: int
-    commits: int
-
-    def render(self) -> str:
-        def shown(value: float | None) -> str:
-            return "n/a" if value is None else f"{value:.3f}"
-
-        return (
-            f"Over {self.tests} archived tests, {self.commits} of them committing, leaving each session out: the "
-            f"families' commit odds tell them apart with an AUC of {shown(self.family_auc)}, the layers' base rates "
-            f"alone {shown(self.layer_auc)} (0.5 is chance)."
-        )
-
-
-def _auc(scored: Sequence[tuple[float, bool]]) -> float | None:
-    """The chance a committing test scores above one that did not, ties counting half; ``None`` without both."""
-
-    hits = [score for score, committed in scored if committed]
-    misses = [score for score, committed in scored if not committed]
-    if not hits or not misses:
-        return None
-    above = sum(1.0 if hit > miss else _TIE if hit == miss else 0.0 for hit in hits for miss in misses)
-    return above / (len(hits) * len(misses))
-
-
-def discrimination(trees: Sequence[SearchTree]) -> Discrimination:
-    """The menu's offline check over ``trees``: every test scored by its family's odds from the other sessions."""
-
-    by_family: list[tuple[float, bool]] = []
-    by_layer: list[tuple[float, bool]] = []
-    for tree in trees:
-        stats = family_stats([other for other in trees if other.session_id != tree.session_id], like=tree.task)
-        for branch in tree.branches:
-            if not branch.steered:
-                continue
-            for direction in branch.directions:
-                odds = stats.get(direction_family(direction), FamilyStat()).odds(direction.layer)
-                for index in range(direction.tests):
-                    committed = index < direction.commits
-                    by_family.append((odds, committed))
-                    by_layer.append((base_rate(direction.layer), committed))
-    commits = sum(1 for _, committed in by_family if committed)
-    return Discrimination(_auc(by_family), _auc(by_layer), len(by_family), commits)
-
-
-@dataclass(frozen=True)
-class FamilyReport:
-    """The offline check and the families with the most evidence, each with its tests, commits and odds."""
-
-    check: Discrimination
-    rows: tuple[tuple[Family, FamilyStat], ...]
-
-    def render(self) -> str:
-        rows = [
-            (
-                family.label,
-                f"{stat.tests:.1f}",
-                f"{stat.commits:.1f}",
-                f"{stat.odds(family.layer):.2f}",
-                "n/a" if stat.typical_gain is None else f"{stat.typical_gain:+.2f}",
-            )
-            for family, stat in self.rows
-        ]
-        headers = ("family", "tests", "commits", "commit odds", "typical best gain %")
-        return "\n".join([self.check.render(), "", *table(headers, rows)])
-
-
-def family_report(trees: Sequence[SearchTree]) -> FamilyReport:
-    """The offline check over ``trees`` and their :data:`REPORT_ROWS` families with the most tests, before the cap."""
-
-    stats = family_stats(trees)
-    ranked = sorted(stats.items(), key=lambda item: (-item[1].tests, item[0].label))
-    return FamilyReport(discrimination(trees), tuple(ranked[:REPORT_ROWS]))
-
-
 __all__ = [
     "AGE_SESSIONS",
     "AGE_WEIGHT",
@@ -220,13 +120,8 @@ __all__ = [
     "MAX_TRIALS",
     "OTHER_VERSION_WEIGHT",
     "PRIOR_TRIALS",
-    "REPORT_ROWS",
-    "Discrimination",
-    "FamilyReport",
     "FamilyStat",
     "base_rate",
     "direction_family",
-    "discrimination",
-    "family_report",
     "family_stats",
 ]

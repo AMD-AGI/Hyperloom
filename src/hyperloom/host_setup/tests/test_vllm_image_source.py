@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 
-from hyperloom.host_setup import INSTALL_SCRIPT
+from hyperloom.host_setup import ASSETS_DIR
 from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _isolate_session_layout_env,
     _kfd_nodes_in_pci_order,
@@ -21,7 +21,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
 )
 
 
-_INSTALL = INSTALL_SCRIPT
+_INSTALL = ASSETS_DIR / "install.sh"
 
 
 _COMMIT = "f46a9dfe2c5f57bebbd29556cbbb25eabd874226"

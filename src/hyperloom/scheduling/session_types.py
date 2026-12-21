@@ -5,13 +5,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from hyperloom.recipe_kb.client import RemoteRecipeClient
-from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.llm import Completion
-from hyperloom.rulegate.critic import FixReviewer
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.close import CloseReport
 from hyperloom.scheduling.final import FinalChoice
@@ -59,17 +56,11 @@ class SessionHost:
 class SessionServices:
     """What the session calls out to besides its peers: the completions the judge and the patch resolver ask, the
     Recipe KB PRELUDE reads the warm-start leads from and CLOSE writes the final recipe back to (``None`` when none is
-    configured), what builds the critic the rule gate asks whether a proven correctness fix matters under the
-    workload, on the scheduler's blackboard handle its spend is recorded through, and the completion CLOSE asks to change
-    the scheduling playbook and to curate the RSI lesson pool, with ``author_model`` the model it runs on;
-    ``resolver_model`` is the model the patch resolver runs on, which every patch it writes names."""
+    configured); ``resolver_model`` is the model the patch resolver runs on, which every patch it writes names."""
 
     judge_completion: Completion
     resolver_completion: Completion
     recipe_kb: RemoteRecipeClient | None
-    critic: Callable[[UsageSink], FixReviewer]
-    author_completion: Completion
-    author_model: str
     resolver_model: str
 
 

@@ -4,8 +4,8 @@
 """The local sandbox provider: every sandbox is a temporary directory on this machine.
 
 Used for development, CI and local multi-branch runs. It speaks
-the same socket as a hosted provider (:mod:`hyperloom.sandbox.socket`), with
-the same sealed policy, the same ``agent-sandbox.io/`` metadata and one process group
+the sandbox socket (:mod:`hyperloom.sandbox.socket`), with
+the sealed policy, the ``agent-sandbox.io/`` metadata and one process group
 per runner that is reaped as a tree.
 
 The cards of a sandbox that ended go back to the pool once nothing is listed on them. Its processes are gone, but the
@@ -122,7 +122,7 @@ class LocalSandboxProvider:
     process tree, not by account. Given one, they run in bubblewrap where the chooser gives it
     (:mod:`hyperloom.sandbox.confined`): they reach their own sandbox's tree and key and the plan's trees, never another
     sandbox's, the app's state or credentials, or its processes; where it does not, they run as before, which is said
-    at WARNING, and a hosted run refuses (``IsolationRefused``, raised here).
+    at WARNING.
     """
 
     name = "local"

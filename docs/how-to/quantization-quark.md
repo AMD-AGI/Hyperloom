@@ -25,7 +25,7 @@ workspace. When it ends, the command prints a JSON summary on stdout:
 
 | Key | What it holds |
 |---|---|
-| `status` | How the run ended. |
+| `status` | How the run ended: `success`, `partial` (the run's validation or eval is incomplete, or its manifest names no model) or `failed`. |
 | `quantized_model_dir` | The quantized model: the `--model` of the session. |
 | `run_dir` | The run's directory under the workspace. |
 | `assessment` | The run's assessment of the quantized model. |
@@ -42,7 +42,9 @@ The other options:
 - `--acceptable-eval-gap FLOAT`: the largest relative quality gap the run accepts
   (`0.03` is 3%); default the gap the prompt states, else 0.03.
 - `--max-requantize-attempts N`: how many times the run may quantize again after
-  an outcome that asks for it; default 1.
+  a failed attempt another attempt may fix (the agent stopped, or the model lacks
+  its weights or fails the tensor-name check) and whose agent wrote a fix
+  hypothesis; default 1.
 - `--interactive auto|on|off`: whether Quark's checkpoints are relayed to the
   terminal; `auto` (default) decides by whether it is one.
 - `--verbose`: stream the run's output lines to stderr.

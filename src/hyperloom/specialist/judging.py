@@ -4,7 +4,7 @@
 """Judging a branch's measured candidates: the half of the specialist runtime that is not a model.
 
 The specialist proposes and the toolbox measures; this code compares each measurement through the rule gate, retests a
-gain on another node, checks a declared correctness fix (``fix_check``) and lands it or asks for its fork, and tells the
+gain, checks a declared correctness fix (``fix_check``) and lands it or asks for its fork, and tells the
 specialist in its branch log what landed and as which commit, and what the gate could not land, naming the branch head
 where the gain was measured on another commit. A retest that fails as a candidate settles
 the candidate as regressed; one whose measurement failed leaves it unjudged, and a notice that leaves a candidate
@@ -41,6 +41,7 @@ from hyperloom.rulegate.cache_states import with_cache_states
 from hyperloom.rulegate.decision import Action, decide
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.readings import UnreadableResult
+from hyperloom.rulegate.regression import ReproRunner
 from hyperloom.rulegate.rules import (
     RETRACTION_ID,
     Rule,
@@ -51,7 +52,7 @@ from hyperloom.rulegate.rules import (
     root_values,
     stopped_at_checkpoint,
 )
-from hyperloom.specialist.fix_check import FixCheck, FixChecking, check_fix, declares_fix
+from hyperloom.specialist.fix_check import FixCheck, check_fix, declares_fix
 
 #: Opens every branch log entry the runtime writes, so the specialist tells them from its own.
 NOTICE = "rule gate:"
@@ -71,14 +72,15 @@ class JudgeBlackboard(Inbox, SnapshotQuery, BranchLogStore, CommitQuery, RecordS
 @dataclass(frozen=True)
 class Judging:
     """What every branch's judge settles candidates with: the workload's rule, the gate that lands what clears it, the
-    toolbox a retest goes to, the blob store a retraction's attachment is read from, and how a declared correctness fix is checked (``None``: a declared fix is judged on its
-    performance alone, and its specialist told so)."""
+    toolbox a retest goes to, the blob store a retraction's attachment is read from, and the runner a declared
+    correctness fix's repro tests go through (``None``: a declared fix is judged on its performance alone, and its
+    specialist told so)."""
 
     gate: RuleGate
     toolbox: Toolbox
     rule: Rule
     blobs: BlobStore
-    fixes: FixChecking | None = None
+    fixes: ReproRunner | None = None
 
 
 class BranchJudge:
@@ -171,7 +173,7 @@ class BranchJudge:
         return with_cache_states(judgement, candidates, parents)
 
     async def _settle(self, first: TestRecord, judgement: Judgement, logged: set[BranchLogEntry]) -> None:
-        if self._autonomous and retracts(first, self._rule) and lands_as_retraction(first, judgement, self._rule):
+        if self._autonomous and retracts(first.request) and lands_as_retraction(judgement, self._rule):
             await self._retract(first, judgement, logged)
             return
         fix = None
@@ -353,10 +355,7 @@ def _landed(request: TestRequest, judgement: Judgement, guarded: bool, commit: s
 
 def _retracted(request: TestRequest, judgement: Judgement) -> str:
     retraction = f"{request.request_id} landed on your branch as a retraction at {judgement.gain_pct:+.2f}%"
-    return (
-        f"{retraction} over {request.parent_commit}, held to the rule's errors, guards, accuracy and, where its tests "
-        "run it, its long-context check, not its speed"
-    )
+    return f"{retraction} over {request.parent_commit}, held to the rule's errors, guards and accuracy, not its speed"
 
 
 def _off_the_head(request: TestRequest, judgement: Judgement) -> str:

@@ -158,18 +158,6 @@ def test_an_op_name_with_its_launcher_reads_its_kernel_first_then_its_layer_then
 
 
 @pytest.mark.parametrize(
-    "family", [Family("KV cache", Mechanism.PRECISION, CONFIG), Family("moe", Mechanism.OTHER, None)]
-)
-def test_a_label_reads_back_as_its_family(family: Family) -> None:
-    assert Family.from_label(family.label) == family
-
-
-@pytest.mark.parametrize("label", ["not a family", "gemm · sprinkling · config", "gemm · fusion · nowhere"])
-def test_a_label_no_family_has_reads_as_none(label: str) -> None:
-    assert Family.from_label(label) is None
-
-
-@pytest.mark.parametrize(
     ("text", "op", "named"),
     [
         ("root profile: largest rms_norm_kernel 4.0 %", "rms_norm_kernel.kd", True),

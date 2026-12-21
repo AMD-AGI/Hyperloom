@@ -72,8 +72,6 @@ subtrees:
     title: Optimize your own workload
   - file: how-to/quantization-quark.md
     title: Quantize a model with AMD Quark before a session
-  - file: how-to/hosted-multibranch-new-cluster.md
-    title: Run a hosted session on a new cluster
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
@@ -95,8 +93,6 @@ subtrees:
         title: Workload configuration
       - file: reference/environment-variables/env-vars-accuracy-gates.md
         title: Accuracy gates
-      - file: reference/environment-variables/env-vars-experience-kb.md
-        title: Experience KB
       - file: reference/environment-variables/env-vars-rsi-archive.md
         title: RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
@@ -127,8 +123,6 @@ subtrees:
         title: Session / observability hand-off
       - file: reference/environment-variables/env-vars-agentx-performance.md
         title: AgentX performance metric
-      - file: reference/environment-variables/env-vars-hosted-inputs.md
-        title: Hosted run inputs
       - file: reference/environment-variables/env-vars-measurement-guard.md
         title: Measurement card guard
       - file: reference/environment-variables/env-vars-merge-smoke.md
@@ -153,14 +147,6 @@ subtrees:
     title: Session output schema
   - file: reference/integrate-kb.md
     title: Knowledge base integration
-  - file: reference/experience-kb.md
-    title: Experience KB service
-  - file: reference/experience-kb-publication.md
-    title: Experience publication
-  - file: reference/experience-kb-collect.md
-    title: Experience collection
-  - file: reference/experience-kb-schema.md
-    title: Experience schema
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

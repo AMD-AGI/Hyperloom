@@ -7,7 +7,7 @@ A test's server runs a branch's patches. Every sandbox's processes run as the pr
 is given a :class:`RunnerPlan` (:attr:`~hyperloom.sandbox.local.ProcessUsers.plan`), bubblewrap is what keeps them
 apart from the app and from each other: they run in it where the chooser gives it
 (:func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation`), and as before where it does not, which is said once
-at WARNING; a hosted run refuses that instead. Each sandbox starts from an empty root: its
+at WARNING. Each sandbox starts from an empty root: its
 ``fs/`` (the file API's ``/in``, ``/out`` and ``/work``) and a private ``/tmp`` and full-size ``/dev/shm`` are
 writable, and so is a sealed sandbox's own ``private/``, where its runner reads its signing key and then removes it
 (``measure.runner.run``) so that nothing it starts can sign; the toolchain of its launcher and command and the plan's
@@ -25,7 +25,7 @@ them by it as before. A sealed sandbox runs one command, in a pid namespace of i
 one holder's (:class:`~hyperloom.common.isolation.bwrap.Holder`), so a later command sees and stops what an earlier one started,
 as it would on the host.
 
-A sandbox whose paths bubblewrap cannot bind safely runs as before, said at WARNING, and a hosted run refuses it: a
+A sandbox whose paths bubblewrap cannot bind safely runs as before, said at WARNING: a
 plan's path that is itself one of the app's credential locations (a home, a login file) is one, since a mask hides
 what lies below a bind, never the bound path itself, and so is a plan whose maker refused a tree it found
 (:attr:`RunnerPlan.refused`). A sealed sandbox, whose one launch finds its scratch as it was made, falls back to a
@@ -52,7 +52,6 @@ from hyperloom.common.isolation.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPoli
 
 from hyperloom.common.isolation.agent_isolation import (
     BwrapIsolation,
-    IsolationRefused,
     NoIsolation,
     choose_test_isolation,
 )
@@ -64,7 +63,6 @@ from hyperloom.common.isolation.confinement import (
     within,
 )
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
-from hyperloom.sandbox.socket import SandboxDenied
 
 __all__ = [
     "MARKS",
@@ -106,7 +104,7 @@ class RunnerPlan:
     snapshot); ``app_only`` paths no bind may show, nor anything above them (the provider's directory of sandboxes,
     which holds every sandbox's key, is added); ``devices``, bound for a template with cards. ``refused`` says why a
     tree its maker found it must read cannot be bound safely (one in a credential location, whose credentials no mask
-    would hide); a sandbox of a plan that says any runs as before, said at WARNING, and a hosted run refuses it.
+    would hide); a sandbox of a plan that says any runs as before, said at WARNING.
     ``hidden`` directories are masked wherever a bind shows them (a system root, ``/opt``, may hold one)."""
 
     readable: tuple[Path, ...] = ()
@@ -212,11 +210,7 @@ class SandboxConfiner:
 
     def _chosen(self) -> BwrapIsolation | NoIsolation:
         """The isolation of the sandbox made now: chosen again while the last choice was unconfined only because
-        bubblewrap's probe gave no answer in time (which the probe does not keep), as the first was otherwise.
-
-        Raises:
-            IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
-        """
+        bubblewrap's probe gave no answer in time (which the probe does not keep), as the first was otherwise."""
         with self._lock:
             if isinstance(self.isolation, NoIsolation) and self.isolation.transient:
                 self.isolation = choose_test_isolation()
@@ -227,12 +221,7 @@ class SandboxConfiner:
     def confine(self, sandbox: SandboxShape) -> SandboxConfinement | None:
         """The confinement of ``sandbox``, whose processes run its command and commands under :data:`SHELL`. ``None``
         where it runs unconfined, as before: no bubblewrap here, or one that cannot bind its paths safely, which is
-        said at WARNING.
-
-        Raises:
-            SandboxDenied: In a hosted run, where the sandbox's paths cannot be bound safely.
-            IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
-        """
+        said at WARNING."""
         isolation = self._chosen()
         if not isinstance(isolation, BwrapIsolation):
             return None
@@ -246,10 +235,7 @@ class SandboxConfiner:
             return SandboxConfinement(isolation, found, scratch, shared=not sandbox.sealed)
         scratch.remove()
         failed = dataclasses.replace(isolation.probe, problems=found)
-        try:
-            unconfined = choose_test_isolation(known=failed)
-        except IsolationRefused as refused:
-            raise SandboxDenied(f"a hosted run's test sandbox must run confined: {refused}") from None
+        unconfined = choose_test_isolation(known=failed)
         why = unconfined.why if isinstance(unconfined, NoIsolation) else "; ".join(found)
         log.warning("the test sandbox at %s runs unconfined, as before: %s", sandbox.directory, why)
         return None
@@ -299,11 +285,7 @@ class SandboxConfiner:
 def sandbox_confiner(plan: RunnerPlan, *, base: Path, python: str) -> SandboxConfiner:
     """How a provider with ``plan`` confines its sandboxes
     (:func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation`); tests that will run unconfined are said once, at
-    WARNING, with the reasons.
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
-    """
+    WARNING, with the reasons."""
     isolation = choose_test_isolation()
     if isinstance(isolation, NoIsolation):
         _warn_once(f"{UNCONFINED_TESTS} ({isolation.why})")

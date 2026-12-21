@@ -145,7 +145,6 @@ def _run_setup(
         "export_rocm_sdk_toolchain_root() { :; }\n"
         "upsert_dotenv_var() { die 'MUTATION: dotenv'; }\n"
         "remove_dotenv_var() { die 'MUTATION: dotenv'; }\n"
-        "download_rocm_profiler_hotfix_libs() { die 'MUTATION: download'; }\n"
         "main\n",
     )
     env = {key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_"))}
@@ -169,7 +168,6 @@ def _run_setup(
         PYTHON=python.as_posix(),
         HYPERLOOM_FORCE_PYTHON="1",
         MSYS2_ENV_CONV_EXCL="VIRTUAL_ENV",
-        ROCM_PROFILER_HOTFIX_TARGET_LIB_DIR=(tmp_path / "absent-rocm-libs").as_posix(),
     )
     env.update(extra_env or {})
     return subprocess.run(["bash", runner.as_posix(), *args], cwd=tmp_path, env=env, text=True, capture_output=True)

@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import LearningKind
+from hyperloom.contracts.measurement import FailureClass, Validity
 from hyperloom.blackboard.learning_search import (
     LEARNINGS_LOG,
     LEARNINGS_LOG_FORMAT,
@@ -22,6 +23,7 @@ from hyperloom.blackboard.learning_search import (
     RetrievalSource,
     SessionLearnings,
     fit_lines,
+    outcome_of,
     render_session_learning,
     session_matches,
     words,
@@ -82,6 +84,21 @@ def test_a_learning_renders_with_its_direction_and_the_tests_behind_it(snapshot:
         "- [s1, pitfall about kv cache / fp8 kv cache] the cache dtype breaks accuracy "
         "(r1: improved +4.00%, committed) [s1:9]"
     )
+
+
+def test_a_cited_test_whose_candidate_failed_says_so_with_the_reason_it_has(snapshot: BlackboardSnapshot) -> None:
+    measured = next(record for record in snapshot.records if record.request_id == "r1")
+    assert measured.result is not None
+    failed = dataclasses.replace(
+        measured.result,
+        validity=Validity.CANDIDATE_FAILED,
+        failure_class=FailureClass.CANDIDATE,
+        failure_reason="server exited",
+    )
+
+    assert outcome_of(dataclasses.replace(measured, result=failed)) == "the candidate failed (server exited)"
+    unexplained = dataclasses.replace(failed, failure_reason=None)
+    assert outcome_of(dataclasses.replace(measured, result=unexplained)) == "the candidate failed (no reason given)"
 
 
 def test_whole_lines_are_kept_within_the_budget_and_a_long_one_is_skipped_not_cut() -> None:

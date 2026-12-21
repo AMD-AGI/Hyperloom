@@ -10,8 +10,7 @@ import json
 import logging
 import os
 import sys
-import time
-from contextlib import AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, cast
 from urllib.parse import urlsplit
@@ -476,7 +475,7 @@ def build_http_timeout(
     write: float | None = None,
     pool: float | None = None,
 ) -> object | None:
-    """Build an ``httpx.Timeout`` to hand to :func:`get_openai_client`."""
+    """Build an ``httpx.Timeout`` to hand to :func:`get_async_openai_client`."""
     try:
         import httpx
     except ImportError:
@@ -510,21 +509,6 @@ def _openai_sdk_kwargs(*, env: dict[str, str] | None, timeout: object | None) ->
     if timeout is not None:
         kwargs["timeout"] = timeout
     return kwargs
-
-
-def get_openai_client(
-    *,
-    env: dict[str, str] | None = None,
-    timeout: object | None = None,
-) -> object:
-    """Construct the synchronous ``openai.OpenAI`` client."""
-    factory = _openai_sdk_client_class("OpenAI")
-    return factory(  # type: ignore[operator]
-        **_openai_sdk_kwargs(
-            env=env,
-            timeout=timeout,
-        )
-    )
 
 
 def get_async_openai_client(
@@ -578,21 +562,6 @@ def _anthropic_client_kwargs(*, env: dict[str, str] | None, timeout: object | No
     if timeout is not None:
         kwargs["timeout"] = timeout
     return kwargs
-
-
-def get_anthropic_client(
-    *,
-    env: dict[str, str] | None = None,
-    timeout: object | None = None,
-) -> object:
-    """Construct the synchronous ``httpx.Client`` for the Anthropic Messages API."""
-    httpx = _httpx_module()
-    return httpx.Client(  # type: ignore[attr-defined]
-        **_anthropic_client_kwargs(
-            env=env,
-            timeout=timeout,
-        )
-    )
 
 
 def get_async_anthropic_client(
@@ -717,18 +686,6 @@ def _tag_request(params: dict[str, object], component: str, operation: str = "")
     return params
 
 
-def chat_completion(
-    client: object,
-    *,
-    component: str = "",
-    operation: str = "",
-    **params: object,
-) -> ChatCompletionResult:
-    """Non-streaming chat completion; returns text, finish reason and usage."""
-    resp = client.chat.completions.create(**_tag_request(params, component, operation))
-    return _chat_completion_result(resp)
-
-
 async def achat_completion(
     client: object,
     *,
@@ -769,19 +726,16 @@ class AnthropicStream:
 
     A line ends only at CR, LF or CRLF, as server-sent events end it: httpx's ``iter_lines`` also ends one at U+0085,
     U+2028 and U+2029, which JSON carries unescaped. A last line with no LF yet waits for more bytes, since its CR may
-    be the first half of a CRLF. Bytes that arrive after ``deadline`` (``time.monotonic``) raise ``TimeoutError``.
+    be the first half of a CRLF.
     """
 
-    def __init__(self, deadline: float | None = None) -> None:
-        self._deadline = deadline
+    def __init__(self) -> None:
         self._pending = b""
         self._data: list[bytes] = []
         self._body: dict[str, Any] = {}
         self._stopped = False
 
     def feed(self, chunk: bytes) -> None:
-        if self._deadline is not None and time.monotonic() > self._deadline:
-            raise TimeoutError("anthropic messages reply outlasted its timeout_s")
         lines = (self._pending + chunk).splitlines(keepends=True)
         self._pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
         for line in lines:
@@ -840,33 +794,11 @@ def _anthropic_body_result(body: Mapping[str, object]) -> AnthropicMessageResult
     )
 
 
-def _dial_anthropic_messages(
-    dial: ExitStack, client: object, params: dict[str, object], tag: dict[str, object], deadline: float | None = None
-) -> object:
-    """Open the Messages stream, dialling again while the connection never came up and ``deadline`` is still ahead."""
-    # httpx re-dials only on its unproxied branch, so the re-dial lives here instead, where both routes pass.
-    connect_failures = _anthropic_connect_failures()
-    delay = _ANTHROPIC_CONNECT_BACKOFF_S
-    body = {**params, "stream": True}
-    for _ in range(ANTHROPIC_CONNECT_RETRIES):
-        try:
-            return dial.enter_context(
-                client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)
-            )
-        except connect_failures:
-            # A dial begun at or past the deadline would send a POST the reader is already bound to drop.
-            if deadline is not None and time.monotonic() + delay >= deadline:
-                raise
-            time.sleep(delay)
-            delay *= 2
-    # The last dial speaks for itself: its failure reaches the caller.
-    return dial.enter_context(client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag))
-
-
 async def _adial_anthropic_messages(
     dial: AsyncExitStack, client: object, params: dict[str, object], tag: dict[str, object]
 ) -> object:
-    """Async twin of :func:`_dial_anthropic_messages`."""
+    """Open the Messages stream, dialling again while the connection never came up."""
+    # httpx re-dials only on its unproxied branch, so the re-dial lives here instead, where both routes pass.
     connect_failures = _anthropic_connect_failures()
     delay = _ANTHROPIC_CONNECT_BACKOFF_S
     body = {**params, "stream": True}
@@ -883,7 +815,7 @@ async def _adial_anthropic_messages(
     )
 
 
-def anthropic_messages(
+async def aanthropic_messages(
     client: object,
     *,
     component: str = "",
@@ -894,27 +826,6 @@ def anthropic_messages(
     """POST one Anthropic Messages request and read its reply as server-sent events; returns text, stop_reason and
     usage. A streamed reply starts while it is written, so a gateway that cuts a request whose reply has not come does
     not cut a long one; ``timeout_s`` bounds the whole reply."""
-    tag = _attribution_tag_kwargs(component, operation)
-    deadline = None if timeout_s is None else time.monotonic() + timeout_s
-    stream = AnthropicStream(deadline)
-    with ExitStack() as dial:
-        resp = _dial_anthropic_messages(dial, client, params, tag, deadline)
-        if resp.status_code >= 400:
-            raise _anthropic_failure(resp.status_code, resp.read())
-        for chunk in resp.iter_bytes():
-            stream.feed(chunk)
-    return _anthropic_body_result(stream.finish())
-
-
-async def aanthropic_messages(
-    client: object,
-    *,
-    component: str = "",
-    operation: str = "",
-    timeout_s: float | None = None,
-    **params: object,
-) -> AnthropicMessageResult:
-    """Async twin of :func:`anthropic_messages`; see it for the full contract."""
     tag = _attribution_tag_kwargs(component, operation)
 
     async def read() -> AnthropicMessageResult:
@@ -975,13 +886,11 @@ __all__ = [
     "aanthropic_messages",
     "achat_completion",
     "agent_backend_rank",
-    "anthropic_messages",
     "anthropic_agent_credentialed",
     "anthropic_synthesizable_key",
     "anthropic_transport",
     "apply_reasoning_effort",
     "build_http_timeout",
-    "chat_completion",
     "claude_agent_sdk_installed",
     "claude_sdk_env_options",
     "credential_shape_conflict",
@@ -990,10 +899,8 @@ __all__ = [
     "endpoint_default_model",
     "expand_custom_header_env_refs",
     "gateway_headers",
-    "get_anthropic_client",
     "get_async_anthropic_client",
     "get_async_openai_client",
-    "get_openai_client",
     "has_anthropic_credential",
     "has_anthropic_side",
     "has_openai_side",

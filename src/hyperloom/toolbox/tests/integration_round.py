@@ -24,6 +24,8 @@ from hyperloom.contracts.measurement import AccuracyValue, Purpose, TestKind, Te
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta, apply
 from hyperloom.contracts.intent import IntentLayer, intent_fingerprint
 from hyperloom.contracts.judgement import Judgement, Verdict
+from hyperloom.blackboard import LocalBlackboard
+from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.records import TestRecord
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH, Conclusion
 from hyperloom.rulegate.accuracy import baseline_accuracy
@@ -122,7 +124,7 @@ async def submit(sp: Specialist, parent: str, probe: Probe, **fields: Any) -> st
 
 
 async def result_state(sp: Specialist, request_id: str) -> dict[str, Any]:
-    return dict(json.loads(await sp.call("test_result", request_id=request_id)))
+    return dict(json.loads(await sp.call("wait_test", request_id=request_id, wait_seconds=1)))
 
 
 async def measured(sp: Specialist, request_id: str) -> TestResult:
@@ -324,7 +326,7 @@ async def check_specialist_view(
     stack: Stack, s1: Specialist, s2: Specialist, out: Outcome, probes: RoundProbes
 ) -> None:
     """What the tokens and the blackboard let a specialist see: its own tests, the others' intents, its inbox."""
-    other = await s2.raw("test_result", request_id=out.first["s1"])
+    other = await s2.raw("wait_test", request_id=out.first["s1"])
     assert other["error"]["code"] == -32001, "a specialist read another branch's test"
     tried = await s2.refused(
         "blackboard_claim",
@@ -335,5 +337,5 @@ async def check_specialist_view(
         change=probes.patch.delta.to_document(),
     )
     assert tried.startswith("refused") and out.first["s1"] in tried, tried
-    inbox = json.loads(await s1.call("poll_inbox"))
-    assert out.first["s1"] in {item["pointer"] for item in inbox["items"]}, inbox
+    inbox = await LocalBlackboard(stack.root / "blackboard", Writer(Role.SPECIALIST_RUNTIME, "s1", "s1")).poll("s1")
+    assert out.first["s1"] in {item.pointer for item in inbox.items}, inbox

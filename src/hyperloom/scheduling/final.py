@@ -65,7 +65,6 @@ from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.codec import decode
-from hyperloom.scheduling.budget import FinalWork
 from hyperloom.scheduling.conc_sweep.plot import ConcCurveOptions
 from hyperloom.scheduling.conc_sweep.points import (
     SCHEMA_VERSION,
@@ -75,9 +74,7 @@ from hyperloom.scheduling.conc_sweep.points import (
     sweep_points,
 )
 from hyperloom.scheduling.conc_sweep.report import (
-    SETTLED,
     keep_measured_summary,
-    read_summary,
     run_facts,
     take_earlier_summary,
     write_curve,
@@ -377,16 +374,14 @@ class _Reproduction:
 
 
 class FinalSelector:
-    """Validates the candidates through the toolbox, the rule gate and the regression set, ``parallel`` tests at
-    once."""
+    """Validates the candidates through the toolbox, the rule gate and the regression set."""
 
-    def __init__(self, checks: SessionChecks, workload: Workload, parallel: int) -> None:
+    def __init__(self, checks: SessionChecks, workload: Workload) -> None:
         self._tests = checks.tests
         self._gate = checks.gate
         self._regression = checks.regression
         self._workload = workload
         self._metric = workload.metric
-        self._parallel = parallel
 
     async def select(self, candidates: FinalCandidates) -> FinalChoice:
         """Validate every candidate concurrently and pick one, however long the validation runs: no clock bounds it,
@@ -398,20 +393,6 @@ class FinalSelector:
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
-
-    async def planned_work(self, candidates: FinalCandidates, test_seconds: float) -> FinalWork:
-        """What :meth:`select` would run to validate ``candidates``, ``parallel`` tests at once, one attempt of
-        each, given ``test_seconds``, one test at the primary conc: for each candidate its reproduction and its sweep,
-        if any, a test per conc of :attr:`~hyperloom.session.settings.Workload.final_sweep_concs`, and
-        the regression runs still to make
-        (:meth:`~hyperloom.contracts.gate.RegressionCheck.final_case_seconds`), a run of another session's
-        case as long as one test."""
-
-        sweep = len(self._workload.final_sweep_concs) * test_seconds
-        tests = [test_seconds, sweep] * len(candidates.each)
-        commits = tuple(each.commit for each in candidates.each)
-        tests.extend(await self._regression.final_case_seconds(commits, test_seconds))
-        return FinalWork(sum(tests), max(tests), test_seconds, self._parallel)
 
     async def _validated(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
         try:
@@ -568,17 +549,6 @@ def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch, pins
 def sweep_tests_at_once(settings: RunSettings) -> int:
     """How many of the sweep's tests run at once: ``--conc-sweep-parallel``, within ``--max-parallel-tests``."""
     return min(settings.conc_sweep_parallel, settings.caps.max_parallel_tests)
-
-
-def sweep_unfinished(layout: SessionLayout, settings: RunSettings) -> bool:
-    """Whether the session in ``layout`` closed after FINAL, asked for a conc sweep, and that sweep has not run its
-    course; a session that ended before FINAL is finished first."""
-    if not (settings.conc_sweep and layout.report.is_file()):
-        return False
-    if not read_json_strict(layout.report, require_dict=True).get("final"):
-        return False
-    summary = read_summary(layout.reports)
-    return summary is None or summary["status"] not in SETTLED
 
 
 def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
@@ -883,6 +853,5 @@ __all__ = [
     "sweep_curve",
     "sweep_plan",
     "sweep_tests_at_once",
-    "sweep_unfinished",
     "write_skipped",
 ]

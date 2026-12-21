@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
 from hyperloom.contracts.recipe import ComponentChange, RecipeDelta
-from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
+from hyperloom.mcp.server import CallContext, InvalidParamsError, McpServer, ToolError
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
 from hyperloom.contracts.repo import ExperimentRepo
