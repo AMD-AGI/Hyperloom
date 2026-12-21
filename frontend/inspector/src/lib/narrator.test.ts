@@ -15,6 +15,12 @@ describe("blocks", () => {
       { kind: "p", text: "Tail." },
     ]);
   });
+  it("drops emphasis only as a pair of marks around text, so paths, globs and powers stay whole", () => {
+    const text = "**Memory** leads: see vllm/engine/__init__.py, src/**/tests and 2**10 for `max_num_seqs`";
+    expect(blocks(text)).toEqual([
+      { kind: "p", text: "Memory leads: see vllm/engine/__init__.py, src/**/tests and 2**10 for max_num_seqs" },
+    ]);
+  });
   it("keeps HTML as text", () => {
     expect(blocks("<img src=x onerror=alert(1)>")).toEqual([{ kind: "p", text: "<img src=x onerror=alert(1)>" }]);
   });
