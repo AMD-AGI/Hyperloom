@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -108,3 +109,16 @@ def test_an_item_later_than_the_replay_clock_is_not_found(session):
         with pytest.raises(ItemNotFound):
             explain.facts(watcher, view, ref)
     assert "b01" in explain.facts(watcher, view, ItemRef(ItemKind.BRANCH, "b01")).text
+
+
+def test_a_long_log_tail_keeps_its_newest_lines_within_the_cap(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    lines = [f"line {i:02d} " + "x" * 400 for i in range(60)]
+    _write(SessionLayout(session).branch_dir("b01") / "session/process.log", "\n".join(lines) + "\n")
+    watcher = _live(session)
+
+    found = explain.facts(watcher, watcher.snapshot(), ItemRef(ItemKind.BRANCH, "b01"))
+
+    [kept] = re.findall(r"Last (\d+) lines of [^\n]*process\.log:", found.text)
+    assert "line 59 " in found.text and len(found.text) <= explain.MAX_CHARS
+    assert found.text.count("\n  line ") == int(kept) > 0

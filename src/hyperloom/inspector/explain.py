@@ -7,7 +7,7 @@ The page names an item by its kind and id (:class:`ItemRef`): a test by its requ
 by its id, a decision by its place in the decision stream and a judge call by its number. The facts come from the
 view at the clock and from the files the page relates to the item (those with a path segment named by the request id
 or the branch), so an item later than the clock is unknown (:class:`ItemNotFound`). The text is masked and capped, since it
-goes into a prompt.
+goes into a prompt; the newest log's tail comes last and gets what the cap leaves, its newest lines first.
 """
 
 from __future__ import annotations
@@ -91,11 +91,22 @@ class ItemFacts:
     text: str
 
 
+@dataclass(frozen=True)
+class _Found:
+    """A builder's facts, not masked yet, and the newest log among the item's files, if any."""
+
+    label: str
+    text: str
+    log: str | None = None
+
+
 def facts(watcher: Watcher, view: Mapping, ref: ItemRef) -> ItemFacts:
     """The facts of *ref* in *view*, the watcher's snapshot with its streams; :class:`ItemNotFound` when the view has
     no such item."""
     found = _BUILDERS[ref.kind](watcher, view, ref.id)
     text = redact_text(found.text)
+    if found.log is not None:
+        text += "\n" + redact_text(_log_tail(watcher, found.log, MAX_CHARS - len(text) - 1))
     if len(text) > MAX_CHARS:
         text = text[: MAX_CHARS - len(_TRUNCATED)] + _TRUNCATED
     return ItemFacts(redact_text(found.label), text)
@@ -127,28 +138,40 @@ def _decisions_naming(view: Mapping, wanted: str) -> list[str]:
     return [f"Decisions naming it ({len(rows)}):", *("  " + decision_line(d, clock) for d in rows)] if rows else []
 
 
-def _files_naming(watcher: Watcher, view: Mapping, segment: str) -> list[str]:
-    """The files with a path segment named *segment*, newest first, and the last lines of the newest log among them."""
-    clock = clock_of(view)
-    files = [a for a in watcher.artifacts_at(clock) if segment in a["path"].split("/")]
-    files.sort(key=lambda a: a["mtime"], reverse=True)
-    if not files:
-        return []
-    lines = [f"Files ({len(files)}, newest first):"]
-    lines += [f"  {a['path']} ({a['type']}, written {ago(a['mtime'], clock)})" for a in files[:_RELATED_FILES]]
-    log = next((a for a in files if a["type"] == artifacts.Kind.LOG), None)
-    return lines + (_log_tail(watcher, log["path"]) if log is not None else [])
+def _files_naming(watcher: Watcher, view: Mapping, segment: str) -> list[dict]:
+    """The files with a path segment named *segment*, newest first."""
+    files = [a for a in watcher.artifacts_at(clock_of(view)) if segment in a["path"].split("/")]
+    return sorted(files, key=lambda a: a["mtime"], reverse=True)
 
 
-def _log_tail(watcher: Watcher, path: str) -> list[str]:
+def _listing(files: list[dict], clock: float) -> list[str]:
+    lines = [f"Files ({len(files)}, newest first):"] if files else []
+    return lines + [f"  {a['path']} ({a['type']}, written {ago(a['mtime'], clock)})" for a in files[:_RELATED_FILES]]
+
+
+def _newest_log(files: list[dict]) -> str | None:
+    return next((a["path"] for a in files if a["type"] == artifacts.Kind.LOG), None)
+
+
+def _log_tail(watcher: Watcher, path: str, room: int) -> str:
+    """Up to the last :data:`_LOG_LINES` lines of the log at *path*, masked, each clipped, as many as fit in *room*
+    characters from the newest back."""
     try:
-        tail = artifacts.view(watcher.session_dir, path, artifacts.Mode.TEXT)["text"].splitlines()[-_LOG_LINES:]
+        text = artifacts.view(watcher.session_dir, path, artifacts.Mode.TEXT)["text"]
     except OSError as exc:  # the file went or may not be read: the prompt says so instead of its lines
-        return [f"{path} cannot be read: {exc.strerror or exc}"]
-    return [f"Last {len(tail)} lines of {path}:", *("  " + clip(line, _LOG_LINE) for line in tail)]
+        return f"{path} cannot be read: {exc.strerror or exc}"
+    room -= len(f"Last {_LOG_LINES} lines of {path}:")
+    kept: list[str] = []
+    for raw in reversed(redact_text("\n".join(text.splitlines()[-_LOG_LINES:])).splitlines()):
+        line = "  " + clip(raw, _LOG_LINE)
+        room -= len(line) + 1
+        if room < 0:
+            break
+        kept.append(line)
+    return "\n".join([f"Last {len(kept)} lines of {path}:", *reversed(kept)])
 
 
-def _test(watcher: Watcher, view: Mapping, request_id: str) -> ItemFacts:
+def _test(watcher: Watcher, view: Mapping, request_id: str) -> _Found:
     test = _one(view["tests"], lambda t: t["request_id"] == request_id, f"test {request_id!r}")
     clock = clock_of(view)
     lines = [
@@ -159,11 +182,12 @@ def _test(watcher: Watcher, view: Mapping, request_id: str) -> ItemFacts:
     lines += [f"Measured round at concurrency {p['concurrency']}: {clip(p['metrics'], 400)}" for p in rounds]
     commits = view["summary"]["commits"] or []
     lines += ["It made " + commit_line(c, _metric(view)) for c in commits if c["request_id"] == request_id]
-    lines += _decisions_naming(view, request_id) + _files_naming(watcher, view, request_id)
-    return ItemFacts(f"test {short(request_id)}", "\n".join(lines))
+    files = _files_naming(watcher, view, request_id)
+    lines += _decisions_naming(view, request_id) + _listing(files, clock)
+    return _Found(f"test {short(request_id)}", "\n".join(lines), _newest_log(files))
 
 
-def _branch(watcher: Watcher, view: Mapping, name: str) -> ItemFacts:
+def _branch(watcher: Watcher, view: Mapping, name: str) -> _Found:
     branch = _one(view["graph"]["branches"], lambda b: b["branch"] == name, f"branch {name!r}")
     clock = clock_of(view)
     lines = [branch_line(branch, clock)]
@@ -181,10 +205,11 @@ def _branch(watcher: Watcher, view: Mapping, name: str) -> ItemFacts:
     lines += [
         f"LLM {u['source']}: ${u['cost_usd']:.2f} over {u['rows']} calls" for u in view["usage"] if u["branch"] == name
     ]
-    return ItemFacts(f"branch {name}", "\n".join(lines + _files_naming(watcher, view, name)))
+    files = _files_naming(watcher, view, name)
+    return _Found(f"branch {name}", "\n".join(lines + _listing(files, clock)), _newest_log(files))
 
 
-def _commit(watcher: Watcher, view: Mapping, commit_id: str) -> ItemFacts:
+def _commit(watcher: Watcher, view: Mapping, commit_id: str) -> _Found:
     commit = _one(view["summary"]["commits"] or [], lambda c: c["commit_id"] == commit_id, f"commit {commit_id!r}")
     lines = [f"Commit {commit_id}: " + commit_line(commit, _metric(view))]
     lines.append(
@@ -195,10 +220,10 @@ def _commit(watcher: Watcher, view: Mapping, commit_id: str) -> ItemFacts:
         lines.append("Last merge: " + clip(commit["last_merge"], 400))
     clock = clock_of(view)
     lines += ["Its test: " + test_line(t, clock) for t in view["tests"] if t["request_id"] == commit["request_id"]]
-    return ItemFacts(f"commit {short(commit_id)}", "\n".join(lines + _decisions_naming(view, commit_id)))
+    return _Found(f"commit {short(commit_id)}", "\n".join(lines + _decisions_naming(view, commit_id)))
 
 
-def _decision(watcher: Watcher, view: Mapping, number: str) -> ItemFacts:
+def _decision(watcher: Watcher, view: Mapping, number: str) -> _Found:
     decisions, index = view["streams"]["decision"], int(number)
     if index >= len(decisions):
         raise ItemNotFound(f"no decision {index} at the clock")
@@ -209,10 +234,10 @@ def _decision(watcher: Watcher, view: Mapping, number: str) -> ItemFacts:
     lines += ["Decisions before it, same branch:", *("  " + decision_line(d, clock) for d in same)] if same else []
     named = [t for t in view["tests"] if _holds(decision["detail"], t["request_id"])]
     lines += ["A test it names: " + test_line(t, clock) for t in named]
-    return ItemFacts(f"{decision['kind']}: {clip(decision['reason'], 60)}", "\n".join(lines))
+    return _Found(f"{decision['kind']}: {clip(decision['reason'], 60)}", "\n".join(lines))
 
 
-def _judge_call(watcher: Watcher, view: Mapping, number: str) -> ItemFacts:
+def _judge_call(watcher: Watcher, view: Mapping, number: str) -> _Found:
     call = _one(view["judge_calls"], lambda c: c["call_id"] == int(number), f"judge call {number}")
     exchange = watcher.conversation(number)
     if exchange is None:
@@ -225,7 +250,7 @@ def _judge_call(watcher: Watcher, view: Mapping, number: str) -> ItemFacts:
             lines += [f"{key.capitalize()}:", _head_and_tail(compact(exchange[key]))]
     same = [d for d in view["streams"]["decision"] if d["at"] == call["at"]]
     lines += ["Decisions at its time:", *("  " + decision_line(d, clock) for d in same)] if same else []
-    return ItemFacts(f"judge call {number}", "\n".join(lines))
+    return _Found(f"judge call {number}", "\n".join(lines))
 
 
 def _head_and_tail(text: str, n: int = _EXCHANGE) -> str:
@@ -235,7 +260,7 @@ def _head_and_tail(text: str, n: int = _EXCHANGE) -> str:
     return f"{text[:head]}\n[… {len(text) - n} characters cut …]\n{text[len(text) - (n - head) :]}"
 
 
-_BUILDERS: dict[ItemKind, Callable[[Watcher, Mapping, str], ItemFacts]] = {
+_BUILDERS: dict[ItemKind, Callable[[Watcher, Mapping, str], _Found]] = {
     ItemKind.TEST: _test,
     ItemKind.BRANCH: _branch,
     ItemKind.COMMIT: _commit,

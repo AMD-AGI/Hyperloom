@@ -262,15 +262,16 @@ commit's graded gain and merge; the last 25 decisions; the judge calls and the L
 and source; the last five narrations and answers; the focus and the question. An explanation adds the item's facts:
 
 - a test: its record, its measured rounds, the commit it made, the decisions that name it, and the files with a path
-  segment named by its request id, with the last 40 lines of the newest log among them;
+  segment named by its request id, with up to the last 40 lines of the newest log among them;
 - a branch: its record, its forks and merges, its last tests, commits, decisions and LLM spend, and its files (a path
-  segment named by the branch) with the last 40 lines of the newest log, such as its specialist's `process.log`;
+  segment named by the branch) with up to the last 40 lines of the newest log, such as its specialist's `process.log`;
 - a commit: its gain, merges and test, and the decisions that name it;
 - a decision: its detail, the decisions before it on the same branch, and the tests it names;
 - a judge call: its prompt, reply and error (each cut to its head and tail) and the decisions at its time.
 
 Everything sent is masked as the page is (a log line by line, before it is cut), and capped: the digest at 24,000
-characters, an item's facts at 6,000.
+characters, an item's facts at 6,000, of which the log's tail gets what the other facts leave, filled from its newest
+line back (its header says how many lines it holds).
 
 **What it writes.** Without `--narrate` the Inspector writes nothing. With it, it writes nothing into the session
 directory or anywhere else of its own; with an OAuth-only Claude credential the call goes through the Claude CLI (the
