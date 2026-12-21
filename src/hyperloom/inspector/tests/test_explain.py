@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inspector import explain
+from hyperloom.inspector.digest import clock_of, decision_line
 from hyperloom.inspector.explain import ItemKind, ItemNotFound, ItemRef
 from hyperloom.inspector.redact import MASK
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, copy_of
@@ -122,3 +123,17 @@ def test_a_long_log_tail_keeps_its_newest_lines_within_the_cap(ran_session, tmp_
     [kept] = re.findall(r"Last (\d+) lines of [^\n]*process\.log:", found.text)
     assert "line 59 " in found.text and len(found.text) <= explain.MAX_CHARS
     assert found.text.count("\n  line ") == int(kept) > 0
+
+
+def test_a_judge_call_is_explained_with_the_decisions_up_to_the_next_call_stamped_apart_from_it(ran_session):
+    watcher = _live(ran_session)
+    view = watcher.snapshot()
+    stamped_later = [{**d, "at": d["at"] + 0.001} for d in view["streams"]["decision"]]
+    view = {**view, "streams": {**view["streams"], "decision": stamped_later}}
+    first, second = view["judge_calls"][:2]
+
+    found = explain.facts(watcher, view, ItemRef(ItemKind.JUDGE_CALL, "0")).text
+
+    followed = [d for d in stamped_later if first["at"] <= d["at"] < second["at"]]
+    shown = found.split("Decisions that followed")[1].splitlines()[1:]
+    assert followed and shown == ["  " + decision_line(d, clock_of(view)) for d in followed]

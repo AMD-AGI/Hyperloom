@@ -271,7 +271,8 @@ and source; the last five narrations and answers; the focus and the question. An
   segment named by the branch) with up to the last 40 lines of the newest log, such as its specialist's `process.log`;
 - a commit: its gain, merges and test, and the decisions that name it;
 - a decision: its detail, the decisions before it on the same branch, and the tests it names;
-- a judge call: its prompt, reply and error (each cut to its head and tail) and the decisions at its time.
+- a judge call: its prompt, reply and error (each cut to its head and tail) and the decisions that followed it, up to
+  the next judge call (up to the clock, for the last one).
 
 The session data sent is masked as the page is (a log line by line, before it is cut), and capped: the digest at
 24,000 characters, an item's facts at 6,000, of which the log's tail gets what the other facts leave, filled from its

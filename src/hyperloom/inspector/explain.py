@@ -248,8 +248,12 @@ def _judge_call(watcher: Watcher, view: Mapping, number: str) -> _Found:
     for key in ("prompt", "reply", "error"):
         if exchange[key]:
             lines += [f"{key.capitalize()}:", _head_and_tail(compact(exchange[key]))]
-    same = [d for d in view["streams"]["decision"] if d["at"] == call["at"]]
-    lines += ["Decisions at its time:", *("  " + decision_line(d, clock) for d in same)] if same else []
+    # The judge's row and the decisions it led to are stamped by separate readings of the clock, so they are related
+    # by range: from this call up to the next one (the clock, for the last call).
+    until = next((c["at"] for c in view["judge_calls"] if c["call_id"] > call["call_id"]), float("inf"))
+    followed = [d for d in view["streams"]["decision"] if call["at"] <= d["at"] < until]
+    lines += ["Decisions that followed, up to the next judge call:"] if followed else []
+    lines += ["  " + decision_line(d, clock) for d in followed]
     return _Found(f"judge call {number}", "\n".join(lines))
 
 
