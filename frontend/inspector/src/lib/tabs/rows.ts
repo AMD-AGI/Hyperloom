@@ -76,15 +76,22 @@ export function filterArtifacts(list: Artifact[], { q, type, naming }: TreeQuery
 
 const topDir = (a: Artifact): string => (a.path.includes("/") ? a.path.slice(0, a.path.indexOf("/")) : "");
 
+/** Appends *value* to *key*'s list in *map* in place: a listing holds up to tens of thousands of files. */
+function append<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
 /** Files by top-level directory, top-level files first, with files under a large subtree collapsed into one tree. */
 export function groupArtifacts(list: Artifact[]): DirGroup[] {
   const by = new Map<string, Artifact[]>();
-  for (const a of list) by.set(topDir(a), [...(by.get(topDir(a)) ?? []), a]);
+  for (const a of list) append(by, topDir(a), a);
   return [...by.keys()].sort().map((dir) => {
     const plain: Artifact[] = [];
     const bulk = new Map<string, Artifact[]>();
     for (const a of by.get(dir)!) {
-      if (a.bulk && a.bulk !== a.path) bulk.set(a.bulk, [...(bulk.get(a.bulk) ?? []), a]);
+      if (a.bulk && a.bulk !== a.path) append(bulk, a.bulk, a);
       else plain.push(a);
     }
     const trees = [...bulk.entries()]

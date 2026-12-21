@@ -87,6 +87,14 @@ describe("artifact tree", () => {
     expect(fileName(list[0])).toBe("MB-manifest.json");
   });
 
+  it("keeps each group's and each collapsed tree's files in listing order", () => {
+    const tree = { bulk: "MB-branches/b01/tree" };
+    const many = ["c", "a", "b"].flatMap((n) => [art(`MB-logs/${n}.log`), art(`MB-branches/b01/tree/${n}.py`, tree)]);
+    const [branches, logs] = groupArtifacts(many);
+    expect(logs.files).toEqual(many.filter((a) => a.path.endsWith(".log")));
+    expect(branches.trees[0].files).toEqual(many.filter((a) => a.path.endsWith(".py")));
+  });
+
   it("narrows by search, type, and the branch or test a path names", () => {
     const all = { q: "", type: "", naming: null };
     expect(filterArtifacts(list, { ...all, q: "B01.LOG" })).toEqual([list[1]]);
