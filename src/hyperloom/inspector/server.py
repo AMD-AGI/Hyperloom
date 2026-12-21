@@ -274,7 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         except ItemNotFound as exc:
             return self._error(HTTPStatus.NOT_FOUND, str(exc))
         except NarratorBusy as exc:
-            return self._error(HTTPStatus.TOO_MANY_REQUESTS, str(exc))
+            refusal = {"error": str(exc), "retry_after_sec": round(exc.retry_after_sec, 1)}
+            return self._json(refusal, HTTPStatus.TOO_MANY_REQUESTS)
         except CompletionFailed as exc:
             log.warning("inspector: the narrator's LLM call failed: %s", redact_text(str(exc)))
             return self._error(HTTPStatus.BAD_GATEWAY, redact_text(str(exc))[:500])

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// State for the narrator panel: the server's status and entries, the call in flight, and the viewer's choices (panel
-// open, auto narration, pinned focus), which persist in localStorage when it is there. One store serves the page:
-// the drawer and the views explain items through it, and the answers land in the narrator's thread.
+// State for the narrator panel: the server's status and entries, the call in flight, the viewer's choices (panel
+// open, auto narration, pinned focus), which persist in localStorage when it is there, and the rules of automatic
+// narration. One store serves the page: the drawer and the views explain items through it, and the answers land in
+// the narrator's thread.
 
 import { ApiError, fetchNarrator, postAsk, postNarrate, type Fetcher } from "./api";
 import { current } from "./narrator";
@@ -52,7 +53,15 @@ export class NarratorStore {
   followUp = $state.raw<Explained | null>(null);
 
   #fetch: Fetcher;
-  #inflight: Promise<boolean> | null = null;
+  /** The call in flight, settling to its error (`null` when it succeeded). */
+  #inflight: Promise<unknown> | null = null;
+  /** What the automatic triggers last saw: the phase, whether auto narration was armed, whether a narration was missing. */
+  #phase: string | null = null;
+  #armed = false;
+  #missing = false;
+  /** The latest automatic trigger (or viewer's narration); a retry asked for an earlier one is dropped. */
+  #trigger = 0;
+  #retry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(fetcher?: Fetcher) {
     this.#fetch = fetcher ?? ((...a) => fetch(...a));
@@ -75,15 +84,33 @@ export class NarratorStore {
     }
   }
 
-  /**
-   * Ask for a narration. The server reuses the latest one when nothing changed, unless forced; a refusal because of
-   * the minimum gap or a call in flight only shows as an error when the viewer asked for it. A forced narration (the
-   * viewer's refresh, or a new focus) waits for a call in flight; an automatic one is skipped.
-   */
-  async narrate(force = false): Promise<void> {
-    if (!this.available || (this.pending && !force)) return;
+  /** The viewer's narration (refresh, a new focus): forced, after a call in flight, and a refusal shows. */
+  async narrate(): Promise<void> {
+    if (!this.available) return;
+    this.#nextTrigger();
     while (this.#inflight) await this.#inflight;
-    await this.#run("narrate", () => postNarrate(force, this.focus, this.#fetch), force);
+    await this.#run("narrate", () => postNarrate(true, this.focus, this.#fetch), true);
+  }
+
+  /**
+   * The automatic trigger on the view: with the panel open, auto ticked and the narrator available, narrate when
+   * that becomes so and on each phase change. A call that changes neither narrates nothing, so the status poll never
+   * does.
+   */
+  onPhase(phase: string): void {
+    const armed = this.#isArmed();
+    const fire = armed && (!this.#armed || phase !== this.#phase);
+    this.#phase = phase;
+    this.#armed = armed;
+    if (fire) void this.#autoNarrate(this.#nextTrigger(), true);
+  }
+
+  /** The automatic trigger on a gap: narrate when the clock comes to have no narration to show (a replay started over
+   * or scrubbed back), with auto narration armed. */
+  onMissing(missing: boolean): void {
+    const fire = missing && !this.#missing && this.#isArmed();
+    this.#missing = missing;
+    if (fire) void this.#autoNarrate(this.#nextTrigger(), true);
   }
 
   /**
@@ -137,31 +164,59 @@ export class NarratorStore {
     this.#save();
   }
 
-  async #question(q: string, item: ItemRef | undefined): Promise<boolean> {
-    while (this.#inflight) await this.#inflight;
-    return this.#run("ask", () => postAsk(q, this.focus, item, this.#fetch), true);
+  #isArmed(): boolean {
+    return this.open && this.auto && this.available;
   }
 
-  #run(kind: Pending, call: () => Promise<unknown>, loud: boolean): Promise<boolean> {
+  /** Start a new trigger, dropping the retry pending for the one before. */
+  #nextTrigger(): number {
+    clearTimeout(this.#retry);
+    return ++this.#trigger;
+  }
+
+  /**
+   * One automatic narration. Unforced, so the server hands back the latest one when nothing changed, and quiet about
+   * a refusal. The first attempt is asked again once: when the call in flight it was skipped for ends, or after the
+   * wait the server's refusal names; a failed call is not. A newer trigger drops the retry.
+   */
+  async #autoNarrate(trigger: number, first: boolean): Promise<void> {
+    if (!first) while (this.#inflight) await this.#inflight;
+    if (trigger !== this.#trigger || !this.#isArmed()) return;
+    if (this.#inflight) {
+      void this.#inflight.then(() => this.#autoNarrate(trigger, false));
+      return;
+    }
+    const error = await this.#run("narrate", () => postNarrate(false, this.focus, this.#fetch), false);
+    if (first && error instanceof ApiError && error.status === 429 && error.retryAfterSec !== undefined)
+      this.#retry = setTimeout(() => void this.#autoNarrate(trigger, false), error.retryAfterSec * 1000);
+  }
+
+  async #question(q: string, item: ItemRef | undefined): Promise<boolean> {
+    while (this.#inflight) await this.#inflight;
+    return (await this.#run("ask", () => postAsk(q, this.focus, item, this.#fetch), true)) === null;
+  }
+
+  #run(kind: Pending, call: () => Promise<unknown>, loud: boolean): Promise<unknown> {
     const run = this.#send(kind, call, loud).finally(() => (this.#inflight = null));
     this.#inflight = run;
     return run;
   }
 
-  async #send(kind: Pending, call: () => Promise<unknown>, loud: boolean): Promise<boolean> {
+  /** Make the call, then reload the entries; settles to the call's error, `null` when it succeeded. */
+  async #send(kind: Pending, call: () => Promise<unknown>, loud: boolean): Promise<unknown> {
     this.pending = kind;
     this.error = "";
-    let ok = true;
+    let error: unknown = null;
     try {
       await call();
     } catch (e) {
-      ok = false;
+      error = e;
       if (loud || !(e instanceof ApiError && e.status === 429)) this.error = message(e);
     } finally {
       this.pending = null;
     }
     await this.refresh();
-    return ok;
+    return error;
   }
 
   #save(): void {

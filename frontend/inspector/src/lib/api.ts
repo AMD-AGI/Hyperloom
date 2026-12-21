@@ -21,6 +21,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** How long the server asks to wait before asking again (the narrator's 429), when it names a wait. */
+    readonly retryAfterSec?: number,
   ) {
     super(message);
   }
@@ -40,8 +42,8 @@ async function call<T>(
     init.body = JSON.stringify(post.body);
   }
   const r = await fetcher(path + q, init);
-  const body = (await r.json().catch(() => ({}))) as { error?: string };
-  if (!r.ok) throw new ApiError(body.error || `HTTP ${r.status}`, r.status);
+  const body = (await r.json().catch(() => ({}))) as { error?: string; retry_after_sec?: number };
+  if (!r.ok) throw new ApiError(body.error || `HTTP ${r.status}`, r.status, body.retry_after_sec);
   return body as T;
 }
 

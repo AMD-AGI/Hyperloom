@@ -21,6 +21,17 @@ function server(status: unknown, posts: Reply[] = []) {
 
 const entry = (id: string, kind: "narration" | "answer", text = "x") => ({ id, kind, text, clock: 1 });
 const ready = (entries: unknown[] = []) => ({ available: true, reason: null, busy: false, entries });
+const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST").map((c) => c.url);
+
+/** A store whose status is loaded, with the panel open and auto narration ticked. */
+async function armed(fetcher: typeof fetch): Promise<NarratorStore> {
+  const n = new NarratorStore(fetcher);
+  await n.refresh();
+  n.setOpen(true);
+  n.setAuto(true);
+  return n;
+}
 
 describe("NarratorStore", () => {
   it("narrates with the pinned focus as JSON and reloads the entries", async () => {
@@ -28,7 +39,7 @@ describe("NarratorStore", () => {
     const n = new NarratorStore(fetcher);
     await n.refresh();
     n.setFocus("  memory ");
-    await n.narrate(true);
+    await n.narrate();
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toBe("api/narrate?force=1");
     expect(post.type).toBe("application/json");
@@ -40,7 +51,7 @@ describe("NarratorStore", () => {
     const { calls, fetcher } = server({ available: false, reason: "no LLM credentials", busy: false, entries: [] });
     const n = new NarratorStore(fetcher);
     await n.refresh();
-    await n.narrate(true);
+    await n.narrate();
     expect(await n.ask("why?")).toBe(false);
     expect(calls.every((c) => c.method === "GET")).toBe(true);
     expect(n.status?.reason).toBe("no LLM credentials");
@@ -48,12 +59,79 @@ describe("NarratorStore", () => {
   it("keeps an automatic refusal quiet and shows one the viewer asked for", async () => {
     const busy: Reply = [429, { error: "the narrator is already writing" }];
     const { fetcher } = server(ready(), [busy, busy]);
-    const n = new NarratorStore(fetcher);
-    await n.refresh();
-    await n.narrate(false);
+    const n = await armed(fetcher);
+    n.onPhase("explore");
+    await settle();
     expect(n.error).toBe("");
-    await n.narrate(true);
+    await n.narrate();
     expect(n.error).toBe("the narrator is already writing");
+  });
+  it("narrates automatically on arming and on a phase change, never on a status poll or with auto off", async () => {
+    const { calls, fetcher } = server(ready([entry("1", "narration")]));
+    const n = await armed(fetcher);
+    n.onPhase("baseline");
+    await settle();
+    await n.refresh();
+    n.onPhase("baseline");
+    n.onMissing(false);
+    await settle();
+    expect(posts(calls)).toEqual(["api/narrate?force=0"]);
+    n.onPhase("explore");
+    await settle();
+    expect(posts(calls)).toHaveLength(2);
+    n.setAuto(false);
+    n.onPhase("exploit");
+    n.onMissing(true);
+    await settle();
+    expect(posts(calls)).toHaveLength(2);
+  });
+  it("narrates automatically when the clock comes to have no narration to show", async () => {
+    const { calls, fetcher } = server(ready());
+    const n = await armed(fetcher);
+    n.onPhase("explore");
+    n.onMissing(false);
+    await settle();
+    n.onMissing(true);
+    await settle();
+    expect(posts(calls)).toEqual(["api/narrate?force=0", "api/narrate?force=0"]);
+  });
+  it("asks a narration the server refused once more after the wait it names, and a failed one never", async () => {
+    const gap: Reply = [
+      429,
+      { error: "a narration was written 19s ago; the minimum gap is 20s", retry_after_sec: 0.01 },
+    ];
+    const { calls, fetcher } = server(ready(), [gap, gap, [502, { error: "boom" }]]);
+    const n = await armed(fetcher);
+    n.onPhase("explore");
+    await settle(60);
+    expect(posts(calls)).toEqual(["api/narrate?force=0", "api/narrate?force=0"]);
+    expect(n.error).toBe("");
+    n.onPhase("exploit");
+    await settle(60);
+    expect(posts(calls)).toHaveLength(3);
+    expect(n.error).toBe("boom");
+  });
+  it("asks an automatic narration skipped for a call in flight again once that call ends", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        calls.push(url);
+        if (url === "api/ask") await gate;
+      }
+      return new Response(JSON.stringify(ready()), { status: 200 });
+    }) as typeof fetch;
+    const n = await armed(fetcher);
+    const asking = n.ask("what now?");
+    await Promise.resolve();
+    n.onPhase("explore");
+    await settle();
+    expect(calls).toEqual(["api/ask"]);
+    release();
+    await asking;
+    await settle();
+    expect(calls).toEqual(["api/ask", "api/narrate?force=0"]);
   });
   it("sends a trimmed question and reports failures", async () => {
     const { calls, fetcher } = server(ready(), [
@@ -82,16 +160,16 @@ describe("NarratorStore", () => {
     }) as typeof fetch;
     const n = new NarratorStore(fetcher);
     await n.refresh();
-    const narrating = n.narrate(false);
+    const narrating = n.narrate();
     const asking = n.ask("what now?");
     await Promise.resolve();
-    expect(calls).toEqual(["api/narrate?force=0"]);
+    expect(calls).toEqual(["api/narrate?force=1"]);
     release();
     await narrating;
     expect(await asking).toBe(true);
-    expect(calls).toEqual(["api/narrate?force=0", "api/ask"]);
+    expect(calls).toEqual(["api/narrate?force=1", "api/ask"]);
   });
-  it("runs a forced narration after the call in flight and skips an automatic one", async () => {
+  it("runs a forced narration after the call in flight, in place of the automatic one skipped for it", async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => (release = r));
     const calls: string[] = [];
@@ -102,15 +180,15 @@ describe("NarratorStore", () => {
       }
       return new Response(JSON.stringify(ready()), { status: 200 });
     }) as typeof fetch;
-    const n = new NarratorStore(fetcher);
-    await n.refresh();
+    const n = await armed(fetcher);
     const asking = n.ask("what now?");
     await Promise.resolve();
-    await n.narrate(false);
-    const forced = n.narrate(true);
+    n.onPhase("explore");
+    const forced = n.narrate();
     expect(calls).toEqual(["api/ask"]);
     release();
     await Promise.all([asking, forced]);
+    await settle();
     expect(calls).toEqual(["api/ask", "api/narrate?force=1"]);
   });
   it("explains an item in the open panel and keeps it for follow-ups", async () => {
@@ -175,16 +253,16 @@ describe("NarratorStore", () => {
     const n = new NarratorStore(fetcher);
     await n.refresh();
     const ref = { kind: "commit", id: "c1" } as const;
-    const narrating = n.narrate(false);
+    const narrating = n.narrate();
     const explaining = n.explain(ref, "Explain commit c1: …", "commit c1");
     expect(await n.explain({ ...ref }, "Explain commit c1: …", "commit c1")).toBe(false);
     await Promise.resolve();
-    expect(calls).toEqual(["api/narrate?force=0"]);
+    expect(calls).toEqual(["api/narrate?force=1"]);
     expect(n.explaining?.label).toBe("commit c1");
     release();
     await narrating;
     expect(await explaining).toBe(true);
-    expect(calls).toEqual(["api/narrate?force=0", "api/ask"]);
+    expect(calls).toEqual(["api/narrate?force=1", "api/ask"]);
     expect(n.explaining).toBeNull();
   });
 });

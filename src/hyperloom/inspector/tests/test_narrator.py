@@ -141,8 +141,9 @@ def test_an_explanation_carries_the_items_facts_and_a_narration_in_flight_refuse
     [(operation, system, user), _] = model.asked
     assert (operation, system) == (Operation.EXPLAIN, SYSTEM_EXPLAIN)
     assert f"## The item to explain\nbranch {branch} " in user and reply.entry.label == f"branch {branch}"
-    with pytest.raises(NarratorBusy, match="minimum gap"):
+    with pytest.raises(NarratorBusy, match="minimum gap") as refused:
         narrator.narrate(force=True, focus="")
+    assert 0 < refused.value.retry_after_sec <= narrator_mod.MIN_NARRATION_GAP_SEC
 
 
 def test_a_replay_shows_only_the_entries_written_at_or_before_its_clock(ran_session, model):

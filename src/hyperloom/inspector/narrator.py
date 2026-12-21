@@ -96,7 +96,11 @@ class EntryKind(str, Enum):
 
 class NarratorBusy(Exception):
     """A call is in flight, a narration was written less than the minimum gap ago, or a replay seek is not read yet;
-    the message says which."""
+    the message says which, and *retry_after_sec* how long to wait before asking again."""
+
+    def __init__(self, message: str, retry_after_sec: float) -> None:
+        super().__init__(message)
+        self.retry_after_sec = retry_after_sec
 
 
 @dataclass(frozen=True)
@@ -228,7 +232,7 @@ class Narrator:
         """The watcher's view as of its last blackboard read, or :class:`NarratorBusy` while a replay seek is unread."""
         view = self.watcher.board_snapshot()
         if view is None:
-            raise NarratorBusy("the replay is still loading this moment; try again")
+            raise NarratorBusy("the replay is still loading this moment; try again", self.watcher.poll_sec)
         return view
 
     @staticmethod
@@ -238,11 +242,12 @@ class Narrator:
     def _claim(self, narration: bool) -> None:
         """Take the one call slot (the lock held), or raise :class:`NarratorBusy` saying why not."""
         if self._busy:
-            raise NarratorBusy("the narrator is already writing; try again in a moment")
+            raise NarratorBusy("the narrator is already writing; try again in a moment", MIN_NARRATION_GAP_SEC)
         since = time.monotonic() - self._last_narration
         if narration and since < MIN_NARRATION_GAP_SEC:
             raise NarratorBusy(
-                f"a narration was written {since:.0f}s ago; the minimum gap is {MIN_NARRATION_GAP_SEC:.0f}s"
+                f"a narration was written {since:.0f}s ago; the minimum gap is {MIN_NARRATION_GAP_SEC:.0f}s",
+                MIN_NARRATION_GAP_SEC - since,
             )
         self._busy = True
 

@@ -206,8 +206,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   `{"kind": "test" | "branch" | "commit" | "decision" | "judge_call", "id": ...}`, where the id is the request id,
   the branch, the commit id, or the decision's or judge call's number. A malformed body or item is a 400, an item the
   view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last,
-  or in replay before a poll has read the blackboard at the clock) a 429, a failed LLM call a 502 with the masked
-  error, and either route without `--narrate` a 503.
+  or in replay before a poll has read the blackboard at the clock) a 429 whose `retry_after_sec` says how long to wait,
+  a failed LLM call a 502 with the masked error, and either route without `--narrate` a 503.
 
 ### Replay
 
@@ -236,7 +236,8 @@ runs, what just happened, what looks wrong and what is likely next. While the pa
 narrates when the panel opens, on a phase change and when the clock has no narration to show (a replay started over
 or scrubbed back), and on `refresh` at any time; the server hands back the last narration while nothing it describes
 has changed (the phase, the decisions and judge calls released, each test's and branch's state, the commits, and in
-replay the clock to five minutes). Below it a box takes questions, and a focus can be pinned for every narration.
+replay the clock to five minutes). An automatic narration skipped for a call in flight, or refused by the server (the
+20 s gap), is asked again once: when that call ends, or after the wait the refusal names; a failed one is not. Below it a box takes questions, and a focus can be pinned for every narration.
 The drawer's **Explain** button asks the fixed question about the test, branch, commit, decision or judge call it
 shows; the answer lands in the panel, and typed questions stay about that item until it is removed. In replay only
 the entries written at or before the clock are shown. Narrations are kept in memory and are gone when the Inspector

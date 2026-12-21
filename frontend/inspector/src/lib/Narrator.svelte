@@ -3,8 +3,8 @@
 <!--
   The narrator: a short summary of what the run is doing at the clock, written by the LLM the run asks, with a
   question box and a pinned focus. Branch names in the text are chips that filter the views like a graph click. Auto
-  mode asks for a narration when the panel opens, on a phase change and when the clock has none to show; the server
-  answers with the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
+  mode (its rules are the store's) asks for a narration when the panel opens, on a phase change and when the clock has
+  none to show; the server answers with the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
   scrolls the card into view, and the item last explained rides along with typed questions until removed.
 -->
 <script lang="ts">
@@ -35,8 +35,6 @@
   const phase = $derived(store.view?.summary.phase ?? "");
   const latest = $derived(narrator.latest);
   const replay = $derived(store.view?.clock.mode === "replay");
-  // A boolean, so the auto effect reruns when availability changes, not on every status refresh.
-  const available = $derived(narrator.available);
 
   // Poll the entries (in memory on the server, so cheap) while the panel is open: a replay seek changes which ones
   // are visible, and another viewer may have asked something.
@@ -51,19 +49,11 @@
     return () => clearInterval(id);
   });
 
-  // Auto narration: on open and on a phase change.
-  $effect(() => {
-    void phase;
-    if (!narrator.open || !narrator.auto || !available) return;
-    // narrate() reads the store's state; untracked, so its own updates don't rerun this effect.
-    untrack(() => void narrator.narrate(false));
-  });
-
-  // Auto narration also fills a gap: a replay that starts over or is scrubbed back hides the later narrations.
+  // Auto narration: the store narrates only when what it was last told changed, so reruns are harmless.
+  $effect(() => narrator.onPhase(phase));
+  // A replay that starts over or is scrubbed back hides the later narrations.
   const missing = $derived(narrator.status != null && latest.narration == null);
-  $effect(() => {
-    if (narrator.open && narrator.auto && available && missing) untrack(() => void narrator.narrate(false));
-  });
+  $effect(() => narrator.onMissing(missing));
 
   // An explanation started (from the drawer): bring the card, opened by explain(), into view. Keyed
   // on the item, so status refreshes don't scroll again.
@@ -89,12 +79,12 @@
   function pin() {
     narrator.setFocus(question);
     question = "";
-    void narrator.narrate(true);
+    void narrator.narrate();
   }
 
   function unpin() {
     narrator.setFocus("");
-    void narrator.narrate(true);
+    void narrator.narrate();
   }
 
   function headline(body: string): string {
@@ -157,7 +147,7 @@
         <input type="checkbox" checked={narrator.auto} onchange={(e) => narrator.setAuto(e.currentTarget.checked)} />
         auto
       </label>
-      <button data-testid="nar-refresh" onclick={() => narrator.narrate(true)}>refresh</button>
+      <button data-testid="nar-refresh" onclick={() => narrator.narrate()}>refresh</button>
     {/if}
   </header>
 
