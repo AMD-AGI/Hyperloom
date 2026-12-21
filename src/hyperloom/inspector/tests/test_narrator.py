@@ -173,6 +173,25 @@ def test_a_replay_shows_only_the_entries_written_at_or_before_its_clock(ran_sess
     assert narrator.status().entries == (written,)
 
 
+def test_a_replay_lists_its_entries_by_session_time_and_hands_back_the_one_at_the_clock(
+    ran_session, model, monkeypatch
+):
+    monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.0)
+    later = max(c["at"] for c in _live(ran_session).snapshot()["judge_calls"]) + 60.0
+    watcher = _replay_at(ran_session, later)
+    narrator = Narrator(watcher, SingleCall(MODEL))
+    at_later = narrator.narrate(force=False, focus="").entry
+    watcher.seek(watcher.clock.start + 40.0, paused=True)
+    watcher.poll()
+    at_earlier = narrator.narrate(force=False, focus="").entry
+    watcher.seek(later, paused=True)
+    watcher.poll()
+
+    assert narrator.status().entries == (at_earlier, at_later)
+    assert narrator.narrate(force=False, focus="") == NarratorReply(at_later, reused=True)
+    assert len(model.asked) == 2
+
+
 def _post(httpd, path: str, body: object, headers: dict | None = None) -> tuple[int, dict]:
     conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
     head = {"Host": f"127.0.0.1:{httpd.server_address[1]}", "Content-Type": "application/json", **(headers or {})}

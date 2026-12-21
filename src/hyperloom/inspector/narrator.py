@@ -172,10 +172,10 @@ class Narrator:
         self._entries: list[NarratorEntry] = []
 
     def _visible(self, clock: float) -> list[NarratorEntry]:
-        """Entries at or before *clock* (all of them live), oldest first."""
-        if not self.watcher.clock.replay:
-            return list(self._entries)
-        return [e for e in self._entries if e.clock <= clock + _EPSILON]
+        """Entries at or before *clock* (all of them live), by the session time they describe: a replay sought back
+        writes entries out of that order."""
+        replay = self.watcher.clock.replay
+        return sorted((e for e in self._entries if not replay or e.clock <= clock + _EPSILON), key=lambda e: e.clock)
 
     def status(self) -> NarratorStatus:
         clock = self.watcher.clock.now()
