@@ -32,7 +32,6 @@ class MemoryReading:
 
 @dataclass(frozen=True)
 class GpuReading:
-    gpu: int
     gfx_pct: float | None
     vram_used_mb: float | None
     vram_total_mb: float | None
@@ -70,7 +69,6 @@ def gpu_metrics() -> tuple[GpuReading, ...]:
     rows = gpu_rows(read_amd_smi_json("metric", "-u", "-m", timeout=_GPU_METRICS_TIMEOUT_SEC))
     return tuple(
         GpuReading(
-            row["gpu"],
             metric_value((row.get("usage") or {}).get("gfx_activity")),
             metric_value((row.get("mem_usage") or {}).get("used_vram")),
             metric_value((row.get("mem_usage") or {}).get("total_vram")),
