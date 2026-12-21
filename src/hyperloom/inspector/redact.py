@@ -7,12 +7,14 @@ The session directory holds prompts, server command lines and env snapshots;
 any of them may carry a credential. Masking is structural (dict keys that
 name a secret) and textual (token shapes and ``KEY=value`` pairs in strings).
 
-It is a superset of what Hyperloom masks before it writes
-(:mod:`hyperloom.common.env_safety`): every shape :func:`redact_secret_values`
-masks, every name :func:`~hyperloom_common.credential_names.is_credential_env_name`
-calls a credential (as a key of an environment mapping, as ``NAME=value`` and as a
-``--flag value``), plus the
-Inspector's own (URL credentials, ``x-api-key``).
+It masks what Hyperloom masks before it writes (:mod:`hyperloom.common.env_safety`):
+every shape :func:`redact_secret_values` masks, and every name
+:func:`~hyperloom_common.credential_names.is_credential_env_name` calls a credential
+as ``NAME=value``, as a ``--flag value`` and as a key of an environment mapping,
+whose value is masked whatever it is but ``None`` and empty text, which hold none;
+plus the Inspector's own (URL credentials, ``x-api-key``). Outside an environment
+mapping a key that names a secret keeps a flag, and a number when the key ends in
+``token`` (a round's ``joules_per_output_token``), visible: those are figures.
 """
 
 from __future__ import annotations
@@ -135,40 +137,43 @@ def is_secret_key(key: str) -> bool:
     return bool(_SECRET_KEY.search(key)) or key.upper() in CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 
 
-def _is_secret_env_name(key: str) -> bool:
-    """Whether a key of an environment mapping (``env``, ``extra_envs``, ``launch_env``) names a secret: also every
-    name Hyperloom masks in one."""
-    return is_secret_key(key) or is_credential_env_name(key)
-
-
 def redact(value: Any) -> Any:
     """Return a copy of *value* with secrets masked, recursing into dicts and lists."""
-    return _redact(value, is_secret_key)
+    return _redact(value, _masks_in_a_document)
 
 
-def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
-    """:func:`redact`, with *names_secret* telling which keys of a dict here hold a secret."""
+def _redact(value: Any, masks: Callable[[str, Any], bool]) -> Any:
+    """:func:`redact`, with *masks* telling which values of a dict here are masked whole, by key and value."""
     if isinstance(value, str):
         return redact_text(value)
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if isinstance(k, str) and names_secret(k) and _may_hold_a_secret(k, v):
+            if isinstance(k, str) and masks(k, v):
                 # A list or dict under a secret key is credentials as a whole, not a document.
                 out[k] = MASK
             else:
-                out[k] = _redact(v, _is_secret_env_name if is_env_field(k) else is_secret_key)
+                out[k] = _redact(v, _masks_in_an_environment if is_env_field(k) else _masks_in_a_document)
         return out
     if isinstance(value, (list, tuple)):
-        return [_redact(v, names_secret) for v in value]
+        return [_redact(v, masks) for v in value]
     return value
 
 
-def _may_hold_a_secret(key: str, value: Any) -> bool:
-    """Whether *value*, under *key* that names a secret, is masked: text, a list or a dict, unless empty, and a number
-    unless the key ends in ``token``; never a flag, which says only whether something is there."""
-    if value is None or value == "" or isinstance(value, bool):
+def _masks_in_a_document(key: str, value: Any) -> bool:
+    """Whether *value* under *key* outside an environment mapping is masked: under a key that names a secret, any text
+    but empty text, any list or dict (an empty one too), and a number unless the key ends in ``token``; never ``None``,
+    nor a flag, which says only whether something is there."""
+    if not is_secret_key(key) or value is None or value == "" or isinstance(value, bool):
         return False
     if isinstance(value, (int, float)):
         return not _TOKEN_KEY.search(key)
     return True
+
+
+def _masks_in_an_environment(key: str, value: Any) -> bool:
+    """Whether *value* under *key* of an environment mapping (``env``, ``extra_envs``, ``launch_env``) is masked: under
+    a key that names a secret or any name Hyperloom masks in one, whatever it is, numbers and flags included, as
+    :func:`~hyperloom.common.env_safety.redact_secret_env_values` masks it; but ``None`` and empty text, which hold no
+    credential and which that function masks too."""
+    return (is_secret_key(key) or is_credential_env_name(key)) and value is not None and value != ""
