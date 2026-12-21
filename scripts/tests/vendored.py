@@ -28,6 +28,9 @@ from pathlib import Path
 COMMIT_PLACEHOLDER = b"$Format:%H$\n"
 #: The file of a copy that holds the id of the commit it is, where its source keeps one.
 COMMIT_FILE = ".commit"
+#: The folder the interpreter keeps its compiled modules in. It writes one beside every module it imports, so a
+#: copy whose tests ran in place holds them, whatever its source's ``.gitignore`` says and where it has none.
+INTERPRETER_CACHE = "__pycache__"
 #: The lines of a section that name a copy.
 RECORD_KEYS = ("path", "source", "commit", "tree", "date")
 _SECTION = re.compile(r"^## (.+)$")
@@ -50,7 +53,12 @@ def ignore_of(folder: Path) -> Callable[[str, bool], bool]:
     the plain patterns alone: a name or a wildcard that holds at any depth, a pattern with a ``/`` that holds
     from the folder's root, part by part, since git's wildcard never crosses a ``/``, and a trailing ``/`` for
     folders only. A pattern of another kind is refused, since a guess here would pass a file by that git would
-    see. A file these patterns name is not held to the source, also one that was put into the copy on purpose."""
+    see. A file these patterns name is not held to the source, also one that was put into the copy on purpose.
+
+    A folder named ``__pycache__`` is passed by at any depth, with no pattern asked: it is the interpreter's
+    cache of the modules it imported, no part of any source's tree, and a copy whose own file does not name it
+    would otherwise stray the moment its tests are run in place. A file of that name, and a compiled file
+    anywhere else, are still held to the source."""
     rules: list[tuple[str, bool, bool]] = []
     path = folder / ".gitignore"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
@@ -64,6 +72,8 @@ def ignore_of(folder: Path) -> Callable[[str, bool], bool]:
 
     def ignored(relative: str, is_dir: bool) -> bool:
         name = relative.rsplit("/", 1)[-1]
+        if is_dir and name == INTERPRETER_CACHE:
+            return True
         return any(
             _holds_from_root(relative, pattern) if from_root else fnmatch.fnmatchcase(name, pattern)
             for pattern, folders_only, from_root in rules

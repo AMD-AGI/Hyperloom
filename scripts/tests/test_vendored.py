@@ -153,6 +153,38 @@ def test_a_copy_that_was_built_and_run_in_place_is_still_its_source_s_tree(sourc
     assert STRAYED in said
 
 
+def test_the_interpreter_s_cache_is_no_part_of_a_copy_that_has_no_ignore_file(tmp_path):
+    """A source may carry no ``.gitignore``. Its copy still holds the interpreter's cache once its tests ran in
+    place, one folder beside every module that was imported, and it is still its source's tree."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not here")
+    src = tmp_path / "plain"
+    (src / "pkg").mkdir(parents=True)
+    (src / "pkg" / "mod.py").write_text("x = 1\n")
+    (src / "conftest.py").write_text("")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+    _git(src, "add", "-A")
+    _git(src, "commit", "-q", "-m", "a source with no ignore file")
+    copy, named = _recorded(src, tmp_path, "main")
+    assert not (copy / ".gitignore").exists()
+    assert vendored.differs(copy, named) == []
+    for beside in (copy, copy / "pkg"):
+        (beside / vendored.INTERPRETER_CACHE).mkdir()
+        (beside / vendored.INTERPRETER_CACHE / "mod.cpython-311.pyc").write_bytes(b"compiled")
+    assert vendored.differs(copy, named) == []
+    # The folder of that name alone: a compiled file beside its module is one git would see.
+    (copy / "pkg" / "mod.pyc").write_bytes(b"compiled")
+    (said,) = vendored.differs(copy, named)
+    assert STRAYED in said
+    # And so is a FILE of that name.
+    (copy / "pkg" / "mod.pyc").unlink()
+    assert vendored.differs(copy, named) == []
+    (copy / "elsewhere").mkdir()
+    (copy / "elsewhere" / vendored.INTERPRETER_CACHE).write_text("a file, not the cache")
+    (said,) = vendored.differs(copy, named)
+    assert STRAYED in said
+
+
 def test_a_wildcard_in_a_pattern_with_a_slash_stays_in_its_folder(source, tmp_path):
     """Git's ``*`` never crosses a ``/``: ``gen/*.o`` names ``gen/a.o``, and ``gen/sub/b.o`` is a file git sees."""
     copy, named = _recorded(source, tmp_path)
