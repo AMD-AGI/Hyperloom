@@ -321,16 +321,18 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     settings.pop(BOOT_BUDGET_ENV, None)
     if call.boot_budget_sec is not None:
         settings[BOOT_BUDGET_ENV] = str(call.boot_budget_sec)
-    # Rendering and the server's context window read the prompt dataset from the process, so it holds the point's: a
-    # runner started where another one, or none, is exported measures what the session's points name.
+    # Rendering and the server's context window read the prompt dataset and the client command from the process, so
+    # it holds the point's: a runner started where another one, or none, is exported measures what the session's points
+    # name.
     first = _point(call.points[0])
-    settings.pop(DATASET_PATH_ENV, None)
-    if dataset := first.envs.get(DATASET_PATH_ENV):
-        settings[DATASET_PATH_ENV] = str(dataset)
+    for name in (DATASET_PATH_ENV, CLIENT_COMMAND_ENV):
+        settings.pop(name, None)
+        if value := first.envs.get(name):
+            settings[name] = str(value)
     # The rounds read the session's framework from the process; a runner starts from its launch environment, which
     # names none, so it is the framework the points are rendered for.
     settings[SESSION_FRAMEWORK_ENV] = first.framework
-    cleared = (BOOT_BUDGET_ENV, DATASET_PATH_ENV)
+    cleared = (BOOT_BUDGET_ENV, DATASET_PATH_ENV, CLIENT_COMMAND_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)

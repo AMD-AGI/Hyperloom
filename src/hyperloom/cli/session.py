@@ -143,6 +143,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
 
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.common.workspace import workspace_root
@@ -470,6 +471,17 @@ def _swept_recipe_kb() -> None:
     """The Recipe KB of a conc sweep: none, as it runs no PRELUDE or CLOSE to read or write one."""
 
 
+def _session_recipe_kb(workload: Workload, recipe_kb: RecipeKbSource) -> RemoteRecipeClient | None:
+    """The Recipe KB ``recipe_kb`` makes; none for a session the operator's client command measures, whose numbers are
+    on another scale than the ones it holds. The RSI archive and the pools beside it are kept from such a session
+    where they are opened (:meth:`~hyperloom.blackboard.rsi.archive.TreeArchive.from_env`)."""
+
+    if not workload.measured_by_client:
+        return recipe_kb()
+    log.info("%s measures this session: it uses no Recipe KB, RSI archive or lesson pool", CLIENT_COMMAND_ENV)
+    return None
+
+
 def _warn_of_unread_kb_url() -> None:
     """One warning for a workspace that still sets :data:`UNREAD_KB_URL_ENV`: it is set and no longer read."""
 
@@ -487,7 +499,7 @@ def ready_session(
     the local one), the RSI archive and the runner cache checked first, and a warning logged when ``HYPERLOOM_KB_URL`` is still set; raises
     :class:`EnvironmentIncomplete` or :class:`PeersUnavailable` naming the problem."""
 
-    client = recipe_kb()
+    client = _session_recipe_kb(workload, recipe_kb)
     require_writable_storage(os.environ)
     _warn_of_unread_kb_url()
     return ReadySession(load(workload), session_services(client))

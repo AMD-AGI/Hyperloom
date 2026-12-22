@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -21,6 +22,8 @@ from typing import Any
 import pytest
 
 from hyperloom.common.isolation import confinement
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_NUM_PROMPTS, ENV_NUM_WARMUPS, ENV_OSL
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, load_pack
 from hyperloom.contracts.measurement import FailureClass, TestResult, Validity
@@ -37,7 +40,9 @@ from hyperloom.measure.tests.rule_pack_fixtures import identity_of, other_pack, 
 from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
 from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
+from hyperloom.sandbox.confined import SandboxShape
 from hyperloom.sandbox.local import LocalSandboxProvider
+from hyperloom.session.settings import InferenceXShape
 from hyperloom.common.tests._bwrap_host import usable_bwrap
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.blackboard import LocalBlackboard
@@ -315,6 +320,36 @@ def test_a_runner_reads_what_the_operators_script_names_that_exists_a_hidden_ven
         runner_plan(root / "session", None, {}, "/usr/bin/python3", {**reads, str(home / ".ssh"): "--extra-env KEYS"})
     with pytest.raises(OperatorReadRefused, match="--extra-env BIN links to"):
         runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(home / ".conda"): "--extra-env BIN"})
+
+
+@pytest.mark.parametrize(
+    ("named", "why"),
+    [
+        ("/", "which the sandbox mounts itself"),
+        ("/tmp", "which the sandbox mounts itself"),
+        ("/proc/self", "which the sandbox mounts itself"),
+        ("{root}/work", "which holds the session's directory"),
+        ("{root}/work/link", "which holds the session's directory"),
+        ("{root}/users", "which holds the home"),
+    ],
+    ids=["root", "tmp", "proc", "above-the-session", "a-link-to-above-the-session", "above-a-home"],
+)
+def test_a_read_that_would_leave_every_test_unconfined_refuses_the_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: str, why: str
+) -> None:
+    """Bubblewrap refuses a bind of a tree it mounts itself or one that holds the session's directory, and every test
+    would then run unconfined; a tree above a home shows that home's logins. The plan is refused instead."""
+    root = tmp_path.resolve()
+    for path in (root / "work" / "session", root / "users" / "someone", root / "elsewhere"):
+        path.mkdir(parents=True)
+    (root / "work" / "link").symlink_to(root / "work")
+    _app_environ(monkeypatch, {"HOME": str(root / "users" / "someone")})
+    read = named.format(root=root)
+
+    with pytest.raises(OperatorReadRefused, match=f"--cache names .*{why}.*: no test could run confined"):
+        runner_plan(root / "work" / "session", None, {}, "/usr/bin/python3", {read: "--cache"})
+    plan = runner_plan(root / "work" / "session", None, {}, "/usr/bin/python3", {str(root / "elsewhere"): "--cache"})
+    assert plan.readable == (Path("/usr/bin/python3"), root / "elsewhere")
 
 
 def test_a_runner_reads_a_pinned_link_both_where_it_leads_and_by_the_name_the_script_opens(
@@ -816,6 +851,76 @@ async def test_a_confined_test_reads_the_directory_the_native_builds_read(
     await toolbox.close()
 
     assert {prefix, data} <= set(toolbox.provider._confiner.plan.readable)
+
+
+async def test_a_toolbox_whose_client_command_names_a_tree_above_its_session_is_not_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = "0" * 40
+    pin_inferencex_at(commit, monkeypatch)
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    reads = {str(tmp_path): "HYPERLOOM_CLIENT_COMMAND"}
+
+    with pytest.raises(OperatorReadRefused, match=f"names {tmp_path}, which holds the session's directory"):
+        _toolbox_of(blackboard, tmp_path, tmp_path / "session", commit, tools=(), operator_reads=reads)
+
+
+async def test_a_client_command_whose_interpreter_is_no_environment_s_is_built_beside_a_session_below_its_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``#!<workspace>/bin/python3`` is no virtual or conda environment's, so its prefix, the workspace that holds
+    the session, is not read and the toolbox is built."""
+    commit = "0" * 40
+    pin_inferencex_at(commit, monkeypatch)
+    workspace = tmp_path.resolve()
+    (workspace / "bin").mkdir()
+    (workspace / "bin" / "python3").symlink_to(sys.executable)
+    program = workspace / "tools" / "bench"
+    program.parent.mkdir()
+    program.write_text(f"#!{workspace / 'bin' / 'python3'}\n")
+    reads = InferenceXShape(isl=1024, osl=1024, client_command=str(program)).host_reads()
+    assert str(workspace) not in reads and str(workspace / "bin") in reads
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+
+    toolbox = _toolbox_of(blackboard, tmp_path, workspace / "hl" / "session", commit, tools=(), operator_reads=reads)
+    await toolbox.close()
+
+
+async def test_a_client_command_s_test_runs_confined_where_bubblewrap_can_sandbox_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not as before: the program, the environment its ``#!`` line names and the paths its arguments name are read-only,
+    and the sandbox's own tree, where the round writes its output and the command its scratch, is writable."""
+    commit = "0" * 40
+    pin_inferencex_at(commit, monkeypatch)
+    venv, client = tmp_path / "tools" / "venv", tmp_path / "tools" / "client"
+    (venv / "bin").mkdir(parents=True)
+    client.mkdir()
+    (venv / "bin" / "python").symlink_to(sys.executable)
+    (venv / "pyvenv.cfg").write_text("include-system-site-packages = false\n")
+    program, tasks = client / "bench", client / "tasks.yaml"
+    program.write_text(f"#!{venv / 'bin' / 'python'}\n")
+    program.chmod(0o755)
+    tasks.write_text("")
+    shape = InferenceXShape(isl=1024, osl=1024, client_command=f"{program} --tasks={tasks}")
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    toolbox = _toolbox_of(
+        blackboard, tmp_path, tmp_path / "session", commit, tools=(), operator_reads=shape.host_reads()
+    )
+    await toolbox.close()
+    confiner = toolbox.provider._confiner
+    confiner.isolation = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ()))
+    directory = confiner.base / "runner-1"
+    (directory / "fs").mkdir(parents=True)
+
+    confinement = confiner.confine(SandboxShape(directory, {}, (sys.executable,), gpus=True))
+
+    assert confinement is not None, "the test runs in bubblewrap"
+    confinement.scratch.remove()
+    shown = [Path(path) for path in confinement.policy.read_only]
+    for path in (program, tasks, venv / "bin" / "python", venv / "pyvenv.cfg"):
+        assert any(path == tree or tree in path.parents for tree in shown), f"{path} is read-only inside"
+    assert str(directory / "fs") in confinement.policy.writable
 
 
 @pytest.mark.agent_isolation

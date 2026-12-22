@@ -122,6 +122,7 @@ from hyperloom.session.local_peers import (
     workload_shape,
     _agent_spec,
     _export_workload,
+    _golden_lookup,
     _lease_area,
     specialist_readable,
 )
@@ -193,6 +194,8 @@ WORKLOAD = Workload("/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", Inf
 AGENTX = replace(WORKLOAD, inferencex=None)
 DATASET = "/data/prompts.jsonl"
 ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
+CLIENT_COMMAND = "/opt/bench/client --suite smoke"
+CLIENT_MEASURED = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, client_command=CLIENT_COMMAND))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 XDIT = replace(
     WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
@@ -2432,3 +2435,109 @@ def test_a_base_server_build_that_cannot_list_its_options_refuses_the_peers(tmp_
 
     with pytest.raises(PeersUnavailable, match="the session.s server cannot list its options: .* exited 3"):
         local_peers_module._option_reviews(llamacpp_base(), toolbox, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("workload", "exported", "sent"),
+    [
+        (CLIENT_MEASURED, None, CLIENT_COMMAND),
+        (CLIENT_MEASURED, "/opt/other/client", CLIENT_COMMAND),
+        (WORKLOAD, "/opt/other/client", None),
+    ],
+    ids=["resumed_without_it", "resumed_on_another", "inferencex_resumed_with_one"],
+)
+def test_a_leg_measures_with_the_client_command_its_workload_records_whatever_its_shell_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workload: Workload, exported: str | None, sent: str | None
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    for name in workload_environment(CLIENT_MEASURED):
+        monkeypatch.setenv(name, "")
+    if exported is None:
+        monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND")
+    else:
+        monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", exported)
+
+    _export_workload(workload, tmp_path, IMAGE)
+
+    assert os.environ.get("HYPERLOOM_CLIENT_COMMAND") == sent
+    assert "DATASET_PATH" not in workload_environment(workload)
+
+
+def test_a_client_command_reads_its_directory_its_interpreters_environment_and_the_absolute_paths_its_args_name(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    program, venv, base = root / "bench" / "client", root / "venv", root / "base"
+    for directory in (program.parent, venv / "bin", base / "bin", root / "bin"):
+        directory.mkdir(parents=True)
+    (base / "bin" / "python3.12").write_text("")
+    (venv / "bin" / "python").symlink_to(base / "bin" / "python3.12")
+    (venv / "pyvenv.cfg").write_text(f"home = {base / 'bin'}\n")
+    program.write_text(f"#!{venv / 'bin' / 'python'} -u\nprint()\n")
+    (root / "bin" / "client").symlink_to(program)
+    line = f"{root / 'bin' / 'client'} --runtime=/work/runtime/src:rel --data /data/sets -n 4 'relative dir'"
+
+    reads = InferenceXShape(1024, 512, client_command=line).host_reads()
+
+    named = [root / "bin", program.parent, venv / "bin", venv, base / "bin", "/work/runtime/src", "/data/sets"]
+    assert reads == dict.fromkeys(map(str, named), "HYPERLOOM_CLIENT_COMMAND"), "the base's prefix is no environment"
+    (base / "conda-meta").mkdir()
+    reads = InferenceXShape(1024, 512, client_command=line).host_reads()
+    assert reads == dict.fromkeys(map(str, [*named[:5], base, *named[5:]]), "HYPERLOOM_CLIENT_COMMAND")
+    assert InferenceXShape(1024, 512).host_reads() == {}
+
+
+def test_a_client_command_run_through_env_reads_the_interpreter_env_finds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    venv = root / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (venv / "bin" / "python3").write_text("#!/bin/sh\n")
+    (venv / "bin" / "python3").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{venv / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    program = root / "bench" / "client"
+    program.parent.mkdir()
+    for line in ("/usr/bin/env python3", "/usr/bin/env -S -i LANG=C python3 -u", "/usr/bin/env -u PYTHONPATH python3"):
+        program.write_text(f"#!{line}\nprint()\n")
+        reads = InferenceXShape(1024, 512, client_command=str(program)).host_reads()
+        assert {str(venv / "bin"), str(venv)} <= set(reads), line
+    program.write_text("#!/usr/bin/env no-such-interpreter-anywhere\n")
+    reads = InferenceXShape(1024, 512, client_command=str(program)).host_reads()
+    assert str(program.parent) in reads and str(venv) not in reads
+
+
+@pytest.mark.parametrize(
+    ("workload", "looked_up"),
+    [(WORKLOAD, True), (AGENTX, False), (ON_A_DATASET, False), (CLIENT_MEASURED, False)],
+    ids=["synthetic", "agentx", "dataset", "client-command"],
+)
+def test_a_draft_is_held_to_its_golden_acceptance_only_on_inferencex_s_own_synthetic_prompts(
+    tmp_path: Path, workload: Workload, looked_up: bool
+) -> None:
+    assert (_golden_lookup(tmp_path, workload) is not None) is looked_up
+
+
+def test_a_client_command_this_host_cannot_read_or_that_is_a_binary_names_no_interpreter(tmp_path: Path) -> None:
+    binary = tmp_path / "client"
+    binary.write_bytes(b"\x7fELF\x02\x01")
+
+    for program in (binary, tmp_path / "missing"):
+        reads = InferenceXShape(1024, 512, client_command=str(program)).host_reads()
+        assert reads == {str(tmp_path): "HYPERLOOM_CLIENT_COMMAND"}
+
+
+async def test_a_client_commands_reads_reach_the_local_toolbox_and_a_workload_without_one_names_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = _options_given(monkeypatch, local_hosted, "build_local_toolbox")
+
+    async with _peers(tmp_path / "client", monkeypatch, CLIENT_MEASURED):
+        pass
+    async with _peers(tmp_path / "inferencex", monkeypatch, WORKLOAD):
+        pass
+
+    [client, inferencex] = given
+    assert client.operator_reads == {"/opt/bench": "HYPERLOOM_CLIENT_COMMAND"}
+    assert inferencex.operator_reads is None

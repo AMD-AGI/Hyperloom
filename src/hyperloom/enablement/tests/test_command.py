@@ -48,6 +48,7 @@ def eight_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     monkeypatch.delenv("DATASET_PATH", raising=False)
+    monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND", raising=False)
     monkeypatch.setattr(cli, "load_operator_env", lambda: None)
 
 
@@ -61,6 +62,15 @@ def test_the_settings_are_the_workload_of_run_two_hours_and_a_new_directory_by_d
 
     assert _settings() == EnablementSettings(workload, DEFAULT_MAX_HOURS, None)
     assert _settings("--max-hours", "0.5", "--out", "/runs/e1") == EnablementSettings(workload, 0.5, Path("/runs/e1"))
+
+
+def test_enablement_refuses_a_client_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", "/opt/bench/client --suite smoke")
+
+    with pytest.raises(
+        ValueError, match="enablement measures with InferenceX's client; unset HYPERLOOM_CLIENT_COMMAND"
+    ):
+        _settings()
 
 
 def test_the_settings_carry_the_gpu_settings_the_cards_are_declared_to_run_at() -> None:

@@ -46,6 +46,7 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
+from inference_suite.load.fixed import client_refusal
 from inference_suite.recipe.resolve import UnreadSource
 
 _MODEL = "/models/Qwen3-8B"
@@ -721,3 +722,50 @@ def test_a_candidate_can_neither_set_nor_unset_the_client_command() -> None:
 
     assert envs == {name: "session"}
     assert is_allowed_variant_env_key("HSA_X") and not is_allowed_variant_env_key(name)
+
+
+def _materialized_point(tmp_path: Path, name: str, launch: LaunchLayer = LaunchLayer()) -> dict:
+    source = tmp_path / "recipe.yaml"
+    source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
+    point = materialize_config_with_envs(
+        source,
+        tmp_path / name,
+        launch=launch,
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    return yaml.safe_load(point.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def main_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(tmp_path / "session"))
+    monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND", raising=False)
+    return monkeypatch
+
+
+def test_the_main_flow_records_the_sessions_client_command_in_the_point(tmp_path, main_flow) -> None:
+    program = _program(tmp_path)
+    main_flow.setenv("HYPERLOOM_CLIENT_COMMAND", f"{program} --suite smoke")
+    point = _materialized_point(tmp_path, "point")
+    config = suite_config(point, _base("sglang"), _settings())
+
+    assert point["benchmark"]["envs"]["HYPERLOOM_CLIENT_COMMAND"] == f"{program} --suite smoke"
+    assert config.fixed.client.argv == (str(program), "--suite", "smoke")
+    assert client_refusal(config.fixed) is None
+
+
+def test_a_point_without_a_client_command_carries_none(tmp_path, main_flow) -> None:
+    envs = _materialized_point(tmp_path, "point")["benchmark"]["envs"]
+
+    assert "HYPERLOOM_CLIENT_COMMAND" not in envs
+
+
+def test_a_candidates_launch_can_neither_set_nor_unset_the_sessions_client_command(tmp_path, main_flow) -> None:
+    program, other = str(_program(tmp_path)), str(tmp_path / "other.sh")
+    main_flow.setenv("HYPERLOOM_CLIENT_COMMAND", program)
+    name = "HYPERLOOM_CLIENT_COMMAND"
+    swapped, dropped = LaunchLayer(extra_envs={name: other}), LaunchLayer(unset_envs=[name])
+
+    for label, launch in (("swapped", swapped), ("dropped", dropped)):
+        assert _materialized_point(tmp_path, label, launch)["benchmark"]["envs"][name] == program

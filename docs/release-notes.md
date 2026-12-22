@@ -22,6 +22,14 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+### Added
+
+- **A session can be measured with your own benchmark client.** Set `HYPERLOOM_CLIENT_COMMAND` to a command line and
+  `hyperloom run` measures every fixed round, and its accuracy, with that program instead of InferenceX's client and
+  lm-eval, so the gain it reports is in the numbers you publish. The session records the command and a `--resume`
+  measures with it. Such a session uses no Recipe KB and no RSI archive, and is graded at its one `--conc`.
+  See [Workload configuration](reference/environment-variables/env-vars-workload.md).
+
 ### Changed
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m

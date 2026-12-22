@@ -95,6 +95,7 @@ class _Grid:
                     "HYPERLOOM_CURRENT_SESSION_DIR",
                     "INFERENCEX_PATH",
                     "HL_TEST_FLAG",
+                    "HYPERLOOM_CLIENT_COMMAND",
                 )
             }
         )
@@ -1191,6 +1192,30 @@ def test_a_test_reads_the_prompt_dataset_of_its_point_whatever_the_process_holds
 
     assert grid.datasets and set(grid.datasets) == {read}
     assert os.environ.get("DATASET_PATH") == left, "the process environment is put back after the test"
+
+
+@pytest.mark.parametrize(
+    ("point", "left", "read"),
+    [
+        ("/opt/bench/client", None, "/opt/bench/client"),
+        ("/opt/bench/client", "/opt/other/client", "/opt/bench/client"),
+        (None, "/opt/other/client", None),
+    ],
+    ids=["none_in_the_process", "another_in_the_process", "inferencex_with_one_in_the_process"],
+)
+def test_a_test_measures_with_the_client_command_of_its_point_whatever_the_process_holds(
+    grid, server, tmp_path, monkeypatch, point, left, read
+):
+    if left is None:
+        monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND", raising=False)
+    else:
+        monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", left)
+    counts = {} if point is None else {"HYPERLOOM_CLIENT_COMMAND": point}
+
+    _run(_call(tmp_path, _point(tmp_path, "p", **counts)))
+
+    assert grid.env_seen and {seen["HYPERLOOM_CLIENT_COMMAND"] for seen in grid.env_seen} == {read}
+    assert os.environ.get("HYPERLOOM_CLIENT_COMMAND") == left, "the process environment is put back after the test"
 
 
 def _graded_sweep_answers(grid: _Grid, *levels: int, score: float = 0.64) -> VariantResult:

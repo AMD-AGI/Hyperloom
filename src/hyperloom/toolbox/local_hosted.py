@@ -42,6 +42,7 @@ from typing import Final
 from hyperloom.common import hf_cache
 from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
+from hyperloom.common.isolation.bwrap import mounted_by_sandbox
 from hyperloom.common.isolation.confinement import credential_paths, passwd_home
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
@@ -386,8 +387,10 @@ class LocalOptions:
     (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). The runners read this host's
     runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset; ``HYPERLOOM_RUNNER_CACHE`` in their
     template, which therefore wins over the same name in ``runner_envs``), the branches' sandboxes are not told.
-    ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
-    path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
+    ``operator_reads`` is what a scriptable workload's operator script or an InferenceX workload's client command reads
+    on this host besides the model, each path by what names it
+    (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`,
+    :meth:`~hyperloom.session.settings.InferenceXShape.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
     script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. An interruptible
@@ -487,8 +490,9 @@ def _at_or_below(path: Path, tree: Path) -> bool:
 
 
 class OperatorReadRefused(ValueError):
-    """A path the operator named for a confined runner to read (one the operator's own script reads, or the native
-    builds' dependency directory) lies where its bind would show credentials."""
+    """A path the operator named for a confined runner to read (one the operator's own script or client command reads,
+    or the native builds' dependency directory) lies where its bind would show credentials, or would leave every test
+    unconfined."""
 
 
 @dataclass(frozen=True)
@@ -599,7 +603,8 @@ def runner_plan(
     plan runs confined with it.
 
     Raises:
-        OperatorReadRefused: A path of ``operator_reads`` lies in a credential location (:func:`_operator_trees`)."""
+        OperatorReadRefused: A path of ``operator_reads`` lies in a credential location, or holds the session's
+            directory or a home, or is one the sandbox mounts itself (:func:`_operator_trees`)."""
     named = [_named_path(envs.get(name, "")) for name in RUNNER_READS]
     hub = hub_cache()
     rule = _link_rule(model_dir, hub, envs)
@@ -607,7 +612,7 @@ def runner_plan(
     refused: tuple[str, ...] = ()
     if model_dir is not None:
         model, refused = _model_trees(model_dir, rule)
-    operator = _operator_trees(operator_reads or {}, rule)
+    operator = _operator_trees(operator_reads or {}, rule, session_dir)
     found = (_named_path(python), *named, *_snapshot_source(envs), *model, *operator, hub)
     return RunnerPlan(
         readable=tuple(dict.fromkeys(path for path in found if path is not None)),
@@ -632,33 +637,50 @@ def hide_checkout(plan: RunnerPlan, checkout: str) -> RunnerPlan:
     return replace(plan, hidden=path_aliases(checkout))
 
 
-def _operator_trees(reads: Mapping[str, str], rule: _LinkRule) -> tuple[Path, ...]:
+def _operator_trees(reads: Mapping[str, str], rule: _LinkRule, session_dir: Path) -> tuple[Path, ...]:
     """What a confined runner binds of the paths of ``reads`` that exist: each path as named and, when it differs, as
-    it resolves (:func:`~hyperloom_common.fs_utils.path_aliases`), since the script opens it by that name (a link's name may matter, as a hub snapshot's file's does), or,
-    for one in a credential location (``rule``), the Python or conda environment it lies in
-    (:meth:`_LinkRule.environment`).
+    it resolves (:func:`~hyperloom_common.fs_utils.path_aliases`), since the script opens it by that name (a link's
+    name may matter, as a hub snapshot's file's does), or, for one in a credential location (``rule``), the Python or
+    conda environment it lies in (:meth:`_LinkRule.environment`).
 
     Raises:
         OperatorReadRefused: A path lies in a credential location outside such an environment: a test would run
-            unconfined with it, or not find it.
+            unconfined with it, or not find it. Or it holds the session at ``session_dir`` or a home, or the sandbox
+            mounts it itself (:func:`_shown_whole`): bubblewrap refuses the bind, and every test would run unconfined.
     """
-    trees, refused = [], []
+    trees, refused, whole = [], [], []
     for path, named_by in reads.items():
         if not os.path.exists(path):
             continue
         for tree in path_aliases(path):
             why = rule.refusal(named_by, tree)
-            if why is None:
+            if (shown := _shown_whole(named_by, tree, session_dir, rule.homes)) is not None:
+                whole.append(shown)
+            elif why is None:
                 trees.append(tree)
             elif (environment := rule.environment(tree)) is not None:
                 trees.append(environment)
             else:
                 refused.append(why)
+    if whole:
+        raise OperatorReadRefused(f"{'; '.join(whole)}: no test could run confined, so name a directory below it")
     if refused:
         raise OperatorReadRefused(
             f"{'; '.join(refused)}: a confined test cannot read it, so name it outside the home's hidden entries"
         )
     return tuple(dict.fromkeys(trees))
+
+
+def _shown_whole(entry: str, tree: Path, session_dir: Path, homes: tuple[Path, ...]) -> str | None:
+    """Why binding ``tree`` would show what no read may, or ``None``: a tree the sandbox mounts itself, one that holds
+    the session's directory (every sandbox's key and the blackboard), or one above a home, whose masks open up no
+    other user's home."""
+    if mounted_by_sandbox(str(tree)):
+        return f"{entry} names {tree}, which the sandbox mounts itself"
+    if any(_at_or_below(session, tree) for session in path_aliases(session_dir)):
+        return f"{entry} names {tree}, which holds the session's directory {session_dir}"
+    held = [home for home in homes if tree in home.parents]
+    return f"{entry} names {tree}, which holds the home {held[0]}" if held else None
 
 
 def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:

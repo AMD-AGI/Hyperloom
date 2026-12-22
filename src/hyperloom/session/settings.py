@@ -7,11 +7,15 @@ hard limits."""
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.workload_defaults import DEFAULT_EP
 from hyperloom.frameworks.framework_paths import framework_root_env_names
@@ -59,12 +63,87 @@ class InferenceXShape:
     ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
     most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
     when the session started (:func:`~hyperloom.launch.context_length.resolve_run_max_model_len`); ``None`` in a
-    manifest an earlier build wrote, whose servers took the benchmark configuration's."""
+    manifest an earlier build wrote, whose servers took the benchmark configuration's. ``client_command`` is the
+    ``HYPERLOOM_CLIENT_COMMAND`` line, as given when the session started, that measures every fixed round in place of
+    InferenceX's client and scores it in place of lm-eval; ``""`` for none."""
 
     isl: int
     osl: int
     dataset: str = ""
     max_model_len: int | None = None
+    client_command: str = ""
+
+    def host_reads(self) -> dict[str, str]:
+        """What the client command reads on this host besides the system roots and the model, each path by what names
+        it: the program's directory, as named and as the program resolves, the interpreter its ``#!`` line names (and
+        the program ``env`` runs) with its directory and, where it is a virtual or conda environment's root, the prefix
+        above, whose ``pyvenv.cfg`` and ``lib`` it reads (:func:`_interpreter_dirs`), and each absolute path an
+        argument names, an ``--option=value``'s value and an element of a path list too; none without a command."""
+
+        if not self.client_command:
+            return {}
+        program, *args = shlex.split(self.client_command)
+        paths = [os.path.dirname(program), os.path.dirname(os.path.realpath(program))]
+        paths.extend(tree for interpreter in _interpreter(program) for tree in _interpreter_dirs(interpreter))
+        paths.extend(_argument_paths(args))
+        return {os.path.normpath(path): CLIENT_COMMAND_ENV for path in paths}
+
+
+def _argument_paths(args: list[str]) -> list[str]:
+    """Each absolute path ``args`` name: an argument, an ``--option=value``'s value, an element of a path list."""
+
+    return [element for arg in args for element in arg.split("=", 1)[-1].split(os.pathsep) if os.path.isabs(element)]
+
+
+#: The options of ``env`` that take the next word as their value; ``-S``'s string is split into the words that follow.
+_ENV_VALUED_OPTIONS = frozenset({"-u", "--unset", "-C", "--chdir"})
+
+
+def _interpreter(program: str) -> tuple[str, ...]:
+    """The absolute interpreter ``program``'s ``#!`` line names, and for ``env`` (``#!/usr/bin/env python3``) the
+    program it runs too, found on ``PATH`` past its options and ``NAME=value`` assignments; none for a binary or a
+    file this host cannot read."""
+
+    try:
+        with open(program, "rb") as handle:
+            line = handle.readline(256)
+    except OSError:
+        return ()
+    words = line[2:].decode(errors="replace").split() if line.startswith(b"#!") else []
+    if not words or not os.path.isabs(words[0]):
+        return ()
+    if os.path.basename(words[0]) != "env":
+        return (words[0],)
+    target = _env_program(words[1:])
+    found = None if target is None else target if os.path.isabs(target) else shutil.which(target)
+    return (words[0], found) if found else (words[0],)
+
+
+def _env_program(words: list[str]) -> str | None:
+    """The program ``env`` runs given ``words``: the first that is no option, an option's value or an assignment."""
+
+    rest = iter(words)
+    for word in rest:
+        if word in _ENV_VALUED_OPTIONS:
+            next(rest, None)
+        elif not word.startswith("-") and "=" not in word:
+            return word
+    return None
+
+
+def _interpreter_dirs(interpreter: str) -> list[str]:
+    """What running ``interpreter`` needs (:func:`~hyperloom.common.isolation.confinement.program_dirs`), the prefix
+    above its directory only where that is a virtual or conda environment's root (``pyvenv.cfg``, ``conda-meta``),
+    whose ``lib`` it reads: any other prefix is a guess that may hold the session itself."""
+
+    from hyperloom.common.isolation.confinement import program_dirs
+
+    prefixes = {Path(alias).parent.parent for alias in (os.path.normpath(interpreter), os.path.realpath(interpreter))}
+    return [
+        str(tree)
+        for tree in program_dirs(interpreter)
+        if tree not in prefixes or (tree / "pyvenv.cfg").is_file() or (tree / "conda-meta").is_dir()
+    ]
 
 
 @dataclass(frozen=True)
@@ -242,9 +321,17 @@ class Workload:
     @property
     def final_sweep_concs(self) -> tuple[int, ...]:
         """The concs FINAL sweeps a candidate at beside ``conc``, which its reproduction measures: the sweep around
-        ``conc`` for InferenceX, none for AgentX, which defines no other operating point."""
+        ``conc`` for InferenceX, none for AgentX, which defines no other operating point, nor for a workload its client
+        command measures, which is graded at ``conc`` alone."""
 
-        return sweep_concs(self.conc) if self.kind is WorkloadKind.INFERENCEX else ()
+        measured = self.kind is WorkloadKind.INFERENCEX and not self.measured_by_client
+        return sweep_concs(self.conc) if measured else ()
+
+    @property
+    def measured_by_client(self) -> bool:
+        """Whether the operator's client command measures the workload, with its own benchmark and eval."""
+
+        return self.inferencex is not None and bool(self.inferencex.client_command)
 
 
 class BranchKind(str, Enum):
