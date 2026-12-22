@@ -41,6 +41,7 @@ SOURCE_DIR = "MB-source"
 RUNNER_SOURCE_DIR = "MB-runner-source"
 TOOLBOX_DIR = "MB-toolbox"
 INTEGRATION_DIR = "MB-integration"
+FINAL_DIR = "MB-final"
 REPORTS_DIR = "MB-reports"
 LOGS_DIR = "MB-logs"
 PIDS_FILE = "MB-pids.jsonl"
@@ -162,6 +163,10 @@ class SessionLayout:
     @property
     def integration(self) -> Path:
         return self.root / INTEGRATION_DIR
+
+    @property
+    def final(self) -> Path:
+        return self.root / FINAL_DIR
 
     @property
     def reports(self) -> Path:
