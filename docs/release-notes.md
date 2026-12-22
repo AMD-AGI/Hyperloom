@@ -107,6 +107,21 @@ it.
   `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
 
+- **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
+  **Breaking** for a script, image, prompt or document that names a file of the
+  package by its path in a checkout: `src/hyperloom/...` is now
+  `hyperloom/program/hyperloom/...`, the install scripts
+  (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
+  and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
+  installed again after it is updated. The inference suite's package is in
+  `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
+  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
+  `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
+  `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
+  session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
+  `examples/program/`, and the help that named one of them names its new place. The import names, the commands
+  and a wheel install are unchanged. See [Upgrade](reference/upgrade.md).
+
 ### Removed
 
 - **The hosted run and the E2B sandbox backend are removed.** **Breaking** for a hosting platform and for scripts that

@@ -165,9 +165,9 @@ feedback through the
 
 ## Developer entry points
 
-- Runtime package: `src/hyperloom/`
+- Runtime package: `hyperloom/program/hyperloom/`
 - Contributor & AI authoring contract: [`AGENTS.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/AGENTS.md)
-- Agent launch instructions: [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
+- Agent launch instructions: [`hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/hyperloom/skills/hyperloom-run/SKILL.md)
 - CLI entry point: `hyperloom <command>` (or `python -m hyperloom <command>`)
 - Platform tuning audit: `python3 scripts/platform_audit.py` — checks the host CPU
   tuning that silently changes benchmark results. Judges Core Performance Boost and

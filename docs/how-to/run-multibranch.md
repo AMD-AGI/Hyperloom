@@ -24,7 +24,7 @@ launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 To have an agent launch and watch the session, give it the `hyperloom-run` skill with the workload:
 `.agents/skills/hyperloom-run/SKILL.md`, `.claude/skills/hyperloom-run/SKILL.md` or
 `.cursor/skills/hyperloom-run/SKILL.md` in a `pip install --target .` workspace,
-[`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
+[`hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/hyperloom/skills/hyperloom-run/SKILL.md)
 in a source checkout. The skill runs `install.sh` in the agent's own shell before every launch, as that shell does
 not inherit the environment sourced during installation.
 

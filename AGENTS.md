@@ -21,7 +21,7 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
 | Components (KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
-| Agent instructions: launching and watching a session | [`src/hyperloom/skills/hyperloom-run/SKILL.md`](src/hyperloom/skills/hyperloom-run/SKILL.md) |
+| Agent instructions: launching and watching a session | [`hyperloom/skills/hyperloom-run/SKILL.md`](hyperloom/skills/hyperloom-run/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Style, module layout, tests, shell/YAML, commit hygiene, REUSE, local setup | [`docs/contributing/style-guide.md`](docs/contributing/style-guide.md) |
 | PR checklist / AI review prompt | [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
@@ -29,9 +29,9 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Before building an optimization: whether it already exists in an open or merged upstream PR, and in your tree | [`.claude/skills/check-prior-art/`](.claude/skills/check-prior-art/) |
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
-Ships three packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
-kernel backend) and `src/inference_suite/` (the benchmark rounds a session measures), over the
-`src/hyperloom_common/` library they build on. All four are exercised in CI.
+Ships three packages: `hyperloom/program/hyperloom/` (the session), `hyperloom/libs/kernelforge/` (the Forge
+kernel backend) and `hyperloom/tools/bench-config-mgr/inference_suite/` (the benchmark rounds a session measures), over the
+`hyperloom/libs/hyperloom_common/` library they build on. All four are exercised in CI.
 
 ## Common commands
 
@@ -40,12 +40,12 @@ pip install -e .[test]            # test extras
 pip install -e ".[test,dev]"      # plus the dev tools: pre-commit, ruff, mypy, reuse
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
 
-pytest                            # full suite (testpaths: src/**/tests + scripts/tests)
-pytest src/hyperloom/rounds/tests/test_grid_runner.py -k subset
+pytest                            # full suite (testpaths: hyperloom/**/tests + scripts/tests)
+pytest hyperloom/program/hyperloom/rounds/tests/test_grid_runner.py -k subset
 
 ruff check .                      # lint (E, F, W, BLE, RUF100 and the principle rules: style guide)
 ruff format --check .
-mypy src/hyperloom                # advisory (runs as a non-gating CI job)
+mypy hyperloom/program/hyperloom                # advisory (runs as a non-gating CI job)
 python scripts/code_metrics.py --base-ref origin/main   # code-metrics gate (tool pins: see the script)
 ```
 

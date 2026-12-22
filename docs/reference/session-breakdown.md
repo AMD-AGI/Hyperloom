@@ -23,7 +23,7 @@ dashboards). One file per session, written to
 `MB-report.json`.
 
 The authoritative source of truth is
-[`src/hyperloom/blackboard/knowledge/breakdown.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/blackboard/knowledge/breakdown.py).
+[`hyperloom/program/hyperloom/blackboard/knowledge/breakdown.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/hyperloom/program/hyperloom/blackboard/knowledge/breakdown.py).
 This page describes the contract from a consumer's perspective.
 
 ---
@@ -255,4 +255,4 @@ that read them finds neither in a breakdown of that release or a later one.
 Use the following resources for related reference information.
 
 * [Hyperloom self-hosting and operations guide](operations.md): Retention recommendations.
-* [`src/hyperloom/blackboard/knowledge/breakdown.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/blackboard/knowledge/breakdown.py): source of truth of the file.
+* [`hyperloom/program/hyperloom/blackboard/knowledge/breakdown.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/hyperloom/program/hyperloom/blackboard/knowledge/breakdown.py): source of truth of the file.

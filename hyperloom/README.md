@@ -1,0 +1,36 @@
+# The Hyperloom tree
+
+This directory holds the program that runs a session, what it builds on, and what tells an agent how to use it.
+Each folder below has a page that says what belongs in it. The program is here, in `program/`, the shared helpers
+and KernelForge are here, in `libs/`, Hyperloom's own skills are here, in `skills/`, and the bench a session
+measures on is here, in `tools/bench-config-mgr/`.
+
+## The map
+
+The repository's top level is `docs/`, `examples/`, `scripts/` and this directory.
+
+| Folder | What belongs in it | Where that is today |
+| --- | --- | --- |
+| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards | here |
+| [`tools/`](tools/README.md) | What a session measures and looks with: the bench | here |
+| [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and KernelForge | here |
+| [`skills/`](skills/README.md) | What tells an agent how to use the rest | here: Hyperloom's own two |
+
+Beside this directory, in `examples/`:
+
+| Folder | What it holds |
+| --- | --- |
+| [`examples/agentx/`](../examples/agentx/README.md) | The data and the launch files the bench is used with: the recorded answers its tests read, and an example of an operator's launch file |
+| [`examples/program/`](../examples/program/README.md) | What a session of the program is started with: the demo skills the package installs, a workload of your own to copy, and a launch file for a component agent |
+| [`examples/skills/`](../examples/skills/hyperloom-workload-optimizer/SKILL.md) | The example skill a catalog reads from this repository |
+
+## What does not change
+
+- The commands, the names a program imports, and the one package that is built and installed.
+- `docs/` and `scripts/`, which stay where they are.
+
+## How a package moves
+
+A package moves as a rename of its files and nothing else, in a commit of its own, so the history of a file
+follows it. What names its path follows in the next commit: the build's settings, the workflows, the pages. A
+move is done when the package that is built holds the same files as before it.

@@ -30,7 +30,7 @@ below are explicit.
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -337,6 +337,43 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
 GPU architecture, or exited 2 on another usage error. Drop it from scripts; before each test the runner still checks
 aiter's serving modules against the image's tables and builds, once per container, what that check moves aside.
+
+### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
+
+Only a source checkout is concerned: a wheel install keeps every path it had.
+The package's folder moved from `src/hyperloom/` to
+`hyperloom/program/hyperloom/` with every file below it but the pages of the two
+skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
+Its import name is still `hyperloom`, and the commands, their options, output
+and exit codes are unchanged. A script, image, prompt or document that names a
+file of the package by its path in a checkout has to name the new one:
+
+| Before | Now |
+|---|---|
+| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
+| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
+| `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
+| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+| `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
+| `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
+| `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+| `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
+
+The three rows before the last are the other packages of a checkout, which moved
+with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
+and KernelForge's commands are unchanged too. The last row is the folders a
+session of the program is started with: a wheel install puts the three demo
+skills where it did, and the help that named `examples/multibranch-agent-launch`
+names `examples/program/multibranch-agent-launch`. KernelForge's three example
+folders at the top of `examples/` (`flydsl2asm-vector-add`,
+`triton2asm-vector-add`, `triton-softmax-forge-loop`) and
+`examples/skills/` stay where they were.
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. Install the checkout again after updating it (`pip install -e .`, or
+the installer): an editable install made from the earlier tree does not find the
+packages. A checkout that is used without an install names the new folders on its
+import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
 
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
