@@ -725,15 +725,19 @@ class ConcSweep:
 
     async def _run_tests(self, tests: Sequence[tuple[str, str, tuple[int, ...]]]) -> None:
         """Run ``tests`` in their order, ``parallel`` at a time. A test that could not be run or recorded, as when
-        the report cannot be written, is logged by its name; the others run."""
+        the report cannot be written, is logged by its name, and each of its points that has no row is recorded as
+        failed with the error, so the report says why it was not measured. The others run."""
         slots = asyncio.Semaphore(max(1, self.parallel))
 
         async def one(arm: str, commit: str, concs: tuple[int, ...]) -> None:
             async with slots:
                 try:
                     await self._test(arm, commit, concs)
-                except Exception:
+                except Exception as exc:  # this one test: its points say how it ended, and the others run
                     logger.exception("conc_sweep: the test %s could not be run or recorded", _test_name(arm, concs))
+                    left = [conc for conc in concs if conc not in self.measured[arm]]
+                    rows = _failed_points(arm, left, f"{type(exc).__name__}: {exc}")
+                    self.measured[arm].update({row["conc"]: row for row in rows})
 
         await asyncio.gather(*(one(*test) for test in tests))
 

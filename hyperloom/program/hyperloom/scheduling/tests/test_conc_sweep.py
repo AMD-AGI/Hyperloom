@@ -543,6 +543,36 @@ def test_a_test_the_report_cannot_be_written_for_is_logged_by_its_name_and_the_r
     assert "the test baseline-c16 could not be run or recorded" in caplog.text
 
 
+def test_a_point_its_test_left_without_a_row_is_failed_with_the_error_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    """Each point is priced at 600 s, and a deadline 1300 s out fits two of an arm's three. The report cannot be written
+    when the baseline's third is recorded as skipped, so the two that fit are never asked for, and the report says why."""
+    clock = [1000.0]
+    monkeypatch.setattr(final.time, "time", lambda: clock[0])
+    write, writes = final.write_report, []
+
+    def unwritable_once(payload: dict[str, Any], reports: Path) -> None:
+        writes.append(payload)
+        if len(writes) == 1:
+            raise OSError("no space left on device")
+        write(payload, reports)
+
+    monkeypatch.setattr(final, "write_report", unwritable_once)
+    tests = _Tests()
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(sweep_parallel=1), tests, 2300.0).run(_never()))
+
+    rows = {
+        arm: {p["conc"]: (p["status"], p.get("error")) for p in payload[arm]["points"]}
+        for arm in (final.BASELINE, final.OPTIMIZED)
+    }
+    unwritten = ("failed", "OSError: no space left on device")
+    assert rows["baseline"] == {4: unwritten, 16: unwritten, 32: (final.SKIPPED_BUDGET, None)}
+    assert rows["optimized"] == {4: ("succeeded", None), 16: ("succeeded", None), 32: (final.SKIPPED_BUDGET, None)}
+    assert [request.parent_commit for request in tests.requests] == ["c0ffee"]
+
+
 def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(
     tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
 ):
