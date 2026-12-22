@@ -57,6 +57,12 @@ See **[docs/contributing/style-guide.md](docs/contributing/style-guide.md)** for
 - Create and activate a virtual environment.
 - Install dependencies (including test extras):  
   `pip install -e .[test]`
+- After `pip install -e` alone, `import hyperloom` in Python started at the repository root gives the folder
+  `hyperloom/` there, which is no package: it has no `__file__` and none of the package's names. (`pytest`, the
+  `hyperloom` command and `python -m hyperloom` work.) To get the package there too, run
+  `hyperloom/program/hyperloom/host_setup/assets/install.sh`, which puts the packages' folders on Python's path, or
+  set the path yourself:
+  `export PYTHONPATH="$PWD/hyperloom/program:$PWD/hyperloom/libs:$PWD/hyperloom/tools/bench-config-mgr"`
 - To mirror the coverage CI job locally:  
   `pip install -e ".[test,ci]"` then run `pytest` with the same arguments as in the `[tool.hyperloom.tests_coverage]` table in `pyproject.toml` (see ``tests-coverage.yml`` for the exact list: marker filter + ``--cov`` flags).
 - If you plan to run lint/type checks, install tools:  

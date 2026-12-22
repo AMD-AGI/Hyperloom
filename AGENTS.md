@@ -39,6 +39,8 @@ kernel backend) and `hyperloom/tools/bench-config-mgr/inference_suite/` (the ben
 pip install -e .[test]            # test extras
 pip install -e ".[test,dev]"      # plus the dev tools: pre-commit, ruff, mypy, reuse
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
+# After pip install -e alone, `import hyperloom` in Python started at the repo root gives the folder hyperloom/, which
+# is no package: run install.sh, or set PYTHONPATH (CONTRIBUTING.md, Development setup). pytest and the commands work.
 
 pytest                            # full suite (testpaths: hyperloom/**/tests + scripts/tests)
 pytest hyperloom/program/hyperloom/rounds/tests/test_grid_runner.py -k subset

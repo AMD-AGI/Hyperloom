@@ -182,14 +182,18 @@ def test_the_step_puts_the_package_folders_on_the_path_and_the_root_then_gives_t
         assert several_folders.package_file(name, cwd=root.parent, PYTHONPATH=str(root)) == str(place / "__init__.py")
 
 
-def test_a_check_only_run_writes_nothing_and_refuses_the_folder_in_the_packages_place(
+def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lacks_and_what_to_run(
     several_folders: Install,
 ) -> None:
     done = several_folders.step(check_only=1)
 
     assert done.returncode == 1
-    assert "which is no package" in done.stderr
-    assert "die: hyperloom.host_setup not importable after install" in done.stderr
+    assert f"gives the folder {several_folders.root / 'hyperloom'}, which is no package" in done.stderr
+    assert "`pip install -e` alone does not put them there" in done.stderr
+    assert (
+        "die: the hyperloom package is not importable at the root of this checkout. Rerun install.sh without"
+        in done.stderr
+    )
     assert not (several_folders.site / PATH_FILE).exists()
     assert not several_folders.pip_log.exists()
 

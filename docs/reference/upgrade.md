@@ -372,8 +372,12 @@ folders at the top of `examples/` (`flydsl2asm-vector-add`,
 The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
 the installer): an editable install made from the earlier tree does not find the
-packages. A checkout that is used without an install names the new folders on its
-import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
+packages. After `pip install -e .` alone, `import hyperloom` in Python started at
+the root of the checkout gives the folder `hyperloom/`, which is no package, and
+`install.sh --check-only` fails and says so; the `hyperloom` command works. The
+installer puts the packages' folders on Python's path. A checkout that is used
+without it names them itself:
+`PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
 
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
