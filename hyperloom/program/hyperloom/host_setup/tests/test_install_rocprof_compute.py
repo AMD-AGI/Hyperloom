@@ -158,7 +158,7 @@ def _run(
     tmp_path: Path,
     *,
     forge_path: str | None = None,
-    repo_root: str | None = None,
+    packaged: int = 0,
     tool_present: bool = False,
     apt_available: bool = True,
     apt_creates_tool: bool = False,
@@ -226,7 +226,8 @@ CHECK_ONLY={check_only}
 DRY_RUN={dry_run}
 PYTHON="{fake_py}"
 PIP_EXTRA=()
-REPO_ROOT="{repo_root if repo_root is not None else REPO_ROOT}"
+REPO_ROOT="{REPO_ROOT}"
+HYPERLOOM_PACKAGED_INSTALL={packaged}
 export ROCM_PATH="{rocm_root}"
 export PANDAS_STATE="{pandas_state}"
 export PIP_RC="{pip_rc}"
@@ -373,12 +374,14 @@ def test_forge_profiling_extra_install_is_fail_soft(tmp_path: Path) -> None:
 
 
 def test_forge_profiling_fallback_never_names_the_distribution(tmp_path: Path) -> None:
-    """A packaged install has no checkout, and must not re-resolve itself."""
-    r = _run(tmp_path, repo_root="", tool_present=True, pandas_state="v2")
+    """A packaged install has no checkout, and must not re-resolve itself. What has a pyproject.toml at its root is
+    the operator's own project then, and is not installed either."""
+    r = _run(tmp_path, packaged=1, tool_present=True, pandas_state="v2")
     assert r["rc"] == 0 and r["reached_end"], r["out"]
     assert not any("hyperloom-inference_optimizer[" in call for call in r["pip_calls"]), (
         f"the fallback must not name the distribution:\n{r['pip_calls']}"
     )
+    assert not any(" -e " in call for call in r["pip_calls"]), r["pip_calls"]
 
 
 def test_the_forge_profiling_fallback_reads_its_extra_off_the_installed_metadata(tmp_path: Path) -> None:

@@ -80,11 +80,13 @@ VLLM_IMAGE_SOURCE_ACTIVE=0
 # wipe it mid-run, leaving a checkout path dangling — #722).
 _open_source_root="$(runtime_env_deps_root)"
 # The kernel tools ship inside the hyperloom package tree.
-# A missing pyproject at REPO_ROOT means setup is running from a pip --target
-# workspace rather than a source checkout, so the editable self-install step below is skipped.
+# Setup is running from a pip --target workspace rather than a source checkout when REPO_ROOT has no pyproject.toml, or
+# has the package right in its folder hyperloom/, where no checkout has it: the workspace may be a project of its own.
+# The editable self-install steps below are for a checkout alone.
 _hyperloom_pkg_root="$(cd "${_script_dir}/../.." && pwd)"
 HYPERLOOM_PACKAGED_INSTALL=0
-if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
+if { [ ! -f "${REPO_ROOT}/pyproject.toml" ] || [ -f "${REPO_ROOT}/hyperloom/__init__.py" ]; } &&
+  [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
   HYPERLOOM_PACKAGED_INSTALL=1
 fi
 
@@ -1200,7 +1202,7 @@ ensure_rocprof_compute() {
     warn "rocprof-compute: check-only — would install -e '${REPO_ROOT}[forge-profiling]'"
   elif [ "$DRY_RUN" -eq 1 ]; then
     log "would run: ${PYTHON} -m pip install -e '${REPO_ROOT}[forge-profiling]'"
-  elif [ -n "${REPO_ROOT:-}" ] && [ -f "${REPO_ROOT%/}/pyproject.toml" ]; then
+  elif [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 0 ]; then
     env -u PYTHONPATH "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
       || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
     # pip installs the editable distribution again for the extra, and with it a path file without the folders.

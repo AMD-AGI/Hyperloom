@@ -165,21 +165,33 @@ def test_both_branches_probe_a_module_the_wheel_ships_without_third_party_deps()
         )
 
 
+#: Where the package is below the root in a ``pip install --target`` workspace, and in a checkout.
+_WORKSPACE, _CHECKOUT = "hyperloom", "hyperloom/program/hyperloom"
+
+
 @pytest.mark.parametrize(
-    ("pyproject", "package", "packaged"), [(False, True, "1"), (True, True, "0"), (False, False, "0")]
+    ("place", "pyproject", "script", "packaged"),
+    [
+        (_WORKSPACE, False, _WORKSPACE, "1"),
+        (_WORKSPACE, True, _WORKSPACE, "1"),
+        (_CHECKOUT, True, _CHECKOUT, "0"),
+        (_CHECKOUT, True, "site-packages/hyperloom", "0"),
+    ],
+    ids=["workspace", "workspace-that-is-a-project", "checkout", "checkout-named-to-an-installed-copy"],
 )
-def test_a_packaged_install_is_a_hyperloom_package_with_no_pyproject_at_the_root(
-    tmp_path: Path, pyproject: bool, package: bool, packaged: str
+def test_what_is_taken_for_a_packaged_install(
+    tmp_path: Path, place: str, pyproject: bool, script: str, packaged: str
 ) -> None:
+    """``place``: where the root has the package; ``script``: the package folder install.sh runs from."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     detection = re.search(r"^_hyperloom_pkg_root=.*?^fi$", text, re.S | re.M)
     assert detection, "install.sh no longer derives HYPERLOOM_PACKAGED_INSTALL"
-    script_dir = tmp_path / "hyperloom" / "host_setup" / "assets"
-    script_dir.mkdir(parents=True)
+    for package in (place, script):
+        (tmp_path / package / "host_setup" / "assets").mkdir(parents=True, exist_ok=True)
+        (tmp_path / package / "__init__.py").touch()
     if pyproject:
         (tmp_path / "pyproject.toml").touch()
-    if package:
-        (tmp_path / "hyperloom" / "__init__.py").touch()
+    script_dir = tmp_path / script / "host_setup" / "assets"
     shell = f'_script_dir="{script_dir}"\nREPO_ROOT="{tmp_path}"\n{detection.group(0)}\necho "$HYPERLOOM_PACKAGED_INSTALL"\n'
 
     assert subprocess.run(["bash", "-c", shell], check=True, capture_output=True, text=True).stdout.strip() == packaged
