@@ -235,3 +235,18 @@ def test_an_atom_entry_is_launched_only_by_a_script_named_for_atom(tmp_path: Pat
         "dsr1-fp8-mi355x-vllm": "",
         "dsr1-fp8-mi355x-atom": f"{SCRIPTS}/dsr1_fp8_mi355x_atom.sh",
     }
+
+
+def test_a_session_served_from_a_cache_snapshot_is_matched_to_the_leads_of_its_model_by_the_repo_name(
+    tmp_path: Path,
+) -> None:
+    matrix = MATRIX.replace("deepseek-ai/DeepSeek-R1", "deepseek-ai/DeepSeek-V4.1-Flash")
+    checkout = _checkout(tmp_path, matrix, "dsr1_fp8_mi355x_vllm.sh", "dsr1_fp8_mi300x_mtp.sh")
+    snapshot = (
+        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3"
+    )
+
+    assert reference_leads(checkout, profile(model=snapshot)) == reference_leads(
+        checkout, profile(model="/models/DeepSeek-V4.1-Flash")
+    )
+    assert reference_leads(checkout, profile(model=snapshot)) != ()

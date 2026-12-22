@@ -58,6 +58,7 @@ from hyperloom_common.jsonio import read_json_strict, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
 from hyperloom.common.benchmark_config import is_agentx_mode
+from hyperloom.common.model_paths import model_name
 from hyperloom.contracts.measurement import BuildPayment, SandboxFacts
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.launch.frozen_base import base_launch_metadata
@@ -232,7 +233,7 @@ def task_metadata(profile: SessionProfile | None, metric: str, benchmark_mode: s
     if profile.dataset:
         grading["prompt_dataset"] = True
     task_config = {
-        "model_name": Path(profile.model.rstrip("/")).name,
+        "model_name": model_name(profile.model),
         "model_path": profile.model,
         "framework_name": profile.framework,
         "framework_version": profile.framework_version,
