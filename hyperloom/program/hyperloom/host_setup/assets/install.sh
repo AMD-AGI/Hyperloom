@@ -795,7 +795,7 @@ PY
   fi
   local unusable="hyperloom.host_setup not importable after install"
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
-    unusable="the hyperloom package is not importable at the root of this checkout. Rerun install.sh without --check-only / --dry-run: it installs the checkout and puts the packages' folders on Python's path. Or set PYTHONPATH to those folders (CONTRIBUTING.md, Development setup)."
+    unusable="the hyperloom package is not importable at the root of this checkout. Rerun install.sh without --check-only / --dry-run: it installs the checkout and puts the packages' folders on Python's path."
   fi
   # Asked with the checkout's root first on the path, as a process started there has it, and of the package itself:
   # the checkout's folder hyperloom/ is imported in the package's place when it is found first, and that passes an
