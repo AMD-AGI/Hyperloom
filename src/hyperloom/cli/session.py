@@ -87,9 +87,10 @@ by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, on
 session given neither runs on the identity of its software stack, which must be probed in full
 (:mod:`~hyperloom.session.image`); the application's
 inference_suite tool cache must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
-and the agent CLI the specialists run must be installed. A session of the operator's own checkout or of a Loom package
-reads its stack identity and framework source from the snapshot it takes, so a failure of either leaves the session
-directory. A canonical measurement that cannot be taken fails the command the same way once the session directory exists. ``HYPERLOOM_KB_URL`` is no longer read: a session that finds it set
+and the agent CLI the specialists run must be installed. Once its session directory is made, a session of the
+operator's own checkout or of a Loom package takes its snapshot and pins its image, or its stack when none is named,
+and the command removes the directory when either fails; its framework source is read from the snapshot after the
+launch line, and a failure there leaves the session directory. A canonical measurement that cannot be taken fails the command the same way once the session directory exists. ``HYPERLOOM_KB_URL`` is no longer read: a session that finds it set
 says so once, as a warning in its log.
 
 ``--apply-gpu-power-settings``, which ``run``, ``final-only`` and ``conc-sweep`` take, lets a command that measures

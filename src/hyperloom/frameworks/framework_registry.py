@@ -189,6 +189,12 @@ def serves_model_package(framework: str | None) -> bool:
     return _facts(_spec_or_default(framework)).model_card is not None
 
 
+def confined_by_rocr_mask(framework: str | None) -> bool:
+    """Whether ROCr's device mask holds the framework's server to its cards: not when it opens them another way and
+    takes its cards from a variable of its own (``FrameworkFacts.gpu_assignment_env``), as HRX does."""
+    return _facts(_spec_or_default(framework)).gpu_assignment_env is None
+
+
 def reads_hf_checkpoint(framework: str | None) -> bool:
     """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
     ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom

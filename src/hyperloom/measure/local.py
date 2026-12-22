@@ -34,6 +34,7 @@ from typing import Any
 
 import yaml
 from inference_suite.contracts import FailedStep
+from inference_suite.frameworks import ModelFileError, framework_facts, framework_named
 
 from hyperloom.common.benchmark_config import (
     DATASET_PATH_ENV,
@@ -650,7 +651,16 @@ def _run_case(run: Run, port: int) -> None:
 
 
 def _model_of(call: TestCall) -> str:
-    return _point(call.points[0]).model
+    """The name the test's server answers to, which the case is told to send: a model package's own name, not the path
+    of the test's copy of it."""
+    point = _point(call.points[0])
+    framework = framework_named(point.framework)
+    if framework is None:
+        return point.model
+    try:
+        return framework_facts(framework).served_name(point.model)
+    except ModelFileError as exc:
+        raise ReproError(f"cannot name the model the case asks for: {exc}") from exc
 
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:

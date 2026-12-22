@@ -1595,6 +1595,28 @@ def test_a_repro_test_boots_the_server_runs_the_case_against_it_and_reports_the_
     assert (outcome.returncode, outcome.failure_class, outcome.rounds) == (0, None, ())
 
 
+@pytest.mark.parametrize(
+    ("deployment", "name"), [(None, "demo/q4"), ({"name": "tuned", "model": {"path": "model.json"}}, "tuned")]
+)
+@pytest.mark.usefixtures("server")
+def test_a_loom_repro_case_asks_for_the_name_the_server_answers_to(grid, monkeypatch, tmp_path, deployment, name):
+    """loom-serve answers to its package's own name, not the path of the test's copy of the package."""
+    package = tmp_path / "farm" / "loom"
+    package.mkdir(parents=True)
+    (package / "model.json").write_text(json.dumps({"model": {"id": "demo/q4"}}))
+    if deployment is not None:
+        (package / "deployment.json").write_text(json.dumps(deployment))
+    point = tmp_path / "repro-point.yaml"
+    benchmark = {"framework": "loom", "model": str(package), "envs": {"TP": 1, "RUN_EVAL": "false"}}
+    point.write_text(yaml.safe_dump({"benchmark": benchmark}), encoding="utf-8")
+    _boot_only(grid)
+    _Case(tmp_path, monkeypatch, f'echo "$HL_MODEL" > {tmp_path}/case-ran')
+
+    _run(_call(tmp_path, point, kind="repro", attachments=(_CASE,), timeout_sec=30))
+
+    assert (tmp_path / "case-ran").read_text() == f"{name}\n"
+
+
 def test_a_repro_test_runs_no_warmup_even_when_the_call_plans_one(grid, server, monkeypatch, tmp_path):
     _boot_only(grid)
     _Case(tmp_path, monkeypatch, "exit 0")

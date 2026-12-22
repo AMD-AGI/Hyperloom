@@ -77,9 +77,10 @@ takes where `HYPERLOOM_RSI_ARCHIVE` and `HYPERLOOM_RUNNER_CACHE` are unset, and 
 Two steps run later, in the new session before PRELUDE: the read of
 the session's card from the machine, which fails the command (exit 1) with the session directory left behind when the
 cards cannot be described or are not one kind; and the publish of the inference_suite staging into the runner cache, which
-fails it the same way when the staging cannot be fetched or built. A `--framework custom` or `--framework loom` session
-also reads its stack identity, when no image is named, and its framework source from the snapshot it takes of the
-checkout or package, so a failure of either leaves the session directory behind.
+fails it the same way when the staging cannot be fetched or built. Once its session directory is made, a
+`--framework custom` or `--framework loom` session takes its snapshot of the checkout or package and pins its image,
+or its stack when no image is named, and the command removes the directory when either fails. Its framework source is
+read from that snapshot after the launch line, and a failure there leaves the session directory behind.
 
 A session logs, when it starts, the RSI archive and the runner cache it uses. The archive's
 line says where it comes from: the variable, the workspace, or for a command over an existing session, that session's

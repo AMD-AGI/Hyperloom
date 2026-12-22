@@ -46,8 +46,13 @@ def test_expert_parallel_flag_is_unchanged(framework):
     assert fr.expert_parallel_flag(framework) == _EP[framework]
 
 
+def test_only_hrx_opens_its_cards_past_rocrs_mask():
+    assert {name for name in fr.FRAMEWORKS if not fr.confined_by_rocr_mask(name)} == {"loom"}
+
+
 def test_an_unknown_framework_reads_as_the_default_serving_one():
     assert fr.is_scriptable("tensorrt") is False
+    assert fr.confined_by_rocr_mask("tensorrt") is True
     with pytest.raises(KeyError):
         fr.python_package("tensorrt")
 

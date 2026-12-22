@@ -16,7 +16,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env, serves_model_package
+from hyperloom.frameworks.framework_registry import (
+    confined_by_rocr_mask,
+    is_scriptable,
+    is_supported,
+    model_name_env,
+    serves_model_package,
+)
 from hyperloom.frameworks.framework_registry import names as framework_names
 from hyperloom.common.perf_metric import add_latency_budget_argument
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV
@@ -77,6 +83,8 @@ SEQUENCE_LENGTHS = ("isl", "osl")
 REPEATABLE = "append"
 #: The argparse action of a switch, an option that takes no value and is on when given.
 SWITCH = "store_true"
+#: The option that lends the specialists dev sandboxes.
+DEV_LEASES = "--dev-leases"
 #: The command that runs FINAL and CLOSE alone over a session directory.
 FINAL_ONLY_COMMAND = "final-only"
 #: The command that runs the concurrency sweep of a closed session.
@@ -444,7 +452,7 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         help="Highest specialist K, which a specialist's branch opens at; default --max-parallel-tests.",
     )
     run.add_argument(
-        "--dev-leases",
+        DEV_LEASES,
         type=int,
         default=0,
         metavar="N",
@@ -936,6 +944,17 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
     return [*refused, *limits, *cli_power_options.declared_errors(args)]
 
 
+def _sandbox_errors(args: argparse.Namespace) -> list[str]:
+    """The sandboxes a session lends that cannot hold its framework's server to their cards: an agent's and a dev
+    lease's hold a server with ROCr's mask, which does not confine one that opens its cards another way."""
+
+    if confined_by_rocr_mask(args.framework):
+        return []
+    unconfined = "its server opens cards past ROCr's mask, which is what holds a sandbox to its cards"
+    asked = (("--autonomous-agent", args.agents), (DEV_LEASES, args.dev_leases > 0))
+    return [f"{option} is not taken with --framework {args.framework}: {unconfined}" for option, on in asked if on]
+
+
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
     refuses, launch configuration only beside an agent or a dev lease, whose source work it cannot keep, the session's
@@ -955,6 +974,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         refused.append("--no-source-changes is not taken with --dev-leases: a dev sandbox is lent for kernel work")
     return [
         *refused,
+        *_sandbox_errors(args),
         *_limit_errors(args),
         *cli_power_options.run_errors(args),
     ]
@@ -1057,7 +1077,7 @@ def _limit_errors(args: argparse.Namespace) -> list[str]:
         *_limit_error("--max-llm-usd", usd, usd >= 0, "0 (no limit) or a positive number of dollars"),
         *_limit_error("--agent-dossier-minutes", dossier, dossier >= 0, "0 (runs no dossier pass) or positive"),
         *_limit_error("--agent-share-minutes", share, share >= 0, "0 (always opens the shares) or positive"),
-        *_limit_error("--dev-leases", args.dev_leases, args.dev_leases >= 0, "0 (none) or a positive number"),
+        *_limit_error(DEV_LEASES, args.dev_leases, args.dev_leases >= 0, "0 (none) or a positive number"),
         *_boot_budget_errors(args.boot_budget_sec),
     ]
 

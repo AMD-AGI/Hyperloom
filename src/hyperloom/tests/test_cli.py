@@ -1237,6 +1237,16 @@ def test_a_session_held_to_launch_configuration_lends_no_dev_sandbox() -> None:
     assert _settings("--no-source-changes", "--dev-leases", "0").dev_leases == 0
 
 
+@pytest.mark.parametrize("option", [["--autonomous-agent", "/agents/a"], ["--dev-leases", "1"]], ids=lambda o: o[0])
+def test_a_session_on_a_framework_rocrs_mask_does_not_confine_lends_no_sandbox(option: list[str]) -> None:
+    loom = ["loom" if arg == "vllm" else arg for arg in WORKLOAD_ARGS]
+    args = cli_options.build_parser().parse_args(["run", *loom, *option])
+    assert f"{option[0]} is not taken with --framework loom: its server opens cards past ROCr's mask" in " ".join(
+        cli_options._run_errors(args)
+    )
+    assert not cli_options._run_errors(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS, *option]))
+
+
 def test_the_manifest_keeps_a_session_held_to_launch_configuration() -> None:
     held = replace(_settings(), source_changes=False)
     assert decode(RunSettings, encode(held)).source_changes is False

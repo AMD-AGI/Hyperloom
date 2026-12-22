@@ -64,7 +64,11 @@ def package(tmp_path, monkeypatch, env):
     monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=64, frozen_base=base, model_path=str(model), shape=WorkloadShape()
+        tmp_path / "canonical",
+        primary_concurrency=64,
+        frozen_base=base,
+        model_path=str(tree.path),
+        shape=WorkloadShape(),
     )
     return tree, canonical
 
@@ -148,6 +152,21 @@ def test_the_native_server_and_client_use_the_tests_package(tmp_path, env, monke
     assert (tree.path / PROGRAM).read_text() == "stock\n"
     assert (copy / "tokenizer.json").read_text() == "{}"
     assert (copy / WEIGHTS).samefile(tree.origin / WEIGHTS)
+
+
+@pytest.mark.parametrize(
+    "edit", [{"tokenizer.json": '{"changed":true}'}, {"config.json": "{}"}, {"generation_config.json": "{}"}]
+)
+def test_an_edit_of_the_operators_package_changes_no_later_tests_surface(tmp_path, env, monkeypatch, package, edit):
+    tree, canonical = package
+    write_tree(tree.origin, edit)
+    sheet = _request(tmp_path, package, "explore", {PROGRAM: "patched\n"})
+    _play(monkeypatch, canonical.frozen_base)
+
+    assert _go(tmp_path, env, sheet) == 0, _status(tmp_path)
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert manifest["outcome"]["returncode"] == 0, manifest["outcome"]
+    assert manifest["surface_sha256"] == canonical.surface.sha256
 
 
 @pytest.mark.parametrize(

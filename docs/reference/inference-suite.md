@@ -220,13 +220,22 @@ nothing in its log, so once the server has logged its ready line the round asks
 reports `failed`, with the server's own error.
 
 For a local `hyperloom run --framework loom`, pass the package directory as
-`--model`. No Git checkout, `--framework-path` or Loom Skills installation is
-needed. The session snapshots `model.json`, the `program/*.loom` sources and
+`--model` and a launch script holding its `loom-serve` line as
+`--reference-script`: no recipe source knows Loom, so the session's base is the
+operator's launch script. Keep `--conc` within what the package admits (its
+`pending_requests`, above): the client fails a pass when more than 5 % of its
+requests fail, and the default `--conc` of 64 is twice the default queue. No Git
+checkout, `--framework-path` or Loom Skills installation is needed.
+`--autonomous-agent` and `--dev-leases` are refused: their sandboxes hold a
+server to the cards they are lent with ROCr's mask, which does not confine HRX,
+and an autonomous agent measures with InferenceX's client, which sends
+`/v1/completions` under the package's path as the model. The session snapshots `model.json`, the `program/*.loom` sources and
 the other package files before pinning the stack. A specialist edits component
 `loom` at the root of its worktree. Each test, including the baseline, serves
-its own copy with the recipe's patches applied. The runner checks the recorded
-launch against that copy. Resume, FINAL and the concurrency sweep reuse the
-session snapshot.
+its own copy with the recipe's patches applied, and every test's points are
+rendered from the snapshot, so editing the package's other files once the
+session runs changes no test. The runner checks the recorded launch against
+that copy. Resume, FINAL and the concurrency sweep reuse the session snapshot.
 
 Keep the package available for the session. The session hashes the archives
 under `parameter/` once and shares them in place. The directory or its archive

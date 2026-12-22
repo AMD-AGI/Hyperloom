@@ -378,20 +378,32 @@ def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     return InferenceXRule(blackboard, workload.conc, workload.power_budget)
 
 
-def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
-    """The canonical measurement every point of the session is rendered from. The renderer takes the model and the
-    runner type only as arguments, so a point never falls back to the shipped YAML's model, and the server half of the
-    session's ``frozen`` base too, at each point's level: this process is no Hyperloom session, so an AgentX point is
-    seeded with no base it would find. No recipe may set what the workload pins for every point
-    (``Workload.pinned_envs``). Raises :class:`PeersUnavailable` when it cannot be rendered."""
+def _rendered_model(workload: Workload, toolbox: Path) -> str:
+    """The model every point is rendered with: a package session's snapshot of the package, whose files its tests serve
+    copies of, so an edit of the operator's directory while the session runs changes no point; else the workload's
+    model as a server loads it."""
+
+    if workload.operator is None and workload.uses_user_tree:
+        from hyperloom.session.image import hold_user_tree
+
+        return str(hold_user_tree(toolbox, "--model package").path)
+    return resolve_serving_model_path(workload.model)
+
+
+def _canonical(toolbox: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
+    """The canonical measurement every point of the session is rendered from, in ``toolbox``'s :data:`CANONICAL_DIR`.
+    The renderer takes the model and the runner type only as arguments, so a point never falls back to the shipped
+    YAML's model, and the server half of the session's ``frozen`` base too, at each point's level: this process is no
+    Hyperloom session, so an AgentX point is seeded with no base it would find. No recipe may set what the workload
+    pins for every point (``Workload.pinned_envs``). Raises :class:`PeersUnavailable` when it cannot be rendered."""
 
     from hyperloom.measure.points import PointError, default_canonical
 
     try:
         canonical = default_canonical(
-            out_dir,
+            toolbox / CANONICAL_DIR,
             primary_concurrency=workload.conc,
-            model_path=resolve_serving_model_path(workload.model),
+            model_path=_rendered_model(workload, toolbox),
             gpu_type=workload.gpu_type,
             inferencex_path=host.inferencex.path,
             frozen_base=frozen,
@@ -430,7 +442,7 @@ def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSes
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
     require_image_names_environment(host.image, frozen.launch)
-    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
+    canonical = _canonical(layout.toolbox, workload, host, frozen.launch)
     canonical = replace(canonical, pins=freeze_server_pins(layout.toolbox, canonical, setup.pin_server_args))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
