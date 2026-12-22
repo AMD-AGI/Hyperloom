@@ -160,6 +160,12 @@ it.
   integration head, and waited for another merge to move the head with its gain never measured, or measured once
   and never landed.
 
+- **An error in one test of the concurrency sweep no longer ends the sweep.** Before, the first test that raised an
+  error in the sweep itself, as when the report could not be written, ended the sweep: the tests that had not ended
+  were lost, and `MB-reports/conc_sweep_summary.json` named neither them nor the error. Now the other tests run, and
+  each point the failed test did not measure reads `failed` with the error. A later `hyperloom conc-sweep` measures
+  those points again.
+
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now
