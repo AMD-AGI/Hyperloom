@@ -94,9 +94,10 @@ def register_worktree_tools(
     server.register(
         "worktree_check",
         description=(
-            "Check a worktree on CPU: compile changed Python and import installed packages, or check a Loom package as "
-            "a test's compile does (its references, and only tunable capacities changed from the session's snapshot) "
-            "and list declared presets and generator choices. Only a server test compiles Loom programs."
+            "Check a worktree on CPU: compile changed Python and import installed packages, or check a Loom package's "
+            "model.json and deployment.json (only tunable capacities changed from the session's snapshot, every file "
+            "they name in the package) and list declared presets and generator choices. Loom programs pass uncompiled: "
+            "only a server test compiles them."
         ),
         schema=_PATCH,
         handler=_check(worktrees),

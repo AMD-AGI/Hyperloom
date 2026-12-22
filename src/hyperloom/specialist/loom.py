@@ -22,13 +22,16 @@ Never put device profiling flags in a recipe. A bandwidth estimate, when present
 
 LOOM_GUIDANCE = """
 Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.
-After worktree_sync, call worktree_check before editing and again after. It refuses what a test's compile refuses
-(document references, and any change from the snapshot beyond the capacities below) but does not compile Loom
-programs. Each test runs loom-serve on its own patched copy. Match the launch to deployment.json when present
+After worktree_sync, call worktree_check before editing and again after. It compares model.json and deployment.json
+with the snapshot, in which only the capacities below may change, and checks that every file they name exists in the
+package. Inspect program/*.loom and the active preset in model.json. You may edit program/*.loom: the check passes it
+uncompiled, and only a server test compiles it. A test's compile also refuses a new or changed tokenizer, vocabulary
+or chat template file, config.json, generation_config.json or weights, a symlink, and a file name with a space or a
+non-ASCII letter. Each test runs loom-serve on its own patched copy. Match the launch to deployment.json when present
 and to the selected preset in model.json. The reported presets are alternatives, not the effective launch.
 rows, prefill_capacity and pending_requests in a preset's execution or the deployment's definition are package edits,
 not flags, and so is draft_depth where the package already drafts. Every other field of model.json and deployment.json
-stays as the snapshot has it, and deployment.json is neither added nor removed: the check refuses anything else.
+stays as the snapshot has it, and deployment.json is neither added nor removed.
 
 Use generator_choices as prior work, not runtime settings. Look up the relevant resolved.choices evidence in
 llm_config.json if present and verify it against program/*.loom: a generated program can have been patched since.
@@ -97,8 +100,9 @@ def _generator_choices(config: Path) -> dict[str, object]:
 
 
 def check_loom_worktree(root: Path, snapshot: Path) -> dict[str, object]:
-    """Check what a test's compile checks, the session's ``snapshot`` included, and report the package's inputs, not a
-    claim about what ran."""
+    """Check the package's documents as a test's compile does: against the session's ``snapshot``, only tunable
+    capacities changed, and every file they name in the package. Programs are not compiled and the other files a
+    compile refuses are not checked. Report the package's inputs, not a claim about what ran."""
     documents = check_loom_package(root, snapshot=snapshot)
     presets = _fields(documents.card.get("presets"))
     return {
