@@ -26,7 +26,6 @@ from hyperloom.measure.runner.native import isolated
 from hyperloom.measure.runner.native.isolated import (
     ISOLATION_BWRAP_NETNS,
     ISOLATION_UID,
-    SOURCE_ROOT,
     IsolatedBuilds,
     Isolation,
     Unisolated,
@@ -342,7 +341,7 @@ def test_in_a_real_one_id_user_namespace_setpriv_fails_and_only_bubblewrap_is_of
         pytest.skip("this host cannot make a user namespace (unshare --user)")
     assert premise.returncode != 0 and "Invalid argument" in premise.stderr, premise.stderr
 
-    roots = [str(SOURCE_ROOT), *map(str, isolated.BESIDE_SOURCE)]
+    roots = [str(root) for root in isolated.ChildInterpreter().roots]
     done = _in_one_id_namespace(
         sys.executable, "-I", "-c", f"import sys; sys.path[:0] = {roots!r}\n" + _ISOLATION_IN_NAMESPACE
     )

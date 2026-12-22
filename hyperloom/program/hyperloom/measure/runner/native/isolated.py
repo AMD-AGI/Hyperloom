@@ -84,7 +84,6 @@ from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
 
 __all__ = [
-    "BESIDE_SOURCE",
     "BUILD_CPUS_ENV",
     "BUILD_CPUS_KEY",
     "ChildInterpreter",
@@ -126,9 +125,6 @@ _NOT_ISOLATED = "none"
 #: The directory this process imports ``hyperloom`` from: the child imports the builder from the same tree. It is
 #: told by this file's own place, which is this package's whatever importing the package's name gives.
 SOURCE_ROOT = Path(__file__).resolve().parents[4]
-#: The other directories this process imports the app's packages from: the builder imports from them too. None
-#: where the packages are side by side.
-BESIDE_SOURCE = import_roots(Path(__file__).resolve().parents[3])[1:]
 _PROBE_TIMEOUT_SEC = 10
 #: What the child runs under ``python -I``: ``argv[1]`` names the directories it imports the app from, joined as an
 #: import path is; the builder is the first one's, refused if it resolves anywhere else.
