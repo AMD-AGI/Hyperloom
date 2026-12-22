@@ -59,18 +59,23 @@ export function activityPoints(tl: Timeline, decisions: number[]): number[] {
 }
 
 /**
- * Idle spans in [t0, t1]: stretches longer than max(GAP_MIN, 3% of the range) with no activity, such as the downtime
- * between two legs of a run. *points* must be sorted; the range ends and *now*, held inside the range, count as activity.
+ * Idle spans in [t0, t1]: stretches longer than max(GAP_MIN, 3% of the range) with no activity and no test under way,
+ * such as the downtime between two legs of a run. A test is under way from its request, since its builds are made while
+ * it waits, to its end. A withdrawn test's bar keeps no stretch open: a test in flight when a run is killed is withdrawn
+ * only once the session is resumed, so its bar spans the downtime. *points* must be sorted; the range ends and *now*,
+ * held inside the range, count as activity.
  */
-export function idleGaps(points: number[], t0: number, t1: number, now: number): Gap[] {
+export function idleGaps(points: number[], bars: TestBar[], t0: number, t1: number, now: number): Gap[] {
   const inside = points.filter((t) => t >= t0 && t <= t1);
   const pts = [t0, t1, Math.min(Math.max(now, t0), t1), ...inside].sort((a, b) => a - b);
   const min = Math.max(GAP_MIN, (t1 - t0) * 0.03);
+  const tests = bars.filter((b) => b.health !== "withdrawn").map((b) => ({ a: b.queued, b: barSpans(b, now).run.t1 }));
   const out: Gap[] = [];
   for (let i = 1; i < pts.length; i++) {
     const d = pts[i] - pts[i - 1];
     const pad = Math.min(120, d * 0.05);
-    if (d > min) out.push({ a: pts[i - 1] + pad, b: pts[i] - pad });
+    const testing = () => tests.some((t) => t.a < pts[i] && t.b > pts[i - 1]);
+    if (d > min && !testing()) out.push({ a: pts[i - 1] + pad, b: pts[i] - pad });
   }
   return out;
 }

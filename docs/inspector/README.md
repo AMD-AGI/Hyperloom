@@ -104,8 +104,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   long tool call writes nothing meanwhile, so a quiet log alone does not mean it stopped working. Picking a branch
   filters the tabs to it.
 - **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test, coloured by
-  the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches can be
-  compressed.
+  the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches, in which
+  nothing is recorded and no test waits or runs, can be compressed; a withdrawn test's bar does not count, since it can
+  span the time a killed run was down.
   - **A test's bar**: a measured test runs from its measurement's start to its finish, as its result says, with the
     wait from its request drawn lighter before it; a test whose result does not say, or that was withdrawn, runs from
     its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
