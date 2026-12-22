@@ -66,7 +66,8 @@ lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
 the line's keys to PATH as JSON. Every command but ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
-one (:func:`~hyperloom.session.environment.load_operator_env`). The environment and the peers a
+one (:func:`~hyperloom.session.environment.load_operator_env`); ``inspect --narrate`` fills it the same way itself,
+before it reads the LLM to narrate with. The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
 made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
 without leaving a session directory behind: LLM credentials that pair one provider's key with the other's endpoint or

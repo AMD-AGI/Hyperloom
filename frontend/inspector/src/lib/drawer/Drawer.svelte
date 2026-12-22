@@ -1,13 +1,17 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
 <!-- The click-through drawer: the selected record (redacted by the server), the records related to it and its
-     files. Links inside it keep a trail for the back button; Escape closes it. -->
+     files, and "Explain" when the narrator is on. Links inside it keep a trail for the back button; Escape closes
+     it. -->
 <script lang="ts">
   import { cubicOut } from "svelte/easing";
   import { fade, fly } from "svelte/transition";
   import Conversation from "../Conversation.svelte";
+  import { refFor } from "../explain";
+  import ExplainButton from "../ExplainButton.svelte";
   import JsonTree from "../JsonTree.svelte";
   import { ms } from "../motion";
+  import type { NarratorStore } from "../narrator-store.svelte";
   import type { InspectorStore } from "../store.svelte";
   import { shortId } from "../tabs/rows";
   import type { UiState } from "../ui.svelte";
@@ -17,7 +21,7 @@
   import TestBody from "./TestBody.svelte";
   import WriterBody from "./WriterBody.svelte";
 
-  let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
+  let { store, ui, narrator }: { store: InspectorStore; ui: UiState; narrator: NarratorStore } = $props();
 
   const sel = $derived(ui.selection);
   const view = $derived(store.view);
@@ -25,12 +29,17 @@
   const branch = $derived(
     sel?.kind === "branch" ? (view?.graph.branches.find((b) => b.branch === sel.id) ?? null) : null,
   );
+  const commit = $derived(
+    sel?.kind === "commit" ? (view?.summary.commits?.find((c) => c.commit_id === sel.id) ?? null) : null,
+  );
+  const explainRef = $derived(sel ? refFor(sel, store.streams.decision) : null);
 
   const title = $derived.by(() => {
     if (!sel) return "";
     if (sel.kind === "branch") return `Branch ${sel.id}`;
     if (sel.kind === "writer") return `Writer ${sel.id}`;
     if (sel.kind === "test") return `Test ${shortId(sel.id)}`;
+    if (sel.kind === "commit") return `Commit ${shortId(sel.id)}`;
     if (sel.kind === "decision") return `Decision: ${sel.item.kind}`;
     if (sel.kind === "judge") return `Judge call ${sel.id}`;
     return sel.title;
@@ -55,6 +64,7 @@
         <button onclick={() => ui.back()} aria-label="back" data-testid="dr-back">←</button>
       {/if}
       <b class="title" data-testid="dr-title" {title}>{title}</b>
+      <ExplainButton {narrator} {store} ref={explainRef} />
       <button onclick={() => ui.select(null)} aria-label="close" data-testid="dr-close">✕</button>
     </header>
     {#key sel}
@@ -66,6 +76,12 @@
         {:else if sel.kind === "branch"}
           {#if branch}<BranchBody {branch} {store} {ui} />{:else}<p class="muted">
               This branch is not in the view at the current clock.
+            </p>{/if}
+        {:else if sel.kind === "commit"}
+          {#if commit}<Section title="Record" testid="dr-record"><JsonTree value={commit} /></Section>{:else}<p
+              class="muted"
+            >
+              This commit is not in the view at the current clock.
             </p>{/if}
         {:else if sel.kind === "writer"}
           <WriterBody writer={sel.id} {store} {ui} />

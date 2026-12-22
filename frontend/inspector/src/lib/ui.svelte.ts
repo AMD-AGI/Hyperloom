@@ -14,6 +14,7 @@ export type Selection =
   | { kind: "branch"; id: string }
   | { kind: "writer"; id: Writer }
   | { kind: "test"; id: string }
+  | { kind: "commit"; id: string }
   | { kind: "decision"; item: Decision }
   | { kind: "judge"; id: number }
   | { kind: "raw"; title: string; data: unknown };
