@@ -197,7 +197,7 @@ fi
 # with such a file ends in an error that names it.
 hidden=""
 if git -C "$root" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-    hidden=$(cd "$root" && find "$path" -type f | git check-ignore --stdin || true)
+    hidden=$(cd "$root" && find "$path" ! -type d | git check-ignore --stdin || true)
 fi
 if [ -n "$hidden" ]; then
     echo "the copy is made, and an ignore rule of this tree hides these files of it from a plain git add:" >&2

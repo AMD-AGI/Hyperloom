@@ -416,23 +416,30 @@ def test_the_script_takes_a_source_whose_export_is_of_another_form(tmp_path):
 
 def test_the_script_says_which_files_of_a_copy_the_tree_s_ignore_rules_hide(source, tmp_path):
     """A plain ``git add`` leaves an ignored file out without a word, and what is committed is then not the
-    source's tree: where the tree is a repository, the script ends in an error that names such a file."""
+    source's tree: where the tree is a repository, the script ends in an error that names such a file, and such a
+    symbolic link."""
+    (source / "pkg" / "latest").symlink_to("mod.py")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "a link")
+    _export(source)
+    _git(source, "push", "-q", "origin", "main", EXPORTS)
+    hidden = {f"{FOLDER}/pkg/deep/data.txt", f"{FOLDER}/pkg/latest"}
     root = tmp_path / "tree"
     pin = root / "hyperloom" / "VENDOR.md"
     pin.parent.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-    (root / ".gitignore").write_text("# a rule written for another folder of the tree\ndeep/\n")
+    (root / ".gitignore").write_text("# a rule written for another folder of the tree\ndeep/\nlatest\n")
     pin.write_text(RULES + "\n" + _section(source))
     done = _vendor(SECTION, source, root, EXPORTS)
     assert done.returncode == 1 and "hides these files" in done.stderr and "git add -f" in done.stderr
-    assert done.stderr.count(f"  {FOLDER}/") == 1 and f"  {FOLDER}/pkg/deep/data.txt\n" in done.stderr
-    # The copy itself is made and whole on the disk: it is the commit that would lack the file.
+    assert {line.strip() for line in done.stderr.splitlines() if line.startswith(f"  {FOLDER}/")} == hidden
+    # The copy itself is made and whole on the disk: it is the commit that would lack them.
     assert vendored.strayed(root, pin) == {}
     _git(root, "add", FOLDER)
-    assert f"{FOLDER}/pkg/deep/data.txt" not in _git(root, "ls-files").splitlines()
-    # Added by force, the file is the tree's, and the script has nothing left to say.
+    assert not hidden & set(_git(root, "ls-files").splitlines())
+    # Added by force, they are the tree's, and the script has nothing left to say.
     _git(root, "add", "-f", FOLDER)
-    assert f"{FOLDER}/pkg/deep/data.txt" in _git(root, "ls-files").splitlines()
+    assert hidden <= set(_git(root, "ls-files").splitlines())
     done = _vendor(SECTION, source, root, EXPORTS)
     assert done.returncode == 0, done.stderr
 
