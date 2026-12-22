@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from kernelforge.workflows.rewrite_controller import parse_task_payload
+from kernelforge.workflows.rewrite_controller import forge_runner, parse_task_payload
 from kernelforge.workflows.rewrite_controller.forge_runner import (
     ForgeLoopInvocation,
     _read_result,
@@ -191,6 +191,18 @@ def test_runner_imports_kernelforge_from_this_repository_src(
     expected = PACKAGE_ROOT / "__init__.py"
     assert outcome.returncode == 0
     assert Path(outcome.stdout.strip()) == expected
+
+
+def test_the_forge_loop_imports_from_every_directory_the_app_s_packages_are_in(monkeypatch) -> None:
+    # This package's directory is the first, and where the app's packages are side by side it is the only one.
+    assert forge_runner._local_src_roots()[0] == str(PACKAGE_ROOT.parent)
+    monkeypatch.setattr(forge_runner, "_local_src_roots", lambda: ("/app/engine", "/app/libs"))
+    monkeypatch.setenv("PYTHONPATH", "/opt/other:/app/libs")
+
+    path = forge_runner._child_environment()["PYTHONPATH"]
+
+    # Both first, in their order, and the caller's other entries after them, none twice.
+    assert path.split(":") == ["/app/engine", "/app/libs", "/opt/other"]
 
 
 def test_runner_recovers_a_sentinel_result_when_no_result_file_exists(tmp_path: Path) -> None:

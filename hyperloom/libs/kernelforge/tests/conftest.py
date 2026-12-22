@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge
+from hyperloom_common.checkout import checkout_of, import_roots
 
 #: Root of the installed package. Everything under it is read-only at runtime:
 #: it may live in a root-owned site-packages and is replaced wholesale on
@@ -26,34 +27,61 @@ _PACKAGE_PREFIX = str(PACKAGE_ROOT) + os.sep
 #: ``site-packages`` under a wheel install.
 SRC_ROOT = PACKAGE_ROOT.parent
 
+#: Every directory a process imports the app from: ``SRC_ROOT`` first, then the others a checkout holds
+#: packages in. ``SRC_ROOT`` alone under a wheel install and in a checkout that keeps the packages together.
+IMPORT_ROOTS = import_roots(PACKAGE_ROOT)
+
 
 @pytest.fixture(scope="session", autouse=True)
-def _src_root_on_child_pythonpath() -> None:
+def _import_roots_on_child_pythonpath() -> None:
     """Extend pytest's in-process ``pythonpath`` to subprocesses."""
     existing = os.environ.get("PYTHONPATH", "")
     parts = [part for part in existing.split(os.pathsep) if part]
-    if str(SRC_ROOT) not in parts:
-        os.environ["PYTHONPATH"] = os.pathsep.join([str(SRC_ROOT), *parts])
+    missing = [str(root) for root in IMPORT_ROOTS if str(root) not in parts]
+    if missing:
+        os.environ["PYTHONPATH"] = os.pathsep.join([*missing, *parts])
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the pyproject.toml; returns None when installed from a wheel."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
+#: The name pytest itself keeps in the environment for the running test.
+_PYTEST_OWN = frozenset({"PYTEST_CURRENT_TEST"})
+
+
+@pytest.fixture(autouse=True)
+def _process_environment_ends_with_the_test():
+    """Put the process environment back after every test: what a test changes there ends with the test.
+
+    The code under test writes ``os.environ`` itself (where a cache is, the names a driver is given, a directory
+    first on the import path), which ``monkeypatch`` does not undo, and a test that runs later in the same worker
+    would inherit it. A name the test added is removed; a name it removed or changed gets its value back.
+
+    A name the code under test sets once for the life of the process, such as the campaign owner's tag, is removed
+    like any other; a test that needs it in a child's environment sets it again inside the test.
+
+    The fixtures below that set a name through ``monkeypatch`` ask for this one first. So this one is set up before
+    ``monkeypatch`` and puts back after it: what it saved holds no value ``monkeypatch`` set, also for a test that
+    calls ``monkeypatch.undo()`` itself.
+    """
+    before = dict(os.environ)
+    try:
+        yield
+    finally:
+        for name in set(os.environ) - set(before) - _PYTEST_OWN:
+            del os.environ[name]
+        for name, value in before.items():
+            if name not in _PYTEST_OWN and os.environ.get(name) != value:
+                os.environ[name] = value
 
 
 #: Repository root, or ``None`` under a wheel install. Tests that genuinely need
 #: repository metadata must skip when this is ``None`` rather than guess a depth.
-REPO_ROOT = _find_repo_root()
+REPO_ROOT = checkout_of(PACKAGE_ROOT)
 
 
 @pytest.fixture
 def repo_root() -> Path:
     """Repository root; skips the test under a wheel install."""
     if REPO_ROOT is None:
-        pytest.skip("needs the source checkout (pyproject.toml + src/)")
+        pytest.skip("needs the source checkout (pyproject.toml and the package it builds)")
     return REPO_ROOT
 
 
@@ -83,7 +111,7 @@ def _refuse(target: object, how: str) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_writes_under_site_packages(monkeypatch):
+def _no_writes_under_site_packages(_process_environment_ends_with_the_test, monkeypatch):
     """Fail any test that writes, creates or deletes inside the package."""
     real_open = builtins.open
     real_os_open = os.open
@@ -142,7 +170,7 @@ def _state_root_base(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_state_root(request, _state_root_base, monkeypatch):
+def _isolated_state_root(_process_environment_ends_with_the_test, request, _state_root_base, monkeypatch):
     """Point the writable-state root at a per-test temporary directory."""
     if os.environ.get("KERNELFORGE_PROJECT_ROOT", "").strip():
         return
