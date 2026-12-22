@@ -56,6 +56,7 @@ __all__ = [
     "bwrap_probe",
     "interpreter_roots",
     "main",
+    "mounted_by_sandbox",
     "probe_bwrap",
 ]
 
@@ -157,6 +158,12 @@ def _below(path: str, parent: str) -> bool:
 
 def _at_or_below(path: str, parent: str) -> bool:
     return path == parent or _below(path, parent)
+
+
+def mounted_by_sandbox(path: str) -> bool:
+    """Whether a sandbox mounts ``path`` itself (``/``, ``/tmp``, ``/sys``, its own ``/proc`` and ``/dev`` and what
+    lies below those two), so that no bind or mask may name it."""
+    return path in _OWN_MOUNTS or _below(path, _PROC) or _below(path, _DEV)
 
 
 def _last_line(text: str) -> str:
@@ -283,7 +290,7 @@ class BwrapPolicy:
         found = [
             f"{path} is mounted by the sandbox itself, so it cannot be bound or masked"
             for path in (*self.read_only, *self.writable, *self.masked)
-            if path in _OWN_MOUNTS or _below(path, _PROC) or _below(path, _DEV)
+            if mounted_by_sandbox(path)
         ]
         found += [f"device {path} is not under {_DEV}" for path in self.devices if not _below(path, _DEV)]
         found += [f"{path} is not under {_SYS}" for path in self.sys_paths if not _at_or_below(path, _SYS)]

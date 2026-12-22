@@ -310,6 +310,12 @@ or its eval result. What a reader of `assessment` sees changes:
 * The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
 * An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
 
+### Required: an operator's script reads no path a sandbox cannot show
+
+A `scriptable` session whose operator script reads a path that holds the session's directory or a home, or that the
+sandbox mounts itself (`/`, `/tmp`, `/proc`, `/dev`, `/sys`), is refused when it starts, naming the path. It used to run
+every test unconfined. Name a directory below that path.
+
 ### Required: Python names removed or moved
 
 Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a

@@ -156,6 +156,11 @@ it.
   `MB-toolbox/baseline-environment.json`, what the baseline was measured on (before, only a hosted session wrote it),
   which the resume reads; and, in `MB-report.json`, the keys `node` and `carried` for each FINAL candidate, null
   unless the baseline was measured more than once.
+- **A session can be measured with your own benchmark client.** Set `HYPERLOOM_CLIENT_COMMAND` to a command line and
+  `hyperloom run` measures every fixed round, and its accuracy, with that program instead of InferenceX's client and
+  lm-eval, so the gain it reports is in the numbers you publish. The session records the command and a `--resume`
+  measures with it. Such a session uses no Recipe KB and no RSI archive, and is graded at its one `--conc`.
+  See [Workload configuration](reference/environment-variables/env-vars-workload.md).
 
 ### Changed
 
