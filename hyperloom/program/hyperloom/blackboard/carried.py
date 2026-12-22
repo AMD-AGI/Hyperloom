@@ -103,9 +103,11 @@ def beside(
 
     if len(snapshot.baselines) < 2:
         return held
-    made = snapshot.lineage.commit(commit_id)
-    when = made.at if made is not None else None
-    return worth(snapshot, commit_id, metric, held[0]), worth(snapshot, other, metric, held[1], when)
+    # A TRIAL of the rule the review of 2026-12-22 proposes, not a mend: both commits as the session held them
+    # when the LATER of the two was made.
+    made = [node.at for node in (snapshot.lineage.commit(commit_id), snapshot.lineage.commit(other)) if node]
+    when = max(made) if made else None
+    return worth(snapshot, commit_id, metric, held[0], when), worth(snapshot, other, metric, held[1], when)
 
 
 def heads_beside(
