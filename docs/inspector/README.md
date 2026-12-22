@@ -184,6 +184,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
     masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
     refused, not shown, and the `note` says so.
+  - A followed text file is read every two seconds from where its text ends. One that got shorter is read afresh: a
+    specialist's next launch starts a new `process.log`, and the ended launch's text is then in `process-<n>.log`. While
+    the file is missing or cannot be read, or its next line is refused, the page says so beside `follow` and keeps
+    trying.
   - A diff is limited to 3000 lines per file. When the second file has 200 lines or more, a line that makes up more
     than 1% of it is not used to align the two (difflib's `autojunk`), which keeps a diff under a second; a run of
     such lines may show as changed rather than matched.
