@@ -864,3 +864,32 @@ def test_an_error_a_rerun_may_not_repeat_or_not_raised_through_the_patch_stays_u
 
     assert verdict.failure_class is FailureClass.UNCLEAR
     assert (verdict.failure_reason or "").startswith("python_exception: ")
+
+
+_UNCOMPILED = "tiny: program/advance.loom:127:21: PARSE/006: unknown op 'scalar.add_i'"
+
+
+def test_a_model_the_server_cannot_prepare_is_the_candidates_and_quotes_the_servers_error():
+    verdict = classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(
+            logs=("loom-serve listening\n",), step_failure=StepFailure(FailedStep.SERVER_MODEL_FAILED, _UNCOMPILED)
+        ),
+    )
+
+    assert (verdict.failure_class, verdict.failure_reason) == (
+        FailureClass.CANDIDATE,
+        f"server_model_failed: {_UNCOMPILED}",
+    )
+
+
+def test_a_cause_the_logs_name_outranks_a_model_the_server_could_not_prepare():
+    verdict = classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(
+            logs=("OSError: [Errno 28] No space left on device\n",),
+            step_failure=StepFailure(FailedStep.SERVER_MODEL_FAILED, _UNCOMPILED),
+        ),
+    )
+
+    assert (verdict.failure_class, verdict.failure_reason.split(":")[0]) == (FailureClass.INFRA, "disk_full")

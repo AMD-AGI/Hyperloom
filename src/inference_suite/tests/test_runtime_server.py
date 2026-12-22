@@ -60,7 +60,7 @@ _FAKE_SERVER = textwrap.dedent(
     if behaviour == "silent":
         time.sleep(600)
 
-    UNPREPARED = {"data": [{"id": "m", "loom": {"registration": "failed", "error": {"message": "unknown mode"}}}]}
+    UNPREPARED = {"data": [{"id": "m", "loom": {"registration": "failed", "error": {"message": "/models/GLM-5.3/program/llm.loom:127:21: PARSE/006: unknown op 'scalar.add_i'"}}}]}
 
     class Health(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -404,7 +404,10 @@ def test_a_server_that_stays_up_without_its_model_names_the_server_s_error_befor
     stopped = rig.lifecycle(rig.config("r1")).acquire()
 
     assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_MODEL_FAILED
-    assert "m: unknown mode" in stopped.detail and time.monotonic() - started < 30
+    assert stopped.detail == "m: program/llm.loom:127:21: PARSE/006: unknown op 'scalar.add_i'", (
+        "the model's path is dropped"
+    )
+    assert time.monotonic() - started < 30
     assert _gone(rig.worker_pid())
 
 

@@ -183,6 +183,19 @@ def test_a_deployment_must_reference_the_local_model_card(package, tmp_path, pat
     assert not (tmp_path / "tree").exists()
 
 
+@pytest.mark.parametrize("document", ["deployment.json", "model.json"])
+@pytest.mark.parametrize("directory", ["/srv/models/qwen", ".", "served"])
+def test_no_document_may_move_the_files_it_names_to_another_directory(package, tmp_path, document, directory):
+    deployment = {"model": {"path": "model.json"}}
+    documents = {"deployment.json": deployment, "model.json": CARD}
+    documents[document] = {**documents[document], "base_directory": directory}
+    for name, data in documents.items():
+        (package / name).write_text(json.dumps(data))
+    with pytest.raises(UserTreeError, match=f"{document} sets base_directory"):
+        take_loom_snapshot(package, tmp_path / "tree", LAYOUT)
+    assert not (tmp_path / "tree").exists()
+
+
 @pytest.mark.parametrize("path", ["../package/program/lib/decode.loom", "/absolute/weights.gguf", "missing.loom"])
 def test_a_patched_model_cannot_read_original_or_missing_assets(package, path):
     (package / "model.json").write_text(json.dumps({**CARD, "programs": [{"path": path}]}))

@@ -255,7 +255,9 @@ match the snapshot, `context_capacity`, `max_tokens`, sampling options and
 `deployment.json`. The compile refuses a test that breaks this before it is
 queued, and the runner checks again. The session also pins `--preset`. Use
 package-relative paths for the files the documents name; `deployment.json` must
-name `model.json`.
+name `model.json`, and neither document may set `base_directory`, which would
+make `loom-serve` read the card and programs from that directory instead of the
+test's copy.
 
 ## Launch layers
 

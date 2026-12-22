@@ -19,6 +19,8 @@ __all__ = ["TUNABLE", "check_loom_package", "take_loom_snapshot"]
 
 _CARD = "model.json"
 _DEPLOYMENT = "deployment.json"
+#: A document field that makes loom-serve resolve the files a document names against another directory.
+_BASE_DIRECTORY = "base_directory"
 _PARAMETER = "parameter"
 # Archive formats accepted by loom-serve's parameter loader.
 _ARCHIVES = (".gguf", ".irpa", ".safetensors")
@@ -196,6 +198,11 @@ def _document(path: Path) -> dict:
         raise UserTreeError(f"cannot read Loom document {path}: {exc}") from exc
     if path.name == _DEPLOYMENT and _object(data, "model").get("path") not in (_CARD, f"./{_CARD}"):
         raise UserTreeError(f"{path} must name the package's model.json in model.path")
+    if _BASE_DIRECTORY in data:
+        raise UserTreeError(
+            f"{path} sets {_BASE_DIRECTORY}, which makes loom-serve read the card and programs from that directory "
+            "instead of each test's copy of the package: remove it"
+        )
     _check_paths(path, data)
     return data
 
