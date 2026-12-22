@@ -12,6 +12,10 @@
 # Publishing uses `gh` (which reuses the host's GitHub auth) and uploads the
 # built wheel as a release asset with --clobber. The Hyperloom repo is public,
 # so the uploaded asset is downloadable without authentication.
+#
+# The build needs npm (Node 18.19 or later) to build the Inspector page the
+# wheel ships; without npm it fails naming npm. A page an earlier build left in
+# the tree is removed first, so the wheel never ships an older page.
 
 set -euo pipefail
 
@@ -86,15 +90,20 @@ fi
 # pip builds in-tree, and setuptools re-attaches a directory excluded from
 # packages.find as package data of its parent when a stale SOURCES.txt lists it.
 # setup.cfg names the folder of the egg-info that holds SOURCES.txt.
-STALE_ARTIFACTS=("${REPO_ROOT}/build" "${REPO_ROOT}"/hyperloom/*.egg-info)
+# The build backend ships a page left in static/modern/ when npm fails.
+STALE_ARTIFACTS=(
+  "${REPO_ROOT}/build"
+  "${REPO_ROOT}"/hyperloom/*.egg-info
+  "${REPO_ROOT}/hyperloom/program/hyperloom/inspector/static/modern"
+)
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would clean: ${STALE_ARTIFACTS[*]}"
-  log "would build: ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"
+  log "would build: HYPERLOOM_REQUIRE_UI=1 ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"
 else
   log "cleaning stale build artifacts"
   rm -rf "${STALE_ARTIFACTS[@]}"
   log "building wheel into ${OUT_DIR}"
-  "${PYTHON}" -m pip wheel --no-deps --no-build-isolation -w "${OUT_DIR}" "${REPO_ROOT}"
+  HYPERLOOM_REQUIRE_UI=1 "${PYTHON}" -m pip wheel --no-deps --no-build-isolation -w "${OUT_DIR}" "${REPO_ROOT}"
 fi
 
 # Resolve the built wheel path for this version.

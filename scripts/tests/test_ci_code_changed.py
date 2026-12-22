@@ -87,18 +87,28 @@ def _commit(repo: Path, rel: str) -> None:
     subprocess.run(["git", "commit", "-qm", rel], cwd=repo, check=True)
 
 
-@pytest.mark.parametrize(("rel", "expected"), [("docs/guide.md", "code=false"), ("src/b.py", "code=true")])
+@pytest.mark.parametrize(
+    ("rel", "expected"),
+    [
+        ("docs/guide.md", ["code=false", "inspector=false"]),
+        ("src/b.py", ["code=true", "inspector=false"]),
+        ("frontend/inspector/src/App.svelte", ["code=true", "inspector=true"]),
+        ("hyperloom/program/hyperloom/inspector/watcher.py", ["code=true", "inspector=true"]),
+        (".editorconfig", ["code=true", "inspector=true"]),
+        (".github/workflows/lint.yml", ["code=true", "inspector=true"]),
+    ],
+)
 def test_main_classifies_the_commits_it_is_given(tmp_path, monkeypatch, capsys, rel, expected):
     repo = _repo(tmp_path)
     _commit(repo, rel)
     monkeypatch.chdir(repo)
     assert ci_code_changed.main(["HEAD^1", "HEAD"]) == 0
-    assert capsys.readouterr().out.strip() == expected
+    assert capsys.readouterr().out.split() == expected
 
 
-def test_a_branch_creating_push_counts_as_code(capsys):
+def test_a_branch_creating_push_counts_as_code_and_as_an_inspector_change(capsys):
     assert ci_code_changed.main(["0" * 40, "HEAD"]) == 0
-    assert capsys.readouterr().out.strip() == "code=true"
+    assert capsys.readouterr().out.split() == ["code=true", "inspector=true"]
 
 
 def test_an_unknown_base_fails_rather_than_skipping(tmp_path, monkeypatch):
@@ -121,6 +131,7 @@ def _jobs(name: str) -> dict:
 
 
 CODE = "needs.changes.outputs.code == 'true'"
+INSPECTOR = "needs.changes.outputs.inspector == 'true'"
 
 
 def test_coverage_reports_on_every_event_and_measures_only_code():
@@ -139,10 +150,11 @@ def test_shards_run_only_for_code():
     assert jobs["test"]["needs"] == "prepare-durations"
 
 
-def test_ruff_runs_on_every_event_and_the_other_lint_jobs_only_for_code():
+def test_ruff_runs_on_every_event_the_inspector_frontend_on_its_changes_and_the_other_lint_jobs_on_code():
     jobs = _jobs("lint.yml")
     assert "if" not in jobs["ruff"] and "needs" not in jobs["ruff"]
-    others = {name: job for name, job in jobs.items() if name not in {"changes", "ruff"}}
+    assert (jobs["frontend"]["if"], jobs["frontend"]["needs"]) == (INSPECTOR, "changes")
+    others = {name: job for name, job in jobs.items() if name not in {"changes", "ruff", "frontend"}}
     assert others and all(job["if"] == CODE and job["needs"] == "changes" for job in others.values())
 
 
@@ -153,7 +165,7 @@ def test_a_rename_out_of_code_still_counts_as_code(tmp_path, monkeypatch, capsys
     subprocess.run(["git", "commit", "-qm", "move"], cwd=repo, check=True)
     monkeypatch.chdir(repo)
     assert ci_code_changed.main(["HEAD^1", "HEAD"]) == 0
-    assert capsys.readouterr().out.strip() == "code=true"
+    assert capsys.readouterr().out.split()[0] == "code=true"
 
 
 @pytest.mark.parametrize("pattern", ["doc?.md", "[ab].md", "!x.md"])

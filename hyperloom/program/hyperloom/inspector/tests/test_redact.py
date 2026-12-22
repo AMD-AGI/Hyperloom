@@ -145,11 +145,20 @@ def test_an_environment_mapping_masks_every_credential_name_hyperloom_does():
     assert out["idempotency_key"] == "baseline-1", "a key outside an environment mapping is a document field"
 
 
+def test_an_environment_mapping_masks_a_credential_name_s_number_and_flag_too_but_not_none_or_empty_text():
+    value = {"HF_TOKEN": 12345678, "MY_API_KEY": True, "KB_STORE_TOKEN": 99, "SECRET": None, "PASSWORD": ""}
+    assert redact({"launch_env": value})["launch_env"] == {
+        **dict.fromkeys(("HF_TOKEN", "MY_API_KEY", "KB_STORE_TOKEN"), MASK),
+        "SECRET": None,
+        "PASSWORD": "",
+    }
+
+
 def test_hyperloom_secret_names_are_masked_as_keys_anywhere():
     assert redact({"task": {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE"}})["task"]["AWS_ACCESS_KEY_ID"] == MASK
 
 
-def test_a_secret_key_masks_whatever_it_holds():
+def test_a_secret_key_masks_any_text_list_or_mapping_it_holds():
     out = redact(
         {
             "token": ["a", "b"],
@@ -160,6 +169,22 @@ def test_a_secret_key_masks_whatever_it_holds():
         }
     )
     assert out == {"token": MASK, "credentials": MASK, "api_key": MASK, "password": "", "secret": None}
+
+
+def test_a_number_under_a_token_key_and_any_flag_stay_visible_and_other_numbers_are_masked():
+    metrics = {
+        "joules_per_input_token": 0.12,
+        "joules_per_output_token": 1.5,
+        "joules_per_total_token": 0.4,
+        "time_to_first_token": 0.25,
+        "max_token": 8192,
+        "use_token": True,
+        "holds_credentials": False,
+        "api_token": "abc",
+        "db_password": 12345678,
+        "secret": 42,
+    }
+    assert redact(metrics) == {**metrics, "api_token": MASK, "db_password": MASK, "secret": MASK}
 
 
 def test_masking_time_is_linear_in_the_length_of_a_run():

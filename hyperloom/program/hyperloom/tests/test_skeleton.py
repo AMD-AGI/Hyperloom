@@ -2131,9 +2131,18 @@ async def test_final_only_finishes_a_session_that_was_killed_before_it_could_clo
     report = json.loads(stage.layout.report.read_text())
     assert report["stop_reason"] == SessionStopReason.KILLED.value
     assert report["final"]["chosen"]["commit"] == outcome.final.chosen.commit
+    # The leg that ran FINAL recorded itself, so the directory says the session runs again while it does.
+    assert _local_schedulers(stage.layout.pids) == [os.getpid()]
 
     with pytest.raises(ValueError, match="already chose"):
         persisted_run(stage.layout.root)
+
+
+def _local_schedulers(pids: Path) -> list[int]:
+    """The pids of the scheduler records of ``MB-pids.jsonl`` that :func:`_as_another_pod` did not move away."""
+
+    rows = read_jsonl(pids)
+    return [row["pid"] for row in rows if row["branch"] == SCHEDULER_BRANCH and row["owner_scope"] != ANOTHER_POD]
 
 
 class KilledInPreludeToolbox(LeasingToolbox):
@@ -2219,6 +2228,7 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
 
     assert (outcome.stop_reason, outcome.final, outcome.error) == (SessionStopReason.KILLED, None, NO_BASELINE)
     assert outcome.exit_code == 1 and outcome.close is not None and outcome.close.stop.clean
+    assert _local_schedulers(layout.pids) == [], "a finish that runs no FINAL records no scheduler"
     report = json.loads(layout.report.read_text())
     assert (report["stop_reason"], report["final"]) == (SessionStopReason.KILLED.value, None)
     assert NO_BASELINE in str(report["error"])

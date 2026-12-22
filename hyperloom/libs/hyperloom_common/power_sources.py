@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.amd_smi import NPM_ENABLED, gpu_rows, metric_value
+from hyperloom_common.amd_smi import NPM_ENABLED, gpu_rows, metric_value, section
 
 __all__ = [
     "FAST_COLUMNS",
@@ -107,9 +107,9 @@ def bdf_by_gpu(static: Any) -> dict[int, str]:
     """``{amd-smi index: PCI address}`` from ``amd-smi static --json``."""
     out: dict[int, str] = {}
     for row in gpu_rows(static):
-        bus = row.get("bus")
-        if isinstance(bus, dict) and isinstance(bus.get("bdf"), str):
-            out[row["gpu"]] = bus["bdf"].lower()
+        bdf = section(row, "bus").get("bdf")
+        if isinstance(bdf, str):
+            out[row["gpu"]] = bdf.lower()
     return out
 
 
@@ -117,8 +117,7 @@ def energy_by_gpu(payload: Any) -> dict[int, float]:
     """``{gpu: accumulated energy J}`` from ``amd-smi metric -E --json``; a card without a reading is left out."""
     out: dict[int, float] = {}
     for row in gpu_rows(payload):
-        energy = row.get("energy")
-        value = metric_value(energy.get("total_energy_consumption")) if isinstance(energy, dict) else None
+        value = metric_value(section(row, "energy").get("total_energy_consumption"))
         if value is not None:
             out[row["gpu"]] = value
     return out

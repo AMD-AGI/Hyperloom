@@ -5,10 +5,12 @@
 
 Two kinds of data come out of here:
 
-* **The stream** of the scheduler's decisions is append-only and time-stamped. It is kept sorted by time; a client
-  holds a count and receives the decisions released since then. In replay a decision is released once the virtual
-  clock passes its time, so a backward scrub shrinks the released prefix and the client gets a reset.
-* **Views** are recomputed at the clock on every request (run facts, tests with their state, judge calls, badges).
+* **Streams** are append-only and time-stamped: the scheduler's decisions, and, live, this machine's memory and GPU
+  samples. Each is kept sorted by time; a client holds a count per stream and receives the items released since then.
+  In replay a decision is released once the virtual clock passes its time, so a backward scrub shrinks the released
+  prefix and the client gets a reset.
+* **Views** are recomputed at the clock on every request (run facts, tests with their state and health, the branch
+  graph, the timeline's bars and phase bands, measured rounds, graded gains, LLM spend, judge calls, badges).
   The blackboard behind them is read only by the watcher thread, on each poll: live as it stands, in replay as it stood
   at the clock. A replay seek only moves the clock; until the next poll has read the blackboard at it, a view of the
   past shows no blackboard rather than one later than the clock.
@@ -29,16 +31,33 @@ from typing import Any
 
 from hyperloom.blackboard.codec import encode
 from hyperloom.inspector import artifacts as artifacts_mod
+from hyperloom.inspector import host
 from hyperloom.inspector.redact import redact
-from hyperloom.inspector.session import BoardView, RunSession
+from hyperloom.inspector.session import (
+    WRITERS,
+    AgentResources,
+    BoardView,
+    GradedGain,
+    PhaseBand,
+    RunEnd,
+    RunSession,
+    TestBar,
+    TestEntry,
+    TestHealth,
+    run_end,
+)
 from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.session.manifest import SessionManifest
+from hyperloom.session.processes import SchedulerState, SchedulerStatus
 
 log = logging.getLogger(__name__)
 
 DECISION = "decision"
-STREAMS = (DECISION,)
+METRICS = "metrics"
+STREAMS = (DECISION, METRICS)
 _INDEX_EVERY_SEC = 10.0
+_METRIC_SAMPLES = 4000
+_METRIC_EVERY_SEC = 5.0
 _INFO, _WARNING, _ERROR = "info", "warning", "error"
 NO_CLAIMS_IN_REPLAY = "Replay shows no claims: the session keeps only each claim's current state, not its history."
 BOARD_PENDING = "The blackboard as it stood at the replay clock is being read."
@@ -165,10 +184,15 @@ class Watcher:
         self.files = SessionFiles()
         self.board: BoardView | None = None
         self.skipped_rows = 0
+        self.scheduler: SchedulerStatus | None = None
+        self.run_end: RunEnd | None = None
+        self.agent_resources = AgentResources()
+        self.gpu_problem: str | None = None
         self.watcher_error: str | None = None
         self.artifact_index = artifacts_mod.ArtifactIndex()
         self._last_index = -math.inf
         self._index_stale = True
+        self._last_sample = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -202,10 +226,23 @@ class Watcher:
                 self.watcher_error, self.version = error, self.version + 1
 
     def poll(self) -> None:
-        """Read what the session wrote since the last poll, then the blackboard at the clock. Only one thread polls:
-        :meth:`start` once, then the watcher thread."""
+        """Read what the session wrote since the last poll, then the blackboard at the clock and, live, whether the run
+        still runs; then, live and every few seconds, sample this machine. Only one thread polls: :meth:`start` once,
+        then the watcher thread."""
+        self._read_session()
+        if self.clock.replay or time.time() - self._last_sample < _METRIC_EVERY_SEC:
+            return
+        self._last_sample = time.time()
+        if self.scheduler is not None and self.scheduler.state is SchedulerState.OTHER_ENVIRONMENT:
+            return  # this machine's figures would not be the run's
+        sample = host.read_host()  # amd-smi can take seconds, so it runs without the lock that page requests take
+        with self.lock:
+            self._record_sample(sample)
+
+    def _read_session(self) -> None:
         decisions, calls = self.session.new_decisions(), self.session.new_judge_calls()
-        files = self._read_files()
+        files, resources = self._read_files(), self.session.agent_resources()
+        scheduler = None if self.clock.replay else self.session.scheduler()
         with self.lock:
             for rec in decisions:
                 self.streams[DECISION].add(rec, float(rec["at"]))
@@ -217,8 +254,14 @@ class Watcher:
         board = self.session.board_at(at) if replay else self.session.board_now()
         skipped = self.session.skipped_rows
         with self.lock:
-            changed |= (board, skipped) != (self.board, self.skipped_rows)
-            self.board, self.skipped_rows = board, skipped
+            end = (
+                None
+                if replay
+                else run_end(scheduler, self.streams[DECISION].items, files.report, self._last_activity(), board.tests)
+            )
+            facts = (board, skipped, scheduler, end, resources)
+            changed |= facts != (self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources)
+            self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources = facts
             # The index stays stale until a rebuild on a poll that saw no change: the last files a session writes (the
             # report's Markdown right after its JSON) come with no later change to rebuild on.
             self._index_stale |= changed
@@ -228,6 +271,15 @@ class Watcher:
                 self._last_index, self._index_stale = now, changed
             if changed:
                 self.version += 1
+
+    def _record_sample(self, sample: host.HostSample) -> None:
+        if sample.gpu_problem is not None and sample.gpu_problem != self.gpu_problem:
+            log.warning("inspector: GPU metrics unavailable: %s", sample.gpu_problem)
+        self.gpu_problem = sample.gpu_problem
+        stream = self.streams[METRICS]
+        stream.add({"memory": encode(sample.memory), "gpus": encode(sample.gpus)}, sample.t)
+        stream.trim(_METRIC_SAMPLES)
+        self.version += 1
 
     def _read_files(self) -> SessionFiles:
         session = self.session
@@ -241,15 +293,19 @@ class Watcher:
     def _update_range(self) -> None:
         """The replay runs from the run's start to its last record: a decision, a judge call, a blackboard entry or the
         report's close."""
-        decisions = self.streams[DECISION].times
-        ends = [*decisions[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
-        report, manifest, last_entry = self.files.report, self.files.manifest, self.files.board_last_entry_at
-        if report is not None:
-            ends.append(float(report["closed_at"]))
-        if last_entry is not None:
-            ends.append(last_entry)
+        decisions, report, manifest = self.streams[DECISION].times, self.files.report, self.files.manifest
+        ends = [float(report["closed_at"])] if report is not None else []
+        if (last := self._last_activity()) is not None:
+            ends.append(last)
         start = manifest.started_at if manifest is not None else (decisions[0] if decisions else None)
         self.clock.set_range(start, max(ends, default=start))
+
+    def _last_activity(self) -> float | None:
+        """When the session last recorded anything: its latest decision, judge call or blackboard entry."""
+        times = [*self.streams[DECISION].times[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
+        if self.files.board_last_entry_at is not None:
+            times.append(self.files.board_last_entry_at)
+        return max(times, default=None)
 
     # ----- views ---------------------------------------------------------------------------------------------
 
@@ -275,6 +331,15 @@ class Watcher:
         calls = (float(call["at"]) for call in self.judge_calls if float(call["at"]) <= clock)
         return max([*decisions[released - 1 : released], *calls], default=-math.inf)
 
+    def _ended_at(self, clock: float) -> float | None:
+        """When the run had ended by *clock*, ``None`` while it runs: live, its end (a stop or its report, or the last
+        result or withdrawal of the tests requested after it; for a scheduler that exited without either, its last
+        activity); in replay, its report's close once that is shown."""
+        if not self.clock.replay:
+            return None if self.run_end is None else self.run_end.at
+        report = self._report_at(clock)
+        return None if report is None else float(report["closed_at"])
+
     def _judge_calls_at(self, clock: float) -> list[dict]:
         return [
             {"call_id": i, "at": call["at"], "failed": bool(call["error"])}
@@ -296,13 +361,40 @@ class Watcher:
             "held_card_hours": board.held_card_hours if shown else None,
         }
 
+    def _gain(self, board: BoardView | None) -> dict | None:
+        """Each commit's graded gain in the session's metric; ``None`` while the blackboard or the manifest is not
+        shown."""
+        manifest = self.files.manifest
+        if board is None or manifest is None:
+            return None
+        return encode(GradedGain.of(board, manifest.metric))
+
     def run_info(self, clock: float) -> dict:
         return {
             "session_dir": str(self.session_dir),
             "session_id": self.session.layout.session_id,
             "manifest": encode(self.files.manifest) if self.files.manifest is not None else None,
             "report": self._report_at(clock),
+            "scheduler": encode(self.scheduler) if self.scheduler is not None else None,
+            "end": encode(self.run_end) if self.run_end is not None else None,
             "watcher_error": self.watcher_error,
+        }
+
+    def _graph(self, board: BoardView | None) -> dict:
+        return {
+            "writers": [role.value for role in WRITERS],
+            "branches": encode(board.branches) if board is not None else [],
+            "edges": encode(board.edges) if board is not None else [],
+        }
+
+    def _timeline(self, tests: tuple[TestEntry, ...], decisions: list[dict], clock: float, ended: float | None) -> dict:
+        """The bars and phase bands; a test in flight runs to *clock*, one the run left unfinished to its end."""
+        end = clock if ended is None else ended
+        return {
+            "bars": encode(
+                tuple(TestBar.at(test, end if test.health is TestHealth.UNFINISHED else clock) for test in tests)
+            ),
+            "bands": encode(PhaseBand.all_of(decisions)),
         }
 
     def snapshot(self, include_streams: bool = True) -> dict:
@@ -310,15 +402,26 @@ class Watcher:
         with self.lock:
             clock = self.clock.now()
             released = {name: s.released(clock) for name, s in self.streams.items()}
-            board = self._board_at(clock)
+            board, ended = self._board_at(clock), self._ended_at(clock)
+            # A test requested by the run's end and still without a result is unfinished, and its bar stops at the end.
+            tests = () if board is None else tuple(test.ended_by(ended) for test in board.tests)
             artifacts = self._artifacts_at(clock)
+            decisions = self.streams[DECISION].upto(released[DECISION])
             view = {
                 "version": self.version,
                 "clock": self.clock.info(),
                 "run": self.run_info(clock),
-                "summary": self._summary(board, self.streams[DECISION].upto(released[DECISION])),
-                "tests": encode(board.tests) if board is not None else [],
+                "summary": self._summary(board, decisions),
+                "tests": encode(tests),
                 "claims": encode(board.claims) if board is not None else None,
+                "graph": self._graph(board),
+                "timeline": self._timeline(tests, decisions, clock, ended),
+                "points": encode(board.points) if board is not None else [],
+                "gain": self._gain(board),
+                "usage": encode(board.usage) if board is not None else [],
+                "agent_resources": encode(
+                    self.agent_resources.at(clock) if self.clock.replay else self.agent_resources
+                ),
                 "judge_calls": self._judge_calls_at(clock),
                 "badges": self._badges(board is not None),
                 "artifact_count": len(artifacts),
@@ -331,8 +434,15 @@ class Watcher:
 
     def _badges(self, board_shown: bool) -> list[dict]:
         """A badge for each reason what is shown may be incomplete or stale."""
-        errors = (self.watcher_error, self.files.manifest_error, *self.files.unreadable)
+        errors = (
+            self.watcher_error,
+            self.files.manifest_error,
+            *self.files.unreadable,
+            self.agent_resources.unreadable,
+        )
         badges = [{"level": _ERROR, "text": why} for why in errors if why]
+        if self.gpu_problem:
+            badges.append({"level": _WARNING, "text": f"GPU metrics unavailable: {self.gpu_problem}"})
         if self.skipped_rows:
             skipped = f"{self.skipped_rows} rows of the session could not be read and are not shown."
             badges.append({"level": _WARNING, "text": skipped})
