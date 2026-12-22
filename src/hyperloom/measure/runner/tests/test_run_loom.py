@@ -55,7 +55,7 @@ def package(tmp_path, monkeypatch, env):
     card = json.loads((model / "model.json").read_text())
     card["presets"] = {"chat": PRESET}
     (model / "model.json").write_text(json.dumps(card) + "\n")
-    write_tree(model, {PROGRAM: "stock\n", WEIGHTS: "weights", "tokenizer.json": "{}"})
+    write_tree(model, {PROGRAM: "stock\n", WEIGHTS: "weights", "tokenizer.json": "{}", "deployment.json": DEPLOYMENT})
     tree = take_loom_snapshot(model, tmp_path / "snapshot", COMPONENT_LAYOUTS["loom"])
     monkeypatch.setenv(USER_TREE_ENV, str(tree.directory))
     env[USER_TREE_ENV] = str(tree.directory)
@@ -121,7 +121,8 @@ def test_the_native_server_and_client_use_the_tests_package(tmp_path, env, monke
     tree, canonical = package
     card = json.loads((tree.path / "model.json").read_text())
     card["presets"]["chat"]["execution"]["rows"] = 8
-    changes = {PROGRAM: "patched\n", "deployment.json": DEPLOYMENT, "model.json": json.dumps(card, sort_keys=True)}
+    deployment = DEPLOYMENT.replace('"name"', '"definition":{"pending_requests":128},"name"')
+    changes = {PROGRAM: "patched\n", "deployment.json": deployment, "model.json": json.dumps(card, sort_keys=True)}
     if not patched:
         changes = {}
     sheet = _request(tmp_path, package, purpose, changes)
@@ -135,7 +136,7 @@ def test_the_native_server_and_client_use_the_tests_package(tmp_path, env, monke
     assert manifest["outcome"]["returncode"] == 0, manifest["outcome"]
     assert manifest["surface_sha256"] == canonical.surface.sha256
     copy = tmp_path / "scratch" / "test" / "farm" / "loom"
-    model = copy / "deployment.json" if changes else copy
+    model = copy / "deployment.json"
     assert len(launches) >= len(sheet["config"])
     for launch in launches:
         assert launch.argv[0] == "loom-serve" and f"--model={model}" in launch.argv

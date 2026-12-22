@@ -235,13 +235,18 @@ permission change or another hard link does not invalidate the snapshot.
 Replacing an archive or changing its bytes does.
 
 Tokenizer files and `generation_config.json` are fixed. The client sends
-temperature 0 and `max_tokens=OSL`. To keep other defaults fixed too, each
-test must preserve `model.id`, the preset names, their `request` and `workload`
-objects, and `max_tokens` in preset `execution` or deployment `definition`.
-The session pins `--preset` and the deployment's model selection. You can
-still tune `rows`, `context_capacity`, `prefill_capacity`, `draft_depth` and
-`pending_requests`. Use package-relative paths in the model and deployment
-documents; `deployment.json` must name `model.json`.
+temperature 0 and `max_tokens=OSL`. A test may change only `rows`,
+`prefill_capacity`, `pending_requests` and `draft_depth` in a preset's
+`execution` or the deployment's `definition`, and `draft_depth` only where the
+snapshot already drafts (a depth of 1 or more there): drafting is exact, but its
+acceptance on the session's random prompts is not a deployment's, so a test
+never turns it on. Every other field of `model.json` and `deployment.json` must
+match the snapshot, `context_capacity`, `max_tokens`, sampling options and
+`parameters` included, and a test may neither add nor remove
+`deployment.json`. The compile refuses a test that breaks this before it is
+queued, and the runner checks again. The session also pins `--preset`. Use
+package-relative paths for the files the documents name; `deployment.json` must
+name `model.json`.
 
 ## Launch layers
 

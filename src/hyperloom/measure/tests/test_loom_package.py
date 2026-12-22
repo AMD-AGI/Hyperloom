@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -187,3 +188,123 @@ def test_a_patched_model_cannot_read_original_or_missing_assets(package, path):
     (package / "model.json").write_text(json.dumps({**CARD, "programs": [{"path": path}]}))
     with pytest.raises(UserTreeError, match="package-relative"):
         check_loom_package(package)
+
+
+def test_strings_that_name_no_file_are_not_held_to_the_package(package):
+    chat = {"endpoint": "/v1/chat/completions", "think_off": "/no_think", "template": "templates/chat.jinja"}
+    (package / "model.json").write_text(json.dumps({**CARD, "services": {"chat": chat}}))
+    check_loom_package(package)
+
+
+@pytest.mark.parametrize(
+    "value", ["file:///models/original", "/models/original/llm_config.json", "../original/tokenizer.json"]
+)
+def test_a_string_naming_a_file_outside_the_package_is_refused_under_any_key(package, value):
+    (package / "model.json").write_text(json.dumps({**CARD, "services": {"chat": {"data": [value]}}}))
+    with pytest.raises(UserTreeError, match="package-relative"):
+        check_loom_package(package)
+
+
+OTHER_WEIGHTS = "parameter/shard/other.gguf"
+PRESET = {
+    "execution": {"rows": 4, "context_capacity": 4096, "prefill_capacity": 512, "max_tokens": 4096, "draft_depth": 3},
+    "options": {"sampling": {"temperature": 1.0, "top_k": 20}},
+}
+UNDRAFTED = {**PRESET, "execution": {"rows": 4, "max_tokens": 4096}}
+
+
+@pytest.fixture
+def snapshot(package: Path, tmp_path: Path) -> Path:
+    """The package as a session snapshotted it; ``package`` is then the candidate a test edits."""
+    (package / OTHER_WEIGHTS).write_text("other weights")
+    (package / "model.json").write_text(json.dumps({**CARD, "presets": {"chat": PRESET, "plain": UNDRAFTED}}))
+    (package / "deployment.json").write_text(json.dumps({**DEPLOYMENT, "definition": {"pending_requests": 64}}))
+    return Path(shutil.copytree(package, tmp_path / "snapshot", symlinks=True))
+
+
+def _edit(root: Path, name: str, change) -> None:
+    document = json.loads((root / name).read_text())
+    change(document)
+    (root / name).write_text(json.dumps(document))
+
+
+TUNED = {
+    "rows": lambda c: c["presets"]["chat"]["execution"].update(rows=8),
+    "prefill_capacity": lambda c: c["presets"]["chat"]["execution"].update(prefill_capacity=2048),
+    "pending_requests in a preset": lambda c: c["presets"]["chat"]["execution"].update(pending_requests=128),
+    "a drafting preset's depth": lambda c: c["presets"]["chat"]["execution"].update(draft_depth=5),
+    "drafting turned off": lambda c: c["presets"]["chat"]["execution"].update(draft_depth=0),
+}
+
+
+@pytest.mark.parametrize("change", TUNED.values(), ids=TUNED.keys())
+def test_a_candidate_may_change_the_tunable_capacities(package, snapshot, change):
+    _edit(package, "model.json", change)
+    _edit(package, "deployment.json", lambda d: d["definition"].update(pending_requests=128))
+    check_loom_package(package, snapshot=snapshot)
+
+
+REFUSED = {
+    "context_capacity": ("model.json", lambda c: c["presets"]["chat"]["execution"].update(context_capacity=8192)),
+    "max_tokens": ("model.json", lambda c: c["presets"]["chat"]["execution"].update(max_tokens=1)),
+    "another execution key": ("model.json", lambda c: c["presets"]["chat"]["execution"].update(max_sessions=2)),
+    "temperature": ("model.json", lambda c: c["presets"]["chat"]["options"]["sampling"].update(temperature=0.2)),
+    "parameters": ("model.json", lambda c: c.update(parameters=[OTHER_WEIGHTS])),
+    "model.id": ("model.json", lambda c: c["model"].update(id="demo/other")),
+    "a new preset": ("model.json", lambda c: c["presets"].update(extra=PRESET)),
+    "a removed preset": ("model.json", lambda c: c["presets"].pop("plain")),
+    "a new top-level key": ("model.json", lambda c: c.update(notes="tuned")),
+    "the deployment name": ("deployment.json", lambda d: d.update(name="tuned")),
+    "the deployment preset": ("deployment.json", lambda d: d["model"].update(preset="plain")),
+    "max_output_tokens": ("deployment.json", lambda d: d["definition"].update(max_output_tokens=1)),
+    "a deployment temperature": ("deployment.json", lambda d: d["definition"].update(temperature=0.0)),
+    "a deployment max_tokens": ("deployment.json", lambda d: d["definition"].update(max_tokens=1)),
+}
+
+
+@pytest.mark.parametrize(("name", "change"), REFUSED.values(), ids=REFUSED.keys())
+def test_every_other_field_must_match_the_snapshot(package, snapshot, name, change):
+    _edit(package, name, change)
+    with pytest.raises(UserTreeError, match=f"{name} .* differs from the snapshot"):
+        check_loom_package(package, snapshot=snapshot)
+
+
+def test_a_section_holding_only_tunable_capacities_may_be_added(package, snapshot):
+    for root in (package, snapshot):
+        _edit(root, "deployment.json", lambda d: d.pop("definition"))
+        _edit(root, "model.json", lambda c: c["presets"]["plain"].pop("execution"))
+    _edit(package, "deployment.json", lambda d: d.update(definition={"pending_requests": 128}))
+    _edit(package, "model.json", lambda c: c["presets"]["plain"].update(execution={"rows": 8}))
+    check_loom_package(package, snapshot=snapshot)
+
+
+def test_a_candidate_may_neither_add_nor_remove_the_deployment(package, snapshot, tmp_path):
+    (package / "deployment.json").unlink()
+    with pytest.raises(UserTreeError, match="removes deployment.json"):
+        check_loom_package(package, snapshot=snapshot)
+    (snapshot / "deployment.json").unlink()
+    check_loom_package(package, snapshot=snapshot)
+    (package / "deployment.json").write_text(json.dumps(DEPLOYMENT))
+    with pytest.raises(UserTreeError, match="adds deployment.json"):
+        check_loom_package(package, snapshot=snapshot)
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        ("model.json", lambda c: c["presets"]["plain"]["execution"].update(draft_depth=2)),
+        ("deployment.json", lambda d: d["definition"].update(draft_depth=2)),
+    ],
+    ids=["a preset without a draft", "a definition without a draft"],
+)
+def test_draft_depth_changes_only_where_the_snapshot_already_drafts(package, snapshot, name, change):
+    _edit(package, name, change)
+    with pytest.raises(UserTreeError, match="does not draft here"):
+        check_loom_package(package, snapshot=snapshot)
+
+
+@pytest.mark.parametrize("value", [0, -1, "8", True, 2.5])
+def test_a_tunable_capacity_is_a_positive_integer(package, snapshot, value):
+    _edit(package, "model.json", lambda c: c["presets"]["chat"]["execution"].update(rows=value))
+    with pytest.raises(UserTreeError, match="rows must be an integer of at least 1"):
+        check_loom_package(package, snapshot=snapshot)

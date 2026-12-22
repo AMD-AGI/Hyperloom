@@ -606,8 +606,9 @@ _TREE_PROMPTS = {
     "loom": """
 Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.
 Each test runs loom-serve on its own patched copy. Inspect program/*.loom and the active preset in model.json:
-rows, context_capacity, prefill_capacity and draft_depth are package edits, not flags. Keep the model identity,
-weights, tokenizer, generation_config.json, preset selection, request and workload objects and max_tokens fixed."""
+rows, prefill_capacity and pending_requests in a preset's execution or the deployment's definition are package edits,
+not flags, and so is draft_depth where the package already drafts. Every other field of model.json and deployment.json
+stays as the snapshot has it, and deployment.json is neither added nor removed: the check refuses anything else."""
 }
 
 _TREE = """

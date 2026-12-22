@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.user_tree import UserTree, UserTreeError, load_snapshot, stage_snapshot
 from hyperloom_common.jsonio import read_json_strict
 
-__all__ = ["check_loom_package", "take_loom_snapshot"]
+__all__ = ["TUNABLE", "check_loom_package", "take_loom_snapshot"]
 
 _CARD = "model.json"
 _DEPLOYMENT = "deployment.json"
@@ -22,7 +23,13 @@ _PARAMETER = "parameter"
 # Archive formats accepted by loom-serve's parameter loader.
 _ARCHIVES = (".gguf", ".irpa", ".safetensors")
 _PROGRAM = ".loom"
+_DOCUMENT_SUFFIXES = (_PROGRAM, *_ARCHIVES, ".json")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_DRAFT_DEPTH = "draft_depth"
+#: The capacities a candidate may change in a preset's ``execution`` or the deployment's ``definition``: how many
+#: requests run, queue and prefill at once, and a drafting package's depth. They change the server's speed, not what it
+#: generates (drafting is exact: the target verifies every drafted token).
+TUNABLE = frozenset({"rows", "prefill_capacity", _DRAFT_DEPTH, "pending_requests"})
 
 
 def take_loom_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutSpec) -> UserTree:
@@ -79,19 +86,107 @@ def _package_files(root: Path, below: Path = Path()) -> Iterator[Path]:
 
 
 def check_loom_package(root: Path, *, snapshot: Path | None = None) -> None:
-    """Validate a snapshotted or patched package's document references before serving it.
+    """Validate a snapshotted or patched package's documents before serving it.
 
     Loom resolves paths from each document's directory. Both documents must use this package's files, never an
-    absolute path to the original model or a path out of the branch. A candidate must keep the snapshot's workload
-    even for settings the benchmark client does not send.
+    absolute path to the original model or a path out of the branch. Against the snapshot, a candidate may change only
+    :data:`TUNABLE` capacities of a preset's ``execution`` or the deployment's ``definition``, and ``draft_depth`` only
+    where the snapshot already drafts: anything else in a document can change what the server generates or which
+    weights it serves, so a gain measured with it would not be the snapshot's model.
     """
-    inputs = _fixed_inputs(root)
+    card, deployment = _documents(root)
     if snapshot is None:
         return
-    original = _fixed_inputs(snapshot)
-    for field in inputs:
-        if json.dumps(inputs[field], sort_keys=True) != json.dumps(original[field], sort_keys=True):
-            raise UserTreeError(f"{field} changes the model selection, request or workload fixed by the snapshot")
+    base_card, base_deployment = _documents(snapshot)
+    if (deployment is None) != (base_deployment is None):
+        change = "removes" if deployment is None else "adds"
+        raise UserTreeError(f"the candidate {change} {_DEPLOYMENT}: the snapshot's documents are kept")
+    _same_besides_tunables(_CARD, card, base_card)
+    if deployment is not None:
+        _same_besides_tunables(_DEPLOYMENT, deployment, base_deployment)
+    for where, section in _tunable_sections(card, deployment).items():
+        _check_tunables(where, section, _tunable_sections(base_card, base_deployment)[where])
+
+
+def _documents(root: Path) -> tuple[dict, dict | None]:
+    deployment = root / _DEPLOYMENT
+    present = deployment.exists() or deployment.is_symlink()
+    return _document(root / _CARD), _document(deployment) if present else None
+
+
+def _tunable_sections(card: dict, deployment: dict | None) -> dict[str, dict]:
+    """Where :data:`TUNABLE` keys live: each preset's ``execution`` and the deployment's ``definition``."""
+    presets = _object(card, "presets")
+    sections = {f"{_CARD} presets.{name}.execution": _object(_object(presets, name), "execution") for name in presets}
+    if deployment is not None:
+        sections[f"{_DEPLOYMENT} definition"] = _object(deployment, "definition")
+    return sections
+
+
+def _same_besides_tunables(name: str, candidate: dict, snapshot: dict) -> None:
+    field = _first_difference(_without_tunables(name, candidate), _without_tunables(name, snapshot))
+    if field is not None:
+        raise UserTreeError(
+            f"{name} {field} differs from the snapshot: a candidate may change only {', '.join(sorted(TUNABLE))} in a "
+            "preset's execution or the deployment's definition"
+        )
+
+
+def _without_tunables(name: str, document: dict) -> dict:
+    """``document`` with :data:`TUNABLE` keys removed, and a section they alone filled removed with them."""
+    document = copy.deepcopy(document)
+    for owner, key in _section_owners(name, document):
+        section = owner.get(key)
+        if not isinstance(section, dict):
+            continue
+        remaining = {k: v for k, v in section.items() if k not in TUNABLE}
+        if remaining or len(remaining) == len(section):
+            owner[key] = remaining
+        else:
+            del owner[key]
+    return document
+
+
+def _section_owners(name: str, document: dict) -> list[tuple[dict, str]]:
+    """The objects that hold a section of :data:`TUNABLE` keys, each with the section's key."""
+    if name != _CARD:
+        return [(document, "definition")]
+    presets = document.get("presets")
+    return [(p, "execution") for p in presets.values() if isinstance(p, dict)] if isinstance(presets, dict) else []
+
+
+def _first_difference(candidate: object, snapshot: object, path: str = "") -> str | None:
+    if isinstance(candidate, dict) and isinstance(snapshot, dict):
+        for key in sorted(set(candidate) | set(snapshot)):
+            if key not in candidate or key not in snapshot:
+                return f"{path}{key}"
+            found = _first_difference(candidate[key], snapshot[key], f"{path}{key}.")
+            if found is not None:
+                return found
+        return None
+    if json.dumps(candidate, sort_keys=True) != json.dumps(snapshot, sort_keys=True):
+        return path.removesuffix(".") or "(the whole document)"
+    return None
+
+
+def _check_tunables(where: str, candidate: dict, snapshot: dict) -> None:
+    for key in sorted(TUNABLE):
+        value, before = candidate.get(key), snapshot.get(key)
+        if value == before:
+            continue
+        least = 0 if key == _DRAFT_DEPTH else 1
+        if not _integer_of_at_least(value, least):
+            raise UserTreeError(f"{where}.{key} must be an integer of at least {least}, got {value!r}")
+        # A draft's acceptance on the session's synthetic prompts is not a deployment's, so drafting is never turned on
+        # here: only a package that already drafts may have its depth tuned.
+        if key == _DRAFT_DEPTH and not _integer_of_at_least(before, 1):
+            raise UserTreeError(
+                f"{where}.{key}: the snapshot does not draft here, so a candidate may not change draft_depth"
+            )
+
+
+def _integer_of_at_least(value: object, least: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
 def _document(path: Path) -> dict:
@@ -112,29 +207,6 @@ def _object(data: dict, key: str) -> dict:
     return value
 
 
-def _fixed_inputs(root: Path) -> dict[str, object]:
-    """Keep every preset's defaults, not just the one currently selected. Loom also reads max_tokens from
-    the preset's execution settings or the deployment definition alongside tunable capacities."""
-    card = _document(root / _CARD)
-    presets = _object(card, "presets")
-    fixed = {}
-    for name in presets:
-        preset = _object(presets, name)
-        fixed[name] = {
-            **{k: preset[k] for k in ("service", "variant", "partition", "request", "workload") if k in preset},
-            "max_tokens": _object(preset, "execution").get("max_tokens"),
-        }
-    document = root / _DEPLOYMENT
-    deployment = _document(document) if document.exists() else {}
-    model = deployment.get("model", {})
-    return {
-        "model.json model.id": _object(card, "model").get("id"),
-        "model.json presets": fixed,
-        "deployment.json model": {k: model[k] for k in ("preset", "service", "variant", "partition") if k in model},
-        "deployment.json definition.max_tokens": _object(deployment, "definition").get("max_tokens"),
-    }
-
-
 def _check_paths(document: Path, value: object, key: str = "") -> None:
     if isinstance(value, dict):
         for field, item in value.items():
@@ -147,9 +219,21 @@ def _check_paths(document: Path, value: object, key: str = "") -> None:
         for item in value:
             _check_paths(document, item, key)
     elif isinstance(value, str):
-        path = Path(value)
-        if path.is_absolute() or ".." in path.parts or value.startswith("file:") or "\0" in value:
-            raise UserTreeError(f"{document}: expected a package-relative file, got {value!r}")
-        file = key in {"path", "file", "paths", "files"} or key.endswith(("_path", "_file"))
-        if (file or path.suffix in (_PROGRAM, *_ARCHIVES)) and not (document.parent / path).is_file():
-            raise UserTreeError(f"{document}: missing package-relative file {value!r}")
+        _check_path(document, value, key)
+
+
+def _check_path(document: Path, value: str, key: str) -> None:
+    path = Path(value)
+    file = key in {"path", "file", "paths", "files"} or key.endswith(("_path", "_file"))
+    # Only a string that names a file is held to the package: an endpoint ("/v1/chat/completions") or a chat directive
+    # ("/no_think") is not one.
+    if _outside_package(value, path, names_file=file or path.suffix in _DOCUMENT_SUFFIXES):
+        raise UserTreeError(f"{document}: expected a package-relative file, got {value!r}")
+    if (file or path.suffix in (_PROGRAM, *_ARCHIVES)) and not (document.parent / path).is_file():
+        raise UserTreeError(f"{document}: missing package-relative file {value!r}")
+
+
+def _outside_package(value: str, path: Path, *, names_file: bool) -> bool:
+    if value.startswith("file:") or "\0" in value:
+        return True
+    return names_file and (path.is_absolute() or ".." in path.parts)
