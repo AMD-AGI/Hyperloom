@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import configparser
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,13 +25,14 @@ def _would_clean(tree: Path) -> str:
     return line
 
 
-def test_a_build_cleans_the_egg_info_at_the_root(tmp_path: Path) -> None:
-    """setuptools writes the egg-info at the root when the build finds packages in more than one folder, as this
-    tree's does. A stale ``SOURCES.txt`` there re-attaches what the build leaves out."""
-    at_root = tmp_path / "made.egg-info"
-    at_root.mkdir()
+def test_a_build_cleans_the_egg_info_where_setup_cfg_puts_it(tmp_path: Path) -> None:
+    """A stale ``SOURCES.txt`` there re-attaches what the build leaves out."""
+    config = configparser.ConfigParser()
+    config.read(SCRIPT.parents[1] / "setup.cfg", encoding="utf-8")
+    egg_info = tmp_path / config["egg_info"]["egg_base"] / "made.egg-info"
+    egg_info.mkdir(parents=True)
 
     line = _would_clean(tmp_path)
 
     assert str(tmp_path / "build") in line
-    assert str(at_root) in line
+    assert str(egg_info) in line

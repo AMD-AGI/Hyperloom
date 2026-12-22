@@ -28,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_of
+
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
 #: The path file the build gives the install; pip records it, so pip replaces it and removes it.
 PATH_FILE = "__editable__.hyperloom_inference_optimizer-0.0.pth"
@@ -69,8 +71,9 @@ exec "$ENVIRONMENT_PYTHON" "$@"
 
 
 # A build backend for a made checkout. It needs nothing from an index, and leaves what the real one leaves: an egg-info
-# at the checkout's root, and the finder and the path file of an editable install.
+# where setup.cfg says, else at the checkout's root, and the finder and the path file of an editable install.
 _BACKEND = """\
+import configparser
 import zipfile
 from pathlib import Path
 
@@ -80,8 +83,11 @@ METADATA = f"Metadata-Version: 2.1\\nName: {NAME}\\nVersion: {VERSION}\\nProvide
 
 
 def get_requires_for_build_editable(config_settings=None):
-    Path(f"{NAME}.egg-info").mkdir(exist_ok=True)
-    Path(f"{NAME}.egg-info", "PKG-INFO").write_text(METADATA)
+    config = configparser.ConfigParser()
+    config.read("setup.cfg")
+    egg_info = Path(config.get("egg_info", "egg_base", fallback="."), f"{NAME}.egg-info")
+    egg_info.mkdir(exist_ok=True)
+    (egg_info / "PKG-INFO").write_text(METADATA)
     return []
 
 
@@ -143,9 +149,11 @@ class Install:
         (self.site / PATH_FILE).write_text(entry, encoding="utf-8")
 
     def buildable_at(self, name: str, version: str) -> Path:
-        """A checkout ``name`` with the packages of this one, which the real pip can install as ``version``."""
+        """A checkout ``name`` with the packages of this one and the setup.cfg of the tree these tests are in, which
+        the real pip can install as ``version``."""
         root = self._tmp / name
         shutil.copytree(self.root, root)
+        shutil.copy(checkout_of(Path(__file__).resolve().parents[2]) / "setup.cfg", root)
         mapping = {package: str(root / place.relative_to(self.root)) for package, place in self.places.items()}
         (root / "pyproject.toml").write_text(
             '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n', encoding="utf-8"
@@ -282,13 +290,13 @@ def test_another_checkout_is_told_that_the_package_installed_is_not_its_own(seve
 def test_an_install_replaces_the_one_of_another_version_with_the_checkout_s_root_on_the_import_path(
     tmp_path: Path,
 ) -> None:
-    # The .env an install leaves puts its checkout's root on PYTHONPATH, where the build left an egg-info; the next
-    # checkout's .env is often a copy of it.
+    # The .env an install leaves puts its checkout's root on PYTHONPATH, and the next checkout's .env is often a copy
+    # of it. An egg-info there is what pip takes for the installed copy.
     install = Install(tmp_path, packages=SEVERAL_FOLDERS, with_pip=True)
     first, second = install.buildable_at("first", "1.3.0"), install.buildable_at("second", "1.4.0")
     offline = {"PIP_NO_INDEX": "1", "PIP_NO_DEPS": "1", "PIP_CONFIG_FILE": os.devnull}
     assert install.step(root=first, **offline).returncode == 0
-    assert (first / "hyperloom_inference_optimizer.egg-info").is_dir()
+    assert len(list(first.rglob("*.egg-info"))) == 1
 
     for root, version in ((second, "1.4.0"), (first, "1.3.0")):
         done = install.step(root=root, PYTHONPATH=str(first), **offline)
@@ -299,7 +307,7 @@ def test_an_install_replaces_the_one_of_another_version_with_the_checkout_s_root
         assert install.package_file(cwd=root) == str(root / SEVERAL_FOLDERS["hyperloom"] / "hyperloom" / "__init__.py")
 
 
-def test_every_editable_install_of_the_checkout_leaves_pythonpath_out_and_is_followed_by_the_step() -> None:
+def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> None:
     lines = INSTALL_SH.read_text(encoding="utf-8").splitlines()
     installs = [
         number
@@ -308,6 +316,5 @@ def test_every_editable_install_of_the_checkout_leaves_pythonpath_out_and_is_fol
     ]
     assert len(installs) == 2, [lines[number] for number in installs]
     for number in installs:
-        assert lines[number].lstrip().startswith('env -u PYTHONPATH "$PYTHON" -m pip install'), lines[number]
         following = [line for line in lines[number + 1 : number + 5] if not line.lstrip().startswith("#")]
         assert any(line.lstrip().startswith("extend_editable_path_file") for line in following), lines[number]
