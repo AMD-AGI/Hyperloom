@@ -14,11 +14,13 @@ from hyperloom.inspector import explain
 from hyperloom.inspector.digest import clock_of, decision_line
 from hyperloom.inspector.explain import ItemKind, ItemNotFound, ItemRef
 from hyperloom.inspector.redact import MASK
-from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, copy_of
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom.inspector.tests.test_watcher import _live, _replay_at
 from hyperloom.session.layout import SessionLayout
 
-SECRET_REASON = f"key {FAKE_KEY}"
+KEY_REASON = f"key {FAKE_KEY}"
+# In no key format, so only the name before it gives it away; split for the secret scanner, as in conftest.
+SHAPELESS_KEY = "ijkl1234" + "mnop5678"
 
 
 def _explore(view: dict, branch: str) -> dict:
@@ -39,20 +41,20 @@ def session(ran_session, tmp_path) -> Path:
     decisions = layout.decisions.read_text(encoding="utf-8").splitlines()
     _write(
         layout.decisions,
-        "\n".join([*decisions, json.dumps({**json.loads(decisions[-1]), "reason": SECRET_REASON})]) + "\n",
+        "\n".join([*decisions, json.dumps({**json.loads(decisions[-1]), "reason": KEY_REASON})]) + "\n",
     )
     [first, *rest] = layout.judge.read_text(encoding="utf-8").splitlines()
     first_call = json.loads(first)
     _write(
         layout.judge,
-        "\n".join([json.dumps({**first_call, "prompt": f"{SECRET_REASON}\n{first_call['prompt']}"}), *rest]) + "\n",
+        "\n".join([json.dumps({**first_call, "prompt": f"{KEY_REASON}\n{first_call['prompt']}"}), *rest]) + "\n",
     )
     view = _live(session).snapshot()
     _write(
         session / "MB-toolbox/tests" / _explore(view, "b01")["request_id"] / "attempt-1/runner.log",
         f"up\nANTHROPIC_API_KEY={FAKE_KEY}\n",
     )
-    line = {"type": "user", "content": f"step 1\nLLM_GATEWAY_KEY={FAKE_SECRET}"}
+    line = {"type": "user", "content": f"step 1\nLLM_GATEWAY_KEY={SHAPELESS_KEY}"}
     _write(layout.branch_dir("b02") / "session/process.log", json.dumps(line) + "\n")
     return session
 
@@ -97,7 +99,7 @@ def test_an_item_is_explained_by_its_own_facts_masked(session, kind):
 
     assert [x for x in own if x not in found.text] == []
     assert [x for x in others if x in found.text] == []
-    assert FAKE_KEY not in found.text + found.label and FAKE_SECRET not in found.text
+    assert FAKE_KEY not in found.text + found.label and SHAPELESS_KEY not in found.text
 
 
 def test_an_item_later_than_the_replay_clock_is_not_found(session):
