@@ -16,8 +16,8 @@ from hyperloom.contracts.recipe import (
     PatchRef,
     Recipe,
 )
-from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.blackboard.tests.factories import intent, judgement, request
+from hyperloom.contracts.measurement import AttachmentRef, Validity
+from hyperloom.blackboard.tests.factories import intent, judgement, request, result
 from hyperloom.contracts.blackboard.records import CommittedCommit, MergeState, RetractionRef, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion, MergeOutcome
 from hyperloom.contracts.judgement import Verdict
@@ -178,3 +178,69 @@ async def test_a_commit_not_stackable_on_as_many_heads_as_the_cap_is_not_offered
     offered = await Candidates(_Committed(commits, records), None).offered_on("i1")
 
     assert [commit.commit_id for commit in offered] == ["below"]
+
+
+def _tested(commit_id: str, head: str = "i0", outcome: MergeOutcome = MergeOutcome.PENDING) -> CommittedCommit:
+    """A commit whose latest merge is the merge test ``m-<commit_id>`` on ``head``."""
+
+    return replace(_commit(commit_id, "c0"), last_merge=MergeState(outcome, head, f"m-{commit_id}"), merge_attempts=1)
+
+
+def _merge_test(commit_id: str, validity: Validity | None) -> TestRecord:
+    """The record of ``commit_id``'s merge test: taken back before it ended for ``None``, else ended as ``validity``."""
+
+    asked = request(f"m-{commit_id}", intent("integration", "i0"))
+    if validity is None:
+        return TestRecord(asked, withdrawn_at=1.0, withdrawal_reason="exploration ended")
+    return TestRecord(asked, result=result(f"m-{commit_id}", validity=validity))
+
+
+def _left_by_an_earlier_run() -> tuple[tuple[CommittedCommit, ...], dict[str, TestRecord]]:
+    """Four commits whose merge tests an earlier run of the session started on head ``i0``, each ended another way,
+    and one whose merge conflicted there."""
+
+    endings = {
+        "taken-back": None,
+        "measured": Validity.SUCCEEDED,
+        "node-failed": Validity.MEASUREMENT_FAILED,
+        "failed": Validity.CANDIDATE_FAILED,
+    }
+    commits = (*(_tested(name) for name in endings), _conflicted("conflicted", 1.0))
+    records = {f"r-{commit.commit_id}": _landed(commit.commit_id, Verdict.IMPROVED) for commit in commits}
+    records.update({f"m-{name}": _merge_test(name, validity) for name, validity in endings.items()})
+    return commits, records
+
+
+async def test_a_merge_test_an_earlier_run_left_with_no_answer_is_offered_once_more_on_the_same_head() -> None:
+    """The run that carries a session on finds the head where it was. A commit whose merge test the earlier run took
+    back, or measured and never concluded, would otherwise wait for another merge to move that head."""
+
+    commits, records = _left_by_an_earlier_run()
+
+    offered = await Candidates(_Committed(commits, records), None).offered_on("i0")
+
+    assert [commit.commit_id for commit in offered] == ["taken-back", "measured", "node-failed"]
+
+
+async def test_a_merge_test_this_run_started_is_not_offered_again_on_its_head() -> None:
+    """Once per head holds within a run: a merge whose regression set did not run clean stays pending, and would be
+    tested again at every look while the head stands still."""
+
+    commits, records = _left_by_an_earlier_run()
+    candidates = Candidates(_Committed(commits, records), None)
+    for commit in commits:
+        if commit.last_merge is not None and commit.last_merge.request_id is not None:
+            candidates.record_started(commit.last_merge.request_id)
+
+    assert await candidates.offered_on("i0") == ()
+
+
+async def test_a_merge_an_earlier_run_concluded_on_the_head_is_not_offered_there_again() -> None:
+    commits = (
+        _tested("not-stackable", outcome=MergeOutcome.NOT_STACKABLE),
+        _tested("already", outcome=MergeOutcome.ALREADY_ON_HEAD),
+    )
+    records = {f"r-{commit.commit_id}": _landed(commit.commit_id, Verdict.IMPROVED) for commit in commits}
+    records.update({f"m-{commit.commit_id}": _merge_test(commit.commit_id, Validity.SUCCEEDED) for commit in commits})
+
+    assert await Candidates(_Committed(commits, records), None).offered_on("i0") == ()

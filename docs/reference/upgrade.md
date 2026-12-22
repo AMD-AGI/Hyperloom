@@ -557,6 +557,10 @@ extension does not load, and packaging is pure Python.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.
+* **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
 
 ### Optional: give the specialists domain notes with `--reference`
 

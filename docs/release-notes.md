@@ -155,6 +155,11 @@ it.
   killed session was also given back the time between its last decision and the kill, in which it ran. The clock is
   not written while the session pauses for a review before EXPLORE, and that pause is still given back.
 
+- **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
+
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now
