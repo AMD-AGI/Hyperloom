@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hyperloom.common.env_safety import is_allowed_variant_env_key
+from hyperloom.rounds.grid.grid_base import GridVariant, apply_variant_env
 from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, suite_config
 from hyperloom.rounds.suite.rounds import point_server
 from hyperloom.rounds.workload.workload_envs import (
@@ -624,3 +626,98 @@ def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer:
         options=MaterializeOptions(shape=WorkloadShape()),
     )
     return _launch(suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings()), base)
+
+
+def _program(tmp_path: Path) -> Path:
+    program = tmp_path / "client.sh"
+    program.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    program.chmod(0o755)
+    return program
+
+
+def test_a_point_naming_a_client_command_measures_and_scores_with_it(tmp_path: Path) -> None:
+    program = _program(tmp_path)
+    point = _point("vllm", HYPERLOOM_CLIENT_COMMAND=f"{program} --suite 'smoke run'")
+    config = suite_config(point, _base("vllm"), _settings())
+
+    client = config.fixed.client
+    assert (client.program, client.args) == (str(program), ("--suite", "smoke run"))
+    assert (config.fixed.num_warmups, config.eval.enabled) == (0, False)
+    assert "HYPERLOOM_CLIENT_COMMAND" not in config.server.user.env_set
+    assert SuiteConfig.from_document(json.loads(json.dumps(config.to_document()))) == config
+    assert fixed_workload(point).client is None
+
+
+@pytest.mark.parametrize("run_eval", ["true", "false"])
+def test_a_client_command_scores_the_round_when_the_points_run_eval_asks_and_lm_eval_never_does(
+    tmp_path: Path, run_eval: str
+) -> None:
+    point = _point("vllm", RUN_EVAL=run_eval, HYPERLOOM_CLIENT_COMMAND=str(_program(tmp_path)))
+    config = suite_config(point, _base("vllm"), _settings())
+
+    assert (config.fixed.client.evaluate, config.eval.enabled) == (run_eval == "true", False)
+
+
+def test_a_point_without_a_client_command_configures_the_round_it_always_did(tmp_path: Path) -> None:
+    config = suite_config(_point("vllm"), _base("vllm"), _settings())
+
+    assert config.fixed.client is None and "client" not in config.to_document()["fixed"]
+    assert (config.fixed.num_warmups, config.eval.enabled) == (8, True)
+
+
+def test_an_eval_only_point_runs_inference_suites_eval_and_not_the_client_command(tmp_path: Path) -> None:
+    point = _point("vllm", EVAL_ONLY="true", HYPERLOOM_CLIENT_COMMAND=str(_program(tmp_path)))
+    config = suite_config(point, _base("vllm"), _settings())
+
+    assert (config.fixed, config.eval.enabled) == (None, True)
+
+
+def test_a_profile_point_keeps_the_inferencex_client_its_window_is_fitted_to(tmp_path: Path) -> None:
+    point = _profile_point("atom", HYPERLOOM_CLIENT_COMMAND=str(_program(tmp_path)))
+    config = suite_config(point, _base("atom"), _settings())
+
+    assert (config.fixed.client, config.fixed.num_warmups) == (None, 8)
+
+
+@pytest.mark.parametrize(
+    ("command", "message"), [("'{program}", "names no program"), ("client.sh", "must be an absolute path")]
+)
+def test_a_client_command_the_point_cannot_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, message: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    point = _point("sglang", HYPERLOOM_CLIENT_COMMAND=command.format(program=_program(tmp_path)))
+
+    with pytest.raises(ConfigError, match=message):
+        suite_config(point, _base("sglang"), _settings())
+
+
+def test_a_point_whose_harness_measures_its_own_load_refuses_a_client_command(tmp_path: Path) -> None:
+    point = _point("sglang", RUN_EVAL="false", HYPERLOOM_CLIENT_COMMAND=str(_program(tmp_path)))
+    point["benchmark"]["benchmark_script"] = "mlperf_agentic_client.sh"
+
+    with pytest.raises(ConfigError, match="runs its own harness, not HYPERLOOM_CLIENT_COMMAND"):
+        suite_config(point, _base("sglang"), _settings())
+
+
+@pytest.mark.parametrize("eval_only", ["false", "true"])
+def test_a_point_setting_a_client_command_and_a_prompt_dataset_is_refused(tmp_path: Path, eval_only: str) -> None:
+    point = _point(
+        "vllm",
+        EVAL_ONLY=eval_only,
+        HYPERLOOM_CLIENT_COMMAND=str(_program(tmp_path)),
+        DATASET_PATH="/data/prompts.jsonl",
+    )
+
+    with pytest.raises(ConfigError, match="sets HYPERLOOM_CLIENT_COMMAND or DATASET_PATH, not both"):
+        suite_config(point, _base("vllm"), _settings())
+
+
+def test_a_candidate_can_neither_set_nor_unset_the_client_command() -> None:
+    name = "HYPERLOOM_CLIENT_COMMAND"
+    envs = {name: "session", "HSA_X": "1"}
+
+    apply_variant_env(envs, GridVariant("candidate", unset_envs=[name, "HSA_X"]), None, None)
+
+    assert envs == {name: "session"}
+    assert is_allowed_variant_env_key("HSA_X") and not is_allowed_variant_env_key(name)

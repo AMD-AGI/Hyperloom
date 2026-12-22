@@ -607,7 +607,11 @@ A client command runs with the round's inherited env and `SUITE_BASE_URL`,
 `SUITE_ISL`, `SUITE_OSL`, `SUITE_RUN_EVAL` and `SUITE_SCRATCH_DIR`, the
 `client/client_command_scratch/` directory it may write, which the round removes when
 it ends. Its Hugging Face caches are the ones the round inherits (`HF_HOME`,
-`HF_HUB_CACHE`, `HF_DATASETS_CACHE` and the offline switches), as for lm-eval.
+`HF_HUB_CACHE`, `HF_DATASETS_CACHE` and the offline switches), as for lm-eval. A
+Hyperloom test that runs confined shows them read-only, and where the datasets cache
+cannot be written, links each of its directories into a tree of the test's own that
+`HF_DATASETS_CACHE` names while it runs: what the program loads must be prepared in
+those caches before the session, since a download inside a test is lost with it.
 A client command asked to evaluate is the round's evaluator in place of lm-eval:
 `client_accuracy` holds the `task`, `metric` and `score` it wrote, and `codes.eval` is
 `0` when it wrote a score, else `1` with `eval_failed`.

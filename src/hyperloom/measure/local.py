@@ -6,7 +6,8 @@
 * a single-point test runs on one server the lifecycle holds up, one ``run_grid`` call per round, in one order whatever
   the test: the warmup bench (none for a point measured once, an AgentX replay), the measured bench, then, for a graded
   test (accuracy asked for), the evaluation in a round of its own that runs no bench, which the accuracy is read from.
-  No bench evaluates, in a sweep arm either;
+  No bench evaluates, in a sweep arm either, but the measured bench of a point a client command measures: the command
+  scores the round itself, and a graded sweep arm of such a point is refused;
 * a single-point test whose server the lifecycle cannot hold (a profile, a framework it cannot hold) is ``run_grid``
   with one variant: measured round, the evaluation after its bench when the point asks for one, teardown;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
@@ -36,6 +37,7 @@ import yaml
 from inference_suite.contracts import FailedStep
 
 from hyperloom.common.benchmark_config import (
+    CLIENT_COMMAND_ENV,
     DATASET_PATH_ENV,
     BenchmarkPoint,
     BenchmarkPointError,
@@ -238,6 +240,14 @@ def _validate(call: TestCall) -> None:
         _check_run_eval(point, call.accuracy)
     if call.prep == "conc_sweep":
         _check_sweep_levels(call.points)
+        if call.accuracy and _scored_by_client(call):
+            raise TestCallRefused(f"a sweep arm evaluates apart from its benches, which {CLIENT_COMMAND_ENV} scores")
+
+
+def _scored_by_client(call: TestCall) -> bool:
+    """Whether the test's points are measured by a client command, which scores each round it measures itself when
+    the round's ``RUN_EVAL`` asks."""
+    return bool(_point(call.points[0]).envs.get(CLIENT_COMMAND_ENV))
 
 
 def _validate_profile(call: TestCall) -> None:
@@ -459,9 +469,13 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
     """The warmup bench when ``warm``, the measured bench and, for a graded test, the evaluation (``_evaluate``), on one
     server. A bench that followed the evaluation started on the KV pool it left full, and read lower. The warmup draws
     prompts of its own (``_grid``); when it failed, was stopped or its logs name a cause that settles the test (a
-    crashed server, a refused request), nothing is measured."""
-    run.evaluates_apart = True
+    crashed server, a refused request), nothing is measured. A graded test whose client command scores the rounds it
+    measures (``_scored_by_client``) evaluates in its measured round, after the bench, and runs no evaluation round:
+    that one would score lm-eval's task, not the command's."""
+    by_client = run.call.accuracy and _scored_by_client(run.call)
+    run.evaluates_apart = not by_client
     bench_envs = _BENCH_ENVS if run.call.accuracy else None  # an explore's point does not evaluate
+    stays_up = run.call.accuracy and not by_client
     try:
         if warm and not await _warmup_round(run, lifecycle, bench_envs):
             return
@@ -469,12 +483,13 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
             run,
             0,
             _TEST,
-            server_lifecycle=lifecycle.settings(cleanup=not run.call.accuracy),
+            server_lifecycle=lifecycle.settings(cleanup=not stays_up),
             server_already_ready=warm,
-            base_extra_envs=bench_envs,
+            base_extra_envs=None if by_client else bench_envs,
         )
         run.add(0, measured)
-        await _evaluate(run, lifecycle, 0)
+        if not by_client:
+            await _evaluate(run, lifecycle, 0)
     finally:
         lifecycle.teardown()
 
