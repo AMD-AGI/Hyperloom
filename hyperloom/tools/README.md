@@ -1,6 +1,6 @@
 # tools
 
-What a session measures and looks with. A tool here can be used alone, with no session.
+What a session and an engine measure and look with. A tool here can be used alone, with no session.
 
 | Here | What it is | Today |
 | --- | --- | --- |

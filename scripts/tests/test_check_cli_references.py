@@ -91,5 +91,23 @@ def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path
     assert check(root) == ["SKILL.md:3: module kernelforge.cli is not runnable with -m"]
 
 
+def test_a_program_the_build_does_not_carry_is_held_to_its_own_folder(root: Path) -> None:
+    """A module of it must be there and run. A package of the same name in a folder the build finds packages in does
+    not stand in for it."""
+    _skill(root, "python3 -m arbor run --out x\npython -m arbor.absent\npython -m arbor.helper\n")
+    guarded = 'if __name__ == "__main__":\n    main()\n'
+    for file, body in (
+        ("hyperloom/campaign/arbor/__main__.py", guarded),
+        ("hyperloom/campaign/arbor/helper.py", "def main(): ...\n"),
+        ("hyperloom/program/arbor/absent.py", guarded),
+    ):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text(body, encoding="utf-8")
+    assert check(root) == [
+        "SKILL.md:2: module arbor.absent is not runnable with -m",
+        "SKILL.md:3: module arbor.helper is not runnable with -m",
+    ]
+
+
 def test_repository_references_resolve() -> None:
     assert check(REPO_ROOT) == []

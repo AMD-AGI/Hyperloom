@@ -23,9 +23,9 @@ repos:
     hooks:
       # These two rewrite a file. A copy of another repository's tree and a licence text stay as their source has them.
       - id: trailing-whitespace
-        exclude: ^(docs/_build/|LICENSES/|hyperloom/tools/ruppell/)
+        exclude: ^(docs/_build/|LICENSES/|hyperloom/campaign/|hyperloom/tools/ruppell/)
       - id: end-of-file-fixer
-        exclude: ^(docs/_build/|LICENSES/|hyperloom/tools/ruppell/)
+        exclude: ^(docs/_build/|LICENSES/|hyperloom/campaign/|hyperloom/tools/ruppell/)
       - id: check-merge-conflict
       - id: check-yaml
         exclude: ^docs/_build/
