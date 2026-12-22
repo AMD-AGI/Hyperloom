@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -21,6 +22,7 @@ _PARAMETER = "parameter"
 # Archive formats accepted by loom-serve's parameter loader.
 _ARCHIVES = (".gguf", ".irpa", ".safetensors")
 _PROGRAM = ".loom"
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def take_loom_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutSpec) -> UserTree:
@@ -31,7 +33,7 @@ def take_loom_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutS
     root = checkout.resolve()
     if directory.resolve().is_relative_to(root):
         raise UserTreeError(f"the snapshot {directory} must be outside the Loom package {root}")
-    with stage_snapshot(root, directory, root.as_uri()) as writer:
+    with stage_snapshot(root, directory, _package_pin(root)) as writer:
         paths = sorted(_package_files(root))
         if Path(_CARD) not in paths or not any(p.parts[0] == "program" and p.suffix == _PROGRAM for p in paths):
             raise UserTreeError(f"the Loom package {root} must contain model.json and program/*.loom")
@@ -43,6 +45,11 @@ def take_loom_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutS
                 writer.copy(path, linked=layout.refused_by(path) is not None)
         check_loom_package(writer.tree)
     return load_snapshot(directory)
+
+
+def _package_pin(root: Path) -> str:
+    """The package's upstream in a recipe: its directory name, never a host path, which shared knowledge drops."""
+    return "loom-package:" + (_UNSAFE_NAME.sub("-", root.name).strip("-.") or "package")
 
 
 def _package_files(root: Path, below: Path = Path()) -> Iterator[Path]:

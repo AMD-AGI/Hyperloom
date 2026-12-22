@@ -162,11 +162,8 @@ def test_a_patch_cannot_change_or_remove_preset_defaults(tmp_path, env, package,
     tree, _ = package
     card = json.loads((tree.path / "model.json").read_text())
     card["presets"]["chat"] = preset
-    sheet = _request(tmp_path, package, "explore", {"model.json": json.dumps(card)})
-    (tree.origin / "model.json").write_text(json.dumps(card))
-
-    assert _go(tmp_path, env, sheet) == 3
-    assert "model.json presets" in _status(tmp_path)["message"]
+    with pytest.raises(PatchApplyError, match="model.json presets"):
+        _request(tmp_path, package, "explore", {"model.json": json.dumps(card)})
 
 
 @pytest.mark.parametrize(
@@ -174,9 +171,8 @@ def test_a_patch_cannot_change_or_remove_preset_defaults(tmp_path, env, package,
 )
 def test_a_deployment_cannot_switch_presets_or_override_the_token_limit(tmp_path, env, package, setting):
     deployment = {**json.loads(DEPLOYMENT), **setting}
-    sheet = _request(tmp_path, package, "final", {"deployment.json": json.dumps(deployment)})
-    assert _go(tmp_path, env, sheet) == 3
-    assert "deployment.json" in _status(tmp_path)["message"]
+    with pytest.raises(PatchApplyError, match="deployment.json"):
+        _request(tmp_path, package, "final", {"deployment.json": json.dumps(deployment)})
 
 
 @pytest.mark.parametrize("preset", [(), ("--preset", "chat")])
@@ -206,6 +202,14 @@ def test_a_loom_baseline_without_a_tree_cannot_serve_the_original_package(tmp_pa
 
 def test_a_patched_deployment_cannot_redirect_the_server_to_the_original_model(tmp_path, env, package):
     tree, _ = package
+    redirect = DEPLOYMENT.replace("model.json", str(tree.origin / "model.json"))
+    with pytest.raises(PatchApplyError, match="deployment.json"):
+        _request(tmp_path, package, "explore", {"deployment.json": redirect})
+
+
+def test_the_runner_still_refuses_a_package_the_compile_did_not_check(tmp_path, env, monkeypatch, package):
+    tree, _ = package
+    monkeypatch.setattr("hyperloom.measure.compile._check_model_package", lambda root, blobs: None)
     redirect = DEPLOYMENT.replace("model.json", str(tree.origin / "model.json"))
     sheet = _request(tmp_path, package, "explore", {"deployment.json": redirect})
 

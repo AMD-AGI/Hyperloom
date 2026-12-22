@@ -338,6 +338,19 @@ prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 pri
 GPU architecture, or exited 2 on another usage error. Drop it from scripts; before each test the runner still checks
 aiter's serving modules against the image's tables and builds, once per container, what that check moves aside.
 
+### Required: a rule pack of your own adds `component_layout_loom`
+
+`hyperloom run --framework loom` takes a Loom model package as `--model` through the shipped pack's new
+`component_layout_loom` entry, which every session command reads as it starts, whatever its framework. A rule pack
+named by `HYPERLOOM_RULE_PACK` without it fails every session command:
+
+```text
+hyperloom.common.outside_facts.rule_pack.RulePackError: rule pack PATH: has no entry 'component_layout_loom', which the code reads
+```
+
+Copy the entry from the shipped pack, `hyperloom/common/outside_facts/packs/default.yaml`, into yours, or start again
+from the shipped pack.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -370,9 +383,11 @@ Besides the steps and files named in the entries above:
 
 The shipped pack, `hyperloom/common/outside_facts/packs/default.yaml`, moves from version 32, the version 1.3.0 shipped,
 to 33. It drops four entries no code reads any more, `sglang_cuda_graph_capture_end`, `short_prompt_check`,
-`short_prompt_touch` and `upstream_pr_repos`, and the `node_gpu_id` name of its KFD topology entry. A pack of your own
-named by `HYPERLOOM_RULE_PACK` needs no change: one that still holds them loads, and they are not read. A pack's
-`version` is recorded with what a session measures, so a new session records 33.
+`short_prompt_touch` and `upstream_pr_repos`, and the `node_gpu_id` name of its KFD topology entry, and it adds
+`component_layout_loom`. A pack of your own named by `HYPERLOOM_RULE_PACK` that still holds the dropped entries loads,
+and they are not read; it must add the new one
+([Required: a rule pack of your own adds `component_layout_loom`](#required-a-rule-pack-of-your-own-adds-component_layout_loom)).
+A pack's `version` is recorded with what a session measures, so a new session records 33.
 
 ### Recommended: drop the variables this release no longer reads
 

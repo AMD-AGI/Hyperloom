@@ -94,6 +94,7 @@ from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.user_tree import UserTreeError, session_tree
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.framework_registry import serves_model_package
 from hyperloom_common.tunableop import DEVICE_ORDINALS, device_table_path
 
 
@@ -879,10 +880,25 @@ class EnvironmentCompiler:
                 AITER_META_WHEEL_DIR, image_aiter_meta(package.path), package.dist_name, package.dist_version
             )
         roots = apply_component_stack(component, layout, bases, self.blobs)
+        if layout.source_base == TREE_BASE and serves_model_package(component.component):
+            _check_model_package(roots[0], self.blobs)
         if META_BASE not in bases:
             return roots, ()
         built = refuse_costly_rebuild(roots, bases, self.blobs, table_variables, self.modules)
         return roots, () if built is None else (BuildNeed(component.component, built.inputs),)
+
+
+def _check_model_package(root: EnvRoot, blobs: BlobStore) -> None:
+    """Refuse a model package candidate when it is admitted, not as a refused measurement; the runner checks again."""
+    from hyperloom.measure.farm import FarmError, lay_tree
+    from hyperloom.measure.spec import EnvRoot as SheetRoot
+
+    sheet_root = SheetRoot.parse(root.to_document(), "environment.roots[0]")
+    with tempfile.TemporaryDirectory(prefix="hl-package-") as scratch:
+        try:
+            lay_tree(None, (sheet_root,), Path(scratch), os.environ, lambda a: blobs.get(a.removeprefix(DIGEST_PREFIX)))
+        except (UserTreeError, FarmError) as exc:
+            raise PatchApplyError(str(exc).replace(f"{scratch}/{root.import_name}/", "")) from exc
 
 
 __all__ = [

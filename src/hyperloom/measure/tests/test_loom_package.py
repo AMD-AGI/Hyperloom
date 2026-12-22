@@ -53,7 +53,7 @@ def test_a_non_git_package_freezes_its_sources_and_tokenizer_and_has_a_recipe_pi
     taken = take_loom_snapshot(package, tmp_path / "session" / "tree", LAYOUT)
     assert set(taken.copied) == {"model.json", "deployment.json", PROGRAM, "assets/schedule.txt"}
     assert set(taken.linked) == {"config.json", "tokenizer.json", "tokenizer_config.json", WEIGHTS}
-    assert (taken.origin, taken.repo_url) == (package, package.as_uri())
+    assert (taken.origin, taken.repo_url) == (package, "loom-package:package")
     assert ComponentPatches("loom", taken.repo_url, taken.ref).upstream_ref == taken.ref
     assert take_loom_snapshot(package, tmp_path / "again", LAYOUT).sha256 == taken.sha256
 

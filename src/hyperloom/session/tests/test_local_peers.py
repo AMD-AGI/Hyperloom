@@ -540,6 +540,23 @@ def test_a_model_that_resolves_to_no_local_directory_refuses_the_local_peers(
         load_peers(hub_id)
 
 
+def test_a_package_session_without_the_agent_cli_is_refused_before_its_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "package").mkdir()
+    monkeypatch.setattr(local_peers_module, "machine_cards", lambda: (0,))
+    monkeypatch.setattr(local_peers_module, "require_ready_cards", lambda workload, cards: None)
+    monkeypatch.setattr(local_peers_module, "staged_client", lambda: None)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HYPERLOOM_AGENT_BACKEND", "claude")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    package = Workload(str(tmp_path / "package"), "loom", 1, 1, "fp16", "r9700", InferenceXShape(512, 128))
+
+    with pytest.raises(PeersUnavailable, match="claude CLI the specialists run is not on PATH"):
+        load_peers(package)
+
+
 def test_the_specialists_run_the_agent_cli_found_on_path(tmp_path: Path) -> None:
     cli = tmp_path / "claude"
     cli.write_text("#!/bin/sh\nexit 0\n")

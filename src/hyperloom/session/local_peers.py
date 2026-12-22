@@ -22,9 +22,9 @@ voids. A specialist declares a correctness fix with the MCP service's ``fix_case
 runner the regression set uses. The runtime's specialist sessions come from a
 :data:`SpecialistSessions`: :func:`model_backed_sessions` runs each branch's specialist as an agent CLI in a worktree of
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
-them and which reads the repository for a replay's branch head. :func:`load_peers` checks the workload's local model
-and cards before a session directory exists. It resolves the host, framework source and agent CLI then too, except
-when the stack depends on a snapshot the session has yet to take.
+them and which reads the repository for a replay's branch head. :func:`load_peers` checks the workload's local model,
+cards, staged client and agent CLI before a session directory exists. It resolves the host image and framework source
+then too, except when they depend on a snapshot the session has yet to take.
 
 A test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
@@ -1049,6 +1049,9 @@ def load_peers(workload: Workload) -> PeerFactory:
     backend = LocalCards(cards)
     if not workload.uses_user_tree:
         return peers_on(measurement_host(os.environ, backend), workload)
+    # Only the image and the framework source depend on the snapshot; refuse the rest before it is taken.
+    staged_client()
+    specialist_command(os.environ)
 
     def build(setup: PeerSetup) -> Peers:
         # The CLI pins this stack only after the session has taken its snapshot.
