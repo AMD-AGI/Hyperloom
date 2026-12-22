@@ -3,13 +3,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import subprocess
+import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
-from hyperloom.inspector import artifacts
+import pytest
+
+from hyperloom.blackboard.tests.factories import FakeClock, intent, request, result
+from hyperloom.blackboard.tests.sessions import Writers
+from hyperloom.common.owner_scope import local_owner_scope
+from hyperloom.contracts.blackboard import Role
+from hyperloom.contracts.blackboard.records import RESOURCES_RELATIVE_PATH
+from hyperloom.inspector import artifacts, host
 from hyperloom.inspector import server as server_mod
 from hyperloom.inspector import watcher as watcher_mod
 from hyperloom.inspector.server import InspectorServer, ServeOptions
@@ -18,6 +29,7 @@ from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom.inspector.watcher import (
     BOARD_PENDING,
     DECISION,
+    METRICS,
     NO_CLAIMS_IN_REPLAY,
     Clock,
     Stream,
@@ -25,6 +37,9 @@ from hyperloom.inspector.watcher import (
     WatchOptions,
 )
 from hyperloom.session.layout import SessionLayout
+from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
+from hyperloom_common import amd_smi
+from hyperloom_common.amd_smi import AmdSmiError
 
 SAMPLES = 8
 
@@ -310,3 +325,250 @@ def test_trimmed_stream_keeps_absolute_cursors():
     s.trim(3)
     assert s.released(10.0) == 6 and [i["n"] for i in s.between(5, 6)] == [5]
     assert [i["n"] for i in s.upto(4)] == [3]
+
+
+#: An ownership scope of a pod that is gone: another boot, so none of its pids is a process of this environment.
+ANOTHER_POD = "0" * 32 + ":1:1"
+
+
+def record_scheduler(session: Path, pid: int, started_at: float, scope: str | None = None) -> None:
+    """Record a scheduler in the session's pid file as a leg of the run does."""
+    scope = local_owner_scope() if scope is None else scope
+    record = ProcessRecord(pid, pid, started_at, SCHEDULER_BRANCH, ("hyperloom", "run"), scope)
+    with SessionLayout(session).pids.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(asdict(record)) + "\n")
+
+
+def _stop_session(session: Path, at: float) -> None:
+    stop = {"at": at, "kind": "session_stop", "reason": "deadline", "branch": "", "detail": {}}
+    with SessionLayout(session).decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(stop) + "\n")
+
+
+def test_a_resumed_leg_runs_on_past_the_first_leg_s_stop_and_ends_with_its_own(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    watcher = _live(session)
+    assert watcher.snapshot()["run"]["end"]["recorded"], "the first leg stopped and closed"
+
+    second_leg = time.time()
+    record_scheduler(session, os.getpid(), second_leg)
+    watcher.poll()
+    run = watcher.snapshot()["run"]
+    assert run["scheduler"] == {"started_at": second_leg, "state": "running"} and run["end"] is None
+
+    _stop_session(session, second_leg + 1)
+    watcher.poll()
+    assert watcher.snapshot()["run"]["end"] == {"at": second_leg + 1, "recorded": True}
+
+
+def test_a_scheduler_that_exited_without_a_stop_or_report_ended_the_run_at_no_recorded_time(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    started = time.time()
+    record_scheduler(session, exited.pid, started)
+    phase = {"at": started + 5, "kind": "phase", "reason": "explore", "branch": "", "detail": {}}
+    with SessionLayout(session).decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(phase) + "\n")
+    judge = SessionLayout(session).judge
+    [first, *_] = [json.loads(line) for line in judge.read_text(encoding="utf-8").splitlines()]
+    with judge.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**first, "at": started + 8}) + "\n")
+
+    run = _live(session).snapshot()["run"]
+
+    assert run["scheduler"] == {"started_at": started, "state": "ended"}
+    assert run["end"] == {"at": started + 8, "recorded": False}, (
+        "a judge call after its last decision is its last activity"
+    )
+
+
+LATE = "late"
+
+
+def _close_then_request_late(session: Path, scheduler_pid: int) -> Writers:
+    """Record a scheduler of *scheduler_pid* started now, close the report just after, and request :data:`LATE` just
+    after the close, as the concurrency sweep after the close or a ``conc-sweep`` started from a second process does.
+    The writers returned write on from there."""
+    started = time.time()
+    record_scheduler(session, scheduler_pid, started)
+    layout = SessionLayout(session)
+    report = json.loads(layout.report.read_text(encoding="utf-8"))
+    layout.report.write_text(json.dumps({**report, "closed_at": started + 0.01}), encoding="utf-8")
+    writers = Writers(layout.blackboard, FakeClock(started + 0.02))
+    asyncio.run(writers.as_role(Role.TOOLBOX).write_request(request(LATE, intent("b01", "c1"))))
+    return writers
+
+
+def _late(snap: dict) -> tuple[dict, dict]:
+    [test] = [t for t in snap["tests"] if t["request_id"] == LATE]
+    [bar] = [b for b in snap["timeline"]["bars"] if b["request_id"] == LATE]
+    return test, bar
+
+
+def test_a_test_requested_after_the_close_keeps_a_running_scheduler_s_run_going_and_its_result_ends_it(
+    ran_session, tmp_path
+):
+    session = copy_of(ran_session, tmp_path)
+    scheduler = subprocess.Popen(["sleep", "600"])
+    try:
+        writers = _close_then_request_late(session, scheduler.pid)
+        watcher = _live(session)
+        snap = watcher.snapshot()
+        assert snap["run"]["scheduler"]["state"] == "running" and snap["run"]["end"] is None
+        assert _late(snap)[0]["health"] == "in_flight"
+
+        writers.clock.advance(60)
+        asyncio.run(writers.as_role(Role.TOOLBOX).write_result(result(LATE)))
+    finally:
+        scheduler.kill()
+        scheduler.wait()
+    watcher.poll()
+    snap = watcher.snapshot()
+
+    test, _ = _late(snap)
+    assert test["health"] == "ok"
+    assert snap["run"]["end"] == {"at": test["measured_at"], "recorded": True}, "the run ends once its last test did"
+
+
+def test_a_test_requested_after_the_run_ended_stays_in_flight_and_its_bar_runs_to_the_clock(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    _close_then_request_late(session, exited.pid)
+    closed_at = json.loads(SessionLayout(session).report.read_text(encoding="utf-8"))["closed_at"]
+
+    watcher = _live(session)
+    before = time.time()
+    snap = watcher.snapshot()
+
+    assert snap["run"]["end"] == {"at": closed_at, "recorded": True}
+    test, bar = _late(snap)
+    assert test["health"] == "in_flight" and before <= bar["end"] <= time.time()
+    replay = _replay_at(session, float("inf")).snapshot()
+    test, bar = _late(replay)
+    assert replay["run"]["report"] is not None and test["health"] == "in_flight"
+    assert bar["end"] == replay["clock"]["now"]
+
+
+def test_a_scheduler_of_another_environment_ends_the_run_only_at_a_report_after_its_start_and_is_not_sampled(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    closed_at = json.loads(SessionLayout(session).report.read_text(encoding="utf-8"))["closed_at"]
+    record_scheduler(session, os.getpid(), closed_at - 0.5, ANOTHER_POD)
+    monkeypatch.setattr(host, "read_host", lambda: pytest.fail("sampled this machine for a run elsewhere"))
+
+    watcher = _live(session)
+
+    run = watcher.snapshot()["run"]
+    assert run["scheduler"] == {"started_at": closed_at - 0.5, "state": "unknown: other environment"}
+    assert run["end"] == {"at": closed_at, "recorded": True} and watcher.streams[METRICS].items == []
+
+    record_scheduler(session, os.getpid(), closed_at + 10, ANOTHER_POD)
+    watcher.poll()
+    assert watcher.snapshot()["run"]["end"] is None, "a leg with no stop or report after its start ends nothing"
+
+
+def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge_until_it_answers(ran_session, monkeypatch, caplog):
+    failure = "amd-smi exited 1: driver not loaded"
+
+    def failing():
+        raise AmdSmiError(failure)
+
+    monkeypatch.setattr(host, "gpu_metrics", failing)
+    watcher = Watcher(ran_session)
+    with caplog.at_level(logging.WARNING):
+        watcher.poll()
+        watcher._last_sample = 0.0
+        watcher.poll()
+    assert len([r for r in caplog.records if failure in r.getMessage()]) == 1
+    assert {"level": "warning", "text": f"GPU metrics unavailable: {failure}"} in watcher.snapshot()["badges"]
+    assert [m["gpus"] for m in watcher.streams[METRICS].items] == [[], []]
+
+    monkeypatch.setattr(host, "gpu_metrics", tuple)
+    watcher._last_sample = 0.0
+    watcher.poll()
+    assert "GPU metrics" not in str(watcher.snapshot()["badges"])
+
+
+@pytest.mark.parametrize("unread", ["usage", "mem_usage"])
+def test_a_card_whose_amd_smi_section_reads_n_a_lacks_those_figures_and_the_sample_is_kept(monkeypatch, unread):
+    card = {
+        "gpu": 0,
+        "usage": {"gfx_activity": {"value": 37, "unit": "%"}},
+        "mem_usage": {"used_vram": {"value": 1024, "unit": "MB"}, "total_vram": {"value": 196592, "unit": "MB"}},
+    }
+    answer = json.dumps([card, {**card, "gpu": 1, unread: "N/A"}])
+    monkeypatch.setattr(host.shutil, "which", lambda name: f"/opt/rocm/bin/{name}")
+    monkeypatch.setattr(amd_smi.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, answer, ""))
+
+    sample = host.read_host()
+
+    read = host.GpuReading(37.0, 1024.0, 196592.0)
+    partial = host.GpuReading(None, 1024.0, 196592.0) if unread == "usage" else host.GpuReading(37.0, None, None)
+    assert sample.gpu_problem is None and sample.gpus == (read, partial)
+
+
+def test_a_page_request_does_not_wait_for_amd_smi(ran_session, monkeypatch):
+    running, release = threading.Event(), threading.Event()
+
+    def slow():
+        running.set()
+        release.wait(10)
+        return ()
+
+    monkeypatch.setattr(host, "gpu_metrics", slow)
+    watcher = Watcher(ran_session)
+    poller = threading.Thread(target=watcher.poll)
+    poller.start()
+    try:
+        assert running.wait(10)
+        assert watcher.lock.acquire(timeout=1), "the watcher lock is held while amd-smi runs"
+        watcher.lock.release()
+    finally:
+        release.set()
+        poller.join(10)
+    assert len(watcher.streams[METRICS].items) == 1
+
+
+def test_the_agent_runner_s_rows_are_shown_and_a_replay_shows_none_written_after_its_clock(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    replay = _replay_at(session, 0.0)
+    middle = (replay.clock.start + replay.clock.end) / 2
+    specialist = {"kind": "specialist_resources", "task_id": "b01", "peak_rss_bytes": 7, "ts_unix": middle}
+    container = {"kind": "container_resources", "oom_kill": 0, "ts_unix": replay.clock.end}
+    rows = SessionLayout(session).logs / RESOURCES_RELATIVE_PATH
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    rows.write_text("".join(json.dumps(row) + "\n" for row in (specialist, container)), encoding="utf-8")
+
+    def shown(watcher, clock):
+        watcher.clock.seek(clock, paused=True)
+        watcher.poll()
+        return watcher.snapshot()["agent_resources"]
+
+    none = {"unreadable": None}
+    assert shown(replay, middle - 1) == {"specialists": [], "container": None, **none}
+    assert shown(replay, middle) == {"specialists": [specialist], "container": None, **none}
+    live = _live(session).snapshot()["agent_resources"]
+    assert live == {"specialists": [specialist], "container": container, **none}
+
+
+def test_a_runner_file_the_inspector_cannot_open_is_an_error_badge_naming_it_until_it_can(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    rows = SessionLayout(session).logs / RESOURCES_RELATIVE_PATH
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    # A directory in the file's place: no account, root included, can open it as a file.
+    rows.mkdir()
+    watcher = _live(session)
+
+    snap = watcher.snapshot()
+    [badge] = [b for b in snap["badges"] if b["level"] == "error" and str(rows) in b["text"]]
+    assert "Is a directory" in badge["text"] and snap["tests"], "the rest of the session is shown"
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": badge["text"]}
+    rows.rmdir()
+    rows.write_text("", encoding="utf-8")
+    watcher.poll()
+    snap = watcher.snapshot()
+    assert snap["agent_resources"] == {"specialists": [], "container": None, "unreadable": None}
+    assert badge not in snap["badges"]

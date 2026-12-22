@@ -43,6 +43,7 @@ Each group of variables has its own reference page:
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |
+| [Inspector](environment-variables/env-vars-inspector.md) | Building the Inspector's web UI into a package |
 | [Variables intentionally not exposed](environment-variables/env-vars-not-exposed.md) | Internal-only variables that should not be set by hand |
 
 ## More info
