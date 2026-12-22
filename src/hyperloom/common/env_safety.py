@@ -24,6 +24,7 @@ from hyperloom.common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.secret_values import is_secret_value, redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
 
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.common.outside_facts import (
     ENV_CONC,
@@ -283,6 +284,7 @@ BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
             ENV_EVAL_TASKS,
             ENV_EVAL_LIMIT,
             ENV_EVAL_TOKENIZED_REQUESTS,
+            CLIENT_COMMAND_ENV,
             "PROFILE",
             "RESULT_DIR",
             "RESULT_FILENAME",
@@ -325,8 +327,11 @@ LAUNCH_PROVIDED_ENV_PREFIXES: tuple[str, ...] = (
     "TORCHELASTIC_",
 )
 
-# Env names a per-variant override may never set.
-BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = BLOCKED_UNTRUSTED_ENV_NAMES | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
+# Env names a per-variant override may never set. A candidate setting the session's client command would be measured by
+# another program than the baseline.
+BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = (
+    BLOCKED_UNTRUSTED_ENV_NAMES | CONTROL_PLANE_CREDENTIAL_ENV_NAMES | frozenset({CLIENT_COMMAND_ENV})
+)
 
 
 def is_launch_provided_env_name(key: object) -> bool:

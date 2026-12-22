@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV
 from hyperloom.measure.failures import DISK_FULL, HF_CACHE_PERMISSION, FailureClass, classify_test_failure
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner.datasets_cache import (
@@ -169,6 +170,16 @@ def test_a_corpus_the_registry_does_not_name_is_unresolved(tmp_path: Path) -> No
     assert without_staging == DatasetsNeeded((), ("sharegpt",))
 
 
+@pytest.mark.parametrize("accuracy", [False, True])
+def test_a_point_a_client_command_measures_may_load_every_dataset(tmp_path: Path, accuracy: bool) -> None:
+    """Its sheet names none of what the program loads; the staged task's dataset is named as for any test."""
+    point = _point(agentx=False, envs={CLIENT_COMMAND_ENV: "/opt/bench/run --eval", "RUN_EVAL": "true"})
+    needed = datasets_needed([point], base_client_env={}, accuracy=accuracy, staged_root=_staged(tmp_path))
+    assert needed == DatasetsNeeded((GSM8K,) if accuracy else (), (), every=True)
+    blank = _point(agentx=False, envs={CLIENT_COMMAND_ENV: " "})
+    assert not datasets_needed([blank], base_client_env={}, accuracy=False, staged_root=None).every
+
+
 # --- the cache datasets uses ------------------------------------------------------------------------------------------
 
 _OWN_HOME = pwd.getpwuid(os.getuid()).pw_dir
@@ -276,6 +287,36 @@ def test_an_unwritable_cache_is_linked_for_the_test_its_datasets_only_in_real_di
     assert f"{DATASETS_CACHE_ENV} {cache} is not writable" in note
     assert f"linked {TRACE_REPO}, {GSM8K} (5 files)" in note
     assert "the cache holds no acme/not-cached" in note and "2 links in the cache leaving their dataset" in note
+
+
+def test_an_unwritable_cache_is_linked_whole_for_a_test_that_may_load_every_dataset(
+    tmp_path: Path, read_only: None
+) -> None:
+    cache, environ = _with_cache(tmp_path, GSM8K, "acme/long-eval")
+    (cache / "downloads").mkdir()
+    (cache / "downloads" / "0a1b.json").write_text("{}", encoding="utf-8")
+    notes: list[str] = []
+
+    with local_datasets_cache(environ, tmp_path / "work", lambda: DatasetsNeeded(every=True), notes) as tree:
+        assert tree is not None and environ[DATASETS_CACHE_ENV] == str(tree)
+        linked = _entries(tree)
+        assert {path.split("/")[0] for path in linked} == {"acme___long-eval", "downloads", "openai___gsm8k"}
+        assert not [path for path in linked if path.endswith(".lock")]
+        assert (tree / "downloads/0a1b.json").read_text(encoding="utf-8") == "{}"
+
+    assert environ == {DATASETS_CACHE_ENV: str(cache)}
+    assert not (tmp_path / "work" / LOCAL_DATASETS_DIR).exists()
+    (note,) = notes
+    assert "linked acme___long-eval, downloads, openai___gsm8k (5 files)" in note
+
+
+def test_an_empty_cache_leaves_a_test_that_may_load_every_dataset_as_given(tmp_path: Path, read_only: None) -> None:
+    cache, environ = _with_cache(tmp_path)
+    notes: list[str] = []
+    with local_datasets_cache(environ, tmp_path / "work", lambda: DatasetsNeeded(every=True), notes) as tree:
+        assert tree is None and environ == {DATASETS_CACHE_ENV: str(cache)}
+    (note,) = notes
+    assert "holds none of the datasets a client command may load" in note
 
 
 def test_a_dataset_directory_that_is_a_link_is_linked_from_the_directory_it_names(
