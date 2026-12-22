@@ -428,8 +428,8 @@ async def test_refills_open_unfocused_and_uncut_when_the_root_is_profiled_but_it
     assert set(focus) >= {"b02", "b03", "b04"} and not any(focus.values())
     assert not [row for row in _decisions(stage) if row["reason"] == RULES_OPEN_CUT_REASON]
     unknown = (
-        f"Open areas for a new branch: unknown. The integration head {root} is profiled, its trace not analysed: "
-        "it left no op shares, so no op is known."
+        f"Open areas for a new branch: unknown. The integration head {root} is profiled, but its analysis left no op "
+        "shares (a trace not analysed, or dispatch totals of the whole session), so no op is known."
     )
     steering = [prompt for prompt in _judge_prompts(stage) if not _judge_state(prompt)["opening"]]
     assert steering and all(unknown in prompt.splitlines() for prompt in steering)

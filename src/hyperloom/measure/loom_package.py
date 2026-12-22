@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
-import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +15,7 @@ from typing import Any
 
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.user_tree import UserTree, UserTreeError, load_snapshot, stage_snapshot
+from hyperloom_common.fs_utils import read_bytes_nofollow
 
 __all__ = ["TUNABLE", "LoomDocuments", "check_loom_package", "read_loom_document", "take_loom_snapshot"]
 
@@ -101,11 +100,7 @@ class LoomDocuments:
 def read_loom_document(document: Path) -> dict[str, Any]:
     """Read a top-level JSON object without following a link written by a specialist."""
     try:
-        fd = os.open(document, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise UserTreeError(f"not a regular Loom document: {document}")
-            data = json.load(stream)
+        data = json.loads(read_bytes_nofollow(document))
     except (OSError, ValueError, RecursionError) as exc:
         raise UserTreeError(f"cannot read Loom document {document}: {exc}") from exc
     if not isinstance(data, dict):

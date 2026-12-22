@@ -7,8 +7,9 @@
   the test: the warmup bench (none for a point measured once, an AgentX replay), the measured bench, then, for a graded
   test (accuracy asked for), the evaluation in a round of its own that runs no bench, which the accuracy is read from.
   No bench evaluates, in a sweep arm either;
-* a single-point test whose server the lifecycle cannot hold (a profile, a framework it cannot hold) is ``run_grid``
-  with one variant: measured round, the evaluation after its bench when the point asks for one, teardown;
+* a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is
+  ``run_grid`` with one variant: measured round, the evaluation after its bench when the point asks for one, teardown.
+  A HAL profile (Loom) is held like any other point: its server prints the statistics itself;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
@@ -155,7 +156,7 @@ class LocalMeasurementBackend:
                     run = _measure(call, phases, None, notes)
             _raise_on_timeout(run)
             if run.call.kind == _PROFILE:
-                _gather_traces(run)
+                _gather_traces(run, call.points[0])
             if run.traced is not None:
                 notes.extend(run.traced.report(Path(run.call.output_dir), _ranks(run.call)))
         finally:
@@ -247,7 +248,9 @@ def _validate_profile(call: TestCall) -> None:
     """A profile test is one profiled round of one point: no accuracy, no sweep, and the point must turn the profiler on.
 
     A point that does not would run a plain round and leave no trace, which the result would then be refused for. An
-    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``.
+    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. A point of a framework
+    whose server prints HAL statistics (Loom) is the exception: it turns that flag on in its launch arguments, and it
+    must set neither the torch profiler nor ``PROFILE=1``.
     """
     if call.prep != _GRID:
         raise TestCallRefused("a profile test profiles one point; it is not a sweep")
@@ -732,11 +735,15 @@ def _ranks(call: TestCall) -> int:
         return 1
 
 
-def _gather_traces(run: Run) -> None:
-    """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them."""
+def _gather_traces(run: Run, point_path: str | Path) -> None:
+    """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them; for
+    a Loom point, write the dispatch statistics its server log printed instead.
+
+    ``point_path`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
+    """
     destination = Path(run.call.output_dir) / PROFILE_DIR
     ok = [result for _, result in run.results if result.workspace and not is_failure(result)]
-    point = _point(run.call.points[0])
+    point = _point(point_path)
     if hal_statistics_flag(point.framework):
         moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
     else:

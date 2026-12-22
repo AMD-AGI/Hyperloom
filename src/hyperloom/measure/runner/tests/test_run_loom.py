@@ -223,7 +223,10 @@ def test_a_measured_recipe_cannot_enable_hal_instrumentation(tmp_path, package, 
     compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE)
     delta = RecipeDelta(config=ConfigDelta(server_args=args))
     compiled = compiler.compile(launched_root("loom", os.environ, IMAGE), delta)
-    with pytest.raises(PointError, match="reserved for profile tests"):
+    with pytest.raises(
+        PointError,
+        match="reserved for profile tests, not the measured launch: (print-device-statistics|device-profiling-mode) is set",
+    ):
         generate_points(compiled, canonical, tmp_path / "points")
 
 

@@ -431,12 +431,16 @@ def generate_points(
         _check_launch_present(config, launch, environment.envs)
         if flag := framework_registry.hal_statistics_flag(_framework(canonical)):
             _, args = launch_carriers(config)
-            if any(
-                key in (canonical_flag_name(flag), "device-profiling-mode", "device-profiling-output")
-                and value.lower() not in ("false", "0")
+            hal = [
+                key
                 for key, value in flag_occurrences(args)
-            ):
-                raise PointError("HAL profiling is reserved for profile tests, not the measured launch")
+                if key in (canonical_flag_name(flag), "device-profiling-mode", "device-profiling-output")
+                and value.lower() not in ("false", "0")
+            ]
+            if hal:
+                raise PointError(
+                    f"HAL profiling is reserved for profile tests, not the measured launch: {hal[0]} is set"
+                )
         if accuracy:
             envs, carried = launch_carriers(config)
             check_eval_context(envs, carried or "")

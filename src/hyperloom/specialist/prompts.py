@@ -581,7 +581,7 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        first_idea=_FIRST_IDEA_CHECKOUT if checkouts or hal else _FIRST_IDEA_INSTALLED,
+        first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(_held_to(workload.grading, workload.power_budget)),
         wait_slots=workload.wait_slots,

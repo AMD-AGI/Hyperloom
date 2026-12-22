@@ -140,8 +140,8 @@ class OpenAreas:
                 "The integration head" if self.unanalysed == self.head else "A commit the integration head builds on"
             )
             lines = [
-                f"Open areas for a new branch: unknown. {source} {self.unanalysed} is profiled, its trace not analysed: "
-                "it left no op shares, so no op is known."
+                f"Open areas for a new branch: unknown. {source} {self.unanalysed} is profiled, but its analysis left "
+                "no op shares (a trace not analysed, or dispatch totals of the whole session), so no op is known."
             ]
         else:
             lines = ["Open areas for a new branch: neither the integration head nor a commit it builds on is profiled."]

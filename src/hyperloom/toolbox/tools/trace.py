@@ -13,6 +13,11 @@ reads the result through ``analysis_result``, and its sandbox may not show the t
 The workload the graded wave is weighted by (``CONC``, ``ISL``, ``OSL`` of the profile test's own point, or the lengths
 the session's baseline measured) comes from the request alone (``toolbox/analysis.py``): a toolbox serving many branches
 has no workload of its own. A digest that warns names the raw trace, for whoever can read it to look at directly.
+
+A Loom profile leaves no rank trace but ``profile/loom-hal.json``, the HAL dispatch statistics its server printed. For
+it the tool writes ``digest.md`` and ``dispatches.csv`` (:mod:`~.loom_hal`): dispatches ranked by summed device time over
+the server's whole lifetime, with no phases, op shares or rooflines. The result names them as ``digest_md_path`` and
+``ops_csv_path`` and has no ``trace_digest_path``.
 """
 
 from __future__ import annotations
