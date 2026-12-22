@@ -14,7 +14,6 @@ import gzip
 import hashlib
 import json
 from functools import cache
-from pathlib import Path
 
 import pytest
 
@@ -22,8 +21,9 @@ from inference_suite.contracts import LaunchQuery, SourceKind, Topology, Workloa
 from inference_suite.recipe.atom_catalog import ATOM_REPO, CATALOG, atom_catalog_launches
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import RecipeSourceError, RepoBundle, SourceLaunch, SourceMiss
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "atom" / "b90ae9990.json.gz"
+_FIXTURE = RECORDED / "atom" / "b90ae9990.json.gz"
 _COMMIT = "b90ae9990abd42ed0424c0255a34a74ef464a060"
 _AGENTIC_CATALOG = ".github/benchmark/models_agentic.json"
 _DSV4_PRO = "deepseek-ai/DeepSeek-V4-Pro"

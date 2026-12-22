@@ -648,7 +648,7 @@ def test_get_async_anthropic_client_raises_clearly_without_httpx(monkeypatch):
 
 
 # ---- aanthropic_completion over the HTTP transport ----
-# The streamed reply itself is read in src/hyperloom_common/llm/tests/test_anthropic_messages.py.
+# The streamed reply itself is read in hyperloom/libs/hyperloom_common/llm/tests/test_anthropic_messages.py.
 _MESSAGE_BODY = {
     "content": [
         {"type": "text", "text": "hello "},

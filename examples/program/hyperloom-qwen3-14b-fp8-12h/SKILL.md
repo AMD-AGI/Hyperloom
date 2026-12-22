@@ -7,7 +7,7 @@ description: Run a 12-hour Hyperloom Qwen3-14B-FP8 session with hyperloom run on
 
 This skill gives the workload preset and the model for a 12-hour Qwen3-14B-FP8 demo,
 and the ATOM setup. Load the `hyperloom-run` skill (source checkout:
-`@src/hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
+`@hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
 sections named below own the checks before the launch, the launch, the health check,
 watching the session, the report and resume.
 
@@ -138,12 +138,12 @@ set -e
 export REPO_ROOT="$(pwd -P)"
 INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/hyperloom/program/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
 export FRAMEWORK=atom
-export PYTHONPATH="${REPO_ROOT}:${REPO_ROOT}/src:${PYTHONPATH:-}"
+export PYTHONPATH="${REPO_ROOT}:${REPO_ROOT}/hyperloom/program:${REPO_ROOT}/hyperloom/libs:${REPO_ROOT}/hyperloom/tools/bench-config-mgr:${PYTHONPATH:-}"
 ```
 
 ### ATOM baremetal

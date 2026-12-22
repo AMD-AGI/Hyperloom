@@ -5,11 +5,13 @@ SPDX-License-Identifier: MIT
 
 # Third-party content
 
-Hyperloom is MIT. A handful of files inside it are not AMD's work, and they
-ship in the wheel because forge's knowledge base and its runnable examples are
-packaged data. `REUSE.toml` carries the machine-readable version of this table
-and `reuse lint` enforces it; this file records *why* each entry is there, which
-the annotations cannot.
+Hyperloom is MIT. This file lists the content in it that is not AMD's work:
+what ships in the wheel, because forge's knowledge base and its runnable
+examples are packaged data. `REUSE.toml` carries the machine-readable version
+of this table and `reuse lint` enforces it; this file records *why* each entry
+is there, which the annotations cannot. One kind is named in `REUSE.toml`
+alone: the recorded answers of other projects under `examples/agentx/recorded`,
+which are inputs to tests and stay out of the wheel.
 
 | Content | Origin | Licence | Why it ships |
 |---|---|---|---|

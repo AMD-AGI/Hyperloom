@@ -46,8 +46,9 @@ from inference_suite.recipe.model import (
     SourceMiss,
     runner_owned,
 )
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURES = Path(__file__).parent / "fixtures" / "inferencex"
+_FIXTURES = RECORDED / "inferencex"
 _DSR1 = "deepseek-ai/DeepSeek-R1-0528"
 _GLM53 = "amd/GLM-5.3-Quark-MXFP4-AttnFP8"
 

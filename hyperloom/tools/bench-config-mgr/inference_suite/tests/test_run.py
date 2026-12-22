@@ -74,6 +74,7 @@ from inference_suite.runtime.watch import Stop
 from inference_suite.staging import AGENTX_PYTHON, GSM8K_TASK, StagingReport
 from inference_suite.tests.test_base_launch_contract import _base
 from inference_suite.tests.test_config_contract import _AGENTX, _MLPERF, _SHA, _config, _eval
+from inference_suite.tests.recorded import RECORDED
 
 _READ_AMD_SMI = amd_smi.read_amd_smi_json
 
@@ -735,7 +736,7 @@ def _mlperf_config(rig, run_id: str, monkeypatch) -> SuiteConfig:
     script.write_text(_RUN_AGENTIC)
     (rig.tmp / "tokenizer").mkdir(exist_ok=True)
     (rig.tmp / "agentic_combined_v6.jsonl").write_text("")
-    monkeypatch.setenv("FAKE_MLPERF_OUTPUT", str(Path(__file__).parent / "fixtures" / "mlperf_agentic_smoke"))
+    monkeypatch.setenv("FAKE_MLPERF_OUTPUT", str(RECORDED / "mlperf_agentic_smoke"))
     workload = replace(
         _MLPERF,
         endpoints_dir=str(endpoints),

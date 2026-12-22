@@ -94,8 +94,9 @@ forge-profiling = [
     "textual-fspicker>=0.4.3",
     "tqdm",
 ]
-# The measurement runner: it reads the YAML config and signs its result manifest. ``src/inference_suite/runner.lock`` is
-# this list compiled with hashes, which staging installs lm-eval from.
+# The measurement runner: it reads the YAML config and signs its result manifest.
+# ``hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`` is this list compiled with hashes, which staging
+# installs lm-eval from.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
 # ``lm_eval[api]`` is the accuracy pass's client: 0.4.13 (``ddd6722``), the first release whose API model reports a
@@ -199,28 +200,28 @@ exclude = [
 # Install the setup skill under every agent's discovery dir so /hyperloom-setup
 # is visible in Claude Code (.claude), Cursor (.cursor/.agents) and Codex.
 ".agents/skills/hyperloom-setup" = [
-    "src/hyperloom/skills/hyperloom-setup/SKILL.md",
+    "hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
 ".claude/skills/hyperloom-setup" = [
-    "src/hyperloom/skills/hyperloom-setup/SKILL.md",
+    "hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
 ".cursor/skills/hyperloom-setup" = [
-    "src/hyperloom/skills/hyperloom-setup/SKILL.md",
+    "hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
 # How an agent launches and watches a hyperloom run session; the setup and demo skills load it by name.
-".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
-".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
-".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".agents/skills/hyperloom-run" = ["hyperloom/skills/hyperloom-run/SKILL.md"]
+".claude/skills/hyperloom-run" = ["hyperloom/skills/hyperloom-run/SKILL.md"]
+".cursor/skills/hyperloom-run" = ["hyperloom/skills/hyperloom-run/SKILL.md"]
 # Demo run skills chained from /hyperloom-setup.
-".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
-".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
-".cursor/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
-".agents/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
-".claude/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
-".cursor/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
-".agents/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
-".claude/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
-".cursor/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
+".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/program/hyperloom-qwen3-8b-3h/SKILL.md"]
+".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/program/hyperloom-qwen3-8b-3h/SKILL.md"]
+".cursor/skills/hyperloom-qwen3-8b-3h" = ["examples/program/hyperloom-qwen3-8b-3h/SKILL.md"]
+".agents/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/program/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
+".claude/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/program/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
+".cursor/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/program/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
+".agents/skills/hyperloom-custom-advanced" = ["examples/program/hyperloom-custom-advanced/SKILL.md"]
+".claude/skills/hyperloom-custom-advanced" = ["examples/program/hyperloom-custom-advanced/SKILL.md"]
+".cursor/skills/hyperloom-custom-advanced" = ["examples/program/hyperloom-custom-advanced/SKILL.md"]
 
 [tool.setuptools.package-data]
 hyperloom = [
@@ -268,8 +269,8 @@ inference_suite = [
 ]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# One recursive glob covers every per-package tests/ dir under src/ --
-# hyperloom and kernelforge alike.
+# One recursive glob covers every package's tests/ directory under hyperloom/ --
+# every package alike.
 # ``scripts/tests`` is listed separately because the operator scripts sit
 # outside the package on purpose -- they have to run on hosts with no Hyperloom
 # install -- so the glob above cannot reach them, and without this line their
@@ -291,10 +292,10 @@ branch = false
 # combine into consistent totals.
 relative_files = true
 source = [
-    "src/hyperloom_common",
-    "src/hyperloom",
+    "hyperloom/libs/hyperloom_common",
+    "hyperloom/program/hyperloom",
     "hyperloom/libs/kernelforge",
-    "src/inference_suite",
+    "hyperloom/tools/bench-config-mgr/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -310,11 +311,11 @@ omit = [
     # denominator they stay out of, not the suite.
     "scripts/*",
     # quantization_agent CLI driver (argparse entrypoint).
-    "src/hyperloom/agents/quantization/cli.py",
+    "hyperloom/program/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
-    "src/inference_suite/eval/model.py",
+    "hyperloom/tools/bench-config-mgr/inference_suite/eval/model.py",
     # Operator CLIs, not library code.
-    "src/hyperloom/host_setup/check.py",
+    "hyperloom/program/hyperloom/host_setup/check.py",
     # --- kernelforge (ported verbatim from KernelForge's own omit list) ---
     "*/test_*.py",
     # Shipped sample drivers, reference kernels, and local-wiki assets.
@@ -407,11 +408,11 @@ total_shards = 6
 # branch: a raised limit, a new ``exclude`` entry, a dropped root, a raised
 # duplication, dead-code or warning parameter.
 [tool.hyperloom.code_metrics]
-# Production Python: all of ``src`` (so a new package is in scope by default) and
+# Production Python: all of ``src`` and ``hyperloom`` (so a new package is in scope by default) and
 # ``scripts``. Plain repository paths only; pathspec magic and globs are refused.
 # Files under a ``tests/`` directory are exempt from every dimension but
 # duplication, as in the style guide's "Size and complexity".
-roots = ["src", "scripts"]
+roots = ["src", "hyperloom", "scripts"]
 # Same shipped-example trees as ``[tool.ruff] extend-exclude``.
 exclude = [
     "hyperloom/libs/kernelforge/examples",
@@ -432,7 +433,7 @@ module-lines-warning = 800
 import-contracts = ".importlinter"
 # A10 compares against the values of the enums defined here; A12 counts the
 # implementations of a new ABC or Protocol here.
-vocabulary-roots = ["src"]
+vocabulary-roots = ["src", "hyperloom"]
 # A9: a function returning a tuple of more elements than this fails; past two,
 # positions stop naming themselves (the review rule's NamedTuple/dataclass line).
 tuple-return-max-elements = 2
@@ -576,7 +577,7 @@ ignorelist = ["aiter"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
-"src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
+"hyperloom/program/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.
@@ -585,7 +586,11 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["src/hyperloom_common", "src/hyperloom", "src/inference_suite"]
+files = [
+    "hyperloom/libs/hyperloom_common",
+    "hyperloom/program/hyperloom",
+    "hyperloom/tools/bench-config-mgr/inference_suite",
+]
 exclude = [
     ".*/tests/.*",
     "build",

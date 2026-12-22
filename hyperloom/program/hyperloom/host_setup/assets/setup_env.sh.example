@@ -11,7 +11,7 @@
 # NEVER use a bare "setup_env.sh" — multiple pods writing to the same path
 # will overwrite each other's MODEL_PATH.
 
-REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)}"
 export REPO_ROOT
 export USER_DATA_PATH="${USER_DATA_PATH:-/workspace/hyperloom}"
 # INFERENCE_SUITE_TOOL_CACHE (the staged InferenceX client, GSM8K task and
@@ -25,8 +25,8 @@ export PATH="$(dirname "$PYTHON"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/
 # source the generated file (both idempotent). runtime_env.sh prints the file only when install.sh
 # wrote it in this container and no other account could have changed it; otherwise it says why and
 # nothing is sourced.
-bash "$REPO_ROOT/src/hyperloom/host_setup/assets/install.sh"
-kernel_agent_env_file="$(. "$REPO_ROOT/src/hyperloom/host_setup/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
+bash "$REPO_ROOT/hyperloom/program/hyperloom/host_setup/assets/install.sh"
+kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/program/hyperloom/host_setup/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
 
 # --- workload (override per run) ---
 export MODEL_PATH="${MODEL_PATH:?set MODEL_PATH before sourcing}"

@@ -29,8 +29,9 @@ from inference_suite.server_log import READY_MARKERS
 from inference_suite.tests.test_base_launch_contract import _base
 from inference_suite.tests.test_compose import _FACTS
 from inference_suite.tests.test_config_contract import _FIXED, _config
+from inference_suite.tests.recorded import RECORDED
 
-_HELP = Path(__file__).parent / "fixtures" / "loom" / "loom-serve-help-all.txt"
+_HELP = RECORDED / "loom" / "loom-serve-help-all.txt"
 _ASSIGNMENT = "linux_device:226:128"
 
 

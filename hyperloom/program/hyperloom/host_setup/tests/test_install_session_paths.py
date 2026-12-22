@@ -43,7 +43,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _no_node_power_management,
     _no_readable_cards,
 )
-from hyperloom_common.checkout import checkout_of
+from hyperloom_common.checkout import checkout_of, package_dir
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
 _DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
@@ -496,19 +496,20 @@ _DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(
     {
-        "src/hyperloom/host_setup/assets/setup_env.sh.example",
+        "hyperloom/program/hyperloom/host_setup/assets/setup_env.sh.example",
         "docs/reference/upgrade.md",
     }
 )
 
 
 def _documented_lines() -> list[tuple[str, str]]:
-    """Every line the docs and the shipped assets give for loading the file, as (file, the line a shell runs).
+    """Every line the docs, the skills and the shipped assets give for loading the file, as (file, the line a shell runs).
 
     Scanned rather than listed, so a line documented later is held to the same tests; a diff's leading ``+`` is dropped.
     """
     found: list[tuple[str, str]] = []
-    candidates = {*(_REPO / "docs").rglob("*"), *(_REPO / "src" / "hyperloom").rglob("*"), *_REPO.glob("*")}
+    scanned = (_REPO / "docs", package_dir(_REPO, "hyperloom"), _REPO / "hyperloom" / "skills")
+    candidates = {*(path for folder in scanned for path in folder.rglob("*")), *_REPO.glob("*")}
     for path in sorted(candidates):
         where = path.relative_to(_REPO)
         if path.suffix not in _DOC_SUFFIXES or path == RUNTIME_ENV_SH or "tests" in where.parts or not path.is_file():
@@ -522,8 +523,8 @@ def _documented_lines() -> list[tuple[str, str]]:
 
 
 def _link_assets(checkout: Path, assets: Path = ASSETS) -> None:
-    """Put ``assets`` where the documented lines look from the checkout: the src layout, and the docs' older one."""
-    for package in (checkout / "src" / "hyperloom", checkout / "hyperloom"):
+    """Put ``assets`` where the documented lines look from the checkout: its own layout, and the docs' older one."""
+    for package in (checkout / "hyperloom" / "program" / "hyperloom", checkout / "hyperloom"):
         (package / "host_setup").mkdir(parents=True)
         (package / "host_setup" / "assets").symlink_to(assets)
 

@@ -7,7 +7,7 @@ description: Run a 3-hour Hyperloom Qwen3-8B session with hyperloom run, a short
 
 This skill gives the workload preset and the model for a short Qwen3-8B demo. Load
 the `hyperloom-run` skill (source checkout:
-`@src/hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
+`@hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
 sections named below own the checks before the launch, the launch, the health check,
 watching the session, the report and resume.
 

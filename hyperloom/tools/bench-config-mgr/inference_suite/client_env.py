@@ -77,7 +77,7 @@ _LOCK_HEADER = """\
 # Made for CPython {version} (build sha256 {build}), glibc 2.28 x86_64, from {requirements} of InferenceX {pin}.
 # To regenerate, with network, after either pin moves:
 #   python -m inference_suite.client_env lock --requirements <InferenceX>/inferencex-e2e/{requirements} \\
-#       > src/inference_suite/{lock}
+#       > hyperloom/tools/bench-config-mgr/inference_suite/{lock}
 """
 
 

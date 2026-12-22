@@ -9,7 +9,7 @@ Use this skill after `/hyperloom-setup` has prepared the current Hyperloom
 workspace. Setup writes `.env` with the run mode, framework, LLM
 configuration, and `USER_DATA_PATH`; this skill reuses those values and asks
 only for the workload choices that differ from the fixed demo presets. Load the
-`hyperloom-run` skill (source checkout: `@src/hyperloom/skills/hyperloom-run/SKILL.md`)
+`hyperloom-run` skill (source checkout: `@hyperloom/skills/hyperloom-run/SKILL.md`)
 and follow it for the checks before the launch, the launch, the health check,
 watching the session, the report and resume.
 

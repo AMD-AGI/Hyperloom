@@ -33,8 +33,8 @@ IMPROVED = "### Improved by this change (informational)"
 INVENTORY = "### Over the limit in this tree"
 #: The gate's two lists as the real ``pyproject.toml`` writes them. A test that rewrites one holds first that the
 #: line is in the file: a quote the file no longer has would rewrite nothing, and the test would hold nothing.
-ROOTS_LINE = 'roots = ["src", "scripts"]'
-VOCABULARY_LINE = 'vocabulary-roots = ["src"]\n'
+ROOTS_LINE = 'roots = ["src", "hyperloom", "scripts"]'
+VOCABULARY_LINE = 'vocabulary-roots = ["src", "hyperloom"]\n'
 
 
 class Repo:
@@ -236,13 +236,13 @@ def test_loosening_the_config_relative_to_base_fails(repo: Repo) -> None:
     # The gate's own list, whether it is written on one line (an empty list is) or over several.
     exclude_start = text.index("exclude = [", metrics_start) + len("exclude = [")
     assert "\n[" not in text[metrics_start:exclude_start], "the gate's section has no exclude list of its own"
-    text = text[:exclude_start] + '"src/hyperloom/agents", ' + text[exclude_start:]
+    text = text[:exclude_start] + '"hyperloom/program/hyperloom/agents", ' + text[exclude_start:]
     pyproject.write_text(text, encoding="utf-8")
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     loosened = section(report, "### Gate configuration loosened")
     assert "threshold `cyclomatic-complexity` loosened from 20 to 25" in loosened
-    assert "`exclude` gained `src/hyperloom/agents`" in loosened
+    assert "`exclude` gained `hyperloom/program/hyperloom/agents`" in loosened
 
 
 def test_raising_the_tuple_limit_or_dropping_a_vocabulary_root_is_loosening(repo: Repo) -> None:
@@ -1235,7 +1235,7 @@ def test_the_base_is_the_tree_at_the_merge_base_measured_with_this_trees_config(
     (tmp_path / "src/a.py").write_text("head = 1\n", encoding="utf-8")
     (tmp_path / "src/new.py").write_text("x = 1\n", encoding="utf-8")
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config is not None and config.roots == ("src", "scripts")
+    assert config is not None and config.roots == ("src", "hyperloom", "scripts")
     seen = {}
 
     def measure(root: Path, config, units) -> dict:

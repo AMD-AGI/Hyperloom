@@ -302,10 +302,12 @@ assert not any(name.startswith(('hyperloom', 'aiter', 'torch')) for name in sys.
 record = module.invalidate_jit_cache(root / 'jit' / 'build', root / 'backups', ())
 assert record['status'] == 'clean', record
 """
+    # The file is loaded alone: with no import path, and with no cache location named by whatever ran before this test.
+    withheld = ("PYTHONPATH", "AITER_JIT_DIR", "AITER_ROOT_DIR")
     proc = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", script, str(copied), str(tmp_path)],
         cwd=tmp_path,
-        env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+        env={key: value for key, value in os.environ.items() if key not in withheld},
         capture_output=True,
         text=True,
         timeout=30,

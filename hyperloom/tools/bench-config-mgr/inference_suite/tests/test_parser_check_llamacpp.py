@@ -15,8 +15,9 @@ from inference_suite.contracts import FailedStep
 from inference_suite.contracts.launch import Launch, LaunchArg, LayerSource
 from inference_suite.parser_check import HelpOption, RefusedFlag, check, help_options
 from inference_suite.tests.test_compose import _llamacpp_compose
+from inference_suite.tests.recorded import RECORDED
 
-_HELP = Path(__file__).parent / "fixtures" / "llamacpp" / "llama-server-help.txt"
+_HELP = RECORDED / "llamacpp" / "llama-server-help.txt"
 
 
 def _server(root: Path) -> dict[str, str]:

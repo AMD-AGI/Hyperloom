@@ -28,8 +28,6 @@ from inference_suite.client_env import (
 from inference_suite.pins import AGENTX_PYTHON_BUILD, INFERENCEX_CLIENT_COMMIT, LM_EVAL_VERSION, LM_EVAL_WHEEL_SHA256
 from inference_suite.tests.client_env_fakes import VERSION, WHEELS, FakeClient
 
-_REPO = Path(__file__).resolve().parents[3]
-
 
 @pytest.fixture
 def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClient:

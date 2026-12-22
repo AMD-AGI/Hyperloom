@@ -14,7 +14,6 @@ import gzip
 import hashlib
 import json
 from functools import cache
-from pathlib import Path
 
 import pytest
 
@@ -22,8 +21,9 @@ from inference_suite.argv import argv_flag_occurrences
 from inference_suite.contracts import LaunchQuery, SourceKind, Topology, Workload
 from inference_suite.recipe.model import RepoBundle, SourceLaunch, SourceMiss
 from inference_suite.recipe.sglang_cookbook import SGLANG_REPO, sglang_cookbook_launches
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "sglang" / "c843608d39.json.gz"
+_FIXTURE = RECORDED / "sglang" / "c843608d39.json.gz"
 _GLM53_CONFIG = "docs/src/snippets/configs/zai-org/glm-5.3.jsx"
 _KIMI_CONFIG = "docs/src/snippets/configs/moonshotai/kimi-k3.1-pro.jsx"
 _KIMI_AGENTX = "docs/src/snippets/agentx/moonshotai/kimi-k3.1-pro-mi355x.jsx"

@@ -8,7 +8,6 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from pathlib import Path
 from dataclasses import replace
 
 import pytest
@@ -18,6 +17,7 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.launch.launch_credentials import credentials_in_the_clear
 from hyperloom.measure.tests.bundle_factory import base_launch
 from inference_suite.contracts import GoldenAcceptance, GoldenCurve
+from inference_suite.tests.recorded import RECORDED
 
 PROBE_ENV_NAMES = (
     "AWS_ACCESS_KEY_ID",
@@ -64,7 +64,8 @@ def test_an_env_and_a_flag_of_the_same_name_are_both_credentials(name):
     assert credential_arg_indices((f"{flag}=opaque",)) == [0]
 
 
-_SNAPSHOTS = Path(__file__).parents[3] / "inference_suite" / "tests" / "fixtures"
+# The suite's recorded recipes: the folder the suite's own tests read them from.
+_SNAPSHOTS = RECORDED
 _SNAPSHOT_CREDENTIALS = {"--api-key", "ANTHROPIC_AUTH_TOKEN"}
 
 

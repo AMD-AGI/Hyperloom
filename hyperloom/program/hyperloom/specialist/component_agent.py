@@ -103,7 +103,7 @@ Served = Callable[["LaunchConfig"], ResolvedLaunch]
 
 def read_launch(path: Path) -> ResolvedLaunch:
     """The launch in the file ``path``, a JSON object of :data:`LAUNCH_KEYS` (the repository's
-    ``examples/multibranch-agent-launch`` has a template), or a base launch record (:func:`_read_record`); raise
+    ``examples/program/multibranch-agent-launch`` has a template), or a base launch record (:func:`_read_record`); raise
     :class:`AgentRefused` with every reason it cannot be used: unreadable, a key it does not have, no ``server_flags``
     or ones with a quote left open, a ``server_env`` that is not an object of strings, or a template placeholder left
     unfilled. The gate gives every agent its client, so a launch names none."""

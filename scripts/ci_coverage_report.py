@@ -20,8 +20,10 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 
+# The session package's rows: in the checkout, and in an install. Not a bare ``/hyperloom/``: the checkout has a
+# folder of that name at its root, and a package that lies below it would be counted into this row.
 _SOURCE_SEGMENTS = {
-    "src/hyperloom": ["/hyperloom/"],
+    "hyperloom/program/hyperloom": ["/hyperloom/program/hyperloom/", "/site-packages/hyperloom/"],
 }
 
 

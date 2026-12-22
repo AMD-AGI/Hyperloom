@@ -59,8 +59,8 @@ _HTTP_ENDPOINT_RULES: tuple[tuple[str, str], ...] = (
 
 # First-party source trees.
 _SCAN_ROOTS: tuple[str, ...] = (
-    "src/hyperloom",
-    "src/hyperloom_common",
+    "hyperloom/program/hyperloom",
+    "hyperloom/libs/hyperloom_common",
     "scripts",
     "docs",
     "examples",
@@ -92,7 +92,7 @@ _TEST_DIR_NAMES = frozenset({"tests", "test", "testing"})
 _ALLOWLISTED_OWNERS = frozenset(
     {
         # Single-shot inference + the sole home of client construction.
-        "src/hyperloom_common/llm/llm_config.py",
+        "hyperloom/libs/hyperloom_common/llm/llm_config.py",
     }
 )
 
