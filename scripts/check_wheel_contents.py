@@ -83,12 +83,29 @@ def shipped_by_glob(relative: Path, pattern: str) -> bool:
     return all(not name.startswith(".") or name in literal for name in relative.parts)
 
 
+def package_places(cfg: dict) -> list[Path]:
+    """The folders the build looks for packages in: ``[tool.setuptools.packages.find] where``."""
+    return [_REPO_ROOT / where for where in cfg["tool"]["setuptools"]["packages"]["find"]["where"]]
+
+
+def package_place(cfg: dict, package: str) -> Path | None:
+    """The place that holds ``package`` (a dotted name), or None when no place does."""
+    for place in package_places(cfg):
+        if (place / package.replace(".", "/")).is_dir():
+            return place
+    return None
+
+
 def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list[str]:
     """Every file a package-data glob matches on disk, and setuptools ships, must exist in the wheel."""
     present = set(names)
     errors: list[str] = []
     for package, patterns in cfg["tool"]["setuptools"]["package-data"].items():
-        package_dir = _REPO_ROOT / "src" / package.replace(".", "/")
+        place = package_place(cfg, package)
+        if place is None:
+            errors.append(f"{package}: its folder is in none of the places packages are found in (packages.find where)")
+            continue
+        package_dir = place / package.replace(".", "/")
         for pattern in patterns:
             # ``data/**/*`` matches directories too; only files are wheel entries.
             matches = sorted(
@@ -100,7 +117,7 @@ def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list
                 errors.append(f"{package}: '{pattern}' matches no file on disk (dead declaration)")
                 continue
             for match in matches:
-                arcname = str(match.relative_to(_REPO_ROOT / "src"))
+                arcname = str(match.relative_to(place))
                 if arcname not in present:
                     errors.append(f"{package}: declared '{arcname}' is missing from the wheel")
     return errors

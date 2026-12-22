@@ -23,6 +23,7 @@ import pytest
 
 from hyperloom.common.isolation import bwrap
 from hyperloom.common.isolation.bwrap import BwrapProbe, bwrap_probe
+from hyperloom_common.checkout import import_roots
 
 #: Set to ``1`` where the isolation tests must run: an unavailable sandbox then fails the test instead of skipping it.
 REQUIRE_ENV = "HYPERLOOM_REQUIRE_ISOLATION_TESTS"
@@ -59,9 +60,9 @@ def as_owner(code: str, *args: str) -> subprocess.CompletedProcess[str]:
         drop = [setpriv or "setpriv", "--bounding-set=-dac_override,-dac_read_search", "--"]
         if setpriv is None or subprocess.run([*drop, "true"], check=False, timeout=60).returncode != 0:
             pytest.skip("root here cannot drop CAP_DAC_OVERRIDE (setpriv), so a file's mode would not hold")
-    source = str(Path(bwrap.__file__).parents[3])
+    roots = [str(root) for root in import_roots(Path(bwrap.__file__).parents[2])]
     return subprocess.run(
-        [*drop, sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {source!r})\n{code}", *args],
+        [*drop, sys.executable, "-I", "-c", f"import sys; sys.path[:0] = {roots!r}\n{code}", *args],
         capture_output=True,
         text=True,
         env={"PATH": os.environ.get("PATH", os.defpath)},

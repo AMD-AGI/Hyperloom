@@ -29,6 +29,7 @@ from hyperloom.measure.manifest import (
     manifest_sha256,
 )
 from hyperloom.measure.phases import PhaseRecorder, manifest_document as phases_document
+from hyperloom_common.checkout import import_roots
 
 
 def _validator(name: str) -> Draft202012Validator:
@@ -423,13 +424,13 @@ else:
 def test_a_deeply_nested_document_is_read_in_little_more_memory_than_its_size(
     shape: str, leaf: str, outcomes: set[str]
 ) -> None:
-    source_root = Path(docs.__file__).resolve().parents[2]
+    roots = import_roots(Path(docs.__file__).resolve().parents[1])
     child = subprocess.run(
         [sys.executable, "-c", _READ_UNDER_A_MEMORY_LIMIT, shape, leaf],
         capture_output=True,
         text=True,
         timeout=60,
-        env={**os.environ, "PYTHONPATH": str(source_root)},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, roots))},
         check=False,
     )
     assert child.returncode == 0, child.stderr[-2000:]

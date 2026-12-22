@@ -22,10 +22,12 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import inference_suite
 from hyperloom.measure.runner.tools import INFERENCE_SUITE_DIR, ToolError, fill_inferencex_store
+from hyperloom_common.checkout import import_roots
 
 __all__ = ["SuitePublishError", "publish_own_inference_suite"]
 
@@ -45,13 +47,13 @@ def publish_own_inference_suite(cache_root: Path) -> Path:
     Raises:
         SuitePublishError: The publish command failed (its ``staging_missing`` line is in the message).
     """
-    return _publish(Path(inference_suite.__file__).resolve().parents[1], cache_root)
+    return _publish(import_roots(Path(inference_suite.__file__).resolve().parent), cache_root)
 
 
-def _publish(packages: Path, cache_root: Path) -> Path:
+def _publish(packages: Sequence[Path], cache_root: Path) -> Path:
     argv = [sys.executable, "-m", "inference_suite", "publish", "--stagings", str(cache_root / INFERENCE_SUITE_DIR)]
     # The publish runs the installed package's source, which must not gain bytecode files from it.
-    env = {**os.environ, "PYTHONPATH": str(packages), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, packages)), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         done = subprocess.run(argv, capture_output=True, text=True, check=False, env=env)
     except OSError as exc:

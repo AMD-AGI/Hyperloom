@@ -57,7 +57,14 @@ from urllib.parse import unquote, urlparse
 from hyperloom.common.isolation.agent_isolation import NoIsolation
 from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV, BuildStoreConfigError
 from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV
-from hyperloom.measure.runner.native.isolated import NOBODY, SOURCE_ROOT, account_problem, compile_bwrap, unisolated
+from hyperloom.measure.runner.native.isolated import (
+    BESIDE_SOURCE,
+    NOBODY,
+    SOURCE_ROOT,
+    account_problem,
+    compile_bwrap,
+    unisolated,
+)
 from hyperloom.frameworks.traits import image_components
 
 __all__ = [
@@ -334,6 +341,8 @@ def _reach_items(site: PreflightSite, checkouts: Sequence[Path]) -> Iterator[tup
     yield "the toolbox environment", Path(sysconfig.get_paths()["purelib"]), False
     yield "the toolbox standard library", Path(sysconfig.get_paths()["stdlib"]), False
     yield "the toolbox source tree", SOURCE_ROOT / "hyperloom" / "measure" / "runner" / "native" / "child.py", False
+    for beside in BESIDE_SOURCE:
+        yield "the toolbox's other packages", beside, False
     yield f"{BUILD_PYTHON_ENV} {site.python!r}", _executable(site.python), True
     yield "HYPERLOOM_BUILD_IMAGE_ROOT", site.image_root, False
     for checkout in checkouts:

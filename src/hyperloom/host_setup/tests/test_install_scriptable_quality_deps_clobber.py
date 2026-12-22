@@ -10,9 +10,11 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from hyperloom_common.checkout import checkout_of, package_dir
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
+
+REPO_ROOT = checkout_of(Path(__file__).resolve().parents[2])
+INSTALL_SH = package_dir(REPO_ROOT, "hyperloom") / "host_setup" / "assets" / "install.sh"
 
 _ROCM_HIP = "7.2.53211"
 

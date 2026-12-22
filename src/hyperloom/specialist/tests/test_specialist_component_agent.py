@@ -36,6 +36,7 @@ from hyperloom.specialist.component_agent import (
 )
 from hyperloom.tests.agent_rig import _spec
 from hyperloom.tests.base_records import TOKEN, base_record, frozen_credential_base, write_record
+from hyperloom_common.checkout import checkout_of
 from inference_suite.contracts import Redacted
 from inference_suite.contracts import Workload as LaunchWorkload
 
@@ -167,7 +168,9 @@ RESOLVED = {
     "model_name": "Qwen/Qwen3.8-Flash-Next",
 }
 #: The repository's template of a launch file.
-TEMPLATE = Path(__file__).parents[4] / "examples" / "multibranch-agent-launch" / "launch.template.json"
+TEMPLATE = (
+    checkout_of(Path(__file__).resolve().parents[2]) / "examples" / "multibranch-agent-launch" / "launch.template.json"
+)
 
 
 def _launch_file(tmp_path: Path, document: object) -> Path:

@@ -72,5 +72,23 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
     assert main([str(root)]) == 1
 
 
+def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path) -> None:
+    """``pyproject.toml`` says where the packages are; a tree that has none is read as ``src``, as the others here.
+    The tree here has modules of the one package in two folders, so that each folder is seen to be looked in."""
+    (root / "pyproject.toml").write_text(
+        '[tool.setuptools.packages.find]\nwhere = ["src", "hyperloom/program"]\n', encoding="utf-8"
+    )
+    package = root / "hyperloom" / "program" / "hyperloom" / "served"
+    package.mkdir(parents=True)
+    (package / "__main__.py").write_text('if __name__ == "__main__":\n    main()\n', encoding="utf-8")
+    _skill(
+        root,
+        "python3 -m hyperloom.served --port 8787\n"
+        "python -m hyperloom.agents.example.runtime.cli prepare\n"
+        "python -m kernelforge.cli\n",
+    )
+    assert check(root) == ["SKILL.md:3: module kernelforge.cli is not runnable with -m"]
+
+
 def test_repository_references_resolve() -> None:
     assert check(REPO_ROOT) == []

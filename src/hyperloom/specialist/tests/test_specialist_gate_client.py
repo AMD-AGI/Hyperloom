@@ -24,6 +24,7 @@ from hyperloom.rounds.tests._agentx_point import agentx_base, agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.specialist.gate_client import AgentxGateClient, FixedGateClient, read_gate_client
+from hyperloom_common.checkout import import_roots
 from inference_suite import inferencex_root
 from inference_suite.cli import read_config
 from inference_suite.contracts import Lifecycle, LifecycleMode, WorkloadKind
@@ -145,7 +146,7 @@ def test_an_agentx_client_runs_the_suite_s_replay_of_the_gate_s_round_against_th
 
     words = shlex.split(client.stage(31110, out))
 
-    packages = Path(inference_suite.__file__).resolve().parents[1]
+    packages = os.pathsep.join(map(str, import_roots(Path(inference_suite.__file__).resolve().parent)))
     assert words[:5] == [f"PYTHONPATH={packages}", sys.executable, "-m", "inference_suite", "run"]
     assert _flag(words, "--run-dir") == str(out)
     config = read_config(Path(_flag(words, "--config")), tmp_path / "iter_1" / "host_bench")

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
+from hyperloom_common.checkout import checkout_of, import_roots, package_dir
 from hyperloom_common.shared_storage import current_umask
 from inference_suite import cli, staging
 from inference_suite.contracts import FailedStep
@@ -58,9 +60,13 @@ from inference_suite.tests.client_env_fakes import WHEELS, FakeClient
 
 _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
-_INSTALL_SH = Path(__file__).resolve().parents[2] / "hyperloom" / "host_setup" / "assets" / "install.sh"
-_SRC = Path(__file__).resolve().parents[2]
-_SUITE_INSTALL_SH = _SRC / "inference_suite" / "install.sh"
+#: The suite's own folder, and the checkout these tests run in, wherever it keeps the suite and the session package.
+_SUITE = Path(__file__).resolve().parents[1]
+_CHECKOUT = checkout_of(_SUITE)
+_INSTALL_SH = package_dir(_CHECKOUT, "hyperloom") / "host_setup" / "assets" / "install.sh"
+#: The folders the interpreter install.sh runs imports the app from: the one that holds the suite first.
+_ROOTS = [str(root) for root in import_roots(_SUITE)]
+_SUITE_INSTALL_SH = _SUITE / "install.sh"
 _SHA = "a" * 64
 _SITE = "agentx-python/lib/python3.12/site-packages"
 _RECORDS = {f"{_SITE}/{name.replace('-', '_')}-{version}.dist-info/RECORD" for name, version in WHEELS.items()}
@@ -576,7 +582,7 @@ _STALE_KEYS=()
 ensure_inference_suite_staging
 echo "STALE ${{_STALE_KEYS[*]:-}}"
 """
-    env = {**os.environ, "PYTHONPATH": f"{site}:{_SRC}"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(site), *_ROOTS])}
     return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 
@@ -821,7 +827,7 @@ def test_a_failed_lm_eval_install_is_refused_and_stages_nothing(pinned, monkeypa
 
 
 def test_the_lm_eval_pin_is_the_release_the_runner_extra_locks() -> None:
-    pyproject = (_SRC.parent / "pyproject.toml").read_text(encoding="utf-8")
+    pyproject = (_CHECKOUT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert f'"{LM_EVAL_REQUIREMENT}",' in pyproject
 
@@ -873,8 +879,8 @@ def test_lm_eval_installs_from_a_requirement_file_pinning_its_whole_tree_with_ha
 
 @pytest.mark.parametrize("python_version", ["3.10", "3.12", "3.14", f"{sys.version_info[0]}.{sys.version_info[1]}"])
 def test_the_runner_lock_of_a_python_is_its_own_where_one_is_shipped(python_version) -> None:
-    own = _SRC / "inference_suite" / f"runner-cp{python_version.replace('.', '')}.lock"
-    expected = own if own.is_file() else _SRC / "inference_suite" / "runner.lock"
+    own = _SUITE / f"runner-cp{python_version.replace('.', '')}.lock"
+    expected = own if own.is_file() else _SUITE / "runner.lock"
 
     assert staging._runner_lock(python_version) == expected.resolve()
     assert _locked_lm_eval(expected).version == LM_EVAL_VERSION
@@ -916,6 +922,105 @@ def test_install_sh_stages_with_the_inference_suite_beside_it_and_refuses_a_dama
 
     assert done.returncode == cli.EXIT_REFUSED, done.stderr
     assert done.stderr.strip() == f"{FailedStep.STAGING_MISSING.value}: {task} (changed since staging)"
+
+
+def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited: str = "") -> str:
+    """The import path a copy of install.sh in ``tree/<suite>/inference_suite`` runs its Python with, when the
+    package hyperloom_common is in ``tree/<common>`` (nowhere for ``None``) and the caller's path is ``inherited``."""
+    package = tree / suite / "inference_suite"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy(_SUITE_INSTALL_SH, package / "install.sh")
+    if common is not None:
+        (tree / common / "hyperloom_common").mkdir(parents=True, exist_ok=True)
+        (tree / common / "hyperloom_common" / "__init__.py").write_text("", encoding="utf-8")
+    python = tree / "python"
+    python.write_text('#!/bin/sh\nprintf "%s" "$PYTHONPATH"\n', encoding="utf-8")
+    python.chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env.update({"PYTHON": str(python)}, **({"PYTHONPATH": inherited} if inherited else {}))
+    done = subprocess.run(
+        ["bash", str(package / "install.sh"), str(tree / "cache")],
+        env=env,
+        cwd="/",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+@pytest.mark.parametrize(
+    "suite, common, root_file, expected",
+    [
+        # The packages side by side: a checkout that keeps them in one directory, and an installed copy.
+        ("src", "src", True, ["src"]),
+        ("site-packages", "site-packages", False, ["site-packages"]),
+        # A checkout that keeps them in several directories, and one between the two layouts.
+        ("hyperloom/tools", "hyperloom/libs", True, ["hyperloom/tools", "hyperloom/libs"]),
+        ("hyperloom/tools", "src", True, ["hyperloom/tools", "src"]),
+        ("src", "hyperloom/libs", True, ["src", "hyperloom/libs"]),
+        # Either of them two directories below hyperloom/.
+        ("hyperloom/workload/agentx", "hyperloom/libs", True, ["hyperloom/workload/agentx", "hyperloom/libs"]),
+        ("hyperloom/workload/agentx", "src", True, ["hyperloom/workload/agentx", "src"]),
+        ("hyperloom/tools", "hyperloom/libs/more", True, ["hyperloom/tools", "hyperloom/libs/more"]),
+        # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere: not one
+        # in a directory of its own, not one three directories below hyperloom/, not one with no root file above it,
+        # not one in a directory of examples/. And a checkout keeps nothing in a directory of examples/.
+        ("workspace", "src", True, ["workspace"]),
+        ("hyperloom/workload/agentx/more", "hyperloom/libs", True, ["hyperloom/workload/agentx/more"]),
+        ("examples/agentx", "hyperloom/libs", True, ["examples/agentx"]),
+        ("hyperloom/workload/agentx", "examples/agentx", True, ["hyperloom/workload/agentx"]),
+        ("hyperloom/tools", "hyperloom/libs", False, ["hyperloom/tools"]),
+        ("site-packages", None, False, ["site-packages"]),
+    ],
+)
+def test_install_sh_imports_the_suite_from_beside_it_and_what_it_imports_from_its_checkout(
+    tmp_path: Path, suite: str, common: str | None, root_file: bool, expected: list[str]
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    if root_file:
+        (tree / "pyproject.toml").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, suite, common)
+
+    assert path.split(os.pathsep) == [str(tree / folder) for folder in expected]
+
+
+def test_install_sh_keeps_the_caller_s_import_path_after_its_own(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "pyproject.toml").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, "hyperloom/tools", "hyperloom/libs", inherited="/opt/other")
+
+    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools"), str(tree / "hyperloom/libs"), "/opt/other"]
+
+
+def test_install_sh_takes_nothing_from_a_directory_that_holds_other_packages(tmp_path: Path) -> None:
+    # The engine's directory holds the engine's package and a tool's directory its own: the script asks for the
+    # suite and for hyperloom_common by name, so neither directory is on its import path.
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "pyproject.toml").write_text("", encoding="utf-8")
+    for inside in ("hyperloom/campaign/arbor", "hyperloom/tools/tracer/probe"):
+        (tree / inside).mkdir(parents=True)
+        (tree / inside / "__init__.py").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, "hyperloom/tools/bench", "hyperloom/libs")
+
+    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools/bench"), str(tree / "hyperloom/libs")]
+
+
+def test_the_client_lock_s_first_lines_are_the_ones_its_published_stagings_are_keyed_by() -> None:
+    # The staging's key hashes the lock's bytes, its comments included (staging_key). These two lines name a module
+    # and a path. They are made again with the lock when a pin moves, and never put right to follow a move of the
+    # package: that alone would give every published staging a key no host asks for.
+    lines = staging.client_env.AGENTX_LOCK.read_text(encoding="utf-8").splitlines()
+
+    assert lines[3].startswith("#   python -m inference_suite.client_env lock --requirements ")
+    assert lines[4] == "#       > src/inference_suite/agentx-client.lock"
 
 
 @pytest.fixture

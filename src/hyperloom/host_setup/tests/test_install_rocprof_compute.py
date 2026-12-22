@@ -16,13 +16,16 @@ from pathlib import Path
 import packaging
 from packaging.requirements import Requirement
 
+from hyperloom_common.checkout import checkout_of, package_dir
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:  # pragma: no cover - 3.10
     from pip._vendor import tomli as tomllib
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-IO_INSTALL = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
+
+REPO_ROOT = checkout_of(Path(__file__).resolve().parents[2])
+IO_INSTALL = package_dir(REPO_ROOT, "hyperloom") / "host_setup" / "assets" / "install.sh"
 
 APT_MARKER = "apt-install-called"
 PIP_MARKER = "pip-install-called"

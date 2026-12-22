@@ -42,6 +42,7 @@ from hyperloom.specialist.agent_session import (
 from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
+from hyperloom.specialist.backends import base as backend_base
 from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
@@ -52,6 +53,8 @@ from hyperloom.toolbox.tests.fake_builds import FakeBuild, FakeBuildDriver, Fake
 from hyperloom.toolbox.mcp_tools import REPLY_INBOX_HEADER, reply_inbox
 
 BRANCH, TOKEN_ENV, FIRST_PID = "s1", "HYPERLOOM_SPECIALIST_MCP_TOKEN", 4000
+#: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
+APP_IMPORTS = os.pathsep.join(map(str, backend_base.IMPORT_ROOTS))
 ROOT = Recipe(
     "rocm/vllm@sha256:" + "c" * 64,
     LaunchConfig(server_args="--max-num-seqs 128"),
@@ -781,7 +784,7 @@ def test_codex_is_run_as_its_bridge_with_no_approval_or_sandbox_of_its_own(tmp_p
     assert fresh == (*bridge, "--session-id", "a1", CODEX_BYPASS_FLAG)
     assert resumed == (*bridge, "--resume", "a1", CODEX_BYPASS_FLAG)
     # Its bridge is a module of this app, which the session's own environment does not say where to import from.
-    assert codex.cli.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
+    assert codex.cli.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": APP_IMPORTS}
     assert (APP_PACKAGES / CODEX_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
 
 
@@ -802,13 +805,26 @@ def test_the_deepseek_harness_s_bridge_is_told_where_the_app_it_is_a_module_of_i
     elsewhere = os.pathsep.join(["/opt/other", str(APP_PACKAGES)])
 
     # An allowlisted environment names no import path, and one that does keeps its own entries after the app's.
-    assert harness.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
-    assert harness.launch_env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join(
-        [str(APP_PACKAGES), "/opt/other"]
-    )
+    assert harness.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": APP_IMPORTS}
+    assert harness.launch_env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join([APP_IMPORTS, "/opt/other"])
     assert (APP_PACKAGES / DSH_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
     # A CLI that is a program of its own imports nothing of the app.
     assert AgentCommand("claude", "claude").cli.launch_env({"HOME": "/h"}) == {"HOME": "/h"}
+
+
+def test_a_bridge_is_told_every_folder_the_app_s_packages_are_imported_from(monkeypatch):
+    # The folder this package is in comes first, and where every package is in one folder it is the only one.
+    assert backend_base.IMPORT_ROOTS[0] == APP_PACKAGES
+    monkeypatch.setattr(backend_base, "IMPORT_ROOTS", (Path("/app/scheduler"), Path("/app/libs")))
+    harness = AgentCommand("deepseek", sys.executable).cli
+    elsewhere = os.pathsep.join(["/opt/other", "/app/libs", "/app/scheduler"])
+
+    assert harness.launch_env({"HOME": "/h"})["PYTHONPATH"] == os.pathsep.join(["/app/scheduler", "/app/libs"])
+    assert harness.launch_env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join(
+        ["/app/scheduler", "/app/libs", "/opt/other"]
+    )
+    # What a runtime's own commands import is the path without any of the app's folders.
+    assert backend_base.other_imports({"PYTHONPATH": elsewhere}) == ["/opt/other"]
 
 
 _STAND_IN = """#!/usr/bin/env python3
@@ -849,7 +865,7 @@ async def test_a_real_session_feeds_its_cli_the_prompt_and_the_mcp_service(tmp_p
     # The harness keeps its conversation in a home of the branch's workspace, where a later launch resumes it.
     assert seen["harness_home"] == (str(rig.workspace / ".dsh") if backend == "deepseek" else None)
     # Its bridge is a module of this app, which the session's own environment does not say where to import from.
-    assert seen["imports"] == (str(APP_PACKAGES) if backend == "deepseek" else None)
+    assert seen["imports"] == (APP_IMPORTS if backend == "deepseek" else None)
 
 
 _INIT = {"type": "system", "subtype": "init", "session_id": "from-the-cli"}

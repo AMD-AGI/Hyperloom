@@ -29,9 +29,11 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_of, package_dir
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
+
+REPO_ROOT = checkout_of(Path(__file__).resolve().parents[2])
+INSTALL_SH = package_dir(REPO_ROOT, "hyperloom") / "host_setup" / "assets" / "install.sh"
 
 DIST = "hyperloom-inference_optimizer"
 
@@ -157,7 +159,9 @@ def test_both_branches_probe_a_module_the_wheel_ships_without_third_party_deps()
     assert len(probes) == 2, probes
     for module in probes:
         subprocess.run(
-            [sys.executable, "-S", "-c", f"import {module}"], check=True, env={"PYTHONPATH": str(REPO_ROOT / "src")}
+            [sys.executable, "-S", "-c", f"import {module}"],
+            check=True,
+            env={"PYTHONPATH": str(package_dir(REPO_ROOT, "hyperloom").parent)},
         )
 
 

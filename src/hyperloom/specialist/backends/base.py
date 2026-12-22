@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
 
+from hyperloom_common.checkout import import_roots
+
 if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
 
@@ -26,8 +28,10 @@ if TYPE_CHECKING:
 #: The protocols a single question is asked over: Anthropic Messages, and OpenAI chat completions on the gateway the
 #: process's environment configures.
 MESSAGES, CHAT_COMPLETIONS = "messages", "chat_completions"
-#: The directory this app's packages are imported from, and the variable that names a Python's other import paths.
+#: The directory this package is imported from; every directory the app's packages are imported from, that one
+#: first; and the variable that names a Python's other import paths.
 PACKAGES = Path(__file__).resolve().parents[3]
+IMPORT_ROOTS = import_roots(Path(__file__).resolve().parents[2])
 IMPORT_PATH_ENV = "PYTHONPATH"
 
 
@@ -218,14 +222,15 @@ class AgentBackend(ABC):
 
 def other_imports(env: Mapping[str, str]) -> list[str]:
     """The directories ``env`` names for imports besides this app's packages."""
-    return [entry for entry in env.get(IMPORT_PATH_ENV, "").split(os.pathsep) if entry and Path(entry) != PACKAGES]
+    entries = env.get(IMPORT_PATH_ENV, "").split(os.pathsep)
+    return [entry for entry in entries if entry and Path(entry) not in IMPORT_ROOTS]
 
 
 def bridge_env(env: Mapping[str, str]) -> dict[str, str]:
     """``env`` as a bridge is launched with it: this app's packages first among what its Python imports. A session's
     allowlisted environment does not say where they are, so a Python given ``env`` alone would run the copy it has
     installed, or none, where the app itself runs from a source tree."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join([str(PACKAGES), *other_imports(env)])}
+    return {**env, IMPORT_PATH_ENV: os.pathsep.join([*map(str, IMPORT_ROOTS), *other_imports(env)])}
 
 
 class BridgeBackend(AgentBackend):
@@ -261,6 +266,7 @@ class BridgeBackend(AgentBackend):
 __all__ = [
     "CHAT_COMPLETIONS",
     "IMPORT_PATH_ENV",
+    "IMPORT_ROOTS",
     "ISOLATED",
     "MCP_CONFIG_FLAG",
     "MESSAGES",

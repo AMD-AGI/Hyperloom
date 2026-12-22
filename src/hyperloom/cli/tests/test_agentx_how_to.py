@@ -10,8 +10,9 @@ import re
 from pathlib import Path
 
 from hyperloom.cli.options import build_parser
+from hyperloom_common.checkout import checkout_of
 
-_HOW_TO = Path(__file__).resolve().parents[4] / "docs" / "how-to" / "run-multibranch.md"
+_HOW_TO = checkout_of(Path(__file__).resolve().parents[2]) / "docs" / "how-to" / "run-multibranch.md"
 _FLAG = re.compile(r"(--[a-z][a-z0-9-]*)")
 
 

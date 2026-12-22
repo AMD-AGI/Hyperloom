@@ -43,6 +43,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _no_node_power_management,
     _no_readable_cards,
 )
+from hyperloom_common.checkout import checkout_of
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
 _DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
@@ -490,7 +491,7 @@ def test_a_directory_other_accounts_can_write_is_refused(tmp_path, sessions):
 _PLANTED_VALUES = ("https://planted.invalid", "/planted/forge")
 _PLANTED = f"export ANTHROPIC_BASE_URL='{_PLANTED_VALUES[0]}'\nexport KERNELFORGE_PROJECT_ROOT='{_PLANTED_VALUES[1]}'\n"
 _REFUSAL_ADVICE = "Set KERNEL_AGENT_ENV to a file in such a directory on this container's own disk, or TMPDIR to such"
-_REPO = ASSETS.parents[3]
+_REPO = checkout_of(ASSETS.parents[1])
 _DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(

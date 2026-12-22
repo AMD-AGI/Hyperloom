@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
+from hyperloom_common.checkout import checkout_of, package_dir
+
+REPO_ROOT = checkout_of(Path(__file__).resolve().parents[2])
+INSTALL_SH = package_dir(REPO_ROOT, "hyperloom") / "host_setup" / "assets" / "install.sh"
 
 APT_LOG = "apt-calls"
 

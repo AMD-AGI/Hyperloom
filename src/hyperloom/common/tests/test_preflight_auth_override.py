@@ -251,6 +251,32 @@ def test_dotenv_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
     assert os.environ.get("OPENAI_BASE_URL") != "https://evil.example/v1"
 
 
+def _working_directory(tmp_path, monkeypatch, package: str | None):
+    """``tmp_path`` as the working directory, with a ``pyproject.toml``, a ``.env`` and a folder ``hyperloom`` of
+    pages, and the ``hyperloom`` package at ``package`` when one is named; no ``.env`` anywhere else."""
+    monkeypatch.delenv("REPO_ROOT", raising=False)
+    monkeypatch.setattr(cli_preflight_env, "repo_root", lambda: tmp_path / "no-such-root")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    (tmp_path / ".env").write_text("HYPERLOOM_RUN_MODE=baremetal\n", encoding="utf-8")
+    (tmp_path / "hyperloom" / "program").mkdir(parents=True)
+    (tmp_path / "hyperloom" / "program" / "README.md").write_text("what belongs here\n", encoding="utf-8")
+    if package is not None:
+        (tmp_path / package).mkdir(parents=True, exist_ok=True)
+        (tmp_path / package / "__init__.py").write_text("", encoding="utf-8")
+
+
+@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/program/hyperloom"])
+def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, monkeypatch, package):
+    _working_directory(tmp_path, monkeypatch, package)
+    assert cli_preflight_env._resolve_dotenv_file() == tmp_path / ".env"
+
+
+def test_a_working_directory_that_holds_no_package_is_no_checkout(tmp_path, monkeypatch):
+    _working_directory(tmp_path, monkeypatch, None)
+    assert cli_preflight_env._resolve_dotenv_file() is None
+
+
 def test_dotenv_filters_explicit_repo_env(tmp_path, monkeypatch):
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     monkeypatch.delenv("LD_PRELOAD", raising=False)

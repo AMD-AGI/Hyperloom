@@ -57,6 +57,35 @@ def test_the_inference_suite_this_interpreter_imports_publishes_for_runners_star
     assert Path(seen["module"]).is_relative_to(packages)
 
 
+def _source_in_two_directories(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """An entry's source tree that keeps the suite in one directory and a package the suite imports in another, and
+    the two directories; the suite records where it found both."""
+    source = tmp_path / "entry" / "source"
+    tools, libs = source / "hyperloom" / "tools", source / "hyperloom" / "libs"
+    for package in (tools / "inference_suite", libs / "hyperloom_common"):
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+    recorded = _FAKE_MAIN.replace('"module": __file__', '"module": __file__, "common": hyperloom_common.__file__')
+    (tools / "inference_suite" / "__main__.py").write_text("import hyperloom_common\n" + recorded)
+    return source, tools, libs
+
+
+def test_the_inference_suite_this_interpreter_imports_is_published_with_what_it_imports_from_elsewhere(
+    tmp_path, monkeypatch
+):
+    _, tools, libs = _source_in_two_directories(tmp_path)
+    asked = []
+    monkeypatch.setattr(suite_publish, "import_roots", lambda package: asked.append(package) or (tools, libs))
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    assert publish_own_inference_suite(cache) == cache / "inference-suite" / "k"
+
+    seen = json.loads((cache / "seen.json").read_text())
+    assert Path(seen["module"]).is_relative_to(tools) and Path(seen["common"]).is_relative_to(libs)
+    assert asked == [Path(inference_suite.__file__).resolve().parent]
+
+
 def test_a_failed_publish_is_an_error_naming_its_staging_missing_line(tmp_path, monkeypatch):
     _own_source(tmp_path, monkeypatch)
     monkeypatch.setenv("FAIL", "1")

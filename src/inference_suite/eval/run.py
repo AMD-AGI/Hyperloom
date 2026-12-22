@@ -20,6 +20,12 @@ EVAL_REQUEST_SCHEMA = "inference-suite-eval-request/1"
 #: The eval process's program. It imports the suite from the source root given as its first argument, the tree the
 #: eval definition hashed the model class from; ``-I`` drops PYTHONPATH, so nothing else can point it there.
 EVAL_ENTRY = "import sys; sys.path.insert(0, sys.argv.pop(1)); from inference_suite.eval.run import main; main()"
+#: The same program for a tree that keeps what the suite imports in more than one directory: its first argument
+#: names them all, the suite's own first, joined as an import path is.
+EVAL_ENTRY_FOLDERS = (
+    "import os, sys; sys.path[:0] = sys.argv.pop(1).split(os.pathsep); "
+    "from inference_suite.eval.run import main; main()"
+)
 #: The lm-eval model name the eval runs under, and the class lm-eval imports for it once asked.
 MODEL_NAME = "inference-suite-chat"
 MODEL_CLASS = "inference_suite.eval.model:SuiteChatCompletion"
@@ -143,6 +149,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 __all__ = [
     "EVAL_ENTRY",
+    "EVAL_ENTRY_FOLDERS",
     "EVAL_REQUEST_SCHEMA",
     "MAX_RETRIES",
     "MODEL_CLASS",

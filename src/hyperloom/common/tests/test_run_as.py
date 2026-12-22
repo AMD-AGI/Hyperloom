@@ -21,6 +21,7 @@ import pytest
 from hyperloom.common import env_safety as run_as_mod
 from hyperloom.common.env_safety import RunAsError, resolve_run_as
 from hyperloom.common.tests._id_map_helpers import HOST_MAP, ONE_ID_MAP, use_id_maps
+from hyperloom_common.checkout import import_roots
 
 UNPRIVILEGED = "nobody"
 
@@ -461,7 +462,7 @@ except RunAsError as exc:
 def test_in_a_real_one_id_user_namespace_the_kernels_map_refuses_the_account():
     import hyperloom
 
-    source = str(Path(hyperloom.__file__).resolve().parent.parent)
+    source = os.pathsep.join(map(str, import_roots(Path(hyperloom.__file__).resolve().parent)))
     namespace = ["unshare", "--user", "--map-root-user", "--"]
     if subprocess.run([*namespace, "true"], capture_output=True, check=False).returncode != 0:
         pytest.skip("this host cannot make a user namespace (unshare --user)")

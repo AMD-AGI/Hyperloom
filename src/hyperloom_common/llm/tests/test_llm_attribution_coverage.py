@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import import_roots
+
 #: The components a call may name, so a typo'd ``component=`` is caught instead of fragmenting the per-component
 #: rollup of the gateway's spend.
 _COMPONENTS = frozenset(
@@ -43,20 +45,30 @@ _TAGGED_ENTRY_POINTS = frozenset(
 
 #: Every first-party package, not just ``hyperloom``: the forge loop spends from
 #: ``kernelforge``, so scoping the scan to one package would exempt the tree
-#: where a rewrite campaign's whole bill is produced.
-_SRC_ROOT = Path(__file__).resolve().parents[3]
+#: where a rewrite campaign's whole bill is produced. A checkout may keep the packages in more than one folder, so
+#: the scan reads every folder they are imported from.
+_SRC_ROOTS = import_roots(Path(__file__).resolve().parents[2])
+#: The packages the scan must reach, named here and not taken from the code that finds their folders.
+_PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite", "kernelforge")
 
 
 def _iter_production_trees() -> Iterator[tuple[Path, ast.AST]]:
-    """Yield the parsed tree of every production file under the source root."""
-    for path in sorted(_SRC_ROOT.rglob("*.py")):
-        relative = path.relative_to(_SRC_ROOT)
-        if any(part in {"tests", "test"} for part in relative.parts):
-            continue
-        try:
-            yield relative, ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):  # pragma: no cover - not our files to fix
-            continue
+    """Yield the parsed tree of every production file under the source roots."""
+    for root in _SRC_ROOTS:
+        for path in sorted(root.rglob("*.py")):
+            relative = path.relative_to(root)
+            if any(part in {"tests", "test"} for part in relative.parts):
+                continue
+            try:
+                yield relative, ast.parse(path.read_text(encoding="utf-8"))
+            except (SyntaxError, UnicodeDecodeError):  # pragma: no cover - not our files to fix
+                continue
+
+
+def test_the_scan_reaches_every_first_party_package() -> None:
+    """A scan that reads only some of the folders the packages are in passes on the packages it still sees."""
+    missing = [name for name in _PACKAGES if not any((root / name / "__init__.py").is_file() for root in _SRC_ROOTS)]
+    assert missing == [], f"the scan of {[str(root) for root in _SRC_ROOTS]} does not reach {missing}"
 
 
 def _imported_under(tree: ast.AST) -> dict[str, str]:

@@ -36,6 +36,7 @@ from typing import Any, NoReturn, cast
 import pytest
 
 import hyperloom
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
@@ -2264,9 +2265,9 @@ def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:
     """``call``, an expression of this module's, evaluated by ``uid`` in a process of its own under umask ``022``: its
     JSON result."""
 
-    source = Path(hyperloom.__file__).parents[1]
+    roots = [str(root) for root in import_roots(Path(hyperloom.__file__).parent)]
     code = (
-        f"import json, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(source)!r})\n"
+        f"import json, sys\nfrom pathlib import Path\nsys.path[:0] = {roots!r}\n"
         f"from hyperloom.tests import test_skeleton\nprint(json.dumps(test_skeleton.{call}))"
     )
     return json.loads(accounts.run(uid, code).splitlines()[-1])
@@ -2274,9 +2275,9 @@ def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:
 
 def test_a_final_only_of_another_account_of_the_group_finishes_what_one_account_left_before_final() -> None:
     with other_accounts() as accounts:
-        source = Path(hyperloom.__file__).parents[1]
-        if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
-            pytest.skip(f"another account cannot reach this checkout's {source}")
+        for source in import_roots(Path(hyperloom.__file__).parent):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
         if accounts.python != sys.executable:
             pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
         workspace = accounts.shared_dir("workspace")

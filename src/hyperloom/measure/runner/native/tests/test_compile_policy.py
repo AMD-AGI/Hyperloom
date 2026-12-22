@@ -131,6 +131,53 @@ def test_its_command_line_has_its_own_network_dies_with_its_parent_and_binds_no_
     assert ("--ro-bind-try", "/sys", "/sys") not in pairs
 
 
+def test_a_builder_that_imports_from_other_directories_is_told_them_and_may_read_them(
+    tmp_path: Path, registered: PrivatePaths
+) -> None:
+    laid, work, libs = _laid(tmp_path), tmp_path / "work", tmp_path / "libs"
+    libs.mkdir()
+    alone, beside = ChildInterpreter(beside=()), ChildInterpreter(beside=(libs,))
+
+    plain = compile_policy(work, alone, laid, _environment(work))
+    policy = compile_policy(work, beside, laid, _environment(work))
+
+    # With the app's packages side by side the child is run as it always was; else by the program that takes both.
+    assert alone.command(work)[-3:] == [isolated._CHILD_BOOTSTRAP, str(SOURCE_ROOT), str(work)]
+    assert beside.command(work)[-4:] == [isolated._CHILD_BOOTSTRAP_BESIDE, str(SOURCE_ROOT), str(libs), str(work)]
+    assert set(policy.read_only) - set(plain.read_only) == {str(libs)}
+    assert replace(policy, read_only=plain.read_only) == plain
+
+
+def test_the_program_for_several_directories_imports_the_builder_from_the_first_and_the_rest_from_the_others(
+    tmp_path: Path,
+) -> None:
+    # A stand-in builder that imports a module of the second directory, as the builder imports the app's others.
+    source, libs = tmp_path / "program", tmp_path / "libs"
+    native = source / "hyperloom" / "measure" / "runner" / "native"
+    native.mkdir(parents=True)
+    for package in (native, *list(native.parents)[:3]):
+        (package / "__init__.py").write_text("", encoding="utf-8")
+    (native / "child.py").write_text(
+        "import beside_the_builder\n\n\n"
+        "def main(argv):\n    print(__file__, beside_the_builder.__file__, *argv, sep='\\n')\n    return 0\n",
+        encoding="utf-8",
+    )
+    libs.mkdir()
+    (libs / "beside_the_builder.py").write_text("", encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", isolated._CHILD_BOOTSTRAP_BESIDE, str(source), str(libs), "the-work"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+    )
+
+    assert done.stdout.splitlines() == [str(native / "child.py"), str(libs / "beside_the_builder.py"), "the-work"], (
+        done.stderr
+    )
+
+
 def test_the_signing_key_is_absent_where_a_bound_tree_holds_it_too(tmp_path: Path, registered: PrivatePaths) -> None:
     laid, work = _laid(tmp_path), tmp_path / "work"
     outside, inside = tmp_path / "service.key", laid.image_root / "service.key"

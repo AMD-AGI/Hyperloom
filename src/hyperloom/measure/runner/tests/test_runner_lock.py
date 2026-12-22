@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``src/inference_suite/runner.lock`` is the ``runner`` extra compiled with hashes, which is all the sealed runner
-installs.
+"""``runner.lock``, in the suite's own directory, is the ``runner`` extra compiled with hashes, which is all the sealed
+runner installs.
 
-A Python with a lock of its own (``src/inference_suite/runner-cpXY.lock``,
+A Python with a lock of its own (``runner-cpXY.lock`` beside it,
 :func:`inference_suite.staging.runner_lock`) is held to the same, and to the shared lock's pins but for
 those its header says it moved.
 
@@ -24,6 +24,7 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from hyperloom_common.checkout import checkout_root, package_dir
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -31,16 +32,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the checkout's ``pyproject.toml``; ``None`` when the tests run from an installed package."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
-_ROOT = _find_repo_root()
-_LOCK_DIR = Path("src", "inference_suite")
+#: The checkout the packages are imported from; ``None`` when the tests run from an installed package.
+_ROOT = checkout_root()
+_SUITE = package_dir(_ROOT, "inference_suite") if _ROOT else None
+#: The folder of the locks, as a path in the checkout: the suite's own directory, where the runner reads its lock.
+_LOCK_DIR = _SUITE.relative_to(_ROOT) if _SUITE else Path("src", "inference_suite")
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.
@@ -109,7 +105,10 @@ def _runner_extra() -> list[str]:
 
 
 def _locks() -> list[str]:
-    return sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else ["runner.lock"]
+    """The checkout's locks by name. Where none is found, the shared lock is still named: its tests then fail on the
+    file that is missing, and are not left out."""
+    found = sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else []
+    return found or ["runner.lock"]
 
 
 @pytest.mark.parametrize("name", _locks())

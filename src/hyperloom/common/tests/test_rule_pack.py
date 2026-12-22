@@ -37,6 +37,7 @@ from hyperloom.common.outside_facts.rule_pack import (
     load_pack,
     rule_pack_identity,
 )
+from hyperloom_common.checkout import checkout_of
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -429,8 +430,8 @@ def test_the_recorded_identity_is_the_digest_of_the_bytes_read_and_is_stable(tmp
 
 
 def test_the_default_pack_is_declared_as_package_data() -> None:
-    root = Path(hyperloom.__file__).resolve().parents[2]
-    if not (root / "pyproject.toml").is_file():
+    root = checkout_of(Path(hyperloom.__file__).resolve().parent)
+    if root is None:
         pytest.skip("the declaration is read from the source checkout")
     declared = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"][
         "package-data"
