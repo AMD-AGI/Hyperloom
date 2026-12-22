@@ -380,6 +380,9 @@ installer puts the packages' folders on Python's path. A checkout that is used
 without it names them itself:
 `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
 
+Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
+checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
