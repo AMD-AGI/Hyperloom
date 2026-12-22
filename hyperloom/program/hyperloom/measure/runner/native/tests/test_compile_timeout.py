@@ -137,12 +137,11 @@ _SLEEPS_MARKED = (
 @dataclass(frozen=True)
 class _SleepsInTheSandbox:
     """The build child, standing in under bubblewrap: it starts a sleeper and never ends. It has what the sandbox reads
-    of a build child: its interpreter, the tree it imports from and the directories beside it."""
+    of a build child: its interpreter and the directories it imports from."""
 
     token: str
     python: str = sys.executable
-    source: Path = SOURCE_ROOT
-    beside: tuple[Path, ...] = ()
+    roots: tuple[Path, ...] = (SOURCE_ROOT,)
 
     def command(self, work: Path) -> list[str]:
         return [self.python, "-c", _SLEEPS_MARKED, str(work), self.token]

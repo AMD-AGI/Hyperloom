@@ -131,44 +131,47 @@ def test_its_command_line_has_its_own_network_dies_with_its_parent_and_binds_no_
     assert ("--ro-bind-try", "/sys", "/sys") not in pairs
 
 
-def test_a_builder_that_imports_from_other_directories_is_told_them_and_may_read_them(
-    tmp_path: Path, registered: PrivatePaths
-) -> None:
-    laid, work, libs = _laid(tmp_path), tmp_path / "work", tmp_path / "libs"
-    libs.mkdir()
-    alone, beside = ChildInterpreter(beside=()), ChildInterpreter(beside=(libs,))
-
-    plain = compile_policy(work, alone, laid, _environment(work))
-    policy = compile_policy(work, beside, laid, _environment(work))
-
-    assert alone.command(work)[-2:] == [str(SOURCE_ROOT), str(work)]
-    assert beside.command(work)[-2:] == [f"{SOURCE_ROOT}{os.pathsep}{libs}", str(work)]
-    assert set(policy.read_only) - set(plain.read_only) == {str(libs)}
-    assert replace(policy, read_only=plain.read_only) == plain
-
-
-@pytest.mark.parametrize("others", ["program", "libs"], ids=["installed", "checkout"])
-def test_the_child_imports_the_builder_from_its_source_and_the_rest_from_there_or_the_other_directories(
-    tmp_path: Path, others: str
-) -> None:
-    # A stand-in builder that imports a module beside it or of the other directory, as the builder imports the app.
-    source, libs = tmp_path / "program", tmp_path / others
+def _source_tree(root: Path, common: str) -> tuple[Path, Path]:
+    """A checkout ``root`` with a stand-in builder, which imports ``hyperloom_common`` as the builder does, and that
+    package in ``root/<common>``: the directory of each."""
+    source, libs = root / "hyperloom" / "program", root / common
     native = source / "hyperloom" / "measure" / "runner" / "native"
     native.mkdir(parents=True)
-    for package in (native, *list(native.parents)[:3]):
+    (libs / "hyperloom_common").mkdir(parents=True)
+    for package in (native, *list(native.parents)[:3], libs / "hyperloom_common"):
         (package / "__init__.py").write_text("", encoding="utf-8")
     (native / "child.py").write_text(
-        "import beside_the_builder\n\n\n"
-        "def main(argv):\n    print(__file__, beside_the_builder.__file__, *argv, sep='\\n')\n    return 0\n",
+        "import hyperloom_common\n\n\n"
+        "def main(argv):\n    print(__file__, hyperloom_common.__file__, *argv, sep='\\n')\n    return 0\n",
         encoding="utf-8",
     )
-    libs.mkdir(exist_ok=True)
-    (libs / "beside_the_builder.py").write_text("", encoding="utf-8")
-    child = ChildInterpreter(source=source, beside=() if libs == source else (libs,))
+    (root / "pyproject.toml").write_text("", encoding="utf-8")
+    return source, libs
 
-    done = subprocess.run(child.command(Path("the-work")), capture_output=True, text=True, check=False, cwd=tmp_path)
 
-    assert done.stdout.splitlines() == [str(native / "child.py"), str(libs / "beside_the_builder.py"), "the-work"], (
+def test_a_builder_of_a_checkout_may_read_every_directory_it_imports_from(
+    tmp_path: Path, registered: PrivatePaths
+) -> None:
+    laid, work = _laid(tmp_path), tmp_path / "work"
+    source, libs = _source_tree(tmp_path / "checkout", "hyperloom/libs")
+
+    policy = compile_policy(work, ChildInterpreter(source=source), laid, _environment(work))
+
+    assert {str(source), str(libs)} <= set(policy.read_only)
+
+
+@pytest.mark.parametrize("common", ["hyperloom/program", "hyperloom/libs"], ids=["side-by-side", "checkout"])
+def test_the_child_imports_the_builder_from_its_source_and_the_rest_from_there_or_the_other_directories(
+    tmp_path: Path, common: str
+) -> None:
+    source, libs = _source_tree(tmp_path, common)
+
+    command = ChildInterpreter(source=source).command(Path("the-work"))
+    done = subprocess.run(command, capture_output=True, text=True, check=False, cwd=tmp_path)
+
+    assert command[-2] == os.pathsep.join(dict.fromkeys(map(str, (source, libs))))
+    builder = source / "hyperloom" / "measure" / "runner" / "native" / "child.py"
+    assert done.stdout.splitlines() == [str(builder), str(libs / "hyperloom_common" / "__init__.py"), "the-work"], (
         done.stderr
     )
 

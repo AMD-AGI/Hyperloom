@@ -293,13 +293,16 @@ def local_isolation(network_probe: Callable[[str], bool] = private_network) -> I
 class ChildInterpreter:
     """What runs the build child: ``python`` under ``-I``, importing the builder from ``source`` (by default this process's
     own interpreter and the tree it runs from), at the lowest CPU priority and, when ``cpus`` names any (the site's
-    build CPUs, :func:`build_cpus`), only on those. ``beside`` names the other directories the builder imports from,
-    after its own (by default this process's; none where the app's packages are side by side)."""
+    build CPUs, :func:`build_cpus`), only on those."""
 
     python: str = sys.executable
     source: Path = SOURCE_ROOT
     cpus: str = ""
-    beside: tuple[Path, ...] = BESIDE_SOURCE
+
+    @property
+    def roots(self) -> tuple[Path, ...]:
+        """The directories the builder imports the app from: ``source``, then the others of the checkout it is in."""
+        return import_roots(self.source / "hyperloom")
 
     def command(self, work: Path) -> list[str]:
         """The child's command line for the laid tree in ``work``.
@@ -307,7 +310,7 @@ class ChildInterpreter:
         Raises:
             BuildInfraError: ``nice``, or ``taskset`` where there are CPUs to pin to, is not on ``PATH``.
         """
-        folders = os.pathsep.join(map(str, (self.source, *self.beside)))
+        folders = os.pathsep.join(map(str, self.roots))
         return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", _CHILD_BOOTSTRAP, folders, str(work)]
 
 
@@ -341,8 +344,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
     readable = (
         *toolchain_paths(environ, child.python, writable=writable),
         *toolchain_paths(environ, laid.machine.python, writable=writable),
-        child.source,
-        *child.beside,
+        *child.roots,
         *(path for path in (laid.image_root, laid.tracked) if not _laid_in(work, path)),
         *laid.linked,
         *laid.recipe.reads,
