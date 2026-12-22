@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import packaging
+import pytest
 from packaging.requirements import Requirement
 
 from hyperloom_common.checkout import checkout_of, package_dir
@@ -382,6 +383,16 @@ def test_forge_profiling_fallback_never_names_the_distribution(tmp_path: Path) -
         f"the fallback must not name the distribution:\n{r['pip_calls']}"
     )
     assert not any(" -e " in call for call in r["pip_calls"]), r["pip_calls"]
+
+
+@pytest.mark.parametrize("packaged", [0, 1], ids=["checkout", "packaged"])
+@pytest.mark.parametrize("mode", ["check_only", "dry_run"])
+def test_what_is_announced_for_the_forge_profiling_extra_is_what_a_run_installs(
+    tmp_path: Path, mode: str, packaged: int
+) -> None:
+    said = _run(tmp_path, packaged=packaged, tool_present=True, pandas_state="v2", **{mode: 1})["out"]
+    assert "forge-profiling" in said
+    assert (f"-e '{REPO_ROOT}[forge-profiling]'" in said) == (not packaged), said
 
 
 def test_the_forge_profiling_fallback_reads_its_extra_off_the_installed_metadata(tmp_path: Path) -> None:

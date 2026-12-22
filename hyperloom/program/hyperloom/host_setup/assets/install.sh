@@ -1188,12 +1188,14 @@ ensure_rocprof_compute() {
   # is for environments that cannot afford ~20 extra wheels (kaleido and
   # astunparse are exact pins carried over from rocprofiler-compute's own
   # requirements.txt), or that already have them.
+  local extra="-e '${REPO_ROOT}[forge-profiling]'"
+  [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 0 ] || extra="<what the installed forge-profiling extra requires>"
   if [ "${SKIP_FORGE_PROFILING:-0}" = "1" ]; then
     log "rocprof-compute: SKIP_FORGE_PROFILING=1 — skipping the forge-profiling extra; profiling degrades to the PMC path"
   elif [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "rocprof-compute: check-only — would install -e '${REPO_ROOT}[forge-profiling]'"
+    warn "rocprof-compute: check-only — would install ${extra}"
   elif [ "$DRY_RUN" -eq 1 ]; then
-    log "would run: ${PYTHON} -m pip install -e '${REPO_ROOT}[forge-profiling]'"
+    log "would run: ${PYTHON} -m pip install ${extra}"
   elif [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 0 ]; then
     "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
       || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
