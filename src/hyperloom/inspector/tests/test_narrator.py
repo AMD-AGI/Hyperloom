@@ -91,6 +91,19 @@ def test_the_digest_at_a_replay_clock_names_nothing_that_happened_after_it(ran_s
     assert all(f"branch {b['branch']} " in text for b in live["graph"]["branches"] if b["opened_at"] <= clock)
 
 
+def test_the_digest_dates_the_clock_the_replay_range_and_a_deadline_two_days_ahead(ran_session):
+    view = _live(ran_session).snapshot()
+    now = 1_700_000_000.0  # 2023-11-14 22:13:20 UTC
+    ahead = now + 2 * 86_400
+    view["clock"] = {**view["clock"], "mode": "replay", "now": now, "start": now - 3600, "end": ahead}
+    view["run"] = {**view["run"], "manifest": {**view["run"]["manifest"], "deadline": ahead}}
+
+    text = digest.build(view)
+
+    assert "; clock 2023-11-14 22:13:20 UTC, replayed from 2023-11-14 21:13:20 to 2023-11-16 22:13:20\n" in text
+    assert ", deadline 2023-11-16 22:13:20 UTC; " in text
+
+
 def test_the_digest_says_a_run_whose_scheduler_exited_without_a_stop_ended_at_no_recorded_time(ran_session, tmp_path):
     session = copy_of(ran_session, tmp_path)
     exited = subprocess.Popen(["true"])

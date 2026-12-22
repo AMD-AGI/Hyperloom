@@ -32,8 +32,8 @@ _HEALTH = {
 }
 
 
-def hms(t: float | None) -> str:
-    return "?" if t is None else dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S")
+def ymd_hms(t: float | None) -> str:
+    return "?" if t is None else dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def ago(t: float | None, clock: float) -> str:
@@ -102,9 +102,9 @@ def decision_line(decision: Mapping, clock: float) -> str:
 
 def _run(view: Mapping) -> list[str]:
     run, clock = view["run"], view["clock"]
-    lines = [f"Session {run['session_id']} ({clock['mode']}); clock {hms(clock['now'])} UTC"]
+    lines = [f"Session {run['session_id']} ({clock['mode']}); clock {ymd_hms(clock['now'])} UTC"]
     if clock["mode"] == _REPLAY:
-        lines[0] += f", replayed from {hms(clock['start'])} to {hms(clock['end'])}"
+        lines[0] += f", replayed from {ymd_hms(clock['start'])} to {ymd_hms(clock['end'])}"
     manifest = run["manifest"]
     if manifest is not None:
         settings, workload = manifest["settings"], manifest["settings"]["workload"]
@@ -112,7 +112,7 @@ def _run(view: Mapping) -> list[str]:
             f"Workload: {workload['model']} on {workload['framework']}, {workload['gpu_type']} TP={workload['tp']} "
             f"EP={workload['ep']}, concurrency {workload['conc']}, {workload['precision']}",
             f"Optimizes {manifest['metric']}; started {ago(manifest['started_at'], clock['now'])}, deadline "
-            f"{hms(manifest['deadline'])} UTC; caps {compact(settings['caps'])}",
+            f"{ymd_hms(manifest['deadline'])} UTC; caps {compact(settings['caps'])}",
         ]
     if run["scheduler"] is not None:
         lines.append(f"Scheduler: {run['scheduler']['state']}")
@@ -189,7 +189,7 @@ def _judge_and_spend(view: Mapping) -> list[str]:
 def _earlier(entries: Sequence[Mapping], clock: float) -> list[str]:
     lines = []
     for entry in entries:
-        head = f"{'Narration' if entry['kind'] == 'narration' else 'Answer'} at {hms(entry['clock'])}"
+        head = f"{'Narration' if entry['kind'] == 'narration' else 'Answer'} at {ymd_hms(entry['clock'])}"
         head += f" ({ago(entry['clock'], clock)})" + (
             f", Q: {clip(entry['question'], 300)}" if entry["question"] else ""
         )

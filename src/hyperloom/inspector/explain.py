@@ -26,9 +26,9 @@ from hyperloom.inspector.digest import (
     commit_line,
     compact,
     decision_line,
-    hms,
     short,
     test_line,
+    ymd_hms,
 )
 from hyperloom.inspector.redact import redact_text
 
@@ -228,7 +228,7 @@ def _decision(watcher: Watcher, view: Mapping, number: str) -> _Found:
     if index >= len(decisions):
         raise ItemNotFound(f"no decision {index} at the clock")
     decision, clock = decisions[index], clock_of(view)
-    lines = [f"Decision at {hms(decision['at'])} UTC: " + decision_line(decision, clock)]
+    lines = [f"Decision at {ymd_hms(decision['at'])} UTC: " + decision_line(decision, clock)]
     lines.append("Detail: " + clip(decision["detail"], _EXCHANGE))
     same = [d for d in decisions[max(0, index - _NEARBY) : index] if d["branch"] == decision["branch"]]
     lines += ["Decisions before it, same branch:", *("  " + decision_line(d, clock) for d in same)] if same else []
@@ -243,7 +243,7 @@ def _judge_call(watcher: Watcher, view: Mapping, number: str) -> _Found:
     if exchange is None:
         raise ItemNotFound(f"no judge call {number} at the clock")
     clock = clock_of(view)
-    lines = [f"Judge call {number} at {hms(call['at'])} UTC ({ago(call['at'], clock)})"]
+    lines = [f"Judge call {number} at {ymd_hms(call['at'])} UTC ({ago(call['at'], clock)})"]
     lines[0] += ", failed" if call["failed"] else ""
     for key in ("prompt", "reply", "error"):
         if exchange[key]:

@@ -96,7 +96,7 @@
 
   function when(entry: NarratorEntry): string {
     const age = fmtDur(wall - entry.written_at);
-    const at = replay ? `session time ${fmtTime(entry.clock, entry.clock)} · ` : "";
+    const at = replay ? `session time ${fmtTime(entry.clock, sessionNow)} · ` : "";
     return `${at}written ${age} ago in ${fmtDur(entry.duration_sec)}${entry.model ? ` by ${entry.model}` : ""}`;
   }
 </script>
@@ -167,8 +167,7 @@
         <p class="meta muted">
           {when(latest.narration)}{#if latest.narration.focus}
             · focus: {latest.narration.focus}{/if}{#if Math.abs(sessionNow - latest.narration.clock) > STALE_SEC}
-            · <span class="warn">describes session time {fmtTime(latest.narration.clock, latest.narration.clock)}</span
-            >{/if}
+            · <span class="warn">describes session time {fmtTime(latest.narration.clock, sessionNow)}</span>{/if}
         </p>
       {:else if narrator.status}
         <p class="muted">
