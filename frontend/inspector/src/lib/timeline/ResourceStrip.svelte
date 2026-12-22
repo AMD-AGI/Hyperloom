@@ -3,7 +3,7 @@
 <script lang="ts">
   import { fmtBytes, fmtNum } from "../format";
   import type { MetricSample } from "../types";
-  import { noSamplesNote, type SampleContext } from "./resources";
+  import { limitLabel, meanGfx, noSamplesNote, vramLabel, type SampleContext } from "./resources";
   import { LABEL, RES, type Range } from "./scale";
 
   let {
@@ -31,19 +31,13 @@
   );
   const gpu = $derived(
     pts
-      .filter((m) => m.gpus.length)
-      .map((m) => {
-        const g = m.gpus.map((x) => x.gfx_pct || 0);
-        return `${X(m._t)},${Y(g.reduce((a, b) => a + b, 0) / g.length / 100)}`;
+      .flatMap((m) => {
+        const mean = meanGfx(m.gpus);
+        return mean == null ? [] : [`${X(m._t)},${Y(mean / 100)}`];
       })
       .join(" "),
   );
   const last = $derived(pts.at(-1));
-  const vram = $derived(
-    (last?.gpus ?? [])
-      .map((g) => `${fmtNum((g.vram_used_mb ?? 0) / 1024, 0)}/${fmtNum((g.vram_total_mb ?? 0) / 1024, 0)}G`)
-      .join(" "),
-  );
 </script>
 
 <g class="strip" data-testid="resource-strip">
@@ -56,13 +50,11 @@
     {#if mem}<polyline points={mem} fill="none" stroke="var(--failed)" stroke-width="1.5" />{/if}
     {#if gpu}<polyline points={gpu} fill="none" stroke="var(--ok)" stroke-width="1.5" />{/if}
     <text x={W - 12} y={y0 + 12} text-anchor="end" fill="var(--failed)">
-      mem {fmtBytes(last.memory?.used_bytes)} / {last.memory?.limit_bytes
-        ? fmtBytes(last.memory.limit_bytes)
-        : "no limit"}
+      mem {fmtBytes(last.memory?.used_bytes)} / {limitLabel(last.memory?.limit_bytes, last.memory != null)}
     </text>
     <text x={W - 12} y={y0 + 26} text-anchor="end" fill="var(--ok)">
       {last.gpus.length
-        ? `GPU ${last.gpus.map((g) => fmtNum(g.gfx_pct, 0) + "%").join(" ")}  VRAM ${vram}`
+        ? `GPU ${last.gpus.map((g) => fmtNum(g.gfx_pct, 0) + "%").join(" ")}  VRAM ${last.gpus.map(vramLabel).join(" ")}`
         : "no GPU data"}
     </text>
   {/if}

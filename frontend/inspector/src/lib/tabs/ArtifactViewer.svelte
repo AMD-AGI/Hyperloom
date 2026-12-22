@@ -3,7 +3,7 @@
 <!-- One artifact by type: JSON as a tree, JSONL as a paged table, text as a tail that follows a growing log, and
      traces and binaries as metadata only. -->
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { tick } from "svelte";
   import { fetchArtifact } from "../api";
   import { fmtBytes, fmtTime, preview } from "../format";
   import JsonTree from "../JsonTree.svelte";
@@ -11,7 +11,7 @@
   import type { UiState } from "../ui.svelte";
   import DataTable from "./DataTable.svelte";
   import { jsonlKeys, type Col } from "./rows";
-  import { TextTail } from "./textWindow";
+  import { pollTail, TextTail } from "./textWindow";
 
   let { path, offset, ui }: { path: string; offset?: number; ui: UiState } = $props();
 
@@ -21,14 +21,13 @@
   let error = $state("");
   let tail = $state.raw(TextTail.of({}));
   let follow = $state(false);
+  let blocked = $state("");
   let pre = $state<HTMLPreElement>();
   let seq = 0;
-  let timer: ReturnType<typeof setInterval> | undefined;
 
   $effect(() => {
     const [p, o] = [path, offset];
     const mine = ++seq;
-    stop();
     r = null;
     error = "";
     fetchArtifact(p, o != null ? { offset: o } : {})
@@ -43,30 +42,29 @@
       .catch((e: unknown) => mine === seq && (error = e instanceof Error ? e.message : String(e)));
   });
 
-  // Following polls from the end of the text shown (a partial last line comes back whole); the view sticks to the
-  // bottom only if it was there.
+  // Following polls from the end of the text shown (a partial last line comes back whole), each poll after the last has
+  // answered; the view sticks to the bottom only if it was there. A restart sets `r`, which starts this effect anew.
   $effect(() => {
-    if (!follow || !r || r.mode !== "text") return stop();
-    const mine = seq;
-    timer = setInterval(async () => {
-      try {
-        const more = await fetchArtifact(path, { mode: "text", offset: tail.end });
-        if (mine !== seq || !more.text) return;
-        const atEnd = !!pre && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-        tail = tail.extend(more);
-        await tick();
-        if (atEnd && pre) pre.scrollTop = pre.scrollHeight;
-      } catch {
-        follow = false;
-      }
-    }, FOLLOW_MS);
-    return stop;
+    if (!follow || r?.mode !== "text") return;
+    const p = path;
+    let live = true;
+    let timer = setTimeout(poll, FOLLOW_MS);
+    async function poll() {
+      const got = await pollTail(tail, (offset) => fetchArtifact(p, { mode: "text", offset }));
+      if (!live) return;
+      const atEnd = !!pre && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      ({ tail, blocked } = got);
+      if (got.restart) r = got.restart;
+      await tick();
+      if (atEnd && pre) pre.scrollTop = pre.scrollHeight;
+      if (live) timer = setTimeout(poll, FOLLOW_MS);
+    }
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      blocked = "";
+    };
   });
-  function stop() {
-    if (timer) clearInterval(timer);
-    timer = undefined;
-  }
-  onDestroy(stop);
 
   const rows = $derived((r?.rows ?? []) as Record<string, unknown>[]);
   const cols = $derived(
@@ -93,6 +91,9 @@
       {#if r.note}<span class="h-stalled">{r.note}</span>{/if}
       {#if r.mode === "text"}
         <label><input type="checkbox" bind:checked={follow} data-testid="art-follow" /> follow</label>
+        {#if blocked && blocked !== r.note}
+          <span class="h-stalled" data-testid="art-blocked">{blocked}</span>
+        {/if}
         {#if r.truncated}<span class="muted">showing the last {fmtBytes((r.end ?? 0) - (r.start ?? 0))}</span>{/if}
       {/if}
     </div>

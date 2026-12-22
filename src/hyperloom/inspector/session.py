@@ -587,7 +587,7 @@ class RunSession:
         try:
             path.open("rb").close()
         except FileNotFoundError:
-            pass
+            return AgentResources()
         except OSError as exc:
             return AgentResources(
                 unreadable=f"cannot read {path}: {exc.strerror}; what the agent runner sampled is not shown."

@@ -70,7 +70,7 @@
     ),
   );
   const r = $derived(range.current);
-  const sc = $derived(tlScale(r.t0, r.t1, W, gapsOn ? idleGaps(points, r.t0, r.t1, tick) : []));
+  const sc = $derived(tlScale(r.t0, r.t1, W, gapsOn ? idleGaps(points, view.timeline.bars, r.t0, r.t1, tick) : []));
   const ticks = $derived(axisTicks(r, W, sc));
 
   const branches = $derived(new Map(view.graph.branches.map((b) => [b.branch, b])));

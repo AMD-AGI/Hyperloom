@@ -97,17 +97,20 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     that ended). The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
-    specialists that ran at once).
+    specialists that ran at once). A missing limit reads `no limit` where the peak or the OOM kills could be read, and
+    a dash otherwise.
 - **Graph**: the four roles that write the blackboard besides the branches (scheduler, gate, integrator, toolbox),
   each with what it wrote, and a node per branch. Edges are forks (dashed) and merges. A branch's node shows its
   health: stopped and why, crashed out (its specialist gave up after crashing again and again), and how many
   probations (stalls) it was held through. Live, an open branch also shows how long its log has been quiet: the time
   since its specialist last wrote its process log or its `dsh` session log. A specialist waiting for a test or on a
   long tool call writes nothing meanwhile, so a quiet log alone does not mean it stopped working. Picking a branch
-  filters the tabs to it.
+  filters the tabs to it. The graph is fitted to its canvas as branches open and the window changes, until you pan or
+  zoom it; the fit button or a switch of the layout fits it and resumes that.
 - **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test, coloured by
-  the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches can be
-  compressed.
+  the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches, in which
+  nothing is recorded and no test waits or runs, can be compressed; a withdrawn test's bar does not count, since it can
+  span the time a killed run was down.
   - **A test's bar**: a measured test runs from its measurement's start to its finish, as its result says, with the
     wait from its request drawn lighter before it; a test whose result does not say, or that was withdrawn, runs from
     its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
@@ -124,7 +127,7 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
     `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
     the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
-    says why.
+    says why. The GPU line is the mean over the cards whose use could be read; a figure that could not be is a dash.
 - **Tabs**: tests, throughput, gain, tokens, decisions, judge calls (picking one fetches its prompt and reply), claims
   (live only) and artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
   directory named after its request id), a branch's tests, forks, merges, commits, decisions and files.
@@ -184,6 +187,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
     masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
     refused, not shown, and the `note` says so.
+  - A followed text file is read every two seconds from where its text ends. One that got shorter is read afresh: a
+    specialist's next launch starts a new `process.log`, and the ended launch's text is then in `process-<n>.log`. While
+    the file is missing or cannot be read, or its next line is refused, the page says so beside `follow` and keeps
+    trying.
   - A diff is limited to 3000 lines per file. When the second file has 200 lines or more, a line that makes up more
     than 1% of it is not used to align the two (difflib's `autojunk`), which keeps a diff under a second; a run of
     such lines may show as changed rather than matched.

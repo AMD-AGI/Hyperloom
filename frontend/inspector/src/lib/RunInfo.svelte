@@ -8,6 +8,7 @@
   import { runFacts } from "./run";
   import DataTable from "./tabs/DataTable.svelte";
   import type { Col } from "./tabs/rows";
+  import { limitLabel } from "./timeline/resources";
   import type { SpecialistResources, View } from "./types";
 
   let { view }: { view: View } = $props();
@@ -42,9 +43,10 @@
     <h4 class="muted">Agent resources</h4>
     {#if container}
       <p class="mono" data-testid="container-resources">
-        container: memory peak {fmtBytes(container.memory_peak_bytes)} of {container.memory_max_bytes == null
-          ? "no limit"
-          : fmtBytes(container.memory_max_bytes)}, {container.oom_kill ?? "?"} OOM kills, at most {container.max_concurrent_specialists}
+        container: memory peak {fmtBytes(container.memory_peak_bytes)} of {limitLabel(
+          container.memory_max_bytes,
+          container.memory_peak_bytes != null || container.oom_kill != null,
+        )}, {container.oom_kill ?? "?"} OOM kills, at most {container.max_concurrent_specialists}
         specialists at once ({fmtTime(container.ts_unix)})
       </p>
     {/if}

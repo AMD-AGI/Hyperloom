@@ -57,17 +57,17 @@ describe("fitRange", () => {
 
 describe("idleGaps", () => {
   it("finds stretches above max(300 s, 3% of the range), padded", () => {
-    const gaps = idleGaps([100, 200, 5000, 5100], 0, 6000, 6000);
+    const gaps = idleGaps([100, 200, 5000, 5100], [], 0, 6000, 6000);
     expect(gaps).toEqual([
       { a: 320, b: 4880 },
       { a: 5145, b: 5955 },
     ]);
   });
   it("ignores points outside the range and short pauses", () => {
-    expect(idleGaps([-5000, 50, 250, 99999], 0, 300, 300)).toEqual([]);
+    expect(idleGaps([-5000, 50, 250, 99999], [], 0, 300, 300)).toEqual([]);
   });
   it("counts now as activity", () => {
-    expect(idleGaps([], 0, 10000, 2000).map((g) => [Math.round(g.a), Math.round(g.b)])).toEqual([
+    expect(idleGaps([], [], 0, 10000, 2000).map((g) => [Math.round(g.a), Math.round(g.b)])).toEqual([
       [100, 1900],
       [2120, 9880],
     ]);
@@ -75,12 +75,26 @@ describe("idleGaps", () => {
   it("counts a replay clock before a zoomed range as its start, so the range keeps its ticks", () => {
     const r = { t0: 648, t1: 2568 };
     const W = 1000;
-    const gaps = idleGaps([0, 50, 100], r.t0, r.t1, 100);
+    const gaps = idleGaps([0, 50, 100], [], r.t0, r.t1, 100);
     const sc = tlScale(r.t0, r.t1, W, gaps);
     const ticks = axisTicks(r, W, sc);
     expect(ticks.map((t) => Math.round(sc.X(t))).filter((x) => x >= LABEL && x <= W)).toHaveLength(ticks.length);
     expect(sc.X(r.t0)).toBe(LABEL);
     expect(gaps.every((g) => g.a > r.t0 && g.b < r.t1)).toBe(true);
+  });
+
+  const foldsOf = (bars: TestBar[], t1: number, now = t1) =>
+    idleGaps(activityPoints(tl({ bars }), []), bars, 0, t1, now).map((g) => [g.a, g.b]);
+  it("folds the time between tests, never a measured test's wait or run", () => {
+    expect(foldsOf([bar(400, 1000, { queued: 0 }), bar(2000, 3000)], 3000)).toEqual([[1050, 1950]]);
+  });
+  it("folds no part of a test in flight, up to now", () => {
+    expect(foldsOf([bar(0, 1000, { health: "in_flight" })], 3000, 2000)).toEqual([[2050, 2950]]);
+  });
+  it("folds the downtime a withdrawn test spans, unless another test runs in it", () => {
+    const killed = bar(0, 4000, { health: "withdrawn" });
+    expect(foldsOf([killed], 4000)).toEqual([[120, 3880]]);
+    expect(foldsOf([killed, bar(0, 3000)], 4000)).toEqual([[3050, 3950]]);
   });
 });
 
