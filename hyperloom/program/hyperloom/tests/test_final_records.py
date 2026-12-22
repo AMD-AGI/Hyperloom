@@ -2,26 +2,39 @@
 # SPDX-License-Identifier: MIT
 
 """A session's FINAL keeps the steps of its validation in the session's own directory, and ends its attempt when it
-has chosen; which node a kept step must be of is read from what the session's toolbox knows."""
+has chosen; a FINAL a stop signal cut is finished from them by ``final-only``; which node a kept step must be of is read
+from what the session's toolbox knows."""
 
 from __future__ import annotations
 
 import json
+import os
+import signal
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
+from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.scheduling.final import FinalSelector
 from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
-from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST
+from hyperloom.scheduling.resumption import persisted_run
+from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, LeasingToolbox
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.requests import SessionChecks
+from hyperloom.session.settings import RosterCaps
 from hyperloom.tests.test_skeleton import (  # noqa: F401
+    FINAL_TEST_SECONDS,
     SCRIPTS,
     SETTINGS,
+    Stage,
+    _recovery,
     _stage,
     framework,
     no_branch_grace,
     no_knowledge_targets,
 )
+from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.resume_guard import MeasuredOn
 
 
@@ -39,6 +52,56 @@ async def test_a_session_s_final_keeps_each_step_and_ends_its_attempt_when_it_ha
     for check in validated:
         kept = {path.stem for path in (attempt / check.candidate.commit).glob("*.json")}
         assert kept == {REPRODUCTION, SWEEP, REGRESSION}
+
+
+def _signalled_in_its_sweeps(stage: Stage) -> type[LeasingToolbox]:
+    """A toolbox whose FINAL sweeps run on after every other step has ended, until the operator stops the session. A
+    test double for a FINAL that is cut, not a placeholder."""
+
+    class SignalledToolbox(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: TestJob) -> TestResult:
+                if job.request.purpose is Purpose.FINAL and job.request.kind is TestKind.SWEEP:
+                    await stage.time.sleep(FINAL_TEST_SECONDS)
+                    if not stage.signalled_at:
+                        stage.signalled_at = stage.time.now()
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    await stage.time.sleep(FINAL_TEST_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    return SignalledToolbox
+
+
+async def test_final_only_runs_only_the_steps_a_final_cut_by_a_stop_signal_had_not_ended(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts = SCRIPTS
+    stage.settings = replace(SETTINGS, caps=RosterCaps(3, 2, 4))  # the four tests of two candidates run side by side
+    stage.toolbox_type = _signalled_in_its_sweeps(stage)
+
+    cut = await stage.run()
+
+    assert (cut.stop_reason, cut.final) == (SessionStopReason.SIGNAL, None)
+    [attempt] = (stage.layout.final / CHECKS_DIR).iterdir()
+    assert not (attempt / CHOSEN_FILE).exists(), "a FINAL that was cut chose nothing"
+    kept = {(path.parent.name, path.stem) for path in attempt.glob("*/*.json")}
+    earlier, persisted = set(stage.toolbox.requests), persisted_run(stage.layout.root)
+
+    recovery = _recovery(stage, persisted.settings)
+    outcome = await recovery.finish(persisted.ended)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    commits = {check.candidate.commit for check in outcome.final.checks}
+    assert len(commits) == 2 and kept == {(commit, step) for commit in commits for step in (REPRODUCTION, REGRESSION)}
+    asked = [test for rid, test in recovery.toolbox.requests.items() if rid not in earlier]
+    assert {(test.purpose, test.kind) for test in asked} == {(Purpose.FINAL, TestKind.SWEEP)}
+    assert {test.parent_commit for test in asked} == commits and len(asked) == 2
+    assert list((stage.layout.final / CHECKS_DIR).iterdir()) == [attempt], "the same validation was carried on"
+    assert json.loads((attempt / CHOSEN_FILE).read_text()) == {"chosen": outcome.final.chosen.commit}
 
 
 def _node_of(layout: SessionLayout, measured_on: MeasuredOn | None) -> str | None:
