@@ -212,6 +212,26 @@ def test_a_variants_own_pair_evaluates_once_after_its_measured_bench(monkeypatch
     assert [path.relative_to(slot).parts[0] for path in slot.rglob("results*.json")] == [f"{RUN_DIR_PREFIX}0"]
 
 
+def test_a_client_command_scores_only_the_measured_bench_and_lm_eval_neither(monkeypatch, suite):
+    point = yaml.safe_load(suite.point.read_text(encoding="utf-8"))
+    point["benchmark"]["envs"]["HYPERLOOM_CLIENT_COMMAND"] = "/opt/bench/client --suite smoke"
+    suite.point.write_text(yaml.safe_dump(point), encoding="utf-8")
+
+    row, calls, _slot = _play(
+        monkeypatch,
+        suite,
+        LaunchAttempt(outcome=READY, metrics=_COLD),
+        LaunchAttempt(outcome=READY, metrics=_HOT),
+        extra_envs=_EVALUATING,
+    )
+
+    assert _sequence(calls) == [
+        (LifecycleMode.BOOT, WARMUP_SEED, False),
+        (LifecycleMode.REUSE, MEASURED_SEED, False),
+    ]
+    assert [call.config.fixed.client.evaluate for call in calls] == [False, True]
+
+
 def test_a_variant_whose_point_does_not_warm_up_is_one_round_that_owns_its_server(monkeypatch, suite, unheld):
     row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
