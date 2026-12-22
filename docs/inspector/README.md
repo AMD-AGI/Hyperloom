@@ -102,7 +102,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   probations (stalls) it was held through. Live, an open branch also shows how long its log has been quiet: the time
   since its specialist last wrote its process log or its `dsh` session log. A specialist waiting for a test or on a
   long tool call writes nothing meanwhile, so a quiet log alone does not mean it stopped working. Picking a branch
-  filters the tabs to it.
+  filters the tabs to it. The graph is fitted to its canvas as branches open and the window changes, until you pan or
+  zoom it; the fit button or a switch of the layout fits it and resumes that.
 - **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test, coloured by
   the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches, in which
   nothing is recorded and no test waits or runs, can be compressed; a withdrawn test's bar does not count, since it can

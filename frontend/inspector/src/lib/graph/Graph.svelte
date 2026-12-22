@@ -2,13 +2,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import "@xyflow/svelte/dist/style.css";
-  import { Background, Controls, MarkerType, SvelteFlow } from "@xyflow/svelte";
-  import type { EdgeTypes, NodeTypes } from "@xyflow/svelte";
+  import { Background, Controls, getViewportForBounds, MarkerType, SvelteFlow } from "@xyflow/svelte";
+  import type { EdgeTypes, NodeTypes, Viewport } from "@xyflow/svelte";
   import { untrack } from "svelte";
   import { ms } from "../motion";
   import { sessionTick } from "../now.svelte";
   import type { InspectorStore } from "../store.svelte";
-  import type { Layout, UiState } from "../ui.svelte";
+  import type { UiState } from "../ui.svelte";
   import FitView from "./FitView.svelte";
   import GraphEdge from "./GraphEdge.svelte";
   import GraphNode from "./GraphNode.svelte";
@@ -30,12 +30,15 @@
   } from "./layout";
   import { theme } from "../theme.svelte";
   import type { GraphEdgeType, GraphNodeType } from "./types";
+  import { bounds, CLICK_SLIP, viewerMoved } from "./viewport";
 
   let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
   const nodeTypes: NodeTypes = { run: GraphNode };
   const edgeTypes: EdgeTypes = { run: GraphEdge };
   const MORPH_MS = 550;
+  const [MIN_ZOOM, MAX_ZOOM] = [0.3, 2.5];
+  const FIT = { padding: 0.08 };
 
   let width = $state(0);
   const W = $derived(Math.max(600, width || 1100));
@@ -55,15 +58,24 @@
   );
   let forcePos: Positions = {};
   let shown = $state.raw<Positions>({});
-  let fitKey = $state(0);
   let frame = 0;
 
-  function morph(from: Positions, to: Positions, refit: boolean): void {
+  // The graph is fitted each time its nodes are placed until the viewer pans or zooms it, and again once they press the
+  // fit button or switch the layout.
+  let fitting = true;
+  let fitted = $state.raw<Viewport | null>(null);
+  let moveStart: Viewport = { x: 0, y: 0, zoom: 1 };
+  $effect(() => {
+    void ui.layout;
+    fitting = true;
+  });
+
+  function morph(from: Positions, to: Positions): void {
     cancelAnimationFrame(frame);
     const duration = ms(MORPH_MS);
     const done = () => {
       shown = to;
-      if (refit) fitKey++;
+      if (fitting && width) fitted = getViewportForBounds(bounds(to), width, height, MIN_ZOOM, MAX_ZOOM, FIT.padding);
     };
     if (!duration || !Object.keys(from).length) return done();
     const t0 = performance.now();
@@ -76,16 +88,13 @@
     frame = requestAnimationFrame(step);
   }
 
-  let lastLayout: Layout | null = null;
   $effect(() => {
-    void shape;
+    void [shape, width];
     const layout = ui.layout;
     const w = W;
     untrack(() => {
       const target = layout === "force" ? (forcePos = forceLayout(runNodes, pairs, forcePos, w)) : layered(runNodes, w);
-      const first = !Object.keys(shown).length;
-      morph(shown, target, first || layout !== lastLayout);
-      lastLayout = layout;
+      morph(shown, target);
     });
   });
   $effect(() => () => cancelAnimationFrame(frame));
@@ -179,19 +188,28 @@
       {nodeTypes}
       {edgeTypes}
       fitView
-      fitViewOptions={{ padding: 0.08 }}
+      fitViewOptions={FIT}
       colorMode={theme.current}
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
       zoomOnDoubleClick={false}
-      minZoom={0.3}
-      maxZoom={2.5}
+      minZoom={MIN_ZOOM}
+      maxZoom={MAX_ZOOM}
+      paneClickDistance={CLICK_SLIP}
+      onmovestart={(_, from) => (moveStart = from)}
+      onmove={(event, to) => {
+        if (viewerMoved(event, moveStart, to)) fitting = false;
+      }}
       onnodeclick={({ node }) => pick(node.id)}
       onpaneclick={() => (ui.filter = null)}
     >
-      <FitView key={fitKey} />
-      <Controls showLock={false} />
+      <FitView to={fitted} />
+      <Controls
+        showLock={false}
+        fitViewOptions={FIT}
+        onclick={({ target }) => (fitting = !!(target as Element).closest(".svelte-flow__controls-fitview"))}
+      />
       <Background gap={24} />
     </SvelteFlow>
   </div>
