@@ -17,6 +17,7 @@ never what importing a package's name gives: a folder named like a package is no
 from __future__ import annotations
 
 from collections.abc import Iterator
+from os.path import isfile  # False for a file this process may not look at, where Path.is_file raises
 from pathlib import Path
 
 #: The packages the app is made of, each by the name it is imported under.
@@ -32,7 +33,7 @@ def package_dir(tree: Path, name: str) -> Path | None:
     first ``hyperloom/<folder>/<folder>/<name>``; ``None`` when the checkout holds no such package.
     Only a folder with an ``__init__.py`` is a package, so the folder ``hyperloom`` at a checkout's root is none."""
     for folder in _places(Path(tree)):
-        if (folder / name / _PACKAGE_FILE).is_file():
+        if isfile(folder / name / _PACKAGE_FILE):
             return folder / name
     return None
 
@@ -50,10 +51,10 @@ def _folders(parent: Path) -> list[Path]:
     """The folders in ``parent`` that may hold packages, by name. A folder that is a package itself is not one,
     and ``parent`` has none when it is a package or no folder: what is inside a package is never taken for a
     package of its own."""
-    if (parent / _PACKAGE_FILE).is_file():
+    if isfile(parent / _PACKAGE_FILE):
         return []
     try:
-        return sorted(entry for entry in parent.iterdir() if entry.is_dir() and not (entry / _PACKAGE_FILE).is_file())
+        return sorted(entry for entry in parent.iterdir() if entry.is_dir() and not isfile(entry / _PACKAGE_FILE))
     except OSError:
         return []
 
@@ -72,7 +73,7 @@ def checkout_of(package: Path) -> Path | None:
     project's root."""
     package = Path(package).resolve()
     for candidate in package.parents:
-        if not (candidate / ROOT_FILE).is_file():
+        if not isfile(candidate / ROOT_FILE):
             continue
         found = package_dir(candidate, package.name)
         if found is not None and found.resolve() == package:

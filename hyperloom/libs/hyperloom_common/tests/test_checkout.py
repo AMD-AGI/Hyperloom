@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -52,6 +53,15 @@ def _checkout(tree: Path, places: Mapping[str, str]) -> Path:
     (tree / "hyperloom" / "README.md").write_text("what is where\n", encoding="utf-8")
     (tree / ROOT_FILE).write_text("", encoding="utf-8")
     return _packages(tree, places)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters every directory")
+def test_a_folder_this_process_may_not_enter_hides_no_package_beside_it(tmp_path: Path) -> None:
+    tree = _checkout(tmp_path / "tree", IN_FRAME)
+    expected = package_roots(tree)
+    (tree / "hyperloom" / "closed").mkdir(mode=0o000)
+
+    assert package_roots(tree) == expected
 
 
 def test_a_checkout_names_each_folder_of_packages_once_in_the_order_of_the_packages(tmp_path: Path) -> None:

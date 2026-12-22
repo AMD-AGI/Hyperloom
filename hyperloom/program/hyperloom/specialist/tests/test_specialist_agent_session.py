@@ -52,9 +52,9 @@ from hyperloom.toolbox.tests.fake_builds import FakeBuild, FakeBuildDriver, Fake
 from hyperloom.toolbox.mcp_tools import REPLY_INBOX_HEADER, reply_inbox
 
 BRANCH, TOKEN_ENV, FIRST_PID = "s1", "HYPERLOOM_SPECIALIST_MCP_TOKEN", 4000
-#: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
 #: The folder this app's ``hyperloom`` package is in.
 APP_PACKAGES = Path(backend_base.__file__).resolve().parents[3]
+#: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
 APP_IMPORTS = os.pathsep.join(map(str, backend_base.IMPORT_ROOTS))
 ROOT = Recipe(
     "rocm/vllm@sha256:" + "c" * 64,

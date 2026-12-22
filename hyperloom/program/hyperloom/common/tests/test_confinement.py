@@ -352,6 +352,32 @@ def test_a_checkouts_root_file_that_links_to_a_login_or_is_the_childs_own_is_not
     assert not {login, linked / "pyproject.toml", written / "pyproject.toml"} & set(found)
 
 
+def test_a_checkout_below_a_tools_login_location_shows_its_root_file(tmp_path, monkeypatch, no_child_python):
+    """Codex keeps the worktrees it makes in ``~/.codex``, beside its login."""
+    home = tmp_path / "home"
+    tree, login = home / ".codex/worktrees/one", _write(home / ".codex/auth.json")
+    folders, root_file = _checkout(tree), _write(tree / "pyproject.toml")
+    monkeypatch.setenv("HOME", str(home))
+    environ = {"PATH": "/usr/bin", "PYTHONPATH": os.pathsep.join(map(str, folders))}
+
+    found = toolchain_paths(environ, "sh", writable=())
+
+    assert {*folders, root_file} <= set(found)
+    policy = Confinement(readable=found, masked=credential_paths(environ, allowed=found)).policy()
+    assert _absent_inside(login, policy)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters every directory")
+def test_an_entry_this_process_may_not_enter_does_not_end_the_launch(tmp_path, no_child_python):
+    """A shell and Python pass over such an entry too."""
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o000)
+
+    found = toolchain_paths({"PATH": f"/usr/bin:{closed}"}, "sh", writable=())
+
+    assert Path("/usr/bin") in found
+
+
 def test_nothing_in_a_writable_tree_is_made_read_only(tmp_path, monkeypatch):
     """The writable trees already show what lies in them; a read-only bind there would take the child's own files
     from it, and on bubblewrap before 0.12 refuse the launch."""

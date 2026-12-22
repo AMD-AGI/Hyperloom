@@ -814,7 +814,7 @@ def _a_login_file(path: Path, real: Path, logins: tuple[Path, ...]) -> bool:
 
 
 def _around_logins(
-    paths: Iterable[Path], roots: tuple[Path, ...], logins: tuple[Path, ...], programs: frozenset[Path]
+    paths: Iterable[Path], roots: tuple[Path, ...], logins: tuple[Path, ...], open_files: frozenset[Path]
 ) -> Iterator[Path]:
     """``paths`` without the credential locations ``roots`` (resolved): one that is one (a ``PATH`` entry that is the
     home) is not bound, and said once, since bound whole it would show every login in it, and a mask is only ever
@@ -822,7 +822,7 @@ def _around_logins(
     in it is shown, nor one made there after the launch. Below a login location (``logins``: ``roots`` but the
     homes) only a directory is bound (a tool's program folder): a file there, or a link to one or from there, that a
     variable names (``MODEL_PATH=~/.ssh/id_rsa``) is a login, so it is not bound, and said once; the program the
-    child runs (``programs``) is."""
+    child runs and the root file of a checkout it imports the app from (``open_files``) are."""
     for path in paths:
         real = _real(path)
         if real in roots:
@@ -831,7 +831,7 @@ def _around_logins(
                 f"confinement: {path} is not shown to the agent: it is a credential location (a home, or a tool's "
                 "login), and bound whole it would show every login in it; programs there are not found inside",
             )
-        elif path not in programs and _a_login_file(path, real, logins):
+        elif path not in open_files and _a_login_file(path, real, logins):
             _say_once(
                 real,
                 f"confinement: {path} is not shown to the agent: it is a file in a tool's login location, which "
@@ -865,7 +865,7 @@ def toolchain_paths(environ: Mapping[str, str], argv0: str, *, writable: Iterabl
     read-only bind there would take the child's own files from it, and where a link there points is the agent's
     choice. Nor, beyond the system roots, a credential location of the child's or this process's (a ``PATH`` entry
     that is the home), what holds one only entry by entry around it, and below a tool's login location only
-    directories, never a file a variable names there (:func:`_around_logins`)."""
+    directories and such a checkout's root file, never a file a variable names there (:func:`_around_logins`)."""
     agent = _trees(writable)
     derived: list[Path] = [Path(root) for root in interpreter_roots()]
     derived.extend(interpreter_search_path(environ, writable=agent))
@@ -875,10 +875,13 @@ def toolchain_paths(environ: Mapping[str, str], argv0: str, *, writable: Iterabl
     derived.extend(programs)
     derived.extend(_resolver())
     kept = [path for path in derived if path != _ROOT and not _agents(path, agent)]
-    kept += list(_checkout_files(kept))
+    root_files = list(_checkout_files(kept))
+    kept += root_files
     found = [Path(root) for root in SYSTEM_ROOTS]
     roots = _credential_roots(environ)
     homes = {_real(home) for home in _homes(environ)}
     logins = tuple(root for root in roots if root not in homes)
-    found.extend(_around_logins(dict.fromkeys(kept), roots, logins, frozenset(programs)))
+    # A checkout may be below a tool's login location (a worktree in ~/.codex); its root file is no login of the tool.
+    open_files = frozenset((*programs, *(file for file in root_files if file == _real(file))))
+    found.extend(_around_logins(dict.fromkeys(kept), roots, logins, open_files))
     return tuple(dict.fromkeys(path for path in found if path != _ROOT and not _agents(path, agent)))
