@@ -170,23 +170,32 @@ _WORKSPACE, _CHECKOUT = "hyperloom", "hyperloom/program/hyperloom"
 
 
 @pytest.mark.parametrize(
-    ("place", "pyproject", "script", "packaged"),
+    ("places", "pyproject", "script", "packaged"),
     [
-        (_WORKSPACE, False, _WORKSPACE, "1"),
-        (_WORKSPACE, True, _WORKSPACE, "1"),
-        (_CHECKOUT, True, _CHECKOUT, "0"),
-        (_CHECKOUT, True, "site-packages/hyperloom", "0"),
+        ([_WORKSPACE], False, _WORKSPACE, "1"),
+        ([_WORKSPACE], True, _WORKSPACE, "1"),
+        ([], True, "site-packages/hyperloom", "1"),
+        ([_CHECKOUT], True, _CHECKOUT, "0"),
+        ([_CHECKOUT], True, "site-packages/hyperloom", "0"),
+        ([_CHECKOUT, _WORKSPACE], True, _CHECKOUT, "0"),
     ],
-    ids=["workspace", "workspace-that-is-a-project", "checkout", "checkout-named-to-an-installed-copy"],
+    ids=[
+        "workspace",
+        "workspace-that-is-a-project",
+        "project-named-to-an-installed-copy",
+        "checkout",
+        "checkout-named-to-an-installed-copy",
+        "checkout-a-wheel-was-put-in",
+    ],
 )
 def test_what_is_taken_for_a_packaged_install(
-    tmp_path: Path, place: str, pyproject: bool, script: str, packaged: str
+    tmp_path: Path, places: list[str], pyproject: bool, script: str, packaged: str
 ) -> None:
-    """``place``: where the root has the package; ``script``: the package folder install.sh runs from."""
+    """``places``: where the root has the package; ``script``: the package folder install.sh runs from."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     detection = re.search(r"^_hyperloom_pkg_root=.*?^fi$", text, re.S | re.M)
     assert detection, "install.sh no longer derives HYPERLOOM_PACKAGED_INSTALL"
-    for package in (place, script):
+    for package in (*places, script):
         (tmp_path / package / "host_setup" / "assets").mkdir(parents=True, exist_ok=True)
         (tmp_path / package / "__init__.py").touch()
     if pyproject:

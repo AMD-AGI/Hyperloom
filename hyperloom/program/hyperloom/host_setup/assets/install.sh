@@ -80,12 +80,13 @@ VLLM_IMAGE_SOURCE_ACTIVE=0
 # wipe it mid-run, leaving a checkout path dangling — #722).
 _open_source_root="$(runtime_env_deps_root)"
 # The kernel tools ship inside the hyperloom package tree.
-# Setup is running from a pip --target workspace rather than a source checkout when REPO_ROOT has no pyproject.toml, or
-# has the package right in its folder hyperloom/, where no checkout has it: the workspace may be a project of its own.
-# The editable self-install steps below are for a checkout alone.
+# REPO_ROOT is a source checkout when it has a pyproject.toml and the package in a folder of its folder hyperloom/. With
+# the first alone it is a project of the operator's: a pip --target workspace, or one that uses an installed copy. The
+# editable self-install steps below are for a checkout.
 _hyperloom_pkg_root="$(cd "${_script_dir}/../.." && pwd)"
+_checkout_package=("${REPO_ROOT}"/hyperloom/*/hyperloom/__init__.py)
 HYPERLOOM_PACKAGED_INSTALL=0
-if { [ ! -f "${REPO_ROOT}/pyproject.toml" ] || [ -f "${REPO_ROOT}/hyperloom/__init__.py" ]; } &&
+if { [ ! -f "${REPO_ROOT}/pyproject.toml" ] || [ ! -f "${_checkout_package[0]}" ]; } &&
   [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
   HYPERLOOM_PACKAGED_INSTALL=1
 fi
