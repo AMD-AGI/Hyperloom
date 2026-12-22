@@ -20,6 +20,7 @@ from hyperloom.inspector.narrator import (
     MAX_QUESTION,
     SYSTEM_EXPLAIN,
     SYSTEM_NARRATE,
+    EntryKind,
     Narrator,
     NarratorBusy,
     NarratorReply,
@@ -192,6 +193,28 @@ def test_a_replay_lists_its_entries_by_session_time_and_hands_back_the_one_at_th
     assert narrator.status().entries == (at_earlier, at_later)
     assert narrator.narrate(force=False, focus="") == NarratorReply(at_later, reused=True)
     assert len(model.asked) == 2
+
+
+def test_an_item_explained_again_at_a_paused_clock_gets_a_new_answer_the_status_lists(ran_session, model):
+    narrator = Narrator(_replay_at(ran_session, float("inf")), SingleCall(MODEL))
+
+    for number in (0, 1, 2, 3, 4, 5, 6, 0):
+        reply = narrator.ask("why?", "", ItemRef(ItemKind.DECISION, str(number)))
+
+    assert len(model.asked) == 8 and not reply.reused
+    assert reply.entry in [e for e in narrator.status().entries if e.kind is EntryKind.ANSWER][-6:]
+
+
+def test_a_narration_the_status_no_longer_lists_is_written_anew(ran_session, model, monkeypatch):
+    monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.0)
+    narrator = Narrator(_live(ran_session), SingleCall(MODEL))
+    narrator.narrate(force=False, focus="")
+    for _ in range(narrator_mod._SHOWN_ENTRIES + 1):
+        narrator.ask("why?", "", None)
+
+    again = narrator.narrate(force=False, focus="")
+
+    assert not again.reused and again.entry in narrator.status().entries
 
 
 def _post(httpd, path: str, body: object, headers: dict | None = None) -> tuple[int, dict]:

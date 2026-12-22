@@ -41,7 +41,6 @@ _MAX_ENTRIES = 200
 _SHOWN_ENTRIES = 50
 _EARLIER = 5
 _REPLAY_BUCKET_SEC = 300.0
-_REUSE_SEC = 60.0
 
 _RUN = """\
 A Hyperloom run optimizes LLM inference on AMD GPUs with several branches at once. The scheduler opens branches; on \
@@ -123,7 +122,7 @@ class NarratorEntry:
 
 @dataclass(frozen=True)
 class NarratorReply:
-    """An entry, and whether it is an earlier one handed back because nothing it answers has changed."""
+    """An entry, and whether it is an earlier narration handed back because nothing it describes has changed."""
 
     entry: NarratorEntry
     reused: bool
@@ -170,27 +169,27 @@ class Narrator:
         self._last_narration = -float("inf")
         self._entries: list[NarratorEntry] = []
 
-    def _visible(self, clock: float) -> list[NarratorEntry]:
-        """Entries at or before *clock* (all of them live), by the session time they describe: a replay sought back
-        writes entries out of that order."""
+    def _listed(self, clock: float) -> list[NarratorEntry]:
+        """The newest :data:`_SHOWN_ENTRIES` entries at or before *clock* (live, of all entries), by the session time
+        they describe: a replay sought back writes entries out of that order."""
         replay = self.watcher.clock.replay
-        return sorted((e for e in self._entries if not replay or e.clock <= clock), key=lambda e: e.clock)
+        visible = (e for e in self._entries if not replay or e.clock <= clock)
+        return sorted(visible, key=lambda e: e.clock)[-_SHOWN_ENTRIES:]
 
     def status(self) -> NarratorStatus:
         clock = self.watcher.clock.now()
         with self._lock:
-            entries = tuple(self._visible(clock)[-_SHOWN_ENTRIES:])
-            return NarratorStatus(True, None, self.model, entries)
+            return NarratorStatus(True, None, self.model, tuple(self._listed(clock)))
 
     def narrate(self, force: bool, focus: str) -> NarratorReply:
-        """A narration at the clock: the latest one when nothing it describes changed (unless *force*), else a new
-        one. Raises :class:`NarratorBusy`, and ``CompletionFailed`` when the model gave no reply."""
+        """A narration at the clock: the latest one listed when nothing it describes changed (unless *force*), else a
+        new one. Raises :class:`NarratorBusy`, and ``CompletionFailed`` when the model gave no reply."""
         focus = _clean(focus, MAX_FOCUS)
         view = self._view()
         clock = digest.clock_of(view)
         fingerprint = _fingerprint(view, focus, self.watcher.clock.replay)
         with self._lock:
-            earlier = self._visible(clock)
+            earlier = self._listed(clock)
             latest = next((e for e in reversed(earlier) if e.kind is EntryKind.NARRATION), None)
             if latest is not None and latest.fingerprint == fingerprint and not force:
                 return NarratorReply(latest, reused=True)
@@ -202,9 +201,8 @@ class Narrator:
 
     def ask(self, question: str, focus: str, item: explain.ItemRef | None) -> NarratorReply:
         """An answer to *question* from the digest at the clock and the earlier entries, about *item* when given (its
-        facts go into the prompt, and the same question about it within a minute of the clock reuses the answer).
-        Raises ``ValueError`` for an empty question, ``ItemNotFound`` for an item the view does not hold,
-        :class:`NarratorBusy`, and ``CompletionFailed``."""
+        facts go into the prompt). Raises ``ValueError`` for an empty question, ``ItemNotFound`` for an item the view
+        does not hold, :class:`NarratorBusy`, and ``CompletionFailed``."""
         question, focus = _clean(question, MAX_QUESTION), _clean(focus, MAX_FOCUS)
         if not question:
             raise ValueError("empty question")
@@ -212,10 +210,7 @@ class Narrator:
         clock = digest.clock_of(view)
         facts = explain.facts(self.watcher, view, item) if item is not None else None
         with self._lock:
-            earlier = self._visible(clock)
-            same = _reusable(earlier, item, question, clock) if item is not None else None
-            if same is not None:
-                return NarratorReply(same, reused=True)
+            earlier = self._listed(clock)
             self._claim(narration=False)
         user = self._digest(view, earlier)
         if focus:
@@ -282,19 +277,6 @@ class Narrator:
             if entry.kind is EntryKind.NARRATION:
                 self._last_narration = time.monotonic()
         return NarratorReply(entry, reused=False)
-
-
-def _reusable(entries: list[NarratorEntry], item: explain.ItemRef, question: str, clock: float) -> NarratorEntry | None:
-    """The newest answer to *question* about *item* written within a minute of *clock*, if any."""
-    for e in reversed(entries):
-        if (
-            e.kind is EntryKind.ANSWER
-            and e.item == item
-            and e.question == question
-            and abs(e.clock - clock) <= _REUSE_SEC
-        ):
-            return e
-    return None
 
 
 def _clean(text: str, limit: int) -> str:
