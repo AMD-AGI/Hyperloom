@@ -11,6 +11,9 @@ package for its file.
 The stand-in below is the build's finder with the two properties that matter: a path file installs it at start-up,
 and it answers for a mapped package and everything inside it. A real environment runs it, so the path a process gets
 is Python's own.
+
+pip is a stand-in too, but where the question is what pip replaces: there it is the real one, and a build of the
+checkout's own leaves what the real build leaves.
 """
 
 from __future__ import annotations
@@ -65,6 +68,39 @@ exec "$ENVIRONMENT_PYTHON" "$@"
 """
 
 
+# A build backend for a made checkout. It needs nothing from an index, and leaves what the real one leaves: an egg-info
+# at the checkout's root, and the finder and the path file of an editable install.
+_BACKEND = """\
+import zipfile
+from pathlib import Path
+
+NAME, VERSION = "hyperloom_inference_optimizer", Path("VERSION").read_text()
+FINDER = f"__editable___{NAME}_{VERSION.replace('.', '_')}_finder"
+METADATA = f"Metadata-Version: 2.1\\nName: {NAME}\\nVersion: {VERSION}\\nProvides-Extra: test\\n"
+
+
+def get_requires_for_build_editable(config_settings=None):
+    Path(f"{NAME}.egg-info").mkdir(exist_ok=True)
+    Path(f"{NAME}.egg-info", "PKG-INFO").write_text(METADATA)
+    return []
+
+
+def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
+    info = f"{NAME}-{VERSION}.dist-info"
+    files = {
+        f"{FINDER}.py": Path("finder.py").read_text(),
+        f"__editable__.{NAME}-{VERSION}.pth": f"import {FINDER}; {FINDER}.install()",
+        f"{info}/METADATA": METADATA,
+        f"{info}/WHEEL": "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n",
+        f"{info}/RECORD": "",
+    }
+    with zipfile.ZipFile(Path(wheel_directory, f"{NAME}-{VERSION}-py3-none-any.whl"), "w") as wheel:
+        for name, text in files.items():
+            wheel.writestr(name, text)
+    return Path(wheel.filename).name
+"""
+
+
 def _function(name: str) -> str:
     found = re.search(rf"^{re.escape(name)}\(\) \{{.*?^\}}", INSTALL_SH.read_text(encoding="utf-8"), re.S | re.M)
     assert found, f"install.sh has no {name}()"
@@ -74,8 +110,9 @@ def _function(name: str) -> str:
 class Install:
     """A made checkout, an environment of its own, and the installer's step for the package run in it."""
 
-    def __init__(self, tmp_path: Path, *, packages: dict[str, str]) -> None:
-        """``packages``: each package's name, and the folder of the checkout that holds it."""
+    def __init__(self, tmp_path: Path, *, packages: dict[str, str], with_pip: bool = False) -> None:
+        """``packages``: each package's name, and the folder of the checkout that holds it. ``with_pip``: the
+        environment has the real pip, and the step runs it."""
         self.root = tmp_path / "a clone"
         (self.root / "hyperloom").mkdir(parents=True)
         (self.root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
@@ -86,13 +123,16 @@ class Install:
             (place / "__init__.py").write_text("", encoding="utf-8")
 
         environment = tmp_path / "environment"
-        venv.create(environment, with_pip=False, symlinks=True)
+        venv.create(environment, with_pip=with_pip, symlinks=True)
         self.python = environment / "bin" / "python"
         self.site = Path(self._python("-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])").stdout.strip())
         self.pip_log = tmp_path / "pip.log"
         self._wrapper = tmp_path / "python"
         self._wrapper.write_text(_PYTHON, encoding="utf-8")
         self._wrapper.chmod(0o755)
+        self._installer_python = self.python if with_pip else self._wrapper
+        if with_pip:
+            (self.site / "claude_agent_sdk.py").write_text("", encoding="utf-8")
         self._tmp = tmp_path
 
     def installed_as_the_build_installs_it(self) -> None:
@@ -101,6 +141,19 @@ class Install:
         (self.site / f"{_FINDER_MODULE}.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
         entry = f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()"  # The build ends the line with nothing.
         (self.site / PATH_FILE).write_text(entry, encoding="utf-8")
+
+    def buildable_at(self, name: str, version: str) -> Path:
+        """A checkout ``name`` with the packages of this one, which the real pip can install as ``version``."""
+        root = self._tmp / name
+        shutil.copytree(self.root, root)
+        mapping = {package: str(root / place.relative_to(self.root)) for package, place in self.places.items()}
+        (root / "pyproject.toml").write_text(
+            '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n', encoding="utf-8"
+        )
+        (root / "backend.py").write_text(_BACKEND, encoding="utf-8")
+        (root / "finder.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
+        (root / "VERSION").write_text(version, encoding="utf-8")
+        return root
 
     def path_lines(self) -> list[str]:
         """The lines of the install's path file."""
@@ -116,7 +169,7 @@ class Install:
         assert asked.returncode == 0, asked.stderr
         return asked.stdout.strip()
 
-    def step(self, *, check_only: int = 0, root: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def step(self, *, check_only: int = 0, root: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
         """``ensure_inference_optimizer`` for a checkout (this one, or the one at ``root``), as install.sh has it."""
         script = self._tmp / "step.sh"
         script.write_text(
@@ -128,7 +181,7 @@ class Install:
                 die() {{ printf 'die: %s\\n' "$*" >&2; exit 1; }}
                 _check_kernelforge_ready() {{ :; }}
                 HYPERLOOM_PACKAGED_INSTALL=0 DRY_RUN=0 CHECK_ONLY={check_only} PIP_EXTRA=()
-                REPO_ROOT={str(root or self.root)!r} PYTHON={str(self._wrapper)!r}
+                REPO_ROOT={str(root or self.root)!r} PYTHON={str(self._installer_python)!r}
                 """
             )
             + _function("extend_editable_path_file")
@@ -137,7 +190,12 @@ class Install:
             + "\nensure_inference_optimizer\n",
             encoding="utf-8",
         )
-        env = {"PATH": os.environ.get("PATH", ""), "PIP_LOG": str(self.pip_log), "ENVIRONMENT_PYTHON": str(self.python)}
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PIP_LOG": str(self.pip_log),
+            "ENVIRONMENT_PYTHON": str(self.python),
+            **extra,
+        }
         return subprocess.run(
             ["bash", str(script)], text=True, capture_output=True, cwd=self._tmp, env=env, check=False
         )
@@ -221,7 +279,27 @@ def test_another_checkout_is_told_that_the_package_installed_is_not_its_own(seve
     assert f"`import hyperloom` gives {installed}, which is not the package of {other}." in done.stderr
 
 
-def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> None:
+def test_an_install_replaces_the_one_of_another_version_with_the_checkout_s_root_on_the_import_path(
+    tmp_path: Path,
+) -> None:
+    # The .env an install leaves puts its checkout's root on PYTHONPATH, where the build left an egg-info; the next
+    # checkout's .env is often a copy of it.
+    install = Install(tmp_path, packages=SEVERAL_FOLDERS, with_pip=True)
+    first, second = install.buildable_at("first", "1.3.0"), install.buildable_at("second", "1.4.0")
+    offline = {"PIP_NO_INDEX": "1", "PIP_NO_DEPS": "1", "PIP_CONFIG_FILE": os.devnull}
+    assert install.step(root=first, **offline).returncode == 0
+    assert (first / "hyperloom_inference_optimizer.egg-info").is_dir()
+
+    for root, version in ((second, "1.4.0"), (first, "1.3.0")):
+        done = install.step(root=root, PYTHONPATH=str(first), **offline)
+
+        assert done.returncode == 0, done.stderr
+        installed = [path.name for path in install.site.glob("hyperloom_inference_optimizer-*")]
+        assert installed == [f"hyperloom_inference_optimizer-{version}.dist-info"]
+        assert install.package_file(cwd=root) == str(root / SEVERAL_FOLDERS["hyperloom"] / "hyperloom" / "__init__.py")
+
+
+def test_every_editable_install_of_the_checkout_leaves_pythonpath_out_and_is_followed_by_the_step() -> None:
     lines = INSTALL_SH.read_text(encoding="utf-8").splitlines()
     installs = [
         number
@@ -230,5 +308,6 @@ def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> Non
     ]
     assert len(installs) == 2, [lines[number] for number in installs]
     for number in installs:
+        assert lines[number].lstrip().startswith('env -u PYTHONPATH "$PYTHON" -m pip install'), lines[number]
         following = [line for line in lines[number + 1 : number + 5] if not line.lstrip().startswith("#")]
         assert any(line.lstrip().startswith("extend_editable_path_file") for line in following), lines[number]

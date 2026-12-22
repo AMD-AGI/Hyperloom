@@ -726,6 +726,10 @@ fi
 # found before it.
 #
 # The folders are read from the map the install itself wrote, so nothing here repeats pyproject.toml.
+#
+# pip replaces the earlier install only when it finds that one, so both installs run it without PYTHONPATH. The build
+# leaves an egg-info at the checkout's root, and .env puts that root on PYTHONPATH: pip would take the egg-info for the
+# installed copy, find nothing to remove there, and leave the real one beside the new.
 extend_editable_path_file() {
   "$PYTHON" - <<'PY'
 import sys
@@ -786,7 +790,7 @@ PY
   fi
   log "ensuring inference_optimizer package + claude_agent_sdk extras"
   if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
-    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[test]"
+    env -u PYTHONPATH "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[test]"
     extend_editable_path_file || die "could not put the checkout's package folders on Python's path"
   fi
   local unusable="hyperloom.host_setup not importable after install"
@@ -1197,7 +1201,7 @@ ensure_rocprof_compute() {
   elif [ "$DRY_RUN" -eq 1 ]; then
     log "would run: ${PYTHON} -m pip install -e '${REPO_ROOT}[forge-profiling]'"
   elif [ -n "${REPO_ROOT:-}" ] && [ -f "${REPO_ROOT%/}/pyproject.toml" ]; then
-    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
+    env -u PYTHONPATH "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
       || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
     # pip installs the editable distribution again for the extra, and with it a path file without the folders.
     extend_editable_path_file || warn "rocprof-compute: could not put the checkout's package folders on Python's path"
