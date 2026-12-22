@@ -308,7 +308,7 @@ def _ended(pid: int) -> bool:
     # Under a PID 1 that reaps nothing, a killed orphan stays a zombie, which `os.kill(pid, 0)` still finds.
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the open and the read
         return True
     return stat.rsplit(") ", 1)[1].startswith("Z")
 

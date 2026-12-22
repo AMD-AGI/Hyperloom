@@ -44,7 +44,7 @@ def _gone(pid: int) -> bool:
     """Whether ``pid`` has ended: there is no such process, or it ended and only waits to be reaped."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the open and the read
         return True
     return stat.rsplit(")", 1)[1].split()[0] in ("Z", "X")
 
