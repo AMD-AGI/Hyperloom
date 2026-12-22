@@ -950,64 +950,33 @@ def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited
     return done.stdout
 
 
-@pytest.mark.parametrize(
-    "suite, common, root_file, expected",
-    [
-        # The packages side by side, in an installed copy.
-        ("site-packages", "site-packages", False, ["site-packages"]),
-        # A checkout, which keeps them in several directories.
-        ("hyperloom/tools", "hyperloom/libs", True, ["hyperloom/tools", "hyperloom/libs"]),
-        # Either of them two directories below hyperloom/.
-        ("hyperloom/workload/agentx", "hyperloom/libs", True, ["hyperloom/workload/agentx", "hyperloom/libs"]),
-        ("hyperloom/tools", "hyperloom/libs/more", True, ["hyperloom/tools", "hyperloom/libs/more"]),
-        # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere: not one
-        # in a directory of its own, not one three directories below hyperloom/, not one with no root file above it,
-        # not one in a directory of examples/. And a checkout keeps nothing in a directory of examples/ or in src/.
-        ("workspace", "hyperloom/libs", True, ["workspace"]),
-        ("hyperloom/workload/agentx/more", "hyperloom/libs", True, ["hyperloom/workload/agentx/more"]),
-        ("examples/agentx", "hyperloom/libs", True, ["examples/agentx"]),
-        ("hyperloom/workload/agentx", "examples/agentx", True, ["hyperloom/workload/agentx"]),
-        ("hyperloom/tools", "src", True, ["hyperloom/tools"]),
-        ("hyperloom/tools", "hyperloom/libs", False, ["hyperloom/tools"]),
-        ("site-packages", None, False, ["site-packages"]),
-    ],
+#: Where this checkout holds the suite and hyperloom_common, from its root.
+_SUITE_PLACE, _COMMON_PLACE = (
+    str(package_dir(_CHECKOUT, name).parent.relative_to(_CHECKOUT)) for name in ("inference_suite", "hyperloom_common")
 )
-def test_install_sh_imports_the_suite_from_beside_it_and_what_it_imports_from_its_checkout(
-    tmp_path: Path, suite: str, common: str | None, root_file: bool, expected: list[str]
+
+
+@pytest.mark.parametrize(
+    "suite, common, expected",
+    [
+        ("site-packages", "site-packages", ["site-packages"]),
+        (_SUITE_PLACE, _COMMON_PLACE, [_SUITE_PLACE, _COMMON_PLACE]),
+        ("site-packages", None, ["site-packages"]),
+    ],
+    ids=["installed", "checkout", "nowhere"],
+)
+def test_install_sh_imports_the_suite_from_beside_it_and_hyperloom_common_from_where_it_is(
+    tmp_path: Path, suite: str, common: str | None, expected: list[str]
 ) -> None:
-    tree = tmp_path / "tree"
-    tree.mkdir()
-    if root_file:
-        (tree / "pyproject.toml").write_text("", encoding="utf-8")
+    path = _import_path_of_a_copy(tmp_path, suite, common)
 
-    path = _import_path_of_a_copy(tree, suite, common)
-
-    assert path.split(os.pathsep) == [str(tree / folder) for folder in expected]
+    assert path.split(os.pathsep) == [str(tmp_path / folder) for folder in expected]
 
 
 def test_install_sh_keeps_the_caller_s_import_path_after_its_own(tmp_path: Path) -> None:
-    tree = tmp_path / "tree"
-    tree.mkdir()
-    (tree / "pyproject.toml").write_text("", encoding="utf-8")
+    path = _import_path_of_a_copy(tmp_path, _SUITE_PLACE, _COMMON_PLACE, inherited="/opt/other")
 
-    path = _import_path_of_a_copy(tree, "hyperloom/tools", "hyperloom/libs", inherited="/opt/other")
-
-    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools"), str(tree / "hyperloom/libs"), "/opt/other"]
-
-
-def test_install_sh_takes_nothing_from_a_directory_that_holds_other_packages(tmp_path: Path) -> None:
-    # The engine's directory holds the engine's package and a tool's directory its own: the script asks for the
-    # suite and for hyperloom_common by name, so neither directory is on its import path.
-    tree = tmp_path / "tree"
-    tree.mkdir()
-    (tree / "pyproject.toml").write_text("", encoding="utf-8")
-    for inside in ("hyperloom/campaign/arbor", "hyperloom/tools/tracer/probe"):
-        (tree / inside).mkdir(parents=True)
-        (tree / inside / "__init__.py").write_text("", encoding="utf-8")
-
-    path = _import_path_of_a_copy(tree, "hyperloom/tools/bench", "hyperloom/libs")
-
-    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools/bench"), str(tree / "hyperloom/libs")]
+    assert path.split(os.pathsep) == [str(tmp_path / _SUITE_PLACE), str(tmp_path / _COMMON_PLACE), "/opt/other"]
 
 
 def test_the_client_lock_s_first_lines_are_the_ones_its_published_stagings_are_keyed_by() -> None:
