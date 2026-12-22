@@ -141,18 +141,18 @@ def test_a_builder_that_imports_from_other_directories_is_told_them_and_may_read
     plain = compile_policy(work, alone, laid, _environment(work))
     policy = compile_policy(work, beside, laid, _environment(work))
 
-    # With the app's packages side by side the child is run as it always was; else by the program that takes both.
-    assert alone.command(work)[-3:] == [isolated._CHILD_BOOTSTRAP, str(SOURCE_ROOT), str(work)]
-    assert beside.command(work)[-4:] == [isolated._CHILD_BOOTSTRAP_BESIDE, str(SOURCE_ROOT), str(libs), str(work)]
+    assert alone.command(work)[-2:] == [str(SOURCE_ROOT), str(work)]
+    assert beside.command(work)[-2:] == [f"{SOURCE_ROOT}{os.pathsep}{libs}", str(work)]
     assert set(policy.read_only) - set(plain.read_only) == {str(libs)}
     assert replace(policy, read_only=plain.read_only) == plain
 
 
-def test_the_program_for_several_directories_imports_the_builder_from_the_first_and_the_rest_from_the_others(
-    tmp_path: Path,
+@pytest.mark.parametrize("others", ["program", "libs"], ids=["installed", "checkout"])
+def test_the_child_imports_the_builder_from_its_source_and_the_rest_from_there_or_the_other_directories(
+    tmp_path: Path, others: str
 ) -> None:
-    # A stand-in builder that imports a module of the second directory, as the builder imports the app's others.
-    source, libs = tmp_path / "program", tmp_path / "libs"
+    # A stand-in builder that imports a module beside it or of the other directory, as the builder imports the app.
+    source, libs = tmp_path / "program", tmp_path / others
     native = source / "hyperloom" / "measure" / "runner" / "native"
     native.mkdir(parents=True)
     for package in (native, *list(native.parents)[:3]):
@@ -162,16 +162,11 @@ def test_the_program_for_several_directories_imports_the_builder_from_the_first_
         "def main(argv):\n    print(__file__, beside_the_builder.__file__, *argv, sep='\\n')\n    return 0\n",
         encoding="utf-8",
     )
-    libs.mkdir()
+    libs.mkdir(exist_ok=True)
     (libs / "beside_the_builder.py").write_text("", encoding="utf-8")
+    child = ChildInterpreter(source=source, beside=() if libs == source else (libs,))
 
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", isolated._CHILD_BOOTSTRAP_BESIDE, str(source), str(libs), "the-work"],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=tmp_path,
-    )
+    done = subprocess.run(child.command(Path("the-work")), capture_output=True, text=True, check=False, cwd=tmp_path)
 
     assert done.stdout.splitlines() == [str(native / "child.py"), str(libs / "beside_the_builder.py"), "the-work"], (
         done.stderr

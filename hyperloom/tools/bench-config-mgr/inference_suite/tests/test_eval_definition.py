@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -397,45 +396,14 @@ def test_the_eval_process_runs_the_tree_the_definition_was_read_from(staged, tmp
     assert str(Path(eval_run.__file__).resolve()) in done.stderr
 
 
-def test_a_suite_in_one_directory_with_what_it_imports_is_run_by_the_program_it_always_was(
-    staged, tmp_path, monkeypatch
+@pytest.mark.parametrize("others", ["tools", "libs"], ids=["installed", "checkout"])
+def test_the_eval_process_imports_the_suite_from_its_directory_and_the_rest_from_there_or_the_others(
+    staged, tmp_path, monkeypatch, others
 ):
-    # The suite's own directory is the first the eval process is given, and the only one where the app is in one.
+    # The suite's own directory is the first the eval process is given.
     assert eval_definition._SOURCE_ROOTS[0] == Path(eval_run.__file__).resolve().parents[2]
-    monkeypatch.setattr(eval_definition, "_SOURCE_ROOTS", (Path("/app/site-packages"),))
-    plan = _accepted(_eval_round(), staged, tmp_path)
-
-    argv = plan.invocation("/staged/lm-eval/bin/python", tmp_path / "request.json").argv
-
-    assert argv == (
-        "/staged/lm-eval/bin/python",
-        "-I",
-        "-c",
-        eval_run.EVAL_ENTRY,
-        "/app/site-packages",
-        str(tmp_path / "request.json"),
-    )
-
-
-def test_a_suite_whose_imports_are_in_other_directories_names_them_all_to_its_eval_process(
-    staged, tmp_path, monkeypatch
-):
-    monkeypatch.setattr(eval_definition, "_SOURCE_ROOTS", (Path("/app/tools"), Path("/app/libs")))
-    plan = _accepted(_eval_round(), staged, tmp_path)
-
-    argv = plan.invocation("/staged/lm-eval/bin/python", tmp_path / "request.json").argv
-
-    assert argv[:3] == ("/staged/lm-eval/bin/python", "-I", "-c")
-    assert argv[3:] == (
-        eval_run.EVAL_ENTRY_FOLDERS,
-        os.pathsep.join(["/app/tools", "/app/libs"]),
-        str(tmp_path / "request.json"),
-    )
-
-
-def test_the_program_for_several_directories_imports_from_each_the_first_first(tmp_path):
-    # A stand-in suite whose eval imports a module of the second directory, as the suite imports the app's others.
-    suite, others = tmp_path / "tools", tmp_path / "libs"
+    # A stand-in suite whose eval imports a module beside it or of the other directory, as the suite imports the app.
+    suite, libs = tmp_path / "tools", tmp_path / others
     (suite / "inference_suite" / "eval").mkdir(parents=True)
     (suite / "inference_suite" / "__init__.py").write_text("", encoding="utf-8")
     (suite / "inference_suite" / "eval" / "__init__.py").write_text("", encoding="utf-8")
@@ -444,20 +412,16 @@ def test_the_program_for_several_directories_imports_from_each_the_first_first(t
         "def main():\n    print(__file__, beside_the_suite.__file__, *sys.argv[1:], sep='\\n')\n",
         encoding="utf-8",
     )
-    others.mkdir()
-    (others / "beside_the_suite.py").write_text("", encoding="utf-8")
-    folders = os.pathsep.join([str(suite), str(others)])
+    libs.mkdir(exist_ok=True)
+    (libs / "beside_the_suite.py").write_text("", encoding="utf-8")
+    plan = _accepted(_eval_round(), staged, tmp_path)
+    monkeypatch.setattr(eval_definition, "_SOURCE_ROOTS", tuple(dict.fromkeys((suite, libs))))
 
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", eval_run.EVAL_ENTRY_FOLDERS, folders, "request.json"],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=tmp_path,
-    )
+    argv = plan.invocation(sys.executable, Path("request.json")).argv
+    done = subprocess.run(argv, capture_output=True, text=True, check=False, cwd=tmp_path)
 
     assert done.stdout.splitlines() == [
         str(suite / "inference_suite" / "eval" / "run.py"),
-        str(others / "beside_the_suite.py"),
+        str(libs / "beside_the_suite.py"),
         "request.json",
     ], done.stderr

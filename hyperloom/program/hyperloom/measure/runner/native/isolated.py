@@ -130,29 +130,19 @@ SOURCE_ROOT = Path(__file__).resolve().parents[4]
 #: where the packages are side by side.
 BESIDE_SOURCE = import_roots(Path(__file__).resolve().parents[3])[1:]
 _PROBE_TIMEOUT_SEC = 10
-#: What the child runs under ``python -I``: the builder of ``argv[1]``'s tree, refused if it resolves anywhere else.
+#: What the child runs under ``python -I``: ``argv[1]`` names the directories it imports the app from, joined as an
+#: import path is; the builder is the first one's, refused if it resolves anywhere else.
 _CHILD_BOOTSTRAP = """\
+import os
 import sys
 from pathlib import Path
-source = Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(source))
+folders = sys.argv[1].split(os.pathsep)
+source = Path(folders[0]).resolve()
+sys.path[:0] = folders
 from hyperloom.measure.runner.native import child
 if not Path(child.__file__).resolve().is_relative_to(source):
     sys.exit(f"the build child resolved the builder to {child.__file__}, not to the tree under test {source}")
 sys.exit(child.main(sys.argv[2:]))
-"""
-#: The same for a tree that keeps what the builder imports in other directories too: ``argv[2]`` names them, joined
-#: as an import path is, and they follow the builder's own.
-_CHILD_BOOTSTRAP_BESIDE = """\
-import os
-import sys
-from pathlib import Path
-source = Path(sys.argv[1]).resolve()
-sys.path[:0] = [str(source), *sys.argv[2].split(os.pathsep)]
-from hyperloom.measure.runner.native import child
-if not Path(child.__file__).resolve().is_relative_to(source):
-    sys.exit(f"the build child resolved the builder to {child.__file__}, not to the tree under test {source}")
-sys.exit(child.main(sys.argv[3:]))
 """
 _WORK = "work"
 _MARGIN_SEC = 300
@@ -317,10 +307,8 @@ class ChildInterpreter:
         Raises:
             BuildInfraError: ``nice``, or ``taskset`` where there are CPUs to pin to, is not on ``PATH``.
         """
-        program = [_CHILD_BOOTSTRAP, str(self.source)]
-        if self.beside:
-            program = [_CHILD_BOOTSTRAP_BESIDE, str(self.source), os.pathsep.join(map(str, self.beside))]
-        return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", *program, str(work)]
+        folders = os.pathsep.join(map(str, (self.source, *self.beside)))
+        return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", _CHILD_BOOTSTRAP, folders, str(work)]
 
 
 def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ: Mapping[str, str]) -> BwrapPolicy:

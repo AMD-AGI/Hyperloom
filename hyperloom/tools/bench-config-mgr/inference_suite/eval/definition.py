@@ -25,7 +25,7 @@ from inference_suite.contracts.config import SuiteConfig
 from inference_suite.contracts.launch import EvalInvocation, Launch
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import EvalDefinition, FailedStep
-from inference_suite.eval.run import EVAL_ENTRY, EVAL_ENTRY_FOLDERS, EvalRequest
+from inference_suite.eval.run import EVAL_ENTRY, EvalRequest
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.runtime.server import server_url
 
@@ -72,11 +72,8 @@ class EvalPlan:
     def invocation(self, python: str, request_file: Path) -> EvalInvocation:
         """The eval process run by ``python`` on the request written to ``request_file``: it imports the suite from
         the directory this process imports it from, and what the suite imports from where this process finds it."""
-        if len(_SOURCE_ROOTS) == 1:
-            program = (EVAL_ENTRY, str(_SOURCE_ROOTS[0]))
-        else:
-            program = (EVAL_ENTRY_FOLDERS, os.pathsep.join(map(str, _SOURCE_ROOTS)))
-        return EvalInvocation((python, "-I", "-c", *program, str(request_file)), self.digest)
+        folders = os.pathsep.join(map(str, _SOURCE_ROOTS))
+        return EvalInvocation((python, "-I", "-c", EVAL_ENTRY, folders, str(request_file)), self.digest)
 
     def write(self, layout: RunLayout, request_file: Path) -> None:
         """Write the definition into the run_dir's eval directory and the request to ``request_file``."""
