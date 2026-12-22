@@ -95,7 +95,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     that ended). The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
-    specialists that ran at once).
+    specialists that ran at once). A missing limit reads `no limit` where the peak or the OOM kills could be read, and
+    a dash otherwise.
 - **Graph**: the four roles that write the blackboard besides the branches (scheduler, gate, integrator, toolbox),
   each with what it wrote, and a node per branch. Edges are forks (dashed) and merges. A branch's node shows its
   health: stopped and why, crashed out (its specialist gave up after crashing again and again), and how many
@@ -124,7 +125,7 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
     `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
     the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
-    says why.
+    says why. The GPU line is the mean over the cards whose use could be read; a figure that could not be is a dash.
 - **Tabs**: tests, throughput, gain, tokens, decisions, judge calls (picking one fetches its prompt and reply), claims
   (live only) and artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
   directory named after its request id), a branch's tests, forks, merges, commits, decisions and files.
