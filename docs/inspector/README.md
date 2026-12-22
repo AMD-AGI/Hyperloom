@@ -152,13 +152,13 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   Live, `run.end` is `{at, recorded}` once the run ended: `recorded` is `false` when its scheduler exited without a
   stop decision or report, and `at` is then its last activity; `run.end` is `null` while the run runs (its scheduler
   included, while a test requested after its stop or report is in flight), when that cannot be told, and in replay.
-- **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
-  `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
-  or `withdrawn`; its health, as the timeline shows it; the times it was requested, measured, judged or withdrawn, and
-  when its measurement started and finished (`started_at`, `finished_at`, from its result; `null` when the result
-  does not say); and its validity and failure reason once measured. The timeline's bars are
-  `{request_id, branch, queued, start, end, health}`, where `queued` is the request and `start` and `end` the run as
-  above.
+- **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit, what it changes in
+  the recipe and what for (`change`) and state: `in_flight` (requested, not yet measured), `measured`, `judged` (with
+  the gate's `verdict`, its `gain_pct` over the parent, the conclusion and the commit it made) or `withdrawn`; its
+  health, as the timeline shows it; the times it was requested, measured, judged or withdrawn, and when its measurement
+  started and finished (`started_at`, `finished_at`, from its result; `null` when the result does not say); and its
+  validity and failure reason once measured. The timeline's bars are `{request_id, branch, queued, start, end,
+  health}`, where `queued` is the request and `start` and `end` the run as above.
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
   `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
   outside them.
@@ -276,14 +276,18 @@ the scheduler's state, the run's end and when the report was written (its close)
 the badges and how many times the container's OOM killer fired; each branch (origin, head, stop and its
 reason, crashes, stalls, and when its specialist last wrote its process or `dsh` session log); the tests by state and
 health, those in flight (said to be queued or running, which the session does not record), those the run's end left
-unfinished, and the last 12 ended (branch, kind, purpose, health, failure or withdrawal reason, conclusion); each
-commit's graded gain and merge; the last 25 decisions; the judge calls and the LLM spend by branch
-and source; the last five narrations and answers; the focus and the question. An explanation adds the item's facts:
+unfinished, and the last 12 ended (branch, kind, purpose, health, conclusion, the gate's verdict and gain over the
+parent, failure or withdrawal reason, and what it changed, the last two cut to 160 characters each); each commit's
+graded gain and merge; the last 25 decisions, a judge's with the orders the scheduler refused; the judge calls and
+the LLM spend by branch and source, in usage rows; the last five narrations and answers; the focus and the question.
+An explanation adds the item's facts, its own reason and change up to 1,500 characters each:
 
-- a test: its record, its measured rounds, the commit it made, the decisions that name it, and the files with a path
-  segment named by its request id, with up to the last 40 lines of the newest log among them;
-- a branch: its record, its forks and merges, its last tests, commits, decisions and LLM spend, and its files (a path
-  segment named by the branch) with up to the last 40 lines of the newest log, such as its specialist's `process.log`;
+- a test: its record, its measured round whole (of several, the first 400 characters each: the session's metric, the
+  completed and failed requests, TTFT and TPOT come first), the commit it made, the decisions that name it, and the
+  files with a path segment named by its request id, with up to the last 40 lines of the newest log among them;
+- a branch: its record, the focus or direction it was opened with, its forks and merges, its last tests (newest first),
+  commits, decisions and LLM spend, and its files (a path segment named by the branch) with up to the last 40 lines of
+  the newest log, such as its specialist's `process.log`;
 - a commit: its gain, merges and test, and the decisions that name it;
 - a decision: its detail, the decisions before it on the same branch, and the tests it names;
 - a judge call: its prompt, reply and error (each cut to its head and tail) and the decisions that followed it, up to

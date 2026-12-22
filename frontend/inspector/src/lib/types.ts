@@ -140,6 +140,8 @@ export interface Test {
   kind: string;
   purpose: string;
   parent_commit: string;
+  /** What it changes in the recipe, and what for. */
+  change: string;
   state: TestState;
   requested_at: number;
   /** When its measurement ran, as its result says; null before the result or when the result does not say. */
@@ -153,6 +155,9 @@ export interface Test {
   failure_class: string | null;
   failure_reason: string | null;
   health: TestHealth;
+  /** The gate's verdict and the gain over its parent in percent; null before the gate judged it. */
+  verdict: string | null;
+  gain_pct: number | null;
   conclusion: string | null;
   commit_id: string | null;
 }

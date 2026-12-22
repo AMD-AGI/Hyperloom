@@ -44,6 +44,9 @@ _LOG_LINES = 40
 _LOG_LINE = 300
 _EXCHANGE = 1_500
 _NEARBY = 10
+_ROUND = 400
+#: The figures of a round told first, with the session's metric, by the start of their names.
+_FIRST_FIGURES = ("completed_requests", "failed_requests", "request_error_rate", "ttft_", "tpot_")
 
 
 class ItemKind(str, Enum):
@@ -145,8 +148,8 @@ def _files_naming(watcher: Watcher, view: Mapping, segment: str) -> list[dict]:
 
 
 def _listing(files: list[dict], clock: float) -> list[str]:
-    lines = [f"Files ({len(files)}, newest first):"] if files else []
-    return lines + [f"  {a['path']} ({a['type']}, written {ago(a['mtime'], clock)})" for a in files[:_RELATED_FILES]]
+    lines = [f"Files ({len(files)}, newest first, with when each was written):"] if files else []
+    return lines + [f"  {a['path']} ({a['type'].value}, {ago(a['mtime'], clock)})" for a in files[:_RELATED_FILES]]
 
 
 def _newest_log(files: list[dict]) -> str | None:
@@ -171,15 +174,22 @@ def _log_tail(watcher: Watcher, path: str, room: int) -> str:
     return "\n".join([f"Last {len(kept)} lines of {path}:", *reversed(kept)])
 
 
+def _round(point: Mapping, metric: str, room: int) -> str:
+    """One measured round, its telling figures first, so that a cut drops the others."""
+    names = sorted(point["metrics"], key=lambda name: (not name.startswith((metric, *_FIRST_FIGURES)), name))
+    figures = {name: point["metrics"][name] for name in names}
+    return f"Measured round at concurrency {point['concurrency']}: {clip(figures, room)}"
+
+
 def _test(watcher: Watcher, view: Mapping, request_id: str) -> _Found:
     test = _one(view["tests"], lambda t: t["request_id"] == request_id, f"test {request_id!r}")
     clock = clock_of(view)
     lines = [
-        f"Test {request_id}: " + test_line(test, clock),
+        f"Test {request_id}: " + test_line(test, clock, _EXCHANGE),
         f"Parent commit {test['parent_commit']}; validity {test['validity']}, failure class {test['failure_class']}",
     ]
     rounds = [p for p in view["points"] if p["request_id"] == request_id]
-    lines += [f"Measured round at concurrency {p['concurrency']}: {clip(p['metrics'], 400)}" for p in rounds]
+    lines += [_round(p, _metric(view), _ROUND if len(rounds) > 1 else MAX_CHARS) for p in rounds]
     commits = view["summary"]["commits"] or []
     lines += ["It made " + commit_line(c, _metric(view)) for c in commits if c["request_id"] == request_id]
     files = _files_naming(watcher, view, request_id)
@@ -187,23 +197,29 @@ def _test(watcher: Watcher, view: Mapping, request_id: str) -> _Found:
     return _Found(f"test {short(request_id)}", "\n".join(lines), _newest_log(files))
 
 
+def _opened_for(decisions: list[Mapping]) -> list[str]:
+    """What a branch was opened to try, from the one of its *decisions* that started it, which alone gives its K."""
+    started = next((d["detail"] for d in decisions if "k" in d["detail"]), {})
+    return [f"Its {key}: {clip(started[key], _EXCHANGE)}" for key in ("focus", "direction") if started.get(key)]
+
+
 def _branch(watcher: Watcher, view: Mapping, name: str) -> _Found:
     branch = _one(view["graph"]["branches"], lambda b: b["branch"] == name, f"branch {name!r}")
     clock = clock_of(view)
-    lines = [branch_line(branch, clock)]
+    decisions = [d for d in view["streams"]["decision"] if d["branch"] == name]
+    lines = [branch_line(branch, clock, _EXCHANGE), *_opened_for(decisions)]
     lines += [
         f"{edge['kind']} {edge['source']} -> {edge['target']} at {short(edge['commit'])}, {ago(edge['at'], clock)}"
         for edge in view["graph"]["edges"]
         if name in (edge["source"], edge["target"])
     ]
     tests = [t for t in view["tests"] if t["branch"] == name]
-    lines += [f"Its tests ({len(tests)}, newest {min(len(tests), _NEARBY)}):"] if tests else []
-    lines += ["  " + test_line(t, clock) for t in tests[-_NEARBY:]]
+    lines += [f"Its tests ({len(tests)}, the last {min(len(tests), _NEARBY)}, newest first):"] if tests else []
+    lines += ["  " + test_line(t, clock) for t in reversed(tests[-_NEARBY:])]
     lines += [commit_line(c, _metric(view)) for c in view["summary"]["commits"] or [] if c["branch"] == name]
-    decisions = [d for d in view["streams"]["decision"] if d["branch"] == name][-_NEARBY:]
-    lines += ["Decisions about it:", *("  " + decision_line(d, clock) for d in decisions)] if decisions else []
+    lines += ["Its decisions:", *("  " + decision_line(d, clock) for d in decisions[-_NEARBY:])] if decisions else []
     lines += [
-        f"LLM {u['source']}: ${u['cost_usd']:.2f} over {u['rows']} calls" for u in view["usage"] if u["branch"] == name
+        f"LLM {u['source']}: ${u['cost_usd']:.2f}, {u['rows']} usage rows" for u in view["usage"] if u["branch"] == name
     ]
     files = _files_naming(watcher, view, name)
     return _Found(f"branch {name}", "\n".join(lines + _listing(files, clock)), _newest_log(files))
@@ -217,7 +233,7 @@ def _commit(watcher: Watcher, view: Mapping, commit_id: str) -> _Found:
         f"{commit['fixes_correctness']}, foundation fix {commit['foundation_fix']}"
     )
     if commit["last_merge"] is not None:
-        lines.append("Last merge: " + clip(commit["last_merge"], 400))
+        lines.append("Last merge: " + clip(commit["last_merge"], _EXCHANGE))
     clock = clock_of(view)
     lines += ["Its test: " + test_line(t, clock) for t in view["tests"] if t["request_id"] == commit["request_id"]]
     return _Found(f"commit {short(commit_id)}", "\n".join(lines + _decisions_naming(view, commit_id)))
@@ -228,9 +244,9 @@ def _decision(watcher: Watcher, view: Mapping, number: str) -> _Found:
     if index >= len(decisions):
         raise ItemNotFound(f"no decision {index} at the clock")
     decision, clock = decisions[index], clock_of(view)
-    lines = [f"Decision at {ymd_hms(decision['at'])} UTC: " + decision_line(decision, clock)]
+    lines = [f"Decision at {ymd_hms(decision['at'])} UTC: " + decision_line(decision, clock, _EXCHANGE)]
     lines.append("Detail: " + clip(decision["detail"], _EXCHANGE))
-    same = [d for d in decisions[max(0, index - _NEARBY) : index] if d["branch"] == decision["branch"]]
+    same = [d for d in decisions[:index] if d["branch"] == decision["branch"]][-_NEARBY:]
     lines += ["Decisions before it, same branch:", *("  " + decision_line(d, clock) for d in same)] if same else []
     named = [t for t in view["tests"] if _holds(decision["detail"], t["request_id"])]
     lines += ["A test it names: " + test_line(t, clock) for t in named]

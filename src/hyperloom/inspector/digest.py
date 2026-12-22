@@ -60,23 +60,25 @@ def clock_of(view: Mapping) -> float:
     return float(view["clock"]["now"])
 
 
-def test_line(test: Mapping, clock: float) -> str:
-    """One test: where it ran, what it was for, how it went and when."""
+def test_line(test: Mapping, clock: float, room: int = 160) -> str:
+    """One test: where it ran, what it was for, how it went and when, then why and what it changed, each in *room*."""
     end = test["measured_at"] or test["withdrawn_at"]
     line = f"test {short(test['request_id'])} on {test['branch']} ({test['kind']}, {test['purpose']}): {test['state']}"
     line += _HEALTH.get(test["health"], f", {test['health']}")
     line += f", requested {ago(test['requested_at'], clock)}" + (f", ended {ago(end, clock)}" if end else "")
     if test["conclusion"]:
         line += f", concluded {test['conclusion']}" + (f" as {short(test['commit_id'])}" if test["commit_id"] else "")
+    if test["verdict"]:
+        line += f", {test['verdict']} at {test['gain_pct']:+.2f}% over its parent"
     why = test["failure_reason"] or test["withdrawal_reason"]
-    return line + (f": {clip(why, 160)}" if why else "")
+    return line + (f": {clip(why, room)}" if why else "") + f"; its change: {clip(test['change'], room)}"
 
 
-def branch_line(branch: Mapping, clock: float) -> str:
+def branch_line(branch: Mapping, clock: float, room: int = 120) -> str:
     line = f"branch {branch['branch']} ({branch['origin']}, opened {ago(branch['opened_at'], clock)})"
     line += f", head {short(branch['head_commit'])}"
     if branch["stopped_at"] is not None:
-        line += f", stopped {ago(branch['stopped_at'], clock)}: {clip(branch['stop_reason'] or '', 120)}"
+        line += f", stopped {ago(branch['stopped_at'], clock)}: {clip(branch['stop_reason'] or '', room)}"
     if branch["crashed_out"]:
         line += ", its specialist gave up after crashing again and again"
     if branch["probations"]:
@@ -95,9 +97,11 @@ def commit_line(commit: Mapping, metric: str) -> str:
     return line + (f", last merge {merge['outcome']}: {clip(merge['reason'], 120)}" if merge else ", not merged")
 
 
-def decision_line(decision: Mapping, clock: float) -> str:
+def decision_line(decision: Mapping, clock: float, room: int = 200) -> str:
     where = f" [{decision['branch']}]" if decision["branch"] else ""
-    return f"{ago(decision['at'], clock)} {decision['kind']}{where}: {clip(decision['reason'], 200)}"
+    line = f"{ago(decision['at'], clock)} {decision['kind']}{where}: {clip(decision['reason'], room)}"
+    held = decision["detail"].get("held")
+    return line + (f"; orders refused, by branch: {clip(held, room)}" if held else "")
 
 
 def _run(view: Mapping) -> list[str]:
@@ -137,7 +141,7 @@ def _state(view: Mapping) -> list[str]:
             f"{summary['held_card_hours']:.2f} held card hours"
         )
     if gain is not None and gain["baseline"] is not None:
-        lines.append(f"Baseline {gain['metric']} {gain['baseline']:.1f}")
+        lines.append(f"Baseline {gain['metric']} {gain['baseline']:.6g}")
     lines += [f"Badge ({badge['level']}): {badge['text']}" for badge in view["badges"]]
     container = view["agent_resources"]["container"]
     if container is not None and container["oom_kill"]:
@@ -179,7 +183,7 @@ def _judge_and_spend(view: Mapping) -> list[str]:
         who = usage["branch"] or "the scheduler"
         tokens = usage["tokens"]
         lines.append(
-            f"LLM {usage['source']} for {who}: ${usage['cost_usd']:.2f} over {usage['rows']} calls "
+            f"LLM {usage['source']} for {who}: ${usage['cost_usd']:.2f} over {usage['rows']} usage rows "
             f"({usage['unpriced_rows']} unpriced), {tokens['input']} input, {tokens['output']} output, "
             f"{tokens['cache_read']} cache-read tokens"
         )

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import json
 import re
 from collections.abc import Callable
@@ -10,11 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inspector import explain
+from hyperloom.blackboard.tests.factories import FakeClock, delta, intent, result
+from hyperloom.blackboard.tests.sessions import METRIC, Writers
+from hyperloom.contracts.measurement import RoundValue
+from hyperloom.inspector import digest, explain
 from hyperloom.inspector.digest import clock_of, decision_line
 from hyperloom.inspector.explain import ItemKind, ItemNotFound, ItemRef
 from hyperloom.inspector.redact import MASK
 from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.tests.test_session import _in_flight
 from hyperloom.inspector.tests.test_watcher import _live, _replay_at
 from hyperloom.session.layout import SessionLayout
 
@@ -153,3 +159,89 @@ def test_a_judge_call_s_decisions_start_at_its_own_stamp_and_end_before_the_next
     found = explain.facts(watcher, view, ItemRef(ItemKind.JUDGE_CALL, "0")).text
 
     assert "stamped with this call" in found and "stamped with the next call" not in found
+
+
+# The names of the figures in one fixed-length round's report of a real run with GPU power sampled.
+REPORTED = """completed_requests conc duration_seconds e2el_mean_ms e2el_p99_ms ep failed_requests gpu_energy_j gpu_power_avg_w
+gpu_power_max_w gpu_power_p75_w gpu_power_p90_w gpu_power_total_w joules_per_input_token joules_per_output_token
+joules_per_successful_query joules_per_total_token power_valid request_throughput requested_requests total_input_tokens
+total_output_tokens total_token_throughput tp tpot_mean_ms tpot_p50_ms tpot_p90_ms tpot_p99_ms ttft_mean_ms ttft_p50_ms
+ttft_p90_ms ttft_p99_ms""".split()
+LONG_REASON = "the server did not start: " + "one more cause, " * 20 + "and this is the last"
+
+
+def _decided(kind: str, branch: str, reason: str, **detail) -> dict:
+    return {"at": 1.0, "kind": kind, "branch": branch, "reason": reason, "detail": detail}
+
+
+def _explained(session: Path, kind: ItemKind, item_id: str, decisions: list[dict] | None = None) -> str:
+    watcher = _live(session)
+    view = watcher.snapshot()
+    view["streams"]["decision"] = decisions or []
+    return explain.facts(watcher, view, ItemRef(kind, item_id)).text
+
+
+def _measured(session: Path, request_id: str, *concurrencies: int) -> None:
+    figures = dict.fromkeys([METRIC, *REPORTED], 1234.567890123)
+    rounds = tuple(RoundValue("measure", conc, figures) for conc in concurrencies)
+    outcome = dataclasses.replace(result(request_id), rounds=rounds)
+    clock = FakeClock()
+    change = delta(f"--max-num-seqs {len(concurrencies)} --api-key {SHAPELESS_KEY}")
+    measure = Writers(SessionLayout(session).blackboard, clock).measure
+    asyncio.run(measure("s2", request_id, intent("s2", "c0", "sampler", request_id), change, outcome))
+
+
+def test_a_regressed_test_and_its_branch_are_told_with_the_change_the_verdict_and_the_gain(tmp_path, ran_session):
+    session = _in_flight(tmp_path, ran_session)
+    opened = [
+        _decided("open", "s2", "open branch started", start_commit="c0", k=2, focus="the KV reads", direction="try fp8")
+    ]
+
+    test, branch = _explained(session, ItemKind.TEST, "r2"), _explained(session, ItemKind.BRANCH, "s2", opened)
+
+    for told in (test, branch):
+        assert (
+            "concluded recorded_only, regressed at -2.00% over its parent; its change: add args --block-size 32" in told
+        )
+    assert "Its focus: the KV reads" in branch and "Its direction: try fp8" in branch
+    assert branch.index("test r5 ") < branch.index("test r3 ") < branch.index("test r2 ")
+
+
+def test_a_single_round_is_told_whole_and_each_of_several_starts_with_its_telling_figures(tmp_path, ran_session):
+    session = _in_flight(tmp_path, ran_session)
+    _measured(session, "r7", 8)
+    _measured(session, "r8", 8, 16)
+
+    single, several = _explained(session, ItemKind.TEST, "r7"), _explained(session, ItemKind.TEST, "r8")
+
+    assert [name for name in [METRIC, *REPORTED] if f'"{name}":' not in single] == []
+    rounds = [line for line in several.splitlines() if line.startswith("Measured round")]
+    telling = [METRIC, "completed_requests", "failed_requests", "ttft_p50_ms", "tpot_p50_ms"]
+    assert len(rounds) == 2 and [name for name in telling for line in rounds if f'"{name}":' not in line] == []
+    assert "--max-num-seqs 1" in single and SHAPELESS_KEY not in single
+
+
+def test_an_item_s_own_reason_is_told_whole_and_a_decision_with_its_branch_s_earlier_ones(tmp_path, ran_session):
+    session = _in_flight(tmp_path, ran_session)
+    others = [_decided("set_k", "s1", f"other {i}") for i in range(12)]
+    decisions = [_decided("open", "s2", "open branch started", k=2), *others, _decided("stop", "s2", LONG_REASON)]
+
+    found = _explained(session, ItemKind.DECISION, str(len(decisions) - 1), decisions)
+
+    assert LONG_REASON in found and "open [s2]: open branch started" in found and "other 1" not in found
+
+
+def test_a_judge_s_row_names_the_orders_the_scheduler_refused():
+    row = _decided("judge", "", "applied", held={"b01": "grace"})
+
+    assert decision_line(row, 1.0) == '0s ago judge: applied; orders refused, by branch: {"b01":"grace"}'
+    assert "refused" not in decision_line({**row, "detail": {"held": {}}}, 1.0)
+
+
+def test_the_digest_prints_a_small_baseline_and_counts_usage_rows(tmp_path, ran_session):
+    view = _live(_in_flight(tmp_path, ran_session)).snapshot()
+    view["gain"]["baseline"] = 0.043211
+
+    text = digest.build(view)
+
+    assert f"Baseline {METRIC} 0.043211\n" in text and "LLM specialist for s1: $1.25 over 1 usage rows" in text

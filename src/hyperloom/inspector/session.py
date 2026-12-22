@@ -22,7 +22,9 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom.blackboard import LocalBlackboard
+from hyperloom.blackboard.changes import describe_change
 from hyperloom.blackboard.knowledge.breakdown import agent_resources
+from hyperloom.blackboard.knowledge.lessons import direction
 from hyperloom.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
 from hyperloom.blackboard.local.segments import SEGMENT_SUFFIX
 from hyperloom.contracts.blackboard import Role, Writer
@@ -147,7 +149,8 @@ class TestHealth(str, Enum):
 class TestEntry:
     """One test as the page lists it. ``started_at`` and ``finished_at`` are when its measurement ran, as its result
     says (``None`` before the result, or when the result does not say); nothing the session records tells when a test
-    in flight left the queue."""
+    in flight left the queue. ``change`` is what it changes in the recipe, then what for: a list cuts the end.
+    ``verdict`` and ``gain_pct``, the gain over its parent, are the gate's (``None`` before it judged the test)."""
 
     __test__ = False
 
@@ -156,6 +159,7 @@ class TestEntry:
     kind: str
     purpose: str
     parent_commit: str
+    change: str
     state: RequestState
     requested_at: float
     started_at: float | None
@@ -168,18 +172,21 @@ class TestEntry:
     failure_class: str | None
     failure_reason: str | None
     health: TestHealth
+    verdict: str | None
+    gain_pct: float | None
     conclusion: str | None
     commit_id: str | None
 
     @classmethod
-    def of(cls, record: TestRecord) -> TestEntry:
-        request, result = record.request, record.result
+    def of(cls, record: TestRecord, snapshot: BlackboardSnapshot) -> TestEntry:
+        request, result, judgement = record.request, record.result, record.judgement
         return cls(
             request_id=record.request_id,
             branch=request.branch_id,
             kind=request.kind.value,
             purpose=request.purpose.value,
             parent_commit=request.parent_commit,
+            change=f"{describe_change(request.delta)}, for {direction(record, snapshot)}",
             state=RequestState.of(record),
             requested_at=record.requested_at,
             started_at=None if result is None else result.started_at,
@@ -192,6 +199,8 @@ class TestEntry:
             failure_class=None if result is None or result.failure_class is None else result.failure_class.value,
             failure_reason=None if result is None else result.failure_reason,
             health=TestHealth.of(record),
+            verdict=None if judgement is None else judgement.verdict.value,
+            gain_pct=None if judgement is None else judgement.gain_pct,
             conclusion=None if record.conclusion is None else record.conclusion.value,
             commit_id=record.commit_id,
         )
@@ -394,7 +403,7 @@ class BoardView:
     ) -> BoardView:
         return cls(
             at=snapshot.taken_at,
-            tests=tuple(TestEntry.of(record) for record in snapshot.records),
+            tests=tuple(TestEntry.of(record, snapshot) for record in snapshot.records),
             claims=claims,
             branches=tuple(BranchEntry.of(node, last_output) for node in snapshot.lineage.branches),
             edges=branch_edges(snapshot.lineage, snapshot.committed),
