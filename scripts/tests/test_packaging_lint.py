@@ -20,14 +20,14 @@ from hyperloom_common.checkout import checkout_root, package_dir, package_roots
 # Directory names whose contents never ship.
 _TEST_DIR_NAMES = frozenset({"tests", "test", "testing"})
 
-# Files in a folder of packages that intentionally stay out of the wheel, each by its path below that folder.
+# Files in a folder of ``_asset_roots`` that intentionally stay out of the wheel, each by its path below that folder.
 _UNPACKAGED_ASSETS = (
     # Developer-only tooling, meaningless in an installed package.
     "**/.gitignore",
     # The gemm-tune subpackage's own docs describe the source tree (how to run the tuner from a checkout), not the
     # installed package.
     "kernelforge/workflows/gemm_tune/*.md",
-    # The page of a folder of packages itself (hyperloom/libs/README.md): it says what the folder holds and is in
+    # The page of such a folder itself (hyperloom/libs/README.md): it says what the folder holds and is in
     # no package. The pattern matches a path of one part only, so no file inside a package is exempt by it.
     "README.md",
 )
@@ -56,6 +56,12 @@ def _roots() -> tuple[Path, ...]:
     """The folders this checkout holds its packages in, each relative to the checkout's root."""
     assert _REPO_ROOT is not None
     return tuple(root.relative_to(_REPO_ROOT) for root in package_roots(_REPO_ROOT))
+
+
+def _asset_roots() -> tuple[Path, ...]:
+    """The folders whose files a declaration must ship: :func:`_roots`, and the packaged skills' folder, which is in no
+    package."""
+    return (*_roots(), Path("hyperloom/skills"))
 
 
 def _in_packages(dotted: str) -> Path | None:
@@ -180,7 +186,7 @@ def _shipped_by_glob() -> Callable[[Path, str], bool]:
 
 
 def _declared_asset_paths() -> set[str]:
-    """Every non-Python file some declaration ships, by its path below the folder of packages it is in."""
+    """Every non-Python file some declaration ships, by its path below the folder of :func:`_asset_roots` it is in."""
     assert _REPO_ROOT is not None
     cfg = _pyproject()["tool"]["setuptools"]
     ships = _shipped_by_glob()
@@ -196,20 +202,20 @@ def _declared_asset_paths() -> set[str]:
                 for match in folder.glob(pattern)
                 if ships(match.relative_to(folder), pattern)
             )
-    # data-files sources are repo-relative; only the ones in a folder of packages matter here.
+    # data-files sources are repo-relative; only the ones in a folder of _asset_roots matter here.
     for sources in cfg["data-files"].values():
         for source in sources:
             declared.update(
-                str(Path(source).relative_to(root)) for root in _roots() if Path(source).is_relative_to(root)
+                str(Path(source).relative_to(root)) for root in _asset_roots() if Path(source).is_relative_to(root)
             )
     return declared
 
 
 def _tracked_package_assets() -> list[str]:
-    """Git-tracked non-Python files in the folders of packages, excluding test trees: each by its path below its
-    folder of packages."""
+    """Git-tracked non-Python files in the folders of :func:`_asset_roots`, excluding test trees: each by its path
+    below its folder."""
     assert _REPO_ROOT is not None
-    roots = _roots()
+    roots = _asset_roots()
     if shutil.which("git") is None:
         pytest.skip("git is not installed: the tracked assets cannot be listed")
     if not (_REPO_ROOT / ".git").exists():
@@ -238,7 +244,7 @@ def test_no_undeclared_assets_under_src():
         if asset not in declared and not any(fnmatchcase(asset, pattern) for pattern in _UNPACKAGED_ASSETS)
     ]
     assert not orphans, (
-        "assets in the folders of packages that no package-data or data-files entry ships; declare them "
+        "assets in the folders of packages or of the skills that no package-data or data-files entry ships; declare them "
         f"or add a justified entry to _UNPACKAGED_ASSETS: {orphans}"
     )
 
