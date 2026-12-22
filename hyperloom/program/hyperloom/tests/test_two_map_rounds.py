@@ -7,6 +7,7 @@ session maps once and its roster says nothing of rounds."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -15,12 +16,26 @@ import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import OpShares
-from hyperloom.scheduling import lifecycle
+from hyperloom.scheduling import lifecycle, review
+from hyperloom.scheduling.agent_plans import DOSSIER_KEPT, GENERATED_MAP
 from hyperloom.scheduling.map_rounds import ROUND_OPENED
+from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
+from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
 from hyperloom.specialist.runtime import SessionFinished
-from hyperloom.tests.test_skeleton import SETTINGS, Stage, _decisions, _origins, _stage, _two_component_agents
+from hyperloom.tests.test_skeleton import (
+    MAPPED,
+    SETTINGS,
+    DossierOutcome,
+    DossierStart,
+    Stage,
+    _decisions,
+    _origins,
+    _review_steps,
+    _stage,
+    _two_component_agents,
+)
 
 AGENTS = ("/agents/component", "/agents/component")
 #: How long each agent of the first round runs before its run ends of itself, in virtual seconds.
@@ -86,3 +101,76 @@ async def test_the_same_session_given_one_map_round_maps_once(tmp_path: Path, mo
     assert sorted(stage.sessions.mapping) == ["b01"] and _shares(stage) == ["b02", "b03"]
     assert not [row for row in _decisions(stage) if row["reason"] == ROUND_OPENED]
     assert "map_rounds" not in json.loads(stage.layout.roster.read_text())
+
+
+async def _decides(stage: Stage, run: asyncio.Future[SessionOutcome], answers: tuple[bool, ...]) -> int:
+    """Decide as a person on each review the session asks for while ``run`` goes on, with ``answers`` in turn, an
+    approval for ``True``; how many reviews were decided."""
+
+    decided, seen = 0, None
+    while not run.done() and decided < len(answers):
+        state = review.load(stage.layout.review)
+        asked = None if state is None else (state["map"], state["requested_at_iso"])
+        if state is not None and state["status"] == review.PENDING and asked != seen:
+            assert review.decide(stage.layout.review, answers[decided], "reviewer", "read it", stage.time.now()) == []
+            decided, seen = decided + 1, asked
+        await stage.time.sleep(5.0)
+    return decided
+
+
+def _asked_about(stage: Stage) -> list[str]:
+    """The map of each review the session asked for, in order."""
+
+    return [str(row["detail"]["map"]) for row in _decisions(stage) if row["reason"] == REVIEW_REQUESTED]
+
+
+async def test_a_round_whose_map_was_rejected_leaves_the_next_round_a_pass_and_a_review_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _session(tmp_path, monkeypatch, rounds=2)
+    stage.settings = replace(stage.settings, review_gate=True)
+    made: list[Path] = []
+
+    async def a_pass(_start: DossierStart) -> DossierOutcome:
+        home = tmp_path / f"pass-{len(made) + 1}"
+        (home / "dossier").mkdir(parents=True)
+        made.append(home / "directions.json")
+        made[-1].write_text(json.dumps({"directions": [{"id": f"m-{len(made)}"}]}))
+        return DossierOutcome(made[-1], home / "dossier", MAPPED)
+
+    stage.dossier_pass = a_pass
+    run = asyncio.ensure_future(stage.run())
+
+    decided = await _decides(stage, run, (False, True))
+
+    assert (await run).stop_reason is SessionStopReason.TIME_EXHAUSTED
+    assert len(made) == 2, "the second round runs a pass of its own: it reads no other round's record"
+    assert not [row for row in _decisions(stage) if row["reason"] == DOSSIER_KEPT]
+    assert decided == 2 and _asked_about(stage) == [str(path) for path in made]
+    assert _review_steps(stage) == [REVIEW_REQUESTED, REVIEW_REJECTED, REVIEW_REQUESTED, REVIEW_APPROVED]
+    assert len(_shares(stage)) == 2, "the second round's shares open on the map a person approved for it"
+
+
+async def test_each_round_generates_its_map_at_a_place_of_its_own_and_asks_for_its_own_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _session(tmp_path, monkeypatch, rounds=2)
+    stage.settings = replace(stage.settings, review_gate=True, agent_dossier_minutes=0.0)
+    written: list[Path] = []
+
+    async def generate(_checkout: Path, _shares: OpShares | None, _source: str, work_dir: Path) -> Path:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        written.append(work_dir / GENERATED_MAP)
+        written[-1].write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}))
+        return written[-1]
+
+    monkeypatch.setattr(lifecycle, "generated_map", generate)
+    run = asyncio.ensure_future(stage.run())
+
+    decided = await _decides(stage, run, (False, True))
+
+    assert (await run).stop_reason is SessionStopReason.TIME_EXHAUSTED
+    assert len(set(written)) == 2, "one round's map is not written over another's"
+    assert decided == 2 and _asked_about(stage) == [str(path) for path in dict.fromkeys(written)]
+    assert _review_steps(stage) == [REVIEW_REQUESTED, REVIEW_REJECTED, REVIEW_REQUESTED, REVIEW_APPROVED]
+    assert len(_shares(stage)) == 2

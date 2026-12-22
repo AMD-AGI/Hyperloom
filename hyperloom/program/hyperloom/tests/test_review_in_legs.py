@@ -8,6 +8,7 @@ the session read when it first took the decision."""
 
 from __future__ import annotations
 
+import functools
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -19,8 +20,12 @@ from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_AWAITED, REVIEW_
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
+from hyperloom.session.peers import Peers
+from hyperloom.specialist.warm_start import WarmStart
+from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_session_in_legs import BUDGET, GRACE, _flow, _leg, _phase_rows
 from hyperloom.tests.test_skeleton import SETTINGS, Stage, _review_steps, _stage, _two_component_agents
+from hyperloom.tests.test_warm_take_up import LEFT, Asked, _agent_branches
 
 PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
 CLOSE, RESUME = "close", "resume"
@@ -138,3 +143,49 @@ async def test_a_decision_stands_at_every_take_up_until_the_map_changes(
 
     assert _awaits_review(asked_again)
     assert _review_steps(other)[-2:] == [REVIEW_REQUESTED, REVIEW_AWAITED]
+
+
+async def _one_agent_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split_maps: list[str]
+) -> tuple[Stage, Path]:
+    """A session of two component agents on a given map that a person approved, stopped in EXPLORE after both
+    agents' branches opened, and about to be taken up by a run in which the second agent goes on from its branch
+    and the first has nothing to go on from, so it opens anew on its share of the map."""
+
+    warm = Asked(None)
+    monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
+    stage, given = _reviewed(tmp_path, monkeypatch, split_maps)
+    assert _awaits_review((await _leg(stage, LEG_END))[1])
+    _decide(stage, approve=True)
+    _, first = await _leg(stage, stage.time.now() + 900.0, taken_up=True)  # reads the decision, opens both, hands over
+    assert first.stop_reason is SessionStopReason.LEG_TIME_EXHAUSTED and split_maps == [str(given)]
+    warm.gives = [WarmStart((None, LEFT), (None, None), ("", "b02"))]
+    return stage, given
+
+
+async def test_a_given_map_edited_after_its_review_is_asked_about_again_before_an_agent_opens_anew_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    split_maps: list[str] = []
+    stage, given = await _one_agent_goes_on(tmp_path, monkeypatch, split_maps)
+    given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-unseen"}]}))
+
+    resumed, again = await _leg(stage, LEG_END + 7200.0, taken_up=True)
+
+    assert _awaits_review(again), "the map is not the one that was approved: a person is asked before it is split"
+    assert _review_steps(stage)[-2:] == [REVIEW_REQUESTED, REVIEW_AWAITED]
+    assert split_maps == [str(given)], "nothing was split from the edited map"
+    assert _agent_branches(resumed) == ["b01", "b02"], "and no agent opened on a share of it"
+
+
+async def test_a_given_map_left_as_it_was_reviewed_is_split_for_an_agent_opened_anew_with_no_second_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    split_maps: list[str] = []
+    stage, given = await _one_agent_goes_on(tmp_path, monkeypatch, split_maps)
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0 and split_maps == [str(given), str(given)]
+    assert _review_steps(stage).count(REVIEW_REQUESTED) == 1, "the decision stands: it is read, and nothing is asked"
+    assert sorted(resumed.sessions.plans.values()) == ["/shares/share-1.json", LEFT]
