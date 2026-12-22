@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import textwrap
 import venv
@@ -115,8 +116,8 @@ class Install:
         assert asked.returncode == 0, asked.stderr
         return asked.stdout.strip()
 
-    def step(self, *, check_only: int = 0) -> subprocess.CompletedProcess[str]:
-        """``ensure_inference_optimizer`` for a checkout, as install.sh has it."""
+    def step(self, *, check_only: int = 0, root: Path | None = None) -> subprocess.CompletedProcess[str]:
+        """``ensure_inference_optimizer`` for a checkout (this one, or the one at ``root``), as install.sh has it."""
         script = self._tmp / "step.sh"
         script.write_text(
             textwrap.dedent(
@@ -127,7 +128,7 @@ class Install:
                 die() {{ printf 'die: %s\\n' "$*" >&2; exit 1; }}
                 _check_kernelforge_ready() {{ :; }}
                 HYPERLOOM_PACKAGED_INSTALL=0 DRY_RUN=0 CHECK_ONLY={check_only} PIP_EXTRA=()
-                REPO_ROOT={str(self.root)!r} PYTHON={str(self._wrapper)!r}
+                REPO_ROOT={str(root or self.root)!r} PYTHON={str(self._wrapper)!r}
                 """
             )
             + _function("extend_editable_path_file")
@@ -205,6 +206,19 @@ def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lack
     )
     assert len(several_folders.path_lines()) == 1
     assert not several_folders.pip_log.exists()
+
+
+def test_another_checkout_is_told_that_the_package_installed_is_not_its_own(several_folders: Install) -> None:
+    assert several_folders.step().returncode == 0
+    assert several_folders.step(check_only=1).returncode == 0
+    other = several_folders.root.parent / "another clone"
+    shutil.copytree(several_folders.root, other)
+
+    done = several_folders.step(check_only=1, root=other)
+
+    assert done.returncode == 1
+    installed = several_folders.places["hyperloom"] / "__init__.py"
+    assert f"`import hyperloom` gives {installed}, which is not the package of {other}." in done.stderr
 
 
 def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> None:

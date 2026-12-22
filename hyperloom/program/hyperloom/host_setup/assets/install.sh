@@ -795,9 +795,11 @@ PY
   fi
   # Asked with the checkout's root first on the path, as a process started there has it, and of the package itself:
   # the checkout's folder hyperloom/ is imported in the package's place when it is found first, and that passes an
-  # import of a subpackage. A folder has no file.
+  # import of a subpackage. A folder has no file. A package that has one may still be another checkout's, or a copy
+  # installed earlier, and everything that follows would run that code.
   "$PYTHON" - "$REPO_ROOT" <<'PY' || die "$unusable"
 import sys
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import hyperloom
@@ -808,6 +810,9 @@ if getattr(hyperloom, "__file__", None) is None:
         f"{', '.join(dict.fromkeys(hyperloom.__path__))}, which is no package: the packages' folders are not on "
         "Python's path. `pip install -e` alone does not put them there."
     )
+own = [found.resolve() for found in Path(sys.argv[1]).glob("hyperloom/*/hyperloom/__init__.py")]
+if Path(hyperloom.__file__).resolve() not in own:
+    raise SystemExit(f"`import hyperloom` gives {hyperloom.__file__}, which is not the package of {sys.argv[1]}.")
 import hyperloom.host_setup  # noqa: F401
 PY
   if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
