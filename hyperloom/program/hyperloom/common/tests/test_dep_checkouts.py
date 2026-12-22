@@ -61,10 +61,9 @@ def _module_in(package: Path) -> str:
     return str(module)
 
 
-@pytest.mark.parametrize("folder", ["src", "hyperloom/program"])
-def test_the_root_of_a_checkout_is_found_wherever_the_package_sits_in_it(tmp_path, monkeypatch, folder):
+def test_the_root_of_a_checkout_is_found_from_where_the_package_sits_in_it(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
-    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(checkout / folder / "hyperloom"))
+    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(checkout / "hyperloom" / "program" / "hyperloom"))
     (checkout / "pyproject.toml").write_text("", encoding="utf-8")
     assert dep_checkouts.repo_root() == checkout
 

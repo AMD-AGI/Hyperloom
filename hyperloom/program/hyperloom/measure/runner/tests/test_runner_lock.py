@@ -36,7 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
 _ROOT = checkout_root()
 _SUITE = package_dir(_ROOT, "inference_suite") if _ROOT else None
 #: The folder of the locks, as a path in the checkout: the suite's own directory, where the runner reads its lock.
-_LOCK_DIR = _SUITE.relative_to(_ROOT) if _SUITE else Path("src", "inference_suite")
+_LOCK_DIR = _SUITE.relative_to(_ROOT) if _SUITE else Path("inference_suite")
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.

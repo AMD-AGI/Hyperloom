@@ -953,24 +953,21 @@ def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited
 @pytest.mark.parametrize(
     "suite, common, root_file, expected",
     [
-        # The packages side by side: a checkout that keeps them in one directory, and an installed copy.
-        ("src", "src", True, ["src"]),
+        # The packages side by side, in an installed copy.
         ("site-packages", "site-packages", False, ["site-packages"]),
-        # A checkout that keeps them in several directories, and one between the two layouts.
+        # A checkout, which keeps them in several directories.
         ("hyperloom/tools", "hyperloom/libs", True, ["hyperloom/tools", "hyperloom/libs"]),
-        ("hyperloom/tools", "src", True, ["hyperloom/tools", "src"]),
-        ("src", "hyperloom/libs", True, ["src", "hyperloom/libs"]),
         # Either of them two directories below hyperloom/.
         ("hyperloom/workload/agentx", "hyperloom/libs", True, ["hyperloom/workload/agentx", "hyperloom/libs"]),
-        ("hyperloom/workload/agentx", "src", True, ["hyperloom/workload/agentx", "src"]),
         ("hyperloom/tools", "hyperloom/libs/more", True, ["hyperloom/tools", "hyperloom/libs/more"]),
         # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere: not one
         # in a directory of its own, not one three directories below hyperloom/, not one with no root file above it,
-        # not one in a directory of examples/. And a checkout keeps nothing in a directory of examples/.
-        ("workspace", "src", True, ["workspace"]),
+        # not one in a directory of examples/. And a checkout keeps nothing in a directory of examples/ or in src/.
+        ("workspace", "hyperloom/libs", True, ["workspace"]),
         ("hyperloom/workload/agentx/more", "hyperloom/libs", True, ["hyperloom/workload/agentx/more"]),
         ("examples/agentx", "hyperloom/libs", True, ["examples/agentx"]),
         ("hyperloom/workload/agentx", "examples/agentx", True, ["hyperloom/workload/agentx"]),
+        ("hyperloom/tools", "src", True, ["hyperloom/tools"]),
         ("hyperloom/tools", "hyperloom/libs", False, ["hyperloom/tools"]),
         ("site-packages", None, False, ["site-packages"]),
     ],

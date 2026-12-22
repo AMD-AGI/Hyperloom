@@ -725,8 +725,7 @@ fi
 # package with no file and none of the real one's contents. With the packages' folders on the path the real one is
 # found before it.
 #
-# The folders are read from the map the install itself wrote, so nothing here repeats pyproject.toml. While every
-# package is in one folder the install is a path entry already: there is no finder, and nothing is added.
+# The folders are read from the map the install itself wrote, so nothing here repeats pyproject.toml.
 extend_editable_path_file() {
   "$PYTHON" - <<'PY'
 import sys

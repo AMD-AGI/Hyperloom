@@ -68,17 +68,14 @@ _runtime_env_read_quoted_value() {
 RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
 # The source checkout these assets are in; status 1 and no output when they are in none (an installed wheel, a
-# pip --target workspace). A checkout holds pyproject.toml at its root, and the hyperloom package in its folder src/ or
-# in one folder of its own folder hyperloom/. Those two places are asked and no other: a walk up to the first
-# pyproject.toml would take the project a virtual environment sits in for the checkout.
+# pip --target workspace). A checkout holds pyproject.toml at its root, and the hyperloom package in a folder of its own
+# folder hyperloom/. That place is asked and no other: a walk up to the first pyproject.toml would take the project a
+# virtual environment sits in for the checkout.
 runtime_env_checkout() {
-  local package holder root
+  local package root
   package="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
-  holder="$(dirname "$package")"
-  root="$(dirname "$holder")"
-  if [ "$(basename "$holder")" = src ] && [ -f "${root}/pyproject.toml" ]; then
-    printf '%s\n' "$root"
-  elif [ "$(basename "$root")" = hyperloom ] && [ -f "$(dirname "$root")/pyproject.toml" ]; then
+  root="$(dirname "$(dirname "$package")")"
+  if [ "$(basename "$root")" = hyperloom ] && [ -f "$(dirname "$root")/pyproject.toml" ]; then
     dirname "$root"
   else
     return 1
@@ -105,14 +102,13 @@ runtime_env_repo_root() {
 }
 
 # The folder hyperloom_common is imported from with nothing installed. It is the folder that holds the hyperloom
-# package when hyperloom_common is beside it (an installed wheel, a pip --target workspace, a checkout that keeps both
-# in one folder); else the folder of the checkout that holds it. With it in neither, the first is printed, and the
-# import says what is missing.
+# package when hyperloom_common is beside it (an installed wheel, a pip --target workspace); else the folder of the
+# checkout that holds it. With it in neither, the first is printed, and the import says what is missing.
 runtime_env_common_dir() {
   local beside root found
   beside="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" || return 1
   if [ ! -f "${beside}/hyperloom_common/__init__.py" ] && root="$(runtime_env_checkout)"; then
-    for found in "${root}/src/hyperloom_common" "${root}"/hyperloom/*/hyperloom_common; do
+    for found in "${root}"/hyperloom/*/hyperloom_common; do
       if [ -f "${found}/__init__.py" ]; then
         dirname "$found"
         return 0

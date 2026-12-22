@@ -1921,7 +1921,7 @@ def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
     runtime_env = Path(setup.__file__).resolve().parent / "assets" / "runtime_env.sh"
 
     source_root = tmp_path / "source"
-    source_assets = source_root / "src" / "hyperloom" / "host_setup" / "assets"
+    source_assets = source_root / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     source_assets.mkdir(parents=True)
     (source_root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
 

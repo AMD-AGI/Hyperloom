@@ -3,9 +3,8 @@
 
 """An editable install of a checkout gives the real package to a process started at the checkout's root.
 
-The checkout has a folder named ``hyperloom`` that is no package. While every package is in one folder the build
-installs a path entry, and the package on the path wins over that folder. With the packages in more than one folder
-the build installs a finder instead, which Python asks after its path: the folder then answers first wherever the
+The checkout has a folder named ``hyperloom`` that is no package, and its packages are in more than one folder. For
+those the build installs a finder, which Python asks after its path: the folder then answers first wherever the
 checkout's root is on the path. ``install.sh`` puts the packages' folders on the path after the install, and asks the
 package for its file.
 
@@ -96,14 +95,10 @@ class Install:
         self._tmp = tmp_path
 
     def installed_as_the_build_installs_it(self) -> None:
-        """What the editable install leaves in the environment: a path entry for one folder, a finder for more."""
-        folders = {place.parent for place in self.places.values()}
-        if len(folders) == 1:
-            entry = f"{folders.pop()}\n"
-        else:
-            mapping = {name: str(place) for name, place in self.places.items()}
-            (self.site / f"{_FINDER_MODULE}.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
-            entry = f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()"  # The build ends the line with nothing.
+        """What the editable install leaves in the environment: a finder, and the path file that installs it."""
+        mapping = {name: str(place) for name, place in self.places.items()}
+        (self.site / f"{_FINDER_MODULE}.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
+        entry = f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()"  # The build ends the line with nothing.
         (self.site / PATH_FILE).write_text(entry, encoding="utf-8")
 
     def path_lines(self) -> list[str]:
@@ -147,10 +142,9 @@ class Install:
         )
 
 
-#: A checkout part of the way through a move: one package still in src/, one a folder below the checkout's folder
-#: hyperloom/, one two folders below it.
+#: Two packages a folder below the checkout's folder hyperloom/, and one two folders below it.
 SEVERAL_FOLDERS = {
-    "hyperloom": "src",
+    "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
     "inference_suite": "hyperloom/workload/agentx",
 }
@@ -211,17 +205,6 @@ def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lack
     )
     assert len(several_folders.path_lines()) == 1
     assert not several_folders.pip_log.exists()
-
-
-def test_with_every_package_in_one_folder_the_step_adds_nothing(tmp_path: Path) -> None:
-    install = Install(tmp_path, packages={"hyperloom": "src"})
-    install.installed_as_the_build_installs_it()
-
-    done = install.step()
-
-    assert done.returncode == 0, done.stderr
-    assert install.path_lines() == [str(install.root / "src")]
-    assert install.package_file(cwd=install.root) == str(install.places["hyperloom"] / "__init__.py")
 
 
 def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> None:

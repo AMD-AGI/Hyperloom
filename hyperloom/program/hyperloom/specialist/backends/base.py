@@ -28,9 +28,8 @@ if TYPE_CHECKING:
 #: The protocols a single question is asked over: Anthropic Messages, and OpenAI chat completions on the gateway the
 #: process's environment configures.
 MESSAGES, CHAT_COMPLETIONS = "messages", "chat_completions"
-#: The directory this package is imported from; every directory the app's packages are imported from, that one
-#: first; and the variable that names a Python's other import paths.
-PACKAGES = Path(__file__).resolve().parents[3]
+#: Every directory the app's packages are imported from, this package's first; and the variable that names a Python's
+#: other import paths.
 IMPORT_ROOTS = import_roots(Path(__file__).resolve().parents[2])
 IMPORT_PATH_ENV = "PYTHONPATH"
 
@@ -270,7 +269,6 @@ __all__ = [
     "ISOLATED",
     "MCP_CONFIG_FLAG",
     "MESSAGES",
-    "PACKAGES",
     "AgentBackend",
     "AgentConfigError",
     "AgentLaunchSpec",

@@ -16,12 +16,10 @@ fi
 package_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 import_path="$package_root"
 
-# The directories the checkout $1 may keep a package in, in the order they are asked: src/, each directory of
-# hyperloom/, then each directory of those. A directory that is a package itself is none, and nothing inside a
-# package is one.
+# The directories the checkout $1 may keep a package in, in the order they are asked: each directory of hyperloom/,
+# then each directory of those. A directory that is a package itself is none, and nothing inside a package is one.
 places() {
     local below deeper
-    printf '%s\n' "$1/src"
     [ ! -f "$1/hyperloom/__init__.py" ] || return 0
     for below in "$1"/hyperloom/*; do
         [ -d "$below" ] && [ ! -f "$below/__init__.py" ] || continue
@@ -33,9 +31,9 @@ places() {
     done
 }
 
-# The suite imports hyperloom_common. That package is beside the suite in an installed copy and in a checkout that
-# keeps its packages in one directory. Else it is elsewhere in the checkout this suite is in (the directory with a
-# pyproject.toml that holds this very suite in one of the places above), and it is looked for in the same places there.
+# The suite imports hyperloom_common. That package is beside the suite in an installed copy. Else it is elsewhere in
+# the checkout this suite is in (the directory with a pyproject.toml that holds this very suite in one of the places
+# above), and it is looked for in the same places there.
 if [ ! -f "$package_root/hyperloom_common/__init__.py" ]; then
     checkout="$package_root"
     while [ "$checkout" != "/" ]; do

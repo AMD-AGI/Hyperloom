@@ -17,7 +17,7 @@ from hyperloom_common.llm import deepseek_session
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.specialist.agent_session import TurnLog
 from hyperloom.specialist.backends import bridge, dsh_cli
-from hyperloom.specialist.backends.base import PACKAGES
+from hyperloom.specialist.backends.base import IMPORT_ROOTS
 from hyperloom.specialist.backends.dsh_cli import READING_PATCH, UNATTENDED_OFF, WAITING_NOTE
 from hyperloom.specialist.backends.bridge import Rows, prompt_of
 from hyperloom.specialist.backends.dsh_cli import Turn, result_row
@@ -617,7 +617,7 @@ def test_a_reading_run_compacts_as_any_other_harness_runtime(
 def test_the_runtime_and_its_tools_do_not_import_from_where_the_bridge_was_pointed_at_the_app(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, others: list[str], kept: str
 ) -> None:
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(PACKAGES), *others]))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(IMPORT_ROOTS[0]), *others]))
 
     _run(monkeypatch, capsys, ["--model", MODEL, "--session-id", SID], _message("a"))
 

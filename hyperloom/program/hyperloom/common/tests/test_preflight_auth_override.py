@@ -266,9 +266,8 @@ def _working_directory(tmp_path, monkeypatch, package: str | None):
         (tmp_path / package / "__init__.py").write_text("", encoding="utf-8")
 
 
-@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/program/hyperloom"])
-def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, monkeypatch, package):
-    _working_directory(tmp_path, monkeypatch, package)
+def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, monkeypatch):
+    _working_directory(tmp_path, monkeypatch, "hyperloom/program/hyperloom")
     assert cli_preflight_env._resolve_dotenv_file() == tmp_path / ".env"
 
 

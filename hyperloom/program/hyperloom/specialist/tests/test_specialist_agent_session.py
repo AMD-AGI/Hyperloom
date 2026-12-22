@@ -43,7 +43,6 @@ from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
 from hyperloom.specialist.backends import base as backend_base
-from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
 from hyperloom.tests.branch_rig import branch_rig
@@ -54,6 +53,8 @@ from hyperloom.toolbox.mcp_tools import REPLY_INBOX_HEADER, reply_inbox
 
 BRANCH, TOKEN_ENV, FIRST_PID = "s1", "HYPERLOOM_SPECIALIST_MCP_TOKEN", 4000
 #: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
+#: The folder this app's ``hyperloom`` package is in.
+APP_PACKAGES = Path(backend_base.__file__).resolve().parents[3]
 APP_IMPORTS = os.pathsep.join(map(str, backend_base.IMPORT_ROOTS))
 ROOT = Recipe(
     "rocm/vllm@sha256:" + "c" * 64,

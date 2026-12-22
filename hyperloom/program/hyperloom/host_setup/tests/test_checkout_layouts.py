@@ -3,8 +3,8 @@
 
 """The installer's shell finds the checkout and the shared helpers by where they are, not by a count of folders.
 
-A checkout may keep its packages in ``src/``, in folders of its own folder ``hyperloom/``, or in both at once. These
-tests make such trees, and the trees of an installed copy, and hold ``runtime_env.sh`` to two things on each: the root
+A checkout keeps its packages in folders of its own folder ``hyperloom/``. These tests make such a tree, and the trees
+of an installed copy, and hold ``runtime_env.sh`` to two things on each: the root
 it works from, and the folder it imports the shared helpers from before anything is installed.
 """
 
@@ -14,8 +14,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 RUNTIME_ENV_SH = Path(__file__).resolve().parents[1] / "assets" / "runtime_env.sh"
 ASSETS_IN_PACKAGE = Path("hyperloom", "host_setup", "assets")
@@ -50,12 +48,7 @@ def _root_of(assets: Path, **extra: str) -> str:
     return _asked(assets, "runtime_env_repo_root", **extra).stdout.strip()
 
 
-def test_the_root_of_a_checkout_that_keeps_its_packages_in_src(tmp_path: Path) -> None:
-    root = _checkout(tmp_path / "clone")
-    assert _root_of(_assets(root / "src")) == str(root)
-
-
-def test_the_root_of_a_checkout_that_keeps_its_packages_in_folders_of_its_folder_hyperloom(tmp_path: Path) -> None:
+def test_the_root_of_a_checkout(tmp_path: Path) -> None:
     root = _checkout(tmp_path / "clone")
     assets = _assets(root / "hyperloom" / "program")
     assert _root_of(assets) == str(root)
@@ -94,7 +87,7 @@ def test_a_folder_named_hyperloom_above_a_workspace_makes_no_checkout_without_it
 
 def test_the_callers_repo_root_is_taken_as_given(tmp_path: Path) -> None:
     root = _checkout(tmp_path / "clone")
-    assert _root_of(_assets(root / "src"), REPO_ROOT="/elsewhere") == "/elsewhere"
+    assert _root_of(_assets(root / "hyperloom" / "program"), REPO_ROOT="/elsewhere") == "/elsewhere"
 
 
 def _common(holder: Path) -> Path:
@@ -107,20 +100,11 @@ def _common(holder: Path) -> Path:
     return holder
 
 
-LAYOUTS = {
-    "both in src": ("src", "src"),
-    "the session's package in src, the helpers moved": ("src", "hyperloom/libs"),
-    "both in folders of the folder hyperloom": ("hyperloom/program", "hyperloom/libs"),
-}
-
-
-@pytest.mark.parametrize(("package_in", "common_in"), LAYOUTS.values(), ids=LAYOUTS.keys())
-def test_the_credential_check_imports_the_helpers_from_where_the_checkout_holds_them(
-    tmp_path: Path, package_in: str, common_in: str
-) -> None:
+def test_the_credential_check_imports_the_helpers_from_where_the_checkout_holds_them(tmp_path: Path) -> None:
     root = _checkout(tmp_path / "clone")
-    assets = _assets(root / package_in)
-    common = _common(root / common_in)
+    assets = _assets(root / "hyperloom" / "program")
+    common = _common(root / "hyperloom" / "libs")
+    _common(root / "src")  # what an earlier checkout left there is not the checkout's
 
     assert _asked(assets, "runtime_env_common_dir").stdout.strip() == str(common)
     # With nothing installed: the child has the folder the shell gives it and no other of this tree.
@@ -136,4 +120,5 @@ def test_the_credential_check_in_a_workspace_imports_the_helpers_beside_the_pack
 def test_helpers_found_nowhere_leave_the_folder_beside_the_package(tmp_path: Path) -> None:
     # As before: the import that follows then says what is missing.
     root = _checkout(tmp_path / "clone")
-    assert _asked(_assets(root / "src"), "runtime_env_common_dir").stdout.strip() == str(root / "src")
+    program = root / "hyperloom" / "program"
+    assert _asked(_assets(program), "runtime_env_common_dir").stdout.strip() == str(program)

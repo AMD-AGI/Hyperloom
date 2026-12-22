@@ -22,7 +22,7 @@ from hyperloom.session.local_peers import specialist_env
 from hyperloom.specialist.backends import bridge, codex_cli
 from hyperloom.specialist.backends.codex import Codex
 from hyperloom.specialist.backends.codex_cli import SESSIONS_FILE, Turn
-from hyperloom.specialist.backends.base import PACKAGES
+from hyperloom.specialist.backends.base import IMPORT_ROOTS
 from hyperloom.specialist.backends.bridge import Rows
 from hyperloom.specialist.llm_usage import launch_usage
 
@@ -458,7 +458,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(name, raising=False)
     for name, value in GATEWAY.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(PACKAGES), "/opt/other"]))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(IMPORT_ROOTS[0]), "/opt/other"]))
     codex_home = tmp_path / "s1" / "session" / ".codex"
     codex_home.mkdir(parents=True)
     (codex_home / "config.toml").write_text(

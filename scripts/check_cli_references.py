@@ -37,13 +37,9 @@ _ENCODING = "utf-8"
 
 def _places(root: Path) -> list[Path]:
     """The folders that hold the packages under ``root``: ``[tool.setuptools.packages.find] where`` of its
-    ``pyproject.toml``, and ``src`` when it has none (a tree a test builds)."""
-    try:
-        config = tomllib.loads((root / "pyproject.toml").read_text(encoding=_ENCODING))
-        where = config["tool"]["setuptools"]["packages"]["find"]["where"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
-        where = ["src"]
-    return [root / place for place in where]
+    ``pyproject.toml``."""
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding=_ENCODING))
+    return [root / place for place in config["tool"]["setuptools"]["packages"]["find"]["where"]]
 
 
 for _place in reversed(_places(_THIS_REPO)):

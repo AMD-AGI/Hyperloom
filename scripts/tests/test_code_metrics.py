@@ -853,7 +853,7 @@ def test_every_package_under_src_is_measured() -> None:
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert config is not None
     production, _tests = collect.list_files(ROOT, config.roots, config.exclude)
-    # A package is where the checkout keeps it (``src``, or a folder one or two levels below ``hyperloom``); the
+    # A package is where the checkout keeps it (a folder one or two levels below ``hyperloom``); the
     # gate measures it when a file of its folder is among the production files.
     folders = {name: package_dir(ROOT, name) for name in PACKAGES}
     assert all(folders.values()), f"this checkout holds no {[name for name, found in folders.items() if not found]}"

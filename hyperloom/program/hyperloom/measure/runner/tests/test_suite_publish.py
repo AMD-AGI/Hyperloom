@@ -35,7 +35,7 @@ with open(os.path.join(os.path.dirname(stagings), "seen.json"), "w") as seen:
 def _own_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The packages this interpreter imports ``inference_suite`` from, whose ``inference_suite`` records how it was
     run."""
-    packages = tmp_path / "source" / "src"
+    packages = tmp_path / "site-packages"
     package = packages / "inference_suite"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")

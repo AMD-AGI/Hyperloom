@@ -16,11 +16,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    (tmp_path / "src" / "hyperloom" / "agents" / "example" / "runtime").mkdir(parents=True)
-    (tmp_path / "src" / "hyperloom" / "agents" / "example" / "runtime" / "cli.py").write_text(
+    """A tree with the package ``hyperloom`` in the first of the two folders its build finds packages in."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.setuptools.packages.find]\nwhere = ["hyperloom/program", "hyperloom/libs"]\n', encoding="utf-8"
+    )
+    (tmp_path / "hyperloom" / "program" / "hyperloom" / "agents" / "example" / "runtime").mkdir(parents=True)
+    (tmp_path / "hyperloom" / "program" / "hyperloom" / "agents" / "example" / "runtime" / "cli.py").write_text(
         'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
     )
-    (tmp_path / "src" / "hyperloom" / "tool.py").write_text("def main(): ...\n", encoding="utf-8")
+    (tmp_path / "hyperloom" / "program" / "hyperloom" / "tool.py").write_text("def main(): ...\n", encoding="utf-8")
     return tmp_path
 
 
@@ -29,8 +33,8 @@ def _skill(root: Path, body: str) -> None:
 
 
 def test_resolvable_references_pass(root: Path) -> None:
-    (root / "src" / "hyperloom" / "served").mkdir(parents=True)
-    (root / "src" / "hyperloom" / "served" / "__main__.py").write_text(
+    (root / "hyperloom" / "program" / "hyperloom" / "served").mkdir(parents=True)
+    (root / "hyperloom" / "program" / "hyperloom" / "served" / "__main__.py").write_text(
         'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
     )
     _skill(
@@ -42,7 +46,7 @@ def test_resolvable_references_pass(root: Path) -> None:
         "python3 -m hyperloom.served --host 0.0.0.0 --port 8787\n"
         'python3 -m hyperloom review show --session "$S"\n'
         "python3 -m atom.entrypoints.openai_server --help\n"
-        'python3 "$REPO_ROOT/src/hyperloom/tool.py" x\n'
+        'python3 "$REPO_ROOT/hyperloom/program/hyperloom/tool.py" x\n'
         "run `python -m hyperloom <command>` for help\n"
         'git commit -m "msg"\n',
     )
@@ -57,7 +61,7 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "python -m hyperloom recover-session --session-dir s\n"
         "python3 -m hyperloom optimize --model m\n"
         'python -m hyperloom session events "$S"\n'
-        "python3 src/hyperloom/tools/gone.py\n"
+        "python3 hyperloom/program/hyperloom/tools/gone.py; python3 src/hyperloom/tool.py\n"
         "python -m hyperloom.tool\n",
     )
     assert check(root) == [
@@ -66,19 +70,16 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "SKILL.md:3: `hyperloom recover-session` is not a hyperloom command",
         "SKILL.md:4: `hyperloom optimize` is not a hyperloom command",
         "SKILL.md:5: `hyperloom session` is not a hyperloom command",
-        "SKILL.md:6: script src/hyperloom/tools/gone.py does not exist",
+        "SKILL.md:6: script hyperloom/program/hyperloom/tools/gone.py does not exist",
+        "SKILL.md:6: script src/hyperloom/tool.py does not exist",
         "SKILL.md:7: module hyperloom.tool is not runnable with -m",
     ]
     assert main([str(root)]) == 1
 
 
 def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path) -> None:
-    """``pyproject.toml`` says where the packages are; a tree that has none is read as ``src``, as the others here.
-    The tree here has modules of the one package in two folders, so that each folder is seen to be looked in."""
-    (root / "pyproject.toml").write_text(
-        '[tool.setuptools.packages.find]\nwhere = ["src", "hyperloom/program"]\n', encoding="utf-8"
-    )
-    package = root / "hyperloom" / "program" / "hyperloom" / "served"
+    """The tree here has modules of the one package in two folders, so that each folder is seen to be looked in."""
+    package = root / "hyperloom" / "libs" / "hyperloom" / "served"
     package.mkdir(parents=True)
     (package / "__main__.py").write_text('if __name__ == "__main__":\n    main()\n', encoding="utf-8")
     _skill(

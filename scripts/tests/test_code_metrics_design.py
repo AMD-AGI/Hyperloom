@@ -158,8 +158,8 @@ def test_a_module_is_named_from_the_folder_that_holds_its_package(path: str, mod
 
 @pytest.mark.parametrize(
     "place",
-    ["src", "hyperloom/libs", "hyperloom/work/kind"],
-    ids=["src", "one_folder_below_hyperloom", "two_folders_below_hyperloom"],
+    ["hyperloom/libs", "hyperloom/work/kind"],
+    ids=["one_folder_below_hyperloom", "two_folders_below_hyperloom"],
 )
 def test_a_package_in_each_place_the_folder_rule_finds_one_is_named_as_it_is_imported(
     tmp_path: Path, place: str
