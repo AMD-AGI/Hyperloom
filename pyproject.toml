@@ -591,6 +591,8 @@ files = [
     "hyperloom/program/hyperloom",
     "hyperloom/tools/bench-config-mgr/inference_suite",
 ]
+# Where a run on one package finds the others; without it their names are Any, and ignore_missing_imports hides that.
+mypy_path = "hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr"
 exclude = [
     ".*/tests/.*",
     "build",
