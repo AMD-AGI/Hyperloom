@@ -804,7 +804,7 @@ PY
 import sys
 from pathlib import Path
 
-sys.path.insert(0, sys.argv[1])
+sys.path[0] = sys.argv[1]  # In place of the folder install.sh was started in, which may hold a package too.
 import hyperloom
 
 if getattr(hyperloom, "__file__", None) is None:

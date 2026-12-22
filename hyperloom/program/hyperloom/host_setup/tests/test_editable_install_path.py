@@ -177,7 +177,9 @@ class Install:
         assert asked.returncode == 0, asked.stderr
         return asked.stdout.strip()
 
-    def step(self, *, check_only: int = 0, root: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
+    def step(
+        self, *, check_only: int = 0, root: Path | None = None, cwd: Path | None = None, **extra: str
+    ) -> subprocess.CompletedProcess[str]:
         """``ensure_inference_optimizer`` for a checkout (this one, or the one at ``root``), as install.sh has it."""
         script = self._tmp / "step.sh"
         script.write_text(
@@ -205,7 +207,7 @@ class Install:
             **extra,
         }
         return subprocess.run(
-            ["bash", str(script)], text=True, capture_output=True, cwd=self._tmp, env=env, check=False
+            ["bash", str(script)], text=True, capture_output=True, cwd=cwd or self._tmp, env=env, check=False
         )
 
 
@@ -272,6 +274,18 @@ def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lack
     )
     assert len(several_folders.path_lines()) == 1
     assert not several_folders.pip_log.exists()
+
+
+def test_a_package_in_the_folder_the_installer_is_started_in_is_not_taken_for_the_one_installed(
+    several_folders: Install,
+) -> None:
+    workspace = several_folders.root.parent / "workspace"
+    (workspace / "hyperloom").mkdir(parents=True)
+    (workspace / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
+
+    done = several_folders.step(cwd=workspace)
+
+    assert done.returncode == 0, done.stderr
 
 
 def test_another_checkout_is_told_that_the_package_installed_is_not_its_own(several_folders: Install) -> None:
