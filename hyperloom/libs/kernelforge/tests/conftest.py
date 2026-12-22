@@ -23,12 +23,12 @@ from hyperloom_common.checkout import checkout_of, import_roots
 PACKAGE_ROOT = Path(kernelforge.__file__).resolve().parent
 _PACKAGE_PREFIX = str(PACKAGE_ROOT) + os.sep
 
-#: The directory ``kernelforge`` is importable from -- ``src/`` in a checkout,
+#: The directory ``kernelforge`` is importable from -- ``hyperloom/libs/`` in a checkout,
 #: ``site-packages`` under a wheel install.
 SRC_ROOT = PACKAGE_ROOT.parent
 
 #: Every directory a process imports the app from: ``SRC_ROOT`` first, then the others a checkout holds
-#: packages in. ``SRC_ROOT`` alone under a wheel install and in a checkout that keeps the packages together.
+#: packages in. ``SRC_ROOT`` alone under a wheel install.
 IMPORT_ROOTS = import_roots(PACKAGE_ROOT)
 
 

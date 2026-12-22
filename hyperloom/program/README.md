@@ -15,6 +15,5 @@ What it builds on is beside it, below [`hyperloom/`](../README.md): the shared h
 `libs/`. The two skills that tell an agent how to use it are there too, in `skills/`, and so is the bench it
 measures on, in [`tools/bench-config-mgr/`](../tools/bench-config-mgr/README.md).
 
-The package is built and installed as it was: the wheel carries it under the name a program imports, so an
-install sees no difference. A source checkout finds it here by one rule, in `hyperloom_common.checkout`, which
-the installer and the tools follow.
+The wheel carries it at the path it always had, under the name a program imports. A source checkout finds it here
+by one rule, in `hyperloom_common.checkout`, which the installer and the tools follow.

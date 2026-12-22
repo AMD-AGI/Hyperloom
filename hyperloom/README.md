@@ -7,7 +7,8 @@ measures on is here, in `tools/bench-config-mgr/`.
 
 ## The map
 
-The repository's top level is `docs/`, `examples/`, `scripts/` and this directory.
+The repository's top level is this directory, `docs/`, `examples/`, `scripts/`, `frontend/`, which has the source
+of the Inspector's page, and `build_backend/`, which builds that page into the package.
 
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |

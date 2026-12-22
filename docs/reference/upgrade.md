@@ -381,6 +381,18 @@ installer puts the packages' folders on Python's path. A checkout that is used
 without it names them itself:
 `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
 
+`install.sh` ends with an error that names the file when `import hyperloom` gives another copy of the package than this
+checkout's; 1.3.0 went on with that code. After `--check-only` or `--dry-run`, run it without the option: it replaces what
+is installed. If the error stays, look for the copy in two places. It can be on `PYTHONPATH`: take it out of the shell's,
+and out of the `PYTHONPATH` line in the checkout's `.env`, which `install.sh` loads. Or a wheel was once installed into the
+checkout itself: `git status` then shows its files as untracked, `hyperloom/__init__.py` among them. Delete the ones that
+are not yours, in `hyperloom/` and at the root (`hyperloom_common/`, `inference_suite/`, `kernelforge/`,
+`hyperloom_inference_optimizer-*.dist-info/`).
+
+`git` leaves behind what it did not track in `src/`: caches, the egg-info of an earlier install and, if you built the
+Inspector's page, `src/hyperloom/inspector/static/`, which it no longer ignores. Delete `src/` when nothing of your own is
+in it, and build the page again (`npm run build` in `frontend/inspector`): it is served from its new folder.
+
 Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
 checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
 
