@@ -12,20 +12,28 @@ become or whichever host runs it; a switch the load leaves off (``--use-chat-tem
 warmup of its own, so the measured window is the measured invocation and nothing else. A profile round's measured
 pass sends the profile's prompt count, which keeps the load running past the server's capture window, and runs inside
 the round's :class:`MeasuredWindow`.
+
+A workload with a ``client`` command runs that command as its measured pass instead, with the ``SUITE_*`` names of
+:func:`command_env` and no ``PYTHONPATH`` of the round's; it runs its own warmups, sends its own requests whatever
+route the server takes them on, and writes InferenceX's result schema to the same file, which the round reads as it
+reads InferenceX's. Asked to evaluate (``SUITE_RUN_EVAL=1``), it writes its accuracy score beside that file
+(:func:`read_client_accuracy`). Its failure ends in the last line it wrote to stderr.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.power_energy import TimedRun
-from inference_suite.contracts.config import FixedWorkload, ServerConfig, SuiteConfig
+from inference_suite.contracts.config import ClientCommand, FixedWorkload, ServerConfig, SuiteConfig
 from inference_suite.contracts.launch import ClientInvocation
 from inference_suite.contracts.layout import RunLayout
-from inference_suite.contracts.report import FailedStep, FixedMetrics, ReportError
+from inference_suite.contracts.report import ClientAccuracy, FailedStep, FixedMetrics, ReportError
 from inference_suite.frameworks import LoadApi
 from inference_suite.load import dataset_client, exit_stop, read_result
 from inference_suite.runtime.phases import Phase, PhaseClock
@@ -50,6 +58,8 @@ DATASET_CLIENT = Path(__file__).with_name("dataset_client.py")
 METRIC_PERCENTILES = (90, 99)
 PERCENTILE_METRICS = ("ttft", "tpot", "itl", "e2el")
 _WHAT = "the fixed client"
+#: How much of a failed client command's stderr is read back for its last line.
+_STDERR_TAIL_BYTES = 4096
 
 #: Each :data:`FIXED_METRIC_KEYS` entry the client's result fills, by the result key that fills it.
 _RESULT_KEYS: Mapping[str, str] = {
@@ -308,10 +318,12 @@ class FixedRound:
     window: MeasuredWindow | None = None
 
 
-def _run_pass(fixed_round: FixedRound, argv: tuple[str, ...], phase: Phase) -> tuple[int | None, Stop | None]:
+def _run_pass(
+    fixed_round: FixedRound, argv: tuple[str, ...], own_env: Mapping[str, str], phase: Phase
+) -> tuple[int | None, Stop | None]:
     config = fixed_round.config
     layout = RunLayout(Path(config.paths.run_dir))
-    env = {**inherited_env(config.server), **fixed_client_env(fixed_round.tool)}
+    env = {**inherited_env(config.server), **own_env}
     fixed_round.clock.mark(phase)
     child = spawn(argv, env, layout.client_stdout, layout.client_stderr)
     ended = wait_child(child, fixed_round.gate, OutputActivity(fixed_round.server, layout.client_stdout).check)
@@ -329,18 +341,77 @@ def _target(server: ServerConfig, base_url: str) -> ClientTarget:
     return ClientTarget(base_url, server.model_path, server.served_model_name)
 
 
+def client_refusal(workload: FixedWorkload) -> Stop | None:
+    """Why ``workload``'s client command cannot run, if it cannot; the round asks before its server starts."""
+    if workload.client is None:
+        return None
+    program = Path(workload.client.program)
+    if not program.is_file() or not os.access(program, os.X_OK):
+        return Stop(FailedStep.CONFIG_INVALID, f"the client command {program} is not an executable file")
+    return None
+
+
+def _command_stop(workload: FixedWorkload, stop: Stop | None, stderr: Path) -> Stop | None:
+    """``stop``, ending in the last non-empty line a failed client command wrote to ``stderr``: the program's reason,
+    where a reader that keeps only the end of the detail sees it."""
+    if stop is None or workload.client is None or stop.step is not FailedStep.CLIENT_FAILED:
+        return stop
+    with stderr.open("rb") as handle:
+        handle.seek(max(0, stderr.stat().st_size - _STDERR_TAIL_BYTES))
+        lines = handle.read().decode(errors="replace").splitlines()
+    last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+    return Stop(stop.step, f"{stop.detail}: {last}") if last else stop
+
+
+def scored_by_client(config: SuiteConfig) -> bool:
+    """Whether the fixed round's client command evaluates it, in place of lm-eval."""
+    client = _workload(config).client
+    return client is not None and client.evaluate
+
+
+def command_env(config: SuiteConfig, client: ClientCommand, base_url: str, measured: ClientPass) -> dict[str, str]:
+    """``client``'s env beyond what the round inherits: the round's server, the measured pass's knobs and the scratch
+    it may write for the round alone. The Hugging Face caches are the ones the round inherits, as for the round's own
+    eval, so what the program prepared there before the session is not fetched again each round."""
+    workload, server = _workload(config), config.server
+    return {
+        "SUITE_BASE_URL": base_url,
+        "SUITE_SERVED_MODEL_NAME": server.served_model_name,
+        "SUITE_MODEL_PATH": server.model_path,
+        "SUITE_TRUST_REMOTE_CODE": "1" if workload.trust_remote_code else "0",
+        "SUITE_RESULT_FILE": str(measured.result),
+        "SUITE_SEED": str(measured.seed),
+        "SUITE_NUM_PROMPTS": str(measured.num_prompts),
+        "SUITE_CONCURRENCY": str(workload.concurrency),
+        "SUITE_ISL": str(workload.isl),
+        "SUITE_OSL": str(workload.osl),
+        "SUITE_RUN_EVAL": "1" if client.evaluate else "0",
+        "SUITE_SCRATCH_DIR": str(RunLayout(Path(config.paths.run_dir)).client_scratch),
+    }
+
+
+def read_client_accuracy(path: Path) -> ClientAccuracy | Stop:
+    """The score a client command asked to evaluate wrote to ``path``; a missing or unreadable file fails the round's
+    accuracy, never its load."""
+    try:
+        return ClientAccuracy.from_written(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return Stop(FailedStep.EVAL_FAILED, f"the client command was asked to evaluate and wrote no {path}")
+    except (OSError, ValueError) as exc:
+        return Stop(FailedStep.EVAL_FAILED, f"the client command's accuracy {path} is unreadable: {exc}")
+
+
 def measured_invocation(config: SuiteConfig, tool: ClientTool, base_url: str) -> ClientInvocation:
     """The measured pass as ``launch.json`` records it, before the round's server is up."""
     workload = _workload(config)
     profiled = config.profile.num_prompts if config.profile.enabled else None
     prompts = workload.num_prompts if profiled is None else profiled
     measured = ClientPass(workload.seed, prompts, RunLayout(Path(config.paths.run_dir)).inferencex_result)
-    return ClientInvocation(
-        argv=client_argv(tool, _target(config.server, base_url), workload, measured),
-        env=fixed_client_env(tool),
-        seed=workload.seed,
-        warmup_seed=workload.warmup_seed,
-    )
+    if workload.client is not None:
+        argv, env = workload.client.argv, command_env(config, workload.client, base_url, measured)
+    else:
+        argv, env = client_argv(tool, _target(config.server, base_url), workload, measured), fixed_client_env(tool)
+    return ClientInvocation(argv=argv, env=env, seed=workload.seed, warmup_seed=workload.warmup_seed)
 
 
 def run_fixed(fixed_round: FixedRound) -> FixedOutcome:
@@ -349,18 +420,21 @@ def run_fixed(fixed_round: FixedRound) -> FixedOutcome:
     workload = _workload(config)
     layout = RunLayout(Path(config.paths.run_dir))
     invocation = measured_invocation(config, fixed_round.tool, fixed_round.server.base_url)
-    measured_argv = invocation.argv
     warmup = warmup_pass(workload)
     if warmup is not None:
         target = _target(config.server, fixed_round.server.base_url)
-        returncode, stop = _run_pass(fixed_round, client_argv(fixed_round.tool, target, workload, warmup), Phase.WARMUP)
+        argv = client_argv(fixed_round.tool, target, workload, warmup)
+        returncode, stop = _run_pass(fixed_round, argv, fixed_client_env(fixed_round.tool), Phase.WARMUP)
         if stop is not None:
             return FixedOutcome(invocation, returncode, None, stop)
+    if workload.client is not None:
+        layout.client_scratch.mkdir(parents=True, exist_ok=True)
     window = fixed_round.window
     refused = None if window is None else window.open()
     if refused is not None:
         return FixedOutcome(invocation, None, None, refused)
-    returncode, stop = _run_pass(fixed_round, measured_argv, Phase.MEASURED)
+    returncode, stop = _run_pass(fixed_round, invocation.argv, invocation.env, Phase.MEASURED)
+    stop = _command_stop(workload, stop, layout.client_stderr)
     fixed_round.clock.mark(Phase.FINISHED)
     if window is not None:
         window.close()
@@ -388,12 +462,16 @@ __all__ = [
     "MeasuredWindow",
     "OutputActivity",
     "client_argv",
+    "client_refusal",
+    "command_env",
     "dataset_refusal",
     "fixed_client_env",
     "fixed_metrics",
     "measured_invocation",
+    "read_client_accuracy",
     "result_key",
     "run_fixed",
+    "scored_by_client",
     "timed_run",
     "warmup_pass",
 ]

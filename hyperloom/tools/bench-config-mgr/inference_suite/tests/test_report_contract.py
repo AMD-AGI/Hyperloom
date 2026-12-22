@@ -19,6 +19,7 @@ from inference_suite.contracts import (
     REPORT_KEYS,
     REPORT_SCHEMA,
     AgentxResult,
+    ClientAccuracy,
     EvalDefinition,
     EvalProbe,
     EvalResult,
@@ -120,9 +121,53 @@ def test_round_trip_through_json() -> None:
     assert document["schema"] == REPORT_SCHEMA
     assert tuple(document) == REPORT_KEYS
     assert Report.from_document(document) == report
-    document["schema"] = "inference-suite-report/3"
-    with pytest.raises(ReportError, match="is not inference-suite-report/4"):
+    document["schema"] = "inference-suite-report/4"
+    with pytest.raises(ReportError, match="is not inference-suite-report/5"):
         Report.from_document(document)
+
+
+_CLIENT_SCORE = ClientAccuracy(task="suite", metric="exact_match,strict-match", score=0.91)
+
+
+def test_a_client_command_accuracy_round_trips_in_place_of_the_eval() -> None:
+    report = _report(eval=None, client_accuracy=replace(_CLIENT_SCORE, measured_score=0.93, veto="held back"))
+    document = _document(report)
+
+    assert document["client_accuracy"] == {
+        "task": "suite",
+        "metric": "exact_match,strict-match",
+        "score": 0.91,
+        "measured_score": 0.93,
+        "veto": "held back",
+        "error": None,
+    }
+    assert Report.from_document(document) == report
+    del document["client_accuracy"]["error"]
+    with pytest.raises(ReportError, match="client command accuracy"):
+        Report.from_document(document)
+
+
+def test_a_client_command_accuracy_reads_the_keys_it_knows_from_the_file_the_command_wrote() -> None:
+    written = {"task": "suite", "metric": "exact_match,strict-match", "score": 0.91, "samples": 1319}
+
+    assert ClientAccuracy.from_written(written) == _CLIENT_SCORE
+    assert ClientAccuracy.from_written({"task": "suite", "score": None, "error": "boot"}).error == "boot"
+
+
+@pytest.mark.parametrize(
+    ("written", "match"),
+    [
+        ({"task": "suite", "score": 0.91}, "needs the metric"),
+        ({"metric": "exact_match,strict-match", "score": 0.91}, "task"),
+        ({**_CLIENT_SCORE.to_document(), "score": "0.91"}, "score"),
+        ({**_CLIENT_SCORE.to_document(), "score": 91.0}, r"accuracy score must lie in \[0, 1\], got 91.0"),
+        ({**_CLIENT_SCORE.to_document(), "measured_score": -0.1}, r"measured score must lie in \[0, 1\], got -0.1"),
+        (["suite", 0.91], "client command accuracy"),
+    ],
+)
+def test_a_client_command_accuracy_refuses_a_score_it_cannot_grade(written: object, match: str) -> None:
+    with pytest.raises(ReportError, match=match):
+        ClientAccuracy.from_written(written)
 
 
 def test_fixed_metrics_hold_the_fixed_key_table_with_null_for_unmeasured() -> None:
@@ -273,7 +318,7 @@ def _agentx_document(**counts: int | None) -> dict[str, object]:
 
 def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_dataset_from_the_cache() -> None:
     document = _agentx_document()
-    assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/4"
+    assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/5"
     assert Report.from_document(document).agentx.dataset_cache_hit is False
     del document["agentx"]["dataset_cache_hit"]
     with pytest.raises(ReportError, match="missing dataset_cache_hit"):
