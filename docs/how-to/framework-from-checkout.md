@@ -42,6 +42,8 @@ No recipe source knows llama.cpp, so the base launch is a script you pass as `--
 llama-server -ngl 99 -fa on -np 1 -c 32768 --jinja
 ```
 
+The same launch line is in the repository, in `examples/agentx/launch/llama-server.sh`.
+
 The runner sets the model file, host, port and alias every round: the script may leave them out, and the ones it
 names are dropped. A flag `llama-server --help` of the built server does not list is refused before the server
 starts. The rules every reference script follows are in [Base launch](../reference/inference-suite.md#base-launch).
