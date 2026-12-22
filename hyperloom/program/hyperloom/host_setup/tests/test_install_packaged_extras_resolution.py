@@ -22,6 +22,7 @@ sys.path), so it passes from REPO_ROOT even when pip cannot see the wheel.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -178,6 +179,7 @@ _WORKSPACE, _CHECKOUT = "hyperloom", "hyperloom/program/hyperloom"
         ([_CHECKOUT], True, _CHECKOUT, "0"),
         ([_CHECKOUT], True, "site-packages/hyperloom", "0"),
         ([_CHECKOUT, _WORKSPACE], True, _CHECKOUT, "0"),
+        (["hyperloom/workspace/hyperloom"], True, "hyperloom/workspace/hyperloom", "1"),
     ],
     ids=[
         "workspace",
@@ -186,6 +188,7 @@ _WORKSPACE, _CHECKOUT = "hyperloom", "hyperloom/program/hyperloom"
         "checkout",
         "checkout-named-to-an-installed-copy",
         "checkout-a-wheel-was-put-in",
+        "project-with-a-workspace-in-its-folder-hyperloom",
     ],
 )
 def test_what_is_taken_for_a_packaged_install(
@@ -193,14 +196,18 @@ def test_what_is_taken_for_a_packaged_install(
 ) -> None:
     """``places``: where the root has the package; ``script``: the package folder install.sh runs from."""
     text = INSTALL_SH.read_text(encoding="utf-8")
-    detection = re.search(r"^_hyperloom_pkg_root=.*?^fi$", text, re.S | re.M)
+    detection = re.search(r"^HYPERLOOM_PACKAGED_INSTALL=.*?^fi$", text, re.S | re.M)
     assert detection, "install.sh no longer derives HYPERLOOM_PACKAGED_INSTALL"
     for package in (*places, script):
         (tmp_path / package / "host_setup" / "assets").mkdir(parents=True, exist_ok=True)
         (tmp_path / package / "__init__.py").touch()
+        if package != _CHECKOUT:  # An installed copy has the shared helpers beside the package.
+            (tmp_path / package).with_name("hyperloom_common").mkdir(exist_ok=True)
+            (tmp_path / package).with_name("hyperloom_common").joinpath("__init__.py").touch()
     if pyproject:
         (tmp_path / "pyproject.toml").touch()
-    script_dir = tmp_path / script / "host_setup" / "assets"
-    shell = f'_script_dir="{script_dir}"\nREPO_ROOT="{tmp_path}"\n{detection.group(0)}\necho "$HYPERLOOM_PACKAGED_INSTALL"\n'
+    runtime_env = tmp_path / script / "host_setup" / "assets" / "runtime_env.sh"
+    shutil.copy(INSTALL_SH.with_name("runtime_env.sh"), runtime_env)
+    shell = f'. "{runtime_env}"\nREPO_ROOT="{tmp_path}"\n{detection.group(0)}\necho "$HYPERLOOM_PACKAGED_INSTALL"\n'
 
     assert subprocess.run(["bash", "-c", shell], check=True, capture_output=True, text=True).stdout.strip() == packaged

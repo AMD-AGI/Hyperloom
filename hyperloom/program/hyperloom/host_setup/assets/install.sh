@@ -79,16 +79,12 @@ VLLM_IMAGE_SOURCE_ACTIVE=0
 # Writable, repo-local base for auto-cloned deps. Not /tmp (a reaper can
 # wipe it mid-run, leaving a checkout path dangling — #722).
 _open_source_root="$(runtime_env_deps_root)"
-# The kernel tools ship inside the hyperloom package tree.
-# REPO_ROOT is a source checkout when it has a pyproject.toml and the package in a folder of its folder hyperloom/. With
-# the first alone it is a project of the operator's: a pip --target workspace, or one that uses an installed copy. The
-# editable self-install steps below are for a checkout.
-_hyperloom_pkg_root="$(cd "${_script_dir}/../.." && pwd)"
-_checkout_package=("${REPO_ROOT}"/hyperloom/*/hyperloom/__init__.py)
-HYPERLOOM_PACKAGED_INSTALL=0
-if { [ ! -f "${REPO_ROOT}/pyproject.toml" ] || [ ! -f "${_checkout_package[0]}" ]; } &&
-  [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
-  HYPERLOOM_PACKAGED_INSTALL=1
+# REPO_ROOT is a source checkout when it has a pyproject.toml and the package where a checkout holds it. With the first
+# alone it is a project of the operator's: a pip --target workspace, or one that uses an installed copy. The editable
+# self-install steps below are for a checkout.
+HYPERLOOM_PACKAGED_INSTALL=1
+if [ -f "${REPO_ROOT}/pyproject.toml" ] && _checkout_package="$(runtime_env_package_dir "$REPO_ROOT" hyperloom)"; then
+  HYPERLOOM_PACKAGED_INSTALL=0
 fi
 
 INFERENCEX_REPO="${INFERENCEX_REPO:-https://github.com/SemiAnalysisAI/InferenceX.git}"
@@ -800,7 +796,7 @@ PY
   # the checkout's folder hyperloom/ is imported in the package's place when it is found first, and that passes an
   # import of a subpackage. A folder has no file. A package that has one may still be another checkout's, or a copy
   # installed earlier, and everything that follows would run that code.
-  "$PYTHON" - "$REPO_ROOT" <<'PY' || die "$unusable"
+  "$PYTHON" - "$REPO_ROOT" "$_checkout_package" <<'PY' || die "$unusable"
 import sys
 from pathlib import Path
 
@@ -813,8 +809,7 @@ if getattr(hyperloom, "__file__", None) is None:
         f"{', '.join(dict.fromkeys(hyperloom.__path__))}, which is no package: the packages' folders are not on "
         "Python's path. `pip install -e` alone does not put them there."
     )
-own = [found.resolve() for found in Path(sys.argv[1]).glob("hyperloom/*/hyperloom/__init__.py")]
-if Path(hyperloom.__file__).resolve() not in own:
+if Path(hyperloom.__file__).resolve() != Path(sys.argv[2], "__init__.py").resolve():
     raise SystemExit(f"`import hyperloom` gives {hyperloom.__file__}, which is not the package of {sys.argv[1]}.")
 import hyperloom.host_setup  # noqa: F401
 PY

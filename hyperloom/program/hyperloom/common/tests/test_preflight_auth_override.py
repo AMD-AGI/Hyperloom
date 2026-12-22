@@ -271,8 +271,20 @@ def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, mo
     assert cli_preflight_env._resolve_dotenv_file() == tmp_path / ".env"
 
 
-def test_a_working_directory_that_holds_no_package_is_no_checkout(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "held",
+    [
+        [],
+        ["hyperloom/pyproject.toml", "hyperloom/hyperloom/program/hyperloom/__init__.py"],
+        ["hyperloom/workspace/hyperloom/__init__.py", "hyperloom/workspace/hyperloom_common/__init__.py"],
+    ],
+    ids=["no-package", "a-clone", "a-workspace"],
+)
+def test_a_working_directory_that_holds_no_package_of_its_own_is_no_checkout(tmp_path, monkeypatch, held):
     _working_directory(tmp_path, monkeypatch, None)
+    for file in held:
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).touch()
     assert cli_preflight_env._resolve_dotenv_file() is None
 
 

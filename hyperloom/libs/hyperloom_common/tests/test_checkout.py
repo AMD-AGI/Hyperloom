@@ -42,7 +42,7 @@ def _packages(tree: Path, places: Mapping[str, str]) -> Path:
     """``tree`` with each package of ``places`` in the folder named for it."""
     for name, folder in places.items():
         package = tree / folder / name
-        package.mkdir(parents=True)
+        package.mkdir(parents=True, exist_ok=True)
         (package / "__init__.py").write_text("", encoding="utf-8")
     return tree
 
@@ -159,9 +159,14 @@ def test_an_installed_copy_is_in_no_checkout_and_is_imported_from_its_one_folder
 
 
 @LAYOUTS
-def test_a_copy_installed_below_a_checkout_is_not_that_checkouts(tmp_path: Path, places: Mapping[str, str]) -> None:
+@pytest.mark.parametrize("place", [".", "workspace", "hyperloom", "hyperloom/a-workspace", "hyperloom/a/workspace"])
+def test_a_copy_installed_below_a_checkout_is_not_that_checkouts(
+    tmp_path: Path, places: Mapping[str, str], place: str
+) -> None:
     tree = _checkout(tmp_path / "tree", places)
-    site = _packages(tree / "workspace", dict.fromkeys(PACKAGES, "."))
+    own = package_roots(tree)
+    site = _packages(tree / place, dict.fromkeys(PACKAGES, "."))
+    assert package_roots(tree) == own
 
     assert {checkout_of(site / name) for name in PACKAGES} == {None}
     assert {import_roots(site / name) for name in PACKAGES} == {(site,)}

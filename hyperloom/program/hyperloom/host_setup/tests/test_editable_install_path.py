@@ -191,7 +191,9 @@ class Install:
                 die() {{ printf 'die: %s\\n' "$*" >&2; exit 1; }}
                 _check_kernelforge_ready() {{ :; }}
                 HYPERLOOM_PACKAGED_INSTALL=0 DRY_RUN=0 CHECK_ONLY={check_only} PIP_EXTRA=()
-                REPO_ROOT={str(root or self.root)!r} PYTHON={str(self._installer_python)!r}
+                REPO_ROOT={str(root or self.root)!r}
+                _checkout_package={str((root or self.root) / self.places["hyperloom"].relative_to(self.root))!r}
+                PYTHON={str(self._installer_python)!r}
                 """
             )
             + _function("extend_editable_path_file")

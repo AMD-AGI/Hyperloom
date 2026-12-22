@@ -5,7 +5,8 @@
 
 A checkout keeps its packages in folders of its own folder ``hyperloom/``. These tests make such a tree, and the trees
 of an installed copy, and hold ``runtime_env.sh`` to two things on each: the root
-it works from, and the folder it imports the shared helpers from before anything is installed.
+it works from, and the folder it imports the shared helpers from before anything is installed. What is a checkout is
+asked of ``hyperloom_common.checkout`` too: the shell has a copy of its rule.
 """
 
 from __future__ import annotations
@@ -15,6 +16,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from hyperloom_common.checkout import checkout_of, checkout_root, import_roots, package_dir
+
 RUNTIME_ENV_SH = Path(__file__).resolve().parents[1] / "assets" / "runtime_env.sh"
 ASSETS_IN_PACKAGE = Path("hyperloom", "host_setup", "assets")
 
@@ -23,6 +28,7 @@ def _assets(holder: Path) -> Path:
     """The installer's shell, copied into a package ``hyperloom`` that ``holder`` holds."""
     assets = holder / ASSETS_IN_PACKAGE
     assets.mkdir(parents=True)
+    (holder / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
     (assets / RUNTIME_ENV_SH.name).write_text(RUNTIME_ENV_SH.read_text(encoding="utf-8"), encoding="utf-8")
     return assets
 
@@ -48,34 +54,18 @@ def _root_of(assets: Path, **extra: str) -> str:
     return _asked(assets, "runtime_env_repo_root", **extra).stdout.strip()
 
 
+def test_the_shell_finds_the_packages_of_this_checkout_where_python_does() -> None:
+    tree = checkout_root()
+    for package in ("hyperloom", "hyperloom_common"):
+        asked = _asked(RUNTIME_ENV_SH.parent, f"runtime_env_package_dir '{tree}' {package}")
+        assert asked.stdout.strip() == str(package_dir(tree, package))
+
+
 def test_the_root_of_a_checkout(tmp_path: Path) -> None:
     root = _checkout(tmp_path / "clone")
     assets = _assets(root / "hyperloom" / "program")
     assert _root_of(assets) == str(root)
     assert _asked(assets, "runtime_env_checkout").stdout.strip() == str(root)
-
-
-def test_a_workspace_is_its_own_root_and_no_checkout(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    assets = _assets(workspace)
-    assert _root_of(assets) == str(workspace)
-    asked = _asked(assets, "runtime_env_checkout")
-    assert (asked.returncode, asked.stdout) == (1, "")
-
-
-def test_a_workspace_directly_inside_another_project_is_its_own_root(tmp_path: Path) -> None:
-    workspace = _checkout(tmp_path / "project") / "workspace"
-    assets = _assets(workspace)
-    assert _root_of(assets) == str(workspace)
-    assert _asked(assets, "runtime_env_checkout").returncode == 1
-
-
-def test_a_project_that_holds_the_environment_is_not_taken_for_the_checkout(tmp_path: Path) -> None:
-    # The usual place of a virtual environment is inside the project that uses it, and that project has a
-    # pyproject.toml of its own: a walk up to the first one would hand the installer somebody else's project.
-    project = _checkout(tmp_path / "project")
-    site_packages = project / ".venv" / "lib" / "python3.12" / "site-packages"
-    assert _root_of(_assets(site_packages)) == str(site_packages)
 
 
 def test_a_folder_named_hyperloom_above_a_workspace_makes_no_checkout_without_its_pyproject(tmp_path: Path) -> None:
@@ -110,9 +100,62 @@ def test_the_credential_check_imports_the_helpers_from_where_the_checkout_holds_
     assert answered.stdout.strip() == str(common / "hyperloom_common" / "llm" / "llm_config.py"), answered.stderr
 
 
-def test_the_credential_check_in_a_workspace_imports_the_helpers_beside_the_package(tmp_path: Path) -> None:
-    workspace = _common(tmp_path / "workspace")
-    assert _asked(_assets(workspace), "runtime_env_common_dir").stdout.strip() == str(workspace)
+@pytest.mark.parametrize("around", ["project", "checkout"])
+@pytest.mark.parametrize(
+    "place",
+    [
+        ".",
+        "workspace",
+        "src",
+        "hyperloom",
+        "hyperloom/a-workspace",
+        "hyperloom/below/workspace",
+        ".venv/lib/python3.12/site-packages",
+    ],
+)
+def test_an_installed_copy_is_its_own_root_wherever_it_lies(tmp_path: Path, around: str, place: str) -> None:
+    # Around it is somebody's project, or a checkout of this repository, which has to stay one.
+    root = _checkout(tmp_path / "around")
+    own = root / "hyperloom" / "program"
+    if around == "checkout":
+        own_assets, libs = _assets(own), _common(root / "hyperloom" / "libs")
+    copy = _common(root / place)
+    assets = _assets(copy)
+
+    asked = _asked(assets, "runtime_env_checkout")
+    assert (asked.returncode, asked.stdout) == (1, "")
+    assert checkout_of(copy / "hyperloom") is None
+    assert (_root_of(assets), import_roots(copy / "hyperloom")) == (str(copy), (copy,))
+    assert _asked(assets, "runtime_env_common_dir").stdout.strip() == str(copy)
+    if around == "checkout":
+        assert (_root_of(own_assets), checkout_of(own / "hyperloom")) == (str(root), root)
+        assert import_roots(own / "hyperloom") == (own, libs)
+        assert _asked(own_assets, "runtime_env_common_dir").stdout.strip() == str(libs)
+
+
+@pytest.mark.parametrize("place", ["hyperloom", "hyperloom/a-clone", "hyperloom/below/clone", "src"])
+def test_a_project_with_a_clone_in_it_is_no_checkout(tmp_path: Path, place: str) -> None:
+    project = _checkout(tmp_path / "project")
+    clone = _checkout(project / place)
+    assets = _assets(clone / "hyperloom" / "program")
+    libs = _common(clone / "hyperloom" / "libs")
+
+    for package in ("hyperloom", "hyperloom_common"):
+        assert package_dir(project, package) is None
+        asked = _asked(assets, f"runtime_env_package_dir '{project}' {package}")
+        assert (asked.returncode, asked.stdout) == (1, "")
+    assert (_root_of(assets), checkout_of(libs / "hyperloom_common")) == (str(clone), clone)
+
+
+@pytest.mark.parametrize("other", ["hyperloom", "hyperloom/client"])
+def test_a_package_of_another_project_is_not_the_checkout_s(tmp_path: Path, other: str) -> None:
+    project = _checkout(tmp_path / "project")
+    _checkout(project / other)
+    assets = _assets(project / "hyperloom" / "client")
+
+    assert package_dir(project, "hyperloom") is None
+    asked = _asked(assets, f"runtime_env_package_dir '{project}' hyperloom")
+    assert (asked.returncode, asked.stdout) == (1, "")
 
 
 def test_helpers_found_nowhere_leave_the_folder_beside_the_package(tmp_path: Path) -> None:

@@ -67,19 +67,32 @@ _runtime_env_read_quoted_value() {
 #     one checkout, each exporting only its own USER_DATA_PATH.
 RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
-# The source checkout these assets are in; status 1 and no output when they are in none (an installed wheel, a
-# pip --target workspace). A checkout holds pyproject.toml at its root, and the hyperloom package in a folder of its own
-# folder hyperloom/. That place is asked and no other: a walk up to the first pyproject.toml would take the project a
-# virtual environment sits in for the checkout.
+# The folder of the package $2 in the checkout $1: the first of the folders in $1's hyperloom/ that holds it; status 1
+# and no output when none does. A folder that holds both hyperloom and hyperloom_common is an installed copy (a wheel, a
+# pip --target workspace), since a checkout keeps the two apart, and one with a pyproject.toml of its own is another
+# project: neither is $1's own. package_dir in hyperloom_common/checkout.py is the Python copy. It also looks one folder
+# deeper, where hyperloom and hyperloom_common never are.
+runtime_env_package_dir() {
+  local folder
+  [ ! -f "${1%/}/hyperloom/pyproject.toml" ] || return 1
+  for folder in "${1%/}"/hyperloom/*; do
+    if [ -f "${folder}/$2/__init__.py" ] && [ ! -f "${folder}/pyproject.toml" ] &&
+      ! { [ -f "${folder}/hyperloom/__init__.py" ] && [ -f "${folder}/hyperloom_common/__init__.py" ]; }; then
+      printf '%s\n' "${folder}/$2"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The source checkout these assets are in: the folder with a pyproject.toml that holds this very hyperloom package where
+# a checkout holds it (runtime_env_package_dir); status 1 and no output when they are in none.
 runtime_env_checkout() {
   local package root
   package="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
-  root="$(dirname "$(dirname "$package")")"
-  if [ "$(basename "$root")" = hyperloom ] && [ -f "$(dirname "$root")/pyproject.toml" ]; then
-    dirname "$root"
-  else
-    return 1
-  fi
+  root="$(dirname "$(dirname "$(dirname "$package")")")"
+  [ -f "${root}/pyproject.toml" ] && [ "$(runtime_env_package_dir "$root" hyperloom)" = "$package" ] || return 1
+  printf '%s\n' "$root"
 }
 
 # $REPO_ROOT, else the root these assets belong to: the source checkout (runtime_env_checkout), else the folder that
@@ -93,21 +106,15 @@ runtime_env_repo_root() {
   runtime_env_checkout || (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
-# The folder hyperloom_common is imported from with nothing installed. It is the folder that holds the hyperloom
-# package when hyperloom_common is beside it (an installed wheel, a pip --target workspace); else the folder of the
-# checkout that holds it. With it in neither, the first is printed, and the import says what is missing.
+# The folder hyperloom_common is imported from with nothing installed: the folder of the checkout that holds it, else
+# the folder that holds the hyperloom package (an installed copy). With it in neither, the import says what is missing.
 runtime_env_common_dir() {
-  local beside root found
-  beside="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" || return 1
-  if [ ! -f "${beside}/hyperloom_common/__init__.py" ] && root="$(runtime_env_checkout)"; then
-    for found in "${root}"/hyperloom/*/hyperloom_common; do
-      if [ -f "${found}/__init__.py" ]; then
-        dirname "$found"
-        return 0
-      fi
-    done
+  local root found
+  if root="$(runtime_env_checkout)" && found="$(runtime_env_package_dir "$root" hyperloom_common)"; then
+    dirname "$found"
+  else
+    (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
   fi
-  printf '%s\n' "$beside"
 }
 
 # The workspace root when USER_DATA_PATH is unset: /workspace/hyperloom where /workspace can be made (container images

@@ -1923,6 +1923,7 @@ def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
     source_root = tmp_path / "source"
     source_assets = source_root / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     source_assets.mkdir(parents=True)
+    source_assets.parents[1].joinpath("__init__.py").touch()
     (source_root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
 
     target_root = tmp_path / "target"

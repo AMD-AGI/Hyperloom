@@ -7,6 +7,12 @@ The app is four import packages (:data:`PACKAGES`). A checkout holds each in a f
 levels below ``hyperloom`` at the checkout's root (``hyperloom/<folder>/<package>``,
 ``hyperloom/<folder>/<folder>/<package>``). An installed copy holds the four side by side in one folder.
 
+Two kinds of folder hold no package of the checkout around them, wherever they lie. One that holds both ``hyperloom``
+and ``hyperloom_common`` is an installed copy, since a checkout keeps the two apart; and one with a root file of its own
+(:data:`ROOT_FILE`) is another project. So neither a ``pip install --target`` workspace in the folder ``hyperloom`` of
+somebody's project nor a clone of this repository there makes that project a checkout.
+``runtime_env_package_dir`` in the installers' ``runtime_env.sh`` is the shell copy of this rule.
+
 Code that starts a process which must import the app from the tree this process runs gives it
 :func:`import_roots`, not the one folder its own package is in: that folder need not hold the others.
 
@@ -22,6 +28,8 @@ from pathlib import Path
 
 #: The packages the app is made of, each by the name it is imported under.
 PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite", "kernelforge")
+#: ``hyperloom`` and ``hyperloom_common``: a checkout keeps them in different folders, an installed copy in one.
+_APART = PACKAGES[:2]
 #: The file a checkout has at its root.
 ROOT_FILE = "pyproject.toml"
 _FRAME = "hyperloom"
@@ -41,22 +49,29 @@ def package_dir(tree: Path, name: str) -> Path | None:
 def _places(tree: Path) -> Iterator[Path]:
     """Where the checkout ``tree`` may keep a package, in the order they are asked: each folder of ``hyperloom``, then
     each folder of those."""
-    below = _folders(tree / _FRAME)
+    frame = tree / _FRAME
+    below = [] if isfile(frame / ROOT_FILE) else _folders(frame)
     yield from below
     for folder in below:
         yield from _folders(folder)
 
 
 def _folders(parent: Path) -> list[Path]:
-    """The folders in ``parent`` that may hold packages, by name. A folder that is a package itself is not one,
-    and ``parent`` has none when it is a package or no folder: what is inside a package is never taken for a
-    package of its own."""
-    if isfile(parent / _PACKAGE_FILE):
-        return []
+    """The folders in ``parent`` that may hold packages of a checkout, by name. A package is none, so what is inside a
+    package is never taken for a package of its own. ``parent`` has none when it is no folder."""
     try:
-        return sorted(entry for entry in parent.iterdir() if entry.is_dir() and not isfile(entry / _PACKAGE_FILE))
+        return sorted(
+            entry
+            for entry in parent.iterdir()
+            if entry.is_dir() and not isfile(entry / _PACKAGE_FILE) and not _is_another_s(entry)
+        )
     except OSError:
         return []
+
+
+def _is_another_s(folder: Path) -> bool:
+    """Whether ``folder`` is another project or an installed copy (see the module)."""
+    return isfile(folder / ROOT_FILE) or all(isfile(folder / name / _PACKAGE_FILE) for name in _APART)
 
 
 def package_roots(tree: Path) -> tuple[Path, ...]:
