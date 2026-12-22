@@ -84,9 +84,12 @@ from inference_suite.load.fixed import (
     FixedRound,
     MeasuredWindow,
     OutputActivity,
+    client_refusal,
     dataset_refusal,
     measured_invocation,
+    read_client_accuracy,
     run_fixed,
+    scored_by_client,
 )
 from inference_suite.load.mlperf import MlperfRound, run_mlperf
 from inference_suite.load.scriptable import run_scriptable
@@ -560,6 +563,7 @@ class _Round:
         finally:
             # The AgentX dataset cache is gigabytes, and the run_dir is signed whole against a size cap.
             shutil.rmtree(self.layout.aiperf_dataset_cache, ignore_errors=True)
+            shutil.rmtree(self.layout.client_scratch, ignore_errors=True)
             released = lifecycle.release()
             server = self.config.server
             reused = self.config.lifecycle.mode.finds_server
@@ -610,8 +614,25 @@ class _Round:
             fixed = self._run_fixed(server, prepared)
             if self.gpu is not None and fixed.timed is not None:
                 self.gpu.note_timed_run(fixed.timed)
-            return self._loaded(fixed.returncode, fixed.metrics, fixed.stop)
+            loaded = self._loaded(fixed.returncode, fixed.metrics, fixed.stop)
+            if loaded and scored_by_client(self.config):
+                self._client_scored()
+            return loaded
         return True
+
+    def _client_scored(self) -> None:
+        """Record what the client command scored as it evaluated, the round's one evaluation: its eval code is 0 when it
+        wrote a score, and a score it could not give fails the round's accuracy, not its load."""
+        accuracy = read_client_accuracy(self.layout.client_accuracy)
+        if isinstance(accuracy, Stop):
+            self.codes = replace(self.codes, eval=1)
+            self.fail(accuracy)
+            return
+        self.sections["client_accuracy"] = accuracy
+        self.codes = replace(self.codes, eval=0 if accuracy.score is not None else 1)
+        if accuracy.score is None:
+            why = accuracy.error or accuracy.veto or "it gave no reason"
+            self.fail(Stop(FailedStep.EVAL_FAILED, f"the client command scored no accuracy: {why}"))
 
     def _loaded(self, returncode: int | None, section: object | None, stop: Stop | None) -> bool:
         """Record the load's exit code, report section and stop; whether the round goes on."""
@@ -703,7 +724,7 @@ def _load_refusal(config: SuiteConfig) -> Stop | None:
     if config.mlperf is not None:
         return mlperf.refusal(config.mlperf)
     if config.fixed is not None:
-        return dataset_refusal(config.fixed)
+        return dataset_refusal(config.fixed) or client_refusal(config.fixed)
     return None
 
 

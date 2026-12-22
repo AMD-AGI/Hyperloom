@@ -411,6 +411,12 @@ to keep that check.
 The key is no longer validated or enforced; no shipped recipe declared it. A composition that damages a JSON flag
 value no longer logs a `CORRUPTED` error.
 
+### Recommended: accept `inference-suite-report/5`
+
+`report.json` is written as `inference-suite-report/5`, with `client_accuracy`: the score of a client command that
+evaluated the round, `null` for every other round. A reader accepts its own version only, so this release does not read
+a run directory an earlier one wrote. A script that checks the schema string must accept `/5`.
+
 ### Recommended: PyYAML and packaging are base dependencies
 
 `PyYAML>=6.0` and `packaging>=23.0` are now dependencies of the package itself, so `pip

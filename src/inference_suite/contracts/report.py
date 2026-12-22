@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``report.json`` (``inference-suite-report/4``): what one round measured, or the one step it failed at.
+"""``report.json`` (``inference-suite-report/5``): what one round measured, or the one step it failed at.
 
 Every key table here is fixed: a metric nobody measured is written ``null``, never 0, and a reader never meets a
 key it was not told about. Results are recorded raw; what passes a gate is decided by the caller's mapper (D2).
@@ -17,7 +17,7 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.contracts.base_launch import DIGEST
 from inference_suite.contracts.config import ConfigError, EvalProbe, WorkloadKind
 
-REPORT_SCHEMA = "inference-suite-report/4"
+REPORT_SCHEMA = "inference-suite-report/5"
 
 
 class ReportError(ValueError):
@@ -657,6 +657,53 @@ class EvalResult:
         )
 
 
+_CLIENT_ACCURACY = "the client command accuracy"
+
+
+def _optional_fraction(value: object, what: str) -> None:
+    if value is not None and not 0 <= _FIELDS.number(value, what) <= 1:
+        raise ReportError(f"{what} must lie in [0, 1], got {value!r}")
+
+
+@dataclass(frozen=True)
+class ClientAccuracy:
+    """What a client command that evaluates scored, as it wrote it beside its result: the round is graded on
+    ``score``, under the command's own task and metric. A command that held its measured score back keeps it in
+    ``measured_score`` and says why in ``veto``; one that scored nothing has ``score`` null and says why in
+    ``error``."""
+
+    task: str
+    metric: str | None
+    score: float | None
+    measured_score: float | None = None
+    veto: str | None = None
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        _FIELDS.text(self.task, "the client command accuracy task")
+        _FIELDS.optional_text(self.metric, "the client command accuracy metric")
+        _optional_fraction(self.score, "the client command accuracy score")
+        _optional_fraction(self.measured_score, "the client command measured score")
+        _FIELDS.optional_text(self.veto, "the client command veto")
+        _FIELDS.optional_text(self.error, "the client command accuracy error")
+        if self.score is not None and self.metric is None:
+            raise ReportError("a client command accuracy score needs the metric it is a score of")
+
+    def to_document(self) -> dict[str, object]:
+        return {name: getattr(self, name) for name in field_names(ClientAccuracy)}
+
+    @classmethod
+    def from_document(cls, document: object) -> ClientAccuracy:
+        return cls(**_complete(document, field_names(cls), _CLIENT_ACCURACY))
+
+    @classmethod
+    def from_written(cls, document: object) -> ClientAccuracy:
+        """The accuracy from the file the command wrote, which may hold keys of its own beside these and leave out
+        the ones it has no value for."""
+        written = _FIELDS.mapping(document, _CLIENT_ACCURACY)
+        return cls(**{name: written.get(name) for name in field_names(cls)})
+
+
 @dataclass(frozen=True)
 class ProfileResult:
     """The profiler's capture: the trace dirs that hold a file. No step trace is not a failed round."""
@@ -677,7 +724,8 @@ class ProfileResult:
 
 @dataclass(frozen=True)
 class ExitCodes:
-    """The return codes of the round's processes; ``None`` for one that never ran or was not waited on."""
+    """The return codes of the round's processes; ``None`` for one that never ran or was not waited on. A client
+    command asked to evaluate is the round's evaluator: ``eval`` is 0 when it wrote a score, else 1."""
 
     server: int | None = None
     client: int | None = None
@@ -768,6 +816,7 @@ REPORT_KEYS = (
     "scriptable",
     "mlperf",
     "eval",
+    "client_accuracy",
     "profile",
 )
 _WORKLOAD_SECTIONS = {
@@ -782,6 +831,7 @@ _SECTION_TYPES: dict[str, type] = {
     "scriptable": ScriptableResult,
     "mlperf": MlperfResult,
     "eval": EvalResult,
+    "client_accuracy": ClientAccuracy,
     "profile": ProfileResult,
 }
 
@@ -807,6 +857,7 @@ class Report:
     scriptable: ScriptableResult | None = None
     mlperf: MlperfResult | None = None
     eval: EvalResult | None = None
+    client_accuracy: ClientAccuracy | None = None
     profile: ProfileResult | None = None
 
     def __post_init__(self) -> None:
@@ -913,6 +964,7 @@ __all__ = [
     "REPORT_KEYS",
     "REPORT_SCHEMA",
     "AgentxResult",
+    "ClientAccuracy",
     "EvalDefinition",
     "EvalResult",
     "ExitCodes",

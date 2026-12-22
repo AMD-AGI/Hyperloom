@@ -494,7 +494,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 |---|---|
 | `config.yaml` | The round's config (`inference-suite-config/1`), stored verbatim. |
 | `launch.json` | The exact launch (`inference-suite-launch/1`), with the base it was composed on. |
-| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/4`). Written last. |
+| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/5`). Written last. |
 | `server.log` | The server's log. A `boot` or `reuse` round copies the bytes logged during the round and records their range. |
 | `server_ready_at` | `<ready unix time> <boot seconds>`; `0` boot seconds for a reused server. |
 | `server_boot_active_at` | `<unix time>`: the last time the booting server was seen working without a log line: its processes used at least a quarter of a CPU, or grew their resident memory (`VmRSS`) or the bytes they read (`rchar` + `read_bytes`) by at least 64 MiB per 10 s. The round rewrites it on each such sighting, so a watcher of the run directory sees the boot write. Memory or read growth is progress: it restarts the silence like a log line, and only the boot budget bounds it (memory is read because pre-faulting a file mapped from a network filesystem grows neither IO counter). A boot that neither logs, grows nor uses a quarter of a CPU for `pre_ready_silence_sec` ends as `server_silent_before_ready`; so does one that neither logs nor grows for 3600 s however busy its processes are, as a spinning collective is busy too. A reading that cannot be taken never counts. |
@@ -503,7 +503,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `kv_metrics.json`, `agentx_timeline.jsonl` | KV-cache samples and the AgentX request timeline. |
 | `power.json` | Every power reading the node gave over the whole round; see [Power](#power). |
 | `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md). |
-| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a session's test result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
+| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/`, `aiperf_dataset_cache/` and a client command's `client_command_scratch/`), `inferencex_result.json` (and, from a client command asked to evaluate, `client_command_accuracy.json`), `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a session's test result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
 | `profile/` | `torch_trace/`, `rocprof_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
 
@@ -601,6 +601,16 @@ A round that did not complete names one `failed_step`:
 
 Every metric key is fixed: a metric nobody measured is `null`, never `0`. An eval
 records its definition digest, and two scores compare only under one definition.
+A client command runs with the round's inherited env and `SUITE_BASE_URL`,
+`SUITE_SERVED_MODEL_NAME`, `SUITE_MODEL_PATH`, `SUITE_TRUST_REMOTE_CODE`,
+`SUITE_RESULT_FILE`, `SUITE_SEED`, `SUITE_NUM_PROMPTS`, `SUITE_CONCURRENCY`,
+`SUITE_ISL`, `SUITE_OSL`, `SUITE_RUN_EVAL` and `SUITE_SCRATCH_DIR`, the
+`client/client_command_scratch/` directory it may write, which the round removes when
+it ends. Its Hugging Face caches are the ones the round inherits (`HF_HOME`,
+`HF_HUB_CACHE`, `HF_DATASETS_CACHE` and the offline switches), as for lm-eval.
+A client command asked to evaluate is the round's evaluator in place of lm-eval:
+`client_accuracy` holds the `task`, `metric` and `score` it wrote, and `codes.eval` is
+`0` when it wrote a score, else `1` with `eval_failed`.
 
 An AgentX round's counts are recounted from `profile_export.jsonl`, except
 `context_overflow`: the profiling requests aiperf skipped because the server

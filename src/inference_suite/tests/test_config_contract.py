@@ -17,6 +17,7 @@ from inference_suite.contracts import (
     DEFAULT_PRE_READY_SILENCE_SEC,
     AgentxWorkload,
     BaseRef,
+    ClientCommand,
     ConfigError,
     Deadlines,
     EvalConfig,
@@ -460,3 +461,68 @@ def test_a_round_without_a_pre_ready_silence_bound_waits_1800_s_for_a_cold_jit_b
     deadlines = Deadlines(boot_sec=60, round_sec=60, eval_sec=60, silence_sec=60)
 
     assert deadlines.pre_ready_silence_sec == DEFAULT_PRE_READY_SILENCE_SEC == 1800
+
+
+_CLIENT = ClientCommand(program="/opt/bench/client", args=("--suite", "smoke"))
+
+
+@pytest.mark.parametrize("evaluate", [False, True])
+def test_a_client_command_round_trips_in_the_fixed_document(evaluate):
+    client = replace(_CLIENT, evaluate=evaluate)
+    config = _config(
+        workload=WorkloadKind.FIXED,
+        agentx=None,
+        fixed=replace(_FIXED, num_warmups=0, client=client),
+        profile=ProfileConfig(False),
+    )
+    document = json.loads(json.dumps(config.to_document()))
+
+    assert document["fixed"]["client"] == {
+        "program": "/opt/bench/client",
+        "args": ["--suite", "smoke"],
+        "evaluate": evaluate,
+    }
+    assert SuiteConfig.from_document(document) == config
+    assert client.argv == ("/opt/bench/client", "--suite", "smoke")
+
+
+def test_a_client_command_document_without_evaluate_scores_nothing():
+    document = {"program": "/opt/bench/client", "args": ["--suite", "smoke"]}
+
+    assert ClientCommand.from_document(document) == _CLIENT and not _CLIENT.evaluate
+
+
+def test_a_fixed_workload_without_a_client_command_writes_the_document_it_always_wrote():
+    assert _FIXED.to_document() == {
+        "concurrency": _FIXED.concurrency,
+        "isl": _FIXED.isl,
+        "osl": _FIXED.osl,
+        "random_range_ratio": _FIXED.random_range_ratio,
+        "num_prompts": _FIXED.num_prompts,
+        "num_warmups": _FIXED.num_warmups,
+        "seed": _FIXED.seed,
+        "warmup_seed": _FIXED.warmup_seed,
+        "tokenizer_mode": _FIXED.tokenizer_mode,
+        "trust_remote_code": _FIXED.trust_remote_code,
+    }
+    assert FixedWorkload.from_document(_FIXED.to_document()) == _FIXED
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (lambda: replace(_FIXED, client=_CLIENT), "runs its own"),
+        (lambda: replace(_FIXED, num_warmups=0, client={"program": "/x"}), "must be a ClientCommand"),
+        (
+            lambda: replace(_FIXED, num_warmups=0, client=_CLIENT, dataset=PromptDataset("/data/prompts.jsonl")),
+            "sends no prompt dataset",
+        ),
+        (lambda: replace(_CLIENT, program="client"), "absolute path"),
+        (lambda: replace(_CLIENT, args=["--suite"]), "tuple of strings"),
+        (lambda: replace(_CLIENT, evaluate="yes"), "evaluate"),
+        (lambda: ClientCommand.from_document({**_CLIENT.to_document(), "cwd": "/tmp"}), "unknown key"),
+    ],
+)
+def test_a_client_command_names_an_absolute_program_and_sends_its_own_warmups_and_prompts(build, match):
+    with pytest.raises(ConfigError, match=match):
+        build()
