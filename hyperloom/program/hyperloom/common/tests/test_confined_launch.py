@@ -9,6 +9,8 @@ the mark is set inside only, and links an agent leaves in its tree reach nothing
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from hyperloom.common.tests._bwrap_host import usable_bwrap
 
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom_common import checkout
 
 pytestmark = pytest.mark.agent_isolation
 
@@ -51,6 +54,13 @@ for name, target in json.loads(sys.argv[1]).items():
     shutil.rmtree(name) if os.path.isdir(name) and not os.path.islink(name) else os.remove(name)
     os.symlink(target, name)
 print("planted")
+"""
+#: Run inside: the folders a child hands a process that must import the app from the tree the package folder is in.
+FOLDERS = r"""
+import json, os, sys
+sys.path[:0] = os.environ["PYTHONPATH"].split(os.pathsep)
+from hyperloom_common.checkout import import_roots
+print(json.dumps(list(map(str, import_roots(sys.argv[1])))))
 """
 
 
@@ -120,6 +130,26 @@ def test_a_derived_confinement_runs_the_program_and_shows_no_login_of_the_home(t
         "mark": "mark-1",
     }
     assert (work / "out").read_text(encoding="ascii") == "from inside"
+
+
+def test_a_child_finds_every_folder_of_packages_of_the_checkout_its_pythonpath_names(tmp_path):
+    """With a folder missing, a process the child starts has no ``hyperloom_common``, or that of another checkout,
+    which its interpreter has installed."""
+    isolation = BwrapIsolation(usable_bwrap())
+    tree, work = tmp_path / "clone", tmp_path / "work"
+    work.mkdir()
+    folders = [tree / "hyperloom/program", tree / "hyperloom/libs", tree / "hyperloom/tools/suite"]
+    packages = [folder / name for folder, name in zip(folders, checkout.PACKAGES)]
+    for package in packages:
+        _write(package / "__init__.py", "")
+    shutil.copy(checkout.__file__, packages[1])
+    _write(tree / checkout.ROOT_FILE, "")
+    env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": os.pathsep.join(map(str, folders))}
+    confinement = Confinement(writable=(work,), readable=toolchain_paths(env, sys.executable, writable=(work,)))
+
+    seen = _launch(isolation, confinement, env, [FOLDERS, str(packages[0])], work)
+
+    assert json.loads(seen) == [str(folder) for folder in folders]
 
 
 def test_a_credential_reached_through_a_linked_directory_is_absent_at_both_paths(tmp_path):

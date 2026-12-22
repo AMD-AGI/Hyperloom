@@ -45,6 +45,7 @@ from pathlib import Path
 
 from hyperloom.common.isolation.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError, Scratch, interpreter_roots
 
+from hyperloom_common.checkout import PACKAGES, ROOT_FILE, checkout_of
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.fs_utils import VENV_MARKER
 
@@ -842,9 +843,21 @@ def _around_logins(
             yield path
 
 
+def _checkout_files(paths: Iterable[Path]) -> Iterator[Path]:
+    """The root file of each checkout one of the app's packages is imported from through ``paths`` (a folder of
+    packages, or a package an editable install maps): without it a child finds no checkout around its own package
+    (:func:`~hyperloom_common.checkout.checkout_of`), and so none of the other folders that hold the app."""
+    for path in paths:
+        for package in (path, *(path / name for name in PACKAGES)):
+            tree = checkout_of(package)
+            if tree is not None:
+                yield tree / ROOT_FILE
+
+
 def toolchain_paths(environ: Mapping[str, str], argv0: str, *, writable: Iterable[Path]) -> tuple[Path, ...]:
     """What a child needs to read to run ``argv0`` under ``environ``: the system roots, this interpreter's prefixes,
     the child's interpreter's import path (:func:`interpreter_search_path`), every entry of its search-path variables,
+    the root file of each checkout those import the app from (:func:`_checkout_files`; nothing else of its root),
     the program's directory (and parent, away from credential locations; for an absolute path or a name on ``PATH``),
     its CA bundles, the model and benchmark trees it names, and the resolver configuration. Not ``/proc`` (the
     sandbox mounts its own), ``/sys`` (:attr:`Confinement.sys_paths`), nor what lies in the trees the child writes
@@ -862,6 +875,7 @@ def toolchain_paths(environ: Mapping[str, str], argv0: str, *, writable: Iterabl
     derived.extend(programs)
     derived.extend(_resolver())
     kept = [path for path in derived if path != _ROOT and not _agents(path, agent)]
+    kept += list(_checkout_files(kept))
     found = [Path(root) for root in SYSTEM_ROOTS]
     roots = _credential_roots(environ)
     homes = {_real(home) for home in _homes(environ)}

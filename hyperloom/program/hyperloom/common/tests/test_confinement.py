@@ -305,6 +305,53 @@ def test_a_native_installer_binds_only_the_programs_directories_never_all_of_loc
     assert [login for login in logins if not _absent_inside(login, policy)] == []
 
 
+def _checkout(root: Path) -> tuple[Path, Path]:
+    """The folders of packages of a made checkout at ``root``, without its root file: two, one package in each."""
+    program, libs = root / "hyperloom/program", root / "hyperloom/libs"
+    _write(program / "hyperloom/__init__.py")
+    _write(libs / "hyperloom_common/__init__.py")
+    return program, libs
+
+
+@pytest.mark.parametrize("named", ["PYTHONPATH", "editable install"])
+def test_the_checkout_a_child_imports_the_app_from_shows_its_root_file_and_nothing_beside_it(
+    tmp_path, monkeypatch, named
+):
+    """The folders of packages alone do not tell the child that they are one checkout's. The checkout is the one the
+    child imports, whichever this process runs, and an ``.env`` at its root stays out."""
+    tree = tmp_path / "home" / "work" / "clone"
+    program, libs = _checkout(tree)
+    root_file, settings = _write(tree / "pyproject.toml"), _write(tree / ".env")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    environ, mapped = {"PATH": "/usr/bin"}, (program / "hyperloom", libs / "hyperloom_common")
+    if named == "PYTHONPATH":
+        environ, mapped = {**environ, "PYTHONPATH": f"{program}:{libs}"}, ()
+    monkeypatch.setattr(confinement, "interpreter_search_path", lambda _environ, **_kwargs: mapped)
+
+    found = toolchain_paths(environ, "sh", writable=())
+
+    policy = Confinement(readable=found, masked=credential_paths(environ, allowed=found)).policy()
+    assert not _absent_inside(root_file, policy)
+    assert _absent_inside(settings, policy)
+
+
+def test_a_checkouts_root_file_that_links_to_a_login_or_is_the_childs_own_is_not_bound(
+    tmp_path, monkeypatch, no_child_python
+):
+    linked, written = tmp_path / "linked", tmp_path / "written"
+    login = _write(tmp_path / "home/.ssh/id_rsa")
+    folders = (*_checkout(linked), *_checkout(written))
+    (linked / "pyproject.toml").symlink_to(login)
+    _write(written / "pyproject.toml")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    environ = {"PATH": "/usr/bin", "PYTHONPATH": os.pathsep.join(map(str, folders))}
+
+    found = toolchain_paths(environ, "sh", writable=(written,))
+
+    assert set(folders[:2]) <= set(found)
+    assert not {login, linked / "pyproject.toml", written / "pyproject.toml"} & set(found)
+
+
 def test_nothing_in_a_writable_tree_is_made_read_only(tmp_path, monkeypatch):
     """The writable trees already show what lies in them; a read-only bind there would take the child's own files
     from it, and on bubblewrap before 0.12 refuse the launch."""
