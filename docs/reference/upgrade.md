@@ -340,8 +340,9 @@ aiter's serving modules against the image's tables and builds, once per containe
 
 ### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
 
-Only a source checkout is concerned: a wheel install keeps every path it had.
-The package's folder moved from `src/hyperloom/` to
+A wheel install keeps every path it had, but for one kind of workspace: see
+[a workspace directly inside another project](#required-a-workspace-directly-inside-another-project-keeps-its-own-env).
+The rest of this section is for a source checkout. The package's folder moved from `src/hyperloom/` to
 `hyperloom/program/hyperloom/` with every file below it but the pages of the two
 skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
 Its import name is still `hyperloom`, and the commands, their options, output
@@ -382,6 +383,19 @@ without it names them itself:
 
 Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
 checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
+
+### Required: a workspace directly inside another project keeps its own `.env`
+
+This concerns a `pip install --target` workspace whose parent directory has a `pyproject.toml`, used without `REPO_ROOT`.
+1.3.0 took the parent for the root and used the `.env` and `.cache` there; now the workspace is the root. Do one of two
+things:
+
+* Keep the parent: `export REPO_ROOT=<parent directory>` in each shell that runs `install.sh` or Hyperloom.
+* Move to the workspace: copy the parent's `.env` into it, or add what is missing to the one it has, and run `install.sh`
+  there again, which stages the tools in the workspace's `.cache`.
+
+`install.sh` no longer runs `pip install -e` on a project at `REPO_ROOT` that is not a checkout of Hyperloom. Install that
+project yourself if you relied on it.
 
 ### Recommended: a declared correctness fix counts on its repro cases alone
 

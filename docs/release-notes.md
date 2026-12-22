@@ -119,8 +119,9 @@ it.
   `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
   `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
   session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
-  `examples/program/`, and the help that named one of them names its new place. The import names, the commands
-  and a wheel install are unchanged. See [Upgrade](reference/upgrade.md).
+  `examples/program/`, and the help that named one of them names its new place. The import names and the commands
+  are unchanged, and so is a wheel install, but for a workspace that has a `pyproject.toml` or is directly inside a
+  folder that has one. See [Upgrade](reference/upgrade.md).
 
 ### Removed
 
