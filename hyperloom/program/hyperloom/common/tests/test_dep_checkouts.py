@@ -31,14 +31,11 @@ def test_the_cache_defaults_to_the_repo_root_cache(tmp_path, monkeypatch):
 
 def test_without_repo_root_it_is_install_sh_s_root_not_the_working_directory(tmp_path, monkeypatch):
     # install.sh resolves REPO_ROOT from its own location: the source checkout the package is in, wherever in it the
-    # package sits, else the directory holding the installed package (or the one above it when that has a
-    # pyproject.toml). A process started from another directory must find the same .cache.
+    # package sits, else the directory holding the installed package. A process started from another directory must
+    # find the same .cache.
     monkeypatch.chdir(tmp_path)
     package = Path(dep_checkouts.__file__).resolve().parents[1]
-    package_parent = package.parent
-    source_root = package_parent.parent
-    installed = source_root if (source_root / "pyproject.toml").is_file() else package_parent
-    expected = checkout_of(package) or installed
+    expected = checkout_of(package) or package.parent
     assert dep_checkouts.deps_cache_root() == expected / ".cache"
     assert dep_checkouts.deps_cache_root() != tmp_path / ".cache"
 
@@ -76,13 +73,11 @@ def test_a_wheel_below_another_project_s_root_is_not_that_project_s_checkout(tmp
     assert dep_checkouts.repo_root() == site
 
 
-def test_a_workspace_right_inside_a_folder_with_a_pyproject_has_that_folder_for_its_root(tmp_path, monkeypatch):
-    # As it has always been: the directory above the one holding the package counts when it has a pyproject.toml,
-    # whether or not it is a checkout.
-    outer = tmp_path / "outer"
-    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(outer / "workspace" / "hyperloom"))
-    (outer / "pyproject.toml").write_text("", encoding="utf-8")
-    assert dep_checkouts.repo_root() == outer
+def test_a_workspace_right_inside_another_project_is_its_own_root(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(project / "workspace" / "hyperloom"))
+    (project / "pyproject.toml").write_text("", encoding="utf-8")
+    assert dep_checkouts.repo_root() == project / "workspace"
 
 
 def test_an_explicit_cache_dir_wins(tmp_path, monkeypatch):

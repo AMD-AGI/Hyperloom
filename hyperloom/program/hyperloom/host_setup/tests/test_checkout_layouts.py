@@ -63,12 +63,10 @@ def test_a_workspace_is_its_own_root_and_no_checkout(tmp_path: Path) -> None:
     assert (asked.returncode, asked.stdout) == (1, "")
 
 
-def test_a_workspace_directly_inside_a_folder_with_a_pyproject_has_that_folder_for_its_root_as_before(
-    tmp_path: Path,
-) -> None:
-    outer = _checkout(tmp_path / "outer")
-    assets = _assets(outer / "target")
-    assert _root_of(assets) == str(outer)
+def test_a_workspace_directly_inside_another_project_is_its_own_root(tmp_path: Path) -> None:
+    workspace = _checkout(tmp_path / "project") / "workspace"
+    assets = _assets(workspace)
+    assert _root_of(assets) == str(workspace)
     assert _asked(assets, "runtime_env_checkout").returncode == 1
 
 

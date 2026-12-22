@@ -19,20 +19,14 @@ def repo_root() -> Path:
 
     A source checkout is the directory holding ``pyproject.toml`` that this package is in
     (:func:`~hyperloom_common.checkout.checkout_of`), wherever in it the package sits. Else it is the directory
-    above the one holding the ``hyperloom`` package when that has a ``pyproject.toml``, and else the directory
-    holding the package: a packaged install (the wheel in site-packages). Deriving it from this file, not the
-    working directory, makes a process started elsewhere find what install.sh made.
+    holding the ``hyperloom`` package: a packaged install (the wheel in site-packages). Deriving it from this file,
+    not the working directory, makes a process started elsewhere find what install.sh made.
     """
     configured = os.environ.get(ENV_REPO_ROOT, "").strip()
     if configured:
         return Path(configured)
     package = Path(__file__).resolve().parents[1]
-    checkout = checkout_of(package)
-    if checkout is not None:
-        return checkout
-    package_parent = package.parent
-    source_root = package_parent.parent
-    return source_root if (source_root / "pyproject.toml").is_file() else package_parent
+    return checkout_of(package) or package.parent
 
 
 def deps_cache_root() -> Path:

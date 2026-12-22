@@ -82,23 +82,15 @@ runtime_env_checkout() {
   fi
 }
 
-# $REPO_ROOT, else the root these assets belong to: the source checkout (runtime_env_checkout); else the folder above
-# the one that holds the hyperloom package when it has a pyproject.toml, else the folder that holds the package (a
-# pip --target workspace). repo_root in hyperloom/common/dep_checkouts.py is the Python copy.
+# $REPO_ROOT, else the root these assets belong to: the source checkout (runtime_env_checkout), else the folder that
+# holds the hyperloom package (a pip --target workspace). repo_root in hyperloom/common/dep_checkouts.py is the Python
+# copy.
 runtime_env_repo_root() {
   if [ -n "${REPO_ROOT:-}" ]; then
     printf '%s\n' "$REPO_ROOT"
     return 0
   fi
-  runtime_env_checkout && return 0
-  local assets source_root
-  assets="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  source_root="$(cd "${assets}/../../../.." && pwd)"
-  if [ -f "${source_root}/pyproject.toml" ]; then
-    printf '%s\n' "$source_root"
-  else
-    (cd "${assets}/../../.." && pwd)
-  fi
+  runtime_env_checkout || (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
 # The folder hyperloom_common is imported from with nothing installed. It is the folder that holds the hyperloom
