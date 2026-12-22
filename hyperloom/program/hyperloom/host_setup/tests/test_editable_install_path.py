@@ -26,7 +26,8 @@ from pathlib import Path
 import pytest
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
-PATH_FILE = "hyperloom_checkout.pth"
+#: The path file the build gives the install; pip records it, so pip replaces it and removes it.
+PATH_FILE = "__editable__.hyperloom_inference_optimizer-0.0.pth"
 
 _FINDER_MODULE = "__editable___hyperloom_inference_optimizer_0_0_finder"
 _FINDER = """\
@@ -75,7 +76,7 @@ class Install:
 
     def __init__(self, tmp_path: Path, *, packages: dict[str, str]) -> None:
         """``packages``: each package's name, and the folder of the checkout that holds it."""
-        self.root = tmp_path / "clone"
+        self.root = tmp_path / "a clone"
         (self.root / "hyperloom").mkdir(parents=True)
         (self.root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
         (self.root / "hyperloom" / "README.md").write_text("A folder of the checkout, and no package.\n")
@@ -102,8 +103,12 @@ class Install:
         else:
             mapping = {name: str(place) for name, place in self.places.items()}
             (self.site / f"{_FINDER_MODULE}.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
-            entry = f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()\n"
-        (self.site / "__editable__.hyperloom_inference_optimizer-0.0.pth").write_text(entry, encoding="utf-8")
+            entry = f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()"  # The build ends the line with nothing.
+        (self.site / PATH_FILE).write_text(entry, encoding="utf-8")
+
+    def path_lines(self) -> list[str]:
+        """The lines of the install's path file."""
+        return (self.site / PATH_FILE).read_text(encoding="utf-8").splitlines()
 
     def _python(self, *args: str, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
         env = {"PATH": os.environ.get("PATH", ""), **extra}
@@ -130,7 +135,7 @@ class Install:
                 REPO_ROOT={str(self.root)!r} PYTHON={str(self._wrapper)!r}
                 """
             )
-            + _function("write_checkout_path_file")
+            + _function("extend_editable_path_file")
             + "\n"
             + _function("ensure_inference_optimizer")
             + "\nensure_inference_optimizer\n",
@@ -173,13 +178,23 @@ def test_the_step_puts_the_package_folders_on_the_path_and_the_root_then_gives_t
 
     assert done.returncode == 0, done.stderr
     assert "-e" in several_folders.pip_log.read_text(encoding="utf-8")
-    # Every folder the install maps a package in, however deep below the root.
-    folders = (several_folders.site / PATH_FILE).read_text(encoding="utf-8").splitlines()
+    # Every folder the install maps a package in, however deep below the root, and in a file pip knows of.
+    finder_line, *folders = several_folders.path_lines()
+    assert finder_line == f"import {_FINDER_MODULE}; {_FINDER_MODULE}.install()"
     assert folders == [str(several_folders.root / folder) for folder in SEVERAL_FOLDERS.values()]
+    assert [path.name for path in several_folders.site.glob("*.pth")] == [PATH_FILE]
     root = several_folders.root
     for name, place in several_folders.places.items():
         assert several_folders.package_file(name, cwd=root) == str(place / "__init__.py")
         assert several_folders.package_file(name, cwd=root.parent, PYTHONPATH=str(root)) == str(place / "__init__.py")
+
+
+def test_a_step_after_an_install_that_changed_nothing_adds_no_folder_twice(several_folders: Install) -> None:
+    several_folders.step()
+    once = several_folders.path_lines()
+
+    assert several_folders.step().returncode == 0
+    assert several_folders.path_lines() == once
 
 
 def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lacks_and_what_to_run(
@@ -194,22 +209,22 @@ def test_a_check_only_run_writes_nothing_and_says_what_the_editable_install_lack
         "die: the hyperloom package is not importable at the root of this checkout. Rerun install.sh without"
         in done.stderr
     )
-    assert not (several_folders.site / PATH_FILE).exists()
+    assert len(several_folders.path_lines()) == 1
     assert not several_folders.pip_log.exists()
 
 
-def test_with_every_package_in_one_folder_the_step_writes_no_path_file(tmp_path: Path) -> None:
+def test_with_every_package_in_one_folder_the_step_adds_nothing(tmp_path: Path) -> None:
     install = Install(tmp_path, packages={"hyperloom": "src"})
     install.installed_as_the_build_installs_it()
 
     done = install.step()
 
     assert done.returncode == 0, done.stderr
-    assert not (install.site / PATH_FILE).exists()
+    assert install.path_lines() == [str(install.root / "src")]
     assert install.package_file(cwd=install.root) == str(install.places["hyperloom"] / "__init__.py")
 
 
-def test_every_editable_install_of_the_checkout_is_followed_by_the_path_file() -> None:
+def test_every_editable_install_of_the_checkout_is_followed_by_the_step() -> None:
     lines = INSTALL_SH.read_text(encoding="utf-8").splitlines()
     installs = [
         number
@@ -219,4 +234,4 @@ def test_every_editable_install_of_the_checkout_is_followed_by_the_path_file() -
     assert len(installs) == 2, [lines[number] for number in installs]
     for number in installs:
         following = [line for line in lines[number + 1 : number + 5] if not line.lstrip().startswith("#")]
-        assert any(line.lstrip().startswith("write_checkout_path_file") for line in following), lines[number]
+        assert any(line.lstrip().startswith("extend_editable_path_file") for line in following), lines[number]
