@@ -748,9 +748,9 @@ ensure_inference_optimizer() {
     # The bare wheel's base deps are PyYAML and packaging, so the other runtime
     # deps are installed here. The parent package imports with the base deps
     # alone, so this import check runs before the pip install below.
-    "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable from installed wheel"
-import hyperloom.host_setup  # noqa: F401
-PY
+    local imported_from
+    imported_from="$("$PYTHON" -c 'import hyperloom.host_setup as own; print(own.__path__[0])')" ||
+      die "hyperloom.host_setup not importable from installed wheel"
     if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
       # The bare wheel's base deps are PyYAML and packaging, so the runtime set
       # is installed here: `llm` (the agents' LLM backends, openai-codex being
@@ -768,9 +768,11 @@ PY
       # holding the old one. pip resolves `[llm,forge]` against the already
       # installed distribution -- verified to need no index for the top-level
       # package -- so this is a metadata read, not a reinstall.
-      # REPO_ROOT is the `pip install --target` dir, which is not on the default
-      # sys.path; without it pip misses the wheel and resolves it off the index.
-      env PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+      # A `pip install --target` dir is not on the default sys.path, and pip does
+      # not look in the current folder, where Python may import the wheel from;
+      # without its dir pip misses the wheel and resolves it off the index. The
+      # dir need not be REPO_ROOT, which can be the project it is in.
+      env PYTHONPATH="${imported_from%/hyperloom/host_setup}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
         "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
         "hyperloom-inference_optimizer[llm,forge]"
     fi

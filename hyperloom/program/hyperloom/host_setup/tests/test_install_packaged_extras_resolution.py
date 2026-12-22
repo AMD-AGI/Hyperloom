@@ -7,16 +7,16 @@ The packaged branch of ensure_inference_optimizer() names the runtime deps by
 EXTRA (`hyperloom-inference_optimizer[llm,forge]`) so pyproject.toml stays the
 single source of truth. That only holds if pip can SEE the wheel it is naming.
 
-The wheel lands via `pip install --target $REPO_ROOT`, and a --target dir is not
-on the default sys.path. pip discovers installed distributions from sys.path and
-does NOT scan the cwd, so with REPO_ROOT absent from PYTHONPATH the name misses
-the local wheel and resolves from the package index instead -- installing the
+The wheel lands via `pip install --target`, in REPO_ROOT or in a folder of the
+project REPO_ROOT names, and such a dir is not on the default sys.path. pip
+discovers installed distributions from sys.path and does NOT scan the cwd, so
+with that dir absent from PYTHONPATH the name misses the local wheel and resolves from the package index instead -- installing the
 last PUBLISHED release's metadata. An extra introduced in the version under
 development is then invisible, so a packaged install never gets it.
 
 The failure is silent in both directions: the neighbouring
-`import hyperloom.host_setup` guard runs as `python -` (cwd on
-sys.path), so it passes from REPO_ROOT even when pip cannot see the wheel.
+`import hyperloom.host_setup` guard runs as `python -c` (cwd on
+sys.path), so it passes from the wheel's dir even when pip cannot see the wheel.
 """
 
 from __future__ import annotations
@@ -46,8 +46,8 @@ def _extract_func(name: str) -> str:
     return m.group(0)
 
 
-# Records the PYTHONPATH each pip invocation actually carried; every import probe
-# succeeds so the run reaches the pip call the way a healthy install does.
+# Records the PYTHONPATH each pip invocation actually carried. The real interpreter answers where the package is
+# imported from; every other import probe succeeds, so the run reaches the pip call the way a healthy install does.
 _FAKE_PYTHON = textwrap.dedent(
     """\
     #!/usr/bin/env python3
@@ -57,12 +57,14 @@ _FAKE_PYTHON = textwrap.dedent(
     if args[:2] == ["-m", "pip"] and "install" in args:
         with open(os.environ["PIPLOG"], "a") as f:
             f.write(os.environ.get("PYTHONPATH", "") + "\\t" + " ".join(args) + "\\n")
+    elif "hyperloom.host_setup" in args[-1]:
+        os.execv(sys.executable, [sys.executable, "-S", *args])
     sys.exit(0)
     """
 )
 
 
-def _harness(target_root: Path) -> str:
+def _harness(repo_root: Path) -> str:
     parts = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
@@ -73,7 +75,7 @@ def _harness(target_root: Path) -> str:
         "DRY_RUN=0",
         "PIP_EXTRA=()",
         "HYPERLOOM_PACKAGED_INSTALL=1",
-        f'REPO_ROOT="{target_root}"',
+        f'REPO_ROOT="{repo_root}"',
         'PYTHON="$FAKE_PYTHON"',
         _extract_func("_check_kernelforge_ready"),
         _extract_func("ensure_inference_optimizer"),
@@ -82,17 +84,20 @@ def _harness(target_root: Path) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def _run(tmp_path: Path, *, pythonpath: str | None = None):
-    """Run the packaged branch from a `pip install --target` root."""
+def _run(tmp_path: Path, *, pythonpath: str | None = None, repo_root: Path | None = None):
+    """Run the packaged branch from a `pip install --target` dir, which ``REPO_ROOT`` is when ``repo_root`` is not
+    given."""
     target_root = tmp_path / "target-root"
-    target_root.mkdir()
+    (target_root / "hyperloom" / "host_setup").mkdir(parents=True)
+    for package in ("hyperloom", "hyperloom/host_setup"):
+        (target_root / package / "__init__.py").touch()
     fake_py = tmp_path / "fakepy"
     fake_py.write_text(_FAKE_PYTHON, encoding="utf-8")
     fake_py.chmod(0o755)
     piplog = tmp_path / "pip.log"
     piplog.write_text("", encoding="utf-8")
     script = tmp_path / "harness.sh"
-    script.write_text(_harness(target_root), encoding="utf-8")
+    script.write_text(_harness(repo_root or target_root), encoding="utf-8")
 
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -122,28 +127,27 @@ def _extras_call(piplog: str) -> tuple[str, str]:
     return seen_pythonpath, argv
 
 
-def test_extras_install_can_see_the_target_dir(tmp_path: Path) -> None:
-    # Without REPO_ROOT on PYTHONPATH pip cannot see the --target wheel and
+@pytest.mark.parametrize("above", [False, True], ids=["in-repo-root", "below-repo-root"])
+def test_extras_install_can_see_the_target_dir(tmp_path: Path, above: bool) -> None:
+    # Without its dir on PYTHONPATH pip cannot see the --target wheel and
     # silently resolves the distribution from the index instead.
-    proc, target_root, piplog = _run(tmp_path)
+    proc, target_root, piplog = _run(tmp_path, repo_root=tmp_path if above else None)
     assert proc.returncode == 0, proc.stdout
     seen_pythonpath, argv = _extras_call(piplog)
     assert str(target_root) in seen_pythonpath.split(":"), (
         f"the extras install ran with PYTHONPATH={seen_pythonpath!r}, which does not "
-        f"contain the --target root {target_root}; pip will resolve {DIST} from the "
+        f"contain the --target dir {target_root}; pip will resolve {DIST} from the "
         f"index and read the last published release's extras.\nargv: {argv}"
     )
 
 
 def test_a_preexisting_pythonpath_is_preserved(tmp_path: Path) -> None:
     # An isolated framework venv puts its own entries here; dropping them would
-    # shadow that venv's torch, so REPO_ROOT is prepended rather than replacing.
+    # shadow that venv's torch, so the folders are prepended rather than replacing.
     proc, target_root, piplog = _run(tmp_path, pythonpath="/opt/pre-existing")
     assert proc.returncode == 0, proc.stdout
     seen_pythonpath, _ = _extras_call(piplog)
-    assert seen_pythonpath.split(":") == [str(target_root), "/opt/pre-existing"], (
-        f"expected REPO_ROOT prepended to the inherited PYTHONPATH, got {seen_pythonpath!r}"
-    )
+    assert list(dict.fromkeys(seen_pythonpath.split(":"))) == [str(target_root), "/opt/pre-existing"]
 
 
 def test_source_checkout_branch_still_installs_from_the_local_path() -> None:
@@ -156,7 +160,7 @@ def test_source_checkout_branch_still_installs_from_the_local_path() -> None:
 
 
 def test_both_branches_probe_a_module_the_wheel_ships_without_third_party_deps() -> None:
-    probes = re.findall(r"^import (hyperloom[\w.]*)  # noqa: F401$", _extract_func("ensure_inference_optimizer"), re.M)
+    probes = re.findall(r"\bimport (hyperloom\.[\w.]+)", _extract_func("ensure_inference_optimizer"))
     assert len(probes) == 2, probes
     for module in probes:
         subprocess.run(
