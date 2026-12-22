@@ -24,6 +24,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.measurement import Purpose, SandboxFacts, TestKind, Validity
@@ -485,8 +486,11 @@ class TreeArchive:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> TreeArchive | None:
-        """The archive :data:`ARCHIVE_ENV` names; ``None`` when it names none."""
-
+        """The archive :data:`ARCHIVE_ENV` names; ``None`` when it names none, and for a session the operator's client
+        command measures (:data:`~hyperloom.common.benchmark_config.CLIENT_COMMAND_ENV`), whose numbers are on another
+        scale than the ones the archive and the pools beside it hold."""
+        if (os.environ if env is None else env).get(CLIENT_COMMAND_ENV, "").strip():
+            return None
         root = _archive_variable(env)
         return cls(Path(root)) if root else None
 

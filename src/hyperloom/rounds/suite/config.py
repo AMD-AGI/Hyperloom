@@ -27,6 +27,7 @@ agent's). :mod:`.rounds` runs the configs built here.
 from __future__ import annotations
 
 import json
+import shlex
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -43,7 +44,13 @@ from hyperloom.rounds.agentx_workload import (
     is_agentx_client_key,
     is_agentx_client_script,
 )
-from hyperloom.common.benchmark_config import DATASET_PATH_ENV, AgentxLaunch, BenchmarkPoint, is_agentx
+from hyperloom.common.benchmark_config import (
+    CLIENT_COMMAND_ENV,
+    DATASET_PATH_ENV,
+    AgentxLaunch,
+    BenchmarkPoint,
+    is_agentx,
+)
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
 from hyperloom.common.outside_facts import (
     ENV_CONC,
@@ -79,6 +86,7 @@ from inference_suite.contracts import (
     AgentxWorkload,
     BaseLaunch,
     BaseRef,
+    ClientCommand,
     ConfigError,
     Deadlines,
     EvalConfig,
@@ -155,6 +163,7 @@ _CONSUMED_ENV = frozenset(
         _CLIENT_TRUST_ENV,
         _TOKENIZER_MODE_ENV,
         _REMOTE_SERVER_ENV,
+        CLIENT_COMMAND_ENV,
         _PROFILE_ENV,
         _PROFILE_BODY_ENV,
         DATASET_PATH_ENV,
@@ -401,7 +410,7 @@ def fixed_workload(document: Mapping[str, object]) -> FixedWorkload:
     return _fixed(_point_of(_bench(document), 0.0, 0.0))
 
 
-def _fixed(point: _Point) -> FixedWorkload:
+def _fixed(point: _Point, client: ClientCommand | None = None) -> FixedWorkload:
     dataset = point.text(DATASET_PATH_ENV)
     return FixedWorkload(
         concurrency=point.integer(ENV_CONC),
@@ -409,13 +418,32 @@ def _fixed(point: _Point) -> FixedWorkload:
         osl=point.integer(ENV_OSL),
         random_range_ratio=point.number(ENV_RANDOM_RANGE_RATIO, 1.0),
         num_prompts=point.integer(ENV_NUM_PROMPTS),
-        num_warmups=point.integer(ENV_NUM_WARMUPS),
+        num_warmups=0 if client is not None else point.integer(ENV_NUM_WARMUPS),
         seed=MEASURED_SEED,
         warmup_seed=WARMUP_SEED,
         tokenizer_mode=point.text(_TOKENIZER_MODE_ENV) or _CLIENT_TOKENIZER_MODE,
         trust_remote_code=point.flag(_CLIENT_TRUST_ENV),
         dataset=None if dataset is None else PromptDataset(dataset),
+        client=client,
     )
+
+
+def _client_command(point: _Point) -> ClientCommand | None:
+    """The point's client command, a shell-quoted command line whose first word is the program's absolute path, which
+    scores the round's accuracy when the point's ``RUN_EVAL`` asks for it; ``None`` when it sets none. A point may not
+    also name a prompt dataset: the command sends its own load."""
+    line = point.text(CLIENT_COMMAND_ENV)
+    if line is None:
+        return None
+    if point.text(DATASET_PATH_ENV) is not None:
+        raise ConfigError(
+            f"a point sets {CLIENT_COMMAND_ENV} or {DATASET_PATH_ENV}, not both: the command sends its own load"
+        )
+    try:
+        program, *args = shlex.split(line)
+    except ValueError as exc:
+        raise ConfigError(f"the point's {CLIENT_COMMAND_ENV} {line!r} names no program: {exc}") from None
+    return ClientCommand(program, tuple(args), evaluate=point.flag(ENV_RUN_EVAL))
 
 
 def _eval(point: _Point, enabled: bool) -> EvalConfig:
@@ -747,6 +775,17 @@ def _scriptable_config(
     )
 
 
+def _check_own_harness(point: _Point, url: str | None) -> None:
+    """Refuse an AgentX, MLPerf or scriptable point an external server or a client command: its harness serves its own
+    launch and measures it."""
+    if url is not None:
+        raise ConfigError(
+            f"an AgentX, MLPerf or scriptable round serves its own launch, not the external server at {url}"
+        )
+    if point.text(CLIENT_COMMAND_ENV) is not None:
+        raise ConfigError(f"an AgentX, MLPerf or scriptable round runs its own harness, not {CLIENT_COMMAND_ENV}")
+
+
 def suite_config(document: Mapping[str, object], base: BaseLaunch, settings: RoundSettings) -> SuiteConfig:
     """The config one round of the point ``document`` runs from, composed on ``base``.
 
@@ -755,9 +794,11 @@ def suite_config(document: Mapping[str, object], base: BaseLaunch, settings: Rou
 
     Raises:
         ConfigError: When the point is one this translation does not carry (an AgentX, MLPerf or profile setting no
-            round has), names another framework or topology than ``base``, lacks a knob its load needs, or names an
+            round has), names another framework or topology than ``base``, lacks a knob its load needs, names an
             external server that is not plain HTTP or serves an AgentX, MLPerf or scriptable point (an AgentX
-            replay against a server serving its own launch is :func:`agentx_client_config`'s).
+            replay against a server serving its own launch is :func:`agentx_client_config`'s), sets a client
+            command on one of those, whose harness measures the round itself, or sets a client command and a prompt
+            dataset together.
     """
     point = _point(document)
     _check_base(point, base)
@@ -765,25 +806,28 @@ def suite_config(document: Mapping[str, object], base: BaseLaunch, settings: Rou
     boot_only = (point.text(_RUN_PHASE_ENV) or "").lower() == _SERVER_ONLY_PHASE
     url = point.text(_REMOTE_SERVER_ENV) or settings.server_url
     scriptable = framework_facts(point.framework).kind is FrameworkKind.SCRIPTABLE
-    if url is not None and (is_agentx(bench) or _is_mlperf(bench) or scriptable):
-        raise ConfigError(
-            f"an AgentX, MLPerf or scriptable round serves its own launch, not the external server at {url}"
-        )
+    if is_agentx(bench) or _is_mlperf(bench) or scriptable:
+        _check_own_harness(point, url)
     if scriptable:
         return _scriptable_config(bench, point, base, settings, boot_only)
     if is_agentx(bench):
         return _agentx_config(bench, point, base, settings, boot_only)
     if _is_mlperf(bench):
         return _mlperf_config(bench, point, base, settings, boot_only)
+    command = _client_command(point)
     external = None if url is None else _external_address(url)
     unloaded = boot_only or point.flag(ENV_EVAL_ONLY)
     held = settings if external is None else _measuring_external(settings)
+    profile = ProfileConfig(enabled=False) if unloaded else _fixed_profile(bench, point)
+    # A profile round keeps InferenceX's client, whose requests its capture window is fitted to; a client command
+    # scores the round's accuracy itself.
+    client = None if unloaded or profile.enabled else command
     return SuiteConfig(
         server=_server(point, base, settings, external, _user_layer(point, base)),
         workload=WorkloadKind.NONE if unloaded else WorkloadKind.FIXED,
-        fixed=None if unloaded else _fixed(point),
-        profile=ProfileConfig(enabled=False) if unloaded else _fixed_profile(bench, point),
-        eval=_eval(point, enabled=not boot_only and point.flag(ENV_RUN_EVAL)),
+        fixed=None if unloaded else _fixed(point, client),
+        profile=profile,
+        eval=_eval(point, enabled=not boot_only and client is None and point.flag(ENV_RUN_EVAL)),
         telemetry=held.telemetry,
         lifecycle=held.lifecycle,
         deadlines=_deadlines(point, settings),

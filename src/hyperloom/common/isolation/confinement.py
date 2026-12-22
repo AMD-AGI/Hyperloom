@@ -57,6 +57,7 @@ __all__ = [
     "interpreter_search_path",
     "is_credential_location",
     "passwd_home",
+    "program_dirs",
     "toolchain_paths",
     "within",
 ]
@@ -766,6 +767,13 @@ def _program_dirs(argv0: str, environ: Mapping[str, str], agent: tuple[Path, ...
         yield program.parent
         if parent != _ROOT and not any(_at_or_under(root, parent) or _at_or_under(parent, root) for root in roots):
             yield program.parent.parent
+
+
+def program_dirs(program: str) -> tuple[Path, ...]:
+    """What running the program at the absolute path ``program`` needs on this host (:func:`_program_dirs`): its
+    directory and that directory's parent, through the link and resolved, away from this process's credential
+    locations."""
+    return tuple(_program_dirs(program, os.environ, ()))
 
 
 def _resolver() -> Iterator[Path]:

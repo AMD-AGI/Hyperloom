@@ -24,6 +24,7 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
+from hyperloom.cli import client_command_options as cli_client_command_options
 from hyperloom.cli import pin_options as cli_pin_options, power_options as cli_power_options
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.contracts.toolbox import WorkloadKind
@@ -714,7 +715,8 @@ def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
-    return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
+    command = cli_client_command_options.client_command(os.environ)
+    return InferenceXShape(args.isl, args.osl, dataset, max_model_len, command)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -931,14 +933,15 @@ def enablement_settings(args: argparse.Namespace) -> EnablementSettings:
 def _enablement_errors(args: argparse.Namespace) -> list[str]:
     serves = WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE
     refused = [] if serves else ["a scriptable workload launches no server, so there is no launch to enable"]
+    refused.extend(cli_client_command_options.enablement_errors(os.environ))
     limits = [*_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
     return [*refused, *limits, *cli_power_options.declared_errors(args)]
 
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, launch configuration only beside an agent or a dev lease, whose source work it cannot keep, the session's
-    limits, the GPU settings it declares and its power budget."""
+    refuses, launch configuration only beside an agent or a dev lease, whose source work it cannot keep, the client
+    command it measures with, the session's limits, the GPU settings it declares and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
@@ -954,6 +957,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         refused.append("--no-source-changes is not taken with --dev-leases: a dev sandbox is lent for kernel work")
     return [
         *refused,
+        *cli_client_command_options.client_command_errors(args, os.environ),
         *_limit_errors(args),
         *cli_power_options.run_errors(args),
     ]

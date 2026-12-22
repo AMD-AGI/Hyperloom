@@ -310,6 +310,12 @@ or its eval result. What a reader of `assessment` sees changes:
 * The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
 * An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
 
+### Required: an operator's script reads no path a sandbox cannot show
+
+A `scriptable` session whose operator script reads a path that holds the session's directory or a home, or that the
+sandbox mounts itself (`/`, `/tmp`, `/proc`, `/dev`, `/sys`), is refused when it starts, naming the path. It used to run
+every test unconfined. Name a directory below that path.
+
 ### Required: Python names removed or moved
 
 Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a
@@ -410,6 +416,12 @@ to keep that check.
 
 The key is no longer validated or enforced; no shipped recipe declared it. A composition that damages a JSON flag
 value no longer logs a `CORRUPTED` error.
+
+### Recommended: accept `inference-suite-report/5`
+
+`report.json` is written as `inference-suite-report/5`, with `client_accuracy`: the score of a client command that
+evaluated the round, `null` for every other round. A reader accepts its own version only, so this release does not read
+a run directory an earlier one wrote. A script that checks the schema string must accept `/5`.
 
 ### Recommended: PyYAML and packaging are base dependencies
 

@@ -352,11 +352,46 @@ class PromptDataset:
 
 
 @dataclass(frozen=True)
+class ClientCommand:
+    """An operator program a fixed round runs as its measured pass in place of InferenceX's client.
+
+    The program lives outside staging, so a round refuses one that is not an executable file before its server starts.
+    ``evaluate`` asks it to score the round's accuracy too, which it writes beside its result; the round then runs no
+    eval of its own.
+    """
+
+    program: str
+    args: tuple[str, ...] = ()
+    evaluate: bool = False
+
+    def __post_init__(self) -> None:
+        if not _FIELDS.text(self.program, "the client command program").startswith("/"):
+            raise ConfigError(f"the client command program must be an absolute path, got {self.program!r}")
+        _FIELDS.string_tuple(self.args, "the client command args")
+        _FIELDS.boolean(self.evaluate, "the client command evaluate")
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        return (self.program, *self.args)
+
+    def to_document(self) -> dict[str, object]:
+        return {"program": self.program, "args": list(self.args), "evaluate": self.evaluate}
+
+    @classmethod
+    def from_document(cls, document: object) -> ClientCommand:
+        fields = _FIELDS.known(document, field_names(cls), "the client command")
+        args = _FIELDS.strings(fields.get("args", ()), "the client command args")
+        return cls(fields.get("program"), args, fields.get("evaluate", False))
+
+
+@dataclass(frozen=True)
 class FixedWorkload:
     """A fixed-shape load; every client knob is explicit so two arms run the same requests.
 
     ``dataset`` names the real prompts the load sends, each answered up to ``osl`` tokens; ``None`` sends InferenceX's
     random ``isl``-token prompts, each answered to exactly ``osl`` tokens, whose shape ``random_range_ratio`` varies.
+    A ``client`` command measures the load in place of InferenceX's client and runs its own warmups; a workload names
+    a dataset or a client command, not both.
     """
 
     concurrency: int
@@ -370,6 +405,7 @@ class FixedWorkload:
     tokenizer_mode: str
     trust_remote_code: bool
     dataset: PromptDataset | None = None
+    client: ClientCommand | None = None
 
     def __post_init__(self) -> None:
         for name in ("concurrency", "isl", "osl", "num_prompts"):
@@ -381,20 +417,34 @@ class FixedWorkload:
         _FIELDS.boolean(self.trust_remote_code, "the fixed trust_remote_code")
         if self.dataset is not None and not isinstance(self.dataset, PromptDataset):
             raise ConfigError(f"the fixed dataset must be a PromptDataset, got {self.dataset!r}")
+        if self.client is not None:
+            if not isinstance(self.client, ClientCommand):
+                raise ConfigError(f"the fixed client must be a ClientCommand, got {type(self.client).__name__}")
+            if self.num_warmups:
+                raise ConfigError("a fixed workload with a client command sets no num_warmups; it runs its own")
+            if self.dataset is not None:
+                raise ConfigError("a fixed workload with a client command sends no prompt dataset; it sends its own")
 
     def to_document(self) -> dict[str, object]:
-        """The workload's document; a random workload's has no ``dataset`` key, as configs written before it had."""
-        document = {key: getattr(self, key) for key in _FIXED_KEYS if key != "dataset"}
+        """The workload's document; it has a ``dataset`` or ``client`` key only when it names one, as configs written
+        before them had neither."""
+        document = {key: getattr(self, key) for key in _FIXED_KEYS if key not in ("dataset", "client")}
         if self.dataset is not None:
             document["dataset"] = self.dataset.to_document()
+        if self.client is not None:
+            document["client"] = self.client.to_document()
         return document
 
     @classmethod
     def from_document(cls, document: object) -> FixedWorkload:
         fields = _FIELDS.known(document, _FIXED_KEYS, "the fixed workload")
-        dataset = fields.get("dataset")
-        values = {key: fields.get(key) for key in _FIXED_KEYS if key != "dataset"}
-        return cls(**values, dataset=None if dataset is None else PromptDataset.from_document(dataset))
+        dataset, client = fields.get("dataset"), fields.get("client")
+        values = {key: fields.get(key) for key in _FIXED_KEYS if key not in ("dataset", "client")}
+        return cls(
+            **values,
+            dataset=None if dataset is None else PromptDataset.from_document(dataset),
+            client=None if client is None else ClientCommand.from_document(client),
+        )
 
 
 _FIXED_KEYS = field_names(FixedWorkload)

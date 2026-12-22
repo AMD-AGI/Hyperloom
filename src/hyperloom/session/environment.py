@@ -16,7 +16,13 @@ import sys
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
-from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, agentx_enabled, benchmark_config_path
+from hyperloom.common.benchmark_config import (
+    AGENTX_ENV,
+    BENCHMARK_CONFIG_ENV,
+    CLIENT_COMMAND_ENV,
+    agentx_enabled,
+    benchmark_config_path,
+)
 from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.preflight.credentials import check_credentials
 from hyperloom.common.preflight.model_catalog import require_model_in_catalog
@@ -47,12 +53,20 @@ class EnvironmentIncomplete(RuntimeError):
 
 
 def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
-    """Raise ValueError when ``env`` sets ``HYPERLOOM_AGENTX`` to anything but what ``workload``'s kind says, or names
-    a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``; the session sets both for an AgentX workload itself, so an
-    operator who set them means a workload ``--workload`` and its flags do not name."""
+    """Raise ValueError when ``env`` sets ``HYPERLOOM_AGENTX`` to anything but what ``workload``'s kind says, names
+    a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``, or sets a ``HYPERLOOM_CLIENT_COMMAND`` other than the one the
+    workload records; the session sets all three itself, so an operator who set them otherwise means a workload
+    ``--workload`` and its flags, or the session it resumes, do not name."""
 
     if benchmark_config_path(env) is not None:
         raise ValueError(f"{BENCHMARK_CONFIG_ENV} names a workload YAML; --workload and its flags define the workload")
+    given, shape = env.get(CLIENT_COMMAND_ENV, "").strip(), workload.inferencex
+    recorded = "" if shape is None else shape.client_command
+    if given and given != recorded:
+        raise ValueError(
+            f"{CLIENT_COMMAND_ENV}={given!r} is not the client command the session measures with"
+            f" ({recorded or 'none'}): unset it, or set the one it records"
+        )
     if AGENTX_ENV not in env:
         return
     try:

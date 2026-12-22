@@ -767,7 +767,9 @@ sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--c
 session's own. The commit FINAL chose is swept only when it is not the root and its reproduction gained over the
 baseline; when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
 the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with an
-empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
+empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`),
+nor is a session its [client command](../reference/environment-variables/env-vars-workload.md) measures, which is
+graded at its one `--conc` (`skipped`, `client_command`).
 The points are `--conc-sweep-concs C1,C2,...` when given, else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
 `--reference-script` base needs them given, and without them the sweep is `skipped` (`no_sweep_points`). Each point is seeded with the recipe's own launch at its concurrency

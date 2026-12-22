@@ -282,3 +282,12 @@ async def test_the_cacheless_baseline_row_is_refused_by_the_executor(tmp_path: P
         made.backend.close()
         made.provider.close()
     assert (result.failure_reason or "").startswith(f"{row.refusal_code}: ")
+
+
+@pytest.mark.parametrize(("server_args", "code"), [("--max-num-seqs 128", None), (CACHE_OFF, HARNESS_CODE)])
+async def test_a_session_its_client_command_measures_judges_a_candidates_harness_by_its_server_args_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_args: str, code: str | None
+) -> None:
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", "/opt/bench/client --suite smoke")
+
+    assert await _refused_with(tmp_path, _repo(), WorkloadKind.INFERENCEX, server_args) == code

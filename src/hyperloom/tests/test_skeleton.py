@@ -877,6 +877,24 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
 
+async def test_a_session_its_client_command_measures_is_validated_at_its_conc_alone(tmp_path: Path) -> None:
+    client = InferenceXShape(1024, 1024, client_command="/opt/bench/client --suite smoke")
+    stage = _stage(tmp_path)
+    stage.settings = replace(SETTINGS, workload=replace(WORKLOAD, inferencex=client))
+    stage.scripts = SCRIPTS
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
+    assert stage.setup.workload == stage.settings.workload
+    head = await stage.repo.head(INTEGRATION_BRANCH)
+    assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
+    assert outcome.final.metric == GRADED_OUTPUT and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
+    final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
+    assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
+    assert read_manifest(stage.layout.manifest).settings.workload.inferencex == client
+
+
 async def test_the_specialists_are_briefed_on_the_warm_start_leads_prelude_read_and_replay_them_on_their_head(
     tmp_path: Path,
 ) -> None:

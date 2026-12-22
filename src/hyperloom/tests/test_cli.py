@@ -99,6 +99,7 @@ from hyperloom.session.image import record_stack
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
+from hyperloom.session.environment import require_workload_switch
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest
 from hyperloom.session import llm as llm_module, local_peers, peers as peers_module, specialist_reach
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
@@ -2065,12 +2066,13 @@ def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_kno
     workspace.mkdir()
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.delenv("KNOWLEDGE_LOCAL_ROOT")
-    default = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    workload = _settings().workload
+    default = cli.ready_session(workload, lambda workload: None).services.recipe_kb
     monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(named))
-    chosen = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    chosen = cli.ready_session(workload, lambda workload: None).services.recipe_kb
     monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
     monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
-    configured = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    configured = cli.ready_session(workload, lambda workload: None).services.recipe_kb
 
     assert default is not None and isinstance(default.store, LocalKBStore)
     assert chosen is not None and isinstance(chosen.store, LocalKBStore)
@@ -3682,3 +3684,150 @@ def test_a_run_under_a_power_budget_starts_no_session_where_gpu_power_cannot_be_
     monkeypatch.setattr(peers_module, "gpu_power_sampling_unavailable", lambda: "")
     assert cli.main(["run", *WORKLOAD_ARGS, "--max-power-w", "2800"]) == 0
     assert [run.workload.power_budget for run in agent_cli] == [PowerBudget(total_w=2800.0)]
+
+
+def _client_program(tmp_path: Path) -> Path:
+    program = tmp_path / "client"
+    program.write_text("#!/bin/sh\nexit 0\n")
+    program.chmod(0o755)
+    return program
+
+
+def test_a_run_records_the_client_command_exported_when_it_starts_and_one_without_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", f" {_client_program(tmp_path)} --suite smoke ")
+
+    assert _settings().workload.inferencex.client_command == f"{tmp_path / 'client'} --suite smoke"
+    monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND")
+    assert _settings().workload.inferencex.client_command == ""
+
+
+@pytest.mark.parametrize(
+    ("line", "extra", "env", "match"),
+    [
+        ("{program} 'unclosed", [], {}, "names no program"),
+        ("client --suite smoke", [], {}, "by no absolute path"),
+        ("{program}.missing", [], {}, "is no executable file"),
+        ("{program}", ["--autonomous-agent", "/agents/a"], {}, "not taken with --autonomous-agent"),
+        ("{program}", ["--dev-leases", "1"], {}, "not taken with --dev-leases"),
+        ("{program}", [], {"DATASET_PATH": "/data/prompts.jsonl"}, "not DATASET_PATH's"),
+        ("{program} --suite smoke --api-key s3cr3t", [], {}, "holds a credential in its word 4, and the session"),
+        ("{program} --hf-token=s3cr3t", [], {}, "holds a credential in its word 1, and the session"),
+        ("{program}", ["--conc-sweep-concs", "8,32"], {}, "--conc-sweep-concs would sweep nothing"),
+    ],
+    ids=[
+        "unparsable",
+        "relative",
+        "missing",
+        "agent",
+        "dev-lease",
+        "dataset",
+        "credential-word",
+        "credential-option",
+        "conc-sweep-concs",
+    ],
+)
+def test_a_client_command_the_run_cannot_measure_with_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, extra: list[str], env: dict[str, str], match: str
+) -> None:
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", line.format(program=_client_program(tmp_path)))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=match) as refused:
+        _settings(*extra)
+    assert "s3cr3t" not in str(refused.value)
+
+
+def test_a_client_command_beside_an_agentx_workload_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", str(_client_program(tmp_path)))
+
+    with pytest.raises(ValueError, match="--workload agentx runs its own harness"):
+        _settings(workload=AGENTX_ARGS)
+
+
+def test_a_client_command_the_operator_names_beside_an_agent_exits_two_before_creating_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", str(_client_program(tmp_path)))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, "--autonomous-agent", "/agents/a"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "HYPERLOOM_CLIENT_COMMAND is not taken with --autonomous-agent" in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
+_RECORDED_CLIENT = "/opt/bench/client --suite smoke"
+
+
+@pytest.mark.parametrize(
+    ("recorded", "given"),
+    [(_RECORDED_CLIENT, None), (_RECORDED_CLIENT, ""), (_RECORDED_CLIENT, f" {_RECORDED_CLIENT} "), ("", None)],
+    ids=["unset", "empty", "the-recorded-one", "none-recorded-none-given"],
+)
+def test_a_leg_whose_environment_names_no_other_client_command_than_its_session_records_runs(
+    recorded: str, given: str | None
+) -> None:
+    workload = replace(_settings().workload, inferencex=InferenceXShape(1024, 512, client_command=recorded))
+
+    require_workload_switch(workload, {} if given is None else {"HYPERLOOM_CLIENT_COMMAND": given})
+
+
+@pytest.mark.parametrize(
+    ("recorded", "given"),
+    [(_RECORDED_CLIENT, "/opt/other/client"), ("", _RECORDED_CLIENT), (None, _RECORDED_CLIENT)],
+    ids=["another", "inferencex-recorded-none", "agentx"],
+)
+def test_a_leg_whose_environment_names_another_client_command_than_its_session_records_is_refused(
+    recorded: str | None, given: str
+) -> None:
+    shape = None if recorded is None else InferenceXShape(1024, 512, client_command=recorded)
+    workload = replace(_settings().workload, inferencex=shape)
+
+    with pytest.raises(ValueError, match="is not the client command the session measures with"):
+        require_workload_switch(workload, {"HYPERLOOM_CLIENT_COMMAND": given})
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_its_client_command_measures_uses_no_knowledge_store(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path))
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
+    assert TreeArchive.from_env() is not None
+    monkeypatch.setenv("HYPERLOOM_CLIENT_COMMAND", str(_client_program(tmp_path)))
+    chosen: list[object] = []
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    caplog.set_level(logging.INFO)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert chosen == [None] and TreeArchive.from_env() is None
+    assert "it uses no Recipe KB, RSI archive or lesson pool" in caplog.text
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_resume_of_a_client_measured_session_reads_no_recipe_kb_whatever_the_environment_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = _client_program(tmp_path)
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.delenv("HYPERLOOM_CLIENT_COMMAND", raising=False)
+    session = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    shape = InferenceXShape(1024, 512, client_command=str(program))
+    _manifest(session, settings=encode(replace(_settings(), workload=replace(_settings().workload, inferencex=shape))))
+    chosen: list[object] = []
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    monkeypatch.setattr(cli, "load_peers", lambda workload: None)
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+
+    assert cli.main(["run", "--resume", str(session.root)]) == 0
+
+    assert chosen == [None]

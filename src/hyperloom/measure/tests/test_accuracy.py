@@ -12,9 +12,20 @@ import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue
 from hyperloom.common.gain_math import ACCURACY_METRICS
-from hyperloom.measure.accuracy import QUALITY_GATE_METRIC, QUALITY_GATE_TASK, read_accuracy
-from hyperloom.measure.tests.run_dirs import run_dir_report, write_run_dir, write_scriptable_run_dir
-from inference_suite.contracts import RunLayout
+from hyperloom.measure.accuracy import (
+    QUALITY_GATE_METRIC,
+    QUALITY_GATE_TASK,
+    accuracy_notes,
+    read_accuracy,
+    scored_accuracy,
+)
+from hyperloom.measure.tests.run_dirs import (
+    run_dir_report,
+    write_client_run_dir,
+    write_run_dir,
+    write_scriptable_run_dir,
+)
+from inference_suite.contracts import ClientAccuracy, RunLayout
 
 STRICT, FLEX = "exact_match,strict-match", "exact_match,flexible-extract"
 VERSION = "lm_eval=0.4.9;gsm8k=3"
@@ -87,6 +98,42 @@ def test_a_scriptable_round_reports_its_quality_gate_as_a_pass_or_a_failure(
     assert [(v.task, v.metric, v.score, v.version) for v in values] == [
         (QUALITY_GATE_TASK, QUALITY_GATE_METRIC, score, version)
     ]
+
+
+@pytest.mark.parametrize("metric", ACCURACY_METRICS)
+def test_a_client_commands_score_under_a_metric_the_rule_gate_reads_is_the_rounds_accuracy(
+    tmp_path: Path, metric: str
+) -> None:
+    accuracy = ClientAccuracy("suite", metric, 0.91, measured_score=0.93, veto="held back")
+
+    assert read_accuracy(write_client_run_dir(tmp_path, accuracy)) == (
+        AccuracyValue("suite", metric, 0.91, "client_command"),
+    )
+
+
+UNREAD = (
+    "the client command scored suite under the metric 'bleu', which the accuracy gate does not read: it reads "
+    "exact_match,strict-match, exact_match,flexible-extract, exact_match,none, acc,none"
+)
+
+
+def test_a_client_commands_score_under_a_metric_the_rule_gate_does_not_read_is_no_accuracy_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_dir = write_client_run_dir(tmp_path, ClientAccuracy("suite", "bleu", 0.91))
+
+    assert read_accuracy(run_dir) == ()
+    assert accuracy_notes(run_dir) == (UNREAD,)
+    assert caplog.records == [], "only the round's read logs the note"
+    assert scored_accuracy(run_dir) == ((), (UNREAD,))
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [("WARNING", UNREAD)]
+
+
+def test_a_client_command_that_scored_nothing_is_no_accuracy_and_needs_no_note(tmp_path: Path) -> None:
+    run_dir = write_client_run_dir(tmp_path, ClientAccuracy("suite", None, None, error="the eval timed out"))
+
+    assert (read_accuracy(run_dir), accuracy_notes(run_dir)) == ((), ())
+    assert accuracy_notes(tmp_path / "no-run-dir") == ()
 
 
 def test_the_quality_gate_fills_a_metric_the_rule_gate_reads() -> None:

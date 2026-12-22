@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from inference_suite.contracts import (
+    ClientAccuracy,
     ExitCodes,
     FailedStep,
     FixedMetrics,
@@ -79,6 +80,14 @@ def write_scriptable_run_dir(directory: Path, quality_gate: Mapping[str, object]
         workload_kind=WorkloadKind.SCRIPTABLE,
         scriptable=ScriptableResult(result),
     )
+    directory.mkdir(parents=True, exist_ok=True)
+    RunLayout(directory).report.write_text(json.dumps(report.to_document()), encoding="utf-8")
+    return directory
+
+
+def write_client_run_dir(directory: Path, accuracy: ClientAccuracy) -> Path:
+    """A run_dir at ``directory`` of a round whose client command evaluated it and wrote ``accuracy``."""
+    report = _report(profile=None, eval=None, client_accuracy=accuracy)
     directory.mkdir(parents=True, exist_ok=True)
     RunLayout(directory).report.write_text(json.dumps(report.to_document()), encoding="utf-8")
     return directory

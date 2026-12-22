@@ -12,7 +12,7 @@ from pathlib import Path
 
 from hyperloom.contracts.measurement import PhaseTiming, RoundPhase
 from hyperloom.measure import log_causes
-from hyperloom.measure.accuracy import read_accuracy
+from hyperloom.measure.accuracy import scored_accuracy
 from hyperloom.measure.boot_watch import BOOT_CANCEL_REASON, BootGuard
 from hyperloom.measure.failures import FailureClassification, FailureEvidence, StepFailure, classify_test_failure
 from hyperloom.measure.phases import PhaseRecorder
@@ -114,7 +114,8 @@ def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
     if result is run.warmup:
         return [_warmup_round_outcome(point, result, workspace)]
     if result is run.evaluation:  # no scores from an evaluation that failed
-        scores, warnings = () if is_failure(result) else read_accuracy(workspace), tuple(result.nonfatal_warnings)
+        scores, notes = ((), ()) if is_failure(result) else scored_accuracy(workspace)
+        warnings = (*result.nonfatal_warnings, *notes)
         return [RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
     rounds = []
     if any(w == _WARMUP_DISCARDED for w in result.nonfatal_warnings):
@@ -122,11 +123,11 @@ def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
     if result.note != _BOOT_ONLY_NOTE:
         rounds.append(RoundOutcome(point, RoundPhase.MEASURE, workspace, _result_returncode(result)))
     if run.call.accuracy and not run.evaluates_apart and not is_failure(result):
-        rounds.append(
-            RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), read_accuracy(workspace))
-        )
+        scores, notes = scored_accuracy(workspace)
+        rounds.append(RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), scores, notes))
     if rounds:
-        rounds[0] = dataclasses.replace(rounds[0], nonfatal_warnings=tuple(result.nonfatal_warnings))
+        warnings = (*result.nonfatal_warnings, *rounds[0].nonfatal_warnings)
+        rounds[0] = dataclasses.replace(rounds[0], nonfatal_warnings=warnings)
     return rounds
 
 

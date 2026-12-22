@@ -97,6 +97,8 @@ recognisably a token, never a guess at the name), and for an AgentX session grad
 `total_token_throughput` (`objective_not_partitioned`), since the KB partitions by
 workload, not objective. A session that sends a `DATASET_PATH` file is neither
 warm-started nor written back: `ISL` and `OSL` do not describe its requests.
+A session that `HYPERLOOM_CLIENT_COMMAND` measures uses no Recipe KB at all, nor
+the RSI archive and the pools beside it: its numbers are its own client's.
 
 ---
 

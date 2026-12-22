@@ -466,6 +466,7 @@ class FinalSelector:
 BASELINE, OPTIMIZED = "baseline", "optimized"
 NO_OPTIMIZATION = "no_optimization"
 NO_SWEEP_POINTS = "no_sweep_points"
+CLIENT_MEASURED = "client_command"
 SKIPPED_BUDGET = "skipped_budget"
 _SUCCEEDED = "succeeded"
 
@@ -505,8 +506,11 @@ def _gaining_commit(choice: FinalChoice) -> str | None:
 
 
 def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
-    """What the sweep of the closed session in ``layout`` measures, or why it measures nothing: a session that closed
-    with no FINAL has no baseline to sweep, and one whose FINAL chose no commit that gained sweeps its root alone."""
+    """What the sweep of the closed session in ``layout`` measures, or why it measures nothing: a session its client
+    command measured is graded at its one concurrency, a session that closed with no FINAL has no baseline to sweep,
+    and one whose FINAL chose no commit that gained sweeps its root alone."""
+    if settings.workload.measured_by_client:
+        return CLIENT_MEASURED
     document = read_json_strict(layout.report, require_dict=True)
     if document["final"] is None:
         return NO_OPTIMIZATION
@@ -834,6 +838,7 @@ __all__ = [
     "REPRODUCTION_TOLERANCE_PCT",
     "SWEEP_DEGRADATION_PCT",
     "NONE_PASSED",
+    "CLIENT_MEASURED",
     "NO_OPTIMIZATION",
     "NO_SWEEP_POINTS",
     "OPTIMIZED",
