@@ -40,7 +40,7 @@
 /hyperloom/tools/bench-config-mgr/inference_suite/              @AMD-AGI/SaFE
 
 # KERNEL opt (the kernel_optimization.py CLI wrapper was retired)
-/hyperloom/libs/kernelforge/cli/                                           @AMD-AGI/SaFE
+/hyperloom/libs/kernelforge/cli/                                @AMD-AGI/SaFE
 
 # GEAK interface
 /hyperloom/program/hyperloom/specialist/geak_interface.py       @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

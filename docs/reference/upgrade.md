@@ -356,10 +356,11 @@ file of the package by its path in a checkout has to name the new one:
 | any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
 | `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
 | `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
-| `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+| `src/inference_suite/tests/fixtures/...` | `examples/agentx/recorded/...` |
+| any other `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
 | `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
 
-The three rows before the last are the other packages of a checkout, which moved
+The four rows before the last are the other packages of a checkout, which moved
 with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
 and KernelForge's commands are unchanged too. The last row is the folders a
 session of the program is started with: a wheel install puts the three demo
