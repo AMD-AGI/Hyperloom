@@ -23,6 +23,9 @@ __all__ = ["HAL_TRACE", "collect_hal_statistics"]
 HAL_TRACE = "loom-hal.json"
 _MS = {"ns": 1e-6, "us": 1e-3, "ms": 1.0, "s": 1e3}
 _DISPATCH = re.compile(r"\bsession=\d+\s+dispatch\s+")
+_REPORTED_TOTAL = re.compile(r"\s*dispatch_function_total=(\d+(?:\.\d+)?)\s+(ns|us|ms|s)\s*$")
+#: How far the rows' sum may stray from the header's total: each row and the total are rounded to three decimals.
+_TOTAL_TOLERANCE = 1e-3
 _ROW = re.compile(
     r"(\S+)\s+count=(\d{1,20})\s+total=(\d+(?:\.\d+)?)\s+(ns|us|ms|s)"
     r"\s+avg=\d+(?:\.\d+)?\s+(?:ns|us|ms|s)\b"
@@ -62,29 +65,42 @@ def _dense_geometry(point: BenchmarkPoint) -> dict[str, int] | None:
 
 
 def collect_hal_statistics(workspace: Path, destination: Path, point: BenchmarkPoint) -> bool:
-    """Sum repeated dispatches across HAL sessions. A missing or empty timing report is not a trace."""
+    """Sum repeated dispatches across HAL sessions. A missing, empty or incomplete timing report is not a trace."""
     log = RunLayout(workspace).server_log
-    if not log.is_file():
+    table = _read_table(log) if log.is_file() else None
+    if table is None:
         return False
-    rows: dict[str, _Dispatch] = defaultdict(_Dispatch)
-    with log.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            if line.lstrip().startswith("dropped_records=") and line.strip() != "dropped_records=0":
-                # A full HAL buffer can drop a burst of kernels and bias the ranking.
-                return False
-            if start := _DISPATCH.search(line):
-                match = _ROW.match(line, start.end())
-                if not match:
-                    # A partial table would inflate every remaining dispatch's share.
-                    return False
-                name, count, duration, unit = match.groups()
-                row = rows[name]
-                row.count += int(count)
-                row.total_ms += float(duration) * _MS[unit]
+    rows, reported = table
     total = sum(row.total_ms for row in rows.values())
     if not math.isfinite(total) or total <= 0 or any(row.count <= 0 for row in rows.values()):
+        return False
+    # The header's total is printed before the rows: rows that fall short of it are a table cut off at shutdown.
+    if reported is not None and abs(total - reported) > _TOTAL_TOLERANCE * reported:
         return False
     destination.mkdir(parents=True, exist_ok=True)
     data = {"dispatches": {name: asdict(row) for name, row in rows.items()}, "dense_geometry": _dense_geometry(point)}
     (destination / HAL_TRACE).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
     return True
+
+
+def _read_table(log: Path) -> tuple[dict[str, _Dispatch], float | None] | None:
+    """The dispatch rows, summed by name, and the header's dispatch total; ``None`` for a table that cannot be trusted."""
+    rows: dict[str, _Dispatch] = defaultdict(_Dispatch)
+    reported = None
+    with log.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.lstrip().startswith("dropped_records=") and line.strip() != "dropped_records=0":
+                # A full HAL buffer can drop a burst of kernels and bias the ranking.
+                return None
+            if header := _REPORTED_TOTAL.match(line):
+                reported = float(header.group(1)) * _MS[header.group(2)]
+            elif start := _DISPATCH.search(line):
+                match = _ROW.match(line, start.end())
+                if not match:
+                    # A partial row would inflate every remaining dispatch's share.
+                    return None
+                name, count, duration, unit = match.groups()
+                row = rows[name]
+                row.count += int(count)
+                row.total_ms += float(duration) * _MS[unit]
+    return rows, reported

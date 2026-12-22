@@ -253,12 +253,12 @@ never turns it on. Every other field of `model.json` and `deployment.json` must
 match the snapshot, `max_tokens`, sampling options and `parameters` included,
 and a test may neither add nor remove `deployment.json`. That includes
 `context_capacity`: the benchmark's requests are shorter than it, so a smaller
-one could measure faster while it refuses longer prompts. The compile refuses a test that breaks this before it is
-queued, and the runner checks again. The session also pins `--preset`. Use
-package-relative paths for the files the documents name; `deployment.json` must
-name `model.json`, and neither document may set `base_directory`, which would
-make `loom-serve` read the card and programs from that directory instead of the
-test's copy.
+one could measure faster while it refuses longer prompts. The compile refuses a
+test that breaks this before it is queued, and the runner checks again. The
+session also pins `--preset`. Use package-relative paths for the files the
+documents name; `deployment.json` must name `model.json`, and neither document
+may set `base_directory`, which would make `loom-serve` read the card and
+programs from that directory instead of the test's copy.
 
 ## Launch layers
 

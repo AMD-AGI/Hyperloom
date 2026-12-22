@@ -38,6 +38,7 @@ from hyperloom.scheduling.events import (
     BOTTLENECK_SHIFT_PP,
     PROFILE_AGGREGATE,
     PROFILE_EXISTS,
+    PROFILE_NOT_SCHEDULED,
     PROFILE_UNAVAILABLE,
     PROFILED,
     PROFILE_NOT_ANALYSED,
@@ -633,6 +634,24 @@ async def test_one_profile_runs_at_a_time_and_does_not_hold_up_the_tick(log: Pat
     [request_id] = toolbox.requests
     await events.stop_profiling()
     assert request_id in toolbox.withdrawn and not events.profiling
+
+
+async def test_a_framework_whose_profile_leaves_no_op_shares_has_no_head_profiled_by_the_scheduler(log: Path) -> None:
+    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
+    toolbox = _AnalysingToolbox(shares)
+    shares.toolbox = toolbox
+    loom = replace(INFERENCEX, framework="loom")
+    assert not loom.scheduler_profiles and INFERENCEX.scheduler_profiles
+    tests = SessionTests(toolbox, CLOCK)  # type: ignore[arg-type]
+    profiler = IntegrationProfiler(toolbox, tests, shares, CLOCK, scheduled=loom.scheduler_profiles)  # type: ignore[arg-type]
+
+    root = await profiler.profile_root("c-root")
+    events = SessionEvents(_Health(), DecisionLog(log, CLOCK), profiler, toolbox, loom)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+
+    assert (root.reason, root.detail, root.available) == (PROFILE_NOT_SCHEDULED, {"commit": "c-root"}, False)
+    assert not events.profiling and toolbox.requests == {} and toolbox.analyses == []
 
 
 @pytest.mark.parametrize(

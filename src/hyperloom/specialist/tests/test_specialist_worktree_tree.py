@@ -96,14 +96,22 @@ async def test_a_change_to_the_tree_is_compiled_not_imported_and_names_the_commi
     assert (change.upstream_repo, change.upstream_ref) == (REMOTE, user_tree.ref)
 
 
+PRESETS = {"chat": {"rows": 4, "draft_depth": 3}, "chat-r9700": {"rows": 64, "draft_depth": 0}}
+DEPLOYMENT = {"name": "demo", "model": {"path": "model.json"}, "definition": {"pending_requests": 64}}
+
+
 @pytest.fixture
 async def loom_session(tmp_path, monkeypatch):
     package = tmp_path / "model"
     (package / "program").mkdir(parents=True)
     (package / "program/llm.loom").write_text("stock\n")
-    (package / "model.json").write_text(
-        '{"model":{"id":"demo"},"programs":{"source":{"libraries":["program/llm.loom"]}}}'
-    )
+    card = {
+        "model": {"id": "demo"},
+        "programs": {"source": {"libraries": ["program/llm.loom"]}},
+        "presets": {key: {"execution": value} for key, value in PRESETS.items()},
+    }
+    (package / "model.json").write_text(json.dumps(card))
+    (package / "deployment.json").write_text(json.dumps(DEPLOYMENT))
     tree = take_loom_snapshot(package, tmp_path / "snapshot", COMPONENT_LAYOUTS["loom"])
     monkeypatch.setenv(USER_TREE_ENV, str(tree.directory))
     image = "sha256:" + "a" * 64
@@ -125,7 +133,7 @@ async def test_loom_check_finds_broken_inputs_before_a_test(tmp_path, loom_sessi
     with pytest.raises(ToolError, match="missing package-relative file.*llm.loom"):
         await server.call("worktree_check", component="loom")
     await server.call("worktree_sync")
-    (root / "deployment.json").write_text('{"model":{"path":"/original/model.json"}}')
+    (root / "deployment.json").write_text('{"name":"demo","model":{"path":"/original/model.json"}}')
     with pytest.raises(ToolError, match="model.path"):
         await server.call("worktree_check", component="loom")
     (root / "model.json").write_text("{")
@@ -150,12 +158,14 @@ async def test_loom_check_reports_declared_presets_and_prior_choices_not_a_guess
     server, *_ = loom_session
     root = tmp_path / "s1"
     stock = await server.call("worktree_check", component="loom")
-    assert stock["loom"]["presets"] == {} and stock["loom"]["generator_choices"] == {}
+    assert stock["loom"]["presets"] == PRESETS and stock["loom"]["generator_choices"] == {}
+    assert stock["loom"]["deployment_definition"] == DEPLOYMENT["definition"]
     assert "compiled" not in stock and "imported" not in stock
-    presets = {"chat": {"rows": 4, "draft_depth": 3}, "chat-r9700": {"rows": 64, "draft_depth": 0}}
-    card = {"model": {"id": "demo"}, "presets": {key: {"execution": value} for key, value in presets.items()}}
+    presets = {"chat": {"rows": 8, "draft_depth": 5}, "chat-r9700": {"rows": 64, "draft_depth": 0}}
+    card = json.loads((root / "model.json").read_text())
+    card["presets"] = {key: {"execution": value} for key, value in presets.items()}
     (root / "model.json").write_text(json.dumps(card))
-    deployment = {"name": "demo", "model": {"path": "model.json"}, "definition": {"pending_requests": 128}}
+    deployment = {**DEPLOYMENT, "definition": {"pending_requests": 128}}
     (root / "deployment.json").write_text(json.dumps(deployment))
     choices = {"draft.gate.occ_min": 8, "draft.gate.warm_skip": False, "decode.gdn.state_dtype": "bf16"}
     records = {key: {"value": value, "evidence": "untrusted text"} for key, value in choices.items()}
@@ -169,6 +179,29 @@ async def test_loom_check_reports_declared_presets_and_prior_choices_not_a_guess
     assert "untrusted text" not in str(checked)
     await server.call("worktree_sync")
     assert await server.call("worktree_check", component="loom") == stock
+
+
+@pytest.mark.parametrize(
+    ("name", "edit", "refusal"),
+    [
+        ("model.json", lambda c: c["model"].update(id="other"), "model.json model.id differs from the snapshot"),
+        ("model.json", lambda c: c["presets"].update(extra={}), "model.json presets.extra differs"),
+        ("model.json", lambda c: c["presets"]["chat-r9700"]["execution"].update(draft_depth=2), "does not draft here"),
+        ("deployment.json", None, "removes deployment.json"),
+    ],
+    ids=["model_id", "added_preset", "drafting_turned_on", "removed_deployment"],
+)
+async def test_loom_check_refuses_what_the_compile_refuses(tmp_path, loom_session, name, edit, refusal):
+    server, *_ = loom_session
+    document = tmp_path / "s1" / name
+    if edit is None:
+        document.unlink()
+    else:
+        fields = json.loads(document.read_text())
+        edit(fields)
+        document.write_text(json.dumps(fields))
+    with pytest.raises(ToolError, match=refusal):
+        await server.call("worktree_check", component="loom")
 
 
 async def test_a_loom_worktree_patch_replays_on_the_package_without_a_git_checkout(tmp_path, loom_session):

@@ -22,8 +22,9 @@ Never put device profiling flags in a recipe. A bandwidth estimate, when present
 
 LOOM_GUIDANCE = """
 Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.
-After worktree_sync, call worktree_check before editing and again after. It checks document references, not Loom
-compilation. Each test runs loom-serve on its own patched copy. Match the launch to deployment.json when present
+After worktree_sync, call worktree_check before editing and again after. It refuses what a test's compile refuses
+(document references, and any change from the snapshot beyond the capacities below) but does not compile Loom
+programs. Each test runs loom-serve on its own patched copy. Match the launch to deployment.json when present
 and to the selected preset in model.json. The reported presets are alternatives, not the effective launch.
 rows, prefill_capacity and pending_requests in a preset's execution or the deployment's definition are package edits,
 not flags, and so is draft_depth where the package already drafts. Every other field of model.json and deployment.json
@@ -95,9 +96,10 @@ def _generator_choices(config: Path) -> dict[str, object]:
     return choices
 
 
-def check_loom_worktree(root: Path) -> dict[str, object]:
-    """Check the same references as a test and report its inputs, not a claim about what ran."""
-    documents = check_loom_package(root)
+def check_loom_worktree(root: Path, snapshot: Path) -> dict[str, object]:
+    """Check what a test's compile checks, the session's ``snapshot`` included, and report the package's inputs, not a
+    claim about what ran."""
+    documents = check_loom_package(root, snapshot=snapshot)
     presets = _fields(documents.card.get("presets"))
     return {
         "presets": {name: _execution(_fields(preset).get("execution")) for name, preset in presets.items()},

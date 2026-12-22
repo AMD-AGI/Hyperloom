@@ -96,3 +96,11 @@ path = "src/inference_suite/tests/fixtures/loom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+# A loom-serve 0.3.0 (hrx-system e2c41a72) server log ending in its HAL device statistics, which the Loom profile
+# capture is tested against.
+[[annotations]]
+path = "src/hyperloom/toolbox/tests/fixtures/loom-serve-hal-statistics.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

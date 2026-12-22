@@ -228,6 +228,11 @@ def hal_statistics_flag(framework: str | None) -> str | None:
     return _spec_or_default(framework).hal_statistics_flag
 
 
+def profile_has_op_shares(framework: str | None) -> bool:
+    """Whether an analysed profile of ``framework`` leaves op shares; a HAL statistics table ranks dispatches only."""
+    return hal_statistics_flag(framework) is None
+
+
 def shipped_config_name(kind: str, framework: str) -> str:
     """Return the shipped ``<kind>_<framework>.yaml`` asset name."""
     return f"{kind}_{_registered_spec(framework).name}.yaml"

@@ -81,6 +81,34 @@ async def test_native_hal_dispatch_times_and_dense_bandwidth_model(tmp_path, mon
     assert rows[1]["count"] == "4" and float(rows[1]["dispatch_percent"]) == pytest.approx(25)
 
 
+#: A real server log: loom-serve 0.3.0 on a Radeon RX 7900 XTX, Qwen4-35B-A3B UD-IQ4_XS, six chat requests, launched
+#: with the profile test's three options. It printed its table 7 ms after SIGTERM, well inside the reaper's 5 s.
+SERVER_LOG = Path(__file__).parent / "fixtures" / "loom-serve-hal-statistics.txt"
+
+
+async def test_a_captured_loom_serve_log_is_taken_whole_and_ranked(tmp_path):
+    log = SERVER_LOG.read_text()
+    assert "--device_profiling_output" not in log and "dispatch_function_total=4499.178 ms" in log
+    assert _capture(tmp_path, log, arch="qwen35moe")
+    dispatches = json.loads((tmp_path / "profile" / HAL_TRACE).read_text())["dispatches"]
+    assert len(dispatches) == 225 and sum(row["count"] for row in dispatches.values()) == 769_645
+    assert sum(row["total_ms"] for row in dispatches.values()) == pytest.approx(4499.178, abs=0.1)
+    result = await trace_tool().run(_request(tmp_path), tmp_path / "analysis")
+    assert result.ok and result.result["dispatch_ms"] == pytest.approx(4499.107, abs=1e-3)
+    with Path(result.result["ops_csv_path"]).open() as stream:
+        top = next(csv.DictReader(stream))
+    assert top["dispatch"] == "g_moe_gu_iq4_xs_k2048_r4" and float(top["dispatch_percent"]) == pytest.approx(
+        15.33, abs=0.01
+    )
+
+
+@pytest.mark.parametrize("kept", [0.5, 0.9])
+def test_a_table_cut_short_at_shutdown_is_not_captured(tmp_path, kept):
+    lines = SERVER_LOG.read_text().splitlines(keepends=True)
+    assert not _capture(tmp_path, "".join(lines[: int(len(lines) * kept)]))
+    assert not (tmp_path / "profile").exists()
+
+
 @pytest.mark.parametrize("arch,tp", [("qwen35moe", 1), ("qwen35", 2)])
 async def test_unsupported_geometry_still_has_a_digest_but_no_roofline(tmp_path, arch, tp):
     assert _capture(tmp_path, arch=arch, tp=tp)

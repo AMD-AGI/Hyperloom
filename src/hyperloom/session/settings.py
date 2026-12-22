@@ -15,7 +15,7 @@ from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.workload_defaults import DEFAULT_EP
 from hyperloom.frameworks.framework_paths import framework_root_env_names
-from hyperloom.frameworks.framework_registry import serves_model_package
+from hyperloom.frameworks.framework_registry import profile_has_op_shares, serves_model_package
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_common.fs_utils import lies_within
 from hyperloom.contracts.toolbox import WorkloadKind
@@ -221,6 +221,13 @@ class Workload:
             f"{self.model_basename} on {self.framework}, {self.precision}, TP {self.tp}, "
             f"{requests}, concurrency {self.conc}, {self.gpu_type}"
         )
+
+    @property
+    def scheduler_profiles(self) -> bool:
+        """Whether the scheduler profiles the root and the integration heads itself. It steers by the op shares an
+        analysed profile leaves; a framework whose profile leaves none is profiled only when a specialist asks."""
+
+        return profile_has_op_shares(self.framework)
 
     @property
     def profiles_moved_head_on_merge(self) -> bool:
