@@ -13,6 +13,7 @@ import pytest
 
 from hyperloom.session.clock import Clock
 from hyperloom.session.layout import SessionLayout, create_session
+from hyperloom.session.settings import InferenceXShape, Workload
 
 _NOW = datetime(2030, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
 _CLOCK = Clock(now=lambda: _NOW)
@@ -38,6 +39,22 @@ def test_session_dir_is_named_by_model_utc_time_and_random_suffix(tmp_path: Path
     assert layout.root.parent == tmp_path / "Llama-3.1-70B-Instruct"
     assert re.fullmatch(r"MB-20300102T030405Z-[0-9a-f]{8}", layout.session_id)
     assert layout.session_id == layout.root.name
+
+
+def test_a_session_on_a_cache_snapshot_is_filed_under_the_repo_name_not_the_commit(tmp_path: Path) -> None:
+    workload = Workload(
+        model="/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
+        framework="sglang",
+        tp=1,
+        conc=16,
+        precision="bf16",
+        gpu_type="mi355x",
+        inferencex=InferenceXShape(isl=1024, osl=1024),
+    )
+
+    layout = create_session(tmp_path, workload.model_basename, _CLOCK)
+
+    assert layout.root.parent == tmp_path / "DeepSeek-V4.1-Flash"
 
 
 def test_create_session_makes_every_directory_and_no_file(tmp_path: Path) -> None:
