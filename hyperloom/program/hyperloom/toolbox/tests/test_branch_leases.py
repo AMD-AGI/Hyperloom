@@ -10,20 +10,26 @@ pool) with the fake runner as the sandbox's command, on a two-card pool unless a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import math
+import subprocess
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
 
+from hyperloom_common import proctree
 from hyperloom.measure import local_templates
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, point_yaml, runner_template, spec_context
+from hyperloom.sandbox import local_sandbox, reaper
 from hyperloom.sandbox.card_occupancy import CardGuard, CardReading, Holder, read_holders, read_listed
+from hyperloom.sandbox.local import WITHHELD_CARDS_SEC
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.toolbox import (
     LeaseCharge,
@@ -47,7 +53,7 @@ from hyperloom.toolbox.tests.test_card_placement import (
     _PointPerBranch,
     _until,
 )
-from hyperloom.toolbox.toolbox import RealToolbox
+from hyperloom.toolbox.toolbox import TICK_SECONDS, RealToolbox
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.tests.fake import FakeToolbox
@@ -401,6 +407,74 @@ async def test_cards_lost_for_good_count_against_what_a_lease_may_take(local: Ma
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b02", 1)
     assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in _CODES
+
+
+@contextlib.asynccontextmanager
+async def _withheld(box: LocalHostedToolbox, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """A running test of branch ``a`` is withdrawn and a process outlives its reap, as a server's ranks do while the
+    driver tears them down; the process ends with the block."""
+    survivor = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    identity = proctree.proc_identity(survivor.pid)
+    assert identity is not None
+    left = reaper.Leftovers(((survivor.pid, identity[1]),))
+    reap = local_sandbox.reap_sandbox_processes
+    monkeypatch.setattr(
+        local_sandbox, "reap_sandbox_processes", lambda procs, sandbox_id: reap(procs, sandbox_id) | left
+    )
+    try:
+        await box.submit_test(req("a"))
+        await _until(lambda: _running(box) == 1, "the test running")
+        await box.withdraw_branch("a")
+        await _until(lambda: box.provider.quarantined == {0}, "the card withheld")
+        yield
+    finally:
+        survivor.kill()
+        survivor.wait()
+
+
+async def test_the_cards_of_a_withdrawn_test_whose_server_outlives_the_reap_are_busy_not_lost(
+    local: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such cards are on their way back: a session must not stop for lack of them, nor its judge be told of a loss."""
+    box = await local(cards=1, card_memory=CardList(), a=HANG)
+    async with _withheld(box, monkeypatch):
+        await box.tick()
+        assert box.provider.pool.free_cards() == (), "not handed out while the survivor runs"
+        assert await box.measurement_capacity() == MeasurementCapacity(1, 1, leased_cards=1)
+        assert await box._quarantine.cards() == ()
+    await box.tick()
+    assert box.provider.pool.free_cards() == (0,)
+    assert await box.measurement_capacity() == MeasurementCapacity(1, 1)
+
+
+async def test_a_withheld_card_is_promised_to_no_lease_and_no_test(
+    local: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other card of a pool of two tests goes on measuring: a lease of it would leave the tests only the withheld
+    one, which nobody can use yet."""
+    box = await local(cards=2, card_memory=CardList(), a=HANG)
+    async with _withheld(box, monkeypatch):
+        assert await box.measurement_capacity() == MeasurementCapacity(2, 2, leased_cards=1)
+        assert box.leases.tests_at_once() == 1
+        with pytest.raises(RequestRejected) as refused:
+            await box.lease_branch_sandbox("b02", 1)
+        assert refused.value.code == "lease_leaves_no_measurement"
+
+
+async def test_cards_still_withheld_when_the_toolbox_closes_are_recorded_as_lost(
+    local: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restart cannot tell when their holders end, so a toolbox that closes leaves them recorded."""
+    box = await local(cards=1, card_memory=CardList(), a=HANG)
+    async with _withheld(box, monkeypatch):
+        await box.close()
+        assert [event.gpu_ids for event in await box._quarantine.cards()] == [(0,)]
+
+
+def test_withheld_cards_are_counted_on_for_more_than_two_of_the_ticks_that_take_them_back() -> None:
+    """A withheld card is given back only on a tick: one whose processes went soon after it was withheld must be back
+    before it would count as lost."""
+    assert WITHHELD_CARDS_SEC > 2 * TICK_SECONDS
 
 
 async def test_a_lease_asks_for_at_least_one_card(local: Make) -> None:

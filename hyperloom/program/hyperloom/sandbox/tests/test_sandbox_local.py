@@ -22,7 +22,7 @@ import pytest
 
 from hyperloom_common import proctree
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
-from hyperloom.sandbox import local_sandbox, reaper
+from hyperloom.sandbox import local, local_sandbox, reaper
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
@@ -981,6 +981,26 @@ def test_withheld_cards_come_back_once_what_outlived_the_reap_is_gone(make, monk
     assert provider.release_freed_cards() == (), "cards come back once"
 
 
+def test_withheld_cards_count_as_lost_only_once_what_outlived_the_reap_had_its_time_to_go(make, monkeypatch) -> None:
+    """What a reap left was sent SIGKILL and is on its way out: its cards stay out of the pool, and are not counted lost
+    until they have been withheld for ``WITHHELD_CARDS_SEC``."""
+    monkeypatch.setattr(reaper, "_WINDOW_SEC", 0.5)
+    provider = make([LocalTemplate("dev", "dev", gpus=1)], gpus=[0, 1])
+    sb = _create(provider, "dev", "dev")
+    survivor = _detached_immortal(sb, monkeypatch)
+    try:
+        with pytest.raises(SandboxUnavailable, match="its GPUs stay leased"):
+            sb.kill()
+        assert (provider.quarantined, provider.lost_cards()) == ({0}, frozenset())
+        assert provider.pool.free_cards() == (1,), "the card is not handed out while the survivor runs"
+        monkeypatch.setattr(local, "WITHHELD_CARDS_SEC", 0.0)
+        assert provider.lost_cards() == {0}, "a sandbox still there after the wait is taken to stay"
+    finally:
+        _end(monkeypatch, survivor)
+    assert provider.release_freed_cards() == (0,), "and still comes back once it is gone"
+    assert provider.lost_cards() == frozenset()
+
+
 def test_withheld_cards_of_a_launcher_that_outlived_its_wait_come_back_through_its_popen(make, monkeypatch) -> None:
     """A launcher still there after the kill keeps the cards; once it exits they come back, and its ``Popen`` collects
     it with the status SIGKILL left, never the wait for the zombies of what a reap named."""
@@ -1053,6 +1073,7 @@ def test_cards_a_reap_could_not_look_after_are_never_given_back(make, monkeypatc
         sb.kill()
     assert provider.release_freed_cards() == ()
     assert provider.quarantined == {0}
+    assert provider.lost_cards() == {0}, "nothing says what is left will go"
     assert provider.pool.free_cards() == ()
 
 
