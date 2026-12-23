@@ -268,6 +268,28 @@ async def test_a_driver_that_cannot_run_a_phase_refuses_the_flow_and_leaves_its_
     assert runner.main(["status", *given]) == 0 and f"{EXPLORE}: {WHY}" in capsys.readouterr().out
 
 
+async def test_each_file_of_the_record_is_on_the_disk_before_it_has_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file renamed and not flushed is empty after a power loss, and a session whose record has an empty file can
+    be neither resumed nor finished."""
+    done, fsync, replace = [], os.fsync, os.replace
+
+    def flushed(descriptor: int) -> None:
+        fsync(descriptor)
+        done.append("flushed")
+
+    def named(*args: object, **how: object) -> None:
+        replace(*args, **how)
+        done.append("named")
+
+    monkeypatch.setattr(os, "fsync", flushed)
+    monkeypatch.setattr(os, "replace", named)
+    assert await _passes(session_flow.open_flow(tmp_path), _Phases()) == 0
+
+    assert done and done == ["flushed", "named"] * (len(done) // 2)
+
+
 async def test_a_session_s_flow_is_driven_without_a_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A session holds its directory by its own rules and makes the flow's passes itself. Its directory may lie on
     shared storage, where a lock waited for would hold the session's event loop, its stop signals with it."""

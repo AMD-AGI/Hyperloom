@@ -61,7 +61,13 @@ from types import ModuleType
 from typing import NamedTuple
 
 from hyperloom.workflow import planner as planners
-from hyperloom_common.shared_storage import child_umask, make_shared_dirs, open_shared_append, write_shared_bytes
+from hyperloom_common.shared_storage import (
+    Flush,
+    child_umask,
+    make_shared_dirs,
+    open_shared_append,
+    write_shared_bytes,
+)
 
 #: A started block is not what the spec says now.
 EXIT_CHANGED = 2
@@ -196,14 +202,15 @@ def write(path, doc: dict) -> None:
 
 def write_text(path, text: str) -> None:
     """Write a file whole or not at all, with the folders above it that are missing: a record, and a file of a
-    few words (a job's exit code, a node's claim, a note for a person). On shared storage the file is the group's
-    to write whatever the umask, and so are the folders made for it
+    few words (a job's exit code, a node's claim, a note for a person). Its bytes are on the disk before it has its
+    name: a machine that loses its power leaves the file as it was or as it is now, never empty. On shared storage
+    the file is the group's to write whatever the umask, and so are the folders made for it
     (:func:`~hyperloom_common.shared_storage.write_shared_bytes`). Anywhere else the file is what the umask
     leaves of ``664`` and a folder what it leaves of ``775``: a plain create's under any umask that takes the
     others' write bit, and never the others' to write under one that leaves it."""
     path = Path(path)
     make_shared_dirs(path.parent)
-    write_shared_bytes(path, text.encode(UTF8))
+    write_shared_bytes(path, text.encode(UTF8), flush=Flush(file=True))
 
 
 def make_dirs(path) -> Path:

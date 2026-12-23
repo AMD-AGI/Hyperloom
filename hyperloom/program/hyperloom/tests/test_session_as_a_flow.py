@@ -314,10 +314,10 @@ async def _final_s_record_was_lost(stage: Stage, lost: str) -> None:
     chose, and the session ends with the error before its report could say so."""
     write = steps.write_shared_bytes
 
-    def refused(path: Path, data: bytes) -> None:
+    def refused(path: Path, data: bytes, **how: object) -> None:
         if path == stage.layout.flow / lost:
             raise OSError(errno.ENOSPC, "no space left", str(path))
-        write(path, data)
+        write(path, data, **how)
 
     with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError, match="no space left"):
         patch.setattr(steps, "write_shared_bytes", refused)
