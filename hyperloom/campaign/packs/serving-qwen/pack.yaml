@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+# serving-qwen: the serving template (packs/serving) for a model that must be asked through its chat template,
+# such as an instruct or thinking Qwen. It extends the serving template and holds what differs:
+# - validator/correctness.sh runs the smoke question and GSM8K 5-shot through /v1/chat/completions with the chat
+#   template (lm_eval local-chat-completions, --apply_chat_template, the shots as turns). The serving template's raw
+#   completions prompt gets an end of sequence from such a model, so GSM8K scores near zero; through its chat
+#   template, normally.
+# - knowledge/chat-template.md tells the agent so.
+# Everything else is the serving template's: `python3 -m arbor pack show serving-qwen` prints the pack as it is
+# loaded. docs/packs.md ("The serving template") says what to set; GSM8K_MIN is the model's chat-template score less
+# the subset's error.
+schema: arbor.pack/3
+name: serving-qwen
+extends: serving

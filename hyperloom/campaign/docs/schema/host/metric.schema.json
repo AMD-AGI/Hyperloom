@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.metric/1",
+  "title": "metrics.jsonl: one line a record, what Arbor measures about a run",
+  "description": "From arbor.host @since(metrics-file). Appended by whatever part of Arbor learns a number, under the lock rule the journal has, in both modes. A scalar is written when it is learned and again when it changes: the last record of a name and its labels wins. A series is a value per event. The names are the registry's (python3 -m arbor metrics --names): a published name keeps its meaning, kind and unit and is never removed or reused, names are added without a contract version, and a reader passes over a name it does not know. A new kind, unit or label is a contract version. Arbor's own code writes no prompt, no path, no environment value and no cost in money into a record.",
+  "type": "object",
+  "required": [
+    "schema",
+    "at",
+    "epoch",
+    "name",
+    "kind",
+    "value",
+    "unit",
+    "labels"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.metric/1"
+    },
+    "at": {
+      "type": "string",
+      "description": "when it was written, ISO 8601 UTC"
+    },
+    "epoch": {
+      "type": "number",
+      "description": "the same, in seconds since the epoch, with its fraction"
+    },
+    "name": {
+      "type": "string",
+      "description": "the metric's name, <area>.<thing>[.<part>]: one of the registry's. A reader passes over a name it does not know"
+    },
+    "kind": {
+      "enum": [
+        "scalar",
+        "series"
+      ],
+      "description": "scalar: the last record of a name and its labels wins. series: a value per event"
+    },
+    "value": {
+      "type": [
+        "number",
+        "string"
+      ],
+      "description": "a number; a string for a text metric"
+    },
+    "unit": {
+      "type": "string",
+      "description": "tokens, s, bytes, count, pct or text; for a metric in the workload's own unit, that unit itself"
+    },
+    "labels": {
+      "type": "object",
+      "description": "{label: value}, the labels from the closed set (iteration, role, phase, chapter, stage, source, direction, area, gpu, model, round, order) that the registry names for the metric; {} when it has none"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+version = 1
+
+# The engine is AMD's, under MIT (LICENSE). A file's own SPDX header, where it has one, comes first ("closest"): the
+# headers name third-party code with its own license.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
