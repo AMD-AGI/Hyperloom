@@ -248,3 +248,32 @@ def test_a_review_of_something_else_does_not_stand(tmp_path: Path) -> None:
     assert standing(directory, Reviewed(dossier / "README.md", dossier, "dossier pass")) is None
     assert standing(directory, Reviewed(map_file, None, "dossier pass")) is None
     assert standing(directory, Reviewed(map_file, dossier, "given by --agent-directions")) is None
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_a_decision_no_run_has_read_does_not_stand_for_a_map_edited_after_it(tmp_path: Path, approve: bool) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+    decide(directory, approve, "alice", "", NOW + 60)
+    assert standing(directory, shown) == load(directory)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) is None
+
+
+@pytest.mark.parametrize("unseen", ["pass", "pass/docs"])
+def test_a_decision_from_a_machine_that_does_not_read_the_files_stands_for_them_as_the_session_finds_them(
+    tmp_path: Path, unseen: str
+) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+    (tmp_path / unseen).rename(tmp_path / "mounted-elsewhere")
+    decide(directory, True, "alice", "", NOW + 60)
+    (tmp_path / "mounted-elsewhere").rename(tmp_path / unseen)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) == load(directory)

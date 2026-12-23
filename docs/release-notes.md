@@ -108,9 +108,10 @@ it.
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
 
 - **A review's decision on a given map stands.** For every `run --resume`, a session given `--agent-directions` no
-  longer asks again for a review that was decided, while the map and the dossier are what the session read when a
-  run of it first read the decision: before, every resume of such a session paused for a person again. A rejection
-  stands too, and the resume ends with `review_rejected` again.
+  longer asks again for a review that was decided, while the map and the dossier are what they were when a run of it
+  first read the decision, or, for a decision no run has read, when the person decided: before, every resume of
+  such a session paused for a person again. A rejection stands too, and the resume ends with `review_rejected`
+  again.
 
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to

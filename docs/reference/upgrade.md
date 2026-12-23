@@ -517,6 +517,8 @@ extension does not load, and packaging is pure Python.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume can stop doing so. To have a
   rejected map reviewed again, edit it before the resume: unchanged, the session ends with `review_rejected` again.
+  A decision given on a machine that does not read the map and the dossier at the session's paths cannot be held to
+  them: until a run has read it, it stands for the files as they are, edited since or not.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.

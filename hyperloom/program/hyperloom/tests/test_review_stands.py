@@ -16,7 +16,7 @@ from hyperloom.scheduling import review
 from hyperloom.scheduling.resumption import PersistedRun, resumable_run
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
 from hyperloom.scheduling.stops import COMPLETED_REASONS, SessionStopReason
-from hyperloom.tests.test_sign_of_life import _reviewing_a_given_map
+from hyperloom.tests.test_sign_of_life import _kill, _reviewing_a_given_map
 from hyperloom.tests.test_skeleton import Stage, _decide, _decisions, _resumed, _review_steps, _signalling
 
 
@@ -28,6 +28,18 @@ async def _stopped_after_its_review(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     outcome, _decided = await asyncio.gather(stage.run(), _decide(stage, True))
     assert outcome.stop_reason is SessionStopReason.SIGNAL
     assert _review_steps(stage) == [REVIEW_REQUESTED, REVIEW_APPROVED]
+    return stage, await asyncio.to_thread(resumable_run, stage.layout.root)
+
+
+async def _killed_while_it_waits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Stage, PersistedRun]:
+    """A session killed while it waits for the review of its given map, and what a resume reads of it."""
+
+    stage = _reviewing_a_given_map(tmp_path, monkeypatch)
+    running = asyncio.ensure_future(stage.run())
+    while review.load(stage.layout.review) is None:
+        await stage.time.sleep(5.0)
+    await _kill(stage, running)
+    assert _review_steps(stage) == [REVIEW_REQUESTED]
     return stage, await asyncio.to_thread(resumable_run, stage.layout.root)
 
 
@@ -83,3 +95,18 @@ async def test_a_rejection_stands_too_and_ends_the_resumed_session_again(
 
     assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.REVIEW_REJECTED, 0)
     assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_REJECTED, REVIEW_REJECTED], "asked for once"
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_a_map_edited_after_a_decision_given_while_the_session_was_down_is_asked_about_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approve: bool
+) -> None:
+    stage, persisted = await _killed_while_it_waits(tmp_path, monkeypatch)
+    assert review.decide(stage.layout.review, approve, "reviewer", "", stage.time.now()) == []
+    Path(persisted.settings.agent_directions).write_text(json.dumps({"directions": [{"id": "m-attn"}]}))
+
+    resumed = _resumed(stage, persisted.settings)
+    outcome, _ = await asyncio.gather(resumed.resume(persisted.ended), _approve_once_pending(resumed))
+
+    assert outcome.stop_reason in COMPLETED_REASONS and outcome.exit_code == 0
+    assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_REQUESTED, REVIEW_APPROVED]
