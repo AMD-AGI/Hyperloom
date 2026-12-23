@@ -35,7 +35,9 @@ in variables named as such.
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error. A
 call that brings no such line did not reach the node, or lost it: it raises
 :class:`~hyperloom.sandbox.socket.SandboxUnavailable`, and :class:`~hyperloom.sandbox.socket.SandboxGone` once no call
-has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`, after which the handle stays ended. A command cut by
+has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`. A node that is gone may come back, and what ran
+there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
+can be ended. Only :meth:`LaunchLineSandbox.kill` ends the handle for good. A command cut by
 its time limit is unavailable too; what it started on the node may run on, since the end of a line's client does not
 end what runs there.
 
@@ -195,7 +197,7 @@ class NodeUnreached(SandboxError):
 class LaunchLineSandbox:
     """The container of the node ``node``, entered by ``launch``: the words that run a command in it, to which
     ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise. ``on_gone`` is
-    told the node and why, once, when the handle ends because no call reached the node for that long.
+    told the node and why when no call has reached the node for that long, once until one does.
     ``call_limit_sec`` (:data:`CALL_LIMIT_SEC`) is the time limit of a call whose settings name none, as the calls
     that write, read and list files here do: such a call is unavailable when the node does not answer in that time.
     ``client_env`` names the variables of this process's environment that the line's own client keeps though a node
@@ -211,7 +213,8 @@ class LaunchLineSandbox:
     client_env: tuple[str, ...] = ()
     sandbox_id: str = field(init=False)
     _failing_since: float | None = field(default=None, init=False, repr=False)
-    _ended: str = field(default="", init=False, repr=False)
+    _gone_said: bool = field(default=False, init=False, repr=False)
+    _ended: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.node or not self.launch:
@@ -233,7 +236,7 @@ class LaunchLineSandbox:
         """
 
         if self._ended:
-            raise SandboxGone(f"sandbox {self.sandbox_id} ended: {self._ended}")
+            raise SandboxGone(f"sandbox {self.sandbox_id} ended: the handle was ended")
         limit = self.call_limit_sec if settings.timeout_sec is None else settings.timeout_sec
         script = _script(cmd, background, settings)
         try:
@@ -259,7 +262,7 @@ class LaunchLineSandbox:
         if not marked or not code.isdigit():
             said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
             raise self._unreached(f"the launch line exited {done.returncode} and said: {said[0][:300]}")
-        self._failing_since = None
+        self._failing_since, self._gone_said = None, False
         return CommandResult(int(code), done.stdout, stderr)
 
     def write_file(self, path: str, data: bytes) -> None:
@@ -331,7 +334,7 @@ class LaunchLineSandbox:
         """End the handle; safe to call again. The node and what runs on it are not the handle's to end: another
         branch's sandbox may share the container, and each ends its own processes by their marks."""
 
-        self._ended = self._ended or "the handle was ended"
+        self._ended = True
 
     def _unreached(self, why: str) -> SandboxUnavailable | SandboxGone:
         """What a call that did not reach the node raises: unavailable, and gone once none has for too long."""
@@ -340,10 +343,11 @@ class LaunchLineSandbox:
         if self._failing_since is None:
             self._failing_since = now
         if now - self._failing_since >= self.gone_after_sec:
-            self._ended = f"no call reached {self.node} for {self.gone_after_sec:g} s ({why})"
-            if self.on_gone is not None:
-                self.on_gone(self.node, self._ended)
-            return SandboxGone(f"sandbox {self.sandbox_id} ended: {self._ended}")
+            gone = f"no call reached {self.node} for {self.gone_after_sec:g} s ({why})"
+            if self.on_gone is not None and not self._gone_said:
+                self._gone_said = True
+                self.on_gone(self.node, gone)
+            return SandboxGone(f"sandbox {self.sandbox_id} is gone: {gone}")
         return SandboxUnavailable(f"{self.node} was not reached: {why}")
 
 

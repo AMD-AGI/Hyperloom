@@ -153,7 +153,8 @@ def test_a_client_that_ends_without_the_node_s_answer_is_no_success_whatever_it_
         _node(("bash", "-c", dies, "line")).run(f": {'x' * 300_000}; echo ran")
 
 
-def test_a_node_no_call_has_reached_for_long_is_gone_for_good():
+def test_a_node_no_call_has_reached_for_long_is_gone_until_one_reaches_it():
+    """What ran there may still run when the node answers again: the same handle has to reach it to end it."""
     clock = _Clock()
     node = _node(UNREACHED, gone_after_sec=600.0, clock=clock)
 
@@ -165,8 +166,14 @@ def test_a_node_no_call_has_reached_for_long_is_gone_for_good():
     clock.now = 600.0
     with pytest.raises(SandboxGone, match="no call reached node-b for 600 s"):
         node.run("true")
+    node.launch, clock.now = LINE, 5000.0
+    assert node.run("true").exit_code == 0
+    node.launch = UNREACHED
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
     node.launch = LINE
-    with pytest.raises(SandboxGone):
+    node.kill()
+    with pytest.raises(SandboxGone, match="node:node-b ended"):
         node.run("true")
 
 
@@ -265,6 +272,13 @@ def test_whoever_asked_is_told_once_when_the_node_is_gone():
             node.run("true")
 
     assert len(told) == 1 and told[0][0] == "node-b" and "no call reached node-b for 600 s" in told[0][1]
+    node.launch = LINE
+    node.run("true")
+    node.launch = UNREACHED
+    for clock.now in (700.0, 1300.0):
+        with pytest.raises((SandboxUnavailable, SandboxGone)):
+            node.run("true")
+    assert len(told) == 2, "a node that came back and went again is said again"
 
 
 def _holding(crossed: Path, **held: str) -> tuple[str, ...]:
