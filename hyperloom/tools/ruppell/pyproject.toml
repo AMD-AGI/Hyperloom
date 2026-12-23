@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+[build-system]
+# setuptools>=77 is the floor for the PEP 639 ``license``/``license-files``
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ruppell"
+version = "0.21.0"
+description = "A graph-aware, step-anchored tracer for GPU serving stacks."
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = []
+
+[project.optional-dependencies]
+# the analysis side (birdeye, the run database, sql); the traced program never imports them
+analysis = ["numpy", "duckdb>=1.1", "pyarrow>=14"]
+# the viewer's agent (ruppell view --agent), on the user's Anthropic key
+agent = ["anthropic>=2.0"]
+# the offline tests (tests/run_offline.py) and the licensing lint. They also need torch, any build: a CPU
+# one is enough (pip install torch --index-url https://download.pytorch.org/whl/cpu). DuckDB 2.0 has no
+# release for a Python older than 3.11: there the tests run on DuckDB 1.x, on which they pass too, slower.
+test = [
+    "numpy",
+    "duckdb>=2.0; python_version >= '3.11'",
+    "duckdb>=1.1; python_version < '3.11'",
+    "pyarrow>=14",
+    "pyyaml",
+    "reuse>=5",
+]
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[project.scripts]
+ruppell = "ruppell.cli:main"
+
+[project.entry-points."vllm.general_plugins"]
+ruppell = "ruppell.adapters.vllm:register"
+
+[project.entry-points."sglang.srt.plugins"]
+ruppell = "ruppell.adapters.sglang:register"
+
+# What the package reads beside its modules, so an installed ruppell has it: the workload schemas, the
+# start-up hook `ruppell run` puts on a traced program's path, the viewer's page, gray-parrot's counter sets.
+[tool.setuptools.package-data]
+"ruppell" = ["schemas/*.json", "schemas/README.md", "_rocm_early/*.py"]
+"ruppell.view" = ["static/*"]
+"ruppell.gray_parrot" = ["sets/*.yaml"]

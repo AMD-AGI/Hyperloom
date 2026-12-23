@@ -1,0 +1,27 @@
+{
+  "name": "serving",
+  "version": 1,
+  "description": "LLM serving: the fields that define an engine step's load and a run's regime. A step is an engine step (phase \"engine\"); startup work runs in named steps (phase load_model, profile_run, capture_model, capture_model_profile) that carry no required fields.",
+  "step": {
+    "phase": {"type": "str", "required": true, "note": "engine for engine steps; the startup method's name for named steps"},
+    "running_requests": {"type": "int", "required": true, "source": "scheduler: requests scheduled this step"},
+    "rows": {"type": "int", "required": true, "source": "scheduler: tokens in the forward pass, speculative rows included"},
+    "spec_rows": {"type": "int", "required": true, "source": "scheduler: speculative draft tokens scheduled"},
+    "context_lengths": {"type": "list[int]", "required": true, "source": "scheduler: per request, computed tokens plus tokens scheduled this step"},
+    "kind": {"type": "enum[prefill,decode,mixed,empty]", "required": true, "source": "adapter: a request is prefilling when it schedules more tokens than 1 + its draft tokens; empty when nothing is scheduled (the runner still updates its state)"},
+    "queued_requests": {"type": "int", "required": false, "source": "scheduler: requests waiting in its queue when the step begins, where the adapter can read it"},
+    "paused_requests": {"type": "int", "required": false, "source": "scheduler: requests it is running that are not in this step (a prefill batch runs alone, and the requests already decoding wait for it), where the adapter can read it. running_requests + paused_requests + queued_requests is the requests in flight on this scheduler"},
+    "fingerprint": {"type": "str", "required": true, "source": "adapter: hash of the scheduled request ids and token counts, identical on every rank that runs the same batch (see the run field rank_batches)"}
+  },
+  "run": {
+    "model": {"type": "str", "required": true},
+    "tp": {"type": "int", "required": true},
+    "rank": {"type": "int", "required": true},
+    "role": {"type": "str", "required": true},
+    "cudagraph_mode": {"type": "str", "required": true},
+    "rank_batches": {"type": "enum[shared,own]", "required": false, "note": "shared (or absent): every rank runs the same batch, as under tensor parallelism, and the ranks' fingerprints agree. own: each rank schedules its own batch (data-parallel attention); the ranks step together, on different requests"},
+    "detail_rule": {"type": "object", "required": false, "note": "the detail rule the adapter applied, resolved: detail (\"all\", or [K, N]: K of every N engine steps), covers (the step kinds those steps are taken from), kinds (the kinds with a rate of their own, each [K, N] within the kind), skip (the kinds with no kernel detail). Absent in a run recorded before the key"},
+    "phase_clock": {"type": "object", "required": false, "note": "the benchmark client's phase boundaries, realtime seconds, aligned through clock pairs by the census"}
+  },
+  "applies_to": "processes with engine steps (the model-runner workers)"
+}

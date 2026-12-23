@@ -104,3 +104,16 @@ path = "hyperloom/program/hyperloom/toolbox/tests/fixtures/loom-serve-hal-statis
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+# NCCL's profiler-plugin headers, in ruppell: copied unchanged from NCCL, under NVIDIA's notice and licence.
+# ruppell's own REUSE.toml has the same entry; it is named here too, so that the entry for everything above never
+# claims these files for AMD. Keep it after any entry that names a folder above these files: the last entry that
+# matches a file is the one applied.
+[[annotations]]
+path = [
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/*.h",
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "NVIDIA CORPORATION"
+SPDX-License-Identifier = "BSD-3-Clause"
