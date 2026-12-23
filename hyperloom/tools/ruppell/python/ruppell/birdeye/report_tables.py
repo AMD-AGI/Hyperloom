@@ -170,8 +170,10 @@ def md_ops(doc: Doc) -> List[str]:
             continue
         if name == "ops_summary":
             L += [
-                "Direct kernel time: per op invocation, the union of its kernels' intervals (collectives excluded, "
-                "as TraceLens does); summed per op.",
+                (
+                    "Direct kernel time: per op invocation, the union of its kernels' intervals (collectives excluded, "
+                    "as TraceLens does); summed per op."
+                ),
                 "",
             ]
             L += _md_table(
@@ -357,8 +359,10 @@ def md_steps(doc: Doc) -> List[str]:
         L.append(f"Not computed: {res['skipped'].get('steps')}.")
     else:
         L += [
-            "Period: begin marker to end marker on the GPU; busy: the union of the step's activities inside it. "
-            "Steps: the traced ones, which the other columns are of; recorded: every step the run ran of the kind.",
+            (
+                "Period: begin marker to end marker on the GPU; busy: the union of the step's activities inside it. "
+                "Steps: the traced ones, which the other columns are of; recorded: every step the run ran of the kind."
+            ),
             "",
         ]
         L += _md_table(
@@ -427,8 +431,10 @@ def _kind_intro(doc: Doc, ck: Sheet) -> List[str]:
         why = "Every step this run recorded is traced, so the weight is 1."
     L += [
         "",
-        "## By step kind, weighted (`category_by_step_kind.csv`, `kernel_by_step_kind.csv`, "
-        "`module_by_step_kind.csv`, `op_by_step_kind.csv`)",
+        (
+            "## By step kind, weighted (`category_by_step_kind.csv`, `kernel_by_step_kind.csv`, "
+            "`module_by_step_kind.csv`, `op_by_step_kind.csv`)"
+        ),
         "",
         f"Time in steps on {s['rank']}, weighted to every step of each kind: a kind's time per traced step, "
         f"times the steps the run recorded of it. {why}",
@@ -565,8 +571,10 @@ def md_across_ranks(doc: Doc) -> List[str]:
             "",
             "## Across ranks (`category_by_rank.csv`, `kernel_by_rank.csv`)",
             "",
-            "Every rank's time side by side: where one rank differs from the others. Spread is the highest rank's "
-            "time less the lowest's, over the mean. The CSVs have a column of time per rank.",
+            (
+                "Every rank's time side by side: where one rank differs from the others. Spread is the highest rank's "
+                "time less the lowest's, over the mean. The CSVs have a column of time per rank."
+            ),
             "",
         ]
         L += _md_table(
@@ -621,8 +629,10 @@ def md_gemm(doc: Doc) -> List[str]:
         L.append(f"Not computed: {res['skipped'].get('GEMM')}.")
     else:
         L += [
-            "FLOPs = 2·B·M·N·K; bytes = (M·K + K·N + M·N)·B at the operands' element sizes; times are each "
-            "invocation's direct kernel time.",
+            (
+                "FLOPs = 2·B·M·N·K; bytes = (M·K + K·N + M·N)·B at the operands' element sizes; times are each "
+                "invocation's direct kernel time."
+            ),
             "",
         ]
         L += _md_table(
@@ -669,10 +679,12 @@ def md_device_activity(doc: Doc) -> List[str]:
             "",
             "## Device activity (`device_activity.csv`)",
             "",
-            "gray-parrot's device readings over the report's steps (`RUPPELL_DEVICE_COUNTERS`): each metric over them and per "
-            "step kind, a step's readings those inside its span (its kernels', else its markers', else its CPU window); on ROCm "
-            "percentages of the interval's clocks and GB/s (formulas in `ruppell/gray_parrot/derived.py`, ACTIVITY). "
-            "Counter steps read whole (`RUPPELL_COUNTER_SCOPE=step`) are rows of their own.",
+            (
+                "gray-parrot's device readings over the report's steps (`RUPPELL_DEVICE_COUNTERS`): each metric over them and per "
+                "step kind, a step's readings those inside its span (its kernels', else its markers', else its CPU window); on ROCm "
+                "percentages of the interval's clocks and GB/s (formulas in `ruppell/gray_parrot/derived.py`, ACTIVITY). "
+                "Counter steps read whole (`RUPPELL_COUNTER_SCOPE=step`) are rows of their own."
+            ),
             "",
         ]
         L += _md_table(
@@ -696,9 +708,11 @@ def md_counters(doc: Doc) -> List[str]:
             "",
             f"## Hardware counters (`counters.csv`, {len(cn.rows):,} rows)",
             "",
-            "Per kernel, grid and aten op, measured in counter steps (gray-parrot; formulas in "
-            "`ruppell/gray_parrot/derived.py`). The model is the GEMM sheet's; time is the median over timing "
-            "steps; % peak needs `--arch`.",
+            (
+                "Per kernel, grid and aten op, measured in counter steps (gray-parrot; formulas in "
+                "`ruppell/gray_parrot/derived.py`). The model is the GEMM sheet's; time is the median over timing "
+                "steps; % peak needs `--arch`."
+            ),
             "",
         ]
         L += _md_table(

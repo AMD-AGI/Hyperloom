@@ -217,8 +217,10 @@ def markdown(sheets: Dict[str, Sheet], tags: List[str], dirs: List[str], top: in
     L += [f"- **{t}**: `{d}`" for t, d in zip(tags, dirs)]
     L += [
         "",
-        "Kernel names do not match across vendors or library versions; the timeline, category and step "
-        "tables compare across them.",
+        (
+            "Kernel names do not match across vendors or library versions; the timeline, category and step "
+            "tables compare across them."
+        ),
         "",
     ]
     for name, keys, vals in TABLES:
