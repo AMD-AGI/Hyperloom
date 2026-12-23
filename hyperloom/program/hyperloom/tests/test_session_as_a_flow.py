@@ -11,6 +11,7 @@ stage and read both: a first run, and a session taken up again, which goes on fr
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 from pathlib import Path
@@ -306,6 +307,58 @@ async def test_a_session_killed_between_a_phase_s_end_and_its_booking_is_finishe
     finished = await _recovery(stage, persisted.settings).finish(persisted.ended)
 
     assert finished.error == "" and finished.final is not None and finished.final.chosen is not None
+
+
+async def _final_s_record_was_lost(stage: Stage, lost: str) -> None:
+    """Run the session of ``stage`` to its end, with every write of ``lost`` in its flow's record refused: FINAL
+    chose, and the session ends with the error before its report could say so."""
+    write = steps.write_shared_bytes
+
+    def refused(path: Path, data: bytes) -> None:
+        if path == stage.layout.flow / lost:
+            raise OSError(errno.ENOSPC, "no space left", str(path))
+        write(path, data)
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError, match="no space left"):
+        patch.setattr(steps, "write_shared_bytes", refused)
+        await stage.run()
+    chosen = [row["detail"]["chosen"] for row in _decisions(stage) if row["kind"] == "final"]
+    assert len(chosen) == 1 and chosen[0] is not None, "FINAL chose, and the decision log has it"
+    report = json.loads(stage.layout.report.read_text())
+    assert report["stop_reason"] == SessionStopReason.ABORTED.value and report["final"] is None
+
+
+#: What the record is told once FINAL chose, in this order.
+AFTER_FINAL = (
+    f"phases/s3-{FINAL}/{session_flow.RESULT}",
+    f"phases/s3-{FINAL}/{awaited.RC}",
+    f"done/s3-{FINAL}.json",
+    "blocks/3/state_after.json",
+)
+
+
+@pytest.mark.parametrize("lost", AFTER_FINAL)
+async def test_a_session_whose_record_could_not_be_written_once_final_chose_can_be_finished(
+    tmp_path: Path, lost: str
+) -> None:
+    stage = _stage(tmp_path)
+    await _final_s_record_was_lost(stage, lost)
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+
+    finished = await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert finished.error == "" and finished.final is not None and finished.final.chosen is not None
+
+
+async def test_a_session_whose_record_could_not_be_written_once_final_chose_can_be_resumed(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    await _final_s_record_was_lost(stage, AFTER_FINAL[0])
+
+    _, outcome = await _taken_up(stage)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert _phase_rows(stage)[-3:] == [RESUME, FINAL, CLOSE], "FINAL had not ended for the flow: it alone runs again"
 
 
 async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_round_of_its_own(
