@@ -13,7 +13,7 @@ of the Inspector's page, and `build_backend/`, which builds that page into the p
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
 | [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards | here |
-| [`tools/`](tools/README.md) | What a session measures and looks with: the bench, and a tracer | here: the bench, and a copy of the tracer, which no session starts yet |
+| [`tools/`](tools/README.md) | What a session measures and looks with: the bench, and a tracer | here: the bench, and the tracer, which no session starts yet |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and KernelForge | here |
 | [`skills/`](skills/README.md) | What tells an agent how to use the rest | here: Hyperloom's own two |
 

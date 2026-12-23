@@ -163,8 +163,8 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        # The tracer's copy is given whole: its package, its adapters, its examples, its
-        # scripts and its tests.
+        # ruppell is given whole: its package, its adapters, its examples, its scripts
+        # and its tests.
         run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell
 
   bandit:
