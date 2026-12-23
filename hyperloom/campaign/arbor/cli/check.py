@@ -104,9 +104,9 @@ def check(config_path, flags: Flags | None = None) -> dict:
 
     flags = flags or Flags()
     if flags.opt_objective:
-        import arbor
+        from arbor import set_by_this_run
 
-        arbor.set_by_this_run(objective.ENV, flags.opt_objective)  # as `arbor run --opt-objective` sets it
+        set_by_this_run(objective.ENV, flags.opt_objective)  # as `arbor run --opt-objective` sets it
     config_path = str(Path(config_path).resolve())
     out = _blank(config_path)
     split = str(flags.split or os.environ.get(launcher_prepare.SPLIT_ENV) or "loop").strip()

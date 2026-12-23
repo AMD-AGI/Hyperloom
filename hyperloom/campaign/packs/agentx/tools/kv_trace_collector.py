@@ -21,6 +21,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -364,4 +365,4 @@ if __name__ == "__main__":
         _emit({"event": "snapshot", "token_usage": 0.45})
         _close_trace()
         print("Test trace written to /tmp/kv_trace_test.jsonl")
-        print(open(SELF_TEST_TRACE).read())
+        print(Path(SELF_TEST_TRACE).read_text())

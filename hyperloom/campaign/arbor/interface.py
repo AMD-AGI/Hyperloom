@@ -73,13 +73,6 @@ import json
 import sys
 from pathlib import Path
 
-# The library names the module bound that the entry's own code does not use, bound as before:
-# every name the module had, it still has, and a test reaches a library through it.
-import importlib as importlib
-import re as re
-from collections.abc import Iterable as Iterable
-from collections.abc import Iterator as Iterator
-
 # Every name of every part, given back by an import: `arbor.interface_parts.<name>` is the part's own object.
 from arbor.interface_parts.names import (
     _REFUSED_RECORD as _REFUSED_RECORD,

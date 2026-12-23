@@ -61,16 +61,7 @@ from arbor.lifecycle import conflicts
 from arbor.records import decisions, retraction, row_metrics
 from arbor.execute import flag_keeps, kept
 from arbor.execute.workspace import recover_orphaned_commit
-from arbor.master import (  # noqa: F401 - their old home, which callers and tests import from
-    _aborted_detail,
-    _aborted_exit,
-    _best_text,
-    _resolve_target,
-    _root_accuracy,
-    _round_end,
-    _seed_baseline,
-    _target_reached,
-)
+from arbor.master import _aborted_exit, _best_text
 from arbor.pack import load_campaign  # noqa: F401 - callers and tests load campaigns through the driver
 from arbor.pack.loader import PACK_RESULTS_CONCERNS, PACK_RESULTS_DIR, PACK_RESULTS_FLAG
 from arbor.policy.claude_loop import KNOWLEDGE_SKILL, run_iteration
@@ -310,9 +301,9 @@ def _parse(argv: list[str] | None, prog: str = _RUN_PROG) -> argparse.Namespace:
     args = p.parse_args(argv)
     # Every load of the campaign in this run, and the agents' arbor commands, read it from the environment.
     if args.opt_objective:
-        import arbor
+        from arbor import set_by_this_run
 
-        arbor.set_by_this_run(objective.ENV, args.opt_objective)
+        set_by_this_run(objective.ENV, args.opt_objective)
     return args
 
 

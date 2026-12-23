@@ -18,11 +18,13 @@ import re
 from pathlib import Path
 
 from arbor.knowledge.adapters import markdown
-from arbor.knowledge.adapters.markdown import chunks  # noqa: F401 - the adapter interface
 
 PATH_WEIGHTS = (("wiki/", 1.0), ("sources/prs/", 0.75), ("sources/", 0.9))
 ALIASES = Path("data") / "aliases.yaml"
 _LOADED: dict[str, list[set[str]]] = {}
+
+#: The adapter interface's, as ``markdown`` has it.
+chunks = markdown.chunks
 
 
 def pages(root: Path, source) -> list[markdown.Page]:

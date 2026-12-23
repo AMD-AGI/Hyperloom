@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import sys
 import time
 from dataclasses import dataclass
@@ -449,8 +450,7 @@ def problems(name: str, value, labels: dict | None) -> list[str]:
     elif (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or value != value
-        or value in (float("inf"), float("-inf"))
+        or (isinstance(value, float) and not math.isfinite(value))
     ):
         found.append(f"{name}: the value is a finite number")
     for key, val in (labels or {}).items():

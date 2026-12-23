@@ -63,25 +63,6 @@ from pathlib import Path
 from arbor import outcome as _outcome
 from arbor.version import provenance
 
-# The library names the module bound that the entry's own code does not use, bound as before:
-# every name the module had, it still has, and a test reaches a library through it.
-import codecs as codecs
-import hashlib as hashlib
-import itertools as itertools
-import math as math
-import re as re
-import shutil as shutil
-import subprocess as subprocess
-import sys as sys
-from dataclasses import dataclass as dataclass
-from datetime import datetime as datetime
-from datetime import timezone as timezone
-from arbor import rawline as rawline
-from arbor.interface import EXIT_SCHEMA as EXIT_SCHEMA
-from arbor.interface import HEARTBEAT_SCHEMA as HEARTBEAT_SCHEMA
-from arbor.interface import KEEP_SCHEMA as KEEP_SCHEMA
-from arbor.interface import REFUSED_SCHEMA as REFUSED_SCHEMA
-
 # Every name of every part, given back by an import: `arbor.component_parts.<name>` is the part's own object.
 from arbor.component_parts.names import (
     _DEADLINE_REASON as _DEADLINE_REASON,

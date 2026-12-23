@@ -35,8 +35,32 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 from arbor.dossier.parts import BASE_PARTS, OPTIONAL_PARTS, ROUND_PARTS  # the parts, in one place
+
+__all__ = [
+    "BASE_PARTS",
+    "FORMER_TREES",
+    "KNOWLEDGE_LOADED",
+    "LABEL",
+    "NUMBER",
+    "OPTIONAL_PARTS",
+    "PLACEHOLDER",
+    "ROUND_PARTS",
+    "RULES_HEADING",
+    "TABLE_ROW",
+    "WORD",
+    "check_citations",
+    "check_file",
+    "check_items",
+    "check_map",
+    "check_rules",
+    "find",
+    "main",
+    "real_content",
+    "status_of",
+]
 
 #: How a file is read: as UTF-8, with a byte that is none replaced.
 _UTF8 = "utf-8"
@@ -73,7 +97,7 @@ def status_of(text: str) -> str:
 def check_file(path: str, min_words: int, min_numbers: int) -> dict:
     if not path or not os.path.isfile(path):
         return {"file": path, "ok": False, "why": "missing"}
-    text = open(path, encoding=_UTF8, errors=_REPLACE).read()
+    text = Path(path).read_text(encoding=_UTF8, errors=_REPLACE)
     words, numbers = real_content(text)
     status = status_of(text)
     why = []
@@ -112,7 +136,7 @@ def check_items(path: str) -> dict:
     if stages is None:
         row["why"] = "arbor.stages is not importable here: not checked"
         return row
-    text = open(path, encoding=_UTF8, errors=_REPLACE).read()
+    text = Path(path).read_text(encoding=_UTF8, errors=_REPLACE)
     if not stages._blocks(text):
         row["why"] = "no ITEMS block (not required of a plan written before stage gates)"
         return row
@@ -134,7 +158,7 @@ def check_map(path: str, required: bool) -> dict:
     if directions is None:
         row.update(ok=True, why="arbor.directions is not importable here: not checked")
         return row
-    p = directions.parse_agent_lines(open(path, encoding=_UTF8, errors=_REPLACE).read())
+    p = directions.parse_agent_lines(Path(path).read_text(encoding=_UTF8, errors=_REPLACE))
     if p.new_map is None:
         row["why"] = "; ".join(p.errors[:3]) or "no DIRECTIONS: line (the part's ## Map block)"
         if not required:
@@ -168,7 +192,7 @@ def check_citations(paths: list[str]) -> dict:
     trees = [s.path.rstrip("/") + "/" for s in sources if s.behind_search and s.kind == "dir"]
     seen, bad, unpinned, pins = set(), [], [], {}
     for path in paths:
-        text = open(path, encoding=_UTF8, errors=_REPLACE).read()
+        text = Path(path).read_text(encoding=_UTF8, errors=_REPLACE)
         for m in search.CITE_IN_TEXT.finditer(text):
             if m["id"] not in ids or m.group(0) in seen:
                 continue  # another repository's citation (a commit of vLLM, say), or seen
@@ -219,7 +243,7 @@ def check_rules(path: str) -> dict:
     if not path or not os.path.isfile(path):
         row["why"] = "no part 4"
         return row
-    text = open(path, encoding=_UTF8, errors=_REPLACE).read()
+    text = Path(path).read_text(encoding=_UTF8, errors=_REPLACE)
     heading = RULES_HEADING.search(text)
     if not heading:
         row["why"] = "no `## The benchmark's rules` heading"
@@ -253,7 +277,7 @@ def _round_rows(a: argparse.Namespace) -> list[dict]:
     if not a.no_index:
         idx = os.path.join(a.dir, "README.md")
         listed = os.path.isfile(idx) and re.search(
-            rf"\b{re.escape(k)}\b", open(idx, encoding=_UTF8, errors=_REPLACE).read()
+            rf"\b{re.escape(k)}\b", Path(idx).read_text(encoding=_UTF8, errors=_REPLACE)
         )
         rows.append(
             {

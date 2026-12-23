@@ -267,9 +267,9 @@ def load_campaign(config_path: str | Path, arbor_root: str | Path) -> Campaign:
         # A host that gates every KEEP decides what a component runs on, so the user's own ~/.arbor/settings.env is
         # taken back before anything reads it (arbor/__init__.py); the first load does it, and says what it
         # dropped. Where the campaign owns its KEEPs (a launcher driving a person's own campaign) it applies.
-        import arbor
+        from arbor import forget_user_settings
 
-        dropped = arbor.forget_user_settings()
+        dropped = forget_user_settings()
         if dropped:
             print(
                 f"[arbor] Component mode: not using {', '.join(dropped)} from the user's ~/.arbor/settings.env; "

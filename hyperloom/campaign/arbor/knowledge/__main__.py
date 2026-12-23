@@ -69,7 +69,8 @@ def _parser() -> argparse.ArgumentParser:
 def _config_file(path: str):
     """The config file ``path`` as it reads; ``_UNREAD``, said on stderr, when it does not."""
     try:
-        return json.loads(open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
     except (OSError, ValueError) as exc:
         print(f"--config {path}: {exc}", file=sys.stderr)
         return _UNREAD

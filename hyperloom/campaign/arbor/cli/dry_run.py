@@ -196,10 +196,9 @@ def _summary(final, session_dir: Path) -> None:
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
     if args.opt_objective:
-        import arbor
-        from arbor import objective
+        from arbor import objective, set_by_this_run
 
-        arbor.set_by_this_run(objective.ENV, args.opt_objective)
+        set_by_this_run(objective.ENV, args.opt_objective)
 
     rng = random.Random(args.seed)
     config_path = str(Path(args.config).resolve())

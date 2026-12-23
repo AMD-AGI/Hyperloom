@@ -172,8 +172,11 @@ def resolve(mod, name):
 def load_cases(args):
     spec = {}
     if args.spec:
-        text = open(args.spec[1:]).read() if args.spec.startswith("@") else args.spec
-        spec = json.loads(text)
+        if args.spec.startswith("@"):
+            with open(args.spec[1:]) as fh:
+                spec = json.load(fh)
+        else:
+            spec = json.loads(args.spec)
     cases = list(spec.get("cases", []))
     for s in args.case:
         name, _, body = s.partition("=")

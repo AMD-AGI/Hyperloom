@@ -101,6 +101,11 @@ def _switches_served(at: _Pass, iter_dir: Path, found: dict) -> tuple[dict, str 
         flush=True,
     )
     cut = component.bound_name(config, _SERVER)
+
+    def start(cfg, env):
+        _starting("switches")
+        return _start_server(cfg, extra_env=env)
+
     rec = _switches.check(
         config,
         iter_dir,
@@ -109,7 +114,7 @@ def _switches_served(at: _Pass, iter_dir: Path, found: dict) -> tuple[dict, str 
             gsm8k=_accuracy.gsm8k_workload(config, state.policy)[0], tolerance=state.policy.accuracy_tolerance
         ),
         _switches.Harness(
-            start=lambda cfg, env: (_starting("switches"), _start_server(cfg, extra_env=env))[1],
+            start=start,
             healthy=_wait_healthy,
             stop=lambda cfg: _stop_server(cfg, container, cfg.get("gpu_ids")),
             run=run_correctness,
