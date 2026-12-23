@@ -6,10 +6,10 @@ host's deadline, and the host gates and merges what Arbor keeps. The design, the
 what is built: `component-mode.md`. Tested on a GPU node with a stand-in host, and run inside
 Hyperloom's MB. Which side runs each step of an MB session: `who-runs-what.md`.
 
-This copy of the engine carries this page and the schemas it names. The pages it names by a file's
-name alone (`component-mode.md`, `who-runs-what.md`, `reference.md`, `packs.md`, `how-it-works.md`,
-`interface.md`, `launcher.md`) are pages of the engine's own repository, in its `docs/`;
-`python3 -m arbor interface` prints the contract that `interface.md` holds.
+The schemas this page names are in this folder. The pages it names by a file's name alone
+(`component-mode.md`, `who-runs-what.md`, `reference.md`, `packs.md`, `how-it-works.md`,
+`interface.md`, `launcher.md`) are not: they are in the repository the engine came from, in its
+`docs/`. `python3 -m arbor interface` prints the contract that `interface.md` holds.
 
 ## The config
 

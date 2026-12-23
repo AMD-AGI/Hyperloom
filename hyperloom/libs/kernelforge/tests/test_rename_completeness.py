@@ -42,8 +42,8 @@ _ALLOWED: tuple[tuple[str, str, str], ...] = (
     (
         "hyperloom/campaign/*",
         r"kernel_agents|kernel-agents|KERNEL_AGENTS",
-        "The campaign engine's copy names its second forge adapter, which drives another program of that "
-        "name, in its contract and in its table of adapters. The copy is not reworded here.",
+        "The campaign engine's second forge adapter drives another program of that name, so the engine's "
+        "contract and its table of adapters name it.",
     ),
 )
 
