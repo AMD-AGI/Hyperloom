@@ -254,16 +254,18 @@ def _declare_lines() -> list[str]:
     return [
         "\nDeclare a stage's result on its own line, with the numbers its gate reads and the evidence:\n",
         f"    {STAGE_SYNTAX}\n",
-        "The harness judges it at the start of the next iteration, after this one's verdict: the item must be "
-        "ready (a `stop` may kill it unbuilt), the iteration's INTENT must fit the stage, every artifact must "
-        "be this iteration's own: a file in its directory `iter_N/` whatever its date, or one written since "
-        "the iteration started (paths relative to the session, or absolute), every ledger id must "
-        "be in the ledger, and the numbers must clear the gate. A pass they do not clear is booked as a fail, "
-        "with why. A/B items close from a booked KEEP whose DONE line cites them; no STAGE line is needed. "
-        'An item without a stage closes with `DIRECTION: {"id": …, "status": …, "why": …, '
-        '"evidence": {"iterations": [N], …}}`. Nothing reopens. A direction this plan lacks: propose it '
-        "with DIRECTION (`kind` and `title`); it goes to the next round's map. Never write `stages.json` or "
-        "`directions.json`. When every item has its verdict, the lane closes and the campaign stops.\n",
+        (
+            "The harness judges it at the start of the next iteration, after this one's verdict: the item must be "
+            "ready (a `stop` may kill it unbuilt), the iteration's INTENT must fit the stage, every artifact must "
+            "be this iteration's own: a file in its directory `iter_N/` whatever its date, or one written since "
+            "the iteration started (paths relative to the session, or absolute), every ledger id must "
+            "be in the ledger, and the numbers must clear the gate. A pass they do not clear is booked as a fail, "
+            "with why. A/B items close from a booked KEEP whose DONE line cites them; no STAGE line is needed. "
+            'An item without a stage closes with `DIRECTION: {"id": …, "status": …, "why": …, '
+            '"evidence": {"iterations": [N], …}}`. Nothing reopens. A direction this plan lacks: propose it '
+            "with DIRECTION (`kind` and `title`); it goes to the next round's map. Never write `stages.json` or "
+            "`directions.json`. When every item has its verdict, the lane closes and the campaign stops.\n"
+        ),
         "**Items:**",
     ]
 

@@ -380,7 +380,7 @@ def _safe_revert(container: str, workspace: str, config: dict | None = None) -> 
     try:
         git(container, workspace, _CHECKOUT, "--", ".")
         git(container, workspace, _CLEAN, _CLEAN_UNTRACKED)
-    except RuntimeError:
+    except RuntimeError:  # the revert below says what is wrong with the tree
         pass
     try:
         _revert(container, workspace)

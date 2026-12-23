@@ -156,7 +156,7 @@ def provenance() -> dict:
             lines = top.stdout.split()
             if top.returncode == 0 and len(lines) == 2 and Path(lines[0]).resolve() == ROOT.resolve():
                 commit = lines[1]
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError):  # git cannot be asked: no commit is named
             pass
         _PROVENANCE = {"version": VERSION, "commit": commit}
     return dict(_PROVENANCE)

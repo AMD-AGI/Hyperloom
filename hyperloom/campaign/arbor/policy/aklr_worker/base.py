@@ -181,7 +181,7 @@ def _parse_manifest_from_text(text: str) -> list[dict]:
             arr = json.loads(text[i : j + 1])
             if isinstance(arr, list) and all(isinstance(k, dict) and "name" in k for k in arr):
                 return arr
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError):  # brackets that hold no manifest: the next ones are tried
             pass
         start = i + 1
     # Fallback: extract kernel names from markdown table rows

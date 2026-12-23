@@ -303,7 +303,7 @@ def stamp_new(campaign, state, session_dir) -> list[str]:
             )
             (p / STAMP).write_text(json.dumps(doc, indent=1) + "\n")
             done.append(p.name)
-    except OSError:
+    except OSError:  # the names stamped so far are the answer
         pass
     return done
 

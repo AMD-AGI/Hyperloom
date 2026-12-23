@@ -553,7 +553,7 @@ def stuck(session_dir, was: dict) -> None:
                     "why": why,
                 },
             )
-        except OSError:
+        except OSError:  # the exit comes all the same, without the record of what was stuck
             pass
     try:
         from arbor.execute import preflight

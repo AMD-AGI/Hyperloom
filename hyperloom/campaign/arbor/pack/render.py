@@ -349,11 +349,13 @@ def _render_bundles(campaign) -> str:
         return ""
     lines = [
         "## Bundles: one claim\n",
-        "A bundle is a documented set of settings that pays only together (the serving-playbook "
-        "skill, `amd-knobs.md` §0 rule 6). Apply every member in `arbor/config.json` in one "
-        "iteration and write `BUNDLE: <id>` beside `DONE:`; the gate takes the set as one change. "
-        "It is NOT_MEASURED unless every member is set as listed and the live server shows each "
-        "one. A reverted bundle is one dead end, for the bundle, not for its members.\n",
+        (
+            "A bundle is a documented set of settings that pays only together (the serving-playbook "
+            "skill, `amd-knobs.md` §0 rule 6). Apply every member in `arbor/config.json` in one "
+            "iteration and write `BUNDLE: <id>` beside `DONE:`; the gate takes the set as one change. "
+            "It is NOT_MEASURED unless every member is set as listed and the live server shows each "
+            "one. A reverted bundle is one dead end, for the bundle, not for its members.\n"
+        ),
     ]
     lines += [f"- `{b['id']}`: {', '.join(members(b))}. {b.get('when', '')}".rstrip() for b in rows]
     return "\n".join(lines)

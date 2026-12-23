@@ -341,8 +341,10 @@ def _steps_text(plan: dict, arbor_root) -> list[str]:
     steps = plan["steps"]
     if steps:
         lines = [
-            "After the approval the master runs these turns, in this order. Each is an agent's turn of its own, "
-            "given a brief that names the files it must write.",
+            (
+                "After the approval the master runs these turns, in this order. Each is an agent's turn of its own, "
+                "given a brief that names the files it must write."
+            ),
             "",
             "| # | Chapter | What it is for | Skill | It writes | On the GPUs |",
             "|---|---|---|---|---|---|",

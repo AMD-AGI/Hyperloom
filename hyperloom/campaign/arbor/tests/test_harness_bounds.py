@@ -298,7 +298,7 @@ def _end(pids: list[int]) -> None:
     for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)
-        except OSError:
+        except OSError:  # it has exited
             pass
 
 

@@ -288,7 +288,7 @@ def _records(session: Path) -> list[dict]:
     for line in p.read_text(encoding=_UTF8).splitlines():
         try:
             out.append(json.loads(line))
-        except ValueError:
+        except ValueError:  # a line that is no record is passed over
             pass
     return out
 

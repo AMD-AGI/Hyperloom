@@ -560,7 +560,7 @@ def _start_session(start: Start) -> int | None:
                 f"[arbor] Resuming a session paused after iteration {rec.get('iteration')} "
                 f"(checkpoint {rec.get('checkpoint') or 'not written'}; {paused})"
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError):  # a record that does not read says nothing; the session resumes
             pass
 
     exit_reason, exit_detail = _DONE_REASON, ""

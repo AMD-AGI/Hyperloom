@@ -703,18 +703,26 @@ def markdown() -> str:
         "## The rules",
         "",
         f"- **Published names never change:** {RULE}.",
-        "- **Two kinds:** a `scalar` is a fact that holds or changes rarely, written when it is learned and "
-        "again when it changes, and its last record wins. A `series` is a value per event.",
+        (
+            "- **Two kinds:** a `scalar` is a fact that holds or changes rarely, written when it is learned and "
+            "again when it changes, and its last record wins. A `series` is a value per event."
+        ),
         "- **Names:** `<area>.<thing>[.<part>]`, lower case, a numeric metric's unit as its last word. The "
         "areas: " + "; ".join(f"`{a}`, {says}" for a, says in AREAS.items()) + ".",
         "- **Units:** " + "; ".join(f"`{u}`, {says}" for u, says in UNITS.items()) + ".",
         "- **Labels,** a closed set: " + "; ".join(f"`{k}`, {says}" for k, says in LABELS.items()) + ".",
-        "- **What Arbor writes into a record:** registered names and short labels. Its own code writes no "
-        "prompt, no path, no environment value and no cost in money.",
-        "- **Emitting never fails a run:** a record that cannot be written is counted and said once, on the "
-        "command's own output.",
-        "- **Not in the file:** a model call made outside a turn's own agent session (the knowledge reader's, "
-        "the evolve policy's orchestrator's).",
+        (
+            "- **What Arbor writes into a record:** registered names and short labels. Its own code writes no "
+            "prompt, no path, no environment value and no cost in money."
+        ),
+        (
+            "- **Emitting never fails a run:** a record that cannot be written is counted and said once, on the "
+            "command's own output."
+        ),
+        (
+            "- **Not in the file:** a model call made outside a turn's own agent session (the knowledge reader's, "
+            "the evolve policy's orchestrator's)."
+        ),
         "",
         "## The metrics",
         "",

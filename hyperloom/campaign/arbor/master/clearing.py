@@ -307,7 +307,7 @@ def book_without_verdict(campaign, session_dir: Path, state_path: Path, it: Unfi
     claim = {}
     try:
         claim = json.loads((Path(session_dir) / f"iter_{n}" / component.CLAIM_FILE).read_text(encoding=_UTF8))
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # no claim was written: the change is looked for in the log below
         pass
     change = str(claim.get("change") or "") if isinstance(claim, dict) else ""
     change = change or _change_in_log(campaign.config, n)

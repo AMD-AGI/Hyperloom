@@ -303,7 +303,7 @@ def _stop_detached_bench(iter_dir) -> None:
                 file=sys.stderr,
                 flush=True,
             )
-        except (ProcessLookupError, PermissionError, OSError):
+        except (ProcessLookupError, PermissionError, OSError):  # the group has exited, or is not ours to stop
             pass
     stopped, alive = turns.stop_container_tree(turns.CONTAINER, turns.BENCH_PATTERN)
     if stopped:

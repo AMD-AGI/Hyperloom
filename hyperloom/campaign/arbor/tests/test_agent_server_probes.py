@@ -285,7 +285,7 @@ def test_a_host_server_whose_leader_died_with_a_member_still_running_is_still_ar
         if pgid:
             try:
                 os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
+            except ProcessLookupError:  # the group has exited
                 pass
         leader.wait()
     for _ in range(500):

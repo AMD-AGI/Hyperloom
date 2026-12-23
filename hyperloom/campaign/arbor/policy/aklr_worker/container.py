@@ -51,7 +51,7 @@ def _find_manifest(sd: Path, container: str, output: str) -> list[dict]:
         try:
             manifest = json.loads(nfs_manifest.read_text()).get("kernels", [])
             _log(f"loaded manifest from NFS: {nfs_manifest}")
-        except (json.JSONDecodeError, KeyError):
+        except (json.JSONDecodeError, KeyError):  # a file that is no manifest: the container's is tried next
             pass
 
     # Fallback: try container /tmp/
@@ -65,7 +65,7 @@ def _find_manifest(sd: Path, container: str, output: str) -> list[dict]:
         if raw.returncode == 0 and raw.stdout.strip():
             try:
                 manifest = json.loads(raw.stdout).get("kernels", [])
-            except json.JSONDecodeError:
+            except json.JSONDecodeError:  # no manifest either: the agent's words are read below
                 pass
 
     if not manifest:
@@ -258,7 +258,7 @@ def _restart_server(config: dict, container: str) -> bool:
             if h.returncode == 0:
                 _log(f"healthy after {i * _HEALTH_POLL_S}s")
                 return True
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired:  # no answer yet: asked again until the timeout
             pass
         time.sleep(_HEALTH_POLL_S)
 

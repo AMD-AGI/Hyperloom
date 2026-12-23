@@ -284,7 +284,7 @@ def load_trace(path: str) -> list[dict]:
             if line:
                 try:
                     events.append(json.loads(line))
-                except json.JSONDecodeError:
+                except json.JSONDecodeError:  # a line that is no JSON is no event
                     pass
     return events
 

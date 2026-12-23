@@ -24,8 +24,10 @@ def _env_after_import(tmp_path, settings: str | None, **env) -> dict:
         [
             sys.executable,
             "-c",
-            "import arbor, json, os; "
-            "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))",
+            (
+                "import arbor, json, os; "
+                "print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('ARBOR_')}))"
+            ),
         ],
         cwd=ROOT,
         env=base,

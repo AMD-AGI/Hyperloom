@@ -417,7 +417,7 @@ def write(of: Of, iteration: int, name: str | None = None, reason: str = "", tre
     doc["bars"] = _bars(session_dir)
     try:
         doc["parent"] = json.loads((session_dir / FORK).read_text(encoding=_UTF8)).get("parent")
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # no fork: the session has no parent to name
         pass
     doc["id"] = digest_of(doc)
     path = base / f"{int(iteration):04d}.json"

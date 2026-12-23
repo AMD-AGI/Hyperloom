@@ -149,7 +149,7 @@ def _iter_claim(it: _Iter, edited: _Edited) -> _Edited | dict:
             for args in ((_RESET, "-q"), (_CHECKOUT, "--", "."), (_CLEAN, _CLEAN_UNTRACKED)):
                 try:
                     _git(container, workspace, *args)
-                except RuntimeError:
+                except RuntimeError:  # each of the three is tried whatever became of the one before
                     pass
             names = ", ".join(e["skill"] for e in unpaid)
             reason = (

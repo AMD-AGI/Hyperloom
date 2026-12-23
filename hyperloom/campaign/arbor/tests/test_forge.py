@@ -244,7 +244,7 @@ def test_a_forge_that_does_not_stop_is_stuck(world, monkeypatch):
         if pid.exists():
             try:
                 os.killpg(int(pid.read_text()), signal.SIGKILL)  # the test's own stand-in, which holds no card
-            except ProcessLookupError:
+            except ProcessLookupError:  # it has exited
                 pass
 
 
@@ -481,7 +481,7 @@ def test_a_stuck_forge_does_not_stop_the_wave_s_others(world, monkeypatch):
         if pid.exists():
             try:
                 os.killpg(int(pid.read_text()), signal.SIGKILL)  # the test's own stand-in, which holds no card
-            except ProcessLookupError:
+            except ProcessLookupError:  # it has exited
                 pass
 
 

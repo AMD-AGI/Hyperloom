@@ -1014,7 +1014,9 @@ def prompt_block(rec: dict) -> str:
         lines.append(f"- **In its words:** {rec['summary']}")
     lines += [
         "",
-        "Declare the stage on its `STAGE:` line from the report, with the report among its artifacts. "
-        "Read the kernel it left before you declare: a later stage wires it into the served tree.",
+        (
+            "Declare the stage on its `STAGE:` line from the report, with the report among its artifacts. "
+            "Read the kernel it left before you declare: a later stage wires it into the served tree."
+        ),
     ]
     return "\n".join(lines)

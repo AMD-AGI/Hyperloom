@@ -55,7 +55,7 @@ async def _end_turn_at_output(task, done: Path, grace: float) -> str | None:
     task.cancel()
     try:
         await task
-    except asyncio.CancelledError:
+    except asyncio.CancelledError:  # the end asked for above
         pass
     except Exception:  # noqa: BLE001 - the harness ends the turn whatever its task raised meanwhile
         _logger.debug("the turn the harness ended raised: %s", checkpoints.redact(traceback.format_exc()))

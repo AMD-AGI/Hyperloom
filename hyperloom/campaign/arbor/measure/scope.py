@@ -549,7 +549,7 @@ def write(scope: dict | None, iter_dir) -> None:
     try:
         Path(iter_dir).mkdir(parents=True, exist_ok=True)
         (Path(iter_dir) / "scope.json").write_text(json.dumps(scope, indent=1) + "\n")
-    except OSError:
+    except OSError:  # evidence, never a verdict: the caller has the scope all the same
         pass
 
 

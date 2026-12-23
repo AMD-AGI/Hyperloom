@@ -112,8 +112,10 @@ def retrieve(ctx: search.Context, question: str, n: int = ASK_CHUNKS) -> tuple[l
 def prompt(question: str, chunks: list[dict], roots: dict[str, str]) -> str:
     """What the reader is asked: the question, the rules, where each source's pages are, and the excerpts."""
     lines = [
-        "You answer one question for an engineer's agent, from the knowledge excerpts below and the pages they come "
-        "from, and from nothing else. The agent never reads the pages: your answer is what it gets.",
+        (
+            "You answer one question for an engineer's agent, from the knowledge excerpts below and the pages they come "
+            "from, and from nothing else. The agent never reads the pages: your answer is what it gets."
+        ),
         "",
         f"QUESTION: {question}",
         "",
@@ -122,13 +124,19 @@ def prompt(question: str, chunks: list[dict], roots: dict[str, str]) -> str:
         f"- Give at most {CLAIMS} claims. Each cites where it comes from: an excerpt's citation as given, or a "
         "narrower line range of the same page (source@pin:path#Lstart-end). Its `quote` is copied verbatim from those "
         f"lines, at most {QUOTE_CHARS} characters. A claim whose quote is not in its cited lines is dropped.",
-        "- Trust, most first: measured, vendor, curated, community, technique-only. A technique-only source is "
-        "another vendor's: say so; its techniques may transfer to AMD, its numbers, instructions and tile "
-        "sizes do not.",
-        "- When sources disagree, say so and cite both. What the question asks and the sources do not say goes in "
-        "`not_found`. Never guess, and never answer from memory.",
-        "- An excerpt with a CORRECTION line has a line known to be wrong: answer with the correction, never the "
-        "wrong line, and say so in `caveats`.",
+        (
+            "- Trust, most first: measured, vendor, curated, community, technique-only. A technique-only source is "
+            "another vendor's: say so; its techniques may transfer to AMD, its numbers, instructions and tile "
+            "sizes do not."
+        ),
+        (
+            "- When sources disagree, say so and cite both. What the question asks and the sources do not say goes in "
+            "`not_found`. Never guess, and never answer from memory."
+        ),
+        (
+            "- An excerpt with a CORRECTION line has a line known to be wrong: answer with the correction, never the "
+            "wrong line, and say so in `caveats`."
+        ),
         "- You may read more of a page when an excerpt is not enough (Read, Grep, Glob). The pages are:",
     ]
     lines += [f"    {sid}: {root}" for sid, root in sorted(roots.items())]

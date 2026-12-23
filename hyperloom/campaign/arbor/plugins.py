@@ -379,6 +379,6 @@ def tell(config: dict | None, point: str, entry: dict, session_dir=None) -> int:
                     iteration=(entry or {}).get("iteration"),
                     **({"error": error} if error else {}),
                 )
-            except OSError:
+            except OSError:  # a listener's entry that is not written stops no campaign
                 pass
     return told

@@ -631,7 +631,7 @@ def _poll_healthy(config: dict, timeout: float) -> bool:
             r = _curl(config, ["-sf", f"http://localhost:{port}{health}"], 5, capture_output=True)
             if r.returncode == 0:
                 return True
-        except (subprocess.TimeoutExpired, OSError):
+        except (subprocess.TimeoutExpired, OSError):  # no answer yet: asked again until the deadline
             pass
         gone = gone + 1 if _server_alive(config) is False else 0
         if gone >= 2:

@@ -773,7 +773,7 @@ def resolve_trace_dir(claude_session_id: str = _UNKNOWN) -> Path:
     if not fallback.is_dir():
         try:
             fallback.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except OSError:  # append_jsonl makes the folder, or drops the event
             pass
     return fallback
 
@@ -1035,7 +1035,7 @@ def _mark_session_start(args) -> None:
             ),
             encoding=_UTF8,
         )
-    except _FILE_ERRORS:
+    except _FILE_ERRORS:  # without the pointer the hooks record in the fallback folder
         pass
 
     config: dict[str, Any] = {}

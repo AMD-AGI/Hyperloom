@@ -512,8 +512,10 @@ def note_block(msgs: list[dict]) -> str:
     lines = [
         "## Notes from the host",
         "",
-        "Messages for this iteration, oldest first. Read them before you choose a "
-        "change; they say what the host wants or has learned.",
+        (
+            "Messages for this iteration, oldest first. Read them before you choose a "
+            "change; they say what the host wants or has learned."
+        ),
         "",
     ]
     for m in msgs:

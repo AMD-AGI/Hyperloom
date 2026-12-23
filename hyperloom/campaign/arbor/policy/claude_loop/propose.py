@@ -632,7 +632,7 @@ def _iter_turn(it: _Iter, prompted: _Prompted) -> _Edited | dict:
         for args in ((_RESET, "-q"), (_CHECKOUT, "--", "."), (_CLEAN, _CLEAN_UNTRACKED)):
             try:
                 _git(container, workspace, *args)
-            except RuntimeError:
+            except RuntimeError:  # each of the three is tried whatever became of the one before
                 pass
         cut = _cut_by(e.bound) if e.by_deadline else oc.AGENT_TURN_CAP
         _iter_note_used(at, uses)

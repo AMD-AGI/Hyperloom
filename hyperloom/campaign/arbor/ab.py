@@ -320,7 +320,7 @@ def _keep(path: Path, text: str) -> bool:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding=_UTF8)
-        except OSError:
+        except OSError:  # no file: the caller is told by the answer
             pass
     return path.is_file()
 
@@ -353,7 +353,7 @@ def record_start(config: dict, tag: Path, start: dict) -> dict:
     doc["log"] = START_LOG if (tag / START_LOG).is_file() else None
     try:
         (tag / START_FILE).write_text(json.dumps(doc, indent=1, default=str) + "\n", encoding=_UTF8)
-    except OSError:
+    except OSError:  # no file: the caller has the record all the same
         pass
     return doc
 
@@ -833,7 +833,7 @@ def run(config_path: str, out: Path, deadline: float, asked: Asked = PLAIN) -> t
         gsm = _measure_pairs(st, deadline, rounds, pair_minutes, gsm8k)
         summary.update(judge(_rows(st), axes, Rule(floors, gsm, min_rounds)))
         _say_untold(st, summary)
-    except _Done:
+    except _Done:  # one reading was asked for, and it is in the summary
         pass
     except Exception as exc:  # whatever failed, the summary says so, and the tree is put back
         _logger.debug("the A/B could not finish", exc_info=True)

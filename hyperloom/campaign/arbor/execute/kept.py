@@ -571,7 +571,7 @@ def _own_commit(container: str, workspace: str, iteration: int) -> str | None:
             h, _, subject = head.partition("\t")
             if subject.startswith(f"iter-{iteration}:"):
                 sha = h
-        except RuntimeError:
+        except RuntimeError:  # git cannot be asked: no commit is named
             pass
     return sha
 

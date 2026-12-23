@@ -745,7 +745,7 @@ def _run(root: Path, *code: str) -> str:
         for cached in (path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"):
             try:
                 cached.unlink()
-            except OSError:
+            except OSError:  # gone already, or not ours to remove
                 pass
     done = subprocess.run([sys.executable, "-B", *code], cwd=root, capture_output=True, text=True, timeout=900)
     if done.returncode != 0:

@@ -563,7 +563,7 @@ def _run_bench_group(script: str, env: dict, cap: float | None, log: Path) -> st
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except ProcessLookupError:  # the group has exited meanwhile
                     pass
             return f"the bench ran past its {cap / _MINUTE_S:.0f}-min cap"
     return None if rc == 0 else f"the bench exited {rc} (its log: {log})"

@@ -487,9 +487,11 @@ def section(entries: list[dict]) -> str:
     lines = ["## Skills owed this turn", ""]
     if any(entry.get("at") != AT_READ for entry in entries):
         lines += [
-            "Before you design your change, use each of these skills: invoke it with the Skill tool, read what "
-            "it says, and let it shape what you do. The harness checks this turn's tool calls, and the turn is "
-            "not taken as finished until each has been used.",
+            (
+                "Before you design your change, use each of these skills: invoke it with the Skill tool, read what "
+                "it says, and let it shape what you do. The harness checks this turn's tool calls, and the turn is "
+                "not taken as finished until each has been used."
+            ),
             "",
         ]
     for entry in entries:

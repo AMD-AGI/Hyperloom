@@ -518,8 +518,10 @@ def _group_head(head: str, total: int, limit: int) -> list[str]:
     lines = [f"## {head} ({total}{f', first {limit}' if total > limit else ''})", ""]
     if head.startswith("For this model, across"):
         lines += [
-            "Each names the model and touches several of the spec's op families: a bring-up or a stack of "
-            "routes for this model, often the largest lead. Each is listed again under its first family.",
+            (
+                "Each names the model and touches several of the spec's op families: a bring-up or a stack of "
+                "routes for this model, often the largest lead. Each is listed again under its first family."
+            ),
             "",
         ]
     return lines
@@ -834,9 +836,11 @@ def for_map_report(found: dict) -> str:
     lines = [
         "# Upstream for each open direction",
         "",
-        "Adopt: our platform's PR, test it as it is. Extend: ours for another arch, shape or framework, finish "
-        "it. Port: another vendor's technique, rebuild it and price it by what it gained there. "
-        "Image line: commits the image's own line has past the image, a rebase to take them.",
+        (
+            "Adopt: our platform's PR, test it as it is. Extend: ours for another arch, shape or framework, finish "
+            "it. Port: another vendor's technique, rebuild it and price it by what it gained there. "
+            "Image line: commits the image's own line has past the image, a rebase to take them."
+        ),
         "",
         "| Direction | Families | Already on it | Adopt | Extend | Port | Image line |",
         "|---|---|---|---|---|---|---|",
@@ -850,8 +854,10 @@ def for_map_report(found: dict) -> str:
     if found["unplaced"]:
         lines += [
             "",
-            "No family of the spec names these: add one under `kernels:` with the op's terms, or search "
-            "the title's terms by hand.",
+            (
+                "No family of the spec names these: add one under `kernels:` with the op's terms, or search "
+                "the title's terms by hand."
+            ),
             "",
         ]
         lines += [

@@ -43,5 +43,5 @@ def write(msg: str, prefix: str = "", exc_info: BaseException | None = None, err
     line = f"[arbor] {prefix}{msg}" + (f" (at {came})" if came else "") + "\n"
     try:
         os.write((sys.stderr if err else sys.stdout).fileno(), line.encode())
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):  # no stream to write to: the caller goes on
         pass

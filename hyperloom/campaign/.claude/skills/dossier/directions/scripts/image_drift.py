@@ -123,9 +123,11 @@ def report(d: dict, old: str, new: str, limit: int) -> str:
         lines += [
             "## Where it meets the kept tree",
             "",
-            "Each is a file the campaign's patch touches that the newer image also changed (or adds): read "
-            "both diffs. A hunk the image already has is dropped from the patch (the image is upstream for "
-            "it); one that conflicts is rebased; one that applies stays ours.",
+            (
+                "Each is a file the campaign's patch touches that the newer image also changed (or adds): read "
+                "both diffs. A hunk the image already has is dropped from the patch (the image is upstream for "
+                "it); one that conflicts is rebased; one that applies stays ours."
+            ),
             "",
         ]
         lines += [f"- `{p}`" for p in d["meets_kept"]] + [f"- `{p}` (added by both)" for p in d["added_in_kept"]]

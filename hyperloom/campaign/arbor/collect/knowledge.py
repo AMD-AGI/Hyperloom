@@ -331,7 +331,7 @@ def stage(session: Path, out: Path, meta: dict, given: Given | None = None, type
     state: dict = {}
     try:
         state = json.loads((session / "session.json").read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError):  # no state to read: the rest of the session is staged without it
         pass
     # Everything is read before anything is staged, in this order; a part only writes.
     read = _Read(

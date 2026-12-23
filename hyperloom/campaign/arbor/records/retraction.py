@@ -223,7 +223,7 @@ def revert(container: str, workspace: str, iteration: int, root: str) -> list[st
     except RuntimeError as e:
         try:
             git(container, workspace, "revert", "--abort")
-        except RuntimeError:
+        except RuntimeError:  # no revert was left under way
             pass
         raise Conflict(f"git revert of iteration {iteration} does not apply: {e}") from e
     return shas
@@ -387,7 +387,7 @@ def repair(run: Run, save: Callable[[], None]) -> list[dict]:
         )
         try:
             revert(container, workspace, n, root)
-        except NothingToRevert:
+        except NothingToRevert:  # reverted before the cut: only the booking is left
             pass
         except (Conflict, RuntimeError) as e:
             write_conflict(run.session_dir, retracts, str(e))

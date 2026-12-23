@@ -279,9 +279,11 @@ def _campaign_lines(campaign, config_path, arbor_root, session_dir) -> list[str]
     return [
         f"# Review before Arbor runs: {campaign.identity}",
         "",
-        "Nothing has run yet: no validator is pinned, no workspace commit made, no agent, server "
-        "or bench started. Review the campaign below, edit any file listed at the end, then "
-        "approve or reject:",
+        (
+            "Nothing has run yet: no validator is pinned, no workspace commit made, no agent, server "
+            "or bench started. Review the campaign below, edit any file listed at the end, then "
+            "approve or reject:"
+        ),
         "",
         _commands(session_dir),
         "## The campaign",

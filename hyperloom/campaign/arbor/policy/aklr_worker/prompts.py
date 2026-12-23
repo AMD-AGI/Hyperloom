@@ -623,7 +623,7 @@ def _read_aklr_source(aklr_src: str, kernel: dict) -> str:
             content = p.read_text(encoding=_UTF8, errors="replace")
             rel = p.relative_to(Path(aklr_src))
             parts.append(f"\n## {rel}\n```python\n{content}\n```")
-        except OSError:
+        except OSError:  # a source file that cannot be read is left out of the prompt
             pass
 
     text = "\n".join(parts)

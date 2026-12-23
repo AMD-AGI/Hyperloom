@@ -312,7 +312,7 @@ def end(meter: Meter, token) -> None:
         ended = account.DONE
     try:
         _METER.reset(token)
-    except (ValueError, RuntimeError):
+    except (ValueError, RuntimeError):  # a token of another context, or used already
         pass
     to = _TO
     if not to:

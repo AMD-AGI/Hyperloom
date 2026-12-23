@@ -65,7 +65,7 @@ def _iter_bench_output(it: _Iter, bench: _BenchRun, bench_agent_output: str) -> 
         if line.upper().startswith("METRIC:"):
             try:
                 reported_metric = float(line.split(":", 1)[1].strip())
-            except ValueError:
+            except ValueError:  # a METRIC line with no number reports none
                 pass
 
     # Read bench_output.json from disk (bench script writes it)

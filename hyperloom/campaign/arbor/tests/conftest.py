@@ -294,7 +294,7 @@ def _git_reads_recent_files(monkeypatch):
                 st = index.stat() if index is not None else None
                 if st is not None:
                     os.utime(index, (st.st_atime, min(st.st_mtime, time.time() - INDEX_BACKDATE_S)))
-            except OSError:
+            except OSError:  # no index to backdate
                 pass
         return real(container, argv, workdir, **kwargs)
 

@@ -291,7 +291,7 @@ def _waited(path: Path, n: int, say, clock, sleep) -> str | None:
             )
         try:
             os.listdir(path.parent)  # a listing asks the storage again, where a lookup may answer from memory
-        except OSError:
+        except OSError:  # the storage does not answer: asked again until the bound
             pass
         sleep(SEEN_POLL_S)
     return None

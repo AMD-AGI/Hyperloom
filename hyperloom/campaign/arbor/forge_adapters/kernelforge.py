@@ -349,12 +349,12 @@ def stop(ws: Path, proc: subprocess.Popen, wait_s: float = _MINUTE_S) -> None:
     """Ask KernelForge to stop, then end it and what it started, with SIGTERM."""
     try:
         (ws / ".stop").touch()
-    except OSError:
+    except OSError:  # the signals below end it without the file
         pass
     for pid in [*reversed(descendants(proc.pid)), proc.pid]:
         try:
             os.kill(pid, signal.SIGTERM)
-        except OSError:
+        except OSError:  # it has exited already
             pass
     end = time.time() + wait_s
     while proc.poll() is None and time.time() < end:

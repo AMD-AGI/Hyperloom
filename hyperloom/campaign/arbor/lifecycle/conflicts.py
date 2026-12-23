@@ -208,11 +208,15 @@ def _document(session_dir, recs: list[dict], found: dict) -> Path:
     lines = [
         "# Skill conflicts",
         "",
-        "Two skills this campaign loads write the same thing, or one says it overlaps the other. Decide each, "
-        "then the session goes on:",
+        (
+            "Two skills this campaign loads write the same thing, or one says it overlaps the other. Decide each, "
+            "then the session goes on:"
+        ),
         "",
-        "- **pick** one side: the other is dropped for this session. To merge by hand, edit one skill first, "
-        "then pick it.",
+        (
+            "- **pick** one side: the other is dropped for this session. To merge by hand, edit one skill first, "
+            "then pick it."
+        ),
         "- **merge:** an agent merges them into one skill, under the kept one's name, for this session.",
         "",
         "To make a decision last, drop a skill from the pack's `lifecycle.load`, or move a merged skill into the tree.",
@@ -374,8 +378,10 @@ def merge_prompt(rec: dict, keep, other, dest: Path) -> str:
             f"- **The other, `{other.name}`:** `{other.path}`",
             f"- **Write the merged skill into** `{dest}/`: its `SKILL.md`, and every file it links.",
             "",
-            "The merged skill does what both did, as one procedure: where they overlap, write it once; where they "
-            "disagree, keep the kept skill's way and say what the other did instead. Read both whole first.",
+            (
+                "The merged skill does what both did, as one procedure: where they overlap, write it once; where they "
+                "disagree, keep the kept skill's way and say what the other did instead. Read both whole first."
+            ),
             "",
             "Its front matter:",
             f"- `name: {leaf}`, and a `description` that covers both;",
@@ -383,8 +389,10 @@ def merge_prompt(rec: dict, keep, other, dest: Path) -> str:
             f"`chapter` ({keep.arbor.get('chapter')!r}) or `chapters` and `triggers` as it has them; `produces` "
             f"with at least {produces}; the other keys of either, joined.",
             "",
-            "It takes the kept skill's place in its folder, so keep the kept skill's relative links as they are. Copy a "
-            "file the other skill links into the merged folder, and link it there. Do not edit either skill in the tree.",
+            (
+                "It takes the kept skill's place in its folder, so keep the kept skill's relative links as they are. Copy a "
+                "file the other skill links into the merged folder, and link it there. Do not edit either skill in the tree."
+            ),
             "",
             f"End with one line: `MERGED: {dest / skillcheck.SKILL_FILE}`.",
         ]

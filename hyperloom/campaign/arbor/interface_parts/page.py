@@ -67,8 +67,10 @@ def _md_events(doc: dict) -> list[str]:
         + ", ".join(f"`{k}`" for k in j["kinds"])
         + f". `seq`: {j['seq']}",
         "",
-        "Each event's entry carries `schema`, `seq`, `at`, `kind`, `name` and `iteration`, and the keys it carries "
-        "below; a callback gets the same entry.",
+        (
+            "Each event's entry carries `schema`, `seq`, `at`, `kind`, `name` and `iteration`, and the keys it carries "
+            "below; a callback gets the same entry."
+        ),
         "",
         "| Event | When | Fires | Carries |",
         _FOUR_COLUMNS,
@@ -315,8 +317,10 @@ def _md_dealing(doc: dict) -> list[str]:
         f"- **The dealt order:** {_cell(dl['order'])}.",
         f"- **The client:** {_cell(dl['client'])}.",
         f"- **Paths:** {_cell(dl['paths'])}",
-        "- The three answers are a command's answers to the launcher, not records between a master and a "
-        "worker; their schemas are beside the roles' for that reason.",
+        (
+            "- The three answers are a command's answers to the launcher, not records between a master and a "
+            "worker; their schemas are beside the roles' for that reason."
+        ),
     ]
     return out
 

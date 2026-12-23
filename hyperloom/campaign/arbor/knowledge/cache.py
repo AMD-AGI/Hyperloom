@@ -219,7 +219,7 @@ def _hide(text: str, given: str, where: str, held: dict[str, str]) -> str:
             parts.password or "",
             parts.path,
         ]
-    except ValueError:
+    except ValueError:  # a url that does not parse: its whole is hidden, not its parts
         pass
     for piece in pieces:
         owner = next((n for n, v in held.items() if v and (v in piece or piece in v)), None)

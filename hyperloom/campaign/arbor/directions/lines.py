@@ -111,7 +111,7 @@ def _ranked(raw: dict, e: dict) -> str | None:
     if raw.get("rank") is not None:
         try:
             e["rank"] = int(raw["rank"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError):  # a rank that is no number is no rank
             pass
     if raw.get("ceiling") is not None:
         e["ceiling"] = str(raw["ceiling"]).strip()[:60]

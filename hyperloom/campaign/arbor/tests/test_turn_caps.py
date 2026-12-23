@@ -145,7 +145,7 @@ def _end_group(pid: int) -> None:
 
     try:
         os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError):  # the group has exited, or its number is another's now
         pass
 
 

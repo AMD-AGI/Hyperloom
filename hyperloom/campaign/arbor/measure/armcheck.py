@@ -236,7 +236,7 @@ def capture(config: dict, iter_dir, runner: Runner | None = None, pid_file=None,
         iter_dir.mkdir(parents=True, exist_ok=True)
         (iter_dir / "server.log").write_text(log)
         (iter_dir / "effective_config.json").write_text(json.dumps(eff, indent=1) + "\n")
-    except OSError:
+    except OSError:  # evidence, never a verdict: the caller has it all the same
         pass
     return eff
 
@@ -247,7 +247,7 @@ def _failed(iter_dir: Path, error: str) -> dict:
         if not path.exists():
             iter_dir.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"error": error}) + "\n")
-    except OSError:
+    except OSError:  # evidence, never a verdict: the caller has the error all the same
         pass
     return {"error": error}
 

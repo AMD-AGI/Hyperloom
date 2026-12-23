@@ -279,7 +279,7 @@ def check_server_health(port: int, timeout: int = 600) -> bool:
             )
             if r.returncode == 0:
                 return True
-        except (subprocess.TimeoutExpired, OSError):
+        except (subprocess.TimeoutExpired, OSError):  # no answer yet: asked again until the deadline
             pass
         time.sleep(_POLL_S)
     return False

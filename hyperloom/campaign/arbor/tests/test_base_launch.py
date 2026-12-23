@@ -141,10 +141,14 @@ def test_vllm_the_model_tp_spellings_and_json_values(tmp_path):
     config["server_flags"] = f"--speculative-config '{spec}'"
     config["tp"] = 8
     assert base_launch.check(config)[1] == [
-        "the launch differs from the host's base launch: the flag --tensor-parallel-size 8 is in Arbor's launch, "
-        "not in the host's",
-        "the launch differs from the host's base launch: the flag --tensor-parallel-size 4 is in the host's launch, "
-        "not in Arbor's",
+        (
+            "the launch differs from the host's base launch: the flag --tensor-parallel-size 8 is in Arbor's launch, "
+            "not in the host's"
+        ),
+        (
+            "the launch differs from the host's base launch: the flag --tensor-parallel-size 4 is in the host's launch, "
+            "not in Arbor's"
+        ),
     ]
 
 

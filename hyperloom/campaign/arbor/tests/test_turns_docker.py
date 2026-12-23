@@ -284,7 +284,7 @@ class _Bench:
 def _kill(pid: int) -> None:
     try:
         os.kill(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError):  # it has exited, or its number is another's now
         pass
 
 

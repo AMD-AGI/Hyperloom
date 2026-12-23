@@ -129,7 +129,7 @@ def load(root) -> dict:
         doc = json.loads(p.read_text())
         if isinstance(doc, dict) and isinstance(doc.get("entries"), list):
             return doc
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # no file, or one that does not read: no entries
         pass
     return {"entries": []}
 
@@ -417,14 +417,18 @@ def block(root, campaign, state=None) -> str:
             if any(e.get("measured") for e in entries):
                 lines += [
                     "",
-                    "An entry marked measured is a kernel the lane served, read by the harness. Do not "
-                    "file the same kernel again under another id: it would be counted twice.",
+                    (
+                        "An entry marked measured is a kernel the lane served, read by the harness. Do not "
+                        "file the same kernel again under another id: it would be counted twice."
+                    ),
                 ]
         if due(campaign.session_root, campaign, state):
             lines += [
                 "",
-                "**BUNDLE DUE.** This iteration serves the open entries together as one class-B "
-                'change, and names the ones it carries with `SUBFLOOR_SERVED: ["m-x", ...]` (leave '
-                "one out only with the reason). A PROBE is held to the bar as a change.",
+                (
+                    "**BUNDLE DUE.** This iteration serves the open entries together as one class-B "
+                    'change, and names the ones it carries with `SUBFLOOR_SERVED: ["m-x", ...]` (leave '
+                    "one out only with the reason). A PROBE is held to the bar as a change."
+                ),
             ]
     return "\n".join(lines) + "\n"

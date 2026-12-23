@@ -559,7 +559,7 @@ def _next_seq(path, size: int) -> int:
         rec = json.loads(side.read_text(encoding=_UTF8))
         if rec.get("size") == size and isinstance(rec.get("seq"), int):
             return rec["seq"] + 1
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):  # no number to go by: the entries are counted below
         pass
     try:
         with path.open("rb") as journal:
