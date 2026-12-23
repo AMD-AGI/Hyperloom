@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where a session looks for the engine."""
+"""Where a session looks for the engine, and the page that says which engine it works with."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common import engine_location
+from hyperloom.specialist.arbor_adapter import CONTRACT_KEYS
 from hyperloom.tests.agent_rig import _write
 from hyperloom.tests.arbor_rig import CHECKOUT_FILES
+from hyperloom_common.checkout import checkout_of
 
 
 @pytest.fixture(autouse=True)
@@ -81,3 +83,13 @@ def test_a_directory_the_adapter_would_not_recognise_is_not_the_engine(
 
     with pytest.raises(engine_location.EngineNotFound, match=f"is not the engine's checkout, which has .*{missing}"):
         engine_location.engine_root()
+
+
+def test_the_engine_s_page_names_the_contract_the_adapter_speaks_and_the_files_an_engine_has() -> None:
+    """The adapter works with any engine that serves its host contract, so the page says which by that contract, and
+    what is taken for an engine by its files: the page and the code must name the same."""
+    page = checkout_of(Path(__file__).resolve().parents[2]) / "docs" / "how-to" / "engine-branch.md"
+    text = page.read_text(encoding="utf-8")
+
+    assert f"host contract {CONTRACT_KEYS['interface']} or later" in text
+    assert all(f"`{marker}`" in text for marker in engine_location.ENGINE_MARKERS)

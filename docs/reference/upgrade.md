@@ -422,6 +422,27 @@ hyperloom.common.outside_facts.rule_pack.RulePackError: rule pack PATH: has no e
 Copy the entry from the shipped pack, `hyperloom/common/outside_facts/packs/default.yaml`, into yours, or start again
 from the shipped pack.
 
+### Required: uninstall an adapter package for the engine
+
+If an adapter package for the engine is installed beside Hyperloom, uninstall it. Hyperloom now declares the
+engine's adapter itself, under the entry-point group `hyperloom_multibranch.component_agents`, and with two adapters
+for one agent the one that runs is whichever sorts first by its name, not the newer. An installation with no such
+package has nothing to do.
+
+### Required: a session given an Arbor checkout waits for a review of its map
+
+This concerns a session started with `--autonomous-agent` and the path or URL of a checkout of the engine,
+[Arbor](https://arxiv.org/abs/2606.12563), without an adapter package installed. 1.3.0 had a model onboard it, and its
+branch started by itself. Hyperloom now recognises the checkout and runs it through its own adapter, so the session
+first makes a map of directions and then waits for a person to approve it, also with a single agent. When
+nobody decides, EXPLORE ends with no change of the engine's. Do one of two things:
+
+* Pass `--no-review-gate`, for a session nobody watches: the engine starts at once, as before.
+* Decide on the review: `hyperloom review --session SESSION_DIR show`, then `approve` or `reject` (see
+  [Review the agent map](../how-to/multibranch-review-gate.md)).
+
+A checkout of Hyperloom used without an install declares no adapter: there a model onboards the engine as before.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -520,6 +541,13 @@ such notes, pass them as reference material with `--reference NAME=DIR`.
 
 `scripts/partition_mode_sweep.py` is removed. To compare partition modes, set each mode with `amd-smi` and run the
 benchmark per mode by hand. The session's `--compute-partition-mode` check is unchanged.
+
+### Optional: new commands, options, variables and files
+
+A session that uses none of these runs as before.
+
+* **Options of `run`:** the word `engine` after `--autonomous-agent`.
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
 
 ---
 
