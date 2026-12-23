@@ -13,8 +13,8 @@ list shows arguments to every account of both machines. The line therefore has t
 (``docker exec -i``, not ``docker exec``). It may be cut on the way when the line drops: the node's shell runs nothing
 of a command it did not receive whole.
 
-A credential does not cross at all: a line is whatever the session was given, and what it carries may be kept or
-passed on along its way.
+A credential that its variable's name or a known form gives away does not cross; any other does, as listed below. A
+line is whatever the session was given, and what it carries may be kept or passed on along its way.
 A variable whose name is a credential's, or whose value reads as one (:func:`held_on_node`), is
 named to the node and its value stays here: the node's own environment must hold it, given by whoever started the
 node's container, or the node's shell refuses the command with :data:`NOT_HELD_EXIT` and says which names it lacks,
@@ -274,7 +274,8 @@ class LaunchLineSandbox:
         script = _script(cmd, background, settings, mark)
         try:
             # The launch line is the operator's own, given with the session's nodes; no shell reads it here. Its
-            # client holds no credential of this process's: one that hands its environment on would carry it over.
+            # client is given none of this process's credentials that can be told for one: a client that hands its
+            # environment on would carry them over.
             done = subprocess.run(
                 [*self.launch, "bash", "-s"],
                 env=client_environment(os.environ, self.client_env),
@@ -393,7 +394,7 @@ def _unless_held(names: Sequence[str]) -> list[str]:
         f"for __hl_name in {' '.join(names)}; do",
         '[ -n "${!__hl_name:-}" ] || __hl_missing="$__hl_missing $__hl_name"; done',
         'if [ -n "$__hl_missing" ]; then',
-        f'echo "{NOT_HELD}:$__hl_missing (a credential is never sent to a node: whoever starts its container gives it)" >&2',
+        f'echo "{NOT_HELD}:$__hl_missing (their values are not sent to a node: whoever starts its container gives them)" >&2',
         f"__hl_code={NOT_HELD_EXIT}",
         "else",
     ]
@@ -401,8 +402,8 @@ def _unless_held(names: Sequence[str]) -> list[str]:
 
 def _script(cmd: str, background: bool, settings: RunSettings, mark: str) -> str:
     """What the node's shell reads on its standard input: the environment, the directory, the command on a descriptor
-    of its own, and the line that says after ``mark`` how it ended. A credential that has a value here is named, never
-    sent (:func:`held_on_node`); one that is empty here is left to the node.
+    of its own, and the line that says after ``mark`` how it ended. A variable the node holds itself
+    (:func:`held_on_node`) is named and its value not sent; one that is empty here is left to the node.
 
     All of it is one group, which the shell reads to its end before it runs any of it. Its own variables open with
     ``__hl_``: the command's are set in the same shell, and must reach it as they were given."""

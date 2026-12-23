@@ -292,7 +292,7 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
         if why:
             found.append(f"{what}, {path}, {why}: a branch's commands run it by this machine's PATH")
     found.extend(
-        f"its environment does not hold {name}: a credential is never sent to a node, so whoever starts the node's"
+        f"its environment does not hold {name}: its value is not sent to a node, so whoever starts the node's"
         " container gives it"
         for name in answer["unset"]
     )

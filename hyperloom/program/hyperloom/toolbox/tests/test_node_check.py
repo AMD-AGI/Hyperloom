@@ -340,7 +340,7 @@ def test_a_node_that_is_not_reached_or_cannot_run_the_check_is_refused_with_why(
     assert "its answer cannot be read" in prove_node(node, request, DIGEST, python=partial)[0]
 
 
-NOT_HELD = "a credential is never sent to a node, so whoever starts the node's container gives it"
+NOT_HELD = "its value is not sent to a node, so whoever starts the node's container gives it"
 
 
 def test_what_a_branch_reads_and_holds_is_read_on_the_node_and_a_credential_by_its_name_alone(tmp_path, monkeypatch):
