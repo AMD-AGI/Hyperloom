@@ -63,7 +63,7 @@ def _closed_after() -> Iterator[None]:
 
 
 def _leases(tmp_path: Path, listing: Listing, pool: GpuPool | None = None) -> tuple[BranchLeases, list[float]]:
-    provider = SimpleNamespace(pool=pool or GpuPool(range(4)), quarantined=set())
+    provider = SimpleNamespace(pool=pool or GpuPool(range(4)), quarantined=set(), lost_cards=frozenset)
     leases = BranchLeases(
         provider,  # type: ignore[arg-type]
         tmp_path / "leases",

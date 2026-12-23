@@ -26,6 +26,7 @@ from hyperloom.scheduling.review import (
     Reviewed,
     request,
     show,
+    standing,
     wait,
 )
 
@@ -218,3 +219,71 @@ async def test_the_wait_ends_once_a_person_decides(tmp_path: Path) -> None:
 
     assert decided["status"] == REJECTED and slept == [POLL_SECONDS] * 3 and decided["changed"] == []
     assert json.loads((directory / REVIEW_FILE).read_text())["note"] == "wrong directions"
+
+
+async def test_a_decision_stands_while_the_files_are_what_the_session_read_when_it_took_it(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    assert standing(directory, shown) is None, "no review was asked for"
+
+    asked = request(directory, tmp_path, shown, NOW)
+    assert standing(directory, shown) == asked, "a pending review stands"
+    (dossier / "07-profile.md").write_text("profile, corrected\n")
+    decide(directory, True, "alice", "", NOW + 60)
+    assert standing(directory, shown) == load(directory), "an edit made before a run read the decision is the review's"
+
+    taken = await wait(directory, _unslept)
+    assert taken["changed"] == [str(dossier / "07-profile.md")] and standing(directory, shown) == taken
+    assert await wait(directory, _unslept) == taken, "a later run reads the same decision and changes nothing"
+
+    map_file.write_text(json.dumps({"directions": []}))
+    assert standing(directory, shown) is None, "the map changed since a run read the decision"
+
+
+def test_a_review_of_something_else_does_not_stand(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory = tmp_path / "MB-review"
+    request(directory, tmp_path, Reviewed(map_file, dossier, "dossier pass"), NOW)
+
+    assert standing(directory, Reviewed(dossier / "README.md", dossier, "dossier pass")) is None
+    assert standing(directory, Reviewed(map_file, None, "dossier pass")) is None
+    assert standing(directory, Reviewed(map_file, dossier, "given by --agent-directions")) is None
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_a_decision_no_run_has_read_does_not_stand_for_a_map_edited_after_it(tmp_path: Path, approve: bool) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+    decide(directory, approve, "alice", "", NOW + 60)
+    assert standing(directory, shown) == load(directory)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) is None
+
+
+@pytest.mark.parametrize("unseen", ["pass", "pass/docs"])
+def test_a_decision_from_a_machine_that_does_not_read_the_files_stands_for_them_as_the_session_finds_them(
+    tmp_path: Path, unseen: str
+) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+    (tmp_path / unseen).rename(tmp_path / "mounted-elsewhere")
+    decide(directory, True, "alice", "", NOW + 60)
+    (tmp_path / "mounted-elsewhere").rename(tmp_path / unseen)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) == load(directory)
+
+
+def test_a_pending_review_does_not_stand_once_a_file_its_page_shows_changed(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) is None

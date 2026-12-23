@@ -184,9 +184,9 @@ class LocalHostedToolbox(LeasedToolbox):
     """A :class:`RealToolbox` that also owns its hosted backend and local sandbox provider; ``close`` releases them.
 
     ``sandboxes`` is the provider's directory, where a running test's live files are read for :meth:`progress`. The
-    cards tests can run on are the provider's pool less the cards it lost (``provider.quarantined``) and the leases.
-    A card lost by a sandbox of this process comes back once nothing of that
-    sandbox runs; one an earlier process lost stays lost.
+    cards tests can run on are the provider's pool less the cards kept out of it (``provider.quarantined``) and the
+    leases. Those the provider no longer counts on (``lost_cards``) are recorded as lost, and one an earlier process
+    recorded stays lost.
     """
 
     backend: HostedMeasurementBackend
@@ -235,19 +235,16 @@ class LocalHostedToolbox(LeasedToolbox):
         self.provider.quarantined.update(lost)
         self._reported_cards |= lost
 
-    def _leaked(self) -> frozenset[int]:
-        return frozenset(self.provider.quarantined)
-
     async def _housekeeping(self) -> None:
         """Take back the cards the provider freed, then tell the blackboard about cards it lost since last time: one
         event for all the new ones.
 
-        The provider only grows a plain set; this polls it after each settled test and on every tick, so the sandbox
-        layer knows nothing of the blackboard. A refused write is retried at the next poll.
+        The provider only says which cards those are; this asks after each settled test, on every tick and at the close,
+        so the sandbox layer knows nothing of the blackboard. A refused write is retried at the next poll.
         """
 
         await self._take_back_freed_cards()
-        new = self._leaked() - self._reported_cards
+        new = self.provider.lost_cards() - self._reported_cards
         if not new:
             return
         try:

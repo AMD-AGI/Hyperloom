@@ -10,7 +10,7 @@ results (``environment_changed``: its image, GPU model, power cap or partition m
 the results' sandbox facts) may make results on either side of it compare less well. The scheduler records each event as
 a decision, shows it at the judge's next call and asks the judge at once; what to stop and what to open is the judge's
 decision. What stops the session is the toolbox having fewer usable cards than one test needs
-(``no_measurement_cards``): cards it lost for good are never leased again, so no test, FINAL's included, could run. A
+(``no_measurement_cards``): cards it lost for good are not expected back, so no test, FINAL's included, could run. A
 toolbox that does not know its cards never stops the session.
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of

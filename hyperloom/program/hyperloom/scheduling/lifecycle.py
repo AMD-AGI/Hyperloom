@@ -115,6 +115,7 @@ from hyperloom.session.reference import copy_references
 from hyperloom.toolbox.quality_reference import session_quality_reference
 from hyperloom.scheduling.review import (
     MADE_BY_USER,
+    PENDING,
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
@@ -125,6 +126,7 @@ from hyperloom.scheduling.review import (
     Reviewed,
     ReviewRejected,
     request,
+    standing,
     wait,
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
@@ -717,10 +719,7 @@ class Session(SessionPhases):
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
             shown = replace(shown, explore_end=self._explore_end, open_by=timed)
-        state = request(directory, self._layout.root, shown, began)
-        asked = {"page": str(directory / REVIEW_PAGE), "map": state["map"], "dossier": state["dossier"]}
-        self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
-        logger.warning("waiting for a person's review of the agent map: read %s", directory / REVIEW_PAGE)
+        self._ask_review(shown, branch, began)
         self._reviewing = not branch
         try:
             decided = await wait(directory, self._clock.sleep)
@@ -735,6 +734,24 @@ class Session(SessionPhases):
         self._decisions.record(Decision(kind, reason, holder, detail))
         if rejected:
             raise ReviewRejected(f"rejected by {decided.get('by') or 'a person'}: {decided.get('note') or ''}")
+
+    def _ask_review(self, shown: Reviewed, branch: str, began: float) -> None:
+        """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
+        the same map and dossier is not asked for again while it stands
+        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
+        mapping ``branch`` is always asked for."""
+
+        directory = self._layout.review
+        kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
+        page = str(directory / REVIEW_PAGE)
+        state = None if branch else standing(directory, shown)
+        if state is None:
+            state = request(directory, self._layout.root, shown, began)
+            asked = {"page": page, "map": state["map"], "dossier": state["dossier"]}
+            self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
+        if state.get("status") != PENDING:
+            return
+        logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
         """End the session before EXPLORE once its component agents' directions are mapped, for one component agent too:

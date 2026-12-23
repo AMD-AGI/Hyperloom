@@ -9,8 +9,8 @@ files in its ``MB-review`` directory (:func:`request`): ``review.json``, the rev
 ``REVIEW.md``, what the person reads: the map's directions, the dossier, and the commands. The person may edit the map
 file and the dossier where they lie, then decides with ``hyperloom review --session DIR approve|reject``
 (:func:`decide`). That needs no running session: the file on the session's storage is the whole protocol, so a person
-on a login node can decide for a session on a GPU node. The decision is who decided, when and why, and nothing that
-machine reads of the session's files, which it may see under other paths or not at all.
+on a login node can decide for a session on a GPU node. The decision is who decided, when and why, and what the files
+were then where that machine reads them all at the session's paths; it may see them under other paths or not at all.
 
 The session polls the file (:func:`wait`). Once a person decided, it names in ``review.json`` every file the review
 changed, reading them at its own paths. Approved, it reads the map and the dossier again from disk, so the edits are
@@ -23,6 +23,10 @@ component agent needs for one iteration; ``show`` says how long is left.
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
+
+In any run that takes a session up, a decision on a map ``--agent-directions`` gives stands (:func:`standing`) while the
+map and the dossier are what the session read when it first took that decision, or, while no run has read it, what they
+were when the person decided; a file changed since is asked about again.
 """
 
 from __future__ import annotations
@@ -63,6 +67,16 @@ DONE = {APPROVE: APPROVED, REJECT: REJECTED}
 EXIT_REFUSED = 2
 ENCODING = "utf-8"
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+#: The key of ``review.json`` for what the map and the dossier were when the review was asked for, by path.
+REQUESTED_DIGESTS = "requested_digests"
+#: The key of ``review.json`` under which the first run that takes a decision keeps what the map and the dossier
+#: were then, by path; ``None`` until a run has.
+READ_DIGESTS = "read_digests"
+#: The key under which :func:`decide` keeps what they were when the person decided; ``None`` where that machine does
+#: not read them all at the session's paths.
+DECIDED_DIGESTS = "decided_digests"
+#: What stands for the digest of a file that cannot be read.
+UNREADABLE = "unreadable"
 #: What ``REVIEW.md`` says before and after the commands: for a review that pauses the session, before EXPLORE, and for
 #: one in EXPLORE, where the clock runs (:func:`_clock`).
 PAUSED = (
@@ -124,7 +138,7 @@ def digests(map_file: Path | None, dossier: Path | None) -> dict[str, str]:
         try:
             found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
-            found[str(path)] = "unreadable"
+            found[str(path)] = UNREADABLE
     return found
 
 
@@ -155,11 +169,13 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
         "decided_at_iso": None,
         "by": None,
         "note": "",
-        "map": None if shown.map_file is None else str(shown.map_file),
-        "dossier": None if shown.dossier is None else str(shown.dossier),
+        "map": _text(shown.map_file),
+        "dossier": _text(shown.dossier),
         "made_by": shown.made_by,
-        "requested_digests": digests(shown.map_file, shown.dossier),
+        REQUESTED_DIGESTS: digests(shown.map_file, shown.dossier),
         "changed": [],
+        READ_DIGESTS: None,
+        DECIDED_DIGESTS: None,
     }
     _save(directory, state)
     return state
@@ -175,17 +191,56 @@ def load(directory: Path) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
+    """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending, with
+    the map and the dossier as they were when it was asked for, which its page shows; or decided, with them as the
+    session read them when it first took the decision, or, not read by any run yet, as they were when the person
+    decided. A decision no run has read, given on a machine that does not read the files, stands for the files as
+    they are. ``None`` when there is none, when it shows something else, or when a file changed since: the review
+    is then asked for again."""
+
+    state = load(directory)
+    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
+    if state is None or any(state.get(key) != value for key, value in asked.items()):
+        return None
+    if state.get("status") == PENDING:
+        held = state.get(REQUESTED_DIGESTS)
+    else:
+        held = state.get(DECIDED_DIGESTS) if state.get(READ_DIGESTS) is None else state[READ_DIGESTS]
+    return state if held is None or held == digests(shown.map_file, shown.dossier) else None
+
+
 async def wait(directory: Path, sleep: Callable[[float], Awaitable[None]]) -> dict[str, Any]:
     """Wait, reading ``directory``'s state every :data:`POLL_SECONDS`, until a person decided; the decided state, with
-    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back."""
+    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back.
+    The first run that takes a decision also keeps what the files were then (:data:`READ_DIGESTS`), which a later
+    run holds the decision to (:func:`standing`)."""
 
     while True:
         state = load(directory)
         if state is not None and state.get("status") in (APPROVED, REJECTED):
-            state["changed"] = _changed(state)
-            _save(directory, state)
+            if state.get(READ_DIGESTS) is None:
+                state["changed"] = _changed(state)
+                state[READ_DIGESTS] = digests(_path(state.get("map")), _path(state.get("dossier")))
+                _save(directory, state)
             return state
         await sleep(POLL_SECONDS)
+
+
+def _text(path: Path | None) -> str | None:
+    return None if path is None else str(path)
+
+
+def _path(text: object) -> Path | None:
+    return None if text is None else Path(str(text))
+
+
+def _digests_here(map_file: Path | None, dossier: Path | None) -> dict[str, str] | None:
+    """:func:`digests`, or ``None`` where this machine does not read the map and the dossier at these paths."""
+
+    found = digests(map_file, dossier)
+    unseen = dossier is not None and not dossier.is_dir()
+    return None if unseen or UNREADABLE in found.values() else found
 
 
 def _save(directory: Path, state: Mapping[str, Any]) -> None:
@@ -197,16 +252,16 @@ def _save(directory: Path, state: Mapping[str, Any]) -> None:
 def _changed(state: Mapping[str, Any]) -> list[str]:
     """The files of the review ``state`` whose digest is not what it was when the review was asked for."""
 
-    map_file = None if state.get("map") is None else Path(state["map"])
-    dossier = None if state.get("dossier") is None else Path(state["dossier"])
-    before, after = state.get("requested_digests") or {}, digests(map_file, dossier)
+    map_file, dossier = _path(state.get("map")), _path(state.get("dossier"))
+    before, after = state.get(REQUESTED_DIGESTS) or {}, digests(map_file, dossier)
     return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
 
 def decide(directory: Path, approve: bool, by: str | None, note: str, now: float) -> list[str]:
     """Record a person's approval (``approve``) or rejection of the pending review in ``directory``, by ``by`` (the
-    login name when ``None``), with ``note``; ``[]`` when recorded, else why it was not. Which files the review
-    changed is the session's to say (:func:`wait`)."""
+    login name when ``None``), with ``note``, and what the files are now, where this machine reads them
+    (:data:`DECIDED_DIGESTS`); ``[]`` when recorded, else why it was not. Which files the review changed is the
+    session's to say (:func:`wait`)."""
 
     state = load(directory)
     if state is None:
@@ -214,6 +269,7 @@ def decide(directory: Path, approve: bool, by: str | None, note: str, now: float
     if state.get("status") != PENDING:
         return [f"the review is already {state.get('status')}"]
     state.update(status=APPROVED if approve else REJECTED, decided_at_iso=_iso(now), by=by or _login(), note=note)
+    state[DECIDED_DIGESTS] = _digests_here(_path(state.get("map")), _path(state.get("dossier")))
     _save(directory, state)
     return []
 

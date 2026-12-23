@@ -11,6 +11,7 @@ stop. The integrator keeps its merges in a log of its own, ``MB-integration/MB-m
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -19,8 +20,14 @@ from typing import Any
 
 from hyperloom_common.io import append_shared_jsonl
 from hyperloom_common.jsonio import read_jsonl
+from hyperloom_common.shared_storage import write_shared_text
 from hyperloom.blackboard.codec import encode
 from hyperloom.session.clock import Clock
+
+#: The file beside a session's decision log that its driver writes its clock to while the session's flow is driven.
+ALIVE_FILE = "MB-alive"
+#: How far apart the driver writes it, in seconds: the most a session that was killed gets back of time it ran.
+ALIVE_SECONDS = 60.0
 
 
 class DecisionKind(str, Enum):
@@ -69,10 +76,28 @@ class DecisionLog:
         )
 
 
-def downtime_until(path: Path, now: float) -> float:
-    """The seconds from the last decision the log at ``path`` holds to ``now``: how long its session was down."""
+def alive_file(path: Path) -> Path:
+    """The sign of life of the session whose decision log is at ``path``: a file beside the log."""
 
-    return max(now - float(read_jsonl(path)[-1]["at"]), 0.0)
+    return path.with_name(ALIVE_FILE)
+
+
+def note_alive(path: Path, now: float) -> None:
+    """Write ``now``, the session's clock, as the sign of life of the session whose decision log is at ``path``."""
+
+    write_shared_text(alive_file(path), repr(now))
+
+
+def downtime_until(path: Path, now: float) -> float:
+    """The seconds the session whose decision log is at ``path`` was down until ``now``, from its last sign of
+    life: its last decision, or the clock its driver last wrote beside the log (:func:`note_alive`) when that is
+    later. A session that was stopped decided so last. One that was killed decided nothing as it died, and its
+    last decision is as old as its phase is quiet: the time since would be given back to it as time it was down."""
+
+    last = float(read_jsonl(path)[-1]["at"])
+    with contextlib.suppress(OSError, ValueError):
+        last = max(last, float(alive_file(path).read_text(encoding="utf-8")))
+    return max(now - last, 0.0)
 
 
 def stage_reached(rows: Iterable[Mapping[str, Any]]) -> str:
@@ -90,4 +115,15 @@ def stopped_at(rows: Iterable[Mapping[str, Any]]) -> float | None:
     return stops[-1] if stops else None
 
 
-__all__ = ["Decision", "DecisionKind", "DecisionLog", "downtime_until", "stage_reached", "stopped_at"]
+__all__ = [
+    "ALIVE_FILE",
+    "ALIVE_SECONDS",
+    "Decision",
+    "DecisionKind",
+    "DecisionLog",
+    "alive_file",
+    "downtime_until",
+    "note_alive",
+    "stage_reached",
+    "stopped_at",
+]
