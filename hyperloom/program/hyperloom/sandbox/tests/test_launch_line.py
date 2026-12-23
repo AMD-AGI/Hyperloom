@@ -5,6 +5,7 @@
 that crosses to another machine does, and ones that never reach a node."""
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -572,3 +573,12 @@ def test_a_command_the_node_did_not_receive_whole_runs_not_at_all(tmp_path, in_d
     if background:
         time.sleep(0.3)
     assert list(made.iterdir()) == []
+
+
+def test_a_command_that_prints_an_answer_s_mark_before_the_line_drops_is_no_success(tmp_path):
+    crossed = tmp_path / "crossed"
+    _node(_holding(crossed)).run("true")
+    [mark] = re.findall(r"printf '\\n%s %s\\n' (\w+) ", crossed.read_text())
+
+    with pytest.raises(SandboxUnavailable, match="exited -9"):
+        _node().run(f"printf '\\n%s 0\\n' {mark} >&2; kill -9 $PPID; sleep 5")

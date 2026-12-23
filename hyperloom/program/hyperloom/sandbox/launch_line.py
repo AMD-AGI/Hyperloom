@@ -35,7 +35,8 @@ in variables named as such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
 What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
-command fails. A call that brings no such line did not reach the node, or lost it: it raises
+command fails. The line opens with a mark made for the call, so nothing a command prints is taken for it. A call that
+brings no such line did not reach the node, or lost it: it raises
 :class:`~hyperloom.sandbox.socket.SandboxUnavailable`, and :class:`~hyperloom.sandbox.socket.SandboxGone` once no call
 has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`. A node that is gone may come back, and what ran
 there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
@@ -99,8 +100,6 @@ GONE_AFTER_SEC = 600.0
 #: The time limit of a call that names none, the handle's own file calls among them: no call waits for ever on a
 #: node that stopped answering.
 CALL_LIMIT_SEC = 120.0
-#: What the node's shell writes before the command's exit code, on a line of its own after the command's standard error.
-_EXIT_MARK = "__hyperloom_launch_line_exit__"
 #: The node's shell reads the command from this descriptor, so the command's own standard input is empty.
 _COMMAND_FD = 3
 #: How a command ends that named a credential the node's own environment does not hold, and what its standard error
@@ -109,6 +108,8 @@ NOT_HELD_EXIT = 78
 NOT_HELD = "this node's environment does not hold"
 _KINDS: Mapping[str, EntryKind] = {"f": "file", "d": "dir", "l": "link"}
 _ENCODING = "utf-8"
+#: How many random bytes keep a mark or a delimiter of a call apart from whatever the call carries.
+_MARK_BYTES = 8
 #: ``user:password@host``, with or without a scheme before it and whatever the password holds. A port, a list of paths,
 #: a mail address and an image's ``name:tag@sha256:`` digest are none.
 _LOGIN_RE = re.compile(
@@ -251,7 +252,8 @@ class LaunchLineSandbox:
         if self._ended:
             raise SandboxGone(f"sandbox {self.sandbox_id} ended: the handle was ended")
         limit = self.call_limit_sec if settings.timeout_sec is None else settings.timeout_sec
-        script = _script(cmd, background, settings)
+        mark = f"__hl_exit_{secrets.token_hex(_MARK_BYTES)}__"
+        script = _script(cmd, background, settings, mark)
         try:
             # The launch line is the operator's own, given with the session's nodes; no shell reads it here. Its
             # client holds no credential of this process's: one that hands its environment on would carry it over.
@@ -270,7 +272,7 @@ class LaunchLineSandbox:
             raise self._unreached(f"a command ran past {limit:g} s") from error
         except OSError as error:
             raise self._unreached(f"the launch line did not start: {error}") from error
-        stderr, marked, tail = done.stderr.rpartition(f"\n{_EXIT_MARK} ")
+        stderr, marked, tail = done.stderr.partition(f"\n{mark} ")
         code, whole, _ = tail.partition("\n")
         if not (marked and whole and code.isdigit()):
             said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
@@ -286,7 +288,7 @@ class LaunchLineSandbox:
         """
 
         target = shlex.quote(path)
-        delimiter = f"__hl_data_{secrets.token_hex(8)}__"
+        delimiter = f"__hl_data_{secrets.token_hex(_MARK_BYTES)}__"
         encoded = base64.encodebytes(data).decode("ascii")
         command = (
             f"mkdir -p -- \"$(dirname -- {target})\" && base64 -d > {target} <<'{delimiter}'\n{encoded}{delimiter}"
@@ -378,10 +380,10 @@ def _unless_held(names: Sequence[str]) -> list[str]:
     ]
 
 
-def _script(cmd: str, background: bool, settings: RunSettings) -> str:
+def _script(cmd: str, background: bool, settings: RunSettings, mark: str) -> str:
     """What the node's shell reads on its standard input: the environment, the directory, the command on a descriptor
-    of its own, and the line that says how it ended. A credential that has a value here is named, never sent
-    (:func:`held_on_node`); one that is empty here is left to the node.
+    of its own, and the line that says after ``mark`` how it ended. A credential that has a value here is named, never
+    sent (:func:`held_on_node`); one that is empty here is left to the node.
 
     All of it is one group, which the shell reads to its end before it runs any of it."""
 
@@ -393,7 +395,7 @@ def _script(cmd: str, background: bool, settings: RunSettings) -> str:
             lines.append(f"export {name}={shlex.quote(value)}")
         elif value:
             held.append(name)
-    delimiter = f"__hl_command_{secrets.token_hex(8)}__"
+    delimiter = f"__hl_command_{secrets.token_hex(_MARK_BYTES)}__"
     fd = _COMMAND_FD
     if background:
         shell = f"setsid nohup bash /dev/fd/{fd} {fd}<<'{delimiter}' >/dev/null 2>&1 </dev/null &"
@@ -406,5 +408,5 @@ def _script(cmd: str, background: bool, settings: RunSettings) -> str:
         run = [f"if cd -- {shlex.quote(settings.cwd)}; then", *run, "else code=1; fi"]
     if held:
         run = [*_unless_held(held), *run, "fi"]
-    said = [f"printf '\\n%s %s\\n' {_EXIT_MARK} \"$code\" >&2", 'exit "$code"']
+    said = [f"printf '\\n%s %s\\n' {mark} \"$code\" >&2", 'exit "$code"']
     return "\n".join(["{", *lines, *run, *said, "}", ""])
