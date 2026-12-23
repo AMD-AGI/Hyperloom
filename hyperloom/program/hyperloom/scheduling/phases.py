@@ -157,7 +157,7 @@ class SessionPhases:
         jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
         # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
         code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
-        if code not in (0, driver.EXIT_STOPPED) or not ended:
+        if code != 0 or not ended:
             raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
         return ended[-1]
 
