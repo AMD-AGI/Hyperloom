@@ -206,7 +206,7 @@ async def test_a_flow_killed_at_any_change_of_its_record_goes_on_and_runs_no_pha
                 await _passes(flow, first)
             break  # the flow made fewer changes than that: every one was tried
         except KeyboardInterrupt:
-            pass
+            pass  # the kill: the next run goes on from what it left
         over = {rc.parent.name.partition("-")[2] for rc in flow.workdir.glob(f"phases/*/{RC}")}
         assert await _passes(flow, second) == 0, change
         assert second.ran == [name for name in uncut.ran if name not in over], change
