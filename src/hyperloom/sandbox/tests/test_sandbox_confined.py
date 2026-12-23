@@ -305,6 +305,27 @@ def test_without_a_plan_nothing_is_confined_or_chosen(
     assert sandbox._confined is None
 
 
+def test_a_provider_whose_confinement_cannot_be_set_up_removes_the_directory_it_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[str] = []
+    real = tempfile.mkdtemp
+
+    def mkdtemp(*args: object, **kwargs: object) -> str:
+        made.append(real(*args, **kwargs))  # type: ignore[arg-type]
+        return made[-1]
+
+    def unprobed(**_kwargs: object) -> BwrapIsolation:
+        raise OSError("bubblewrap could not be probed")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(confined, "choose_test_isolation", unprobed)
+    with pytest.raises(OSError):
+        LocalSandboxProvider([_runner()], gpus=(0,), users=ProcessUsers(plan=RunnerPlan()))
+
+    assert made and not os.path.exists(made[0])
+
+
 def test_where_bubblewrap_cannot_sandbox_a_test_tests_run_as_before_and_that_is_said_once(
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

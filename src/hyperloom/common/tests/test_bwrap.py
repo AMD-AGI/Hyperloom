@@ -7,6 +7,7 @@ against a stand-in ``bwrap`` (real sandboxes: ``test_bwrap_launch.py``)."""
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import os
 import shutil
@@ -675,6 +676,16 @@ def test_probe_refuses_before_running_a_sandbox(tmp_path: Path, monkeypatch: pyt
         f"bubblewrap at {setuid.path} is setuid; only the unprivileged build is supported",
     )
     assert setuid.runs == []
+
+
+def test_probe_of_a_bubblewrap_that_is_no_file_or_cannot_be_started_answers_with_the_os_error(tmp_path: Path) -> None:
+    gone = tmp_path / "gone"
+    assert probe_bwrap(str(gone)).problems == (f"bubblewrap at {gone}: {os.strerror(errno.ENOENT)}",)
+
+    unstartable = tmp_path / "bwrap"
+    unstartable.write_bytes(b"\0\0\0\0")
+    unstartable.chmod(0o755)
+    assert probe_bwrap(str(unstartable)).problems == (f"bubblewrap at {unstartable}: {os.strerror(errno.ENOEXEC)}",)
 
 
 def test_probe_that_gets_no_answer_is_transient_and_kills_the_sandbox(fake: FakeBwrap) -> None:

@@ -262,11 +262,14 @@ def test_close_writes_the_registered_cases_beside_the_archive(
     blobs = LocalBlobStore(tmp_path / "blobs")
     targets = CloseTargets(blobs=blobs.root)
 
-    done = close_knowledge(_registered(snapshot, blobs, "p1"), METRIC, targets=targets)
+    registered = _registered(snapshot, blobs, "p1")
+    done = close_knowledge(registered, METRIC, targets=targets)
+    again = close_knowledge(registered, METRIC, targets=targets)
     without = close_knowledge(snapshot, METRIC, targets=targets)
 
     assert done.regression_cases == CloseStep(WRITTEN, "", {"written": 1, "skipped": 0})
     assert len(CasePool.beside(TreeArchive(tmp_path / "archive")).entries()) == 1
+    assert again.regression_cases == CloseStep(SKIPPED, ALREADY_RECORDED, {"written": 0, "skipped": 0})
     assert without.regression_cases.reason == NO_CASE
 
 

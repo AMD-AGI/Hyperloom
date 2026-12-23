@@ -275,6 +275,9 @@ def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_datas
     document = _agentx_document()
     assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/4"
     assert Report.from_document(document).agentx.dataset_cache_hit is False
+    document["agentx"]["dataset_cache_hit"] = "yes"
+    with pytest.raises(ReportError, match="dataset_cache_hit"):
+        Report.from_document(document)
     del document["agentx"]["dataset_cache_hit"]
     with pytest.raises(ReportError, match="missing dataset_cache_hit"):
         Report.from_document(document)

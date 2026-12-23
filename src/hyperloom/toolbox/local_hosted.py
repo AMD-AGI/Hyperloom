@@ -217,11 +217,12 @@ class LocalHostedToolbox(LeasedToolbox):
         await super().start()
 
     async def _restore_leaked_cards(self) -> None:
-        """A card an earlier process lost for good stays lost: its old holder may still run.
+        """A card an earlier process recorded as lost stays lost: its old holder may still run, and this process cannot
+        tell when it ends.
 
         The blackboard holds those cards as events of this node with ``gpu_ids``. The provider is fresh and owns every
-        card, so they are leased once here (the pool has no call to take out one card) and never released, exactly as
-        a leak in this process; the others go straight back.
+        card, so they are leased once here (the pool has no call to take out one card) and, unlike a leak of this
+        process, never released; the others go straight back.
         """
 
         node = self.provider.hostname

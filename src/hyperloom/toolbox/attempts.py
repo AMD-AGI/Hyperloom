@@ -6,9 +6,10 @@
 An :class:`Executor` runs ONE attempt in a fresh sandbox and returns a ``TestResult`` describing it. This module turns
 attempts into the request's single result:
 
-* ``infra`` failure: another sandbox, away from the node the attempt just before it failed on when that failure is held
-  against its node (:func:`_facts_nodes`: that one node only, not every node an earlier attempt failed on, plus the
-  node of an earlier unclear failure), up to ``max_infra_retries`` retries, then ``measurement_failed``; the node is reported as an infrastructure failure.
+* ``infra`` failure: another sandbox, asked to avoid the node the attempt just before it failed on when that failure
+  is held against its node (:func:`_facts_nodes`: that one node only, not every node an earlier attempt failed on, plus
+  the node of an earlier unclear failure), which this machine's one node takes anyway (``same_node``), up to
+  ``max_infra_retries`` retries, then ``measurement_failed``; the node is reported as an infrastructure failure.
   A retry after a failure that is not the node's (:data:`WAITED_INFRA_REASONS`: cards a process outside the test held,
   a platform short of sandboxes, a failure never held against its node) waits first, longer each time
   (:class:`InfraBackoff`), so a minute in which the cards or the platform are busy does not spend every attempt; the
@@ -17,10 +18,9 @@ attempts into the request's single result:
   retry may land on the same node again; a runner that did not start in time, could not start or was lost still does,
   since a slow, faulty or dead node is one way to get there. Cards a process outside the test held do not report their
   node either, and their retry waits on the same cards, unless the two attempts just before it were both refused that
-  way on one node (:func:`_held_foreign_node`): a holder that stays, which the next attempt avoids. A retry after any
-  other infrastructure failure goes at once, in a fresh sandbox.
-  An infrastructure
-  failure every sandbox repeats (:data:`UNRETRIED_INFRA_REASONS`) ends as ``measurement_failed`` at once, and its node
+  way on one node (:func:`_held_foreign_node`): a holder that stays, which the next attempt is asked to avoid. A retry
+  after any other infrastructure failure goes at once, in a fresh sandbox. An infrastructure failure every sandbox
+  repeats (:data:`UNRETRIED_INFRA_REASONS`) ends as ``measurement_failed`` at once, and its node
   is not reported; one it likely repeats (:data:`ONCE_RETRIED_INFRA_REASONS`: an aiter build past the watchdog, a
   sandbox that failed before it ran, a merge smoke that could not run, a profile's server that died in its window) is
   retried once, and its node is not reported either. One that says nothing about
@@ -28,8 +28,8 @@ attempts into the request's single result:
   for its rate limit, a result file whose download came back short) is retried like any other, and its node is not
   reported.
 * ``candidate`` failure (a known failure signature): ``candidate_failed`` at once.
-* ``unclear`` failure: one rerun away from the first node, which every later attempt of the request also avoids, so an
-  infrastructure retry of the rerun does not return to it. A second failure is ``candidate_failed``; a success is the
+* ``unclear`` failure: one rerun, asked to avoid the first node, as every later attempt of the request is, which this
+  machine's one node takes anyway (``same_node``). A second failure is ``candidate_failed``; a success is the
   result, and the first attempt is re-labelled an infrastructure failure of its node and reported as a failure that
   did not reproduce. A sweep that ran out of its time (:data:`TEST_TIMEOUT_REASON`) is not rerun: ``measurement_failed``
   at once (:func:`_outran`).
@@ -163,9 +163,10 @@ _UNREPORTED_INFRA_REASONS = (
 #: Infrastructure failures a retry waits out first (:class:`InfraBackoff`): the ones that are not the node's. Cards a
 #: process outside the test held (:data:`FOREIGN_PROCESS_ON_CARD`) or a platform with no sandbox to give
 #: (:data:`RUNNER_START_TIMEOUT`) may be free a minute later, and a failure never held
-#: against its node (:data:`NODE_BLAMELESS_INFRA_REASONS`) is not escaped by moving elsewhere. Any other infrastructure
-#: failure is held against its node, and its retry goes at once, in a fresh sandbox: a wait would only keep the test's
-#: dispatch slot and its branch's K idle.
+#: against its node (:data:`NODE_BLAMELESS_INFRA_REASONS`) is not escaped by moving elsewhere. The retry after any other
+#: infrastructure failure goes at once, in a fresh sandbox: a wait would only keep the test's dispatch slot and its
+#: branch's K idle. Of those, the ones retried once (:data:`ONCE_RETRIED_INFRA_REASONS`) are not held against their
+#: node (:data:`_UNREPORTED_INFRA_REASONS`); the rest are.
 WAITED_INFRA_REASONS: frozenset[str] = NODE_BLAMELESS_INFRA_REASONS | frozenset(
     {FOREIGN_PROCESS_ON_CARD, RUNNER_START_TIMEOUT}
 )
@@ -430,7 +431,7 @@ class AttemptRunner:
     async def _back_off(self, request: TestRequest, attempts: list[Attempt]) -> None:
         """Wait before the next infrastructure retry when the last attempt failed for a reason that is not its node's
         (:data:`WAITED_INFRA_REASONS`), the ``n``-th such wait of the request for the ``n``-th such failure; after any
-        other failure the retry goes at once, away from the node that failed."""
+        other failure the retry goes at once."""
         waited = [a for a in attempts if _waited(a)]
         if not waited or waited[-1] is not attempts[-1]:
             return

@@ -135,3 +135,8 @@ def test_build_assessment_recovered_after_failure(build_workspace) -> None:
         "eval_gap": 0.0,
         "notes": [],
     }
+
+
+def test_a_failed_assessment_prints_its_final_outcomes_id(build_workspace) -> None:
+    assessment = build_assessment([OutcomeId.blocked], artifacts=collect_artifacts(build_workspace()))
+    assert assessment.to_dict()["final"] == "blocked"

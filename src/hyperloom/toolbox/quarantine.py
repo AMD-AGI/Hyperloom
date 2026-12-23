@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The cards of this machine lost for good, kept in the blackboard's ``NodeHealth``, and the failures counted against
-its node.
+"""The cards of this machine recorded as lost, kept in the blackboard's ``NodeHealth``, and the failures counted
+against its node.
 
 Every test runs on this machine's one node, so the node itself is never quarantined: a failure held against it is
 counted for the log (:meth:`Quarantine.count_failure`, for the toolbox's lifetime; the count is not persisted) and the
-node stays in service. A card lost for good is recorded as an event of the node with its ``gpu_ids``
-(:meth:`Quarantine.add_cards`), and recorded back in service when it returns (:meth:`Quarantine.return_cards`).
+node stays in service. A card a test's sandbox kept takes no test while anything of that sandbox may still run: it is
+recorded as lost, an event of the node with its ``gpu_ids`` (:meth:`Quarantine.add_cards`), and recorded back in
+service once nothing of the sandbox runs any more (:meth:`Quarantine.return_cards`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,8 @@ class Quarantine:
         self._failures: Counter[str] = Counter()
 
     async def cards(self) -> tuple[QuarantineEvent, ...]:
-        """The card-level events the blackboard holds (cards lost for good), not the whole-node ones."""
+        """The card-level events the blackboard holds (cards recorded as lost), not the node-level ones an earlier
+        release wrote."""
 
         return tuple(event for event in await self._health.quarantined() if event.gpu_ids)
 
@@ -38,7 +40,7 @@ class Quarantine:
         return self._failures[node]
 
     async def add_cards(self, node: str, gpu_ids: Iterable[int], reason: str) -> None:
-        """Record cards of ``node`` that are lost for good, as one event; the node itself stays in service."""
+        """Record cards of ``node`` as lost, as one event; the node itself stays in service."""
 
         await self._health.record_quarantine(
             QuarantineEvent(

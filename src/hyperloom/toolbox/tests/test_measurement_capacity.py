@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``measurement_capacity``: the cards a toolbox can still measure on, and the cards the provider lost for good."""
+"""``measurement_capacity``: the cards a toolbox can still measure on, and the cards recorded as lost, which take no
+test while anything of the sandbox that held them may still run."""
 
 from __future__ import annotations
 

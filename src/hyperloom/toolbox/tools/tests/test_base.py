@@ -57,7 +57,7 @@ async def test_a_crash_is_pushed_and_the_runner_keeps_serving(tmp_path: Path) ->
     runner = jobs(tmp_path, tool, sink)
     first = runner.submit(request())
     assert await runner.wait(first) is JobStatus.FAILED
-    assert "KeyError" in sink.pointers[0].summary
+    assert "KeyError: 'boom'" in sink.pointers[0].summary
     tool.raises = None
     second = runner.submit(request())
     assert await runner.wait(second) is JobStatus.SUCCEEDED

@@ -360,10 +360,13 @@ async def test_a_clean_result_that_claims_the_warning_of_a_process_is_named(tmp_
     assert difference is not None and difference.startswith("nonfatal_warnings")
 
 
-async def test_a_result_records_the_compiled_code_cache_states_its_bundle_signs(tmp_path: Path, rig) -> None:
-    _, result = await _accepted(tmp_path, rig, fake_jit="true")
+@pytest.mark.parametrize(("fake_jit", "state"), [("true", "miss"), ("read_only", "hit")])
+async def test_a_result_records_the_compiled_code_cache_states_its_bundle_signs(
+    tmp_path: Path, rig, fake_jit: str, state: str
+) -> None:
+    _, result = await _accepted(tmp_path, rig, fake_jit=fake_jit)
 
-    assert result.jit_cache == (JitCacheState(AITER_JIT.name, "miss"),)
+    assert result.jit_cache == (JitCacheState(AITER_JIT.name, state),)
 
 
 async def test_a_record_claiming_cache_states_the_bundle_does_not_sign_is_named(tmp_path: Path, rig) -> None:

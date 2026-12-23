@@ -441,6 +441,15 @@ def test_a_symlinked_staged_list_is_refused(store, tmp_path) -> None:
         store.publish(staged, snapshot.sha256())
 
 
+def test_a_staged_list_of_a_kind_this_version_does_not_know_is_refused(store, tmp_path) -> None:
+    staged, _ = _stage(tmp_path / "s", {})
+    unknown = Snapshot("nope", KEY, None, {})
+    (staged / "manifest.json").write_bytes(unknown.to_bytes())
+
+    with pytest.raises(SnapshotInvalid, match="the snapshot is not valid: 'nope'"):
+        store.publish(staged, unknown.sha256())
+
+
 def test_a_snapshot_over_the_size_a_snapshot_may_have_is_refused(store, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(jit_store, "MAX_SNAPSHOT_BYTES", 5)
     staged, snapshot = _stage(tmp_path / "s", {"module_a.so": MODULE})
