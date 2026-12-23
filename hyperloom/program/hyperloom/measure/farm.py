@@ -28,12 +28,12 @@ such a component runs its base build, which the toolbox laid where the runner re
 ``HYPERLOOM_BASE_BINS``: the runner puts those directories ahead of its own ``PATH`` (:func:`prepend_base_bins`), the
 one its image keeps.
 
-A ``tree`` root (the operator's own checkout of a ``--framework custom`` session) is laid as a private copy of the
+A ``tree`` root (an operator's own checkout or model package) is laid as a private copy of the
 session's snapshot (:mod:`~hyperloom.measure.user_tree`) at ``<farm>/<import name>``, its entries laid over it: every
 file is copied, so a script may write into its tree, except the ones the snapshot links, which are links into it. It goes
-on no import path (only the farm's ``site``, which holds the runner's watch of what the server reads, does); every server
+on no import path (a script gets the farm's ``site`` for the runner's watch of what it reads); every server
 variable that names the checkout or the snapshot, or a path below either, names the copy instead (:func:`place_farm`),
-the baseline's too.
+the baseline's too. For a serving framework the tree is the model package the round launches on.
 
 Which copy each process of the server really imported is checked by the runner
 (:mod:`~hyperloom.measure.runner.import_outcome`), which watches the imports from the farm's ``site`` directory.
@@ -55,14 +55,17 @@ import yaml
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.benchmark_config import BenchmarkPoint, is_agentx
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_MARKER_DIR, AITER_META_WHEEL_DIR
+from hyperloom.frameworks.framework_registry import serves_model_package
 from hyperloom.measure.jit.key import AITER_PACKAGE
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds
 from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT, TREE_ROOT
 from hyperloom.measure.jit.native.record import BuildRecord
+from hyperloom.measure.loom_package import check_loom_package
 from hyperloom.measure.spec import EnvEntry, EnvRoot
 from hyperloom.measure.user_tree import UserTree, relocate, session_tree
 from hyperloom.rounds.agentx_point import apply_native_runtime
 from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
+from inference_suite.frameworks import Framework
 
 __all__ = [
     "BASE_BINS_ENV",
@@ -162,8 +165,14 @@ class TreeCopy:
 
     path: Path
     snapshot: UserTree
+    framework: Framework
     patched: bool
     upserted: tuple[str, ...] = ()
+
+    @property
+    def is_model(self) -> bool:
+        """A serving framework loads its tree as the model; a scriptable one runs code from it."""
+        return serves_model_package(self.framework.value)
 
 
 @dataclass(frozen=True)
@@ -194,6 +203,11 @@ class Farm:
     def imports(self) -> bool:
         """Whether the server imports anything from the farm's ``site``: a rebuilt package or a meta directory."""
         return bool(self.packages) or self.aiter_meta is not None
+
+    @property
+    def watched_tree(self) -> TreeCopy | None:
+        """The tree whose Python reads prove the patch ran. A native model loader has no Python imports."""
+        return self.tree if self.tree is not None and not self.tree.is_model else None
 
 
 def locate_package(import_name: str, python: str, cwd: Path) -> Path:
@@ -464,6 +478,8 @@ def lay_tree(
     if root is None:
         return farm
     tree = _lay_tree(root, session_tree(environ), farm_dir, read_blob)
+    if tree.is_model:
+        check_loom_package(tree.path, snapshot=tree.snapshot.path)
     laid = farm or Farm(farm_dir / "site", ())
     return replace(laid, roots=(*laid.roots, root), tree=tree)
 
@@ -493,7 +509,7 @@ def _lay_tree(root: EnvRoot, snapshot: UserTree, farm_dir: Path, read_blob: Call
         if entry.op != _DELETE:
             _write_upsert(entry, target / entry.path, read_blob)
     upserted = tuple(entry.path for entry in root.entries if entry.op != _DELETE)
-    return TreeCopy(target, snapshot, bool(root.entries), upserted)
+    return TreeCopy(target, snapshot, Framework(root.id), bool(root.entries), upserted)
 
 
 def _build_package_root(
@@ -710,9 +726,11 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
         apply_native_runtime(config_path, {"runtime_python_exe": python} if python else {}, overlay)
         config = load_point(config_path)
     envs = launch_environment(config)
-    if farm.tree is not None:
-        envs.update(relocate(_texts(envs), farm.tree.snapshot.moves_to(farm.tree.path)))
-    if not agentx and (farm.imports or farm.tree is not None):
+    if tree := farm.tree:
+        envs.update(relocate(_texts(envs), tree.snapshot.moves_to(tree.path)))
+        if tree.is_model:
+            config["benchmark"]["model"] = envs["MODEL_PATH"] = str(tree.path)
+    if not agentx and (farm.imports or farm.watched_tree is not None):
         prepend_pythonpath(envs, farm.site)
     if farm.aiter_meta is not None:
         envs.setdefault(AITER_META_DIR_ENV, str(farm.aiter_meta))

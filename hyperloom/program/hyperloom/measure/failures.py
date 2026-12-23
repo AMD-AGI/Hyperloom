@@ -10,8 +10,9 @@ logs, so the reason is where it reads that line. The classes drive different fol
 
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
 * ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run
-  (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, or it did not become ready
-  within its boot limit; record a negative result;
+  (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, it did not become ready
+  within its boot limit, or it stayed up and reports it could not prepare the model (``server_model_failed``, when no
+  signature in the logs names another cause); record a negative result;
 * ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
   profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
@@ -263,6 +264,8 @@ PORT_IN_USE_REASON = "port_in_use"
 SERVER_BOOT_TIMEOUT_REASON = "server_boot_timeout"
 #: The server went quiet while serving (``FailedStep.SERVER_STALLED``): a hang or a slow candidate end alike.
 SERVER_STALLED_REASON = "server_stalled"
+#: The server stayed up and reports it could not prepare the candidate's model (``FailedStep.SERVER_MODEL_FAILED``).
+SERVER_MODEL_FAILED_REASON = FailedStep.SERVER_MODEL_FAILED.value
 #: The serving interpreter could not report its framework (``FailedStep.FRAMEWORK_VERSION_UNKNOWN``) in a test that
 #: changed nothing of the framework: the image or the sandbox's environment cannot serve it, whatever the candidate.
 FRAMEWORK_UNIMPORTABLE_REASON = "framework_unimportable"
@@ -447,7 +450,7 @@ def classify_test_failure(
     if returncode == SERVER_BOOT_TIMEOUT_RC or step is FailedStep.SERVER_BOOT_TIMEOUT:
         detail = evidence.detail
         return _candidate(f"{SERVER_BOOT_TIMEOUT_REASON}: {detail}" if detail else SERVER_BOOT_TIMEOUT_REASON)
-    return _from_unnamed_logs(text, evidence.unrun)
+    return _from_unnamed_logs(text, evidence.unrun, reported)
 
 
 def decides_test(verdict: FailureClassification) -> bool:
@@ -601,9 +604,14 @@ def _hf_cache_refusal(parts: list[str]) -> str | None:
     return refused[-1]
 
 
-def _from_unnamed_logs(text: str, unrun: str) -> FailureClassification:
-    """An unclear failure, named by what the runner recorded of a round that never ran, else by the line of the log that
-    says what happened when there is one."""
+def _from_unnamed_logs(text: str, unrun: str, reported: StepFailure | None) -> FailureClassification:
+    """A failure no signature in the logs names. A server that stayed up and reports it could not prepare the model it
+    was given (``server_model_failed``, a program it cannot compile, say) failed on the candidate, and the reason quotes
+    the server's error. Anything else is unclear, named by what the runner recorded of a round that never ran, else by
+    the line of the log that says what happened when there is one."""
+    if reported is not None and reported.step is FailedStep.SERVER_MODEL_FAILED:
+        detail = log_causes.one_line(reported.detail)
+        return _candidate(f"{SERVER_MODEL_FAILED_REASON}: {detail}" if detail else SERVER_MODEL_FAILED_REASON)
     if unrun:
         return _unclear(" ".join(unrun.split())[:LOG_LINE_CHARS])
     for reason, cause in (

@@ -239,7 +239,9 @@ class Session:
         self._branches = BranchControl(context, peers.lifecycle, peers.toolbox, peers.repo, peers.briefs)
         self._stopper = SessionStopper(context, self._branches, peers.toolbox, peers.mcp)
         self._integrator = self._build_integrator(peers.repo, checks, services)
-        profiler = IntegrationProfiler(peers.toolbox, tests, self._blackboard, self._clock)
+        profiler = IntegrationProfiler(
+            peers.toolbox, tests, self._blackboard, self._clock, scheduled=settings.workload.scheduler_profiles
+        )
         self._prelude = self._build_prelude(peers, tests, profiler, services)
         self._open_llm_roles(services)
         self._own_changes = OwnChanges(peers.repo, self._roster)

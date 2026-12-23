@@ -486,8 +486,8 @@ def test_a_profile_that_left_no_op_shares_reads_as_unknown_not_as_unprofiled_nor
     assert (on_head.unanalysed, on_head.profiled, on_head.ops) == ("i1", "", ())
     assert not on_head.exhausted and not on_root.exhausted
     assert on_head.render() == (
-        "Open areas for a new branch: unknown. The integration head i1 is profiled, its trace not analysed: it left no "
-        "op shares, so no op is known."
+        "Open areas for a new branch: unknown. The integration head i1 is profiled, but its analysis left no op shares "
+        "(a trace not analysed, or dispatch totals of the whole session), so no op is known."
     )
     assert on_root.render().startswith(
         "Open areas for a new branch: unknown. A commit the integration head builds on c0"

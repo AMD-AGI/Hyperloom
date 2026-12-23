@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
+from unittest.mock import Mock
 
 import pytest
 
@@ -487,17 +488,85 @@ def test_a_new_custom_session_snapshots_its_checkout_before_it_is_announced(
     (Path(os.environ["HL_MODEL_BASE"]) / "FLUX.2-dev").mkdir()
     operator_checkout(tmp_path, {"f.py": ""})
     announced: list[bool] = []
+    build = Mock()
+    monkeypatch.setattr(local_peers, "local_peers", build)
+    monkeypatch.setattr(local_peers, "require_framework_package", lambda name: pytest.fail(f"unexpected probe: {name}"))
 
     def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
         layout = SessionLayout(tmp_path / "workspace" / "MB-session")
         announce(layout, settings.workload)
         announced.append(load_snapshot(layout.toolbox / USER_TREE_DIR).origin == (tmp_path / "tree").resolve())
+        assert peer_factory(Mock(spec=peers_module.PeerSetup)) is build.return_value
         return 0
 
     monkeypatch.setattr(cli, "run_session", run_session)
 
     assert cli.main(["run", *_custom_args(tmp_path)]) == 0
     assert announced == [True] and os.environ[USER_TREE_ENV].endswith(USER_TREE_DIR)
+
+
+def _loom_args(package: Path) -> list[str]:
+    return [
+        "--model", str(package), "--framework", "loom", "--gpu-type", "r9700", "--tp", "1",
+        "--workload", "inferencex", "--isl", "512", "--osl", "128", "--precision", "q4_k_m", "--conc", "15",
+    ]  # fmt: skip
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_loom_run_freezes_the_model_package_without_a_framework_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "model"
+    (package / "program").mkdir(parents=True)
+    (package / "model.json").write_text('{"model":{"id":"demo"}}')
+    kernel = package / "program/llm.loom"
+    kernel.write_text("original")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.delenv(USER_TREE_ENV, raising=False)
+    layout = SessionLayout(tmp_path / "workspace" / "MB-session")
+    for var in IMAGE_VARS:
+        monkeypatch.delenv(var)
+    build = Mock()
+    monkeypatch.setattr(local_peers, "local_peers", build)
+
+    def identify(framework: str) -> StackIdentity:
+        tree = load_snapshot(Path(os.environ[USER_TREE_ENV]))
+        return StackIdentity(framework, "tree", {"loom.tree": tree.sha256})
+
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
+        setup = Mock(spec=peers_module.PeerSetup)
+        with pytest.raises(PeersUnavailable, match="measurement image cannot be pinned"):
+            peer_factory(setup)
+        announce(layout, settings.workload)
+        assert peer_factory(setup) is build.return_value
+        host, _, received = build.call_args.args
+        assert received is setup and host.image.digest == json.loads(layout.stack_identity.read_text())["digest"]
+        return 0
+
+    monkeypatch.setattr(stack_identity, "stack_identity", identify)
+    monkeypatch.setattr(cli, "run_session", run_session)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["run", *_loom_args(Path("model"))]) == 0
+    kernel.write_text("subsequent edit")
+    tree = load_snapshot(layout.toolbox / USER_TREE_DIR)
+    assert tree.origin == package
+    assert json.loads(layout.stack_identity.read_text())["facts"]["loom.tree"] == tree.sha256
+    assert (tree.path / "program/llm.loom").read_text() == "original"
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_loom_session_cannot_replace_its_missing_snapshot_on_resume(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    package = tmp_path / "model"
+    package.mkdir()
+    settings = _settings(workload=_loom_args(package))
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _killed(layout, ANOTHER_POD)
+    _manifest(layout, settings=encode(settings))
+    assert cli.main(["run", "--resume", str(layout.root)]) == cli.EXIT_FAILED
+    assert "no snapshot of its --model package" in " ".join(capsys.readouterr().err.split())
+    assert not (layout.toolbox / USER_TREE_DIR).exists()
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")
@@ -1173,6 +1242,16 @@ def test_a_session_held_to_launch_configuration_lends_no_dev_sandbox() -> None:
     with pytest.raises(ValueError, match="--no-source-changes is not taken with --dev-leases"):
         _settings("--no-source-changes", "--dev-leases", "1")
     assert _settings("--no-source-changes", "--dev-leases", "0").dev_leases == 0
+
+
+@pytest.mark.parametrize("option", [["--autonomous-agent", "/agents/a"], ["--dev-leases", "1"]], ids=lambda o: o[0])
+def test_a_session_on_a_framework_rocrs_mask_does_not_confine_lends_no_sandbox(option: list[str]) -> None:
+    loom = ["loom" if arg == "vllm" else arg for arg in WORKLOAD_ARGS]
+    args = cli_options.build_parser().parse_args(["run", *loom, *option])
+    assert f"{option[0]} is not taken with --framework loom: its server opens cards past ROCr's mask" in " ".join(
+        cli_options._run_errors(args)
+    )
+    assert not cli_options._run_errors(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS, *option]))
 
 
 def test_the_manifest_keeps_a_session_held_to_launch_configuration() -> None:

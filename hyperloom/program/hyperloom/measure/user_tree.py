@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The session's snapshot of the operator's own checkout, the framework a ``--framework custom`` session measures.
+"""The session's snapshot of an operator's checkout or Loom model package.
 
 A session of the operator's own script takes the checkout it names once, as it starts (:func:`take_snapshot`), and
 reads it nowhere else afterwards: the compile, the specialists' source base and every test read the snapshot, which
@@ -15,6 +15,11 @@ file (a generated ``_version.py``), outside build directories (``build``, ``dist
 and virtual environments. A file the layout refuses and every carried one is *linked* where the snapshot is laid out;
 every other file is *copied*, writable by its owner (:meth:`UserTree.copy_file`), while every file of the snapshot is
 read-only. Its manifest names each file's hash, and the manifest's own hash names the snapshot.
+
+A Loom package (:func:`~hyperloom.measure.loom_package.take_loom_snapshot`) needs no git checkout. The snapshot holds
+its sources and tokenizer but links each parameter to its resolved file. The manifest pins each file and its digest.
+Timestamps are a shortcut for verifying unchanged files, not part of the pin. The package URI and the digest of the
+file inventory stand in for a git remote and commit in the recipe.
 """
 
 from __future__ import annotations
@@ -27,8 +32,10 @@ import stat
 import subprocess
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
@@ -40,6 +47,7 @@ __all__ = [
     "CARRIED_CAP_BYTES",
     "GIT_TIMEOUT_SECONDS",
     "GitRead",
+    "SnapshotWriter",
     "USER_TREE_DIR",
     "USER_TREE_ENV",
     "UserTree",
@@ -49,6 +57,7 @@ __all__ = [
     "relocate",
     "remote_url",
     "session_tree",
+    "stage_snapshot",
     "take_snapshot",
 ]
 
@@ -81,9 +90,8 @@ class UserTreeError(RuntimeError):
 
 @dataclass(frozen=True)
 class UserTree:
-    """A session's snapshot at ``directory``, taken from the checkout ``origin`` at the commit ``ref`` of its remote
-    ``repo_url``; ``sha256`` names it. ``copied`` and ``linked`` are its files, by path in the checkout (see the
-    module)."""
+    """A session's snapshot at ``directory``, taken from ``origin`` and pinned by ``repo_url`` and ``ref``;
+    ``sha256`` names it. ``copied`` and ``linked`` are its files, by path in the source tree (see the module)."""
 
     directory: Path
     origin: Path
@@ -156,17 +164,98 @@ def take_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutSpec) 
     tracked = _listed(_git(root, "ls-files", "-z", "--recurse-submodules"))
     carried = _carried(root, _untracked(root), layout)
     linked = {path for path in tracked if layout.refused_by(path)} | set(carried)
+    with stage_snapshot(root, directory, repo_url, ref) as writer:
+        for path in sorted({*tracked, *carried}):
+            writer.copy(path, linked=path in linked)
+    return load_snapshot(directory)
+
+
+@dataclass
+class SnapshotWriter:
+    """Build one snapshot in the staging area of :func:`stage_snapshot`, recording the inventory as files are laid."""
+
+    root: Path
+    tree: Path
+    _files: list[dict[str, object]] = field(default_factory=list, init=False)
+    _verified: dict[str, list[int]] = field(default_factory=dict, init=False)
+
+    def copy(self, path: str, *, linked: bool) -> None:
+        """Store a read-only copy, linked into each branch if ``linked``, copied there otherwise."""
+        source, target = self.root / path, self.tree / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target, follow_symlinks=False)
+        if source.is_symlink():
+            digest = hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest()
+        else:
+            target.chmod(stat.S_IMODE(target.stat().st_mode) & ~_WRITABLE)
+            digest = file_sha256(target)
+        self._files.append({"path": path, "sha256": digest, "linked": linked})
+
+    def link_external(self, path: str) -> None:
+        """Pin one immutable external file and share it with every branch without copying it."""
+        archive = _ExternalFile.read(self.root / path)
+        self._verified[path] = archive.timestamps
+        link = self.tree / path
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(archive.target)
+        self._files.append({"path": path, "external": archive.identity, "sha256": archive.digest(), "linked": True})
+
+    def write_manifest(self, repo_url: str, ref: str | None) -> None:
+        """Seal the inventory, using its digest as the recipe pin in the absence of a git commit."""
+        if ref is None:
+            ref = hashlib.sha256(_canonical(self._files)).hexdigest()
+        manifest = {"origin": str(self.root), "repo_url": repo_url, "ref": ref, "files": self._files}
+        if self._verified:
+            manifest["verified"] = self._verified
+        (self.tree.parent / _MANIFEST).write_bytes(_canonical(manifest))
+
+
+@contextmanager
+def stage_snapshot(root: Path, directory: Path, repo_url: str, ref: str | None = None) -> Iterator[SnapshotWriter]:
+    """Publish a complete tree and manifest together, never a partial copy."""
     scratch = directory.parent / f".{directory.name}.{uuid.uuid4().hex}"
     try:
-        files = [_copy(root, scratch / _TREE, path, path in linked) for path in sorted({*tracked, *carried})]
-        manifest = {"origin": str(root), "repo_url": repo_url, "ref": ref, "files": files}
-        (scratch / _MANIFEST).write_bytes(_canonical(manifest))
+        writer = SnapshotWriter(root, scratch / _TREE)
+        yield writer
+        writer.write_manifest(repo_url, ref)
         os.rename(scratch, directory)
     except OSError as exc:
         raise UserTreeError(f"the checkout {root} cannot be snapshotted into {directory}: {exc}") from exc
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    return load_snapshot(directory)
+
+
+@dataclass(frozen=True)
+class _ExternalFile:
+    """One observation of the shared file. Device numbers may differ across mounts of shared storage."""
+
+    target: Path
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+    @classmethod
+    def read(cls, path: Path) -> _ExternalFile:
+        target = Path(os.path.realpath(path, strict=True))
+        info = target.stat()
+        return cls(target, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    @property
+    def identity(self) -> dict[str, object]:
+        return {"target": str(self.target), "inode": self.inode, "size": self.size}
+
+    @property
+    def timestamps(self) -> list[int]:
+        return [self.mtime_ns, self.ctime_ns]
+
+    @lru_cache
+    def digest(self) -> str:
+        """Hash once per observed state, including after a chmod or a rewrite that restored mtime."""
+        digest = file_sha256(self.target)
+        if self.read(self.target) != self:
+            raise UserTreeError(f"external file changed while hashing: {self.target}")
+        return digest
 
 
 def load_snapshot(directory: Path) -> UserTree:
@@ -176,12 +265,22 @@ def load_snapshot(directory: Path) -> UserTree:
         data = (directory / _MANIFEST).read_bytes()
         manifest = json.loads(data)
         files = manifest["files"]
+        verified = manifest.pop("verified", {})
+        for entry in files:
+            if "external" not in entry:
+                continue
+            path = entry["path"]
+            archive = _ExternalFile.read(directory / _TREE / path)
+            if archive.identity != entry["external"] or (
+                archive.timestamps != verified[path] and archive.digest() != entry["sha256"]
+            ):
+                raise UserTreeError(f"external file changed since the snapshot: {path}")
         return UserTree(
             directory=directory,
             origin=Path(manifest["origin"]),
             repo_url=manifest["repo_url"],
             ref=manifest["ref"],
-            sha256=hashlib.sha256(data).hexdigest(),
+            sha256=hashlib.sha256(_canonical(manifest) if verified else data).hexdigest(),
             copied=tuple(entry["path"] for entry in files if not entry["linked"]),
             linked=tuple(entry["path"] for entry in files if entry["linked"]),
         )
@@ -263,18 +362,6 @@ def _carried(root: Path, untracked: Sequence[str], layout: ComponentLayoutSpec) 
             "checkout"
         )
     return carried
-
-
-def _copy(root: Path, tree: Path, path: str, linked: bool) -> dict[str, object]:
-    """Copy ``root``'s file ``path`` into ``tree``, read-only, and describe it for the manifest."""
-
-    source, target = root / path, tree / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, target, follow_symlinks=False)
-    if source.is_symlink():
-        return {"path": path, "sha256": hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest(), "linked": linked}
-    target.chmod(stat.S_IMODE(target.stat().st_mode) & ~_WRITABLE)
-    return {"path": path, "sha256": file_sha256(target), "linked": linked}
 
 
 def _canonical(document: object) -> bytes:

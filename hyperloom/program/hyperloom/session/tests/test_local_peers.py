@@ -162,7 +162,10 @@ from hyperloom.measure.runner.native.server_options import OptionInventory, Serv
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests._user_trees import snapshot
-from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
+from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.measure.loom_package import take_loom_snapshot
+from hyperloom.measure.tests._recipes import write_tree
+from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.session.tests.framework_checkout import framework_checkout
 from hyperloom.specialist.launch.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.specialist.launch.tests.test_model_dirs import shown
@@ -369,6 +372,33 @@ def _custom_at(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Workload:
     return replace(CUSTOM, scriptable=ScriptableShape(operator=replace(CUSTOM.operator, framework_path=str(tree))))
 
 
+def test_a_loom_runner_can_read_a_nested_weight_link_without_binding_the_store(tmp_path, monkeypatch):
+    package = tmp_path / "model"
+    weight = tmp_path / "store" / "blob"
+    weight.parent.mkdir()
+    weight.write_bytes(b"fixed")
+    (package / "program").mkdir(parents=True)
+    (package / "program/llm.loom").write_text("program")
+    (package / "model.json").write_text("{}")
+    (package / "parameter").mkdir()
+    (package / "parameter/model.gguf").symlink_to(weight)
+    take_loom_snapshot(package, tmp_path / USER_TREE_DIR, COMPONENT_LAYOUTS["loom"])
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    workload = replace(WORKLOAD, framework="loom", model=str(package))
+    assert local_peers_module._source_reads(workload, tmp_path) == {str(weight): "parameter/model.gguf"}
+
+
+def test_a_package_session_renders_its_points_with_its_snapshot_not_the_operators_package(tmp_path, monkeypatch):
+    package = tmp_path / "model"
+    write_tree(package, {"program/llm.loom": "program", "model.json": "{}", "parameter/model.gguf": "weights"})
+    tree = take_loom_snapshot(package, tmp_path / USER_TREE_DIR, COMPONENT_LAYOUTS["loom"])
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    loom = replace(WORKLOAD, framework="loom", model=str(package))
+
+    assert local_peers_module._rendered_model(loom, tmp_path) == str(tree.path)
+    assert local_peers_module._rendered_model(WORKLOAD, tmp_path) == resolve_serving_model_path(WORKLOAD.model)
+
+
 def test_a_custom_workload_names_its_snapshot_checkout_and_scripts_directory_and_its_pins_only_in_their_blob(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -521,6 +551,23 @@ def test_a_model_that_resolves_to_no_local_directory_refuses_the_local_peers(
 
     with pytest.raises(PeersUnavailable, match=r"amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4 .*HL_MODEL_BASE="):
         load_peers(hub_id)
+
+
+def test_a_package_session_without_the_agent_cli_is_refused_before_its_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "package").mkdir()
+    monkeypatch.setattr(local_peers_module, "machine_cards", lambda: (0,))
+    monkeypatch.setattr(local_peers_module, "require_ready_cards", lambda workload, cards: None)
+    monkeypatch.setattr(local_peers_module, "staged_client", lambda: None)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HYPERLOOM_AGENT_BACKEND", "claude")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+    package = Workload(str(tmp_path / "package"), "loom", 1, 1, "fp16", "r9700", InferenceXShape(512, 128))
+
+    with pytest.raises(PeersUnavailable, match="claude CLI the specialists run is not on PATH"):
+        load_peers(package)
 
 
 def test_the_specialists_run_the_agent_cli_found_on_path(tmp_path: Path) -> None:

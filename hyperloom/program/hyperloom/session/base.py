@@ -14,7 +14,8 @@ refused. A scriptable workload's base is the script its framework ships, or, for
 (``custom``), the operator's own script, frozen with its content as a user file; it takes no launch file, and no
 operator's script in place of a shipped one.
 
-Beside the base the session freezes the server flags ``--pin-server-args`` names (:func:`freeze_server_pins`): a flag
+Beside the base the session freezes the server flags the framework and ``--pin-server-args`` name
+(:func:`freeze_server_pins`): a flag
 the base launch sets is pinned at the value the base gives it, one it does not set is pinned unset, so the engine keeps
 choosing its own value. A pin the launch every test starts with contradicts, such as a flag the session adds on its own
 pinned unset, is refused before the session measures. Every round composes its launch with them (:mod:`hyperloom.rounds.suite.config`), which refuses
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV, benchmark_script_in
+from hyperloom.frameworks.framework_registry import FRAMEWORKS
 from hyperloom.launch.resolve import BaseLaunchUnresolved, SessionLaunch, resolve_server_base
 from hyperloom.launch.server_pins import ServerPins, read_server_pins, write_server_pins
 from hyperloom.session.peers import PeersUnavailable
@@ -286,6 +288,9 @@ def freeze_server_pins(toolbox: Path, canonical: CanonicalMeasurement, names: Se
 
 
 def _session_pins(canonical: CanonicalMeasurement, names: Sequence[str]) -> ServerPins:
+    if canonical.frozen_base is not None:
+        required = FRAMEWORKS[canonical.frozen_base.framework].pinned_server_args
+        names = (*names, *(name for name in required if name not in names))
     if not names:
         return ServerPins()
     if canonical.frozen_base is None:

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from hyperloom.common.outside_facts import component_layouts
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_TOTAL, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.recipe import (
     DIGEST_PREFIX,
@@ -27,7 +29,9 @@ from hyperloom.contracts.recipe import (
     with_unexpressed,
 )
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.loom_package import take_loom_snapshot
 from hyperloom.measure.pins import ImageSource
+from hyperloom.measure.tests._recipes import write_tree
 from hyperloom_common.kb_store import KBStoreError
 from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
@@ -198,6 +202,31 @@ def test_what_close_writes_to_the_local_recipe_kb_the_next_prelude_replays_whole
     assert lead.gain_pct == pytest.approx(4.1) and lead.replay is not None
     assert (lead.replay.recipe, lead.replay.reason) == (final.recipe, "")
     assert (target.blobs.get(_sha(PATCH)), target.blobs.get(_sha(KERNEL))) == (PATCH, KERNEL)
+
+
+def test_a_loom_package_recipe_written_to_the_local_recipe_kb_replays_with_its_patches(
+    snapshot: BlackboardSnapshot, final: FinalRecipe, local_kb: RemoteRecipeClient, tmp_path: Path
+) -> None:
+    card = {
+        "model": {"id": "demo/q4"},
+        "programs": [{"path": "program/decode.loom"}],
+        "parameters": ["parameter/q4.gguf"],
+    }
+    files = {"model.json": json.dumps(card), "program/decode.loom": "decode", "parameter/q4.gguf": "weights"}
+    package = write_tree(tmp_path / "Qwen 3 (q4)", files)
+    taken = take_loom_snapshot(package, tmp_path / "session" / "tree", component_layouts()["loom"])
+    loom = ComponentPatches("loom", taken.repo_url, taken.ref, (PatchRef("patch/loom/0001-rows.patch", _sha(PATCH)),))
+    recipe = dataclasses.replace(final.recipe, components=(loom,), kernels=())
+    loom_final = dataclasses.replace(final, recipe=recipe)
+
+    written = publish_final_recipe(local_kb, snapshot, loom_final)
+    target = _replay_target(loom_final, tmp_path)
+    [lead] = replay_leads(local_kb, snapshot.profile, warm_leads(local_kb, snapshot.profile), target)
+
+    assert (written.status, written.reason) == ("written", "")
+    assert lead.replay is not None and (lead.replay.recipe, lead.replay.reason) == (recipe, "")
+    assert target.blobs.get(_sha(PATCH)) == PATCH
+    assert taken.repo_url == "loom-package:Qwen-3-q4"
 
 
 def test_a_session_short_of_the_local_champion_writes_nothing(

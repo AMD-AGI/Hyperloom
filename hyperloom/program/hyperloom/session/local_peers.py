@@ -22,10 +22,9 @@ voids. A specialist declares a correctness fix with the MCP service's ``fix_case
 runner the regression set uses. The runtime's specialist sessions come from a
 :data:`SpecialistSessions`: :func:`model_backed_sessions` runs each branch's specialist as an agent CLI in a worktree of
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
-them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
-the workload's model is a directory here, that the image holds the framework package those worktrees branch off and
-resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates a session
-directory.
+them and which reads the repository for a replay's branch head. :func:`load_peers` checks the workload's local model,
+cards, staged client and agent CLI before a session directory exists. It resolves the host image and framework source
+then too, except when they depend on a snapshot the session has yet to take.
 
 A test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
@@ -48,7 +47,13 @@ from typing import TYPE_CHECKING, NamedTuple
 from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
+from hyperloom.frameworks.framework_registry import (
+    hal_statistics_flag,
+    model_name_env,
+    names,
+    native_component,
+    torch_profiled,
+)
 from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -204,6 +209,7 @@ class LocalCards:
     ) -> RealToolbox:
         from hyperloom.measure.framework.base import image_configs
         from hyperloom.measure.runner import suite_publish
+        from hyperloom.measure.user_tree import USER_TREE_DIR
         from hyperloom.toolbox.local_hosted import (
             LocalOptions,
             LocalSession,
@@ -227,7 +233,8 @@ class LocalCards:
             timeout_sec=attempt_timeout_sec(setup.workload) * setup.test_points,
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
-            operator_reads=None if operator is None else operator.host_reads(),
+            user_tree=layout.toolbox / USER_TREE_DIR if setup.workload.uses_user_tree else None,
+            operator_reads=_source_reads(setup.workload, layout.toolbox),
             operator_checkout=None if operator is None else operator.framework_path,
         )
         try:
@@ -253,6 +260,22 @@ class MeasurementHost:
     backend: LocalCards
     image: ActiveImage
     inferencex: InferenceXCheckout
+
+
+def _source_reads(workload: Workload, toolbox: Path) -> Mapping[str, str] | None:
+    """The checkout's host reads, or the files behind nested links in a model package.
+
+    A confined runner already binds the model's top-level links. A parameter archive can itself be a link
+    into a separate store; bind the individual file through the same path checks as the operator's inputs.
+    """
+    if workload.operator is not None:
+        return workload.operator.host_reads()
+    if not workload.uses_user_tree:
+        return None
+    from hyperloom.session.image import hold_user_tree
+
+    tree = hold_user_tree(toolbox, "--model package")
+    return {str((tree.path / name).resolve()): name for name in tree.linked if (tree.path / name).is_symlink()}
 
 
 def workload_environment(workload: Workload) -> Mapping[str, str]:
@@ -361,20 +384,32 @@ def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     return InferenceXRule(blackboard, workload.conc, workload.power_budget)
 
 
-def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
-    """The canonical measurement every point of the session is rendered from. The renderer takes the model and the
-    runner type only as arguments, so a point never falls back to the shipped YAML's model, and the server half of the
-    session's ``frozen`` base too, at each point's level: this process is no Hyperloom session, so an AgentX point is
-    seeded with no base it would find. No recipe may set what the workload pins for every point
-    (``Workload.pinned_envs``). Raises :class:`PeersUnavailable` when it cannot be rendered."""
+def _rendered_model(workload: Workload, toolbox: Path) -> str:
+    """The model every point is rendered with: a package session's snapshot of the package, whose files its tests serve
+    copies of, so an edit of the operator's directory while the session runs changes no point; else the workload's
+    model as a server loads it."""
+
+    if workload.operator is None and workload.uses_user_tree:
+        from hyperloom.session.image import hold_user_tree
+
+        return str(hold_user_tree(toolbox, "--model package").path)
+    return resolve_serving_model_path(workload.model)
+
+
+def _canonical(toolbox: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
+    """The canonical measurement every point of the session is rendered from, in ``toolbox``'s :data:`CANONICAL_DIR`.
+    The renderer takes the model and the runner type only as arguments, so a point never falls back to the shipped
+    YAML's model, and the server half of the session's ``frozen`` base too, at each point's level: this process is no
+    Hyperloom session, so an AgentX point is seeded with no base it would find. No recipe may set what the workload
+    pins for every point (``Workload.pinned_envs``). Raises :class:`PeersUnavailable` when it cannot be rendered."""
 
     from hyperloom.measure.points import PointError, default_canonical
 
     try:
         canonical = default_canonical(
-            out_dir,
+            toolbox / CANONICAL_DIR,
             primary_concurrency=workload.conc,
-            model_path=resolve_serving_model_path(workload.model),
+            model_path=_rendered_model(workload, toolbox),
             gpu_type=workload.gpu_type,
             inferencex_path=host.inferencex.path,
             frozen_base=frozen,
@@ -413,7 +448,7 @@ def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSes
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
     require_image_names_environment(host.image, frozen.launch)
-    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
+    canonical = _canonical(layout.toolbox, workload, host, frozen.launch)
     canonical = replace(canonical, pins=freeze_server_pins(layout.toolbox, canonical, setup.pin_server_args))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
@@ -823,7 +858,7 @@ def _specialist_role(wiring: SessionWiring) -> str:
             wiring.base,
             (framework,),
             setup.layout.toolbox,
-            torch_profiled(framework),
+            torch_profiled(framework) or hal_statistics_flag(framework) is not None,
             wiring.measurement.pins,
             shared_card=limits.shared if limits else False,
         ),
@@ -863,7 +898,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             dev_leases=wiring.dev_leases,
             readable=specialist_readable(wiring.setup.references, workload, wiring.base, layout.root),
             lease_area=_lease_area(wiring),
-            profiled=torch_profiled(workload.framework),
+            profiled=torch_profiled(workload.framework) or hal_statistics_flag(workload.framework) is not None,
         )
         open_sessions = partial(
             model_sessions,
@@ -1029,7 +1064,18 @@ def load_peers(workload: Workload) -> PeerFactory:
 
     require_local_model(workload)
     require_ready_cards(workload, cards := machine_cards())
-    return peers_on(measurement_host(os.environ, LocalCards(cards)), workload)
+    backend = LocalCards(cards)
+    if not workload.uses_user_tree:
+        return peers_on(measurement_host(os.environ, backend), workload)
+    # Only the image and the framework source depend on the snapshot; refuse the rest before it is taken.
+    staged_client()
+    specialist_command(os.environ)
+
+    def build(setup: PeerSetup) -> Peers:
+        # The CLI pins this stack only after the session has taken its snapshot.
+        return peers_on(measurement_host(os.environ, backend), workload)(setup)
+
+    return build
 
 
 def require_local_model(workload: Workload) -> None:

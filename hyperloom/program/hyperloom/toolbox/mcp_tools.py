@@ -187,7 +187,10 @@ _SUBMIT_TEST: dict[str, Any] = {
     "additionalProperties": False,
 }
 _ANALYSIS_BLURBS = {
-    TRACE_TOOL: "digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline",
+    TRACE_TOOL: (
+        "digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline; "
+        "for Loom, HAL dispatches ranked by summed device time"
+    ),
     KNOB_TUNE_TOOL: "sweep a compile-time kernel knob on one card",
 }
 #: Whose tests ``wait_test`` reads: as a session of an installed framework is told, and as one whose server is built

@@ -379,10 +379,11 @@ def test_the_prompt_refills_unfocused_and_does_not_stop_while_no_op_is_known() -
 
     assert (
         "or on none when no op shares of the integration head or a commit it builds on are known: it was not "
-        "profiled, or its trace was not analysed" in prose
+        "profiled, or its analysis left none (a trace not analysed, or dispatch totals of the whole session)" in prose
     )
     assert (
-        "When they list no op because none is known, not profiled or its trace not analysed, no op is spent either: "
+        "When they list no op because none is known, not profiled or its analysis left no op shares, no op is spent "
+        "either: "
         "fill the free slots with branches left to the default focus while time is left for them." in prose
     )
     assert "its slot refilled while an open area is left or no op is known, rather than stop the session" in prose
