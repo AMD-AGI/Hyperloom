@@ -29,6 +29,8 @@ import time
 from hyperloom.workflow import steps
 from hyperloom.workflow.steps import Flow
 
+#: The flow's jobs run in the process that drives it (the planner's ``AWAITED``), and this driver can only launch.
+EXIT_AWAITED = 3
 #: Another driver holds the workdir.
 EXIT_HELD = 4
 #: The driver was given a number of passes, and has made them; jobs still run.
@@ -157,7 +159,17 @@ def more(drive) -> int | None:
 def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     """Hold the workdir for one driver, and give its drive as a function: each call makes passes until jobs are
     left running and returns ``None``, or returns the exit code when the drive is over. With the workdir held by
-    another driver, the function returns ``EXIT_HELD`` at once."""
+    another driver, the function returns ``EXIT_HELD`` at once. It returns ``EXIT_AWAITED``, with no file touched,
+    for a flow whose jobs only their own process can run and a ``spawn_fn`` that is not that process's
+    (``awaited.py``): such a driver would take the job that runs there for one that was cut, and book it failed."""
+    if flow.constant("AWAITED") and not getattr(spawn_fn, "awaited", False):
+        print(
+            f"the jobs of {flow.workdir} run in the process that drives them, and no launch line can start one: "
+            "only the program that wrote this record carries it on (`status` shows where it stands)",
+            file=sys.stderr,
+        )
+        yield lambda: EXIT_AWAITED
+        return
     steps.make_dirs(flow.workdir)
     held = steps.lock_file(flow)
     with steps.appending(held) as lock:  # the kernel drops it when this process ends, however it ends
@@ -176,7 +188,7 @@ def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
 
 def run(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | None = None, stop=None) -> int:
     """Drive the workflow to its end, or to the point where it stops. 0: done. 2: a started block was changed.
-    4: another driver holds the workdir. 5: ``max_loops`` passes were made, and jobs still run. 6: no node is left
+    3: only the process whose jobs they are can drive this flow. 4: another driver holds the workdir. 5: ``max_loops`` passes were made, and jobs still run. 6: no node is left
     for the jobs that wait. 7: ``stop()`` said to stop, which is asked before each block, so that a job that runs
     is waited for and booked. 75: a job handed itself over and the spec says the driver ends there (``handover:
     stop``); a driver run again launches it. ``spawn_fn(spec, node, command)`` starts a job and gives a handle
@@ -188,6 +200,7 @@ def run(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | 
 
 
 __all__ = [
+    "EXIT_AWAITED",
     "EXIT_HELD",
     "EXIT_PASSES",
     "EXIT_STOPPED",

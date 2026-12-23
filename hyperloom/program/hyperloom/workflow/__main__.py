@@ -7,6 +7,7 @@
     python -m hyperloom.workflow status <spec> [--planner P] [--json]             how far it is, and what runs now
 
 ``run`` exits 0 when the workflow is done, and then prints where it stands; 2 when a started block was changed,
+3 when only the program that wrote the record can drive the flow (a session's is one: ``hyperloom run --resume``),
 4 when another driver holds the workdir and 6 when no node is left for the jobs that wait. The planner is a module
 name; without ``--planner`` it is what ``HYPERLOOM_WORKFLOW_PLANNER`` names.
 """

@@ -45,6 +45,9 @@ NODE = "session"
 #: What a phase leaves in its folder: that it ended the session, or why EXPLORE ended.
 RESULT = "result.json"
 ENDED, FAILED = "ended", "failed"
+#: A phase runs in the session's own process, and no launch line can start one. The runner reads this from its planner
+#: by this name.
+AWAITED = True
 #: The bound of each kind of job, which the runner reads from its planner by this name. A session bounds its phases
 #: itself, by its deadline: the runner stops none of them.
 JOB_HOURS = dict.fromkeys(PHASES, math.inf)
@@ -255,6 +258,7 @@ def render(st: dict, title: str = "") -> str:
 
 
 __all__ = [
+    "AWAITED",
     "EXPLORE",
     "FINAL",
     "JOB_HOURS",

@@ -55,6 +55,7 @@ DEFAULTS = {
     "FAILED": "failed",  # and when it did not
     "JOB_HOURS": {},  # the bound of each kind of job, in hours
     "UNTIL": ("all_booked", "none"),  # when a run ends early; the first is the default
+    "AWAITED": False,  # whether the process that drives the flow runs its jobs itself, and no launch line can
 }
 
 

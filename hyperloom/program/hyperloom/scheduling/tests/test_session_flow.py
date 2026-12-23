@@ -19,6 +19,7 @@ import pytest
 
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.session_flow import Standing
+from hyperloom.workflow import __main__ as runner
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import RC, Awaited
 from hyperloom.workflow.tests.shared_record import not_the_groups, on_shared_storage
@@ -246,6 +247,25 @@ async def test_the_spec_is_written_once_and_the_record_can_be_read_by_the_runner
     said = capsys.readouterr().out
     assert f"{MAP}: exit 0" in said and f"{EXPLORE}: {WHY}" in said and f"{FINAL}: not ended" in said
     assert f"ended in {EXPLORE}" in said
+
+
+async def test_a_driver_that_cannot_run_a_phase_refuses_the_flow_and_leaves_its_record_as_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The runner's own ``run`` takes the arguments of its ``status``. Over a session's record it would take the
+    phase in flight for one that was cut, and hand its command to a shell."""
+    flow = session_flow.open_flow(tmp_path)
+    with pytest.raises(RuntimeError, match="was cut"):
+        await _passes(flow, _Phases(raises=FINAL))
+    record = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    given = [str(tmp_path / session_flow.SPEC_FILE), "--planner", session_flow.__name__]
+
+    assert runner.main(["run", *given]) == driver.EXIT_AWAITED
+
+    assert "only the program that wrote this record carries it on" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == record
+    assert session_flow.standing(flow) == Standing(FINAL, WHY)
+    assert runner.main(["status", *given]) == 0 and f"{EXPLORE}: {WHY}" in capsys.readouterr().out
 
 
 async def test_a_session_s_flow_is_driven_without_a_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
