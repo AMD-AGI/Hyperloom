@@ -444,6 +444,11 @@ nobody decides, EXPLORE ends with no change of the engine's. Do one of two thing
 
 A checkout of Hyperloom used without an install declares no adapter: there a model onboards the engine as before.
 
+### Required: an agent in a folder named `engine` is given as `./engine`
+
+After `--autonomous-agent` the word `engine` now stands for the engine. An agent of your own in a folder of that name in
+the working directory, which `--autonomous-agent engine` started before, is given as `--autonomous-agent ./engine`.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's

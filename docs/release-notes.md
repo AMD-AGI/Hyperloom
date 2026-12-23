@@ -32,7 +32,8 @@ it.
   the time the session gives it; every change it keeps is measured again by the session before it counts, committed
   on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
   engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the folder `hyperloom/campaign` of a clone, when there is
-  an engine in it. An installed wheel carries no engine, and a session asked for the engine where none is
+  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. An installed wheel
+  carries no engine, and a session asked for the engine where none is
   found, or by an installation that declares no adapter for it, is refused as a usage error, and so is a
   `run --resume` of such a session there. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
