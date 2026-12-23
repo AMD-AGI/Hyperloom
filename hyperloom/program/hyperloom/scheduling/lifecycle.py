@@ -3,8 +3,8 @@
 
 """One multi-branch session, PRELUDE -> EXPLORE -> FINAL -> CLOSE, on the peers a factory builds for it.
 
-The phases themselves are in :mod:`.phases`. This module wires the session, bounds it by its deadline and its stop
-signals, and closes it.
+The phases themselves are the entries of the session's flow (:mod:`.phases`). This module wires the session, bounds
+it by its deadline and its stop signals, and closes it.
 
 PRELUDE roots the session and measures its baseline (:mod:`.prelude`); EXPLORE then runs until the longest baseline
 test and one CLOSE grace are left before the deadline. EXPLORE and CLOSE score the branches with the frontier's
@@ -372,6 +372,11 @@ class Session(SessionPhases):
         The budget is already spent, which is the state the normal path is in when FINAL overruns the deadline: FINAL
         is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
         isolated, as its manifest recorded.
+
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
+        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
+        that takes the session up afterwards explores again and does not run FINAL a second time over the same
+        candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
@@ -417,8 +422,9 @@ class Session(SessionPhases):
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
 
     async def resume(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionOutcome:
-        """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, with EXPLORE, FINAL
-        and CLOSE and no PRELUDE (:meth:`Prelude.landed`), up to ``deadline``, which the manifest keeps: the caller
+        """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, from where its flow
+        stands (:mod:`.phases`): with EXPLORE, FINAL and CLOSE and no PRELUDE (:meth:`Prelude.landed`), or with FINAL
+        and CLOSE when EXPLORE had ended; up to ``deadline``, which the manifest keeps: the caller
         decides whether the time the session was down is given back and ``--extend-hours`` added
         (:func:`~hyperloom.scheduling.resumption.resume_deadline`). That run's tests are withdrawn and its open branches
         stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the integration
@@ -428,7 +434,7 @@ class Session(SessionPhases):
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
-        return await self._run_and_close(self._resumed_phases(budget, ended), aborted, budget, hard_stop)
+        return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
 
     def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
@@ -804,7 +810,7 @@ class Session(SessionPhases):
 
         await self._take_up(ended)
         await self._toolbox.set_policy(final_quota(self._settings.caps))
-        return await self._final(candidates, ended)
+        return await self._final_of_a_finish(candidates, ended)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
         """No FINAL over a session that recorded no baseline: its unfinished tests, a measurement still running
