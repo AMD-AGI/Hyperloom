@@ -10,6 +10,8 @@ what such a host relies on.
 - **The source:** a pinned commit's tree, from git or from an archive of it (`git archive`, or the archive
   a mirror serves).
   - **The commit:** an archive's `.commit` holds the commit (`export-subst`).
+  - **Changes after it:** in a tree without a `.git` of its own, `.dirty` lists the files changed since that commit,
+    and ruppell then prints the commit with `+dirty`.
   - **No `.git`:** `runtime/build.sh` reads `.commit` when the tree is not a git checkout of its own. A tree
     copied inside another repository no longer records that repository's HEAD.
 - **The build:** `RUPPELL_BUILD_PROBES=0 bash runtime/build.sh` builds the two libraries a run needs and

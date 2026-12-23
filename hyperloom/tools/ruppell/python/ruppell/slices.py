@@ -151,12 +151,11 @@ class _Asked:
 
 def _plan_meta(path: str) -> dict:
     """The process's meta.json ({} when it is missing or cannot be read)."""
-    meta = {}
     try:
         with open(os.path.join(path, "meta.json")) as f:
-            meta = json.load(f)
+            meta: dict = json.load(f)
     except (OSError, ValueError):
-        pass
+        return {}
     return meta
 
 

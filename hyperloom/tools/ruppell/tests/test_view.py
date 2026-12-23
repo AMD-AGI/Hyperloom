@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 
@@ -669,7 +670,7 @@ def check_thresholds():
     assert vindex.IDLE_NS == t["gap_ms"] * 1_000_000 == 5_000_000, vindex.IDLE_NS
     assert vindex.SHORT_NS == t["short_us"] * 1_000 == 10_000, vindex.SHORT_NS
     # the module that defines them (the index gives them on)
-    src = open(sys.modules[vindex.thresholds.__module__].__file__, encoding="utf-8").read()
+    src = Path(sys.modules[vindex.thresholds.__module__].__file__).read_text(encoding="utf-8")
     assert (
         "HOST_BLOCK_NS = 50_000_000" not in src and "IDLE_NS = 5_000_000" not in src and "SHORT_NS = 10_000" not in src
     )
@@ -720,7 +721,7 @@ def check_thresholds():
     spelled = re.compile(r"\d+(\.\d+)? ?(ms|µs|us|%) or more|[≥>] ?\d+(\.\d+)? ?(ms|µs|us|%)")
     for name in sorted(os.listdir(static)):
         if name.endswith((".js", ".html")):
-            text = open(os.path.join(static, name), encoding="utf-8").read()
+            text = Path(static, name).read_text(encoding="utf-8")
             found = [m.group(0) for m in spelled.finditer(text)]
             assert not found, f"{name} spells a threshold: {found[:3]}"
     print("thresholds: the bundle carries them, and the page's texts read them there")

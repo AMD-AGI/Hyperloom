@@ -17,6 +17,7 @@ import os
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -65,7 +66,7 @@ def same_bundle(a, b, what):
     for f in sorted(set(fa) & set(fb)):
         pa_, pb_ = os.path.join(a, f), os.path.join(b, f)
         if os.path.basename(f) == "index.json":
-            ja, jb = (json.load(open(p)) for p in (pa_, pb_))
+            ja, jb = (json.loads(Path(p).read_text()) for p in (pa_, pb_))
             for j in (ja, jb):
                 for k in ("built_s", "from_database"):
                     j.pop(k, None)
@@ -75,13 +76,13 @@ def same_bundle(a, b, what):
                 j["findings_not_run"] = [x for x in j.get("findings_not_run") or [] if x["id"] != "small_gemm"]
             ok = ja == jb
         elif os.path.basename(f) == "kernels.json":
-            ja, jb = (json.load(open(p)) for p in (pa_, pb_))
+            ja, jb = (json.loads(Path(p).read_text()) for p in (pa_, pb_))
             for j in (ja, jb):
                 for k in ("database", "t0_ns"):  # the database's facts about itself
                     j["info"].pop(k, None)
             ok = ja == jb
         else:
-            ok = open(pa_, "rb").read() == open(pb_, "rb").read()
+            ok = Path(pa_).read_bytes() == Path(pb_).read_bytes()
         if not ok:
             differ.append(f)
     check(not differ, f"{what}: every file the same ({len(fa)} files; differ: {differ[:8]})")
@@ -103,9 +104,9 @@ def main():
         for f in os.listdir(idle):
             if f not in ("meta.json", "api.bin", "api_ops.tsv"):
                 open(os.path.join(idle, f), "wb").close()
-        m = json.load(open(os.path.join(idle, "meta.json")))
+        m = json.loads(Path(idle, "meta.json").read_text())
         m["pid"] = 99999
-        json.dump(m, open(os.path.join(idle, "meta.json"), "w"))
+        Path(idle, "meta.json").write_text(json.dumps(m))
         p = db.db_path(run)
         if os.path.exists(p):
             os.remove(p)

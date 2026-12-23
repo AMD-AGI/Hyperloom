@@ -101,9 +101,9 @@ def _log(msg: str) -> None:
 def _device_rate_for_ranks(ranks: int) -> None:
     """One of several ranks: the device service (RUPPELL_DEVICE_COUNTERS, its rate not given) reads at
     ruppell.api.DEVICE_RANKS_RATE_HZ from now on, its reads otherwise holding up the other ranks at each collective."""
-    from ruppell import api
+    from ruppell.api import lower_device_rate_for_ranks
 
-    hz = api.lower_device_rate_for_ranks(ranks)
+    hz = lower_device_rate_for_ranks(ranks)
     if hz:
         _log(
             f"device service: {ranks} ranks, reading at {hz:g} Hz from now on (a rate given in "
@@ -195,7 +195,7 @@ def step_annotation(so: Any, computed: Optional[dict] = None) -> Optional[str]:
 def _patch_graph_capture() -> None:
     import torch
 
-    from ruppell import _lib
+    import ruppell._lib as _lib
     from ruppell.api import _define
 
     cls = torch.cuda.CUDAGraph
@@ -291,9 +291,9 @@ def _sampling():
     engine steps (steps whose id mod N < K, the same on every rank). Kernel
     dispatch tracing is the tracer's main host cost on a served model;
     startup, capture and warmup are always traced."""
-    from ruppell import switches
+    from ruppell.switches import detail_rate
 
-    return switches.detail_rate(os.environ.get("RUPPELL_DETAIL"))
+    return detail_rate(os.environ.get("RUPPELL_DETAIL"))
 
 
 def _detail_kinds() -> dict:

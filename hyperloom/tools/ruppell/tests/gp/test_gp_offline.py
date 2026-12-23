@@ -20,6 +20,7 @@ import os
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "python"))
@@ -254,13 +255,13 @@ def write_counters(run, recs, rows, device_group=None):
         for r in rows:
             f.write("\t".join(str(x) for x in r) + "\n")
     mp = os.path.join(run, "meta.json")
-    meta = json.load(open(mp))
+    meta = json.loads(Path(mp).read_text())
     meta["counters"] = {
         "version": 1,
         "platform": "rocm",
         "device": {"group": device_group} if device_group is not None else None,
     }
-    json.dump(meta, open(mp, "w"))
+    Path(mp).write_text(json.dumps(meta))
 
 
 def records_and_probes(tmp):
@@ -286,7 +287,6 @@ def records_and_probes(tmp):
     ]
     recs = []
     agent = 7
-    side = None
     for i in np.nonzero(st == 2)[0].tolist():
         did = int(d["dispatch_id"][i])
         waves = 64.0 * int(d["gx"][i])
@@ -298,7 +298,6 @@ def records_and_probes(tmp):
         ]
     for i in np.nonzero(st == 5)[0].tolist():
         if a0.kernel_name.get(int(d["kernel_id"][i])) == "k_side":
-            side = int(d["dispatch_id"][i])
             continue  # the side kernel's counters never arrived
         did = int(d["dispatch_id"][i])
         recs += [CR.pack(did, 0, 0, agent, 5, 1, 2, 7.0), CR.pack(did, 0, 0, agent, 5, 1, 1, 101.0)]
@@ -557,7 +556,7 @@ def _analysis_left_out(tmp, run, st):
         out = os.path.join(tmp, "census_" + tag)
         os.makedirs(out)
         compute(os.path.dirname(r), out_dir=out)
-    lines = lambda t: [json.loads(x) for x in open(os.path.join(tmp, "census_" + t, "census.jsonl"))]  # noqa: E731
+    lines = lambda t: [json.loads(x) for x in Path(tmp, "census_" + t, "census.jsonl").read_text().splitlines()]  # noqa: E731
     got = sorted(x["step"] for x in lines("counted"))
     check(
         got == [s for s in sorted(x["step"] for x in lines("plain")) if s not in (2, 5)],

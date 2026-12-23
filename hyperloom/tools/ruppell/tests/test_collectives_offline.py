@@ -21,6 +21,7 @@ import os
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "python"))
@@ -68,13 +69,13 @@ def coll_at_def(cid, kind, parent):
 
 
 def rename_kernel(run, kid, name):
-    rows = [ln.rstrip("\n").split("\t") for ln in open(os.path.join(run, "kernels.tsv"))]
+    rows = [ln.split("\t") for ln in Path(run, "kernels.tsv").read_text().splitlines()]
     with open(os.path.join(run, "kernels.tsv"), "w") as f:
         f.write("".join(f"{r[0]}\t{name if int(r[0]) == kid else r[1]}\n" for r in rows))
 
 
 def rewrite(run, name, st, fn):
-    b = open(os.path.join(run, name), "rb").read()
+    b = Path(run, name).read_bytes()
     recs = [list(st.unpack_from(b, o)) for o in range(0, len(b), st.size)]
     with open(os.path.join(run, name), "wb") as f:
         f.write(b"".join(st.pack(*fn(r)) for r in recs))
@@ -702,7 +703,8 @@ def adapter_timing(tmp):
         for k, v in sysattrs.items():
             setattr(api, k, v)
         cv._ids.clear()
-    rows = list(csv.DictReader(open(os.path.join(pdir, "collectives_timing.tsv")), delimiter="\t"))
+    with open(os.path.join(pdir, "collectives_timing.tsv")) as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
     check(
         [(r["call"], r["first_use"], r["numel"]) for r in rows]
         == [("custom.all_reduce", "1", "64"), ("custom.all_reduce", "0", "64"), ("custom.all_reduce", "-1", "64")],

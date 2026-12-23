@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -114,7 +115,7 @@ def main():
                 got.get("supported") is want and got.get("version") == v.split("-")[0],
                 f"ruppell env on ROCm {v}: supported {want}",
             )
-            check(json.load(open(os.path.join(out, "run.json")))["supported"] == got, f"run.json records it ({v})")
+            check(json.loads(Path(out, "run.json").read_text())["supported"] == got, f"run.json records it ({v})")
             p = subprocess.run(
                 [sys.executable, "-m", "ruppell", "workarounds", "--json"],
                 env=env,
@@ -140,14 +141,14 @@ def main():
                 stdin=subprocess.DEVNULL,
             )
 
-        record = json.load(open(os.path.join(tmp, "env-7.3.1-5", "run.json")))
+        record = json.loads(Path(tmp, "env-7.3.1-5", "run.json").read_text())
         check(
             record.get("untested") == {"version": "7.3.1", "confirmed": "--allow-untested"}
             and record["mode"] == "active",
             f"with --allow-untested, run.json says who confirmed ({record.get('untested')})",
         )
         check(
-            "untested" not in json.load(open(os.path.join(tmp, "env-7.2.4-1", "run.json"))),
+            "untested" not in json.loads(Path(tmp, "env-7.2.4-1", "run.json").read_text()),
             "and nothing on a version run on",
         )
         for cmd in ("env", "run"):
@@ -169,7 +170,7 @@ def main():
         out = os.path.join(tmp, "open")
         p = run("env", "--out", out, RUPPELL_FAIL_OPEN="1")
         res = json.loads(p.stdout) if p.returncode == 0 else {}
-        record = json.load(open(os.path.join(out, "run.json"))) if p.returncode == 0 else {}
+        record = json.loads(Path(out, "run.json").read_text()) if p.returncode == 0 else {}
         check(
             p.returncode == 0
             and "RUPPELL_FAIL_OPEN=1: the command runs untraced" in p.stderr
@@ -181,7 +182,7 @@ def main():
         for value in ("1", "true"):
             out = os.path.join(tmp, f"switch-{value}")
             p = run("env", "--out", out, RUPPELL_ALLOW_UNTESTED=value)
-            record = json.load(open(os.path.join(out, "run.json"))) if p.returncode == 0 else {}
+            record = json.loads(Path(out, "run.json").read_text()) if p.returncode == 0 else {}
             check(
                 p.returncode == 0
                 and "tracing (RUPPELL_ALLOW_UNTESTED=1)" in p.stderr
@@ -195,7 +196,7 @@ def main():
                 out = os.path.join(tmp, f"asked-{answer.strip() or 'empty'}")
                 rc, said = on_terminal(["env", "--out", out], env, answer)
                 record = (
-                    json.load(open(os.path.join(out, "run.json")))
+                    json.loads(Path(out, "run.json").read_text())
                     if os.path.exists(os.path.join(out, "run.json"))
                     else {}
                 )

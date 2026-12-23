@@ -318,9 +318,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/markers":
                 self._guard()
-                return self._json(self.run.markers.add(self._body()))
+                self._json(self.run.markers.add(self._body()))
+                return
             if u.path.startswith(AGENT_API):
-                return self._agent(u.path)
+                self._agent(u.path)
+                return
             req = self._body()
             if u.path == "/api/analysis":
                 self._json(self.run.analysis(req))

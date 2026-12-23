@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 CHILD = r'''
 import fcntl, json, os, sys, types
@@ -114,7 +115,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert r1["inductor"] == 128 and r1["triton"] == 128 == r1["again"], r1
     assert r1["stats"] == {"recorded": 2, "replayed": 0, "unmatched": 0, "raced": 0} and r1["cache_bypassed"], r1
     assert r1["lock_free_while_benchmarking"] == [True, True], r1
-    pins = json.load(open(pin))
+    pins = json.loads(Path(pin).read_text())
     assert set(pins) == {"inductor:cabc123", "triton:__main__.kern:(4096,)"}, pins
     assert all(v == {"kwargs": {"XBLOCK": 128}, "num_warps": 4, "num_stages": 1} for v in pins.values()), pins
     r2, e2 = child(pin, 512, "128,256,512")
@@ -123,11 +124,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "tuning: replayed inductor:cabc123" in e2, e2
     r3, e3 = child(pin, 512, "256,512")
     assert r3["inductor"] == 512 and r3["triton"] == 512 and r3["stats"]["unmatched"] == 2, r3
-    assert json.load(open(pin)) == pins, "an unmatched pin is not rewritten"
+    assert json.loads(Path(pin).read_text()) == pins, "an unmatched pin is not rewritten"
     assert r3["lock_free_while_benchmarking"] == [True, True], r3
     race = os.path.join(tmp, "race.json")
     r4, e4 = child(race, 128, "128,256,512", RACE="1")
     assert r4["inductor"] == 128 and r4["stats"]["raced"] == 1 and r4["stats"]["recorded"] == 1, r4
     assert "tuning: raced inductor:cabc123" in e4, e4
-    assert json.load(open(race))["inductor:cabc123"]["kwargs"] == {"XBLOCK": 256}, "the first record holds"
+    assert json.loads(Path(race).read_text())["inductor:cabc123"]["kwargs"] == {"XBLOCK": 256}, "the first record holds"
     print("tuning offline: OK", r1["stats"], r2["stats"], r3["stats"], r4["stats"])

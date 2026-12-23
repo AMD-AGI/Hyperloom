@@ -21,6 +21,7 @@ import os
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -374,7 +375,7 @@ def main():
 
         paths = write_ranks(run, os.path.join(tmp, "tl"), steps=(1, 3))
         assert [os.path.basename(x) for x in paths] == ["rank0.json", "rank1.json"], paths
-        evs = json.load(open(paths[0]))["traceEvents"]
+        evs = json.loads(Path(paths[0]).read_text())["traceEvents"]
         ks = [e for e in evs if e.get("cat") == "kernel"]
         rt = {e["args"]["correlation"]: e for e in evs if e.get("cat") == "cuda_runtime"}
         ops = {e["args"]["External id"]: e for e in evs if e.get("cat") == "cpu_op"}
@@ -407,7 +408,7 @@ def main():
         assert vllm_detailed.fullmatch(ann[1]["name"]), ann[1]["name"]  # TraceLens 054c15a's pattern
         # by kind: two decode steps, evenly spaced, the same on every rank
         kp = write_ranks(run, os.path.join(tmp, "tlk"), steps=(0, 4), kind="decode", max_steps=2)
-        kd = [json.load(open(x)) for x in kp]
+        kd = [json.loads(Path(x).read_text()) for x in kp]
         assert all(x["otherData"]["ruppell"]["steps_exported"] == [0, 2] for x in kd), [
             x["otherData"]["ruppell"]["steps_exported"] for x in kd
         ]
@@ -420,9 +421,9 @@ def main():
         st0 = [min(e["ts"] for e in x["traceEvents"] if e.get("cat") == "gpu_user_annotation") for x in kd]
         assert st0[0] == st0[1], st0
         # the limitations travel with every output
-        ids = {x["id"] for x in json.load(open(paths[0]))["otherData"]["ruppell"]["limitations"]}
+        ids = {x["id"] for x in json.loads(Path(paths[0]).read_text())["otherData"]["ruppell"]["limitations"]}
         assert {"collective-wait", "traced-latency", "synthetic-cpu-intervals", "module-ops"} <= ids, ids
-        assert "collective-wait" in open(os.path.join(tmp, "tl", "LIMITATIONS.md")).read()
+        assert "collective-wait" in Path(tmp, "tl", "LIMITATIONS.md").read_text()
         assert {x["id"] for x in top["limitations"]} >= {"collective-wait", "traced-latency"}, top["limitations"]
         from ruppell.limits import is_collective
 
@@ -459,9 +460,9 @@ def main():
             lo, hi = ts[s], (ts[s + 1] if s + 1 < len(ts) else 1 << 62)
             keep |= (full["start"] >= lo) & (full["start"] < hi)
         full[keep].tofile(os.path.join(sp, "dispatch.bin"))
-        meta = json.load(open(os.path.join(sp, "meta.json")))
+        meta = json.loads(Path(sp, "meta.json").read_text())
         meta["detail_toggles"] = 4
-        json.dump(meta, open(os.path.join(sp, "meta.json"), "w"))
+        Path(sp, "meta.json").write_text(json.dumps(meta))
         r = compare_proc(Proc(sp), wrows, 0.03)
         assert r["sampled_detail"]["complete"] and r["sampled_detail"]["sampled_steps"] == 2, r["sampled_detail"]
         assert r["in_process"] and r["all_counts_equal"], r["per_dispatch"]
@@ -483,7 +484,7 @@ def main():
         t0 = (100000 - 10**9) / 1e9
         summ = compute(run, phases={"early": (t0, t0 + 10e-6), "late": (t0 + 10e-6, t0 + 1.0)})
         assert summ["merge"]["merge_ok"]
-        lines = [json.loads(x) for x in open(os.path.join(run, "census.jsonl"))]
+        lines = [json.loads(x) for x in Path(run, "census.jsonl").read_text().splitlines()]
         assert len(lines) == 10, len(lines)
         assert all(0 < x["busy_ns"] <= x["period_ns"] for x in lines), lines[0]
         assert {x["client_phase"] for x in lines} == {"early", "late"}, {x["client_phase"] for x in lines}
@@ -514,10 +515,10 @@ def main():
         for h, r in (("host-100", 0), ("host-101", 1)):
             make(os.path.join(flat, h), rank=r, engine=True, side_late=True)
             dp = os.path.join(flat, h, "defs.tsv")
-            body = open(dp).read()
+            body = Path(dp).read_text()
             for nm in ("layers.0.attn", "layers.0.fc1", "layers.0.act", "layers.0.fc2"):
                 body = body.replace(f"\t{nm}\t", "\tmodel\t")
-            open(dp, "w").write(body)
+            Path(dp).write_text(body)
         fp_ = next(
             iter(
                 compute(flat, phases={"early": (t0, t0 + 10e-6), "late": (t0 + 10e-6, t0 + 1.0)})["processes"].values()

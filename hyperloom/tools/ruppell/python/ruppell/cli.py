@@ -82,7 +82,7 @@ def _sdk_roctx(tool: str) -> Optional[str]:
             if "librocprofiler-sdk.so" in line and "=>" in line:
                 dirs.append(os.path.dirname(line.split("=>")[1].split("(")[0].strip()))
     except (OSError, subprocess.SubprocessError):
-        pass
+        pass  # no answer from ldd: the ROCm directories below are searched
     dirs += [os.path.join(os.environ.get("ROCM_PATH", "/opt/rocm"), "lib"), "/opt/rocm/lib"]
     for d in dirs:
         p = os.path.join(d, "librocprofiler-sdk-roctx.so")
@@ -698,12 +698,12 @@ def version_info() -> dict:
     """What this ruppell is and what it writes, for a host: the version and the commit, each file's format
     (ruppell.formats), the run database's schema number, the record files' format and the records' version,
     and the number of the tool library's C API."""
-    import ruppell
+    from ruppell import __version__
     from ruppell.db.builder import SCHEMA_VERSION
     from ruppell.engine import RECORD_VERSION
 
     return {
-        "version": ruppell.__version__,
+        "version": __version__,
         "commit": _commit(),
         "file_formats": dict(formats.FILES),
         "database_schema": SCHEMA_VERSION,
@@ -816,7 +816,10 @@ def cmd_sql(a) -> int:
     if bool(a.execute) == bool(a.file):
         print("ruppell sql: give the query with -e SQL or -f FILE", file=sys.stderr)
         return 2
-    sql = a.execute or open(a.file, encoding="utf-8").read()
+    sql = a.execute
+    if a.file:
+        with open(a.file, encoding="utf-8") as f:
+            sql = f.read()
     names = a.names.split(",") if a.names else None
     if not a.no_check:
         # the result goes to stdout as it is: a run whose check failed is said on stderr, in one line

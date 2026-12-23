@@ -171,7 +171,6 @@ class RuppellPart:
         # entries its rows use, and the process's lists are their union, in the order below
         self.name_keys = [(0, int(k)) for k in uk.tolist()] + [(1, c) for c in cnames]
         self.name_idx = np.concatenate([kinv, cidx]).astype(np.int32)
-        del uk, kinv, cidx
 
     def _scope_rows(self, work: np.ndarray) -> list:
         """The part's scopes and each row's index into them. Returns each scope's op, by which the ops' list
@@ -296,7 +295,6 @@ class RuppellPart:
         # what each entry is, whatever its place: the call's kind and NCCL's task kind (None: none)
         self.coll_keys = [(int(c), kinds[ti] if ti >= 0 else None) for c, ti in upair.T.tolist()]
         self.coll_idx = np.concatenate([np.where(has_call[pinv], pinv, -1), np.full(m, -1, np.int64)]).astype(np.int32)
-        del pinv
 
     def _inst_rows(self, work: np.ndarray, co: np.ndarray) -> None:
         """Each row's op invocation (``co``: each kernel's op record, -1 none).

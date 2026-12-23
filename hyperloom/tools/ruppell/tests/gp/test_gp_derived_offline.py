@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.join(HERE, "..", "..", "python")
@@ -188,16 +189,18 @@ def make_run(tmp):
     with open(os.path.join(run, "counters.bin"), "wb") as f:
         f.write(b"".join(cr))
     mp = os.path.join(run, "meta.json")
-    meta = json.load(open(mp))
+    meta = json.loads(Path(mp).read_text())
     meta["counters"] = {"version": 1, "platform": "rocm", "arch": "gfx950", "device": None}
-    json.dump(meta, open(mp, "w"))
+    Path(mp).write_text(json.dumps(meta))
     return run
 
 
 def counters_table(tmp):
     run = make_run(tmp)
     arch = os.path.join(tmp, "arch.json")
-    json.dump({"name": "T", "mem_bw_gbps": 5000, "max_achievable_tflops": {"matrix_bf16": 1000}}, open(arch, "w"))
+    Path(arch).write_text(
+        json.dumps({"name": "T", "mem_bw_gbps": 5000, "max_achievable_tflops": {"matrix_bf16": 1000}})
+    )
     rep = table.table(os.path.dirname(run), arch)
     p = rep["processes"][0]
     rows = {r["kernel"]: r for r in p["rows"]}
@@ -270,7 +273,7 @@ def counters_table(tmp):
     from ruppell import birdeye
 
     res = birdeye.run(os.path.dirname(run), out=os.path.join(tmp, "be"), arch=arch, rules=False)
-    rep_md = open(os.path.join(tmp, "be", "REPORT.md"), encoding="utf-8").read()
+    rep_md = Path(tmp, "be", "REPORT.md").read_text(encoding="utf-8")
     check(
         res["tables"].get("counters") == len(OPS)
         and "## Hardware counters" in rep_md
@@ -316,7 +319,9 @@ def from_database(tmp):
     os.makedirs(t)
     run = make_run(t)
     arch = os.path.join(t, "arch.json")
-    json.dump({"name": "T", "mem_bw_gbps": 5000, "max_achievable_tflops": {"matrix_bf16": 1000}}, open(arch, "w"))
+    Path(arch).write_text(
+        json.dumps({"name": "T", "mem_bw_gbps": 5000, "max_achievable_tflops": {"matrix_bf16": 1000}})
+    )
     of_records = table.table(os.path.dirname(run), arch)
     src = birdeye.source(os.path.dirname(run), keep_counter_steps=True)
     of_database = table.table_db(src.con, "d", list(range(len(src.ranks))), arch)
@@ -377,9 +382,9 @@ def from_database(tmp):
                 if not a0.is_marker[i]:
                     f.write(CR.pack(int(d["dispatch_id"][i]), 0, 0, 7, step, 0, 0, 512.0))
     mp = os.path.join(pdir, "meta.json")
-    meta = json.load(open(mp))
+    meta = json.loads(Path(mp).read_text())
     meta["counters"] = {"version": 1, "platform": "rocm", "arch": "gfx950", "device": None}
-    json.dump(meta, open(mp, "w"))
+    Path(mp).write_text(json.dumps(meta))
     for stale in ("ruppell.duckdb", "ruppell.duckdb.wal"):
         if os.path.exists(os.path.join(bare, stale)):
             os.remove(os.path.join(bare, stale))

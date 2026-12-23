@@ -237,7 +237,7 @@ class Counters:
                 m = json.load(f).get("counters")
             self.meta = m if isinstance(m, dict) else {}
         except (OSError, ValueError):
-            pass
+            pass  # without a readable meta.json no group is known to be the device service's
         dev = self.meta.get("device")
         self.device_groups = {int(dev["group"])} if isinstance(dev, dict) and "group" in dev else set()
         self.recorded = os.path.exists(os.path.join(proc_dir, "counters.bin"))

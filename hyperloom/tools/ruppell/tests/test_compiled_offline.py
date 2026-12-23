@@ -18,6 +18,7 @@ import os
 import sys
 import tempfile
 import types
+from pathlib import Path
 
 from ruppell import api
 from ruppell.adapters.vllm import compiled as C
@@ -179,7 +180,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "cprogram.py")
-        open(path, "w").write(PROGRAM)
+        Path(path).write_text(PROGRAM)
         mod = types.ModuleType("cprogram")
         mod.__file__ = path
         exec(compile(PROGRAM, path, "exec"), mod.__dict__)
@@ -187,7 +188,7 @@ def main():
         # the rewrite: once per module, sites found in order, the file left as it was
         check("program rewritten", C.install(mod) is True)
         check("rewritten once", C.install(mod) is False)
-        check("file unchanged", open(path).read() == PROGRAM)
+        check("file unchanged", Path(path).read_text() == PROGRAM)
         sites = C._programs[mod._ruppell_program]
         check(
             "8 launch sites, handles in order",
@@ -294,7 +295,7 @@ def main():
         # site around it stays open for the rest of its launches
         inner_src = PROGRAM.replace("triton_red_fused_3", "triton_inner_kernel")
         inner_path = os.path.join(tmp, "cinner.py")
-        open(inner_path, "w").write(inner_src)
+        Path(inner_path).write_text(inner_src)
         inner = types.ModuleType("cinner")
         inner.__file__ = inner_path
         exec(compile(inner_src, inner_path, "exec"), inner.__dict__)

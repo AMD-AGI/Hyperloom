@@ -44,6 +44,7 @@ import socket
 import sys
 import time
 from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 
@@ -652,7 +653,7 @@ def lock(path: str, wait_s: float) -> str:
             return lk
         except FileExistsError:
             try:
-                host, pid, ts = open(os.path.join(lk, "owner")).read().split()
+                host, pid, ts = Path(lk, "owner").read_text().split()
                 dead = (host == socket.gethostname() and not _alive(int(pid))) or time.time() - float(ts) > max_age
             except (OSError, ValueError):
                 dead = time.time() - os.path.getmtime(lk) > 60  # created, owner not written yet
@@ -709,7 +710,7 @@ def jobs_plan(dirs: List[str]) -> Tuple[int, Optional[str]]:
                 if line.startswith("MemAvailable:"):
                     avail = int(line.split()[1]) * 1024
     except OSError:
-        pass
+        pass  # no /proc/meminfo: the memory does not limit the workers
     by_mem = max(1, avail // (WORKER_MEMORY_FACTOR * per)) if avail and per else len(dirs)
     cores = os.cpu_count() or 1
     jobs = max(1, min(len(dirs), cores, by_mem))

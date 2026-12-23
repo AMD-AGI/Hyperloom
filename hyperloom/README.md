@@ -15,7 +15,7 @@ of the Inspector's page, and `build_backend/`, which builds that page into the p
 | --- | --- | --- |
 | [`campaign/`](campaign) | What searches for a better recipe: the engine, and what it needs beside its code | here: a copy of the engine, which nothing in this tree runs yet |
 | [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards | here |
-| [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | here: the bench, and a copy of the tracer, which no session starts yet |
+| [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | here: the bench, and the tracer, which no session starts yet |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and KernelForge | here |
 | [`skills/`](skills/README.md) | What tells an agent how to use the rest | here: Hyperloom's own two; the engine's are with it, in [`campaign/.claude/skills/`](campaign/.claude/skills) |
 

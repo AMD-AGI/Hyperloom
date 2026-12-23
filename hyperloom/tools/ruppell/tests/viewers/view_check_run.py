@@ -116,9 +116,7 @@ def endpoints(run_dir: str) -> dict:
         _, out["peers_s"] = timed(run.peers, pn, k)
     _, out["rankstep_s"] = timed(run.rankstep, st["step"])
     _, out["stats_step_s"] = timed(run.stats, {"steps": [st["step"]]})
-    an, out["analysis_mixed_by_module_s"] = timed(
-        run.analysis, {"group": "module", "steps": [x["step"] for x in mixed]}
-    )
+    _, out["analysis_mixed_by_module_s"] = timed(run.analysis, {"group": "module", "steps": [x["step"] for x in mixed]})
     out["findings"] = {f["id"]: [f["count"], f["impact"]] for f in run.index.get("findings") or []}
     out["findings_not_run"] = [f["id"] for f in run.index.get("findings_not_run") or []]
     return out

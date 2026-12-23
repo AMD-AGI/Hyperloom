@@ -18,6 +18,7 @@ import os
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "python"))
@@ -125,7 +126,7 @@ def rocm(tmp):
     out = os.path.join(tmp, "census_rocm")
     os.makedirs(out)
     compute(os.path.dirname(run), out_dir=out)
-    lines = [json.loads(x) for x in open(os.path.join(out, "census.jsonl"))]
+    lines = [json.loads(x) for x in Path(out, "census.jsonl").read_text().splitlines()]
     got = [(ln["step"], ln["copies"], ln["copy_ns"], ln["copy_bytes"]) for ln in lines]
     want = [(s, 2 if i == 0 else 1, 500 if i == 0 else 400, 4096 + (64 if i == 0 else 0)) for i, s in enumerate(steps)]
     check(got == want, f"rocm census: copies per step {got}")

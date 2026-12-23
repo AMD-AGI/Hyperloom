@@ -78,7 +78,14 @@ from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope
 from hyperloom.scheduling.close import CloseReport, Closer
 from hyperloom.scheduling.context import SchedulerContext
-from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog, downtime_until
+from hyperloom.scheduling.decisions import (
+    ALIVE_SECONDS,
+    Decision,
+    DecisionKind,
+    DecisionLog,
+    downtime_until,
+    note_alive,
+)
 from hyperloom.scheduling.events import IntegrationProfiler, SessionEvents
 from hyperloom.scheduling.explore import Explorer, ExploreWindow, Steering
 from hyperloom.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
@@ -115,6 +122,7 @@ from hyperloom.session.reference import copy_references
 from hyperloom.toolbox.quality_reference import session_quality_reference
 from hyperloom.scheduling.review import (
     MADE_BY_USER,
+    PENDING,
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
@@ -125,6 +133,7 @@ from hyperloom.scheduling.review import (
     Reviewed,
     ReviewRejected,
     request,
+    standing,
     wait,
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
@@ -494,6 +503,7 @@ class Session:
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        alive = asyncio.ensure_future(self._alive())
         try:
             await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
             if self._in_final:
@@ -501,6 +511,7 @@ class Session:
         finally:
             signal.cancel()
             deadline.cancel()
+            alive.cancel()
         if self._in_final:
             hard_stop.follow_final()
         if phases.done():
@@ -524,6 +535,21 @@ class Session:
             if left <= 0 and not self._reviewing:
                 return
             await self._clock.sleep(left if left > 0 else POLL_SECONDS)
+
+    async def _alive(self) -> None:
+        """Write the session's clock beside its decision log, again and again while its phases run. A run that takes
+        the session up after a kill reckons the time it was down from there, and not from a last decision that may
+        be minutes old (:func:`~hyperloom.scheduling.decisions.downtime_until`).
+
+        Nothing is written while the session waits for a person's review of its agent map. That pause does not count
+        against the session's time, and the session gives it back to itself only when the wait ends: one killed
+        while it waits is then down, by that reckoning, from the moment it asked, and the pause is not lost."""
+
+        while True:
+            if not self._reviewing:
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(note_alive, self._layout.decisions, self._clock.now())
+            await self._clock.sleep(ALIVE_SECONDS)
 
     def _extend(self, seconds: float) -> None:
         """Move the session's deadline and its hard stop ``seconds`` later: the time it paused for a person's review,
@@ -781,10 +807,7 @@ class Session:
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
             shown = replace(shown, explore_end=self._explore_end, open_by=timed)
-        state = request(directory, self._layout.root, shown, began)
-        asked = {"page": str(directory / REVIEW_PAGE), "map": state["map"], "dossier": state["dossier"]}
-        self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
-        logger.warning("waiting for a person's review of the agent map: read %s", directory / REVIEW_PAGE)
+        self._ask_review(shown, branch, began)
         self._reviewing = not branch
         try:
             decided = await wait(directory, self._clock.sleep)
@@ -799,6 +822,24 @@ class Session:
         self._decisions.record(Decision(kind, reason, holder, detail))
         if rejected:
             raise ReviewRejected(f"rejected by {decided.get('by') or 'a person'}: {decided.get('note') or ''}")
+
+    def _ask_review(self, shown: Reviewed, branch: str, began: float) -> None:
+        """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
+        the same map and dossier is not asked for again while it stands
+        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
+        mapping ``branch`` is always asked for."""
+
+        directory = self._layout.review
+        kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
+        page = str(directory / REVIEW_PAGE)
+        state = None if branch else standing(directory, shown)
+        if state is None:
+            state = request(directory, self._layout.root, shown, began)
+            asked = {"page": page, "map": state["map"], "dossier": state["dossier"]}
+            self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
+        if state.get("status") != PENDING:
+            return
+        logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
         """End the session before EXPLORE once its component agents' directions are mapped, for one component agent too:

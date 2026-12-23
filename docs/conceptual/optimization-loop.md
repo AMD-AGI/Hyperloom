@@ -224,6 +224,7 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
+| `MB-scheduling/MB-alive` | The driver's sign of life, written each minute while the session runs, but not while it pauses for a review before EXPLORE; a resume reckons the time a killed session was down from it. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |

@@ -21,6 +21,14 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     branch in EXPLORE. Only that branch waits: the other branches go on, and the deadline stays.
   - A map you gave with `--agent-directions` is reviewed before EXPLORE. The session pauses, and its deadline
     moves by the pause.
+  - **A decision on a map you gave stands.** A session taken up again with `run --resume` does not ask again for its
+    review once it was decided, while the map and the dossier are what they were when a run of it first read the
+    decision, or, for a decision no run has read, when you decided; a file edited after that is asked about again.
+    A rejection stands too: until the map or the dossier is edited, a resume ends with `review_rejected` again.
+    Decide on a machine that reads the files at the paths `REVIEW.md` names: from one that does not, the decision
+    holds for the files as the session finds them when it first reads it, an edit after the decision included. A
+    review still pending at a resume is asked for anew, with a new `REVIEW.md`, when a file changed since it was
+    asked for. A map the session makes is reviewed in each run that makes one.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps
   the map and ends, for a review offline. A second run then takes the reviewed map and dossier with
   `--agent-directions` and `--agent-dossier`, and passes `--no-review-gate`.

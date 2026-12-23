@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -99,7 +100,7 @@ def main():
         prof.export_chrome_trace(trace)
         tev = [
             e
-            for e in json.load(open(trace))["traceEvents"]
+            for e in json.loads(Path(trace).read_text())["traceEvents"]
             if e.get("cat") == "cpu_op" and "Input Dims" in (e.get("args") or {})
         ]
 

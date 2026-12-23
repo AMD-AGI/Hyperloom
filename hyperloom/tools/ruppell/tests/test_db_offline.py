@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "python"))
@@ -441,7 +442,7 @@ def test_rules(srcs, tmp):
 
     with tempfile.TemporaryDirectory() as out:
         r = birdeye_run(run, out=out)
-        rep = open(os.path.join(out, "REPORT.md"), encoding="utf-8").read()
+        rep = Path(out, "REPORT.md").read_text(encoding="utf-8")
         check(
             os.path.exists(os.path.join(out, "rules.json")) and "## Rules" in rep and r["rules_fired"] is not None,
             "birdeye writes the rules (rules.json, REPORT.md's Rules)",
@@ -533,8 +534,6 @@ def test_witness_sql(srcs, tmp):
     witness's result, field for field, in every form: in process (rocprofv3's CSV, with copies; perturbed:
     a time, a dispatch dropped, one added, a copy's end; rocpd), sampled detail (complete, and one dispatch
     missing)."""
-    import json
-
     from test_offline import make
     from ruppell.engine import DISPATCH_DT
     from ruppell.validate.witness import compare
@@ -556,9 +555,9 @@ def test_witness_sql(srcs, tmp):
         for d in os.listdir(run):
             mp = os.path.join(run, d, "meta.json")
             if os.path.exists(mp):
-                m = json.load(open(mp))
+                m = json.loads(Path(mp).read_text())
                 m.setdefault("pid", int(d.rsplit("-", 1)[-1]))
-                json.dump(m, open(mp, "w"))
+                Path(mp).write_text(json.dumps(m))
 
     run = os.path.join(tmp, "ws", "run")
     shutil.copytree(srcs["ruppell run, two ranks"], run, ignore=shutil.ignore_patterns("*.duckdb*", "birdeye", "view"))
@@ -586,7 +585,7 @@ def test_witness_sql(srcs, tmp):
 
     def perturb(pid, rows, crows):
         if pid == min(
-            int(json.load(open(os.path.join(run, d, "meta.json")))["pid"])
+            int(json.loads(Path(run, d, "meta.json").read_text())["pid"])
             for d in os.listdir(run)
             if os.path.exists(os.path.join(run, d, "meta.json"))
         ):
@@ -608,9 +607,9 @@ def test_witness_sql(srcs, tmp):
     # detail sampling: ruppell keeps steps 0 and 2; the witness saw everything (as test_offline.py)
     sp = os.path.join(tmp, "ws", "sampled")
     make(sp, rank=0, engine=True)
-    m = json.load(open(os.path.join(sp, "meta.json")))
+    m = json.loads(Path(sp, "meta.json").read_text())
     m.setdefault("pid", 4321)
-    json.dump(m, open(os.path.join(sp, "meta.json"), "w"))
+    Path(sp, "meta.json").write_text(json.dumps(m))
     full = np.fromfile(os.path.join(sp, "dispatch.bin"), dtype=DISPATCH_DT)
     sw = os.path.join(tmp, "ws", "sampled_csv")
     os.makedirs(os.path.join(tmp, "ws", "sampled_full"))
@@ -622,9 +621,9 @@ def test_witness_sql(srcs, tmp):
         lo, hi = ts[st], (ts[st + 1] if st + 1 < len(ts) else 1 << 62)
         keep |= (full["start"] >= lo) & (full["start"] < hi)
     full[keep].tofile(os.path.join(sp, "dispatch.bin"))
-    meta = json.load(open(os.path.join(sp, "meta.json")))
+    meta = json.loads(Path(sp, "meta.json").read_text())
     meta["detail_toggles"] = 4
-    json.dump(meta, open(os.path.join(sp, "meta.json"), "w"))
+    Path(sp, "meta.json").write_text(json.dumps(meta))
     r = same(sp, sw, "sampled detail, complete")
     check(
         r["sampled_steps_complete"] and r["processes"][0]["sampled_detail"]["sampled_steps"] == 2,
@@ -934,7 +933,7 @@ def test_parts(run_dir, tmp):
     def files(d):
         z = np.load(os.path.join(d, "census_scopes.npz"))
         return (
-            [open(os.path.join(d, n)).read() for n in ("census.jsonl", "census_summary.json", "census_scopes.json")],
+            [Path(d, n).read_text() for n in ("census.jsonl", "census_summary.json", "census_scopes.json")],
             {k: z[k].tolist() for k in z.files},
         )
 
@@ -1071,13 +1070,13 @@ def test_counters(run_dir, tmp):
             )
             ds.tofile(os.path.join(pd, "device_counters.bin"))
             mp = os.path.join(pd, "meta.json")
-            meta = json.load(open(mp))
+            meta = json.loads(Path(mp).read_text())
             meta["counters"] = {
                 "arch": "gfx950",
                 "scope": "kernel",
                 "device": {"group": 2, "agents": [7], "rate_hz": 1000},
             }
-            json.dump(meta, open(mp, "w"))
+            Path(mp).write_text(json.dumps(meta))
             want[rank] = (cv, ds, read_tsv(pd), meta["counters"])
         check(
             all(len(w[2]) == 3 for w in want.values()),
@@ -1444,7 +1443,7 @@ def test_rebuilds(run_dir, tmp):
         os.path.join("validate", "schema.py"),
         "limits.py",
     ):
-        for ln in open(os.path.join(HERE, "..", "python", "ruppell", rel), encoding="utf-8"):
+        for ln in Path(HERE, "..", "python", "ruppell", rel).read_text(encoding="utf-8").splitlines():
             if "environ" in ln:
                 read.update(re.findall(r"RUPPELL_[A-Z0-9_]+", ln))
     check(
@@ -1534,7 +1533,7 @@ def test_content_key():
     mods = {"ruppell." + m[:-3].replace("/", ".").replace(".__init__", ""): m for m in dbb.CONTENT_MODULES}
     stray = {}
     for rel in dbb.CONTENT_MODULES:
-        for n in ast.walk(ast.parse(open(os.path.join(pkg, *rel.split("/")), encoding="utf-8").read())):
+        for n in ast.walk(ast.parse(Path(pkg, *rel.split("/")).read_text(encoding="utf-8"))):
             names = []
             if isinstance(n, ast.Import):
                 names = [x.name for x in n.names]
@@ -1568,9 +1567,9 @@ def test_content_key():
                 if not rel.startswith("schemas/")
                 else os.path.join(dbb.schemas_dir(copy), rel.split("/", 1)[1])
             )
-            text = open(path, encoding="utf-8").read()
+            text = Path(path).read_text(encoding="utf-8")
             assert old in text, (rel, old)
-            open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+            Path(path).write_text(text.replace(old, new, 1), encoding="utf-8")
 
         edit("engine.py", "def merge_report(", "# a comment, and nothing else\ndef merge_report(")
         edit("engine.py", '"""Cross-process checks:', '"""Checks across processes:')

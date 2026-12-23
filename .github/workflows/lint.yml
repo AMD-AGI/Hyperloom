@@ -163,9 +163,9 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        # The copies are given whole. The tracer's: its package, its adapters, its
-        # examples, its scripts and its tests. The engine's: its package with its
-        # tests, its packs, its skills' scripts and its evals.
+        # ruppell and the engine are given whole. ruppell: its package, its adapters, its
+        # examples, its scripts and its tests. The engine: its package with its tests,
+        # its packs, its skills' scripts and its evals.
         run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign
 
   bandit:

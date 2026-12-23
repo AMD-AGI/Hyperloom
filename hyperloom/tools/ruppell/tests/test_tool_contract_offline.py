@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -130,14 +131,14 @@ INIT = "import ruppell; print('mode', ruppell.init())"
 
 def main():
     # ---- the number, in the header and in the package --------------------------------------------------------
-    header = open(os.path.join(REPO, "runtime", "src", "build_info.h")).read()
+    header = Path(REPO, "runtime", "src", "build_info.h").read_text()
     m = re.search(r"#define\s+RUPPELL_TOOL_ABI\s+(\d+)", header)
     check(
         m is not None and int(m.group(1)) == _lib.ABI,
         f"build_info.h's RUPPELL_TOOL_ABI is _lib.ABI ({m.group(1) if m else None}, {_lib.ABI})",
     )
     for name in ("tool.cpp",):
-        src = open(os.path.join(REPO, "runtime", "src", name)).read()
+        src = Path(REPO, "runtime", "src", name).read_text()
         check(
             re.search(r'#define RUPPELL_TOOL_INFO_IMPL\b[^\n]*\n#include "build_info.h"', src) is not None,
             f"{name} defines the functions that say what the library is",
@@ -207,7 +208,7 @@ def main():
 
         out = os.path.join(tmp, "o-same")
         p = ruppell(["env", "--out", out], env_of("same"))
-        run = json.load(open(os.path.join(out, "run.json"))) if p.returncode == 0 else {}
+        run = json.loads(Path(out, "run.json").read_text()) if p.returncode == 0 else {}
         check(
             p.returncode == 0 and "build" not in p.stderr,
             f"the same build launches, and nothing is said ({p.stderr.strip()[-200:]})",
@@ -267,7 +268,7 @@ def main():
         out = os.path.join(tmp, "o-open")
         p = ruppell(["env", "--out", out], env_of("other", RUPPELL_FAIL_OPEN="1"))
         res = json.loads(p.stdout) if p.returncode == 0 else {}
-        run = json.load(open(os.path.join(out, "run.json"))) if p.returncode == 0 else {}
+        run = json.loads(Path(out, "run.json").read_text()) if p.returncode == 0 else {}
         check(
             p.returncode == 0 and p.stderr.count("RUPPELL_FAIL_OPEN=1: the command runs untraced") == 1,
             f"RUPPELL_FAIL_OPEN=1: another build's library is not refused, and the line says so ({p.stderr.strip()[-200:]})",

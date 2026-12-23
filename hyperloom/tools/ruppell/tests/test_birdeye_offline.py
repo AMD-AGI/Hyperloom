@@ -25,6 +25,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "python"))
@@ -758,12 +759,12 @@ def test_tables(tmp):
     import re
 
     src = "".join(
-        open(os.path.join(HERE, "..", "python", "ruppell", "birdeye", name), encoding="utf-8").read()
+        Path(HERE, "..", "python", "ruppell", "birdeye", name).read_text(encoding="utf-8")
         for name in ("report.py", "report_md.py", "report_tables.py")
     )
     by_place = re.findall(r"\b(?:r|c|lo)\[\d+\]", src)
     check(not by_place and "_recs(" in src, f"the report reads no cell by its place in a row ({by_place[:5]})")
-    page = open(os.path.join(HERE, "..", "docs", "birdeye.md"), encoding="utf-8").read()
+    page = Path(HERE, "..", "docs", "birdeye.md").read_text(encoding="utf-8")
     heads = [ln for ln in page.splitlines() if ln.startswith("### ")]
     missing = [n for n in tables.ORDER if not any(f"`{n}`" in h for h in heads)]
     check(not missing, f"docs/birdeye.md has a section for every table ({missing})")
@@ -817,9 +818,9 @@ def test_classes(tmp):
     procs = make_sampled(run_dir)
     for d in procs.values():
         p = os.path.join(d, "defs.tsv")
-        text = open(p).read()
+        text = Path(p).read_text()
         assert "layers.0.fc1" in text and "\tside\t" in text, text[:300]
-        open(p, "w").write(
+        Path(p).write_text(
             text.replace("layers.0.fc1", "layers.0.input_layernorm").replace("\tside\t", "\trunner.sample_tokens\t")
         )
     out = os.path.join(tmp, "be_classes")
@@ -855,7 +856,7 @@ def test_classes(tmp):
     vindex.build(run_dir)
     seen = collections.Counter()
     for meta in glob.glob(os.path.join(run_dir, "view", "*", "meta.json")):
-        cats = json.load(open(meta))["categories"]
+        cats = json.loads(Path(meta).read_text())["categories"]
         k = np.load(os.path.join(os.path.dirname(meta), "k_cat.npy"))
         seen.update(cats[int(c)] for c in k.tolist())
     seen.pop("marker", None)
@@ -879,7 +880,7 @@ def test_classes_file(tmp):
     path = os.path.join(tmp, "classes.json")
 
     def write(rules, fmt=classify.FORMAT):
-        json.dump({"format": fmt, "rules": rules}, open(path, "w"))
+        Path(path).write_text(json.dumps({"format": fmt, "rules": rules}))
 
     saved = os.environ.get(classify.ENV)
     try:
@@ -916,7 +917,7 @@ def test_classes_file(tmp):
         check(
             "embedding" in cs and "GEMM" in cs and "other" in cs, f"birdeye's tables have the host's categories ({cs})"
         )
-        report = open(os.path.join(out, "REPORT.md"), encoding="utf-8").read()
+        report = Path(out, "REPORT.md").read_text(encoding="utf-8")
         check("after 3 of the host's own" in report and u.digest in report, "the report's provenance names the rules")
         con = db.connect(run_dir, quiet=True)
         meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
@@ -935,7 +936,7 @@ def test_classes_file(tmp):
         seen = collections.Counter()
         cats = None
         for m in glob.glob(os.path.join(run_dir, "view", "*", "meta.json")):
-            cats = json.load(open(m))["categories"]
+            cats = json.loads(Path(m).read_text())["categories"]
             k = np.load(os.path.join(os.path.dirname(m), "k_cat.npy"))
             seen.update(cats[int(c)] for c in k.tolist())
         seen.pop("marker", None)
@@ -974,9 +975,9 @@ def test_classes_file(tmp):
         )
         # a file that is not one
         bad = [
-            (lambda: open(path, "w").write("{not json"), "it is not JSON"),
+            (lambda: Path(path).write_text("{not json"), "it is not JSON"),
             (lambda: write([], fmt="ruppell.classes/9"), 'its "format" is not'),
-            (lambda: json.dump({"format": classify.FORMAT}, open(path, "w")), 'it has no list "rules"'),
+            (lambda: Path(path).write_text(json.dumps({"format": classify.FORMAT})), 'it has no list "rules"'),
             (lambda: write([{"name": "x"}]), "rule 1 has no category"),
             (
                 lambda: write([{"category": "a", "name": "x"}, {"category": "b"}]),
@@ -1073,9 +1074,9 @@ def test_by_module(tmp):
     procs = make_sampled(run_dir)
     for d in procs.values():  # a backward scope, and a second layer of the same module
         p = os.path.join(d, "defs.tsv")
-        text = open(p).read()
+        text = Path(p).read_text()
         assert "layers.0.fc2" in text and "layers.0.act" in text, text[:300]
-        open(p, "w").write(text.replace("layers.0.fc2", "layers.1.fc1").replace("layers.0.act", "bwd:layers.0.act"))
+        Path(p).write_text(text.replace("layers.0.fc2", "layers.1.fc1").replace("layers.0.act", "bwd:layers.0.act"))
     out = os.path.join(tmp, "be_by_module")
     be_run(run_dir, out=out, rank="all")
     for d in (out, os.path.join(out, "rank_1")):
@@ -1112,7 +1113,7 @@ def test_by_module(tmp):
             ops and all(o in ("x", "graph", "runtime", "unlinked", "") for o in ops),
             f"{os.path.basename(d)}: the ops are kernel_summary's parent ops ({sorted(ops)})",
         )
-    report = open(os.path.join(out, "REPORT.md"), encoding="utf-8").read()
+    report = Path(out, "REPORT.md").read_text(encoding="utf-8")
     check(
         "module_by_step_kind.csv" in report
         and "`layers.*.fc1`" in report
@@ -1144,7 +1145,7 @@ def test_step_periods(tmp):
             have == want and all(int(r["steps"]) == 1 and float(r["host period (µs)_median"]) > 0 for r in mine),
             f"{rank}: every recorded step is a row, by kind and requests, traced or not ({len(have)} rows)",
         )
-    cut = be_run(run_dir, out=os.path.join(tmp, "be_periods_cut"), steps=(1, 6))
+    be_run(run_dir, out=os.path.join(tmp, "be_periods_cut"), steps=(1, 6))
     n_cut = len(rows(os.path.join(tmp, "be_periods_cut", "step_periods.csv")))
     check(
         n_cut == 2 * 6 and res["tables"]["step_periods"] == 2 * len(SAMPLED_KINDS),
@@ -1186,7 +1187,7 @@ def test_step_periods(tmp):
         close(faster["extra_us_per_step"], -10.0) and "extra_us_per_kernel" not in faster,
         "a traced step that takes no longer has no cost per kernel",
     )
-    from ruppell.birdeye.report import _traced_cost
+    from ruppell.birdeye.report_md import _traced_cost
 
     line = _traced_cost(
         {
@@ -1301,7 +1302,7 @@ def test_step_coverage(tmp):
         "the report says what the traced steps cover, and names in bold a kind that is much of the time and untraced",
     )
     # a kind whose steps ran no row is no hole; traced steps that ran another load than the kind's are named
-    from ruppell.birdeye.report import _coverage
+    from ruppell.birdeye.report_md import _coverage
 
     def rec(kind, pct, steps, traced, rows_all, rows_traced):
         return {
@@ -1431,7 +1432,7 @@ def test_medians(tmp):
         "a row that runs in fewer than half of the steps has a median of 0",
     )
     # the report says so when a few long steps carry a kind's mean kernel time
-    from ruppell.birdeye.report import _long_steps
+    from ruppell.birdeye.report_md import _long_steps
 
     line = _long_steps(
         [
@@ -1823,7 +1824,7 @@ def test_categories():
     )
     import re
 
-    util = open(os.path.join(HERE, "..", "python", "ruppell", "view", "static", "util.js"), encoding="utf-8").read()
+    util = Path(HERE, "..", "python", "ruppell", "view", "static", "util.js").read_text(encoding="utf-8")
     var = re.search(r"export const CAT_VAR = \{(.*?)\};", util, re.S).group(1)
     coloured = set(re.findall(r"\"?([A-Za-z-]+)\"?: \"--c-", var))
     check(
@@ -1931,7 +1932,7 @@ def test_ruppell(tmp):
     d0, d1 = os.path.join(tmp, "be_all", "rank_0"), os.path.join(tmp, "be_all", "rank_1")
     with open(os.path.join(tmp, "be_all", "REPORT.md"), encoding="utf-8") as f:
         rep = f.read()
-    same = lambda a_, b_: open(a_, "rb").read() == open(b_, "rb").read()  # noqa: E731
+    same = lambda a_, b_: Path(a_).read_bytes() == Path(b_).read_bytes()  # noqa: E731
     check(
         ra["rank_dirs"] == {"rank 0": d0, "rank 1": d1}
         and one["rank_dirs"] == {}
@@ -2021,8 +2022,8 @@ def test_report_says(tmp):
     o_all, o_cut = os.path.join(tmp, "be_counted"), os.path.join(tmp, "be_counted_cut")
     run(d, out=o_all, rules=False)
     run(d, out=o_cut, steps=(10, 40), rules=False)
-    whole, cut = (json.load(open(os.path.join(o, "birdeye.json"), encoding="utf-8")) for o in (o_all, o_cut))
-    rep_all, rep_cut = (open(os.path.join(o, "REPORT.md"), encoding="utf-8").read() for o in (o_all, o_cut))
+    whole, cut = (json.loads(Path(o, "birdeye.json").read_text(encoding="utf-8")) for o in (o_all, o_cut))
+    rep_all, rep_cut = (Path(o, "REPORT.md").read_text(encoding="utf-8") for o in (o_all, o_cut))
     check(
         whole["duckdb"] == duckdb_version() and "| Computed with | DuckDB" in rep_all,
         "birdeye.json and REPORT.md name the DuckDB that computed the tables",
@@ -2160,7 +2161,7 @@ def kineto_trace():
 
 def test_kineto(tmp):
     p = os.path.join(tmp, "k.json")
-    json.dump(kineto_trace(), open(p, "w"))
+    Path(p).write_text(json.dumps(kineto_trace()))
     pz = os.path.join(tmp, "k.json.gz")
     with gzip.open(pz, "wt") as f:
         json.dump(kineto_trace(), f)
@@ -2276,7 +2277,7 @@ def test_compare_cli(tmp, run_dir):
         env=env,
     )
     check(p.returncode == 0 and os.path.exists(os.path.join(tmp, "cli", "REPORT.md")), f"CLI birdeye {p.stderr[-800:]}")
-    md = open(os.path.join(tmp, "cli", "REPORT.md")).read() if p.returncode == 0 else ""
+    md = Path(tmp, "cli", "REPORT.md").read_text() if p.returncode == 0 else ""
     check(
         "## Coverage" in md and "## What stands out" in md and "steps 1:3" in md.replace("Steps: 1:3", "steps 1:3"),
         "REPORT.md sections",

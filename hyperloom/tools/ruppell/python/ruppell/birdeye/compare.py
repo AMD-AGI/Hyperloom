@@ -37,7 +37,8 @@ from __future__ import annotations
 import os
 from typing import Dict, List, Optional, Tuple
 
-from ruppell.birdeye.report import _md_table, _trunc, read_csv, write_csv
+from ruppell.birdeye.report import read_csv, write_csv
+from ruppell.birdeye.report_text import _md_table, _trunc
 from ruppell.birdeye.tables import TABLES as DECLARED, Sheet
 from ruppell.refusal import Refusal
 
