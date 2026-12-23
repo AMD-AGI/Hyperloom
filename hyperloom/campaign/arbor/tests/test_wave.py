@@ -71,9 +71,7 @@ def world(tmp_path, monkeypatch):
     d.save(root, doc)
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
-    import arbor
-
-    monkeypatch.setattr(arbor, "forge", fake, raising=False)
+    monkeypatch.setattr("arbor.forge", fake, raising=False)
     return root, c, s, fake
 
 
@@ -347,9 +345,7 @@ def test_one_ready_rewrite_takes_the_lane_as_it_always_did(tmp_path, monkeypatch
     c.config.update(CONFIG)
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
-    import arbor
-
-    monkeypatch.setattr(arbor, "forge", fake, raising=False)
+    monkeypatch.setattr("arbor.forge", fake, raising=False)
     d.advance(c, s, root)
     lane = _map(root)
     assert lane["parked"]["turn"] is False and lane["parked"]["limit"] == 4 and "group" not in _record(root)
@@ -753,9 +749,7 @@ def test_a_single_rewrite_that_closes_nothing_in_its_stretch_waits_the_cadence(t
     c.config.update(CONFIG)
     fake = WaveForge(root)
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
-    import arbor
-
-    monkeypatch.setattr(arbor, "forge", fake, raising=False)
+    monkeypatch.setattr("arbor.forge", fake, raising=False)
     w = (root, c, s)
     d.advance(c, s, root)
     assert _on(root) == "m-x"

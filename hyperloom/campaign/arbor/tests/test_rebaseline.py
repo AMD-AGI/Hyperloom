@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from arbor.measure import rebaseline
-from arbor.driver import _best_text, _target_reached
+from arbor.master import _best_text, _target_reached
 from arbor.state import CampaignState
 
 REPO = Path(__file__).resolve().parents[2]

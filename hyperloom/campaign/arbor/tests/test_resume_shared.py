@@ -163,7 +163,7 @@ def test_a_lock_file_another_account_wrote_is_still_held(tmp_path: Path) -> None
     session.mkdir()
     lock = session / checkpoints.LOCK
     lock.write_text("other-host 1 driver\n")
-    os.chmod(lock, 0o444)
+    os.chmod(lock, 0o400)
     held: dict = {}
     try:
         checkpoints.hold_session(session, held)

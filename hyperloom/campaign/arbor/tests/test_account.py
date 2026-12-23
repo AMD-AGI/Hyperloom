@@ -160,7 +160,8 @@ def test_a_character_that_cannot_be_encoded_costs_the_turn_one_escape_and_not_it
     strictly, the encoding refused the whole line, and the turn had no account at all."""
     said = account.Said("critic")
     said.saw(_assistant(_text("the reading stands \ud83d and the gate holds")))
-    assert account.write(tmp_path, said.record(3, 1, account.End(account.DONE))) is True
+    written = account.write(tmp_path, said.record(3, 1, account.End(account.DONE)))
+    assert written is True
     assert capsys.readouterr().err == ""
     raw = (tmp_path / account.FILE).read_bytes().decode("utf-8")  # the file is valid UTF-8
     (rec,) = account.read(tmp_path)
@@ -171,9 +172,11 @@ def test_a_line_that_cannot_be_written_is_said_once_and_fails_nothing(tmp_path, 
     blocked = tmp_path / "a-file"
     blocked.write_text("not a directory")
     rec = account.Said("agent").record(1, 1, account.End(account.DONE))
-    assert account.write(blocked, rec) is False and account.write(blocked, rec) is False
+    written = [account.write(blocked, rec) for _ in range(2)]
+    assert written == [False, False]
     assert capsys.readouterr().err.count("account.jsonl could not be written") == 1
-    assert account.write(None, rec) is False and account.read(tmp_path / "no-session") == []
+    written = account.write(None, rec)
+    assert written is False and account.read(tmp_path / "no-session") == []
     (tmp_path / account.FILE).write_text("not json\n" + json.dumps({"schema": "another/1"}) + "\n")
     assert account.read(tmp_path) == []
 
@@ -265,13 +268,16 @@ def test_a_file_that_ends_in_half_a_line_does_not_cost_the_next_turn_its_line(tm
     """A write that was killed, or met a full disk, leaves half a line. The next line was appended to it, and the
     two together were no record: the turn after the fault lost its account."""
     first = account.Said("agent").record(1, 1, account.End(account.DONE))
-    assert account.write(tmp_path, first)
+    written = account.write(tmp_path, first)
+    assert written
     path = tmp_path / account.FILE
     with path.open("a", encoding="utf-8") as fh:
         fh.write('{"schema": "arbor.account/1", "turn": "agent", "blocks": [{"text": "cut in the mid')
     assert account.torn(path) and not account.torn(tmp_path / "no-such-file")
     second = account.Said("critic").record(1, 1, account.End(account.DONE))
-    assert account.write(tmp_path, second) and not account.torn(path)
+    written = account.write(tmp_path, second)
+    assert written and not account.torn(path)
     assert [r["turn"] for r in account.read(tmp_path)] == ["agent", "critic"], "the fragment is passed over alone"
-    assert account.write(tmp_path, second) and len(account.read(tmp_path)) == 3
+    written = account.write(tmp_path, second)
+    assert written and len(account.read(tmp_path)) == 3
     assert path.read_text().count("\n\n") == 0, "no newline is added to a file that ends in one"

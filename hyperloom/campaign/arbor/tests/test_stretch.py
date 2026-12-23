@@ -217,7 +217,7 @@ def test_a_judged_item_whose_plan_entry_changed_keeps_its_verdict_as_the_others_
 
 
 def test_a_stage_that_kills_the_plan_ends_the_stretch_and_the_rewrite_is_killed_on_the_campaign_s_map(tmp_path):
-    world = root, c, s = _world(tmp_path)
+    root, c, s = _world(tmp_path)
     d.advance(c, s, root)
     out = _stage("m-x.s1", "stop", {"region_us": 100.0, "gap_x_gate": 1.2}, [_artifact(root, 2)])
     d.apply_output(d.Run(c, s, root), out, 2)
@@ -467,7 +467,7 @@ def _ended_notes(state):
 
 
 def test_a_kill_between_the_writes_of_a_stretch_s_end_leaves_the_campaign_s_pace_and_one_map(tmp_path, monkeypatch):
-    world = root, c, s = _world(tmp_path, kernel_lane_iterations=1)
+    root, c, s = _world(tmp_path, kernel_lane_iterations=1)
     s.null_streak = 3
     d.advance(c, s, root)
     out = _stage("m-x.s1", "pass", {"region_us": 104.0, "gap_x_gate": 4.0}, [_artifact(root, 2)])
@@ -866,7 +866,7 @@ def test_an_entry_follows_its_second_sample(tmp_path):
     # Reverted, and the two samples' mean is inside the band: +1.6 then -1.2 is +0.2, and with +1.8 the mean is +1.0.
     (tmp_path / "out").mkdir()
     world, _ = _joined(tmp_path / "out")
-    said = _second(world, 6, 9, "REVERT", 0.2)
+    _second(world, 6, 9, "REVERT", 0.2)
     [closed] = subfloor.load(world[0])["entries"]
     assert closed["status"] == "out" and closed["readings"] == [0.2, 1.8] and "inside the noise band" in closed["why"]
     assert _rewrite(world[0])["status"] == "below_floor", "the rewrite did not lose"
@@ -904,7 +904,8 @@ def test_a_revisit_s_close_carries_the_second_sample_to_the_bundle(tmp_path):
     s.iteration = 9
     s.save(root / "session.json")
     (root / revisit.FILE).write_text(json.dumps({"iteration": 9, "of": 6, "accepted": True}))
-    assert revisit.close(root, 9, {"decision": "KEEP", "metric": 102.1})["decision"] == "KEEP"
+    closed = revisit.close(root, 9, {"decision": "KEEP", "metric": 102.1})
+    assert closed["decision"] == "KEEP"
     assert subfloor.open_entries(root) == [] and subfloor.load(root)["entries"][0]["status"] == "kept"
 
 
@@ -992,10 +993,9 @@ def test_a_plan_named_by_a_relative_path_is_read_from_the_dossier_under_the_tree
     finds from where its own code is: beside the package, not inside it and not in the session."""
     from pathlib import Path
 
-    import arbor
     from arbor import chapters
 
-    tree = Path(arbor.__file__).resolve().parent.parent
+    tree = Path(stretch.__file__).resolve().parents[2]
     campaign = SimpleNamespace(
         config={"dossier": "a-model-on-a-card"}, pack=SimpleNamespace(name="a-pack"), identity=""
     )

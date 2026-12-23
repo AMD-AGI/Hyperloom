@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -177,7 +178,7 @@ def test_a_host_server_that_died_and_was_not_reaped_is_dead(tmp_path, monkeypatc
     try:
         state = ""
         for _ in range(500):
-            state = claude_loop._proc_state(open(f"/proc/{died.pid}/stat").read())
+            state = claude_loop._proc_state(Path(f"/proc/{died.pid}/stat").read_text())
             if state == "Z":
                 break
             subprocess.run(["sleep", "0.01"])
@@ -220,7 +221,7 @@ def test_a_host_server_that_sleeps_is_alive(tmp_path):
     try:
         state = ""
         for _ in range(500):
-            state = claude_loop._proc_state(open(f"/proc/{asleep.pid}/stat").read())
+            state = claude_loop._proc_state(Path(f"/proc/{asleep.pid}/stat").read_text())
             if state == "S":
                 break
             subprocess.run(["sleep", "0.01"])
@@ -263,7 +264,7 @@ def test_a_host_server_whose_leader_died_with_a_member_still_running_is_still_ar
     try:
         state = ""
         for _ in range(500):
-            state = claude_loop._proc_state(open(f"/proc/{leader.pid}/stat").read())
+            state = claude_loop._proc_state(Path(f"/proc/{leader.pid}/stat").read_text())
             if state == "Z":
                 break
             subprocess.run(["sleep", "0.01"])
@@ -317,12 +318,12 @@ def test_a_host_server_whose_name_holds_a_byte_that_is_no_text_is_still_read(tmp
     named = os.fsencode(str(tmp_path)) + b"/srv\xff"
     with open(named, "wb") as script:
         script.write(b"#!/bin/sh\nread _\n")  # its name in /proc is the file's; it waits on its input
-    os.chmod(named, 0o755)
+    os.chmod(named, 0o700)
     odd = subprocess.Popen([named], stdin=subprocess.PIPE)
     try:
         stat = b""
         for _ in range(500):
-            stat = open(f"/proc/{odd.pid}/stat", "rb").read()
+            stat = Path(f"/proc/{odd.pid}/stat").read_bytes()
             if b"\xff" in stat and claude_loop._proc_state(stat.decode(errors="replace")) == "S":
                 break
             subprocess.run(["sleep", "0.01"])

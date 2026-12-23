@@ -136,7 +136,7 @@ def _start_detached(it: Path, block: str) -> int:
         if (it / "bench.pid").exists() and (it / "bench.pid").read_text().strip():
             return int((it / "bench.pid").read_text())
         time.sleep(0.05)
-    pytest.fail("the detached bench did not start")
+    raise AssertionError("the detached bench did not start")
 
 
 def _end_group(pid: int) -> None:

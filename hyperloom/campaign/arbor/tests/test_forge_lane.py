@@ -92,9 +92,7 @@ class Forge:
 def forge(tmp_path, monkeypatch):
     fake = Forge(tmp_path / "session")
     monkeypatch.setitem(sys.modules, "arbor.forge", fake)
-    import arbor
-
-    monkeypatch.setattr(arbor, "forge", fake, raising=False)
+    monkeypatch.setattr("arbor.forge", fake, raising=False)
     return fake
 
 
@@ -154,7 +152,7 @@ def test_an_item_that_was_not_forged_is_judged_as_it_always_was(tmp_path, forge)
 
 
 def _step(tmp_path, forge, monkeypatch, config=None, pin=None):
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     for item, measured in (pin or {}).items():
         forge.pin(item, measured)
     marks = []
@@ -200,7 +198,7 @@ def test_a_forge_that_left_nothing_to_judge_ends_the_iteration_with_no_turn(
 
 
 def test_after_two_forges_that_left_nothing_the_agent_does_the_stage(tmp_path, forge, monkeypatch):
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     state = CampaignState(iteration=5)
     state.lessons = [
         {"iteration": 3, "forge": {"item": "m-x.c.s2", "status": "timeout"}},
@@ -225,7 +223,7 @@ def test_after_two_forges_that_left_nothing_the_agent_does_the_stage(tmp_path, f
 def test_an_iteration_that_carries_a_forge_is_a_kind_of_its_own_for_the_estimate(tmp_path, forge):
     from arbor import component
 
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     state = CampaignState(iteration=3)
     assert component.next_kind(c, state, root, root) == component.FORGE_KIND
     rows = [
@@ -296,7 +294,7 @@ def test_a_forge_s_estimate_is_never_under_the_least_a_forge_starts_with(forge):
 
 
 def test_the_forge_is_not_run_where_it_has_no_place(tmp_path, forge, monkeypatch):
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     state = CampaignState(iteration=3)
     lane = _map(root)
     forge.on = False
@@ -489,7 +487,7 @@ def test_a_turn_whose_forge_was_skipped_is_judged_by_its_own_numbers_whatever_an
     """A fork holds what a forge of the item pinned before its checkpoint, beside a forge directory no forge starts
     from. The turn did the stage itself, and its row says the forge was skipped: the old report is not its
     evidence. Without the row's word the pin judges, as it always did."""
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     forge.pin("m-x.c.s2", BAD)  # an earlier forge of the item, as the fork carried it
 
     def turn(it: int, skipped_for: str) -> dict:
@@ -525,7 +523,7 @@ def test_a_turn_whose_forge_was_skipped_is_judged_by_its_own_numbers_whatever_an
 
 
 def test_s4_s_turn_is_told_where_the_forge_left_the_kernel(tmp_path, forge, monkeypatch):
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     lane = _map(root)
     for entry in lane["directions"]:
         if entry["stage"] in ("S2", "S3"):
@@ -688,7 +686,7 @@ def test_with_a_forge_a_stale_plan_figure_fails_nothing_and_is_noted(tmp_path, m
     assert tried["plan_reference"] == {"reference": 100.0, "off_pct": 50.0}
     # Without the measure itself the in-situ reading holds nothing: the stage fails, as a gate without its number.
     (tmp_path / "again").mkdir()
-    (root2, c2, s2), declare2 = _reference_world(tmp_path / "again", monkeypatch)
+    _, declare2 = _reference_world(tmp_path / "again", monkeypatch)
     tried = declare2(2, {"gap_x_gate": 4.0, "region_us_in_situ": 148.0})
     assert tried["harness"] == "fail" and tried["why"] == ["measured has no number for region_us"]
 
@@ -1149,7 +1147,7 @@ def test_a_turn_that_fails_a_stage_whose_report_passes_is_a_fail_and_the_attempt
     kernel no faster there. Its word stands, and the attempt does not read as a fault of the report."""
     from arbor.tests.test_stages import _artifact, _row, _stage
 
-    world = root, c, s = _lane_at_s2(tmp_path)
+    root, c, s = _lane_at_s2(tmp_path)
     forge.pin("m-x.c.s2", GOOD)
     served = {"correct": True, "negative_control_fired": True, "snr_db": 45.0, "saved_pct_served": 12.0}
     d.apply_output(d.Run(c, s, root), _stage("m-x.c.s2", "fail", served, [_artifact(root, 3)]), 3)

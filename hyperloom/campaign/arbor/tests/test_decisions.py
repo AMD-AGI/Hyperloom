@@ -595,7 +595,8 @@ def test_a_line_separator_inside_what_an_agent_said_loses_neither_the_turn_nor_i
     said = f"The wait is longer.{ch}It ends when the port answers.\nCHOICE: " + json.dumps(
         {"kind": "workaround", "chose": f"my wait{ch}is longer"}, ensure_ascii=False
     )
-    assert account.write(tmp_path, _turn("server", said)) and account.write(tmp_path, _turn("bench", "plain"))
+    written = [account.write(tmp_path, turn) for turn in (_turn("server", said), _turn("bench", "plain"))]
+    assert written == [True, True]
     assert [t["turn"] for t in account.read(tmp_path)] == ["server", "bench"]
     assert account.read(tmp_path)[0]["blocks"][0]["text"] == said
     assert decisions.parse(said) == [{"kind": "workaround", "chose": f"my wait{ch}is longer"}]

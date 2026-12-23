@@ -182,7 +182,7 @@ def test_settle_books_the_change_s_revert_and_undoes_its_commit(tmp_path, monkey
     # The control already put the kept tree back: nothing is left to undo.
     undone.clear()
     restored = _state(control={"result": "pass", "detail": "200 OK", "restored": True})
-    got = claude_loop._settle(
+    claude_loop._settle(
         _out(oc.REVERT),
         claude_loop._Pass(restored, {}, "b", tmp_path, 3),
         claude_loop._Said("c", "it broke serving"),

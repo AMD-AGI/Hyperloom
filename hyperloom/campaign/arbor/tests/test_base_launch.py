@@ -72,7 +72,8 @@ def test_the_same_launch_passes_and_is_recorded(tmp_path):
     assert refused == []
     assert doc["same"] is True and doc["differences"] == [] and doc["record_digest"] == "sha256:abc"
     session = tmp_path / "session"
-    assert base_launch.write(config, session)["same"] is True
+    written = base_launch.write(config, session)
+    assert written["same"] is True
     assert json.loads((session / base_launch.HOST_LAUNCH_FILE).read_text())["entrypoint"] == [
         "python3",
         "-m",
@@ -200,7 +201,8 @@ def test_secrets_are_masked_and_knobs_are_not(tmp_path):
 
 def test_no_record_named_checks_nothing(tmp_path):
     assert base_launch.check({"mode": "component", "component": {}}) == (None, [])
-    assert base_launch.write({"mode": "component", "component": {}}, tmp_path) is None
+    written = base_launch.write({"mode": "component", "component": {}}, tmp_path)
+    assert written is None
     assert not (tmp_path / base_launch.HOST_LAUNCH_FILE).exists()
 
 

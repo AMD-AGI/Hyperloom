@@ -8,6 +8,8 @@ from __future__ import annotations
 import linecache
 import sys
 
+import pytest
+
 from arbor import rawline
 
 HERE = "test_rawline.py"
@@ -48,10 +50,9 @@ def test_where_shows_the_last_places_of_a_long_traceback():
             raise RuntimeError("deep")
         down(n - 1)
 
-    try:
+    with pytest.raises(RuntimeError) as raised:
         down(40)
-    except RuntimeError as exc:
-        came = rawline.where(exc).split(" < ")
+    came = rawline.where(raised.value).split(" < ")
     assert len(came) == rawline.FRAMES_SHOWN
     assert int(came[0].split(":")[1]) == down.__code__.co_firstlineno + 2, "the raise is kept, the outermost go"
 

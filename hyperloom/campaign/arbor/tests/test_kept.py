@@ -238,7 +238,6 @@ def _kept_session(tmp_path):
 def test_a_start_in_another_container_on_a_tree_nobody_restored_is_refused_and_records_nothing(tmp_path):
     """It was taken as the kept tree: the session's best then stood above what was served."""
     config, ws, session = _kept_session(tmp_path)
-    before = (session / kept.FILE).read_text()
     assert kept.foreign(HOST, config, session) is None, "in the container the record names, the harness's own rules"
     new, fresh = _moved_to_a_new_container(tmp_path, config, session)
     before = (session / kept.FILE).read_text()

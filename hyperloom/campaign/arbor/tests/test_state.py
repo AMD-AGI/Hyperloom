@@ -181,8 +181,7 @@ def test_save_is_atomic_and_leaves_no_temp_file(tmp_path, monkeypatch):
 def test_a_row_s_wall_time_survives_a_wall_clock_that_steps_back(monkeypatch):
     """A virtual machine's wall clock steps back most of a second every half minute. An iteration shorter than the
     step ended before it started, by that clock, and its row carried no wall time."""
-    import arbor.state as state_module
-    from arbor.state import CampaignState
+    from arbor import state as state_module
 
     clock = {"wall": 1000.0, "mono": 50.0}
     monkeypatch.setattr(state_module.time, "time", lambda: clock["wall"])

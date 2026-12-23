@@ -59,7 +59,8 @@ def test_an_exhausted_map_revisits_the_change_before_its_round_closes(tmp_path):
     assert "revisit of iteration 3: m-b fp8 o-proj" in brief and "INTENT: WIN" in brief
     assert _files(ws)["oproj.py"] == "fp8\n" and "oproj.py" in _git(ws, "status", "--porcelain")
     _iteration(ws, 5, "revisit of iteration 3: m-b fp8 o-proj", {})
-    assert revisit.close(session, 5, {"decision": "KEEP", "metric": 101.5}) == {
+    closed = revisit.close(session, 5, {"decision": "KEEP", "metric": 101.5})
+    assert closed == {
         "iteration": 5,
         "decision": "KEEP",
         "metric": 101.5,
@@ -126,7 +127,8 @@ def test_where_no_map_round_closes_the_revisit_comes_in_the_last_iterations_that
     brief = revisit.apply(HOST, config, session, 4)
     assert "revisit of iteration 3: m-b fp8 o-proj" in brief and "the run's last iterations have come" in brief
     assert _files(ws)["oproj.py"] == "fp8\n"
-    assert revisit.close(session, 4, {"decision": "KEEP", "metric": 101.5})["decision"] == "KEEP"
+    closed = revisit.close(session, 4, {"decision": "KEEP", "metric": 101.5})
+    assert closed["decision"] == "KEEP"
     assert revisit.pending(session) == [] and revisit.left(session) == []
     assert revisit.never_closes(tmp_path / "no-session"), "no map at all"
 

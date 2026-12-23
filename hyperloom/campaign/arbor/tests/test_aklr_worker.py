@@ -586,7 +586,7 @@ class TestPinAklrSource:
 
         import subprocess
 
-        result = subprocess.run(
+        subprocess.run(
             ["git", "-C", str(clone_dir), "init"],
             capture_output=True,
             text=True,

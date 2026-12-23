@@ -1065,7 +1065,7 @@ def test_armcheck_reads_the_server_by_its_pid_file_never_by_pattern(tmp_path):
 
 
 def test_the_claim_leaves_out_the_masks_the_launch_drops(monkeypatch):
-    import arbor.execute.bench as bench
+    from arbor.execute import bench
 
     monkeypatch.setattr(bench, "_live_env", lambda c: dict(MASKED))
     monkeypatch.setattr(bench, "_live_flags", lambda c: "")

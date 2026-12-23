@@ -292,7 +292,7 @@ def test_a_killed_worker_that_still_reads_as_alive_is_waited_for(monkeypatch, tm
     world = World(monkeypatch, tmp_path, directions=("d1",), slots=("w1",))
     world.alive, world.kept = {"o-d1": 3}, {"o-d1"}
     before = world.now[0]
-    out, how = world.round().run()
+    world.round().run()
     assert world.delivered()["orders"][0]["addition"] == "workers/o-d1/addition.json"
     assert world.now[0] - before >= 3 * dealt.ALIVE_POLL_S
     assert sum("still reads as alive" in line for line in world.said) == 3

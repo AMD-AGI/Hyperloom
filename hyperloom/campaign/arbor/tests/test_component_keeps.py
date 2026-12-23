@@ -144,10 +144,8 @@ def test_the_kept_trees_check_is_the_campaigns_where_it_owns_its_keeps(tmp_path,
 
 
 def test_the_users_settings_apply_where_the_campaign_owns_its_keeps(tmp_path, monkeypatch):
-    import arbor
-
     dropped = []
-    monkeypatch.setattr(arbor, "forget_user_settings", lambda: dropped.append(1) or [])
+    monkeypatch.setattr("arbor.forget_user_settings", lambda: dropped.append(1) or [])
     cfg, root, _, _ = _world(tmp_path)
     load_campaign(cfg, root)
     assert dropped == [1], "a host that gates takes them back"

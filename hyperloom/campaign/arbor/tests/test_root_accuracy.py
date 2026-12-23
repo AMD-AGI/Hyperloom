@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import driver, master
+from arbor import master
 from arbor.measure import accuracy as acc
 from arbor.measure.gate import Evidence, Kept, Reading, run_gate
 from arbor.state import CampaignState, Policy
@@ -175,8 +175,8 @@ def test_the_driver_measures_the_root_once_and_a_resume_reuses_it(tmp_path, monk
     monkeypatch.setattr(acc, "measure_root", fake_measure)
     campaign, comp = SimpleNamespace(config=config), SimpleNamespace(deadline=time.time() + 3 * 3600)
 
-    driver._root_accuracy(campaign, state_path, comp)
-    driver._root_accuracy(campaign, state_path, comp)
+    master._root_accuracy(campaign, state_path, comp)
+    master._root_accuracy(campaign, state_path, comp)
 
     assert calls == [(["healthy", "start", "stop"], [])], "once, with the three helpers and no keyword (no `kept`)"
     assert CampaignState.load(state_path).iteration_notes["root_accuracy"]["score"] == 0.87
@@ -208,8 +208,8 @@ def test_a_session_taken_over_with_no_reference_has_the_tree_it_keeps_measured_o
     campaign, state_path, comp, calls = _handed_over(tmp_path, monkeypatch)
     assert acc.golden(campaign.config) == (0.5, acc.FLOOR_SOURCE), "until then, the pack's floor"
 
-    driver._root_accuracy(campaign, state_path, comp, changed_from="standalone")
-    driver._root_accuracy(campaign, state_path, comp)  # the next start: measured already
+    master._root_accuracy(campaign, state_path, comp, changed_from="standalone")
+    master._root_accuracy(campaign, state_path, comp)  # the next start: measured already
 
     assert calls == [{"commit": "", "iteration": 3}], "once, as the kept tree, at the iteration it stands at"
     assert acc.golden(campaign.config) == (0.86, acc.KEPT_SOURCE)
@@ -241,7 +241,7 @@ def test_a_workspace_that_is_not_the_kept_tree_is_not_measured_as_it(tmp_path, m
     monkeypatch.setattr(
         master.accuracy, "_not_the_kept_tree", lambda config, session: "/ws/vllm has uncommitted changes"
     )
-    driver._root_accuracy(campaign, state_path, comp)
+    master._root_accuracy(campaign, state_path, comp)
     assert calls == [] and acc.root_record(campaign.config) is None, "nothing on record: the next start tries"
     assert "not measured in this start: /ws/vllm has uncommitted changes" in capsys.readouterr().out
 

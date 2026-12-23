@@ -142,7 +142,7 @@ def test_a_handed_in_map_starts_at_once_where_the_fork_serves_what_was_profiled(
 
 
 def test_what_hand_in_leaves_alone(tmp_path, monkeypatch):
-    c, s = _active(tmp_path)
+    _active(tmp_path)
     monkeypatch.setattr(g, "ENFORCE", False)
     assert d.hand_in(tmp_path, "fork --directions m.json", 1) is False, "the suite's switch"
     monkeypatch.setattr(g, "ENFORCE", True)

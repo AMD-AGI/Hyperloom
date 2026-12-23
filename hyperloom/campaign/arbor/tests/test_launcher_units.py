@@ -305,7 +305,8 @@ def test_write_regenerates_the_schema_and_the_doc_s_tables_and_keeps_the_doc_s_h
     text = doc.read_text()
     assert text.startswith("# The CLI\n\nWritten by hand.\n\n" + payload.DOC_BEGIN) and "stale tables" not in text
     assert json.loads((tmp_path / "docs/schema/arbor-cli-payload.schema.json").read_text()) == payload.schema()
-    assert payload.write(tmp_path) == [], "a second write changes nothing"
+    again = payload.write(tmp_path)
+    assert again == [], "a second write changes nothing"
 
 
 def test_the_schema_command_prints_one_command_all_of_them_or_the_tables(monkeypatch, capsys):

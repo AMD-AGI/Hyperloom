@@ -12,12 +12,11 @@ from pathlib import Path
 
 import pytest
 
-import arbor
 from arbor.execute import watch, workspace
 from arbor.execute.workspace import HOST
 from arbor.tests.test_iteration_exits import CLEAN, Turn, rows, run, stub, world
 
-ROOT = Path(arbor.__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 #: The modules an iteration runs through. A command without a bound in one of them can hang a run.
 HARNESS = [
     "driver.py",
@@ -240,13 +239,10 @@ def test_no_start_of_a_server_is_handed_on_without_saying_what_it_is_for():
     """On a node every wait in the session's server starts had its name but one: the root's accuracy run was given
     the start as a bare function. A caller that hands the start or the wait on as a callback is found here."""
     import re
-    from pathlib import Path
-
-    import arbor
 
     bare = re.compile(r"(?:start|healthy)\s*=\s*(?:claude_loop\.)?_start_server\b(?!\()")
     found = []
-    for path in sorted(Path(arbor.__file__).parent.rglob("*.py")):
+    for path in sorted(ROOT.rglob("*.py")):
         if "tests" in path.parts:
             continue
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

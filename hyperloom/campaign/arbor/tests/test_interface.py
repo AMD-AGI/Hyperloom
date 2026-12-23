@@ -243,7 +243,7 @@ def test_a_copy_without_the_writers_of_the_pages_answers_the_contract_and_says_w
             raise ModuleNotFoundError(f"No module named {name!r}", name=name)
         return real(name, *args, **kwargs)
 
-    monkeypatch.setattr(interface.importlib, "import_module", absent)
+    monkeypatch.setattr(importlib, "import_module", absent)
     for flag in ("--guide", "--html", "--write"):
         assert interface.main([flag]) == 2
         said = capsys.readouterr().err
@@ -256,7 +256,7 @@ def test_a_copy_without_the_writers_of_the_pages_answers_the_contract_and_says_w
             raise ModuleNotFoundError("No module named 'yaml'", name="yaml")
         return real(name, *args, **kwargs)
 
-    monkeypatch.setattr(interface.importlib, "import_module", broken)
+    monkeypatch.setattr(importlib, "import_module", broken)
     with pytest.raises(ModuleNotFoundError):
         interface.main(["--guide"])
 

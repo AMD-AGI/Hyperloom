@@ -134,15 +134,13 @@ def test_a_round_deals_each_slot_a_direction_and_integrates_what_the_workers_kep
     spawned: list = []
     args = driver._parse(["--config", str(cfg), "--split", "workers", *RUN])
 
-    assert (
-        dealer.run(
-            ["--config", str(cfg), "--split", "workers", *RUN],
-            args,
-            spawn=lambda argv, log, env: spawned.append(env["ARBOR_ROOT"]) or InProcess(argv),
-        )
-        == 0
+    code = dealer.run(
+        ["--config", str(cfg), "--split", "workers", *RUN],
+        args,
+        spawn=lambda argv, log, env: spawned.append(env["ARBOR_ROOT"]) or InProcess(argv),
     )
 
+    assert code == 0
     assert commands == ["master", "master"] and len(spawned) == 2
     order = json.loads((session / roles.HISTORY / "0003-work_order.json").read_text())
     assert (order["round"], order["map"]["open"]) == (1, ["m-attn", "m-moe"]), "the master started its map"

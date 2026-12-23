@@ -97,6 +97,7 @@ def test_a_turn_that_ends_by_itself_as_it_is_being_ended_stands_and_no_next_turn
             await asyncio.sleep(LONG_S)
         except asyncio.CancelledError:
             return "its own end"
+        raise AssertionError("the turn was not ended at its bound")
 
     def again(ended, seconds):
         pytest.fail("the turn ended by itself: no next turn")

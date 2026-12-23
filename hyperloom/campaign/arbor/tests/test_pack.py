@@ -50,7 +50,7 @@ def _make_pack(tmp: Path) -> Path:
 
 
 def _make_campaign(tmp: Path) -> Path:
-    pack_dir = _make_pack(tmp)
+    _make_pack(tmp)
     config = {
         "pack": "test-pack",
         "identity": "test:identity",

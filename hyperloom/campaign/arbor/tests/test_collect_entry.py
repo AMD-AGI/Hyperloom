@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-import arbor.collect
+from arbor import collect
 from arbor.collect.__main__ import main
 from arbor.collect.project import PROJECTS_FILE, component, load_table, resolve_project
 from arbor.tests.test_collect_knowledge import campaign  # noqa: F401 - the fixture
@@ -78,7 +78,7 @@ def test_a_sites_own_projects_are_read_first(tmp_path, monkeypatch):
 #: records (arbor/collect/kb) are always carried, and so is what a campaign's own step runs: ``knowledge``, which a
 #: dossier's update round stages its outcomes and findings with, and ``project``, which names a session for it.
 OTHER_COLLECTORS = ("realtime", "records", "share")
-PACKAGE = Path(arbor.collect.__file__).resolve().parents[1]
+PACKAGE = Path(collect.__file__).resolve().parents[1]
 
 
 def _collect(root: Path, *argv: str) -> subprocess.CompletedProcess:

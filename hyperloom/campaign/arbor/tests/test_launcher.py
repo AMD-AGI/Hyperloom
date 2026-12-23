@@ -545,9 +545,9 @@ def test_a_launch_that_continues_the_session_goes_on_from_the_last_command(tmp_p
     """Found on a GPU node: a second launch wrote its record over the first's and appended to the same logs, so the
     first launch's output was relayed again."""
     config = _config(tmp_path)
-    world = World(monkeypatch, [ORDERED, {"end": "sigterm", "outcome": "finished", "role": None, "says": "first\n"}])
+    World(monkeypatch, [ORDERED, {"end": "sigterm", "outcome": "finished", "role": None, "says": "first\n"}])
     assert run_mod.launch(config, console=Console(quiet=True, out=io.StringIO())) == 0
-    world = World(monkeypatch, [ORDERED, REPORTED, ENDED])
+    World(monkeypatch, [ORDERED, REPORTED, ENDED])
     out = io.StringIO()
     assert run_mod.launch(config, ["--max-iters", "9"], console=Console(out=out)) == 0
     place = tmp_path / "sessions" / "s" / launcher.DIR
@@ -1446,7 +1446,7 @@ def test_a_hand_over_that_does_not_pass_is_not_continued_by_itself(tmp_path, mon
     ],
 )
 def test_the_next_jobs_launch_says_what_became_of_the_dossier(tmp_path, monkeypatch, state, said):
-    _session, _world, _ran, _said, _code = _handing_over(tmp_path, monkeypatch)
+    _handing_over(tmp_path, monkeypatch)
     World(monkeypatch, [ENDED])
     done = {"action": "restored (exact history)", "checkpoint": 4, **({"dossier_state": state} if state else {})}
     monkeypatch.setattr(host, "restore", lambda config, **kw: host.Restored(0, True, done))
@@ -1944,7 +1944,7 @@ def test_deliveries_the_master_refuses_for_a_round_it_still_waits_for_end_the_la
     assert dropped["refused"]["reasons"] == ["order o-7: its report is not in the session"], "why, kept with it"
     assert dealt.last_delivered(session) is None
     # The flag for a round whose deliveries do not wait drops nothing.
-    world = World(monkeypatch, [ENDED])
+    World(monkeypatch, [ENDED])
     out = io.StringIO()
     assert (
         run_mod.launch(
@@ -1958,7 +1958,7 @@ def test_deliveries_the_master_refuses_for_a_round_it_still_waits_for_end_the_la
 def test_a_round_the_master_began_to_take_in_cannot_be_freed_by_a_drop_and_the_launcher_says_so(tmp_path, monkeypatch):
     """The master had begun taking in other deliveries for the round: a delivery is final, and a round dealt again
     is refused the same way. The launcher does not offer the flag."""
-    session, stale = _refused_at_a_start(tmp_path, 3, 3)
+    _refused_at_a_start(tmp_path, 3, 3)
     World(monkeypatch, [REFUSED_FILE])
     real_end = FakeRun.end
     monkeypatch.setattr(

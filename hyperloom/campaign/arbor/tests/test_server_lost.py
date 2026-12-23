@@ -68,7 +68,7 @@ def test_the_server_is_asked_for_one_token_only_after_a_failure_it_explains(monk
         is None
     )
     assert len(calls) == 2, "an answer ends the probe: the server is there"
-    calls = _probe(monkeypatch, [404, 0, 0])
+    _probe(monkeypatch, [404, 0, 0])
     assert (
         claude_loop._server_lost(
             {}, "c", claude_loop._Results(OK_BENCH, {"passed": False, "error": "HTTP 404"}, "tput")
