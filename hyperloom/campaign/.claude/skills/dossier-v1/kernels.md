@@ -71,7 +71,7 @@ Read KernelForge (AMD-AGI's kernel-optimization knowledge base) before
 writing or tuning anything:
 
 - its AITER pages (public in AMD-AGI/Hyperloom, under
-  `src/kernelforge/knowledge/local_wiki/resources/framework/aiter/`):
+  `hyperloom/libs/kernelforge/knowledge/local_wiki/resources/framework/aiter/`):
   operator catalog, dispatch, build, tuning and the MoE pipeline;
 - its tuning database, `examples/` (worked kernel optimizations), `tasks/`
   (task templates), and ISA notes (operand layouts).
