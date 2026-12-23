@@ -530,7 +530,10 @@ above it:
   `--apply-gpu-power-settings` again when the session ran with it: the command that set the cards put them back as
   it ended. Without `--extend-hours` it has only
   the time that was left when the session stopped, and a session past its deadline ends
-  at once as `time_exhausted`. GPU hours and LLM dollars already spent are not given
+  at once as `time_exhausted`, with no FINAL. One session is not ended that way: when its
+  EXPLORE had ended and its FINAL was cut, the resume enters at FINAL, which the deadline
+  does not cut, and FINAL runs; it explores nothing, so it uses none of the hours
+  `--extend-hours` adds. GPU hours and LLM dollars already spent are not given
   back.
 - **Finish** runs FINAL and CLOSE alone over a session that ended before FINAL, a killed
   one included; its exit code stays what that session earned:
