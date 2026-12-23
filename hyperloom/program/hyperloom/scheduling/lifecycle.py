@@ -79,7 +79,14 @@ from hyperloom.scheduling.budget import HardStop, SessionBudget, budget_seconds
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope
 from hyperloom.scheduling.close import CloseReport, Closer
 from hyperloom.scheduling.context import SchedulerContext
-from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog, downtime_until
+from hyperloom.scheduling.decisions import (
+    ALIVE_SECONDS,
+    Decision,
+    DecisionKind,
+    DecisionLog,
+    downtime_until,
+    note_alive,
+)
 from hyperloom.scheduling.events import IntegrationProfiler, SessionEvents
 from hyperloom.scheduling.explore import Explorer, Steering
 from hyperloom.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
@@ -491,6 +498,7 @@ class Session(SessionPhases):
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        alive = asyncio.ensure_future(self._alive())
         try:
             await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
             if self._in_final:
@@ -498,6 +506,7 @@ class Session(SessionPhases):
         finally:
             signal.cancel()
             deadline.cancel()
+            alive.cancel()
         if self._in_final:
             hard_stop.follow_final()
         if phases.done():
@@ -521,6 +530,21 @@ class Session(SessionPhases):
             if left <= 0 and not self._reviewing:
                 return
             await self._clock.sleep(left if left > 0 else POLL_SECONDS)
+
+    async def _alive(self) -> None:
+        """Write the session's clock beside its decision log, again and again while its phases run. A run that takes
+        the session up after a kill reckons the time it was down from there, and not from a last decision that may
+        be minutes old (:func:`~hyperloom.scheduling.decisions.downtime_until`).
+
+        Nothing is written while the session waits for a person's review of its agent map. That pause does not count
+        against the session's time, and the session gives it back to itself only when the wait ends: one killed
+        while it waits is then down, by that reckoning, from the moment it asked, and the pause is not lost."""
+
+        while True:
+            if not self._reviewing:
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(note_alive, self._layout.decisions, self._clock.now())
+            await self._clock.sleep(ALIVE_SECONDS)
 
     def _extend(self, seconds: float) -> None:
         """Move the session's deadline and its hard stop ``seconds`` later: the time it paused for a person's review,
