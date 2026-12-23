@@ -56,7 +56,7 @@ import secrets
 import shlex
 import subprocess
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -111,10 +111,11 @@ _ENCODING = "utf-8"
 #: ``user:password@host``, with or without a scheme before it and whatever the password holds. A port, a list of paths,
 #: a mail address and an image's ``name:tag@sha256:`` digest are none.
 _LOGIN_RE = re.compile(
-    r"""(?:^|[,;]|//)(?!mailto:)[^\s/@:,;\\"'{\[]*:(?!/|\d+(?:[/?#,;]|$))\S{1,512}@(?!sha256:)[^\s/@]"""
+    r"""(?:^|[,;"']|//)(?!mailto:)[^\s/@:,;\\"'{\[]*:(?!/|["']|\d+(?:[/?#,;]|$))\S{1,512}@(?!sha256:)[^\s/@]"""
 )
-#: What an address in a list or a document stands between.
-_BETWEEN_RE = re.compile(r"""[\s,;"']+""")
+#: The scheme an address opens with, at the end of what stands before its ``://``, and how long one may be.
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*$")
+_SCHEME_LONGEST = 32
 #: One header, by its name.
 _HEADER_RE = re.compile(r"[ \t]*([A-Za-z][\w-]*):[ \t]+\S.*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
@@ -151,13 +152,23 @@ def _is_document(value: str) -> bool:
         return False
 
 
+def _addresses(text: str) -> Iterator[str]:
+    """Each address in ``text`` from its scheme to the next one's, whatever stands before it: an index's name, an
+    option, the package it is the source of."""
+
+    parts = text.split("://")
+    for before, after in zip(parts, parts[1:]):
+        if scheme := _SCHEME_RE.search(before[-_SCHEME_LONGEST:]):
+            yield f"{scheme[0]}://{after}"
+
+
 def _says_credential(text: str) -> bool:
     """Whether a credential of a known form is anywhere in ``text``; a path is none, whatever its parts look like."""
 
     words = text.split()
     if len(words) == 1 and words[0].startswith("/") and "://" not in text:
         return False
-    if any(url_signs_in(part) or _LOGIN_RE.search(part) for part in (*words, *_BETWEEN_RE.split(text))):
+    if any(map(url_signs_in, _addresses(text))) or any(map(_LOGIN_RE.search, words)):
         return True
     headers = filter(None, map(_HEADER_RE.fullmatch, text.splitlines()))
     return any(is_credential_env_name(header[1]) for header in headers) or redact_secret_values(text) != text
