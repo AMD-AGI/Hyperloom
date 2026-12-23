@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import fcntl
 import functools
+import itertools
 import json
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,7 +20,7 @@ import pytest
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.session_flow import Standing
 from hyperloom.workflow import driver, steps
-from hyperloom.workflow.awaited import Awaited
+from hyperloom.workflow.awaited import RC, Awaited
 from hyperloom.workflow.tests.shared_record import not_the_groups, on_shared_storage
 
 PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
@@ -49,6 +52,12 @@ class _Phases:
 async def _drive(flow: steps.Flow, phases: _Phases) -> int:
     with driver.driving(flow, jobs := phases.jobs()) as more:
         return await jobs.drive(more)
+
+
+async def _passes(flow: steps.Flow, phases: _Phases) -> int:
+    """Drive ``flow`` as a session does: with no lock of the driver's."""
+    jobs = phases.jobs()
+    return await jobs.drive(functools.partial(driver.more, driver.passes(flow, jobs)))
 
 
 def _ending(flow: steps.Flow) -> dict | None:
@@ -130,8 +139,7 @@ async def test_a_phase_that_ended_and_was_not_booked_has_ended_for_the_run_that_
             await _drive(flow, _Phases(raises=before))
     with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
         patch.setattr(steps, "finish", killed)
-        jobs = _Phases().jobs()
-        await jobs.drive(functools.partial(driver.more, driver.passes(flow, jobs)))
+        await _passes(flow, _Phases())
 
     assert session_flow.standing(flow) == stands
 
@@ -160,6 +168,48 @@ async def test_what_a_phase_left_before_it_was_cut_is_not_read_as_the_result_of_
 
     assert phases.ran == [MAP, EXPLORE, FINAL]
     assert steps.latest_state(flow)[1]["phases"][MAP] == {"rc": 0}
+
+
+def _killed_at(change: int, patch: pytest.MonkeyPatch) -> None:
+    """Raise a kill in place of the record's change number ``change`` (from 1): a file written, removed or renamed."""
+    left = itertools.count(change - 1, -1)
+
+    def counted(real: Callable[..., object]) -> Callable[..., object]:
+        def called(*args: object, **how: object) -> object:
+            if next(left) == 0:
+                raise KeyboardInterrupt(f"change {change}")
+            return real(*args, **how)
+
+        return called
+
+    patch.setattr(steps, "write_shared_bytes", counted(steps.write_shared_bytes))
+    patch.setattr(Path, "unlink", counted(Path.unlink))
+    patch.setattr(os, "replace", counted(os.replace))
+
+
+async def test_a_flow_killed_at_any_change_of_its_record_goes_on_and_runs_no_phase_again_but_the_one_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is some forty small changes, and a kill can come between any two. Whichever it is, the next run ends
+    the round as an uncut one does; a phase whose exit code was there is not run again."""
+    whole = session_flow.open_flow(tmp_path / "whole")
+    assert await _passes(whole, _Phases()) == 0
+    ended = steps.latest_state(whole)[1]["phases"]
+
+    for change in itertools.count(1):
+        flow, first, second = session_flow.open_flow(tmp_path / str(change)), _Phases(), _Phases()
+        try:
+            with monkeypatch.context() as patch:
+                _killed_at(change, patch)
+                await _passes(flow, first)
+            break  # the flow made fewer changes than that: every one was tried
+        except KeyboardInterrupt:
+            pass
+        over = {rc.parent.name.partition("-")[2] for rc in flow.workdir.glob(f"phases/*/{RC}")}
+        assert await _passes(flow, second) == 0, change
+        assert second.ran == [name for name in session_flow.PHASES if name not in over], change
+        assert steps.latest_state(flow)[1]["phases"] == ended, change
+    assert change > 40
 
 
 async def test_a_session_taken_up_after_its_last_round_was_over_gets_a_round_of_its_own(tmp_path: Path) -> None:
@@ -206,9 +256,7 @@ async def test_a_session_s_flow_is_driven_without_a_lock(tmp_path: Path, monkeyp
         raise AssertionError("a lock was asked for")
 
     monkeypatch.setattr(fcntl, "flock", refused)
-    flow, jobs = session_flow.open_flow(tmp_path), _Phases().jobs()
-
-    assert await jobs.drive(functools.partial(driver.more, driver.passes(flow, jobs))) == 0
+    assert await _passes(session_flow.open_flow(tmp_path), _Phases()) == 0
 
 
 async def test_on_shared_storage_a_session_s_flow_is_the_group_s_whatever_the_umask(tmp_path: Path) -> None:
