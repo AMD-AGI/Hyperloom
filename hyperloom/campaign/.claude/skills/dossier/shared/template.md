@@ -157,4 +157,3 @@ why. Check it with `python3 -m arbor.directions check`.>
 
 DIRECTIONS: [{"id": "m-<component>", "kind": "increment", "title": "<direction>", "rank": 1, "ceiling": "<x %>", "tier": "<config|framework|kernel|feature>", "status": "open"}, ...]
 ```
-
