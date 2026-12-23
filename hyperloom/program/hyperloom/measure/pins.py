@@ -15,14 +15,13 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.docs import PREFIXED_SHA256_RE
 
 if TYPE_CHECKING:
     from hyperloom.measure.stack_identity import StackIdentity
 
 __all__ = [
-    "IMAGE_DIGEST_VAR",
-    "IMAGE_REF_VAR",
     "ActiveImage",
     "ImagePinError",
     "ImageSource",
@@ -30,9 +29,6 @@ __all__ = [
     "active_image",
     "pin_session_image",
 ]
-
-IMAGE_REF_VAR = "HYPERLOOM_ACTIVE_IMAGE_REF"
-IMAGE_DIGEST_VAR = "HYPERLOOM_ACTIVE_IMAGE_DIGEST"
 
 _ZERO_DIGEST = "sha256:" + "0" * 64
 

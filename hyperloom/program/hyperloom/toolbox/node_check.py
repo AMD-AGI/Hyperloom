@@ -15,7 +15,9 @@ answer to the session's own:
 
 - the node answers to the name it was given under (:func:`~hyperloom.sandbox.node.node_name`);
 - its commands run as the session's account;
-- its image is the session's (:func:`~hyperloom.measure.pins.pin_session_image`, read there as the session read it);
+- its image is the session's (:func:`~hyperloom.measure.pins.pin_session_image`, read there as the session read it:
+  the image the node's own container names, else the identity of its software stack, so a node that names none is not
+  taken for one of an image the session's launcher named);
 - it sees the session's directory: a file the session wrote there a moment before reads the same;
 - no other account can reach that directory (:func:`private_to`): the node executes scripts the session writes there;
 - no process holds any of the cards the node was given with;
@@ -53,6 +55,7 @@ from typing import Any
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.declared_hardware import DeclaredHardware
+from hyperloom.measure.pins import ImagePinError, ImageSource, pin_session_image
 from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
 
@@ -150,10 +153,9 @@ def _unrun(path: Path) -> str:
 
 
 def _image(framework: str) -> dict[str, str]:
-    from hyperloom.measure.pins import ImagePinError, pin_session_image
-
     try:
-        return {"digest": pin_session_image(framework, dict(os.environ)).image.digest}
+        image = pin_session_image(framework, dict(os.environ)).image
+        return {"digest": image.digest, "source": image.source.value}
     except ImagePinError as error:
         return {"unread": str(error)}
 
@@ -216,7 +218,9 @@ def problems(request: NodeRequest, answer: Mapping[str, Any], *, uid: int, image
     if "unread" in image:
         found.append(f"its image cannot be told: {image['unread']}")
     elif image["digest"] != image_digest:
-        found.append(f"its image is {image['digest']}, the session's {image_digest}")
+        stack = image.get("source") == ImageSource.STACK.value
+        named = " (its software stack's, since its own environment names no image)" if stack else ""
+        found.append(f"its image is {image['digest']}{named}, the session's {image_digest}")
     found.extend(_directory_problems(request, answer, probe))
     cards = answer["cards"]
     if "unread" in cards:

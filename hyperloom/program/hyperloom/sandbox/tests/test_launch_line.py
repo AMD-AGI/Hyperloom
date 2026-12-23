@@ -16,6 +16,7 @@ from hyperloom.sandbox.launch_line import (
     CLIENT_KEEPS,
     NOT_HELD,
     NOT_HELD_EXIT,
+    OF_THIS_MACHINE,
     TEMPLATE,
     LaunchLineSandbox,
     client_environment,
@@ -486,3 +487,10 @@ def test_a_client_s_environment_is_this_process_s_less_what_a_node_holds_itself_
     assert client_environment({**held, **kept}, ("AWS_PROFILE", "NOT_SET")) == {**kept, "AWS_PROFILE": PROFILE}
     assert CLIENT_KEEPS == ("SSH_AUTH_SOCK",), "the one name kept without being named"
     assert held_on_node("SSH_AUTH_SOCK"), "by its name it reads as a credential, which is why it is said"
+
+
+def test_a_client_is_never_given_what_says_which_machine_and_image_this_one_is_even_by_name():
+    said = dict.fromkeys(OF_THIS_MACHINE, "home")
+
+    assert set(said) == {"NODE_NAME", "HYPERLOOM_ACTIVE_IMAGE_REF", "HYPERLOOM_ACTIVE_IMAGE_DIGEST"}
+    assert client_environment({**said, "PATH": "/bin"}, tuple(said)) == {"PATH": "/bin"}

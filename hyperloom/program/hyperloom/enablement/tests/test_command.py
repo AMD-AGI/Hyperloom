@@ -19,7 +19,8 @@ import pytest
 from hyperloom.enablement.bringup.trees import trees_path
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, ActiveImage, PinnedImage
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.cli import session as cli, options as cli_options
 from hyperloom.enablement import bench as bench_module

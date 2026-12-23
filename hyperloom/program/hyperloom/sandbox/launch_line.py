@@ -24,6 +24,9 @@ cannot cross. What the client itself authenticates with it keeps: the socket of 
 named (:data:`CLIENT_KEEPS`), and whatever else is named beside the node's line by whoever gives the session its
 nodes (:attr:`LaunchLineSandbox.client_env`).
 
+What says which machine this one is, and which image it runs (:data:`OF_THIS_MACHINE`), is not given to the client at
+all, named or not: a node that was handed it would answer with it in its own place.
+
 What no rule can tell for a credential does cross: a value of no known form under a name that says nothing, a token
 before a host with no scheme, which reads as a login name does, a secret a JSON document keeps under a key alone, and
 whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its credentials
@@ -55,10 +58,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.common.url_userinfo import url_signs_in
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.sandbox.socket import (
+    NODE_NAME_ENV,
     NODE_NAME_KEY,
     CommandResult,
     DirEntry,
@@ -74,6 +79,7 @@ __all__ = [
     "GONE_AFTER_SEC",
     "NOT_HELD",
     "NOT_HELD_EXIT",
+    "OF_THIS_MACHINE",
     "TEMPLATE",
     "CLIENT_KEEPS",
     "LaunchLineSandbox",
@@ -158,12 +164,14 @@ def _says_credential(text: str) -> bool:
 #: what that client itself authenticates with and no credential's value, a path that only reads as one by its name
 #: (:func:`held_on_node`); and ``ssh`` hands its environment to nothing it starts on the far side.
 CLIENT_KEEPS = ("SSH_AUTH_SOCK",)
+#: What a machine is told of itself by whoever started it: its name and its image. A node says its own.
+OF_THIS_MACHINE = (NODE_NAME_ENV, IMAGE_REF_VAR, IMAGE_DIGEST_VAR)
 
 
 def client_environment(environ: Mapping[str, str], kept: Collection[str] = ()) -> dict[str, str]:
     """The environment a launch line's client is started with: ``environ`` less every variable a node holds itself
     (:func:`held_on_node`) and every text that says a credential of a known form anywhere, but for
-    :data:`CLIENT_KEEPS` and the ``kept`` names.
+    :data:`CLIENT_KEEPS` and the ``kept`` names; and less :data:`OF_THIS_MACHINE`, whatever ``kept`` names.
 
     A client may hand its environment on to what it starts on the node, as a scheduler's step does unless it is told
     otherwise: a variable the client was never given cannot cross that way. ``kept`` names what else the client
@@ -173,7 +181,7 @@ def client_environment(environ: Mapping[str, str], kept: Collection[str] = ()) -
     return {
         name: value
         for name, value in environ.items()
-        if name in keeps or not (held_on_node(name, value) or _says_credential(value))
+        if name not in OF_THIS_MACHINE and (name in keeps or not (held_on_node(name, value) or _says_credential(value)))
     }
 
 

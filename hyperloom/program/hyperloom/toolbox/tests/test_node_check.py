@@ -12,11 +12,15 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, ImagePinError, PinnedImage
 from hyperloom.measure.runner.hardware import SettingsCheck
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.sandbox.card_occupancy import CardReading, Holder
 from hyperloom.sandbox.launch_line import LaunchLineSandbox
+from hyperloom.sandbox.node import node_name
+from hyperloom.toolbox import node_check
 from hyperloom.toolbox.node_check import NodeRequest, facts, main, needs, private_to, problems, prove_node
 
 DIGEST = "sha256:" + "a" * 64
@@ -142,7 +146,7 @@ def _readers(monkeypatch, *, image=DIGEST, reading=CardReading(), check=Settings
         asked["declared"], asked["mask"] = declared, dict(environ)
         return check
 
-    monkeypatch.setattr("hyperloom.measure.pins.pin_session_image", pin)
+    monkeypatch.setattr("hyperloom.toolbox.node_check.pin_session_image", pin)
     monkeypatch.setattr("hyperloom.sandbox.card_occupancy.read_holders", holders)
     monkeypatch.setattr("hyperloom.measure.runner.hardware.check_settings", settings)
     monkeypatch.setenv("NODE_NAME", "node-b")
@@ -159,7 +163,7 @@ def test_the_facts_are_read_of_this_machine_for_the_cards_and_the_directory_aske
     assert read == {
         "node": "node-b",
         "uid": os.getuid(),
-        "image": {"digest": DIGEST},
+        "image": {"digest": DIGEST, "source": "declared"},
         "directory": {"private": True},
         "probe": {"text": "p"},
         "cards": {"holders": []},
@@ -366,3 +370,37 @@ def test_a_program_a_branch_s_commands_run_is_asked_for_where_this_machine_finds
         f"the agent's CLI, {plain}, cannot be run by this account there: a branch's commands run it by this machine's PATH",
         f"another CLI, {absent}, is not there: a branch's commands run it by this machine's PATH",
     ]
+
+
+def test_a_node_whose_line_hands_this_machine_s_environment_on_answers_for_itself(tmp_path, monkeypatch):
+    """A scheduler's step gives the node whatever its client was started with. This machine's name and image in it
+    would have the node answer with them, and pass on an image it does not run."""
+    monkeypatch.delenv("NODE_NAME", raising=False)
+    request = _request(tmp_path, node=node_name(), framework="no-such-framework")
+    monkeypatch.setenv("NODE_NAME", "home")
+    monkeypatch.setenv(IMAGE_REF_VAR, "registry.example/session")
+    monkeypatch.setenv(IMAGE_DIGEST_VAR, DIGEST)
+
+    found = prove_node(LaunchLineSandbox(request.node, ("env",)), request, DIGEST)
+
+    assert not [said for said in found if "answers to the name" in said]
+    assert [said for said in found if "its image cannot be told" in said], found
+
+
+def test_with_no_image_named_the_software_stack_is_what_is_compared(tmp_path, monkeypatch):
+    """The session's own digest is its stack's when nobody named its image, and so is the node's."""
+    stack = StackIdentity("vllm", "1.0", {"python": "3.12.0", "rocm": "7.0"})
+    other = StackIdentity("vllm", "1.0", {"python": "3.12.0", "rocm": "7.1"})
+    for name in (IMAGE_REF_VAR, IMAGE_DIGEST_VAR):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("hyperloom.measure.stack_identity.stack_identity", lambda framework: stack)
+
+    image = node_check._image("vllm")
+
+    def found(session: str) -> list[str]:
+        return problems(_request(tmp_path), _answer(image=image), uid=1000, image_digest=session, probe="p")
+
+    assert image == {"digest": stack.digest, "source": "stack"} and found(stack.digest) == []
+    named = "(its software stack's, since its own environment names no image)"
+    assert found(other.digest) == [f"its image is {stack.digest} {named}, the session's {other.digest}"]
+    assert found(DIGEST) == [f"its image is {stack.digest} {named}, the session's {DIGEST}"]
