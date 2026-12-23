@@ -79,14 +79,29 @@ def add_round(flow: steps.Flow) -> steps.Flow:
 
 
 def standing(flow: steps.Flow) -> Standing:
-    """Where ``flow`` stands (:class:`Standing`), read from its record."""
-    booked, state = steps.latest_state(flow)
+    """Where ``flow`` stands (:class:`Standing`), read from its record. A phase that ended and is not booked yet has
+    ended (:func:`_ended`)."""
+    booked, state = _ended(flow)
     blocks = flow.blocks
     if booked >= len(blocks) or _over(state, blocks, blocks[booked]["round"]):
         return Standing(None, None)
     block = blocks[booked]
     explore = state["phases"].get(_block_id(EXPLORE, block["round"])) or {}
     return Standing(block["block"], explore.get("explored"))
+
+
+def _ended(flow: steps.Flow) -> tuple[int, dict]:
+    """How many blocks of ``flow`` have ended, and the state with the result of each: what the runner booked, and the
+    block whose job left its exit code when a kill came before the runner booked it. The next drive books that block
+    from the same files and does not run its job again."""
+    booked, state = steps.latest_state(flow)
+    if booked < len(flow.blocks) and steps.pinned(flow, booked).is_file():
+        jobs = [(job, job_dir(flow.spec, job)) for job in steps.plan_of(flow, booked)["jobs"]]
+        if jobs and all((out / awaited.RC).is_file() and not steps.handed_over(out) for _, out in jobs):
+            for job, _ in jobs:
+                book(flow.spec, state, job, collect(flow.spec, job))
+            booked += 1
+    return booked, state
 
 
 def final_is_next(directory: Path) -> bool:

@@ -105,6 +105,41 @@ async def test_a_flow_stands_at_the_phase_that_was_cut_and_the_next_run_goes_on_
     assert len(flow.blocks) == 4 and session_flow.standing(flow) == Standing(None, None)
 
 
+@pytest.mark.parametrize(
+    ("ended", "stands"),
+    [
+        (PRELUDE, Standing(MAP, None)),
+        (MAP, Standing(EXPLORE, None)),
+        (EXPLORE, Standing(FINAL, WHY)),
+        (FINAL, Standing(None, None)),
+    ],
+)
+async def test_a_phase_that_ended_and_was_not_booked_has_ended_for_the_run_that_takes_the_session_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: str, stands: Standing
+) -> None:
+    """A kill between a phase's exit code and the runner's booking of it. The next run stands after that phase: it
+    knows why EXPLORE ended before it drives the flow, which books the phase and does not run it again."""
+
+    def killed(_flow: steps.Flow, job: dict, _ended: steps.Ended) -> None:
+        raise KeyboardInterrupt(job["id"])
+
+    flow = session_flow.open_flow(tmp_path)
+    if ended != PRELUDE:
+        before = session_flow.PHASES[session_flow.PHASES.index(ended)]
+        with pytest.raises(RuntimeError, match="was cut"):
+            await _drive(flow, _Phases(raises=before))
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(steps, "finish", killed)
+        jobs = _Phases().jobs()
+        await jobs.drive(functools.partial(driver.more, driver.passes(flow, jobs)))
+
+    assert session_flow.standing(flow) == stands
+
+    phases = _Phases()
+    assert await _drive(flow, phases) == 0
+    assert phases.ran == list(session_flow.PHASES[session_flow.PHASES.index(ended) + 1 :])
+
+
 async def test_a_session_taken_up_after_its_last_round_was_over_gets_a_round_of_its_own(tmp_path: Path) -> None:
     flow = session_flow.open_flow(tmp_path)
     assert await _drive(flow, _Phases(ends=EXPLORE)) == 0  # EXPLORE ended the session: the round is over

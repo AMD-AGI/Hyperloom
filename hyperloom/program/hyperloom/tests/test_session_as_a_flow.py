@@ -247,6 +247,52 @@ async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands
     assert not (steps.nodes_dir(flow) / f"{session_flow.NODE}.claim").exists(), "and the node is free"
 
 
+async def _killed_before_the_booking_of(phase: str, stage: Stage) -> None:
+    """Run the session of ``stage`` to a kill that comes once ``phase`` left its exit code and before the runner
+    booked it: no report is there, and no process of the session is left."""
+    finish = steps.finish
+
+    def killed(flow: steps.Flow, job: dict, ended: steps.Ended) -> None:
+        if job["kind"] == phase:
+            raise InterruptedError(phase)
+        finish(flow, job, ended)
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(InterruptedError):
+        patch.setattr(steps, "finish", killed)
+        await stage.run()
+    stage.layout.report.unlink()
+    _as_another_pod(stage.layout.pids)
+
+
+@pytest.mark.parametrize(("ended", "taken_up"), [(EXPLORE, [FINAL]), (FINAL, [EXPLORE, FINAL])])
+async def test_a_session_killed_between_a_phase_s_end_and_its_booking_is_taken_up_after_that_phase(
+    tmp_path: Path, ended: str, taken_up: list[str]
+) -> None:
+    stage = _stage(tmp_path)
+    await _killed_before_the_booking_of(ended, stage)
+    before = _phase_rows(stage)
+
+    _, outcome = await _taken_up(stage, extend_hours=1.0)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert _phase_rows(stage)[len(before) :] == [RESUME, *taken_up, CLOSE]
+    assert session_flow.standing(_flow(stage)) == (None, None)
+
+
+@pytest.mark.parametrize("ended", [EXPLORE, FINAL])
+async def test_a_session_killed_between_a_phase_s_end_and_its_booking_is_finished_by_final_only(
+    tmp_path: Path, ended: str
+) -> None:
+    stage = _stage(tmp_path)
+    await _killed_before_the_booking_of(ended, stage)
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+
+    finished = await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert finished.error == "" and finished.final is not None and finished.final.chosen is not None
+
+
 async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_round_of_its_own(
     tmp_path: Path,
 ) -> None:
