@@ -17,9 +17,9 @@ Both are settled by keying a card on its number rather than on the text it was p
 cards a declared value is refused while it stands, because any card of the node may be its own. Where it named
 them it is not: every leased card is already held to the value, one with no row as ``missing`` and one with a
 field unread field by field, so an unread row there is another lease's card or none, and a start whose own cards
-were every one of them at the declared value is not ended for it. This version also declares ``missing`` itself, which #123 added
-without a fragment: #56 added ``gpu``, ``declared`` and ``declared_problems`` the same way and #149's host keys took
-one, so the cards' half is declared here rather than left half in and half out.
+were every one of them at the declared value is not ended for it. This version also declares ``missing`` itself, which an
+earlier change added without a fragment: ``gpu``, ``declared`` and ``declared_problems`` were added the same way and
+the host's own keys took one, so the cards' half is declared here rather than left half in and half out.
 
 ## guide
 
