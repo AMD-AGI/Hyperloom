@@ -46,4 +46,3 @@ What no general tool can give:
   shapes to kernels launched by a graph replay. What ROCm's profiler SDK exposes, and is adding,
   is in [`upstream.md`](upstream.md).
 - **Kernel authors**: a distinct symbol per variant.
-

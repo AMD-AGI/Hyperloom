@@ -271,7 +271,7 @@ SGLang's `@scheduler_stage_method` decorator.
 | 34 | `ScheduleBatch.seq_lens_cpu` (unset under spec-v2 overlap: fallback below) | `:196-198` | `:2516` | `:2073` |
 | 35 | `Req.rid`, `.origin_input_ids`, `.output_ids` | `:186`, `:198` | `:1058`, `:1060`, `:1070` | `:489-501` |
 | 36 | `Scheduler.waiting_queue` (truthiness) | `:621` | `scheduler.py:1291` (a list) | main `:1384` `IndexedReqList` with `__len__`: ok |
-| 37 | `Scheduler.enable_overlap`, `.forward_stream` (`getattr`) | `:579-582` | `:495`; `forward_stream` used `:1185`, `:1660` (its assignment site was not found statically; probably dynamic) | ok | 
+| 37 | `Scheduler.enable_overlap`, `.forward_stream` (`getattr`) | `:579-582` | `:495`; `forward_stream` used `:1185`, `:1660` (its assignment site was not found statically; probably dynamic) | ok |
 | 38 | `ModelRunner.is_draft_worker` | `:532`, `:552` | `:358` | `:401` |
 | 39 | `ModelRunner.model` | `:537` | `:1302` | |
 | 40 | `ModelRunner.model_config.model_path` | `:438` | `configs/model_config.py:515` | |
