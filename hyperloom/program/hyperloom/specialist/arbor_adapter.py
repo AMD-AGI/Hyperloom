@@ -69,6 +69,7 @@ from hyperloom.common.gain_math import (
     AGENTX_ERROR_RATE_THRESHOLD_PCT,
     DEFAULT_ENABLEMENT_ACCURACY_FLOOR,
 )
+from hyperloom.common.model_paths import model_name
 from hyperloom.common.perf_metric import (
     DECODE_SPEED_P50,
     GRADED_INTVTY,
@@ -486,9 +487,10 @@ def link_built(workspace: Path, framework: str) -> int:
 
 
 def identity(spec: AgentSpec) -> str:
-    """The name the campaign of ``spec``'s branch has in Arbor's config."""
+    """The name the campaign of ``spec``'s branch has in Arbor's config: the host's and the model's
+    (:func:`~hyperloom.common.model_paths.model_name`)."""
 
-    return f"{HOST} {Path(spec.model).name}"
+    return f"{HOST} {model_name(spec.model)}"
 
 
 def dossier_name(spec: AgentSpec) -> str:

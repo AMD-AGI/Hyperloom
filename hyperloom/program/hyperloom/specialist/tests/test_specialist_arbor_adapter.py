@@ -462,6 +462,16 @@ def test_the_name_a_carried_dossier_gets_is_the_one_a_real_arbor_gives_the_campa
     assert arbor_config(spec, tmp_path / "checkout", BRANCH_RUN)["identity"] == identity(spec)
 
 
+def test_a_model_served_from_a_hugging_face_snapshot_names_the_campaign_by_its_repo(tmp_path: Path) -> None:
+    snapshots = "/hf/hub/models--Qwen--Qwen3-14B-FP8/snapshots"
+    spec = _spec(tmp_path)
+
+    served = [replace(spec, model=f"{snapshots}/{digit * 40}") for digit in "ab"]
+
+    names = {(identity(each), dossier_name(each)) for each in served}
+    assert names == {("hyperloom-mb Qwen3-14B-FP8", "hyperloom-mb-qwen3-14b-fp8")}, "one model, whatever its snapshot"
+
+
 def test_a_dossier_that_is_gone_is_noted_unless_the_checkout_already_has_a_copy(tmp_path: Path) -> None:
     dossier = _write(tmp_path / "pass" / "docs" / "dossier" / "qwen3-8b", {"README.md": "# the pass's\n"})
     checkout, gone = _arbor_repo(tmp_path), str(tmp_path / "gone" / "qwen3-8b")
