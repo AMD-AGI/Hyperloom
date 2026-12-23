@@ -28,6 +28,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+from pathlib import Path
 from typing import Optional
 
 from ruppell import _lib
@@ -79,7 +80,7 @@ def _start(m: str) -> ctypes.CDLL:
         os.path.dirname(os.environ["RUPPELL_TOOL_LIB"]), "libruppell_cpu_ops.so"
     )
     stamp = os.path.join(os.path.dirname(path), "CPU_OPS_TORCH")
-    built_for = open(stamp).read().strip() if os.path.exists(stamp) else None
+    built_for = Path(stamp).read_text().strip() if os.path.exists(stamp) else None
     if built_for != torch.__version__:
         raise RuntimeError(
             f"{path} was built for torch {built_for}, this process runs {torch.__version__}; "

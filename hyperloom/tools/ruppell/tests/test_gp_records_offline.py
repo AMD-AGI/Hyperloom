@@ -15,6 +15,7 @@ import os
 import re
 import struct
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "python"))
@@ -38,7 +39,7 @@ def check(ok, what):
 
 def c_struct(name):
     """The members of `struct name` in records.h as (type, member), and its static_assert size."""
-    text = open(RECORDS_H).read()
+    text = Path(RECORDS_H).read_text()
     body = re.search(r"struct\s+" + name + r"\s*\{(.*?)\};", text, re.S)
     size = re.search(r"static_assert\(sizeof\(" + name + r"\)\s*==\s*(\d+)", text)
     if not body or not size:

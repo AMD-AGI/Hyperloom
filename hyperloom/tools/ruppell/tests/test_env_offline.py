@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -63,7 +64,7 @@ def main():
         check(q.returncode == 0 and "at full detail" not in q.stderr, "sampled: no hint")
         doc = json.loads(p.stdout)
         got = doc["set"]
-        info = json.load(open(os.path.join(out, "run.json")))
+        info = json.loads(Path(out, "run.json").read_text())
         check(
             info["command"] == ["python3", "-m", "sglang.launch_server"] and info["launched_by"].startswith("host"),
             "run.json names the command and that a host launches it",
@@ -114,7 +115,7 @@ def main():
         )
         check(diff == [], f"run gives its command the environment env --plugins describes (differing: {diff})")
         check(
-            json.load(open(os.path.join(run_out, "run.json"))).get("plugin_site") == run_site
+            json.loads(Path(run_out, "run.json").read_text()).get("plugin_site") == run_site
             and os.path.exists(os.path.join(run_site, "ruppell_plugins-0.0.dist-info", "entry_points.txt")),
             "run with an adapter's switch declares the plugins (OUT/site), and run.json says where",
         )

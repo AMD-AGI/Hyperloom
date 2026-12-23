@@ -35,7 +35,7 @@ class Runtime:
         return 0
 
 
-_lib.tool = lambda: Runtime()
+_lib.tool = Runtime
 pushes, pops = [], []
 api._mode = "active"
 api.push_id = lambda sid, name: pushes.append(name)

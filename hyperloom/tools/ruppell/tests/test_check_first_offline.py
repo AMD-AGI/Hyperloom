@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -118,7 +119,7 @@ def test_light(tmp):
     full = {}
     for name, run in runs.items():
         p = ruppell("check", run)
-        full[name] = json.load(open(os.path.join(run, "check.json")))
+        full[name] = json.loads(Path(run, "check.json").read_text())
         check(
             p.returncode == (0 if full[name]["ok"] else 1)
             and same(light[name]["criteria"], full[name]["criteria"])
@@ -315,8 +316,8 @@ def test_carrying(tmp):
         out = os.path.join(tmp, name)
         p = ruppell("birdeye", src, "--out", out, *args)
         printed = json.JSONDecoder().raw_decode(p.stdout)[0] if p.returncode == 0 else {}  # then REPORT.md's path
-        meta = json.load(open(os.path.join(out, "birdeye.json"))) if p.returncode == 0 else {}
-        report = open(os.path.join(out, "REPORT.md"), encoding="utf-8").read().split("\n") if p.returncode == 0 else []
+        meta = json.loads(Path(out, "birdeye.json").read_text()) if p.returncode == 0 else {}
+        report = Path(out, "REPORT.md").read_text(encoding="utf-8").split("\n") if p.returncode == 0 else []
         return printed, meta, report, out
 
     printed, meta, report, out = birdeye("with")
@@ -344,7 +345,7 @@ def test_carrying(tmp):
         and not os.path.exists(os.path.join(run, "census_summary.json")),
         "the check it ran wrote no check.json, no report.json and no census in the run directory",
     )
-    rules_json = json.load(open(os.path.join(out, "rules.json")))
+    rules_json = json.loads(Path(out, "rules.json").read_text())
     check("check" not in rules_json, "the rules.json beside it does not repeat it")
 
     printed_no, meta_no, report_no, _ = birdeye("without", "--no-check")

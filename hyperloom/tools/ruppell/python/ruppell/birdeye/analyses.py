@@ -71,7 +71,7 @@ from ruppell.birdeye.step_tables import (
     steps_sheet,
     traced_cost,
 )
-from ruppell.birdeye.tables import ORDER as SHEET_ORDER, RANK_SHEETS, Sheet, ordered, sheet  # noqa: F401
+from ruppell.birdeye.tables import ORDER as SHEET_ORDER, RANK_SHEETS, Sheet, ordered, sheet
 from ruppell.birdeye.timeline import (
     _register_steps,
     engine_steps,
@@ -106,6 +106,8 @@ __all__ = [
     "NEG",
     "NO_MODULE",
     "Parts",
+    "RANK_SHEETS",
+    "SHEET_ORDER",
     "Source",
     "StepGroups",
     "TIMELINE_TYPES",

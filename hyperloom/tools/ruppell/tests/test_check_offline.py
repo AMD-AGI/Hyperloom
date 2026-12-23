@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -55,7 +56,7 @@ def main():
         # ranks, and every other evaluated one passes
         startup = {f"rank {r} (worker): named startup steps" for r in (0, 1)}
         p = ruppell("check", run, "--expect-ranks", "2")
-        result = json.load(open(os.path.join(run, "check.json")))
+        result = json.loads(Path(run, "check.json").read_text())
         crit = result["criteria"]
         failed = {k for k, v in crit.items() if v["pass"] is False}
         check(
@@ -77,9 +78,9 @@ def main():
         check(not os.path.exists(os.path.join(run, "trace.json")), "no Chrome trace written")
         check(os.path.exists(os.path.join(run, "census_summary.json")), "the census computed when missing")
 
-        mine = json.load(open(os.path.join(run, "report.json")))
+        mine = json.loads(Path(run, "report.json").read_text())
         p = ruppell("export", run, "-o", os.path.join(tmp, "trace.json"))
-        theirs = json.load(open(os.path.join(run, "report.json")))
+        theirs = json.loads(Path(run, "report.json").read_text())
         trace_only = ("flows", "tracks")
         check(
             p.returncode == 0
@@ -90,7 +91,7 @@ def main():
 
         os.utime(os.path.join(run, "census_summary.json"), (1, 1))
         p = ruppell("check", run, "--expect-ranks", "3")
-        bad = json.load(open(os.path.join(run, "check.json")))
+        bad = json.loads(Path(run, "check.json").read_text())
         check(
             p.returncode == 1 and bad["criteria"]["worker_processes_with_engine_steps"]["pass"] is False,
             "a wrong rank count fails its criterion (exit 1)",
@@ -150,8 +151,8 @@ def main():
             and crit[itl_name]["status"] == "not run",
             "a run traced in full has no hole, and without a client file the token cadence is not run",
         )
-        rep = json.load(open(os.path.join(run, "report.json")))
-        census = json.load(open(os.path.join(run, "census_summary.json")))
+        rep = json.loads(Path(run, "report.json").read_text())
+        census = json.loads(Path(run, "census_summary.json").read_text())
         n_proc = len(census["processes"])
 
         def with_coverage(kinds):
@@ -364,7 +365,7 @@ def main():
         sampled = os.path.join(tmp, "sampled")
         make_sampled(sampled)
         p = ruppell("check", sampled, "--expect-ranks", "2")
-        sc = json.load(open(os.path.join(sampled, "check.json")))
+        sc = json.loads(Path(sampled, "check.json").read_text())
         v = sc["criteria"][cov_name]
         check(
             v.get("warning") is True
@@ -379,7 +380,7 @@ def main():
 
         with open(os.path.join(tmp, "be_sampled", "step_coverage.csv"), newline="", encoding="utf-8") as f:
             table = {(r["rank"], r["step kind"]): r for r in csv.DictReader(f)}
-        summ = json.load(open(os.path.join(sampled, "census_summary.json")))["processes"]
+        summ = json.loads(Path(sampled, "census_summary.json").read_text())["processes"]
         same = bool(table) and sum(len(x["step_coverage"]) for x in summ.values()) == len(table)
         for label, x in summ.items():
             for kind, c in x["step_coverage"].items():
@@ -399,9 +400,11 @@ def main():
             "adapters attached: no note in the run directory",
         )
         note = os.path.join(run, "adapter_not_active-host-7.json")
-        json.dump({"adapter": "vllm", "pid": 7, "problems": ["execute_model: the signature changed"]}, open(note, "w"))
+        Path(note).write_text(
+            json.dumps({"adapter": "vllm", "pid": 7, "problems": ["execute_model: the signature changed"]})
+        )
         p = ruppell("check", run, "--expect-ranks", "2")
-        c = json.load(open(os.path.join(run, "check.json")))["criteria"]["adapters attached"]
+        c = json.loads(Path(run, "check.json").read_text())["criteria"]["adapters attached"]
         check(
             p.returncode == 1
             and c["pass"] is False
@@ -416,15 +419,15 @@ def main():
         # says which: the tool writes both in meta.json
         def with_meta(rank_dir, **keys):
             path = os.path.join(run, rank_dir, "meta.json")
-            meta = json.load(open(path))
+            meta = json.loads(Path(path).read_text())
             meta = {k: v for k, v in {**meta, **keys}.items() if v is not None}
-            json.dump(meta, open(path, "w"))
+            Path(path).write_text(json.dumps(meta))
 
         name = "rank {} (worker): records complete (a final flush, or the adapter's flush at shutdown)"
         with_meta("host-100", write_errors={"dispatch.bin": "No space left on device"}, final=True)
         with_meta("host-101", final=False, flush_failures=1)
         p = ruppell("check", run, "--expect-ranks", "2")
-        crit = json.load(open(os.path.join(run, "check.json")))["criteria"]
+        crit = json.loads(Path(run, "check.json").read_text())["criteria"]
         c0, c1 = crit[name.format(0)], crit[name.format(1)]
         check(
             p.returncode == 1
@@ -444,7 +447,7 @@ def main():
             f.write("\t".join(("0", "context", "records_complete", '{"value": true}')) + "\n")
         with_meta("host-100", write_errors=None)
         p = ruppell("check", run, "--expect-ranks", "2")
-        crit = json.load(open(os.path.join(run, "check.json")))["criteria"]
+        crit = json.loads(Path(run, "check.json").read_text())["criteria"]
         check(
             crit[name.format(1)]["pass"] is True and crit[name.format(0)]["pass"] is True,
             "records the adapter's shutdown flush ended are complete, whatever the tool's last flush did after",
@@ -457,7 +460,7 @@ def main():
         make(os.path.join(dp, "host-100"), rank=0, engine=True, side_late=True)
         make(os.path.join(dp, "host-101"), rank=1, engine=True, side_late=True, fp_shift=3)
         ruppell("check", dp, "--expect-ranks", "2")
-        m = json.load(open(os.path.join(dp, "check.json")))["criteria"]["merge"]
+        m = json.loads(Path(dp, "check.json").read_text())["criteria"]["merge"]
         check(
             m["pass"] is False and m["value"]["first_divergent_step"] == 3 and "rank_batches" in m["action"],
             "ranks that share their batches and differ on a fingerprint fail the merge",
@@ -466,7 +469,7 @@ def main():
             with open(os.path.join(dp, host, "defs.tsv"), "a") as f:
                 f.write("\t".join(("0", "context", "rank_batches", '{"value": "own"}')) + "\n")
         ruppell("check", dp, "--expect-ranks", "2")
-        m = json.load(open(os.path.join(dp, "check.json")))["criteria"]["merge"]
+        m = json.loads(Path(dp, "check.json").read_text())["criteria"]["merge"]
         v = m["value"]
         both = {"rank 0 (worker)": 5, "rank 1 (worker)": 5}
         check(
@@ -497,10 +500,10 @@ def main():
             )
         # a rank that lost its last step's records
         steps = os.path.join(dp, "host-101", "steps.tsv")
-        kept = [ln for ln in open(steps) if not ln.startswith("4\t")]
-        open(steps, "w").writelines(kept)
+        kept = [ln for ln in Path(steps).read_text().splitlines(keepends=True) if not ln.startswith("4\t")]
+        Path(steps).write_text("".join(kept))
         ruppell("check", dp, "--expect-ranks", "2")
-        m = json.load(open(os.path.join(dp, "check.json")))["criteria"]["merge"]
+        m = json.loads(Path(dp, "check.json").read_text())["criteria"]["merge"]
         check(
             m["pass"] is False
             and "lost its last records" in m["action"]
@@ -516,14 +519,14 @@ def main():
         p = ruppell("check", dbrun, "--expect-ranks", "2", "--jobs", "1")
         check(p.returncode == 1 and os.path.exists(base), "check builds the run's database, beside the run")
         os.utime(base, (1, 1))
-        first = json.load(open(os.path.join(dbrun, "check.json")))
+        first = json.loads(Path(dbrun, "check.json").read_text())
         p = ruppell("census", dbrun)
         q = ruppell("check", dbrun, "--expect-ranks", "2")
         check(
             p.returncode == 0
             and q.returncode == 1
             and os.path.getmtime(base) == 1
-            and json.load(open(os.path.join(dbrun, "check.json"))) == first,
+            and json.loads(Path(dbrun, "check.json").read_text()) == first,
             "census and a second check reuse it, and the check says the same",
         )
         other = os.path.join(tmp, "elsewhere.duckdb")
@@ -533,7 +536,7 @@ def main():
             p.returncode == 1
             and os.path.exists(other)
             and not os.path.exists(base)
-            and json.load(open(os.path.join(dbrun, "check.json"))) == first,
+            and json.loads(Path(dbrun, "check.json").read_text()) == first,
             "--db puts the database elsewhere, and the check says the same",
         )
         # one built in slices keeps no report of a process: refused, in one line, with what to do
@@ -588,7 +591,7 @@ def main():
         p = ruppell("db", nowork)
         q = ruppell("check", nowork, "--expect-ranks", "1")
         c = (
-            json.load(open(os.path.join(nowork, "check.json")))
+            json.loads(Path(nowork, "check.json").read_text())
             if os.path.exists(os.path.join(nowork, "check.json"))
             else {}
         )

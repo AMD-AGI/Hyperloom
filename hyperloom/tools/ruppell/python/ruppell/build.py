@@ -226,7 +226,7 @@ def run(
     try:  # a build that fails leaves no manifest of an earlier one
         os.remove(os.path.join(out, MANIFEST))
     except OSError:
-        pass
+        pass  # there is no manifest of an earlier build, or it cannot be removed
     env.update(RUPPELL_BUILD=out, RUPPELL_PLATFORM=tc["platform"])
     env["ROCM_PATH"] = tc["root"]
     env.update(_asked_env(asked))

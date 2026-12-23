@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -312,18 +313,10 @@ def main(layout="ROCm"):
         # no DuckDB: the same
         from ruppell.db import builder
 
-        need = builder.need
-
-        def no_duckdb():
-            raise MissingDependency("ruppell's database needs duckdb and pyarrow")
-
-        builder.need = no_duckdb
+        no_duckdb = MissingDependency("ruppell's database needs duckdb and pyarrow")
         err = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(err):
-                win = window.load(synth, (100, 120), 1)
-        finally:
-            builder.need = need
+        with mock.patch.object(builder, "need", side_effect=no_duckdb), contextlib.redirect_stderr(err):
+            win = window.load(synth, (100, 120), 1)
         check(
             win is None and "needs duckdb and pyarrow" in err.getvalue() and err.getvalue().count("\n") == 1,
             f"no DuckDB: every process is analysed whole, and one line says why ({err.getvalue().strip()[:120]})",

@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(__file__)
 ROOT = os.path.join(HERE, "..")
@@ -145,7 +146,7 @@ def main():
         dirs = os.listdir(out) if os.path.isdir(out) else []
         check(len(dirs) == 1, f"one process directory {dirs}")
         path = os.path.join(out, dirs[0], "nccl.tsv") if dirs else ""
-        raw = open(path).read() if path else ""
+        raw = Path(path).read_text() if path else ""
         kinds = {}
         for ln in raw.splitlines():
             kinds[ln.split("\t", 1)[0]] = kinds.get(ln.split("\t", 1)[0], 0) + 1
@@ -188,7 +189,7 @@ def main():
             [drv, lib, "unload"], env={**os.environ, "RUPPELL_OUT": out2}, capture_output=True, text=True
         )
         dirs = os.listdir(out2) if os.path.isdir(out2) else []
-        nchs = open(os.path.join(out2, dirs[0], "nccl.tsv")).read().count("\nchs\t") if dirs else 0
+        nchs = Path(out2, dirs[0], "nccl.tsv").read_text().count("\nchs\t") if dirs else 0
         check(
             r.returncode == 0 and nchs == 75000,
             f"unloaded, the process lives on and exits cleanly, every line written ({r.returncode}, {nchs} chs lines)",

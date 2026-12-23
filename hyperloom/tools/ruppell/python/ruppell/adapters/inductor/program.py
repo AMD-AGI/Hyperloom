@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import textwrap
+from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
@@ -152,7 +153,7 @@ def read_source(mod: Any) -> Optional[str]:
     """a loaded program's source, from its file; None without one or without site comments"""
     path = getattr(mod, "__file__", None)
     try:
-        source = open(path).read() if path else None
+        source = Path(path).read_text() if path else None
     except OSError:
         return None
     if not source or "Source Nodes:" not in source:

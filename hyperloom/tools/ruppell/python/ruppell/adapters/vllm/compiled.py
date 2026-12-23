@@ -45,16 +45,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ruppell import api
 
 # the program's sites and its rewrite are Inductor's, shared with adapters/inductor
-from ruppell.adapters.inductor.program import (  # noqa: F401 - names this module has always had
-    Site,
-    _SRC,
-    _HANDLE,
-    _RETURN,
-    _names,
-    _call_def,
-    rewrite,
-    pin_triton_cache,
-)
+from ruppell.adapters.inductor.program import Site, pin_triton_cache, read_source, rewrite
 
 log = logging.getLogger(__name__)
 
@@ -92,12 +83,8 @@ def install(mod: Any) -> bool:
     """Rewrite a loaded program's call in place (once per module object)."""
     if getattr(mod, "_ruppell_program", None) is not None or not hasattr(mod, "call"):
         return False
-    path = getattr(mod, "__file__", None)
-    try:
-        source = open(path).read() if path else None
-    except OSError:
-        source = None
-    if not source or "Source Nodes:" not in source:
+    source = read_source(mod)
+    if source is None:
         mod._ruppell_program = -1
         return False
     with _lock:
@@ -114,7 +101,7 @@ def install(mod: Any) -> bool:
     g["_ruppell_enter"] = enter
     g["_ruppell_site"] = site
     g["_ruppell_site_end"] = site_end
-    exec(compile(body, f"{path}#ruppell", "exec"), g)
+    exec(compile(body, f"{mod.__file__}#ruppell", "exec"), g)
     new = g.pop("_ruppell_call")
     if owner == "Runner":
         mod.Runner.call = new

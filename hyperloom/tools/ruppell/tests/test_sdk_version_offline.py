@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -47,14 +48,14 @@ def check(cond, what):
 
 
 def main():
-    header = open(os.path.join(REPO, "runtime", "src", "sdk_version.h")).read()
+    header = Path(REPO, "runtime", "src", "sdk_version.h").read_text()
     m = re.search(r"TESTED\[\]\s*=\s*\{([^}]*)\}", header)
     tested = [int(x) for x in m.group(1).split(",")] if m else []
     check(
         tested == sorted(set(tested)) and len(tested) >= 3,
         f"the tested versions are listed once each, in order ({tested})",
     )
-    tool = open(os.path.join(REPO, "runtime", "src", "tool.cpp")).read()
+    tool = Path(REPO, "runtime", "src", "tool.cpp").read_text()
     body = tool[tool.index("rocprofiler_configure(uint32_t version") :]
     check(
         body.index("sdk_version::judge(version, SDK_BUILT)") < body.index("return nullptr") < body.index("&tool_init"),

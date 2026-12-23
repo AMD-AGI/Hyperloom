@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -108,7 +109,7 @@ def main():
         m = build.write_manifest(
             b, {"platform": "rocm", "root": "/opt/rocm", "rocm": "7.2.4", "rocprofiler_sdk": "1.1.0"}
         )
-        on_disk = json.load(open(os.path.join(b, build.MANIFEST)))
+        on_disk = json.loads(Path(b, build.MANIFEST).read_text())
         check(
             on_disk == m
             and m[formats.KEY] == "ruppell.build/1"
@@ -169,7 +170,7 @@ def main():
             env.pop(k, None)
         out = os.path.join(tmp, "run")
         r = ruppell(["env", "--build", b, "--out", out, "--", "true"], env)
-        run_json = json.load(open(os.path.join(out, "run.json"))) if r.returncode == 0 else {}
+        run_json = json.loads(Path(out, "run.json").read_text()) if r.returncode == 0 else {}
         check(
             r.returncode == 0 and run_json.get("build_manifest") is True and run_json.get("mode") == "active",
             f"as built: the launch goes ahead, and run.json says there was a manifest (rc {r.returncode}: {r.stderr[-200:]})",
@@ -188,7 +189,7 @@ def main():
             f"a library changed since the build: refused in one line, exit 2 ({r.returncode}: {r.stderr[-300:]})",
         )
         r = ruppell(["env", "--build", b, "--out", out2, "--", "true"], {**env, "RUPPELL_FAIL_OPEN": "1"})
-        run_json = json.load(open(os.path.join(out2, "run.json"))) if r.returncode == 0 else {}
+        run_json = json.loads(Path(out2, "run.json").read_text()) if r.returncode == 0 else {}
         check(
             r.returncode == 0
             and run_json.get("mode") == "off"
@@ -214,7 +215,7 @@ def main():
         )
         os.remove(os.path.join(b, build.MANIFEST))
         r = ruppell(["env", "--build", b, "--out", os.path.join(tmp, "run5"), "--", "true"], env)
-        run_json = json.load(open(os.path.join(tmp, "run5", "run.json"))) if r.returncode == 0 else {}
+        run_json = json.loads(Path(tmp, "run5", "run.json").read_text()) if r.returncode == 0 else {}
         check(
             r.returncode == 0 and run_json.get("build_manifest") is False,
             "a directory built without a manifest launches as before, and run.json says there was none",
@@ -347,7 +348,7 @@ def main():
             "each check has an id, a result, what was found and an action, as check.json names them",
         )
         check(
-            r.returncode == (0 if res.get("ok") else 1) and json.load(open(os.path.join(dout, "doctor.json"))) == res,
+            r.returncode == (0 if res.get("ok") else 1) and json.loads(Path(dout, "doctor.json").read_text()) == res,
             "the exit status follows `ok`, and doctor.json is written to --out",
         )
         r = ruppell(["doctor", "--build", os.path.join(tmp, "none"), "--no-smoke"], env)

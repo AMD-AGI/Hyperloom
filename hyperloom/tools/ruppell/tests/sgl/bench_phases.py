@@ -31,10 +31,11 @@ import argparse
 import json
 import statistics
 import sys
+from pathlib import Path
 
 
 def replay(path: str):
-    lines = [x for x in open(path).read().splitlines() if x.strip()]
+    lines = [x for x in Path(path).read_text().splitlines() if x.strip()]
     if not lines:
         raise SystemExit(f"{path}: no result")
     r = json.loads(lines[-1])

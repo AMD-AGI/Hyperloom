@@ -29,6 +29,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -102,7 +103,7 @@ def from_the_tree(tmp):
     p = subprocess.run(
         [sys.executable, "-m", "ruppell", "check", run], env=env, cwd=cwd, capture_output=True, text=True, timeout=600
     )
-    result = json.load(open(os.path.join(run, "check.json"))) if os.path.exists(os.path.join(run, "check.json")) else {}
+    result = json.loads(Path(run, "check.json").read_text()) if os.path.exists(os.path.join(run, "check.json")) else {}
     schema = (result.get("criteria") or {}).get("schema") or {}
     check(
         "Traceback" not in p.stderr and schema.get("pass") is not None and "not found" not in json.dumps(schema),
@@ -175,7 +176,7 @@ def main():
         make(os.path.join(run, "host-1"), engine=True)
         p = ruppell("check", run)
         result = (
-            json.load(open(os.path.join(run, "check.json"))) if os.path.exists(os.path.join(run, "check.json")) else {}
+            json.loads(Path(run, "check.json").read_text()) if os.path.exists(os.path.join(run, "check.json")) else {}
         )
         schema = (result.get("criteria") or {}).get("schema") or {}
         check(
@@ -230,7 +231,7 @@ def main():
             p.returncode == 0 and site in path and os.path.join(REPO, "python") not in path,
             f"`ruppell env` puts the installation's directory on the program's PYTHONPATH ({path} {p.stderr.strip()[-200:]})",
         )
-        record = json.load(open(os.path.join(out, "run.json"))) if p.returncode == 0 else {}
+        record = json.loads(Path(out, "run.json").read_text()) if p.returncode == 0 else {}
         early = record.get("sdk_early_init")
         check(
             early == os.path.join(pkg, "_rocm_early")

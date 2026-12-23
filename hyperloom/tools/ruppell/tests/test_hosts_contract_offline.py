@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -53,7 +54,7 @@ def ruppell(*args, env=None):
 
 def load(*path):
     path = os.path.join(*path)
-    return json.load(open(path, encoding="utf-8")) if os.path.exists(path) else None
+    return json.loads(Path(path).read_text(encoding="utf-8")) if os.path.exists(path) else None
 
 
 def files_of(tmp):
@@ -256,7 +257,7 @@ def main():
             and "token_cadence" in by_id,
             "the run's criteria by id: workers, merge, load, census, traced_steps, token_cadence",
         )
-        page = open(os.path.join(HERE, "..", "docs", "hosts.md"), encoding="utf-8").read()
+        page = Path(HERE, "..", "docs", "hosts.md").read_text(encoding="utf-8")
         check(
             all(f"`{cid}`" in page for cid in ids),
             f"docs/hosts.md lists every id ({[c for c in ids if f'`{c}`' not in page]} missing)",
@@ -268,15 +269,12 @@ def main():
         )
 
         # one call tells a host what this ruppell writes
-        import ruppell as package
-        from ruppell import _lib, db
+        from ruppell import __version__, _lib, db
 
         p = ruppell("version", "--json")
         info = json.loads(p.stdout) if p.returncode == 0 else {}
         check(
-            p.returncode == 0
-            and info.get("version") == package.__version__
-            and info.get("file_formats") == formats.FILES,
+            p.returncode == 0 and info.get("version") == __version__ and info.get("file_formats") == formats.FILES,
             f"`ruppell version --json`: the version and the files' formats ({info.get('version')})",
         )
         built = db.info(run)["meta"].get("schema_version")
@@ -293,7 +291,7 @@ def main():
         )
         q = ruppell("version")
         check(
-            q.returncode == 0 and q.stdout.strip().startswith(f"ruppell {package.__version__}"),
+            q.returncode == 0 and q.stdout.strip().startswith(f"ruppell {__version__}"),
             "`ruppell version`: one line",
         )
 

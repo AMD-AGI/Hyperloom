@@ -165,7 +165,7 @@ class Markers:
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                pass  # never created, or not removable: the write's own error is the one raised
             raise
 
     def _acquire(self) -> None:
@@ -194,7 +194,7 @@ class Markers:
         try:
             os.unlink(self.lock_path)
         except OSError:
-            pass
+            pass  # another viewer broke it as stale, or will
 
     def _to_memory(self, e: OSError, doc: Optional[dict] = None) -> None:
         if doc is None:

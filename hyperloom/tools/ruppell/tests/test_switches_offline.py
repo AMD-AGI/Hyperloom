@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -67,7 +68,7 @@ def names_in(*dirs, suffixes):
             ]
         for f in files:
             if f.endswith(suffixes) and os.path.basename(f) != "switches.py":
-                out |= set(NAME.findall(open(f, encoding="utf-8", errors="replace").read()))
+                out |= set(NAME.findall(Path(f).read_text(encoding="utf-8", errors="replace")))
     return out
 
 

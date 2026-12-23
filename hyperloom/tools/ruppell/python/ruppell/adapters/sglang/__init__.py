@@ -324,7 +324,7 @@ def startup_kind(batch: Any) -> Optional[str]:
 def _patch_graph_capture() -> None:
     import torch
 
-    from ruppell import _lib
+    import ruppell._lib as _lib
     from ruppell.api import _define
 
     cls = torch.cuda.CUDAGraph

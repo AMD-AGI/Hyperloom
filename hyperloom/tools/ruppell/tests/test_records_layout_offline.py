@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -109,7 +110,7 @@ def fields(dt):
 
 
 def main():
-    text = open(HEADER).read()
+    text = Path(HEADER).read_text()
     check("#pragma pack(push, 1)" in text, "records.h packs its structs to 1")
     laid, stated = structs(text)
     check(
@@ -156,10 +157,10 @@ def main():
         proc = os.path.join(tmp, "host-1")
         make(proc)
         meta_path = os.path.join(proc, "meta.json")
-        meta = json.load(open(meta_path))
+        meta = json.loads(Path(meta_path).read_text())
 
         def with_meta(**keys):
-            json.dump({**meta, **keys}, open(meta_path, "w"))
+            Path(meta_path).write_text(json.dumps({**meta, **keys}))
             return refused(proc)
 
         sizes = {name: dt.itemsize for name, dt in engine.record_dtypes("rocm").items()}

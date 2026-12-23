@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.join(HERE, "..", "..", "python")
@@ -135,16 +136,16 @@ def device_run(tmp):
     for t in range(t_lo, t_hi, 1000):
         for i, n in enumerate(ACT):
             recs.append(DR.pack(t, t + 1000, 7, 0, 0, i, counts(1000.0)[n]))
-    open(os.path.join(run, "device_counters.bin"), "wb").write(b"".join(recs))
+    Path(run, "device_counters.bin").write_bytes(b"".join(recs))
     mp = os.path.join(run, "meta.json")
-    meta = json.load(open(mp))
+    meta = json.loads(Path(mp).read_text())
     meta["counters"] = {
         "version": 1,
         "platform": "rocm",
         "arch": "gfx950",
         "device": {"set": ["activity"], "agents": [AGENT], "group": 0},
     }
-    json.dump(meta, open(mp, "w"))
+    Path(mp).write_text(json.dumps(meta))
     return run
 
 
@@ -167,9 +168,9 @@ def step_run(tmp):
     t0, t1 = span[5]
     for i, n in enumerate(MOPS):
         recs.append(DR.pack(t0, t1, 7, 5, 1, 10 + i, 1000.0 if n.endswith("_BF16") else 0.0))
-    open(os.path.join(run, "device_counters.bin"), "wb").write(b"".join(recs))
+    Path(run, "device_counters.bin").write_bytes(b"".join(recs))
     mp = os.path.join(run, "meta.json")
-    meta = json.load(open(mp))
+    meta = json.loads(Path(mp).read_text())
     meta["counters"] = {
         "version": 1,
         "platform": "rocm",
@@ -177,7 +178,7 @@ def step_run(tmp):
         "device": None,
         "rocm": {"dispatch": {"scope": "step", "agents": [AGENT]}},
     }
-    json.dump(meta, open(mp, "w"))
+    Path(mp).write_text(json.dumps(meta))
     return run
 
 
@@ -223,7 +224,7 @@ def device_activity(tmp):
         from ruppell import birdeye
 
         res = birdeye.run(os.path.dirname(run), out=os.path.join(tmp, "be"), rules=False)
-        md = open(os.path.join(tmp, "be", "REPORT.md"), encoding="utf-8").read()
+        md = Path(tmp, "be", "REPORT.md").read_text(encoding="utf-8")
         check(
             res["tables"].get("device_activity", 0) == 2 and "## Device activity" in md,
             f"birdeye's device_activity sheet ({res['tables'].get('device_activity')} rows)",

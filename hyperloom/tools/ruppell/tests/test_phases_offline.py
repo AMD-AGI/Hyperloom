@@ -20,16 +20,17 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
 sys.path.insert(0, PYTHON_DIR)
 sys.path.insert(0, HERE)
 
+from test_check_offline import ruppell
 from test_offline import make
 
 PASSED, FAILED = [], []
-ENV = {**os.environ, "PYTHONPATH": PYTHON_DIR}
 RUN_NAME = "running requests (census, time-weighted) vs aiperf in flight, profiling phase"
 COV_NAME = "coverage: decode GPU time attributed to a (layer, op) key, aiperf profiling phase (>= 95%)"
 
@@ -37,12 +38,6 @@ COV_NAME = "coverage: decode GPU time attributed to a (layer, op) key, aiperf pr
 def check(cond, what):
     (PASSED if cond else FAILED).append(what)
     print(("ok   " if cond else "FAIL ") + what)
-
-
-def ruppell(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "ruppell", *args], env=ENV, capture_output=True, text=True, timeout=300
-    )
 
 
 def main():
@@ -88,7 +83,7 @@ def main():
             ]
 
         m_two = mean(compute(run, phases={"m": two}), "m")
-        lines = [json.loads(x) for x in open(os.path.join(run, "census.jsonl"))]
+        lines = [json.loads(x) for x in Path(run, "census.jsonl").read_text().splitlines()]
         placed = sorted({x["step"] for x in lines if x["client_phase"] == "m"})
         check(
             all(abs(v - 2.0) < 1e-9 for v in m_two) and len(m_two) == 2,
@@ -110,11 +105,11 @@ def main():
         # the client file's phases feed the census, even over a census computed without them
         compute(run)
         f = os.path.join(tmp, "client.json")
-        json.dump(
-            {"phases": {"aiperf_profiling": two}, "in_flight_time_weighted": {"aiperf_profiling": 2.0}}, open(f, "w")
+        Path(f).write_text(
+            json.dumps({"phases": {"aiperf_profiling": two}, "in_flight_time_weighted": {"aiperf_profiling": 2.0}})
         )
         ruppell("check", run, "--expect-ranks", "2", "--aiperf", f)
-        crit = json.load(open(os.path.join(run, "check.json")))["criteria"]
+        crit = json.loads(Path(run, "check.json").read_text())["criteria"]
         v = crit[RUN_NAME]
         check(
             v["pass"] is True and all(abs(r - 1.0) < 1e-9 for r in v["value"]["ratio"].values()),
@@ -144,15 +139,16 @@ def main():
             )
         for order in (("replay_1", "aiperf_profiling"), ("aiperf_profiling", "replay_1")):
             ph = {"replay_1": two[0], "aiperf_profiling": two}
-            json.dump(
-                {
-                    "phases": {k: ph[k] for k in order},
-                    "in_flight_time_weighted": {"replay_1": 1.0, "aiperf_profiling": 2.0},
-                },
-                open(f, "w"),
+            Path(f).write_text(
+                json.dumps(
+                    {
+                        "phases": {k: ph[k] for k in order},
+                        "in_flight_time_weighted": {"replay_1": 1.0, "aiperf_profiling": 2.0},
+                    }
+                )
             )
             ruppell("check", run, "--expect-ranks", "2", "--aiperf", f)
-            crit = json.load(open(os.path.join(run, "check.json")))["criteria"]
+            crit = json.loads(Path(run, "check.json").read_text())["criteria"]
             v = crit[RUN_NAME]
             check(
                 v["pass"] is True
@@ -161,9 +157,9 @@ def main():
                 f"check --aiperf with a replay beside the profiling phase ({', '.join(order)}): load ratio 1.0, coverage read",
             )
 
-        json.dump({"phases": {"replay_1": two[0]}, "in_flight_time_weighted": {"replay_1": 2.0}}, open(f, "w"))
+        Path(f).write_text(json.dumps({"phases": {"replay_1": two[0]}, "in_flight_time_weighted": {"replay_1": 2.0}}))
         ruppell("check", run, "--expect-ranks", "2", "--aiperf", f)
-        v = json.load(open(os.path.join(run, "check.json")))["criteria"][RUN_NAME]
+        v = json.loads(Path(run, "check.json").read_text())["criteria"][RUN_NAME]
         check(
             v["pass"] is False
             and set(v["value"]) == {"aiperf", "census", "ratio", "bound"}
@@ -184,12 +180,13 @@ def main():
         whole = [s[0] - 10 * ns, s[4] + 10 * ns]
 
         def load(client, expect=("--expect-ranks", "2")):
-            json.dump(
-                {"phases": {"aiperf_profiling": whole}, "in_flight_time_weighted": {"aiperf_profiling": client}},
-                open(f, "w"),
+            Path(f).write_text(
+                json.dumps(
+                    {"phases": {"aiperf_profiling": whole}, "in_flight_time_weighted": {"aiperf_profiling": client}}
+                )
             )
             ruppell("check", held, *expect, "--aiperf", f)
-            return json.load(open(os.path.join(held, "check.json")))["criteria"][RUN_NAME]
+            return json.loads(Path(held, "check.json").read_text())["criteria"][RUN_NAME]
 
         # steps 0 to 3 weigh 8200 ns each, with 1, 2, 3 and 4 requests: 2.5; steps 0 and 2 are prefill, half the time
         v = load(4.0)
@@ -218,14 +215,14 @@ def main():
             for rank in (0, 1):
                 path = os.path.join(run_dir, f"host-10{rank}", "steps.tsv")
                 out = []
-                for ln in open(path):
-                    step, ts, obj = ln.rstrip("\n").split("\t")
+                for ln in Path(path).read_text().splitlines():
+                    step, ts, obj = ln.split("\t")
                     obj = json.loads(obj)
                     if "running_requests" in obj:
                         obj["queued_requests"] = 1 if obj["kind"] == "prefill" else 0
                         obj["paused_requests"] = 4 - obj["running_requests"] - obj["queued_requests"]
                     out.append("\t".join((step, ts, json.dumps(obj))) + "\n")
-                open(path, "w").writelines(out)
+                Path(path).write_text("".join(out))
 
         with_held(held)
         v = load(4.0)
@@ -240,7 +237,7 @@ def main():
         check(
             v["pass"] is False and "status" not in v, "and a load that differs fails, with no prefill share to hide in"
         )
-        summ = json.load(open(os.path.join(held, "census_summary.json")))
+        summ = json.loads(Path(held, "census_summary.json").read_text())
         ph = [p["by_client_phase"]["aiperf_profiling"] for p in summ["processes"].values()]
         check(
             all(
@@ -293,7 +290,7 @@ def main():
         # the client's median inter-token latency, where every replay's result has one
         check("itl_median_ms" not in out, "bench_phases: no ITL where a replay's result has none")
         for path, itl in ((r1, 16.5), (r2, 20.5)):
-            last = json.loads(open(path).read().splitlines()[-1])
+            last = json.loads(Path(path).read_text().splitlines()[-1])
             with open(path, "a") as fh:
                 fh.write(json.dumps({**last, "median_itl_ms": itl}) + "\n")
         p = subprocess.run([sys.executable, bp, f"{r1}@1000.0", f"{r2}@1100.0"], capture_output=True, text=True)
@@ -433,18 +430,19 @@ def main():
         )
 
         # a client file with the ITL reaches the check; the fixture's decode steps run several rows a request
-        json.dump(
-            {
-                "phases": {"aiperf_profiling": two},
-                "in_flight_time_weighted": {"aiperf_profiling": 2.0},
-                "itl_median_ms": {"aiperf_profiling": 0.005},
-            },
-            open(f, "w"),
+        Path(f).write_text(
+            json.dumps(
+                {
+                    "phases": {"aiperf_profiling": two},
+                    "in_flight_time_weighted": {"aiperf_profiling": 2.0},
+                    "itl_median_ms": {"aiperf_profiling": 0.005},
+                }
+            )
         )
         ruppell("check", run, "--expect-ranks", "2", "--aiperf", f)
         v = next(
             v
-            for k, v in json.load(open(os.path.join(run, "check.json")))["criteria"].items()
+            for k, v in json.loads(Path(run, "check.json").read_text())["criteria"].items()
             if "inter-token latency" in k
         )
         check(
@@ -455,7 +453,7 @@ def main():
         )
         cad = [
             x["by_client_phase"]["aiperf_profiling"]["token_cadence"]
-            for x in json.load(open(os.path.join(run, "census_summary.json")))["processes"].values()
+            for x in json.loads(Path(run, "census_summary.json").read_text())["processes"].values()
         ]
         check(
             len(cad) == 2 and all(c["steps"] >= 1 and c["median_ns"] == 8200.0 for c in cad),

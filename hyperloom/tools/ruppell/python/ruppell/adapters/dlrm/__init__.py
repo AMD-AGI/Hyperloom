@@ -52,7 +52,6 @@ import hashlib
 import inspect
 import os
 import sys
-import threading
 from typing import Any, Dict, List, Optional
 
 ACTIVE = "active"
@@ -91,7 +90,6 @@ LOOP_FUNCTIONS = (
     "streaming_train_eval_loop",
 )
 
-_lock = threading.Lock()
 _state: Dict[str, Any] = {
     "installed": False,
     "mode": None,
@@ -186,7 +184,7 @@ def _open_train(pipe: Any) -> None:
 
 
 def _scoped(name: str, fn, **attrs):
-    from ruppell import api
+    import ruppell.api as api
 
     sid_box: List[int] = []
 
@@ -222,10 +220,10 @@ def _peel(model: Any) -> Any:
 
 
 def _instrument(model: Any) -> int:
-    from ruppell import torch_hooks
+    from ruppell.torch_hooks import instrument
 
     core = _peel(model)
-    handles = torch_hooks.instrument(core, MODEL)
+    handles = instrument(core, MODEL)
     return len(handles) // 2
 
 
@@ -396,7 +394,7 @@ def patch_utils(mod: Any) -> None:
 
 
 def patch_stu(mod: Any) -> None:
-    from ruppell import api
+    import ruppell.api as api
 
     problems = [
         p

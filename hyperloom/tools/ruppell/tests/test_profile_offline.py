@@ -29,6 +29,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON_DIR = os.path.abspath(os.path.join(HERE, "..", "python"))
@@ -93,7 +94,7 @@ def test_sampled(tmp):
     res = birdeye(run, out=os.path.join(tmp, "be"))
     out = res["out"]
     doc = profile_of(out)
-    meta = json.load(open(os.path.join(out, "birdeye.json")))
+    meta = json.loads(Path(out, "birdeye.json").read_text())
     check(
         doc[formats.KEY] == formats.of("profile.json") == "ruppell.profile/1"
         and os.path.join(out, "profile.json") in res["files"]
@@ -187,7 +188,6 @@ def test_sampled(tmp):
     )
 
     # the requests in flight: the census's own count over the same steps
-    load = db.rank_load(db.connect(run), "d", 0) if False else None
     con = db.connect(run)
     try:
         cat = con.execute("SELECT current_database()").fetchall()[0][0]
@@ -245,7 +245,7 @@ def test_sampled(tmp):
     )
 
     w = profile_of(birdeye(run, out=os.path.join(tmp, "be-window"), window="+0:")["out"])
-    wm = json.load(open(os.path.join(tmp, "be-window", "birdeye.json")))["window"]
+    wm = json.loads(Path(tmp, "be-window", "birdeye.json").read_text())["window"]
     check(
         w["window"]["cut"] is True
         and w["window"]["by"] == "window"
@@ -256,7 +256,7 @@ def test_sampled(tmp):
     )
 
     # the findings, and their absence
-    rules = json.load(open(os.path.join(out, "rules.json")))
+    rules = json.loads(Path(out, "rules.json").read_text())
     check(
         [f["id"] for f in doc["findings"]] == [r["id"] for r in rules["rules"]]
         and all(
@@ -294,7 +294,7 @@ def test_sampled(tmp):
     )
     sc_out = birdeye(run, out=os.path.join(tmp, "be-scope"), scope="layers.*.attn")["out"]
     sc = profile_of(sc_out)
-    sc_meta = json.load(open(os.path.join(sc_out, "birdeye.json")))
+    sc_meta = json.loads(Path(sc_out, "birdeye.json").read_text())
     check(
         sc.get("scope") == sc_meta["scope"]
         and sc["scope"]
@@ -458,7 +458,7 @@ def test_others(tmp, sampled):
             {"phases": {"aiperf_profiling": [0.0, 1e12]}, "in_flight_time_weighted": {"aiperf_profiling": 5.0}}, f
         )
     ruppell("check", sampled, "--expect-ranks", "2", "--aiperf", client)
-    full = json.load(open(os.path.join(sampled, "check.json")))
+    full = json.loads(Path(sampled, "check.json").read_text())
     crit = next(v for v in full["criteria"].values() if v["id"] == "load")
     doc = profile_of(birdeye(sampled, out=os.path.join(tmp, "be-checked"))["out"])
     lc = doc["load"].get("check") or {}

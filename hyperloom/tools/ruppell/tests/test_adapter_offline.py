@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.join(HERE, "..", "python")
@@ -121,7 +122,7 @@ def main():
         assert len(notes) == 1 and "kernel records are switched off" in err, (notes, err)
         import json as _json
 
-        note = _json.load(open(os.path.join(out_dir, notes[0])))
+        note = _json.loads(Path(out_dir, notes[0]).read_text())
         assert note["adapter"] == "vllm" and any("execute_model" in p for p in note["problems"]), note
         del os.environ["RUPPELL_OUT"]
 

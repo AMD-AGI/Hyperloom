@@ -149,7 +149,11 @@ def _run_info(path: str) -> dict:
     run_json = os.path.join(os.path.dirname(path.rstrip("/")), RUN_JSON)
     if not os.path.exists(run_json):
         run_json = os.path.join(path, RUN_JSON)
-    return json.load(open(run_json)) if os.path.exists(run_json) else {}
+    if not os.path.exists(run_json):
+        return {}
+    with open(run_json) as f:
+        info: dict = json.load(f)
+    return info
 
 
 class Proc:

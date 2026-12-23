@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -56,7 +57,7 @@ def raised_messages():
     """(file, line, the longest fixed part) of every `raise Refusal(...)` and `raise MissingDependency(...)`."""
     out = []
     for path in sorted(glob.glob(os.path.join(PYTHON_DIR, "ruppell", "**", "*.py"), recursive=True)):
-        tree = ast.parse(open(path, encoding="utf-8").read())
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
         for n in ast.walk(tree):
             if (
                 isinstance(n, ast.Raise)
@@ -71,7 +72,7 @@ def raised_messages():
 
 
 def main():
-    page = open(os.path.join(REPO, "docs", "refusals.md"), encoding="utf-8").read()
+    page = Path(REPO, "docs", "refusals.md").read_text(encoding="utf-8")
     page = " ".join(page.replace("`", "").split())
     sites = raised_messages()
     check(len(sites) >= 35, f"the refusals are found in the code ({len(sites)} sites)")

@@ -22,6 +22,7 @@ import os
 import sys
 import tempfile
 import types
+from pathlib import Path
 
 from ruppell import api
 
@@ -178,14 +179,14 @@ def main():
         # a program loaded inside them, through a stand-in for Inductor's code cache
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "cprogram.py")
-            open(path, "w").write(PROGRAM)
+            Path(path).write_text(PROGRAM)
 
             class PyCodeCache:
                 @classmethod
                 def load_by_key_path(cls, key, path_):
                     m = types.ModuleType("cprogram")
                     m.__file__ = path_
-                    exec(compile(open(path_).read(), path_, "exec"), m.__dict__)
+                    exec(compile(Path(path_).read_text(), path_, "exec"), m.__dict__)
                     return m
 
             cc = types.SimpleNamespace(PyCodeCache=PyCodeCache)
@@ -198,7 +199,7 @@ def main():
                 len(tables) == 1 and tables[0][3]["sites"][2][0] == "user:jagged_dense_bmm_broadcast_add_kernel",
                 str(tables[0][3]["sites"][:1]),
             )
-            check("the file unchanged", open(path).read() == PROGRAM)
+            check("the file unchanged", Path(path).read_text() == PROGRAM)
             del log[:]
             mod.call([1])
             mod.call([1])
@@ -232,7 +233,7 @@ def main():
             mod.Runner.call = I._wrap_call(boom, 0)
             try:
                 mod.Runner.call(None, [1])
-            except RuntimeError:
+            except RuntimeError:  # boom's own error; the check is of the scopes it leaves
                 pass
             check("a raising call pops its scope", stack == ["net.region_C28", "net.region_C28.region_C30"], str(stack))
 
@@ -357,14 +358,14 @@ def levels_child(spec, then):
     out = {}
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "cprogram.py")
-        open(path, "w").write(PROGRAM)
+        Path(path).write_text(PROGRAM)
 
         class PyCodeCache:
             @classmethod
             def load_by_key_path(cls, key, path_):
                 m = types.ModuleType("cprogram")
                 m.__file__ = path_
-                exec(compile(open(path_).read(), path_, "exec"), m.__dict__)
+                exec(compile(Path(path_).read_text(), path_, "exec"), m.__dict__)
                 return m
 
         inductor = types.ModuleType("torch._inductor")

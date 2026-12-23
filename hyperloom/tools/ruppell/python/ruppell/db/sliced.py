@@ -451,7 +451,7 @@ class RankMerge:
         for g in an.graphs:
             e = self.graphs.get(graph_key(g))
             if e is None:
-                self.graphs[graph_key(g)] = e = {**g, "_queues": set(g.get("replay_queue_ids") or [])}
+                self.graphs[graph_key(g)] = {**g, "_queues": set(g.get("replay_queue_ids") or [])}
                 continue
             for k in GRAPH_SUMS:
                 if k in g:
