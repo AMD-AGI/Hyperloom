@@ -426,6 +426,20 @@ class _Dead:
         return 255
 
 
+@pytest.mark.parametrize("says", ["", "s7-gone-000-p1"])
+def test_a_claim_of_no_job_that_is_waited_for_ends_the_run_with_the_file_to_remove(tmp_path, says):
+    """Nothing would give such a node back: a driver that waited for it would wait for ever."""
+    flow = _flow(_spec(tmp_path, WORK, nodes=["n0"]))
+    claim = steps.nodes_dir(flow) / "n0.claim"
+    steps.write_text(claim, says)
+
+    with pytest.raises(RuntimeError, match=f"{claim} says that {says or 'no job'} holds the node n0"):
+        driver.run(flow, 0, max_loops=20)
+
+    claim.unlink()
+    assert driver.run(flow, POLL) == 0
+
+
 def test_a_node_whose_launches_fail_three_times_in_a_row_is_out_and_its_jobs_run_elsewhere(tmp_path):
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": [f"p{i}" for i in range(1, 9)]}])
     flow, started = _flow(spec), []

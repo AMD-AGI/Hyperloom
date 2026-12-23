@@ -434,6 +434,28 @@ def holder(claim: Path) -> str:
     return claim.read_text(encoding=UTF8).strip()
 
 
+def _held(flow: Flow, k: int) -> dict[str, str]:
+    """The nodes that jobs of block ``k`` hold, each with its job. The claim of a job that is booked is over, and is
+    removed. A node held by any other job, or by none that the claim names, would never be given back, and the drive
+    would wait for it without an end: that is an error."""
+    planned, held = {job["id"] for job in plan_of(flow, k)["jobs"]}, {}
+    for n in flow.spec["nodes"]:
+        f = nodes_dir(flow) / f"{n}.claim"
+        if not f.is_file():
+            continue
+        who = holder(f)
+        if done_file(flow, who).is_file():
+            f.unlink()
+        elif who in planned:
+            held[n] = who
+        else:
+            raise RuntimeError(
+                f"{f} says that {who or 'no job'} holds the node {n}, and no such job is waited for: "
+                "nothing would ever give the node back. Remove the file, then run again"
+            )
+    return held
+
+
 def try_claim(flow: Flow, job: dict) -> str | None:
     """A free node for the job, held by a file until the job has ended: the node the job holds or could take now,
     else ``None``. A claim names its job by the job's id, so a run that reaches the flow's folder by another
@@ -444,6 +466,8 @@ def try_claim(flow: Flow, job: dict) -> str | None:
     (``finish``), which gives the node back to the pool and books the job. A claim whose job is booked (its
     ``done`` file is there) is taken over.
 
+    A claim of a job that is neither booked nor in the plan of this block is an error (:func:`_held`).
+
     A node that is out is not taken. Nor is one where this job's launch failed, while another node that could run
     it has not failed it: the job waits for that one."""
     spec = flow.spec
@@ -453,16 +477,7 @@ def try_claim(flow: Flow, job: dict) -> str | None:
     fails = failures(flow)
     usable = [n for n in spec["nodes"] if fails.get(n, 0) < LAUNCH_TRIES]
     avoid = set(failed_on) if any(n not in failed_on for n in usable) else set()
-    held = {}
-    for n in spec["nodes"]:
-        f = pool / f"{n}.claim"
-        if not f.is_file():
-            continue
-        who = holder(f)
-        if who != me and done_file(flow, who).is_file():
-            f.unlink()
-        else:
-            held[n] = who
+    held = _held(flow, block_of(me))
     mine = [n for n, who in held.items() if who == me]
     if mine:
         return mine[0] if mine[0] in usable else None
