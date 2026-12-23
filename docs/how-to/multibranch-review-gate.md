@@ -27,7 +27,8 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     A rejection stands too: until the map or the dossier is edited, a resume ends with `review_rejected` again.
     Decide on a machine that reads the files at the paths `REVIEW.md` names: from one that does not, the decision
     holds for the files as the session finds them when it first reads it, an edit after the decision included. A
-    map the session makes is reviewed in each run that makes one.
+    review still pending at a resume is asked for anew, with a new `REVIEW.md`, when a file changed since it was
+    asked for. A map the session makes is reviewed in each run that makes one.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps
   the map and ends, for a review offline. A second run then takes the reviewed map and dossier with
   `--agent-directions` and `--agent-dossier`, and passes `--no-review-gate`.

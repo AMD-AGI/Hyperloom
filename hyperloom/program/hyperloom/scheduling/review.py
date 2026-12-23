@@ -67,6 +67,8 @@ DONE = {APPROVE: APPROVED, REJECT: REJECTED}
 EXIT_REFUSED = 2
 ENCODING = "utf-8"
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+#: The key of ``review.json`` for what the map and the dossier were when the review was asked for, by path.
+REQUESTED_DIGESTS = "requested_digests"
 #: The key of ``review.json`` under which the first run that takes a decision keeps what the map and the dossier
 #: were then, by path; ``None`` until a run has.
 READ_DIGESTS = "read_digests"
@@ -170,7 +172,7 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
         "map": _text(shown.map_file),
         "dossier": _text(shown.dossier),
         "made_by": shown.made_by,
-        "requested_digests": digests(shown.map_file, shown.dossier),
+        REQUESTED_DIGESTS: digests(shown.map_file, shown.dossier),
         "changed": [],
         READ_DIGESTS: None,
         DECIDED_DIGESTS: None,
@@ -190,17 +192,21 @@ def load(directory: Path) -> dict[str, Any] | None:
 
 
 def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
-    """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending; or
-    decided, with the map and the dossier as the session read them when it first took the decision, or, not read by
-    any run yet, as they were when the person decided. A decision no run has read, given on a machine that does not
-    read the files, stands for the files as they are. ``None`` when there is none, when it shows something else, or
-    when a file changed since: the review is then asked for again."""
+    """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending, with
+    the map and the dossier as they were when it was asked for, which its page shows; or decided, with them as the
+    session read them when it first took the decision, or, not read by any run yet, as they were when the person
+    decided. A decision no run has read, given on a machine that does not read the files, stands for the files as
+    they are. ``None`` when there is none, when it shows something else, or when a file changed since: the review
+    is then asked for again."""
 
     state = load(directory)
     asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
     if state is None or any(state.get(key) != value for key, value in asked.items()):
         return None
-    held = state.get(DECIDED_DIGESTS) if state.get(READ_DIGESTS) is None else state[READ_DIGESTS]
+    if state.get("status") == PENDING:
+        held = state.get(REQUESTED_DIGESTS)
+    else:
+        held = state.get(DECIDED_DIGESTS) if state.get(READ_DIGESTS) is None else state[READ_DIGESTS]
     return state if held is None or held == digests(shown.map_file, shown.dossier) else None
 
 
@@ -247,7 +253,7 @@ def _changed(state: Mapping[str, Any]) -> list[str]:
     """The files of the review ``state`` whose digest is not what it was when the review was asked for."""
 
     map_file, dossier = _path(state.get("map")), _path(state.get("dossier"))
-    before, after = state.get("requested_digests") or {}, digests(map_file, dossier)
+    before, after = state.get(REQUESTED_DIGESTS) or {}, digests(map_file, dossier)
     return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
 

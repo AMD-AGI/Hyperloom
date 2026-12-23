@@ -277,3 +277,13 @@ def test_a_decision_from_a_machine_that_does_not_read_the_files_stands_for_them_
     map_file.write_text(json.dumps({"directions": []}))
 
     assert standing(directory, shown) == load(directory)
+
+
+def test_a_pending_review_does_not_stand_once_a_file_its_page_shows_changed(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+
+    map_file.write_text(json.dumps({"directions": []}))
+
+    assert standing(directory, shown) is None
