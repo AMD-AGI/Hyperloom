@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,15 @@ from hyperloom.scheduling.resumption import PersistedRun, resumable_run
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_PAGE, REVIEW_REJECTED, REVIEW_REQUESTED
 from hyperloom.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom.tests.test_sign_of_life import _kill, _reviewing_a_given_map
-from hyperloom.tests.test_skeleton import Stage, _decide, _decisions, _resumed, _review_steps, _signalling
+from hyperloom.tests.test_skeleton import (
+    Stage,
+    _decide,
+    _decisions,
+    _resumed,
+    _review_steps,
+    _signalling,
+    _two_component_agents_reviewed,
+)
 
 
 async def _stopped_after_its_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Stage, PersistedRun]:
@@ -126,3 +136,25 @@ async def test_a_map_replaced_under_a_pending_review_is_asked_about_with_a_page_
     assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_REQUESTED, REVIEW_APPROVED]
     page = (stage.layout.review / REVIEW_PAGE).read_text()
     assert "`m-new`" in page and "`m-gemm`" not in page
+
+
+async def test_a_mapping_branch_asks_for_its_own_review_in_every_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
+
+    async def approved_then_stopped() -> None:
+        await _decide(stage, True)
+        await stage.time.sleep(60.0)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    stopped, _ = await asyncio.gather(stage.run(), approved_then_stopped())
+    assert stopped.stop_reason is SessionStopReason.SIGNAL
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+
+    resumed = _resumed(stage, persisted.settings)
+    resumed.dossier_pass = stage.dossier_pass  # it hands back the same map and dossier, unchanged
+    outcome, _ = await asyncio.gather(resumed.resume(persisted.ended), _approve_once_pending(resumed))
+
+    assert outcome.stop_reason in COMPLETED_REASONS and outcome.exit_code == 0
+    assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_APPROVED, REVIEW_REQUESTED, REVIEW_APPROVED]
