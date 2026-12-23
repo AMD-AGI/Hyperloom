@@ -8,6 +8,7 @@ cancelled has not ended, so the next driver awaits it again."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import json
 import types
@@ -76,6 +77,24 @@ async def test_an_entry_that_raised_or_was_cancelled_has_not_ended_and_the_next_
 
     assert ran == [first, first, second] and not (first / awaited.ERROR).exists()
     assert steps.latest_state(flow)[1]["jobs"][0]["cut"] == 1
+
+
+async def test_an_entry_s_error_goes_on_also_when_it_cannot_be_kept(tmp_path, monkeypatch, caplog):
+    write = steps.write_shared_bytes
+
+    def refused(path: Path, data: bytes, **how: object) -> None:
+        if path.name == awaited.ERROR:
+            raise OSError(errno.ENOSPC, "no space left", str(path))
+        write(path, data, **how)
+
+    async def entry(out: Path) -> None:
+        raise KeyError("what the entry could not find")
+
+    monkeypatch.setattr(steps, "write_shared_bytes", refused)
+    with pytest.raises(KeyError, match="what the entry could not find"):
+        await _drive(_flow(tmp_path), entry)
+
+    assert "could not be kept" in caplog.text and "no space left" in caplog.text
 
 
 async def test_a_job_whose_driver_was_killed_as_it_launched_it_is_awaited_by_the_next_driver(tmp_path, monkeypatch):

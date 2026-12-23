@@ -19,8 +19,8 @@ launch line leaves there: the job's ``rc`` once it has ended.
 - **The jobs run one at a time, in the caller's task,** in the order the passes launched them. So an entry that is
   cancelled, or that raises, is cancelled or raises in the caller as if the caller had awaited it directly.
 - **An entry that is cancelled, or that raises,** has not ended, and leaves no ``rc``. One that raised leaves
-  the error with its traceback in its folder (``error.txt``); the error then goes on to the caller, and the drive
-  is over.
+  the error with its traceback in its folder (``error.txt``) where that can be written; the error then goes on to
+  the caller, and the drive is over.
 - **A job that has not ended is pending again** when a driver next starts on the flow: it is awaited again
   (``steps.cut``). An entry that means to fail returns an exit code that is not 0.
 - **An entry that returns 75** handed itself over, as any job may: the runner launches it again, or ends the
@@ -33,12 +33,15 @@ A caller that holds the workdir by a rule of its own takes no lock of the driver
 from __future__ import annotations
 
 import asyncio
+import logging
 import shlex
 import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
 from hyperloom.workflow import steps
+
+logger = logging.getLogger(__name__)
 
 #: The first word of the command of a job the caller awaits.
 WORD = "awaited"
@@ -111,7 +114,11 @@ class Awaited:
         try:
             code = int(await self._entries[kind](out) or 0)
         except Exception:
-            steps.write_text(out / ERROR, traceback.format_exc())
+            told = traceback.format_exc()
+            try:
+                steps.write_text(out / ERROR, told)
+            except OSError:  # the entry's own error is the one that goes on
+                logger.warning("the error of the job in %s could not be kept there", out, exc_info=True)
             raise
         _leave_rc(out, code)
 
