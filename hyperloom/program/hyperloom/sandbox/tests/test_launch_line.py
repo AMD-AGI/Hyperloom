@@ -4,6 +4,7 @@
 """A node's sandbox against launch lines that run on this host: one that starts from an empty environment, as a line
 that crosses to another machine does, and ones that never reach a node."""
 
+import base64
 import os
 import re
 import time
@@ -377,6 +378,9 @@ UNNAMED = {
     "a header": f"Authorization: Basic {FAKE}",
     "headers": f"X-Team: a team\nx-api-key: {FAKE}",
     "a bearer": f"Bearer {FAKE}",
+    "a token with its scheme": f"token sk-{FAKE}",
+    "a database's address": f"host=db.example user=user password={FAKE}",
+    "an environment file": f"SETTING=1\nAPI_KEY={FAKE}",
     "a private key": "-----BEGIN " + f"PRIVATE KEY-----\n{FAKE}\n-----END " + "PRIVATE KEY-----",
     "a document": f'{{"headers": {{"Authorization": "Bearer {FAKE}"}}}}',
     "a query": f"https://gateway.example/v1?api_key={FAKE}",
@@ -405,6 +409,9 @@ PLAIN = (
     "/opt/sk-learn-models/bin:/usr/bin",
     "vllm:0.1@sha256:0000",
     "registry.example:5000/vllm:0.1@sha256:0000",
+    "basic configuration",
+    "token --max-token 5",
+    "host=db.example port=5432",
     "bin:/opt/python@3/bin",
     "https://host.example:8443/@scope/package?to=a@b.example",
     "internal=https://packages.example/simple",
@@ -597,3 +604,9 @@ def test_a_command_s_variables_reach_it_whatever_they_are_called(tmp_path):
     )
 
     assert done.stdout == "a b c\n0\n", "nor is a variable of the wrapper's added to them"
+
+
+def test_a_login_in_http_s_basic_scheme_is_told_from_a_word_after_basic():
+    login = base64.b64encode(f"user:{FAKE}".encode()).decode()
+
+    assert held_on_node("SETTING", f"Basic {login}") and not held_on_node("SETTING", "basic abcdefgh")

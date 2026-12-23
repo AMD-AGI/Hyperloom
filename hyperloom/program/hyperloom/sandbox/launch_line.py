@@ -28,10 +28,11 @@ nodes (:attr:`LaunchLineSandbox.client_env`).
 What says which machine this one is, and which image it runs (:data:`OF_THIS_MACHINE`), is not given to the client at
 all, named or not: a node that was handed it would answer with it in its own place.
 
-What no rule can tell for a credential does cross: a value of no known form under a name that says nothing, a token
-before a host with no scheme, which reads as a login name does, a secret a JSON document keeps under a key alone, and
-whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its credentials
-in variables named as such.
+What no rule can tell for a credential does cross. Of a variable whose name says nothing: a value of no known form; a
+token before a host with no scheme, which reads as a login name does; a secret that a JSON document keeps under a key
+alone; and text of several words that may be a command, such as an option and its value. And whatever a command says
+in its own text, which is sent as it is, or it could not run. Give a command its credentials in variables named as
+such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
 What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
@@ -120,8 +121,11 @@ _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*$")
 _SCHEME_LONGEST = 32
 #: One header, by its name.
 _HEADER_RE = re.compile(r"[ \t]*([A-Za-z][\w-]*):[ \t]+\S.*")
+#: One setting of several, as a database's address or an environment file gives them.
+_SETTING_RE = re.compile(r"[A-Za-z_][\w.-]*=\S*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
-_TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|bearer\s|-----BEGIN )")
+_TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|(?:bearer|basic|token)\s+\S+\s*$|-----BEGIN )")
+_BASIC_RE = re.compile(r"(?i)\s*basic\s+(\S+)\s*")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
@@ -138,11 +142,13 @@ def held_on_node(name: str, value: str = "") -> bool:
 
 
 def _is_one_value(value: str) -> bool:
-    """Whether ``value`` is one word, a token or a key, or nothing but addresses, headers or a JSON document, and not
-    text of several words, which may be a command."""
+    """Whether ``value`` is one word, a token or a key, or nothing but addresses, settings, headers or a JSON document,
+    and not text of several words, which may be a command."""
 
     words = value.split()
-    if len(words) == 1 or _TOKEN_OR_KEY_RE.match(value) or all("://" in word for word in words):
+    if len(words) == 1 or _TOKEN_OR_KEY_RE.match(value):
+        return True
+    if all("://" in word or _SETTING_RE.fullmatch(word) for word in words):
         return True
     return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _is_document(value)
 
@@ -150,6 +156,18 @@ def _is_one_value(value: str) -> bool:
 def _is_document(value: str) -> bool:
     try:
         return isinstance(json.loads(value), (dict, list))
+    except ValueError:
+        return False
+
+
+def _is_basic(value: str) -> bool:
+    """Whether ``value`` is a user and password as HTTP's basic scheme gives them, and not only a word after "basic"."""
+
+    given = _BASIC_RE.fullmatch(value)
+    if given is None:
+        return False
+    try:
+        return b":" in base64.b64decode(given[1], validate=True)
     except ValueError:
         return False
 
@@ -170,7 +188,7 @@ def _says_credential(text: str) -> bool:
     words = text.split()
     if len(words) == 1 and words[0].startswith("/") and "://" not in text:
         return False
-    if any(map(url_signs_in, _addresses(text))) or any(map(_LOGIN_RE.search, words)):
+    if _is_basic(text) or any(map(url_signs_in, _addresses(text))) or any(map(_LOGIN_RE.search, words)):
         return True
     headers = filter(None, map(_HEADER_RE.fullmatch, text.splitlines()))
     return any(is_credential_env_name(header[1]) for header in headers) or redact_secret_values(text) != text
