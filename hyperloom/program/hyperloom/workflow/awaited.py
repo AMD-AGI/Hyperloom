@@ -62,9 +62,6 @@ class _Noted:
     """The handle of a noted job: its launch is over once its ``rc`` is there."""
 
     pid = None
-    #: The job runs in the driver's own process: the launch record says so, and a job cut with its driver is
-    #: pending again for the next one.
-    awaited = True
 
     def __init__(self, out: Path) -> None:
         self._rc = out / RC
@@ -75,6 +72,10 @@ class _Noted:
 
 class Awaited:
     """A ``spawn_fn`` for jobs the caller awaits itself, by their kind, and the loop that awaits them (``drive``)."""
+
+    #: Its jobs run in the driver's own process: the launch record says so from the first, and a job cut with its
+    #: driver is pending again for the next one.
+    awaited = True
 
     def __init__(self, entries: Mapping[str, Entry], poll: float = steps.POLL_S) -> None:
         self._entries = dict(entries)

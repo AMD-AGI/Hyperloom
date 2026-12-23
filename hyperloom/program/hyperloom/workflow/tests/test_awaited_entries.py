@@ -78,6 +78,31 @@ async def test_an_entry_that_raised_or_was_cancelled_has_not_ended_and_the_next_
     assert steps.latest_state(flow)[1]["jobs"][0]["cut"] == 1
 
 
+async def test_a_job_whose_driver_was_killed_as_it_launched_it_is_awaited_by_the_next_driver(tmp_path, monkeypatch):
+    """The launch record is written before the launch, and says from the first that the job runs in the driver's own
+    process. Without that word the next driver takes the job for a launch that was lost, and books it failed."""
+
+    class Killed(awaited.Awaited):
+        def __call__(self, spec, node, command):
+            raise KeyboardInterrupt
+
+    flow, ran = _flow(tmp_path), []
+
+    async def entry(out: Path) -> None:
+        ran.append(out)
+
+    with pytest.raises(KeyboardInterrupt):
+        driver.more(driver.passes(flow, Killed({WORK: entry})))
+    first, second = _folders(flow)
+    assert (first / steps.STARTED).is_file() and not (second / steps.STARTED).exists()
+
+    monkeypatch.setattr(steps, "LAUNCH_GRACE_S", -1.0)  # as if the next driver came long after
+    assert await _drive(flow, entry) == 0
+
+    assert ran == [first, second]
+    assert [job["state"] for job in steps.latest_state(flow)[1]["jobs"]] == ["ended", "ended"]
+
+
 def test_a_command_that_names_no_entry_is_refused(tmp_path):
     jobs = awaited.Awaited({WORK: lambda out: asyncio.sleep(0)})
     with pytest.raises(ValueError, match="no job to await"):

@@ -490,14 +490,13 @@ def launch(flow: Flow, job: dict, state: dict, spawn_fn=None) -> tuple[dict, obj
         "started_s": time.time(),
         "command": p.command_of(spec, state, job),
     }
+    if getattr(spawn_fn, "awaited", False):  # it runs in this driver's own process, and is cut when the driver ends
+        rec["awaited"] = True
     write(started, rec)  # before the launch: a job is never launched twice
     handle = (spawn_fn or spawn)(spec, node, rec["command"])
     pid = pid_of(handle)
     if pid is not None:
         rec = {**rec, "pid": pid}
-        write(started, rec)
-    if getattr(handle, "awaited", False):  # it runs in this driver's own process, and is cut when the driver ends
-        rec = {**rec, "awaited": True}
         write(started, rec)
     return rec, handle
 
