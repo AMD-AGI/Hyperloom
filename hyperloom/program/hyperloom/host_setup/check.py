@@ -15,6 +15,7 @@ import sys
 
 from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common import kfd_topology
+from hyperloom.host_setup import parse_host_args
 
 
 #: Command-line fragments that identify a leftover session or serving
@@ -138,7 +139,7 @@ def run_checks(argv: list[str] | None = None) -> int:
     """Run launcher preflight checks and return a process exit code."""
     parser = argparse.ArgumentParser(prog="hyperloom check", description=__doc__)
     parser.add_argument("model_path", help="Model directory to optimize.")
-    args = parser.parse_args(argv)
+    args = parse_host_args(parser, argv)
 
     model_path = pathlib.Path(args.model_path)
     ok = True
