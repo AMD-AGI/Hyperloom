@@ -32,8 +32,9 @@ before a host with no scheme, which reads as a login name does, a secret a JSON 
 whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its credentials
 in variables named as such.
 
-The node's own shell answers with the command's exit code on a line of its own after the command's standard error. A
-call that brings no such line did not reach the node, or lost it: it raises
+The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
+What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
+command fails. A call that brings no such line did not reach the node, or lost it: it raises
 :class:`~hyperloom.sandbox.socket.SandboxUnavailable`, and :class:`~hyperloom.sandbox.socket.SandboxGone` once no call
 has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`. A node that is gone may come back, and what ran
 there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
@@ -258,8 +259,8 @@ class LaunchLineSandbox:
         except OSError as error:
             raise self._unreached(f"the launch line did not start: {error}") from error
         stderr, marked, tail = done.stderr.rpartition(f"\n{_EXIT_MARK} ")
-        code = tail.strip()
-        if not marked or not code.isdigit():
+        code, whole, _ = tail.partition("\n")
+        if not (marked and whole and code.isdigit()):
             said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
             raise self._unreached(f"the launch line exited {done.returncode} and said: {said[0][:300]}")
         self._failing_since, self._gone_said = None, False

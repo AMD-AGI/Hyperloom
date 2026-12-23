@@ -508,3 +508,38 @@ def test_a_client_is_never_given_what_says_which_machine_and_image_this_one_is_e
 
     assert set(said) == {"NODE_NAME", "HYPERLOOM_ACTIVE_IMAGE_REF", "HYPERLOOM_ACTIVE_IMAGE_DIGEST"}
     assert client_environment({**said, "PATH": "/bin"}, tuple(said)) == {"PATH": "/bin"}
+
+
+#: What a client says of its own once the command it started has failed, after everything the node's shell said.
+AFTERWARDS = {
+    "a scheduler's step": "error: node-b: task 0: Exited with exit code",
+    "a container's exec": "command terminated with exit code",
+}
+
+
+@pytest.mark.parametrize("said", AFTERWARDS.values(), ids=AFTERWARDS)
+def test_a_client_that_adds_a_line_when_a_command_fails_has_still_reached_the_node(tmp_path, said):
+    """A command that failed is no node that was not reached, which after a while is a node that is gone."""
+    adds = f'"$@"; code=$?; [ $code = 0 ] || echo "{said} $code" >&2; exit $code'
+    node = _node(("bash", "-c", adds, "line", *LINE))
+
+    done = node.run("echo out; echo err >&2; exit 7")
+
+    assert (done.exit_code, done.stdout, done.stderr) == (7, "out\n", "err\n")
+    with pytest.raises(FileNotFoundError):
+        node.read_file(str(tmp_path / "absent"))
+    refused = node.run("true", settings=RunSettings(envs={"HF_TOKEN": "home-token"}))
+    assert refused.exit_code == NOT_HELD_EXIT and f"{NOT_HELD}: HF_TOKEN (" in refused.stderr
+
+
+def test_what_a_child_the_command_left_says_later_does_not_hide_how_the_command_ended():
+    done = _node().run("(sleep 0.3; echo late >&2) & echo err >&2; exit 3")
+
+    assert (done.exit_code, done.stderr) == (3, "err\n")
+
+
+def test_an_exit_code_that_was_cut_is_not_taken_for_a_shorter_one():
+    cuts = """{ "$@" 2>&1 >/dev/null; } | head -c -2 >&2"""
+
+    with pytest.raises(SandboxUnavailable):
+        _node(("bash", "-c", cuts, "line", *LINE)).run("exit 77")
