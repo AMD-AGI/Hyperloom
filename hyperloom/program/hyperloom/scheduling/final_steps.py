@@ -149,9 +149,12 @@ class FinalRecords:
 
 def _write(path: Path, document: Mapping[str, Any]) -> None:
     """Write a record whole, as a file of the session's: a later leg, maybe another account of the group, reads it
-    and writes beside it."""
+    and writes beside it. One that cannot be written is said at WARNING and left out: FINAL has the result."""
 
-    atomic_write_json(path, document, options=shared_options(document))
+    try:
+        atomic_write_json(path, document, options=shared_options(document))
+    except OSError as exc:
+        logger.warning("FINAL goes on without the record %s: it cannot be written (%s)", path, exc)
 
 
 __all__ = [

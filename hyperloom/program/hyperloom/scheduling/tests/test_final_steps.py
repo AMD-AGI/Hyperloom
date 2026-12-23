@@ -257,6 +257,21 @@ async def test_a_record_that_cannot_be_read_runs_its_step_again(
     assert choice.chosen is not None and "its record cannot be read" in caplog.text
 
 
+async def test_records_that_cannot_be_written_do_not_end_final(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FINAL has each step's result, and its choice, whether or not it could keep them."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    _final(bench).mkdir()
+    (_final(bench) / CHECKS_DIR).write_text("no directory can be made here")
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert choice.chosen is not None
+    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
+
+
 async def test_a_selector_without_records_validates_as_it_did(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
 
