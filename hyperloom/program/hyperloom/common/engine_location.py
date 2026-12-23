@@ -11,7 +11,6 @@ wheel carries no engine: there the variable is the one way.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from pathlib import Path
 
 from hyperloom_common.checkout import checkout_of
@@ -30,11 +29,10 @@ class EngineNotFound(Exception):
     """No engine is here; the message says where one is looked for."""
 
 
-def engine_root(environ: Mapping[str, str] | None = None) -> Path:
+def engine_root() -> Path:
     """The engine's folder; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
     variable unset, when this package is in no clone that holds the engine in its folder ``hyperloom/campaign``."""
-    environ = os.environ if environ is None else environ
-    given = environ.get(ENV_ENGINE_ROOT, "").strip()
+    given = os.environ.get(ENV_ENGINE_ROOT, "").strip()
     if given:
         named = Path(given).expanduser()
         if not is_engine(named):
@@ -58,13 +56,13 @@ def is_engine(root: Path) -> bool:
     return all((root / marker).is_file() for marker in ENGINE_MARKERS)
 
 
-def agent_source(source: str, environ: Mapping[str, str] | None = None) -> str:
+def agent_source(source: str) -> str:
     """Where an agent given as ``source`` is taken from: the engine's checkout for the word :data:`ENGINE_WORD`, and
     any other source as it is given. Raises :class:`EngineNotFound` for the word when no engine is here.
 
     A session keeps the word, not the path it stands for: the path is this machine's, and the session may be carried
     on from another checkout of the same commit."""
-    return str(engine_root(environ)) if source == ENGINE_WORD else source
+    return str(engine_root()) if source == ENGINE_WORD else source
 
 
 __all__ = [
