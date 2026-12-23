@@ -88,7 +88,8 @@ class DossierStart:
 @dataclass(frozen=True)
 class DossierOutcome:
     """How the pass ended: ``map``, the directions it set, and ``dossier``, the dossier it wrote, each ``None`` without;
-    ``reason``, :data:`~hyperloom.specialist.component_agent.MAPPED` when it set its map, else why not."""
+    ``reason``, :data:`~hyperloom.specialist.component_agent.MAPPED` when it set its map, followed by how the pass ended
+    when its map had not started by then, else why it set none."""
 
     map: Path | None
     dossier: Path | None
@@ -183,7 +184,9 @@ async def run_dossier_pass(start: DossierStart, setup: DossierSetup) -> DossierO
 
 
 async def _ended(ready: ReadyAgent, start: DossierStart, setup: DossierSetup) -> DossierOutcome:
-    """Wait for the pass to end, until a little past its deadline, and read how it did."""
+    """Wait for the pass to end, until a little past its deadline, and read how it did. A pass that set its map and
+    ended, or was stopped, before the step of its run that starts the map has made its map: the agent says where it
+    is (``set_map``)."""
 
     process, checkout = ready.process, ready.source_dir
     while process.returncode is None and setup.clock() < start.deadline + EXIT_GRACE_SECONDS:
@@ -191,10 +194,15 @@ async def _ended(ready: ReadyAgent, start: DossierStart, setup: DossierSetup) ->
     session = checkout / DOSSIER_PASS.session_dir
     agent = agent_of(checkout)
     dossier = agent.pass_dossier(checkout, session)
-    if process.returncode is None:
-        return DossierOutcome(None, dossier, "it set no map by its deadline and was stopped")
     if process.returncode == 0 and mapped(session):
         return DossierOutcome(session / agent.map_file, dossier, MAPPED)
+    waiting = agent.set_map(session) if agent.set_map is not None and process.returncode in (None, 0) else None
+    if waiting is not None:
+        how = "was stopped at its deadline" if process.returncode is None else "ended"
+        log.info("the dossier pass of %s %s before the map it set had started: it is %s", setup.holder, how, waiting)
+        return DossierOutcome(waiting, dossier, f"{MAPPED}: the map it set had not started when it {how}")
+    if process.returncode is None:
+        return DossierOutcome(None, dossier, "it set no map by its deadline and was stopped")
     if process.returncode == EXIT_REFUSED:
         why = refused_reasons(checkout / ready.manifest.snapshots_refused) or tail(await process.output())
         return DossierOutcome(None, None, f"it refused its config: {why}")
