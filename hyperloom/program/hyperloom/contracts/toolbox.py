@@ -284,15 +284,14 @@ class TestProgress:
 @dataclass(frozen=True)
 class MeasurementCapacity:
     """How many cards the toolbox can still measure on. The scheduler stops a session when ``usable_cards`` falls below
-    the cards one test needs (``scheduling.events.no_measurement_cards``), and bounds how many tests run at once by
-    ``measurement_cards`` (``scheduling.widening``).
+    the cards one test needs (``scheduling.events.no_measurement_cards``).
 
     ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards that are lost for
-    good (a card whose holder processes were not provably gone is never leased again). ``known`` is ``False`` for
+    good (those whose holder processes the toolbox no longer expects to go). ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
     ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are
-    released.
+    released, and those withheld until the processes an ended sandbox left on them are gone.
     """
 
     total_cards: int
@@ -308,7 +307,7 @@ class MeasurementCapacity:
 
     @property
     def measurement_cards(self) -> int:
-        """The usable cards tests can run on, busy ones included: those no lease holds."""
+        """The usable cards tests can run on, busy ones included: those not in ``leased_cards``."""
         return self.usable_cards - self.leased_cards
 
     @classmethod

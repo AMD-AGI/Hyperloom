@@ -66,12 +66,24 @@ from hyperloom.sandbox.templates import RESERVED_ENV_NAMES, LocalTemplate
 
 log = logging.getLogger(__name__)
 
-__all__ = ["CARD_RELEASE_WAIT_SEC", "LocalSandboxProvider", "LocalTemplate", "ProcessUsers", "RunnerPlan"]
+__all__ = [
+    "CARD_RELEASE_WAIT_SEC",
+    "WITHHELD_CARDS_SEC",
+    "LocalSandboxProvider",
+    "LocalTemplate",
+    "ProcessUsers",
+    "RunnerPlan",
+]
 
 #: How long the cards of a sandbox that ended are read again while the kernel still lists memory on them before they go
 #: back to the pool all the same: a torn-down server's ranks kept their cards for about 25 s after the reap, and the
 #: inference suite gives a server it stopped as long.
 CARD_RELEASE_WAIT_SEC = 60.0
+#: How long the withheld cards of a sandbox whose reap named processes it left are not counted lost. A server's ranks
+#: the reap left were zombie leaders whose threads the driver was still tearing down, gone each time at the next look,
+#: at most three minutes later; the local toolbox looks on every tick (``hyperloom.toolbox.toolbox.TICK_SECONDS``),
+#: which this must well exceed. A sandbox still not gone after this long is taken to stay.
+WITHHELD_CARDS_SEC = 600.0
 _RELEASE_STEP_SEC = 1.0
 _GIB = 1 << 30
 
@@ -90,10 +102,17 @@ class ProcessUsers:
 
 @dataclass(frozen=True)
 class _Withheld:
-    """The cards of an ended sandbox its reap could not confirm empty, and what that reap left."""
+    """The cards of an ended sandbox its reap could not confirm empty, what that reap left, and when it ended
+    (``time.monotonic``)."""
 
     cards: tuple[int, ...]
     leftovers: Leftovers
+    since: float
+
+    def expected_back(self, now: float) -> bool:
+        """Whether the cards are still counted on: the reap named every process it left, and they have had less than
+        :data:`WITHHELD_CARDS_SEC` to go."""
+        return not self.leftovers.unseen and now - self.since < WITHHELD_CARDS_SEC
 
 
 @dataclass(frozen=True)
@@ -386,7 +405,7 @@ class LocalSandboxProvider:
             cards = self._cards.pop(sandbox.sandbox_id, ())
             if not reaped:
                 self.quarantined.update(cards)
-                self._withheld[sandbox.sandbox_id] = _Withheld(cards, sandbox.leftovers)
+                self._withheld[sandbox.sandbox_id] = _Withheld(cards, sandbox.leftovers, time.monotonic())
         if reaped:
             self._return_cards(sandbox.sandbox_id, cards)
 
@@ -446,6 +465,16 @@ class LocalSandboxProvider:
     def _give_back(self, cards: tuple[int, ...]) -> None:
         if cards:
             self.pool.release(cards)
+
+    def lost_cards(self) -> frozenset[int]:
+        """The cards out of the pool that are not counted on to come back: ``quarantined`` less the withheld cards of each
+        ended sandbox whose reap named every process it left, for :data:`WITHHELD_CARDS_SEC` after it ended. Those
+        processes were sent SIGKILL and are on their way out. A closing provider counts on none."""
+        now = time.monotonic()
+        with self._cond:
+            withheld = () if self._closing.is_set() else self._withheld.values()
+            expected = {card for held in withheld if held.expected_back(now) for card in held.cards}
+            return frozenset(self.quarantined - expected)
 
     def release_freed_cards(self) -> tuple[int, ...]:
         """Give back the withheld cards of every ended sandbox nothing of which runs any more; return them. They are
