@@ -35,7 +35,7 @@ import secrets
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -629,6 +629,49 @@ def copy_shared_file(source: Path, path: Path, *, mode: int = SHARED_FILE_MODE) 
         shutil.copyfileobj(content, handle)
 
 
+def copy_shared_tree(tree: Path, target: Path, *, skipped: Collection[str] = ()) -> None:
+    """Copy what the directory ``tree`` holds into the directory ``target``, made when it is missing, but the entries
+    named in ``skipped``: each directory by :func:`make_shared_dirs`, each file by :func:`copy_shared_file` with its mode
+    plus group write. A link in ``tree`` is copied as the link, one to nothing too, so that nothing outside ``tree`` is
+    copied.
+
+    Raises:
+        OSError: What could not be read or written, ``shutil.SpecialFileError`` for an entry that is no file, directory
+            or link. What was copied by then stays.
+    """
+    make_shared_dirs(target)
+    # Not following links, the walk lists a link to a directory among the directories, and does not go into it.
+    for directory, subdirectories, files in os.walk(tree, onerror=_raise):
+        subdirectories[:] = [name for name in subdirectories if name not in skipped]
+        for name in (*subdirectories, *(name for name in files if name not in skipped)):
+            _copy_entry(Path(directory) / name, target / Path(directory).relative_to(tree) / name)
+
+
+def _copy_entry(source: Path, target: Path) -> None:
+    """Copy the entry ``source`` of a tree to ``target``, a directory as a new empty one."""
+    mode = os.lstat(source).st_mode
+    if stat.S_ISDIR(mode):
+        make_shared_dirs(target)
+    elif stat.S_ISLNK(mode):
+        _copy_link(source, target)
+    elif stat.S_ISREG(mode):
+        copy_shared_file(source, target, mode=mode & 0o777 | stat.S_IWGRP)
+    else:
+        raise shutil.SpecialFileError(f"{source} is not a file, directory or link")
+
+
+def _copy_link(source: Path, target: Path) -> None:
+    """Make a link to what ``source`` links to at ``target``, replacing what is there by rename."""
+    with shared_parent(target) as (directory, name, _shared):
+        made = f".{name}.{os.getpid()}.link"
+        os.symlink(os.readlink(source), made, dir_fd=directory)
+        os.replace(made, name, src_dir_fd=directory, dst_dir_fd=directory)
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def write_shared_text(path: Path, text: str, *, mode: int = SHARED_FILE_MODE) -> None:
     """:func:`write_shared_bytes` of ``text`` as UTF-8."""
     write_shared_bytes(path, text.encode("utf-8"), mode=mode)
@@ -685,6 +728,7 @@ __all__ = [
     "Flush",
     "child_umask",
     "copy_shared_file",
+    "copy_shared_tree",
     "create_shared_file",
     "current_umask",
     "directory_is_shared",

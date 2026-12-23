@@ -14,13 +14,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from hyperloom.repo.isolated_git import blank_driver_programs, trusting
-from hyperloom.specialist.component_agent import ENCODING
+from hyperloom.specialist.component_agent import ENCODING, MB_DIR
 from hyperloom_common.git_safety import git_argv, git_env
-from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs, write_shared_text
+from hyperloom_common.shared_storage import copy_shared_tree, make_shared_dirs, write_shared_text
 
 #: The file of a dossier pass's map, in its session.
 MAP_FILE = "directions.json"
@@ -35,6 +36,9 @@ DOSSIER_INDEX = "README.md"
 #: Where its agent writes a dossier when it works from its session: under :data:`DOSSIER_DIR` there, or under this.
 #: Which of the two is the agent's own choice, so a dossier is looked for in both.
 SESSION_DOSSIER_DIRS = (DOSSIER_DIR, "dossier")
+#: Where a dossier is copied before it gets its name in the checkout: outside :data:`DOSSIER_DIR`, where a copy cut short
+#: would pass for a dossier.
+_COPYING = f"{MB_DIR}/dossier-copying"
 #: How long a git command in an agent's checkout or workspace may take: it reads the index or one object.
 _GIT_TIMEOUT_S = 60.0
 
@@ -53,16 +57,20 @@ def carry_dossier(checkout: Path, dossier: Path, name: str = "") -> None:
     ``name``, the directory Arbor looks the branch's dossier up in (:func:`directory_name`), or under its own name
     without one: a branch run on a share of the pass's map has no bootstrap round to write its own. The agent that
     wrote it named its directory as it chose, and under that name Arbor tells the branch's agent no dossier is there
-    yet. One already there stays."""
+    yet. One already there stays: it is whole, since a copy gets that name only once it is made. A link in the dossier is
+    copied as the link."""
 
     target = checkout / DOSSIER_DIR / (name or dossier.name)
     if not dossier.is_dir() or target.exists():
         return
-    for directory, _subdirectories, files in os.walk(dossier, followlinks=True):
-        made = target / Path(directory).relative_to(dossier)
-        make_shared_dirs(made)
-        for name in files:
-            copy_shared_file(Path(directory) / name, made / name)
+    copying = checkout / _COPYING
+    shutil.rmtree(copying, ignore_errors=True)  # what a start that was killed left
+    try:
+        copy_shared_tree(dossier, copying)
+        make_shared_dirs(target.parent)
+        os.rename(copying, target)
+    finally:
+        shutil.rmtree(copying, ignore_errors=True)
 
 
 def dossier_notes(checkout: Path, dossier: str | None) -> tuple[str, ...]:

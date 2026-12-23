@@ -43,7 +43,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -56,7 +55,7 @@ from hyperloom.sandbox.socket import SandboxError
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.shared_storage import (
     child_umask,
-    copy_shared_file,
+    copy_shared_tree,
     make_shared_dirs,
     parent_is_shared,
     shared_parent,
@@ -472,38 +471,7 @@ def _copy_tree(tree: Path, checkout: Path) -> None:
     if not shared:
         shutil.copytree(tree, checkout, ignore=shutil.ignore_patterns(*_NOT_COPIED), dirs_exist_ok=True)
         return
-    # Not following links, the walk lists a link to a directory among the directories, and does not go into it.
-    for directory, subdirectories, files in os.walk(tree, onerror=_raise):
-        subdirectories[:] = [name for name in subdirectories if name not in _NOT_COPIED]
-        for name in (*subdirectories, *(name for name in files if name not in _NOT_COPIED)):
-            _copy_entry(Path(directory) / name, checkout / Path(directory).relative_to(tree) / name)
-
-
-def _copy_entry(source: Path, target: Path) -> None:
-    """Copy the entry ``source`` of a source tree to ``target``, a directory as a new empty one."""
-
-    mode = os.lstat(source).st_mode
-    if stat.S_ISDIR(mode):
-        make_shared_dirs(target)
-    elif stat.S_ISLNK(mode):
-        _copy_link(source, target)
-    elif stat.S_ISREG(mode):
-        copy_shared_file(source, target, mode=mode & 0o777 | stat.S_IWGRP)
-    else:
-        raise shutil.SpecialFileError(f"{source} is not a file, directory or link")
-
-
-def _copy_link(source: Path, target: Path) -> None:
-    """Make a link to what ``source`` links to at ``target``, replacing what an earlier attempt left there by rename."""
-
-    with shared_parent(target) as (directory, name, _shared):
-        made = f".{name}.{os.getpid()}.link"
-        os.symlink(os.readlink(source), made, dir_fd=directory)
-        os.replace(made, name, src_dir_fd=directory, dst_dir_fd=directory)
-
-
-def _raise(error: OSError) -> None:
-    raise error
+    copy_shared_tree(tree, checkout, skipped=_NOT_COPIED)
 
 
 async def _checkout_git(argv: list[str], checkout: Path) -> CommandResult:

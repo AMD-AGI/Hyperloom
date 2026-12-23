@@ -7,10 +7,12 @@ of what the adapter wrote."""
 
 import ast
 import asyncio
+import errno
 import importlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -470,6 +472,48 @@ def test_a_model_served_from_a_hugging_face_snapshot_names_the_campaign_by_its_r
 
     names = {(identity(each), dossier_name(each)) for each in served}
     assert names == {("hyperloom-mb Qwen3-14B-FP8", "hyperloom-mb-qwen3-14b-fp8")}, "one model, whatever its snapshot"
+
+
+def test_a_dossier_copied_half_way_is_no_dossier_and_the_next_start_copies_it_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"README.md": "# the pass's\n", "profile.md": "p\n", "parts/kernels.md": "k\n"}
+    dossier = _write(tmp_path / "pass" / "qwen3-8b", files)
+    checkout = _arbor_repo(tmp_path)
+    copied, whole = [], shutil.copyfileobj
+
+    def full_disk(*args: object) -> None:
+        if copied:
+            raise OSError(errno.ENOSPC, "no space left")
+        copied.append(whole(*args))
+
+    with monkeypatch.context() as failing:
+        failing.setattr(shutil, "copyfileobj", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            carry_dossier(checkout, dossier, "named")
+    assert pass_dossier(checkout, checkout / SESSION_DIR) is None, "nothing passes for the dossier"
+    _write(checkout / arbor_dossier._COPYING, {"README.md": "# a killed start's\n", "stale.md": "s\n"})
+
+    carry_dossier(checkout, dossier, "named")
+
+    made = checkout / DOSSIER_DIR / "named"
+    assert {str(path.relative_to(made)): path.read_text() for path in made.rglob("*") if path.is_file()} == files
+    assert not (checkout / arbor_dossier._COPYING).exists()
+
+
+def test_a_link_in_a_dossier_is_carried_as_the_link_whether_it_leads_out_of_it_or_nowhere(tmp_path: Path) -> None:
+    dossier = _write(tmp_path / "pass" / "qwen3-8b", {"README.md": "# the pass's\n", "parts/kernels.md": "k\n"})
+    outside = _write(tmp_path / "outside", {"private.txt": "not the dossier's\n"}) / "private.txt"
+    links = {"out": str(outside), "gone": "never-written.md", "kernels": "parts"}
+    for name, leads in links.items():
+        (dossier / name).symlink_to(leads)
+    checkout = _arbor_repo(tmp_path)
+
+    carry_dossier(checkout, dossier)
+
+    carried = checkout / DOSSIER_DIR / "qwen3-8b"
+    assert {name: os.readlink(carried / name) for name in links} == links
+    assert (carried / "kernels" / "kernels.md").read_text() == "k\n"
 
 
 def test_a_dossier_that_is_gone_is_noted_unless_the_checkout_already_has_a_copy(tmp_path: Path) -> None:
