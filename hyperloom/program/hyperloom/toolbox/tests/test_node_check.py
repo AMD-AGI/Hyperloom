@@ -7,6 +7,7 @@ not the session's own. The node is this host behind a launch line that starts fr
 import errno
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -297,47 +298,47 @@ def _interpreter(tmp_path: Path, request: NodeRequest, body: str) -> str:
     return str(script)
 
 
+def _proof(monkeypatch, request: NodeRequest, body: str, *, line=LINE, digest: str = DIGEST) -> list[str]:
+    """What the proof finds of a node whose interpreter at the session's own path is a stand-in that runs ``body``."""
+    monkeypatch.setattr(sys, "executable", _interpreter(Path(request.directory).parent, request, body))
+    return prove_node(LaunchLineSandbox("node-b", line), request, digest)
+
+
 def _good(request: NodeRequest) -> str:
     answer = _answer(uid=os.getuid())
     return f"cat <<EOF\n{json.dumps({**answer, 'probe': {'text': 'PROBE'}}).replace('PROBE', '$probe')}\nEOF"
 
 
-def test_a_node_is_proved_by_one_command_in_its_container_that_reads_the_sessions_probe(tmp_path):
+def test_a_node_is_proved_by_one_command_in_its_container_that_reads_the_sessions_probe(tmp_path, monkeypatch):
     request = _request(tmp_path)
-    node = LaunchLineSandbox("node-b", LINE)
 
-    found = prove_node(node, request, DIGEST, python=_interpreter(tmp_path, request, _good(request)))
+    found = _proof(monkeypatch, request, _good(request))
 
     assert found == [] and len(Path(request.probe).read_text()) == 32
 
 
-def test_a_node_with_another_image_is_refused_with_both_digests(tmp_path):
+def test_a_node_with_another_image_is_refused_with_both_digests(tmp_path, monkeypatch):
     request = _request(tmp_path)
-    node = LaunchLineSandbox("node-b", LINE)
 
-    found = prove_node(node, request, OTHER, python=_interpreter(tmp_path, request, _good(request)))
+    found = _proof(monkeypatch, request, _good(request), digest=OTHER)
 
     assert found == [f"its image is {DIGEST}, the session's {OTHER}"]
 
 
-def test_a_node_that_is_not_reached_or_cannot_run_the_check_is_refused_with_why(tmp_path):
+def test_a_node_that_is_not_reached_or_cannot_run_the_check_is_refused_with_why(tmp_path, monkeypatch):
     request = _request(tmp_path)
     node = LaunchLineSandbox("node-b", LINE)
     unreached = LaunchLineSandbox("node-b", ("bash", "-c", "echo 'no route to host' >&2; exit 255", "line"))
     absent = str(tmp_path / "no-such-python")
 
     assert "it was not reached" in prove_node(unreached, request, DIGEST)[0]
-    assert (
-        f"the check did not run there with {absent} (exit 127)" in prove_node(node, request, DIGEST, python=absent)[0]
-    )
-    failing = _interpreter(tmp_path, request, "echo 'No module named hyperloom' >&2; exit 1")
-    assert prove_node(node, request, DIGEST, python=failing) == [
-        f"the check did not run there with {failing} (exit 1): No module named hyperloom"
+    assert _proof(monkeypatch, request, "echo 'No module named hyperloom' >&2; exit 1") == [
+        f"the check did not run there with {sys.executable} (exit 1): No module named hyperloom"
     ]
-    garbled = _interpreter(tmp_path, request, "echo not json")
-    assert "its answer cannot be read" in prove_node(node, request, DIGEST, python=garbled)[0]
-    partial = _interpreter(tmp_path, request, "echo '{}'")
-    assert "its answer cannot be read" in prove_node(node, request, DIGEST, python=partial)[0]
+    assert "its answer cannot be read" in _proof(monkeypatch, request, "echo not json")[0]
+    assert "its answer cannot be read" in _proof(monkeypatch, request, "echo '{}'")[0]
+    monkeypatch.setattr(sys, "executable", absent)
+    assert f"the check did not run there with {absent} (exit 127)" in prove_node(node, request, DIGEST)[0]
 
 
 NOT_HELD = "its value is not sent to a node, so whoever starts the node's container gives it"
@@ -392,24 +393,24 @@ def test_a_node_whose_clock_is_far_from_this_machine_s_is_refused(tmp_path, cloc
     assert found == ([] if off is None else [f"{said} heartbeat allow"])
 
 
-def test_a_node_s_proof_says_what_a_branch_would_lack_there(tmp_path):
+def test_a_node_s_proof_says_what_a_branch_would_lack_there(tmp_path, monkeypatch):
     request = _request(tmp_path, credentials=("HF_TOKEN",))
     lacking = {**_answer(uid=os.getuid(), unset=["HF_TOKEN"]), "probe": {"text": "PROBE"}}
     body = f"cat <<EOF\n{json.dumps(lacking).replace('PROBE', '$probe')}\nEOF"
 
-    found = prove_node(LaunchLineSandbox("node-b", LINE), request, DIGEST, python=_interpreter(tmp_path, request, body))
+    found = _proof(monkeypatch, request, body)
 
     assert found == [f"its environment does not hold HF_TOKEN: {NOT_HELD}"]
 
 
-def test_an_answer_that_lacks_what_a_branch_needs_keeps_the_problems_it_does_name(tmp_path):
+def test_an_answer_that_lacks_what_a_branch_needs_keeps_the_problems_it_does_name(tmp_path, monkeypatch):
     """A node on another image carries another module: its image is the cause, and is said before what is missing."""
     request = _request(tmp_path)
     older = {**_answer(uid=os.getuid(), image={"digest": OTHER}), "probe": {"text": "PROBE"}}
     del older["reads"], older["unset"], older["clock"]
     body = f"cat <<EOF\n{json.dumps(older).replace('PROBE', '$probe')}\nEOF"
 
-    found = prove_node(LaunchLineSandbox("node-b", LINE), request, DIGEST, python=_interpreter(tmp_path, request, body))
+    found = _proof(monkeypatch, request, body)
 
     assert found == [
         f"its image is {OTHER}, the session's {DIGEST}",
@@ -470,7 +471,7 @@ def test_a_session_that_found_the_package_by_its_import_path_is_answered_by_a_li
     body = 'echo "$PYTHONPATH" >&2; exit 1'
 
     found = prove_node(node, request, DIGEST)
-    crossed = prove_node(node, request, DIGEST, python=_interpreter(tmp_path, request, body))
+    crossed = _proof(monkeypatch, request, body, line=elsewhere)
 
     assert [said for said in found if "it answers to the name" in said], found
     assert crossed[0].endswith(f": {os.pathsep.join(map(str, roots))}")
@@ -482,7 +483,7 @@ def test_a_session_with_no_import_path_of_its_own_sends_the_node_none(tmp_path, 
     request, body = _request(tmp_path), 'echo "import path: ${PYTHONPATH-none}" >&2; exit 1'
     own = (*LINE, "PYTHONPATH=/of/the/node")
 
-    found = prove_node(LaunchLineSandbox("node-b", own), request, DIGEST, python=_interpreter(tmp_path, request, body))
+    found = _proof(monkeypatch, request, body, line=own)
 
     assert found[0].endswith("import path: /of/the/node")
 

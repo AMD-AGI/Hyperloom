@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.sandbox import launch_line
 from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import (
-    CALL_LIMIT_SEC,
     CLIENT_KEEPS,
     NOT_HELD,
     NOT_HELD_EXIT,
@@ -104,9 +104,10 @@ def test_a_command_past_its_time_limit_is_unavailable():
         _node().run("sleep 5", settings=RunSettings(timeout_sec=0.2))
 
 
-def test_a_call_that_names_no_time_limit_has_the_handles_own(tmp_path):
+def test_a_call_that_names_no_time_limit_has_one_all_the_same(tmp_path, monkeypatch):
     """The handle's file calls give no settings, and no call may wait for ever on a node that stopped answering."""
-    silent = _node(("bash", "-c", "sleep 30", "line"), call_limit_sec=0.2)
+    monkeypatch.setattr(launch_line, "CALL_LIMIT_SEC", 0.2)
+    silent = _node(("bash", "-c", "sleep 30", "line"))
 
     for call in (
         lambda: silent.run("true"),
@@ -119,7 +120,7 @@ def test_a_call_that_names_no_time_limit_has_the_handles_own(tmp_path):
         with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
             call()
         assert time.monotonic() - start < 10
-    assert _node().call_limit_sec == CALL_LIMIT_SEC and not (tmp_path / "copied").exists()
+    assert not (tmp_path / "copied").exists()
     with pytest.raises(SandboxUnavailable, match="ran past 0.1 s"):
         silent.run("true", settings=RunSettings(timeout_sec=0.1))
 
@@ -158,7 +159,7 @@ def test_a_client_that_ends_without_the_node_s_answer_is_no_success_whatever_it_
 def test_a_node_no_call_has_reached_for_long_is_gone_until_one_reaches_it():
     """What ran there may still run when the node answers again: the same handle has to reach it to end it."""
     clock = _Clock()
-    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock)
+    node = _node(UNREACHED, clock=clock)
 
     with pytest.raises(SandboxUnavailable):
         node.run("true")
@@ -181,7 +182,7 @@ def test_a_node_no_call_has_reached_for_long_is_gone_until_one_reaches_it():
 
 def test_a_call_that_reaches_the_node_ends_the_count_of_those_that_did_not():
     clock = _Clock()
-    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock)
+    node = _node(UNREACHED, clock=clock)
 
     with pytest.raises(SandboxUnavailable):
         node.run("true")
@@ -267,7 +268,7 @@ def test_a_node_without_a_name_or_a_line_is_refused():
 def test_whoever_asked_is_told_once_when_the_node_is_gone():
     """The session leaves the node out of its account then: no branch is placed on a node nothing reaches."""
     clock, told = _Clock(), []
-    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock, on_gone=lambda name, why: told.append((name, why)))
+    node = _node(UNREACHED, clock=clock, on_gone=lambda name, why: told.append((name, why)))
 
     with pytest.raises(SandboxUnavailable):
         node.run("true")

@@ -39,7 +39,7 @@ What follows that line is no part of the answer: a client may add words of its o
 command fails. The line opens with a mark made for the call, so nothing a command prints is taken for it. A call that
 brings no such line did not reach the node, or lost it: it raises
 :class:`~hyperloom.sandbox.socket.SandboxUnavailable`, and :class:`~hyperloom.sandbox.socket.SandboxGone` once no call
-has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`. A node that is gone may come back, and what ran
+has reached the node for :data:`GONE_AFTER_SEC`. A node that is gone may come back, and what ran
 there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
 can be ended. Only :meth:`LaunchLineSandbox.kill` ends the handle for good. A command cut by
 its time limit is unavailable too; what it started on the node may run on, since the end of a line's client does not
@@ -228,20 +228,16 @@ class NodeUnreached(SandboxError):
 @dataclass
 class LaunchLineSandbox:
     """The container of the node ``node``, entered by ``launch``: the words that run a command in it, to which
-    ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise. ``on_gone`` is
-    told the node and why when no call has reached the node for that long, once until one does.
-    ``call_limit_sec`` (:data:`CALL_LIMIT_SEC`) is the time limit of a call whose settings name none, as the calls
-    that write, read and list files here do: such a call is unavailable when the node does not answer in that time.
+    ``bash -s`` is added. ``on_gone`` is told the node and why when no call has reached the node for
+    :data:`GONE_AFTER_SEC`, once until one does.
     ``client_env`` names the variables of this process's environment that the line's own client keeps though a node
     would hold them (:func:`client_environment`), beside :data:`CLIENT_KEEPS`: none unless whoever gave the session
     the node named some."""
 
     node: str
     launch: tuple[str, ...]
-    gone_after_sec: float = GONE_AFTER_SEC
     clock: Callable[[], float] = time.monotonic
     on_gone: Callable[[str, str], None] | None = None
-    call_limit_sec: float = CALL_LIMIT_SEC
     client_env: tuple[str, ...] = ()
     sandbox_id: str = field(init=False)
     _failing_since: float | None = field(default=None, init=False, repr=False)
@@ -263,13 +259,13 @@ class LaunchLineSandbox:
         Raises:
             ValueError: For an environment name that is no shell name.
             SandboxUnavailable: When the call did not reach the node, lost it, or ran past ``settings.timeout_sec``,
-                or past :attr:`call_limit_sec` when the settings name no limit.
-            SandboxGone: When the handle was ended, or no call has reached the node for :attr:`gone_after_sec`.
+                or past :data:`CALL_LIMIT_SEC` when the settings name no limit.
+            SandboxGone: When the handle was ended, or no call has reached the node for :data:`GONE_AFTER_SEC`.
         """
 
         if self._ended:
             raise SandboxGone(f"sandbox {self.sandbox_id} ended: the handle was ended")
-        limit = self.call_limit_sec if settings.timeout_sec is None else settings.timeout_sec
+        limit = CALL_LIMIT_SEC if settings.timeout_sec is None else settings.timeout_sec
         mark = f"__hl_exit_{secrets.token_hex(_MARK_BYTES)}__"
         script = _script(cmd, background, settings, mark)
         try:
@@ -376,8 +372,8 @@ class LaunchLineSandbox:
         now = self.clock()
         if self._failing_since is None:
             self._failing_since = now
-        if now - self._failing_since >= self.gone_after_sec:
-            gone = f"no call reached {self.node} for {self.gone_after_sec:g} s ({why})"
+        if now - self._failing_since >= GONE_AFTER_SEC:
+            gone = f"no call reached {self.node} for {GONE_AFTER_SEC:g} s ({why})"
             if self.on_gone is not None and not self._gone_said:
                 self._gone_said = True
                 self.on_gone(self.node, gone)

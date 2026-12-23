@@ -314,30 +314,23 @@ def _import_path() -> dict[str, str]:
     return {_PYTHONPATH: os.pathsep.join(map(os.path.abspath, given.split(os.pathsep)))} if given else {}
 
 
-def prove_node(
-    sandbox: Sandbox,
-    request: NodeRequest,
-    image_digest: str,
-    *,
-    python: str = sys.executable,
-    timeout_sec: float = PROVE_SECONDS,
-) -> list[str]:
+def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
     """Ask the node behind ``sandbox`` for its :func:`facts` and hold them to this session's (:func:`problems`): the
     session runs on the image ``image_digest`` and as this process's account. Writes the request's probe file first;
     its directory must exist. Empty when a branch may be placed on the node. Blocks."""
 
     probe = secrets.token_hex(16)
     Path(request.probe).write_text(probe, encoding=_ENCODING)
-    command = f"{shlex.quote(python)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
+    command = f"{shlex.quote(sys.executable)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
     asked = time.time()
     try:
-        done = sandbox.run(command, settings=RunSettings(envs=_import_path(), timeout_sec=timeout_sec))
+        done = sandbox.run(command, settings=RunSettings(envs=_import_path(), timeout_sec=PROVE_SECONDS))
     except SandboxError as error:
         return [f"it was not reached: {error}"]
     answered = time.time()
     if done.exit_code != 0:
         said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
-        return [f"the check did not run there with {python} (exit {done.exit_code}): {said[0][:300]}"]
+        return [f"the check did not run there with {sys.executable} (exit {done.exit_code}): {said[0][:300]}"]
     try:
         answer = json.loads(done.stdout)
         found = problems(request, answer, uid=os.getuid(), image_digest=image_digest, probe=probe)
