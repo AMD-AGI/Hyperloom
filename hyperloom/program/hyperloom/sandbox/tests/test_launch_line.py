@@ -250,9 +250,13 @@ def test_the_handle_says_which_node_it_is_and_its_lifetime_is_not_its_own():
     assert node.run("true").exit_code == 0
 
 
-def test_a_name_no_shell_can_export_and_a_node_without_a_line_are_refused():
+@pytest.mark.parametrize("name", ["NOT A NAME", "1ST", "", "NAME\n", "NAM\u00c9"])
+def test_a_name_no_shell_can_export_is_refused_and_not_lost_on_the_way(name):
     with pytest.raises(ValueError, match="no name a shell can export"):
-        _node().run("true", settings=RunSettings(envs={"NOT A NAME": "1"}))
+        _node().run("true", settings=RunSettings(envs={name: "1"}))
+
+
+def test_a_node_without_a_name_or_a_line_is_refused():
     with pytest.raises(ValueError):
         LaunchLineSandbox("node-b", ())
     with pytest.raises(ValueError):

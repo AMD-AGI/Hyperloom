@@ -62,7 +62,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
+from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES, valid_env_key
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.common.url_userinfo import url_signs_in
 from hyperloom_common.credential_names import is_credential_env_name
@@ -391,7 +391,7 @@ def _script(cmd: str, background: bool, settings: RunSettings, mark: str) -> str
 
     lines, held = [], []
     for name, value in (settings.envs or {}).items():
-        if not name.isidentifier():
+        if not valid_env_key(name):
             raise ValueError(f"{name!r} is no name a shell can export")
         if not held_on_node(name, value):
             lines.append(f"export {name}={shlex.quote(value)}")
