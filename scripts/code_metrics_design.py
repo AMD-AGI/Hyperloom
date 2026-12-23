@@ -73,7 +73,11 @@ ADVISORY = frozenset({TUPLE_RETURN, RAW_VOCABULARY, GLOBAL_WRITE, SINGLE_IMPLEME
 _CONTRACT = "importlinter:contract:"
 _UNIT_KEYS = ("layers", "modules")
 _MODULE_NAME = re.compile(r"[A-Za-z_][\w.]*")
-_SRC = "src/"
+_SRC = "src"
+#: The folder the tree keeps its other packages below, and how many folders deep one may lie there: the tree's
+#: folder rule (``hyperloom_common.checkout``), which a test holds this reading of it to.
+_FRAME = "hyperloom"
+_FRAME_DEPTHS = (1, 2)
 _INIT = "__init__"
 _RECEIVERS = frozenset({"self", "cls"})
 _BOOL = "bool"
@@ -150,17 +154,29 @@ class Packages:
             return None
         return next((u for u in self.units if module == u or module.startswith(u + ".")), None)
 
+    def module_of(self, path: str) -> str:
+        """The dotted module a repository path imports as. A root package lies in ``src``, or one or two folders
+        below ``hyperloom``, and the folders above it are no part of its modules' names. A path that lies in neither
+        place is named as it lies."""
+        parts = list(Path(path).with_suffix("").parts)
+        parts = parts[self._folders_above(parts) :]
+        if len(parts) > 1 and parts[-1] == _INIT:
+            parts.pop()
+        return ".".join(parts)
+
+    def _folders_above(self, parts: list[str]) -> int:
+        """How many leading folders of a path's ``parts`` stand above the root package the file belongs to."""
+        if parts[:1] == [_SRC]:
+            return 1
+        if parts[:1] == [_FRAME]:
+            for depth in _FRAME_DEPTHS:
+                if len(parts) > depth + 1 and parts[depth + 1] in self.roots:
+                    return depth + 1
+        return 0
+
 
 def _module_names(value: str) -> list[str]:
     return [name for line in value.splitlines() for name in _MODULE_NAME.findall(line.split("#")[0])]
-
-
-def module_of(path: str) -> str:
-    """The dotted module a repository path imports as (``src/`` is the import root)."""
-    parts = list(Path(path.removeprefix(_SRC)).with_suffix("").parts)
-    if len(parts) > 1 and parts[-1] == _INIT:
-        parts.pop()
-    return ".".join(parts)
 
 
 def _is_dunder(name: str) -> bool:
@@ -296,7 +312,7 @@ def _absolute(node: ast.ImportFrom, module: str, is_package: bool) -> str:
 
 
 def private_reach_problems(change: Change, packages: Packages) -> list[Problem]:
-    module = module_of(change.path)
+    module = packages.module_of(change.path)
     own = packages.unit(module) or module.split(".")[0]
     bindings: dict[str, str] = {}
     found: dict[int, str] = {}
@@ -778,13 +794,13 @@ def _is_abstract(node: ast.ClassDef) -> bool:
 
 def single_implementation_problems(change: Change, index: list[ClassInfo], packages: Packages) -> list[Problem]:
     problems = []
-    own = packages.unit(module_of(change.path))
+    own = packages.unit(packages.module_of(change.path))
     for unit in change.new_units():
         node = unit.node
         if not isinstance(node, ast.ClassDef) or not _is_abstract(node):
             continue
         implementations = _implementations(node, index, change.path)
-        if len(implementations) == 1 and packages.unit(module_of(implementations[0].path)) == own:
+        if len(implementations) == 1 and packages.unit(packages.module_of(implementations[0].path)) == own:
             problems.append(
                 Problem(
                     SINGLE_IMPLEMENTATION,

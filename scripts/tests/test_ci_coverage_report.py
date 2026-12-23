@@ -21,13 +21,13 @@ _SPEC.loader.exec_module(report)
 
 _REPORT_TEXT = """Name                                  Stmts   Miss   Cover
 ----------------------------------------------------------
-src/hyperloom/example.py                  10      1  90.00%
-src/kernelforge/example.py                10      0 100.00%
+hyperloom/program/hyperloom/example.py                  10      1  90.00%
+hyperloom/libs/kernelforge/example.py                10      0 100.00%
 ----------------------------------------------------------
 TOTAL                                    20      1  95.00%
 """
 _CONFIG = """[tool.coverage.run]
-source = ["src/hyperloom", "src/kernelforge"]
+source = ["hyperloom/program/hyperloom", "hyperloom/libs/kernelforge"]
 [tool.coverage.report]
 fail_under = 90
 precision = 2
@@ -81,8 +81,8 @@ def test_report_runs_once_and_defers_native_status(
         "### Per-tree (narrow)\n"
         "| Tree | Line coverage (TOTAL) |\n"
         "|------|----------------------|\n"
-        "| `src/hyperloom` | 90.00% |\n"
-        "| `src/kernelforge` | n/a |\n"
+        "| `hyperloom/program/hyperloom` | 90.00% |\n"
+        "| `hyperloom/libs/kernelforge` | n/a |\n"
     )
 
 
@@ -179,16 +179,29 @@ def test_summary_without_github_files_prints_to_log(
 def test_report_parsers_preserve_path_spaces() -> None:
     text = """Name Stmts Miss Cover
 ----------------------------------------
-C:/checkout with spaces/src/hyperloom/a.py 10 2 80.00%
+C:/checkout with spaces/hyperloom/program/hyperloom/a.py 10 2 80.00%
 /venv/site-packages/hyperloom/b.py 10 1 90.00%
-src/kernelforge/a.py 10 0 100.00%
+hyperloom/libs/kernelforge/a.py 10 0 100.00%
 invalid row
 TOTAL 30 3 90.00%
 """
     assert report.extract_total(text) == "90.00%"
     assert report.extract_total("No data to report.") == "unknown"
-    assert report.per_tree_totals(text) == {"src/hyperloom": "85.00%"}
-    assert report.per_tree_totals("No data to report.") == {"src/hyperloom": "n/a"}
+    assert report.per_tree_totals(text) == {"hyperloom/program/hyperloom": "85.00%"}
+    assert report.per_tree_totals("No data to report.") == {"hyperloom/program/hyperloom": "n/a"}
+
+
+def test_a_package_below_the_checkout_s_own_folder_hyperloom_is_not_in_the_session_package_s_row() -> None:
+    """The checkout has a folder named ``hyperloom`` at its root that holds other packages: a row of one of them has
+    ``/hyperloom/`` in its path and is no row of the session package."""
+    text = """Name Stmts Miss Cover
+----------------------------------------
+hyperloom/program/hyperloom/a.py 10 2 80.00%
+hyperloom/libs/hyperloom_common/a.py 10 9 10.00%
+/checkout/hyperloom/tools/inference_suite/a.py 10 9 10.00%
+TOTAL 30 20 33.33%
+"""
+    assert report.per_tree_totals(text) == {"hyperloom/program/hyperloom": "80.00%"}
 
 
 @pytest.mark.parametrize(

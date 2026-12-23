@@ -47,7 +47,7 @@ class Graded:
 
 
 def _rules_of(line: str) -> list[Rule]:
-    """A backbone row's paths as globs anchored below ``src/``, or a risk-table row's globs; nothing for other lines."""
+    """A backbone row's paths as globs below any folder, or a risk-table row's globs; nothing for other lines."""
     if backbone := _BACKBONE_ROW.match(line):
         risk = Risk.HIGH if backbone[1] == "1" else Risk.MEDIUM
         why = f"Tier {backbone[1]} backbone file"

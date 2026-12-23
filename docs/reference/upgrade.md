@@ -30,7 +30,7 @@ below are explicit.
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -337,6 +337,77 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
 GPU architecture, or exited 2 on another usage error. Drop it from scripts; before each test the runner still checks
 aiter's serving modules against the image's tables and builds, once per container, what that check moves aside.
+
+### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
+
+A wheel install keeps every path it had, but for one kind of workspace: see
+[a workspace directly inside another project](#required-a-workspace-directly-inside-another-project-keeps-its-own-env).
+The rest of this section is for a source checkout. The package's folder moved from `src/hyperloom/` to
+`hyperloom/program/hyperloom/` with every file below it but the pages of the two
+skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
+Its import name is still `hyperloom`, and the commands, their options, output
+and exit codes are unchanged. A script, image, prompt or document that names a
+file of the package by its path in a checkout has to name the new one:
+
+| Before | Now |
+|---|---|
+| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
+| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
+| `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
+| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+| `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
+| `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
+| `src/inference_suite/tests/fixtures/...` | `examples/agentx/recorded/...` |
+| any other `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+| `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
+
+The four rows before the last are the other packages of a checkout, which moved
+with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
+and KernelForge's commands are unchanged too. The last row is the folders a
+session of the program is started with: a wheel install puts the three demo
+skills where it did, and the help that named `examples/multibranch-agent-launch`
+names `examples/program/multibranch-agent-launch`. KernelForge's three example
+folders at the top of `examples/` (`flydsl2asm-vector-add`,
+`triton2asm-vector-add`, `triton-softmax-forge-loop`) and
+`examples/skills/` stay where they were.
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. Install the checkout again after updating it (`pip install -e .`, or
+the installer): an editable install made from the earlier tree does not find the
+packages. After `pip install -e .` alone, `import hyperloom` in Python started at
+the root of the checkout gives the folder `hyperloom/`, which is no package, and
+`install.sh --check-only` fails and says so; the `hyperloom` command works. The
+installer puts the packages' folders on Python's path. A checkout that is used
+without it names them itself:
+`PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
+
+`install.sh` ends with an error that names the file when `import hyperloom` gives another copy of the package than this
+checkout's; 1.3.0 went on with that code. After `--check-only` or `--dry-run`, run it without the option: it replaces what
+is installed. If the error stays, look for the copy in two places. It can be on `PYTHONPATH`: take it out of the shell's,
+and out of the `PYTHONPATH` line in the checkout's `.env`, which `install.sh` loads. Or a wheel was once installed into the
+checkout itself: `git status` then shows its files as untracked, `hyperloom/__init__.py` among them. Delete the ones that
+are not yours, in `hyperloom/` and at the root (`hyperloom_common/`, `inference_suite/`, `kernelforge/`,
+`hyperloom_inference_optimizer-*.dist-info/`).
+
+`git` leaves behind what it did not track in `src/`: caches, the egg-info of an earlier install and, if you built the
+Inspector's page, `src/hyperloom/inspector/static/`, which it no longer ignores. Delete `src/` when nothing of your own is
+in it, and build the page again (`npm run build` in `frontend/inspector`): it is served from its new folder.
+
+Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
+checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
+
+### Required: a workspace directly inside another project keeps its own `.env`
+
+This concerns a `pip install --target` workspace whose parent directory has a `pyproject.toml`, used without `REPO_ROOT`.
+1.3.0 took the parent for the root and used the `.env` and `.cache` there; now the workspace is the root. Do one of two
+things:
+
+* Keep the parent: `export REPO_ROOT=<parent directory>` in each shell that runs `install.sh` or Hyperloom.
+* Move to the workspace: copy the parent's `.env` into it, or add what is missing to the one it has, and run `install.sh`
+  there again, which stages the tools in the workspace's `.cache`.
+
+`install.sh` no longer runs `pip install -e` on a project at `REPO_ROOT` that is not a checkout of Hyperloom. Install that
+project yourself if you relied on it.
 
 ### Required: a rule pack of your own adds `component_layout_loom`
 

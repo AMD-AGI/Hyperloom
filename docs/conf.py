@@ -6,9 +6,14 @@
 import os
 import sys
 
-# -- Path setup -------------------------------------------------------------- Add repo root and ``src`` for autodoc.
+# -- Path setup -------------------------------------------------------------- Add repo root and package folders for autodoc.
 _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for _path in (_repo_root, os.path.join(_repo_root, "src")):
+for _path in (
+    _repo_root,
+    os.path.join(_repo_root, "hyperloom", "program"),
+    os.path.join(_repo_root, "hyperloom", "libs"),
+    os.path.join(_repo_root, "hyperloom", "tools", "bench-config-mgr"),
+):
     if os.path.isdir(_path):
         sys.path.insert(0, _path)
 

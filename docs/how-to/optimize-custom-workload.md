@@ -169,7 +169,7 @@ remain authoritative, including gateway keys and custom headers. The loader read
 export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
 INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/hyperloom/program/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber

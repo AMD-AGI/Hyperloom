@@ -58,7 +58,7 @@ With the agent still opened in the same workspace, run:
 ```
 
 This command runs the setup skill installed from
-[`src/hyperloom/skills/hyperloom-setup/SKILL.md`](../src/hyperloom/skills/hyperloom-setup/SKILL.md).
+[`hyperloom/skills/hyperloom-setup/SKILL.md`](../hyperloom/skills/hyperloom-setup/SKILL.md).
 
 The setup skill is interactive. It creates or updates `.env` in the current
 workspace, records the selected run scenario, and stops before launching an
@@ -157,9 +157,9 @@ is written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Pick a preset or the advanced custom
 run:
 
-- [`3h`](hyperloom-qwen3-8b-3h/SKILL.md) — Qwen3-8B, short run; best for a first
+- [`3h`](program/hyperloom-qwen3-8b-3h/SKILL.md) — Qwen3-8B, short run; best for a first
   end-to-end check.
-- [`12h`](hyperloom-qwen3-14b-fp8-12h/SKILL.md) — Qwen3-14B-FP8, medium-length FP8
+- [`12h`](program/hyperloom-qwen3-14b-fp8-12h/SKILL.md) — Qwen3-14B-FP8, medium-length FP8
   run on SGLang, vLLM or ATOM. For ATOM it follows its ATOM section, using the
   user's selected `docker` or `baremetal` mode from setup; if no mode is selected,
   ask before continuing. `baremetal` uses the development machine's ATOM/ROCm
@@ -167,12 +167,12 @@ run:
   Docker); setup verifies an existing ATOM with `--install-framework none
   --frameworks atom --require-frameworks` or, with approval, installs it with
   `--install-framework atom`.
-- [`custom advanced`](hyperloom-custom-advanced/SKILL.md) — user-selected model,
+- [`custom advanced`](program/hyperloom-custom-advanced/SKILL.md) — user-selected model,
   framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
   `hyperloom run` flags.
 
 Every demo starts a one-branch `hyperloom run` session and loads the
-[`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill for the
+[`hyperloom-run`](../hyperloom/skills/hyperloom-run/SKILL.md) skill for the
 checks before the launch, the launch itself, watching the session and the report.
 The preset demos reuse the values already in `.env`, so nothing is re-entered.
 The custom advanced run also reuses setup values, then asks for the workload
@@ -198,7 +198,7 @@ The fixed demo skill is still a preset workload. Replacing the model path does n
 automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
-[`custom advanced`](hyperloom-custom-advanced/SKILL.md) to choose the model,
+[`custom advanced`](program/hyperloom-custom-advanced/SKILL.md) to choose the model,
 framework, TP/EP, CONC, ISL/OSL, precision, budget, and other `hyperloom run`
 flags explicitly.
 
@@ -208,7 +208,7 @@ Demo optimizations are long-running background jobs. Before the launch the agent
 shows a plan -- the resolved model path, run mode, the flags it passes and
 `USER_DATA_PATH` -- and waits for your go-ahead. What it reports after the launch, on
 each status check and when the session ends is what the
-[`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill's *Report*
+[`hyperloom-run`](../hyperloom/skills/hyperloom-run/SKILL.md) skill's *Report*
 section lists. Secrets such as API keys, tokens, and custom headers are never
 printed.
 

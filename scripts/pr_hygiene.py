@@ -5,7 +5,7 @@
 """PR hygiene checks run by ``.github/workflows/pr-hygiene.yml``.
 
 ``size``: the diff budget from AGENTS.md. Counts added + deleted lines of production Python
-(``src/`` and ``scripts/``, test files excluded) in ``git diff -M --numstat BASE HEAD``. Above
+(``src/``, ``hyperloom/`` and ``scripts/``, test files excluded) in ``git diff -M --numstat BASE HEAD``. Above
 ``--warn`` lines it warns; above ``--limit`` it fails unless the PR carries the ``size-exception``
 label AND the most recent person who added that label has write, maintain or admin permission on the
 repository (checked through the GitHub API). A label that cannot be verified does not exempt.
@@ -38,7 +38,7 @@ WARN = 400
 EXEMPT_LABEL = "size-exception"
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
 _SIZE_BUCKETS = ((10, "XS"), (30, "S"), (100, "M"), (500, "L"), (1000, "XL"))
-_PRODUCTION_ROOTS = ("src/", "scripts/")
+_PRODUCTION_ROOTS = ("src/", "hyperloom/", "scripts/")
 _TEST_DIRS = frozenset({"tests", "test"})
 _DIFF_BUDGET = "diff-budget"
 _ENCODING = "utf-8"
@@ -80,7 +80,7 @@ def _summary(lines: list[str]) -> None:
 
 
 def is_production_python(path: str) -> bool:
-    """True for ``src/`` or ``scripts/`` ``.py`` files that are not tests."""
+    """True for ``src/``, ``hyperloom/`` or ``scripts/`` ``.py`` files that are not tests."""
     if not path.endswith(".py") or not path.startswith(_PRODUCTION_ROOTS):
         return False
     *dirs, name = path.split("/")
@@ -216,7 +216,7 @@ def cmd_size(args: argparse.Namespace) -> int:
     bucket = size_bucket(total)
     lines = [
         "### Diff budget",
-        f"Production Python lines changed (src/, scripts/, tests excluded): **{total}** (size/{bucket}); "
+        f"Production Python lines changed (src/, hyperloom/, scripts/, tests excluded): **{total}** (size/{bucket}); "
         f"warn above {args.warn}, fail above {args.limit} without `{EXEMPT_LABEL}`.",
     ]
     if rows:

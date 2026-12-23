@@ -27,7 +27,7 @@ The following variable controls aiter's tuned-config hit logging.
 | `FORGE_ISOLATE_SHAPES` | Unset (off) | Opt-in: truthy runs the aiter dense and fused-MoE tuners one shape per process and blocklists shapes that fault. |
 | `FORGE_FUSION_CALIBRATION` | Unset (built-in discount) | Opt-in: path to a JSON list of measured `{"share", "gain"}` points. When set, `forge-fuse` interpolates a fusion recipe's predicted gain from them instead of the built-in discount. |
 
-The example scripts under `src/kernelforge/examples/` read three more:
+The example scripts under `hyperloom/libs/kernelforge/examples/` read three more:
 
 | Variable | Default | Description |
 |---|---|---|

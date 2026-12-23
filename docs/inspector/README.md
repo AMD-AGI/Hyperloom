@@ -12,7 +12,7 @@ pod. It writes nothing to the session, so it is safe to run next to a live sessi
 container's memory and runs `amd-smi metric` every few seconds (the host metrics strip below).
 
 The server is the Python package
-[`src/hyperloom/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom/inspector).
+[`hyperloom/program/hyperloom/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/hyperloom/program/hyperloom/inspector).
 It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
 blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
 log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the
@@ -21,7 +21,7 @@ environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is
 
 ## Build
 
-The server serves the page at `/`, compiled into `src/hyperloom/inspector/static/modern/` (gitignored). In
+The server serves the page at `/`, compiled into `hyperloom/program/hyperloom/inspector/static/modern/` (gitignored). In
 a tree or an install without that build, `/` answers with an error that says how to get it, and `hyperloom inspect`
 says so when it starts.
 
@@ -30,7 +30,7 @@ Build the page with Node 18.19 or later:
 ```bash
 cd frontend/inspector
 npm ci
-npm run build    # writes ../../src/hyperloom/inspector/static/modern/
+npm run build    # writes ../../hyperloom/program/hyperloom/inspector/static/modern/
 ```
 
 Wheels and sdists run `npm ci && npm run build` themselves, through the build backend in `build_backend/`; the

@@ -89,8 +89,13 @@ fi
 # --- Build ---
 # pip builds in-tree, and setuptools re-attaches a directory excluded from
 # packages.find as package data of its parent when a stale SOURCES.txt lists it.
+# setup.cfg names the folder of the egg-info that holds SOURCES.txt.
 # The build backend ships a page left in static/modern/ when npm fails.
-STALE_ARTIFACTS=("${REPO_ROOT}/build" "${REPO_ROOT}"/src/*.egg-info "${REPO_ROOT}/src/hyperloom/inspector/static/modern")
+STALE_ARTIFACTS=(
+  "${REPO_ROOT}/build"
+  "${REPO_ROOT}"/hyperloom/*.egg-info
+  "${REPO_ROOT}/hyperloom/program/hyperloom/inspector/static/modern"
+)
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would clean: ${STALE_ARTIFACTS[*]}"
   log "would build: HYPERLOOM_REQUIRE_UI=1 ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"

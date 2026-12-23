@@ -12,7 +12,7 @@ Hyperloom compatibility matrix
 
 .. |kernelforge-github| raw:: html
 
-   <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge"><i class="fab fa-github"></i></a>
+   <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/hyperloom/libs/kernelforge"><i class="fab fa-github"></i></a>
 
 This topic lists the hardware, inference frameworks, and container images that
 Hyperloom is validated against.

@@ -22,7 +22,7 @@ from collections.abc import Iterable
 DOCS_ONLY_PATTERNS = ("**/*.md", "docs/**", "LICENSE*", "COPYRIGHT", "**/CODEOWNERS", ".gitattributes")
 INSPECTOR_PATTERNS = (
     "frontend/inspector/**",
-    "src/hyperloom/inspector/**",
+    "hyperloom/program/hyperloom/inspector/**",
     ".editorconfig",
     ".github/workflows/lint.yml",
 )

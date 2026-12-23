@@ -19,11 +19,11 @@ SPDX-License-Identifier = "MIT"
 # claim on top.
 [[annotations]]
 path = [
-    "src/kernelforge/examples/flydsl-softmax-forge-loop/softmax_kernel.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/01-vectorAdd.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/02-tiledCopy.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/03-tiledMma.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/04-preshuffle_gemm.py",
+    "hyperloom/libs/kernelforge/examples/flydsl-softmax-forge-loop/softmax_kernel.py",
+    "hyperloom/libs/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/01-vectorAdd.py",
+    "hyperloom/libs/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/02-tiledCopy.py",
+    "hyperloom/libs/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/03-tiledMma.py",
+    "hyperloom/libs/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/04-preshuffle_gemm.py",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "FlyDSL Project Contributors"
@@ -33,7 +33,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # SGLang's ``kernels/ops/moe/mxfp8_moe_amd_gfx95.py``. The rewrite pipeline
 # treats it as read-only input; the FlyDSL port it produces is AMD's.
 [[annotations]]
-path = "src/kernelforge/examples/triton2flydsl-mxfp8-grouped-gemm/mxfp8_grouped_gemm.py"
+path = "hyperloom/libs/kernelforge/examples/triton2flydsl-mxfp8-grouped-gemm/mxfp8_grouped_gemm.py"
 precedence = "override"
 SPDX-FileCopyrightText = "SGLang Team and contributors"
 SPDX-License-Identifier = "Apache-2.0"
@@ -41,7 +41,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # Snapshots recorded from InferenceX (configs, recipes and golden curves, and what its code answered for them), which
 # the InferenceX recipe source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/inferencex/**"
+path = "examples/agentx/recorded/inferencex/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025 SemiAnalysis LLC, Advanced Micro Devices, NVIDIA CORPORATION"
 SPDX-License-Identifier = "Apache-2.0"
@@ -49,28 +49,28 @@ SPDX-License-Identifier = "Apache-2.0"
 # A snapshot of the sglang cookbook (deployment configs, AgentX launches and pages), which the sglang cookbook recipe
 # source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/sglang/**"
+path = "examples/agentx/recorded/sglang/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 SGLang Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # Responses of the vLLM recipes site (recipes.vllm.ai), which the vLLM recipes source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/vllm_recipes/**"
+path = "examples/agentx/recorded/vllm_recipes/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025-2026 vLLM Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # A snapshot of ATOM (benchmark catalogs and recipe pages), which the ATOM recipe source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/atom/**"
+path = "examples/agentx/recorded/atom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "MIT"
 
 # The --help text of llama-server 1.0.0-dev (build 12439), which the native server flag check is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/llamacpp/**"
+path = "examples/agentx/recorded/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
@@ -82,7 +82,7 @@ SPDX-License-Identifier = "MIT"
 # texts ship in THIRD_PARTY_LICENSES.txt, not LICENSES/: `reuse lint` skips gitignored files, so it would report
 # them unused.
 [[annotations]]
-path = "src/hyperloom/inspector/static/modern/**"
+path = "hyperloom/program/hyperloom/inspector/static/modern/**"
 precedence = "override"
 SPDX-FileCopyrightText = [
     "2026 Advanced Micro Devices, Inc.",
@@ -92,7 +92,7 @@ SPDX-License-Identifier = "MIT AND ISC AND BSD-3-Clause"
 
 # The --help=all text of loom-serve 0.3.0 (hrx-system e2c41a72), which the native server flag check is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/loom/**"
+path = "examples/agentx/recorded/loom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
@@ -100,7 +100,7 @@ SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
 # A loom-serve 0.3.0 (hrx-system e2c41a72) server log ending in its HAL device statistics, which the Loom profile
 # capture is tested against.
 [[annotations]]
-path = "src/hyperloom/toolbox/tests/fixtures/loom-serve-hal-statistics.txt"
+path = "hyperloom/program/hyperloom/toolbox/tests/fixtures/loom-serve-hal-statistics.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
