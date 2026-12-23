@@ -192,9 +192,12 @@ def _probe(probe: Path) -> dict[str, str]:
 
 
 def _holders(cards: Sequence[int]) -> dict[str, Any]:
-    from hyperloom.sandbox.card_occupancy import read_holders
+    """Who holds ``cards``, read as the card pool reads them: a process that just ended is no holder, though the driver
+    lists its memory for some seconds more, and a node is asked only once."""
 
-    reading = read_holders(cards)
+    from hyperloom.sandbox.card_occupancy import read_settled_holders
+
+    reading = read_settled_holders(cards)
     if reading.unavailable is not None:
         return {"unread": reading.unavailable}
     return {"holders": [{"card": h.card, "pid": h.pid, "command": h.command} for h in reading.holders]}

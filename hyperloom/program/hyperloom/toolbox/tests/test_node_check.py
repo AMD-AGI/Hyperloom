@@ -8,6 +8,7 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,8 +22,18 @@ from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.sandbox.card_occupancy import CardReading, Holder
 from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.sandbox.node import node_name
+from hyperloom.sandbox.tests.kernel_tree import KernelTree
 from hyperloom.toolbox import node_check
-from hyperloom.toolbox.node_check import NodeRequest, facts, main, needs, private_to, problems, prove_node
+from hyperloom.toolbox.node_check import (
+    PROVE_SECONDS,
+    NodeRequest,
+    facts,
+    main,
+    needs,
+    private_to,
+    problems,
+    prove_node,
+)
 
 DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
@@ -148,7 +159,7 @@ def _readers(monkeypatch, *, image=DIGEST, reading=CardReading(), check=Settings
         return check
 
     monkeypatch.setattr("hyperloom.toolbox.node_check.pin_session_image", pin)
-    monkeypatch.setattr("hyperloom.sandbox.card_occupancy.read_holders", holders)
+    monkeypatch.setattr("hyperloom.sandbox.card_occupancy.read_settled_holders", holders)
     monkeypatch.setattr("hyperloom.measure.runner.hardware.check_settings", settings)
     monkeypatch.setenv("NODE_NAME", "node-b")
     return asked
@@ -202,6 +213,32 @@ def test_cards_whose_holders_cannot_be_read_are_said_so(tmp_path, monkeypatch):
     _readers(monkeypatch, reading=CardReading(unavailable="the kernel lists no GPU"))
 
     assert facts(_request(tmp_path))["cards"] == {"unread": "the kernel lists no GPU"}
+
+
+def test_a_process_that_ended_a_moment_before_holds_no_card_and_one_that_stays_does(tmp_path, monkeypatch):
+    """In a pid namespace of its own a node's container lists what an earlier run's server held until the driver has
+    freed it. A node is proved once, when the session starts, so it would stay out until the next start."""
+    tree = KernelTree(tmp_path / "kernel", pid_namespace="pid:[4026532001]")
+    monkeypatch.setattr("hyperloom.common.kfd_topology.KFD_PATH", tree.kfd)
+    monkeypatch.setattr("hyperloom.sandbox.card_occupancy.PROC_PATH", tree.procfs)
+    clock = SimpleNamespace(now=0.0)
+    freed = {2: 3.0, 3: float("inf")}
+
+    def sleep(seconds: float) -> None:
+        clock.now += seconds
+        for card, at in freed.items():
+            if clock.now >= at:
+                tree.holds(3000 + card, card, vram=0, queues=0)
+
+    monkeypatch.setattr(
+        "hyperloom.sandbox.card_occupancy.time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep)
+    )
+    for card in freed:
+        tree.holds(3000 + card, card, vram=8 << 30, queues=0)
+
+    assert node_check._holders([2]) == {"holders": []} and clock.now == 3.0
+    assert [holder["card"] for holder in node_check._holders([2, 3])["holders"]] == [3]
+    assert clock.now < PROVE_SECONDS / 2
 
 
 def test_the_command_prints_the_facts_of_its_request(tmp_path, monkeypatch, capsys):
