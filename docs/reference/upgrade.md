@@ -437,7 +437,8 @@ branch started by itself. Hyperloom now recognises the checkout and runs it thro
 first makes a map of directions and then waits for a person to approve it, also with a single agent. When
 nobody decides, EXPLORE ends with no change of the engine's. Do one of two things:
 
-* Pass `--no-review-gate`, for a session nobody watches: the engine starts at once, as before.
+* Pass `--no-review-gate`, for a session nobody watches. With one engine branch the engine then starts at once, as
+  before; with two or more the session still makes one map first and splits it among them, and nobody is asked.
 * Decide on the review: `hyperloom review --session SESSION_DIR show`, then `approve` or `reject` (see
   [Review the agent map](../how-to/multibranch-review-gate.md)).
 
