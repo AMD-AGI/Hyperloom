@@ -532,6 +532,20 @@ same way). An install that passes `--no-deps` must now provide PyYAML and packag
 Python other than the one whose pip filled the workspace: PyYAML falls back to pure Python where its compiled
 extension does not load, and packaging is pure Python.
 
+### Recommended: `run --resume` goes on from where the session stood
+
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed:
+
+* **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
+  dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
+  exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a
+  rejected map reviewed again, edit it before the resume: unchanged, the session ends with `review_rejected` again.
+  A decision given on a machine that does not read the map and the dossier at the session's paths cannot be held to
+  them: until a run has read it, it stands for the files as they are, edited since or not.
+* **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
+  minute apart. Before, it also got back the time between its last decision and the kill. A session that was
+  stopped is as before.
+
 ### Optional: give the specialists domain notes with `--reference`
 
 The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
@@ -549,6 +563,9 @@ A session that uses none of these runs as before.
 
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
+* **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life). A session an earlier
+  version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 
 ---
 
