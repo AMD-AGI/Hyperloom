@@ -10,7 +10,8 @@ gave the session the words that run a command in it (a scheduler's step, ``ssh``
 
 A command and its environment reach the node on the launch line's standard input, never in its arguments: a process
 list shows arguments to every account of both machines. The line therefore has to pass its standard input on
-(``docker exec -i``, not ``docker exec``).
+(``docker exec -i``, not ``docker exec``). It may be cut on the way when the line drops: the node's shell runs nothing
+of a command it did not receive whole.
 
 A credential does not cross at all: a line is whatever the session was given, and what it carries may be kept or
 passed on along its way.
@@ -380,7 +381,9 @@ def _unless_held(names: Sequence[str]) -> list[str]:
 def _script(cmd: str, background: bool, settings: RunSettings) -> str:
     """What the node's shell reads on its standard input: the environment, the directory, the command on a descriptor
     of its own, and the line that says how it ended. A credential that has a value here is named, never sent
-    (:func:`held_on_node`); one that is empty here is left to the node."""
+    (:func:`held_on_node`); one that is empty here is left to the node.
+
+    All of it is one group, which the shell reads to its end before it runs any of it."""
 
     lines, held = [], []
     for name, value in (settings.envs or {}).items():
@@ -403,4 +406,5 @@ def _script(cmd: str, background: bool, settings: RunSettings) -> str:
         run = [f"if cd -- {shlex.quote(settings.cwd)}; then", *run, "else code=1; fi"]
     if held:
         run = [*_unless_held(held), *run, "fi"]
-    return "\n".join([*lines, *run, f"printf '\\n%s %s\\n' {_EXIT_MARK} \"$code\" >&2", 'exit "$code"', ""])
+    said = [f"printf '\\n%s %s\\n' {_EXIT_MARK} \"$code\" >&2", 'exit "$code"']
+    return "\n".join(["{", *lines, *run, *said, "}", ""])

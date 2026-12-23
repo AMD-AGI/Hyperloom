@@ -550,3 +550,25 @@ def test_an_exit_code_that_was_cut_is_not_taken_for_a_shorter_one():
 
     with pytest.raises(SandboxUnavailable):
         _node(("bash", "-c", cuts, "line", *LINE)).run("exit 77")
+
+
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize("in_directory", [False, True])
+def test_a_command_the_node_did_not_receive_whole_runs_not_at_all(tmp_path, in_directory, background):
+    """A path cut short is another path: what a command would do to it must not be done."""
+    made = tmp_path / "made"
+    made.mkdir()
+    settings = RunSettings(envs={"OWN": "a\n}\nb"}, cwd=str(tmp_path) if in_directory else None)
+    command = f"touch {made}/one {made}/another"
+    _node(_holding(tmp_path / "crossed")).run(f"true || {command}", settings=settings)
+    whole = (tmp_path / "crossed").read_text().replace("true || ", "")
+    after = [whole.index(f"{made}/one") + len(f"{made}/one"), whole.index(command) + len(command) + 1]
+    assert whole.endswith("}\n")
+
+    for cut in (*after, *range(1, len(whole) - 1, 9), len(whole) - 2):
+        line = ("bash", "-c", 'head -c "$0" | "$@"', str(cut), *LINE)
+        with pytest.raises(SandboxUnavailable):
+            _node(line).run(command, background=background, settings=settings)
+    if background:
+        time.sleep(0.3)
+    assert list(made.iterdir()) == []
