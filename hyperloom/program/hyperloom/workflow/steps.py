@@ -23,9 +23,12 @@ end (it was killed, or its host went down). So the records that decide are files
 
 - ``blocks/<k>/plan.pinned.json``: a block's plan, written once. A second ``plan`` gives the same jobs, and refuses
   a block the spec changed since (exit 2).
-- ``<job folder>/started.json``: written before the launch, under a lock. A driver that finds it launches
-  nothing: it looks for the same ``rc`` file.
+- ``<job folder>/started.json``: written before the launch. A driver that finds it launches nothing: it looks
+  for the same ``rc`` file.
 - ``nodes/<node>.claim``: which job holds a node, until that job's ``rc`` is there. It outlives the driver.
+
+These records take no lock. One driver at a time runs a flow, in one thread: the driver's own lock says so
+(``driver.driving``), or the caller that drives the passes itself holds the workdir by a rule of its own.
 
 The job itself runs in a session of its own (``spawn``), so it outlives a killed driver too.
 
@@ -44,8 +47,6 @@ the flow: the limit is not for such a flow (:func:`most_handovers`).
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
 import math
 import os
@@ -97,8 +98,8 @@ STARTED = "started.json"
 TRIES = "tries.json"
 #: What a launched job printed, in its folder, when its launch line keeps it there: each launch writes it anew.
 JOB_LOG = "job.log"
-#: The lock of the nodes' folder, and the count of each node's failed launches in a row, both in that folder.
-POOL_LOCK, FAILURES = "pool.lock", "failures.json"
+#: The count of each node's failed launches in a row, in the nodes' folder.
+FAILURES = "failures.json"
 #: What a planner's job may not name: a node to run on, a job it closes, or a kind of job it starts after. The
 #: runner places no job and chains none, and a plan that asks for either is refused (:func:`plan`).
 PLACED = ("node", "of", "after")
@@ -215,20 +216,8 @@ def make_dirs(path) -> Path:
 def appending(path):
     """A file opened for appending, made when it is missing with the folders above it: the group's on shared
     storage (:func:`~hyperloom_common.shared_storage.open_shared_append`), so the next account of the group
-    opens it too. A lock's file, and a file a job is told words in."""
+    opens it too. The driver's lock is such a file."""
     return os.fdopen(open_shared_append(Path(path), make_parents=True), "a", encoding=UTF8)
-
-
-@contextlib.contextmanager
-def locked(path: Path):
-    """A lock the kernel releases when its holder dies. It holds between processes of one host: the steps all run
-    where the driver runs. Its file is the group's on shared storage, so the next account can take the lock too."""
-    with appending(path) as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def state_before(flow: Flow, k: int) -> Path:
@@ -390,19 +379,16 @@ def events(flow: Flow, k: int) -> list[str]:
 
 
 def event(flow: Flow, k: int, text: str) -> None:
-    with locked(nodes_dir(flow) / POOL_LOCK):
-        write(events_file(flow, k), {"lines": [*events(flow, k), f"{now()} {text}"]})
+    write(events_file(flow, k), {"lines": [*events(flow, k), f"{now()} {text}"]})
     print(text, file=sys.stderr)
 
 
 def resumed(flow: Flow, k: int) -> None:
     """A new run of a driver gives every node its launches again: the counts of failed launches were of the last
     run (an outage, a node since fixed), and kept, they would leave a healthy resume with no node."""
-    with locked(nodes_dir(flow) / POOL_LOCK):
-        out = sorted(n for n, count in failures(flow).items() if count)
-        if out:
-            write(nodes_dir(flow) / FAILURES, {})
+    out = sorted(n for n, count in failures(flow).items() if count)
     if out:
+        write(nodes_dir(flow) / FAILURES, {})
         event(
             flow,
             k,
@@ -459,44 +445,40 @@ def try_claim(flow: Flow, job: dict) -> str | None:
     pool, me = nodes_dir(flow), job["id"]
     failed_on = tries(flow, job).get("failed_on") or []
 
-    with locked(pool / POOL_LOCK):
-        fails = failures(flow)
-        usable = [n for n in spec["nodes"] if fails.get(n, 0) < LAUNCH_TRIES]
-        avoid = set(failed_on) if any(n not in failed_on for n in usable) else set()
-        held = {}
-        for n in spec["nodes"]:
-            f = pool / f"{n}.claim"
-            if not f.is_file():
-                continue
-            who = holder(f)
-            if who != me and done_file(flow, who).is_file():
-                f.unlink()
-            else:
-                held[n] = who
-        mine = [n for n, who in held.items() if who == me]
-        if mine:
-            return mine[0] if mine[0] in usable else None
-        for n in usable:
-            if n not in held and n not in avoid:
-                write_text(pool / f"{n}.claim", me)
-                return n
+    fails = failures(flow)
+    usable = [n for n in spec["nodes"] if fails.get(n, 0) < LAUNCH_TRIES]
+    avoid = set(failed_on) if any(n not in failed_on for n in usable) else set()
+    held = {}
+    for n in spec["nodes"]:
+        f = pool / f"{n}.claim"
+        if not f.is_file():
+            continue
+        who = holder(f)
+        if who != me and done_file(flow, who).is_file():
+            f.unlink()
+        else:
+            held[n] = who
+    mine = [n for n, who in held.items() if who == me]
+    if mine:
+        return mine[0] if mine[0] in usable else None
+    for n in usable:
+        if n not in held and n not in avoid:
+            write_text(pool / f"{n}.claim", me)
+            return n
     return None
 
 
 def release(flow: Flow, node: str, me: str) -> None:
     """Give ``node`` back to the pool when the job ``me`` (its id) holds it."""
-    pool = nodes_dir(flow)
-    with locked(pool / POOL_LOCK):
-        f = pool / f"{node}.claim"
-        if f.is_file() and holder(f) == me:
-            f.unlink()
+    f = nodes_dir(flow) / f"{node}.claim"
+    if f.is_file() and holder(f) == me:
+        f.unlink()
 
 
 def launch(flow: Flow, job: dict, state: dict, spawn_fn=None) -> tuple[dict, object]:
     """Launch a job on the node it holds (its ``ran_on``): its launch record first, then the launch, so that a step
     that dies between the two never launches it again. The record, and the handle of the launch (``spawn_fn(spec,
-    node, command)`` gives it; the default runs the spec's launch line here). The caller holds the job's start
-    lock."""
+    node, command)`` gives it; the default runs the spec's launch line here)."""
     spec, p = flow.spec, flow.planner
     node = job["ran_on"]
     started = p.job_dir(spec, job) / STARTED
@@ -578,10 +560,9 @@ def launch_failed(flow: Flow, job: dict, rec: dict, code: int) -> dict:
     at ``LAUNCH_TRIES`` the node is out."""
     spec, node, k = flow.spec, rec["node"], block_of(job["id"])
     jdir = flow.planner.job_dir(spec, job)
-    with locked(nodes_dir(flow) / POOL_LOCK):
-        fails = failures(flow)
-        fails[node] = fails.get(node, 0) + 1
-        write(nodes_dir(flow) / FAILURES, fails)
+    fails = failures(flow)
+    fails[node] = fails.get(node, 0) + 1
+    write(nodes_dir(flow) / FAILURES, fails)
     if fails[node] == LAUNCH_TRIES:
         event(
             flow,
@@ -666,8 +647,7 @@ def cut(flow: Flow, k: int) -> None:
 def good_launch(flow: Flow, node: str) -> None:
     """A launch that worked (its line exited 0, or the job wrote its ``rc``) ends its node's row of failed ones."""
     if failures(flow).get(node):
-        with locked(nodes_dir(flow) / POOL_LOCK):
-            write(nodes_dir(flow) / FAILURES, {**failures(flow), node: 0})
+        write(nodes_dir(flow) / FAILURES, {**failures(flow), node: 0})
 
 
 def look(flow: Flow, job: dict, rec: dict, handle) -> Looked:

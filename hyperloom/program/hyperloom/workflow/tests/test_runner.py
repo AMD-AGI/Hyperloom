@@ -471,6 +471,20 @@ def test_a_spec_without_blocks_is_refused(tmp_path):
         steps.load(spec, bare)
 
 
+def test_a_run_takes_the_driver_s_lock_alone_and_never_waits_for_a_lock(tmp_path, monkeypatch):
+    """The flow's folder may lie on shared storage, where a lock that is waited for stops the driver for as long as
+    the storage's lock service does not answer. A driver takes one lock, of the whole folder, without waiting."""
+    taken, flock = [], fcntl.flock
+
+    def noted(held, how):
+        taken.append(how)
+        flock(held, how)
+
+    monkeypatch.setattr(fcntl, "flock", noted)
+    assert _run(_spec(tmp_path, WORK)) == 0
+    assert taken == [fcntl.LOCK_EX | fcntl.LOCK_NB]
+
+
 def test_the_driver_s_lock_is_in_the_run_s_workdir_and_a_second_driver_is_refused_while_it_is_held(tmp_path, capsys):
     spec = _spec(tmp_path, WORK)
     flow = _flow(spec)
