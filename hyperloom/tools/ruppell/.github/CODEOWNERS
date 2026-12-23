@@ -1,0 +1,10 @@
+# PLACEHOLDER: these teams do not exist yet. An AMD-AGI org admin creates them first and gives each the repository
+# role named here (AMD-AGI Repository Standards §2.1.4; Repository Access Control Standards, "Team structure").
+# Until then GitHub ignores these lines, and a Code Owner review rule cannot be met.
+#   ruppell-developers  Write  (owns every file)
+#   ruppell-admins      Admin  (owns CI, this file and the license files)
+*                   @AMD-AGI/ruppell-developers
+/.github/           @AMD-AGI/ruppell-admins
+/LICENSE            @AMD-AGI/ruppell-admins
+/LICENSES/          @AMD-AGI/ruppell-admins
+/REUSE.toml         @AMD-AGI/ruppell-admins

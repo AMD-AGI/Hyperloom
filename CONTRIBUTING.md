@@ -64,7 +64,8 @@ See **[docs/contributing/style-guide.md](docs/contributing/style-guide.md)** for
   set the path yourself:
   `export PYTHONPATH="$PWD/hyperloom/program:$PWD/hyperloom/libs:$PWD/hyperloom/tools/bench-config-mgr"`
 - To mirror the coverage CI job locally:  
-  `pip install -e ".[test,ci]"` then run `pytest` with the same arguments as in the `[tool.hyperloom.tests_coverage]` table in `pyproject.toml` (see ``tests-coverage.yml`` for the exact list: marker filter + ``--cov`` flags).
+  `pip install torch --index-url https://download.pytorch.org/whl/cpu` for the tests that need torch, which skip without it, and
+  `pip install -e ".[test,ci]"`, then run `pytest` with the same arguments as in the `[tool.hyperloom.tests_coverage]` table in `pyproject.toml` (see ``tests-coverage.yml`` for the exact list: marker filter + ``--cov`` flags).
 - If you plan to run lint/type checks, install tools:  
   `pip install ruff mypy`  
   Or install the bundled dev extra: `pip install -e ".[test,dev]"`

@@ -1,0 +1,6 @@
+ruppell
+Copyright 2026 Advanced Micro Devices, Inc.
+
+This product includes the NCCL profiler-plugin headers (runtime/third_party/nccl_profiler/),
+Copyright (c) 2015-2020, 2017-2022 and 2024, NVIDIA CORPORATION, under the BSD-3-Clause license
+(runtime/third_party/nccl_profiler/LICENSE.txt).
