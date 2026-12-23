@@ -92,6 +92,9 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom.scheduling import review
 from hyperloom.session.layout import REVIEW_DIR, SessionLayout
+from hyperloom.specialist import component_agent
+from hyperloom.tests import agent_rig
+from hyperloom.tests.arbor_rig import CHECKOUT_FILES, install_arbor
 from hyperloom.scheduling import resumption
 from hyperloom.scheduling.resumption import (
     PersistedRun,
@@ -897,16 +900,29 @@ def test_the_word_engine_asks_for_the_engine_this_tree_holds_and_is_kept_as_the_
 ) -> None:
     """The word stands for a path of this machine. The session keeps the word, so that it can be carried on from
     another checkout; whoever takes the agent's checkout asks for the path then."""
-    engine = tmp_path / "engine"
-    (engine / "arbor").mkdir(parents=True)
-    (engine / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
     monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    install_arbor(monkeypatch)
 
     settings = _settings("--max-branches", "2", "--autonomous-agent", "engine", "--autonomous-agent", "/agents/b")
 
     assert settings.agents == ("engine", "/agents/b")
     assert agent_source("engine") == str(engine)
     assert agent_source("/agents/b") == "/agents/b"
+
+
+def test_the_word_engine_is_a_usage_error_where_the_install_declares_no_adapter_for_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An install made before the adapter was declared, or a checkout used without one, has none: the engine would be
+    onboarded by a model, as an agent nobody knows."""
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    monkeypatch.setattr(component_agent, "installed", lambda: ())
+
+    with pytest.raises(ValueError, match="--autonomous-agent engine: .* declares no adapter for it: install Hyperloom"):
+        _settings("--autonomous-agent", "engine")
+    assert _settings("--autonomous-agent", str(engine)).agents == (str(engine),), "a path is any agent's"
 
 
 def test_the_word_engine_with_no_engine_here_is_a_usage_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

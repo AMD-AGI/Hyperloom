@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.common.engine_location import ENGINE_PACKAGE, ENGINE_WORD, ENV_ENGINE_ROOT
+from hyperloom.common.engine_location import ENGINE_WORD, ENV_ENGINE_ROOT
 from hyperloom.specialist import agent_onboarding
 from hyperloom.specialist.agent_manifest import AgentManifest, ConfigSource, KeepSignal
 from hyperloom.specialist.agent_onboard import cli_onboard
@@ -39,6 +39,7 @@ from hyperloom.specialist.component_agent import AgentCheckout
 from hyperloom.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, RUNNER, with_geak_interface
 from hyperloom.specialist.runtime import PreflightFailed
 from hyperloom.tests.agent_rig import Onboarder, Process, Sandbox, _committed, _setup, _write
+from hyperloom.tests.arbor_rig import CHECKOUT_FILES
 
 SPEC = AgentSpec(
     model="/models/Qwen3-14B-FP8",
@@ -432,8 +433,7 @@ async def test_the_word_for_the_engine_is_fetched_from_the_engine_s_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _agent_repo(tmp_path)
-    (repo / ENGINE_PACKAGE).mkdir()
-    (repo / ENGINE_PACKAGE / "__main__.py").write_text("", encoding="utf-8")
+    _write(repo, CHECKOUT_FILES)
     monkeypatch.setenv(ENV_ENGINE_ROOT, str(repo))
 
     commit = await fetch_source(ENGINE_WORD, tmp_path / "checkout")

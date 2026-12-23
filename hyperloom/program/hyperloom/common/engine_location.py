@@ -3,9 +3,9 @@
 
 """Where the engine is: the folder an engine branch of a session is started from.
 
-The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else the
-folder ``hyperloom/campaign`` of a clone of Hyperloom, when there is an engine in it. An installed wheel carries no
-engine: there the variable is the one way.
+The engine is a directory that has every one of :data:`ENGINE_MARKERS`. It is the one ``$HYPERLOOM_ENGINE_ROOT``
+names, else the folder ``hyperloom/campaign`` of a clone of Hyperloom, when there is an engine in it. An installed
+wheel carries no engine: there the variable is the one way.
 """
 
 from __future__ import annotations
@@ -19,8 +19,9 @@ from hyperloom_common.checkout import checkout_of
 ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
 #: The folder of a clone the engine is looked for in, from the clone's root.
 ENGINE_DIR = "hyperloom/campaign"
-#: The engine's package, in its checkout.
-ENGINE_PACKAGE = "arbor"
+#: What makes a directory the engine's, run as a component of a host: its entry point, that mode and the host's
+#: contract. The engine's adapter recognises a checkout by the same files (:func:`is_engine`).
+ENGINE_MARKERS = ("arbor/__main__.py", "arbor/component.py", "docs/hosts.md")
 #: The word that asks for the engine where an agent's source is given (``--autonomous-agent engine``).
 ENGINE_WORD = "engine"
 
@@ -37,7 +38,9 @@ def engine_root(environ: Mapping[str, str] | None = None) -> Path:
     if given:
         named = Path(given).expanduser()
         if not is_engine(named):
-            raise EngineNotFound(f"${ENV_ENGINE_ROOT}={given} is not the engine's checkout")
+            raise EngineNotFound(
+                f"${ENV_ENGINE_ROOT}={given} is not the engine's checkout, which has {', '.join(ENGINE_MARKERS)}"
+            )
         return named.resolve()
     # The clone is found from this package's own folder, wherever the clone keeps it; an installed copy is in none.
     clone = checkout_of(Path(__file__).resolve().parents[1])
@@ -50,8 +53,9 @@ def engine_root(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def is_engine(root: Path) -> bool:
-    """Whether ``root`` holds the engine: its package can be run as a module from there."""
-    return (root / ENGINE_PACKAGE / "__main__.py").is_file()
+    """Whether ``root`` is the engine's, which runs as a component of a host: it has every one of
+    :data:`ENGINE_MARKERS`."""
+    return all((root / marker).is_file() for marker in ENGINE_MARKERS)
 
 
 def agent_source(source: str, environ: Mapping[str, str] | None = None) -> str:
@@ -65,7 +69,7 @@ def agent_source(source: str, environ: Mapping[str, str] | None = None) -> str:
 
 __all__ = [
     "ENGINE_DIR",
-    "ENGINE_PACKAGE",
+    "ENGINE_MARKERS",
     "ENGINE_WORD",
     "ENV_ENGINE_ROOT",
     "EngineNotFound",

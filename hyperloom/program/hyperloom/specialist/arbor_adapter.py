@@ -6,7 +6,7 @@
 Arbor runs inside a host in its component mode, whose contract is its ``docs/hosts.md``: one config, a snapshot of each
 kept change in its session's outbox, an exit file written before every exit 0, and exit 2 for a config it refuses,
 which a host never starts again. A checkout that has that mode, its entry point and that contract is Arbor's
-(:func:`is_arbor`), and the preflight (:mod:`agent_onboarding`) takes its manifest from here instead of asking the
+(:func:`.is_engine`), and the preflight (:mod:`agent_onboarding`) takes its manifest from here instead of asking the
 model: the config follows from the branch's spec alone (:func:`arbor_config`), on Arbor's serving template pack, with
 the gate's client as its bench command (:func:`bench_command`), an AgentX round's report read by Arbor's harness at
 :data:`REPORT_PATHS` when it is one MB's gate counts (:data:`REPORT_REQUIRE`), an AgentX session's keep rule as Arbor's
@@ -63,6 +63,7 @@ import yaml
 
 from hyperloom.common.agentx_objective import DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV
+from hyperloom.common.engine_location import is_engine
 from hyperloom.common.gain_math import (
     ACCURACY_THRESHOLD,
     AGENTX_ERROR_RATE_THRESHOLD_PCT,
@@ -118,8 +119,6 @@ from inference_suite.argv import remove_server_args, tokenize_server_args_preser
 from inference_suite.contracts import RunStatus
 from inference_suite.contracts.layout import REPORT_FILE
 
-#: What makes a checkout Arbor's, run as a component: the mode, the entry point and the host's contract.
-MARKERS = ("arbor/component.py", "arbor/__main__.py", "docs/hosts.md")
 HOST = "hyperloom-mb"
 #: Arbor's serving template, the pack a host runs it on unless the spec names another, and the validator scripts a pack
 #: has when its pack.yaml names none (``validator.bench`` and ``validator.correctness`` name its own: the agentx pack's
@@ -331,12 +330,6 @@ DIRECTIONS_SECONDS = 300.0
 #: The built files of an installed package, its compiled extensions among them: the source base's (:data:`SKIPPED`)
 #: but its bytecode, which Python writes again.
 BUILT = tuple(pattern for pattern in SKIPPED if pattern.startswith("*.") and pattern not in ("*.pyc", "*.pyo"))
-
-
-def is_arbor(checkout: Path) -> bool:
-    """Whether ``checkout`` is Arbor's, which runs as a component of a host: it has every one of :data:`MARKERS`."""
-
-    return all((checkout / marker).is_file() for marker in MARKERS)
 
 
 def has_review_gate(checkout: Path) -> bool:
@@ -1057,7 +1050,7 @@ async def _directions(checkout: Path, written: tuple[Path, ...], *args: str) -> 
 #: Arbor, as the registry of component agents finds it (:mod:`component_agent`).
 ADAPTER = ComponentAgent(
     name="Arbor",
-    recognises=is_arbor,
+    recognises=is_engine,
     manifest=arbor_manifest,
     fit_keys=fit_keys,
     eval_envs=EVAL_ENVS,
@@ -1093,7 +1086,6 @@ __all__ = [
     "INSTALL",
     "KEY_SINCE",
     "MAP_FILE",
-    "MARKERS",
     "OBJECTIVE_KEY",
     "OBJECTIVE_MODULE",
     "PLAN_FILE",
@@ -1119,7 +1111,6 @@ __all__ = [
     "has_review_gate",
     "host_rules",
     "identity",
-    "is_arbor",
     "link_built",
     "pass_dossier",
     "refusals",

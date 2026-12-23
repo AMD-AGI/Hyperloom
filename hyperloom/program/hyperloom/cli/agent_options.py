@@ -9,17 +9,24 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from hyperloom.common.engine_location import ENGINE_WORD, EngineNotFound, engine_root
+from hyperloom.specialist.component_agent import adapter_for
 
 
 def refuse_missing_engine(sources: Sequence[str]) -> None:
-    """Raise ValueError when ``sources`` ask for the engine by its word and no engine is found here; the session keeps
-    the word, and :func:`~hyperloom.common.engine_location.agent_source` gives its checkout where one is taken."""
+    """Raise ValueError when ``sources`` ask for the engine by its word and no engine is found here, or this install
+    declares no adapter for it, without which a model would onboard it; the session keeps the word, and
+    :func:`~hyperloom.common.engine_location.agent_source` gives its checkout where one is taken."""
     if ENGINE_WORD not in sources:
         return
     try:
-        engine_root()
+        root = engine_root()
     except EngineNotFound as exc:
         raise ValueError(f"--autonomous-agent {ENGINE_WORD}: {exc}") from None
+    if adapter_for(root) is None:
+        raise ValueError(
+            f"--autonomous-agent {ENGINE_WORD}: the engine is at {root}, but this installation of Hyperloom declares no"
+            " adapter for it: install Hyperloom again (`pip install -e .` in a source checkout)"
+        )
 
 
 __all__ = ["ENGINE_WORD", "refuse_missing_engine"]

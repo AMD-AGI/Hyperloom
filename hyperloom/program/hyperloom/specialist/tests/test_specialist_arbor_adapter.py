@@ -22,6 +22,7 @@ import pytest
 
 import hyperloom
 from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.engine_location import ENGINE_MARKERS
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.blackboard.records import OpShares
@@ -47,7 +48,6 @@ from hyperloom.specialist.arbor_adapter import (
     DOSSIER_DIR,
     INSTALL,
     MAP_FILE,
-    MARKERS,
     OBJECTIVE_KEY,
     OBJECTIVE_MODULE,
     PLAN_FILE,
@@ -64,7 +64,6 @@ from hyperloom.specialist.arbor_adapter import (
     generate_directions,
     host_rules,
     identity,
-    is_arbor,
     link_built,
     pass_dossier,
     refusals,
@@ -141,7 +140,7 @@ def test_the_adapter_imports_nothing_from_the_preflight_that_takes_its_manifest(
     assert "hyperloom.specialist.agent_onboarding" not in imported
 
 
-@pytest.mark.parametrize("missing", ["", *MARKERS])
+@pytest.mark.parametrize("missing", ["", *ENGINE_MARKERS])
 def test_an_arbor_checkout_is_known_by_its_component_mode_its_entry_point_and_its_host_contract(
     tmp_path: Path, missing: str
 ) -> None:
@@ -149,7 +148,7 @@ def test_an_arbor_checkout_is_known_by_its_component_mode_its_entry_point_and_it
     if missing:
         (checkout / missing).unlink()
 
-    assert is_arbor(checkout) == (not missing)
+    assert arbor_adapter.ADAPTER.recognises(checkout) == (not missing)
 
 
 def test_arbor_s_config_follows_from_the_spec_on_the_serving_pack_in_component_mode(tmp_path: Path) -> None:
@@ -1485,7 +1484,7 @@ async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts
     # Arbor's split runs offline, on the standard library alone.
     checkout = real_engine()
     monkeypatch.setenv(NO_BYTECODE_ENV, "1")
-    assert is_arbor(checkout)
+    assert arbor_adapter.ADAPTER.recognises(checkout)
     map_file = _write(tmp_path / "pass", {"directions.json": json.dumps(MAP)}) / "directions.json"
 
     shares = await split_directions(checkout, map_file, 2, tmp_path / "shares")

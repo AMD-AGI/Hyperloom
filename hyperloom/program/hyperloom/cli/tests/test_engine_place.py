@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common import engine_location
+from hyperloom.tests.agent_rig import _write
+from hyperloom.tests.arbor_rig import CHECKOUT_FILES
 
 
 @pytest.fixture(autouse=True)
@@ -40,15 +42,12 @@ def test_without_the_variable_the_engine_is_the_clone_s_own_folder(
     monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
     clone = tmp_path / "clone"
     _a_clone(clone, package_in, monkeypatch)
-    (clone / "arbor" / "arbor").mkdir(parents=True)
-    (clone / "arbor" / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    _write(clone / "arbor", CHECKOUT_FILES)
 
     with pytest.raises(engine_location.EngineNotFound, match="looked for in the folder hyperloom/campaign/ of a clone"):
         engine_location.engine_root()
 
-    held = clone / "hyperloom" / "campaign"
-    (held / "arbor").mkdir(parents=True)
-    (held / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    held = _write(clone / "hyperloom" / "campaign", CHECKOUT_FILES)
     assert engine_location.engine_root() == held
 
 
@@ -63,9 +62,22 @@ def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monk
     (site / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
     monkeypatch.setattr(engine_location, "__file__", str(module))
     # Three folders above the module, where a count of folders would take a clone's root to be.
-    near = site.parent / "hyperloom" / "campaign"
-    (near / "arbor").mkdir(parents=True)
-    (near / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    _write(site.parent / "hyperloom" / "campaign", CHECKOUT_FILES)
 
     with pytest.raises(engine_location.EngineNotFound, match=engine_location.ENV_ENGINE_ROOT):
+        engine_location.engine_root()
+
+
+@pytest.mark.parametrize("missing", ["arbor/__main__.py", "arbor/component.py", "docs/hosts.md"])
+def test_a_directory_the_adapter_would_not_recognise_is_not_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """An engine from before its component mode, or a copy without its docs, would be onboarded by a model."""
+    engine = _write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(engine))
+    assert engine_location.engine_root() == engine
+
+    (engine / missing).unlink()
+
+    with pytest.raises(engine_location.EngineNotFound, match=f"is not the engine's checkout, which has .*{missing}"):
         engine_location.engine_root()
