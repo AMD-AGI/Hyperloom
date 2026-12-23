@@ -196,7 +196,10 @@ async def _ended(ready: ReadyAgent, start: DossierStart, setup: DossierSetup) ->
     dossier = agent.pass_dossier(checkout, session)
     if process.returncode == 0 and mapped(session):
         return DossierOutcome(session / agent.map_file, dossier, MAPPED)
-    waiting = agent.set_map(session) if agent.set_map is not None and process.returncode in (None, 0) else None
+    try:
+        waiting = agent.set_map(session) if agent.set_map is not None and process.returncode in (None, 0) else None
+    except OSError as error:
+        return DossierOutcome(None, dossier, f"the map it set could not be kept: {error}")
     if waiting is not None:
         how = "was stopped at its deadline" if process.returncode is None else "ended"
         log.info("the dossier pass of %s %s before the map it set had started: it is %s", setup.holder, how, waiting)

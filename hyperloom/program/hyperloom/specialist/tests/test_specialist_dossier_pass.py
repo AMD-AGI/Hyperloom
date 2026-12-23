@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
+import errno
 import json
 import time
 from dataclasses import replace
@@ -15,7 +16,7 @@ from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge
-from hyperloom.specialist import dossier_pass, worktree as worktree_module
+from hyperloom.specialist import component_agent, dossier_pass, worktree as worktree_module
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_onboarding import PROFILE_FILE
 from hyperloom.specialist.component_agent import DOSSIER_PASS, MAPPED, ResolvedLaunch
@@ -43,6 +44,7 @@ from hyperloom.tests.agent_rig import (
     _write,
     install_stand_in,
     launch_of,
+    stand_in_agent,
 )
 
 #: The stand-in agent's entry point, run as a dossier pass: what it does is fake-dossier.json's ``do``. ``mapped``
@@ -257,6 +259,22 @@ async def test_a_pass_that_sets_no_map_says_why_keeps_its_dossier_and_gives_the_
 
     assert outcome.map is None and outcome.reason.startswith(said)
     assert (outcome.dossier is not None) == wrote
+    assert toolbox.released == ["L1"]
+
+
+async def test_a_pass_whose_set_map_cannot_be_written_says_so_and_gives_the_cards_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_session: Path) -> Path | None:
+        raise OSError(errno.ENOSPC, "no space left")
+
+    agent = replace(stand_in_agent(), set_map=full_disk)
+    monkeypatch.setattr(component_agent, "installed", lambda: (agent,))
+
+    outcome, toolbox, _, _ = await _pass(tmp_path, "set")
+
+    assert outcome.map is None and outcome.dossier is not None
+    assert outcome.reason == f"the map it set could not be kept: [Errno {errno.ENOSPC}] no space left"
     assert toolbox.released == ["L1"]
 
 
