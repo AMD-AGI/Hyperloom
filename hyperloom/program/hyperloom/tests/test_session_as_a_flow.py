@@ -230,14 +230,10 @@ async def test_hours_added_to_a_resume_that_enters_at_final_are_said_to_be_unuse
     assert outcome.exit_code == 0 and _phase_rows(stage).count(EXPLORE) == explored
 
 
-@pytest.mark.parametrize("as_written_by", ["this tree", "a tree that named a job by its folder"])
-async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands(
-    tmp_path: Path, as_written_by: str
-) -> None:
+async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands(tmp_path: Path) -> None:
     """The operator stops a session in EXPLORE and renames its workspace. The phase's job still holds the flow's
     node, by a claim. The claim names the job by its id, so the run that takes the session up under the new path
-    finds the node held by that job, sets its cut launch aside and launches it again. A claim that names the job's
-    folder, as an earlier tree wrote it, names the folder's old path: it is read by its last part, the job's id."""
+    finds the node held by that job, sets its cut launch aside and launches it again."""
 
     stage = _stage(tmp_path)
     stage.steps = _signalling(stage)
@@ -247,8 +243,6 @@ async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands
     claim = steps.nodes_dir(old_flow) / f"{session_flow.NODE}.claim"
     explore = _folder(old_flow, 2)
     assert steps.holder(claim) == explore.name, "EXPLORE's job, cut with its driver, holds the node"
-    if as_written_by != "this tree":
-        claim.write_text(str(explore), encoding="utf-8")
     moved = workspace.rename(tmp_path / "moved")
     root = moved / stage.layout.root.relative_to(workspace)
 

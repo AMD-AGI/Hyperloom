@@ -430,17 +430,15 @@ def plan_of(flow: Flow, k: int) -> dict:
 
 
 def holder(claim: Path) -> str:
-    """The job a node's claim names, by the job's id. A claim holds that id. One written before claims did holds the
-    job's folder, whose last part is the id, and is read as the same job's: by its id a job is the same job from
-    wherever the flow's folder is reached, and by its folder it was another once the folder had another path."""
-    return Path(claim.read_text(encoding=UTF8).strip()).name
+    """The job a node's claim names, by the job's id."""
+    return claim.read_text(encoding=UTF8).strip()
 
 
 def try_claim(flow: Flow, job: dict) -> str | None:
     """A free node for the job, held by a file until the job has ended: the node the job holds or could take now,
-    else ``None``. A claim names its job by the job's id (:func:`holder`), so a run that reaches the flow's folder
-    by another path than the run before it (a folder renamed or moved, storage mounted elsewhere) finds each node
-    held by the job that held it.
+    else ``None``. A claim names its job by the job's id, so a run that reaches the flow's folder by another
+    path than the run before it (a folder renamed or moved, storage mounted elsewhere) finds each node held by the
+    job that held it.
 
     A node is not free again when its job's ``rc`` is there: it is free when the job has been finished
     (``finish``), which gives the node back to the pool and books the job. A claim whose job is booked (its
