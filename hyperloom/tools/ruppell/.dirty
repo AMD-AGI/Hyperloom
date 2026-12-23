@@ -11,6 +11,7 @@ python/ruppell/analysis/proc.py
 python/ruppell/birdeye/analyses.py
 python/ruppell/birdeye/compare.py
 python/ruppell/birdeye/report.py
+python/ruppell/birdeye/report_tables.py
 python/ruppell/birdeye/ruppell_run.py
 python/ruppell/build.py
 python/ruppell/cli.py
