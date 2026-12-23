@@ -140,6 +140,28 @@ async def test_a_phase_that_ended_and_was_not_booked_has_ended_for_the_run_that_
     assert phases.ran == list(session_flow.PHASES[session_flow.PHASES.index(ended) + 1 :])
 
 
+async def test_what_a_phase_left_before_it_was_cut_is_not_read_as_the_result_of_its_next_run(tmp_path: Path) -> None:
+    """The map ended the session, as a rejected map does, and a kill came before its exit code. Run again it goes
+    on, as an approved map does, and leaves no result."""
+
+    async def rejected(out: Path) -> int:
+        session_flow.leave_ending(out, "review_rejected")
+        raise RuntimeError("killed")
+
+    async def prelude(out: Path) -> int:
+        return 0
+
+    flow, jobs = session_flow.open_flow(tmp_path), Awaited({PRELUDE: prelude, MAP: rejected})
+    with pytest.raises(RuntimeError, match="killed"):
+        await jobs.drive(functools.partial(driver.more, driver.passes(flow, jobs)))
+
+    phases = _Phases()
+    assert await _drive(flow, phases) == 0
+
+    assert phases.ran == [MAP, EXPLORE, FINAL]
+    assert steps.latest_state(flow)[1]["phases"][MAP] == {"rc": 0}
+
+
 async def test_a_session_taken_up_after_its_last_round_was_over_gets_a_round_of_its_own(tmp_path: Path) -> None:
     flow = session_flow.open_flow(tmp_path)
     assert await _drive(flow, _Phases(ends=EXPLORE)) == 0  # EXPLORE ended the session: the round is over

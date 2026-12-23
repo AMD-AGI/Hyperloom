@@ -186,7 +186,8 @@ def job_dir(spec: dict, job: dict) -> Path:
 
 
 def note_file(spec: dict, job: dict) -> None:
-    steps.make_dirs(job_dir(spec, job))  # a phase is handed nothing: it starts from the directory
+    out = steps.make_dirs(job_dir(spec, job))  # a phase is handed nothing: it starts from the directory
+    (out / RESULT).unlink(missing_ok=True)  # of a run of the phase that was cut before its exit code was there
 
 
 def command_of(spec: dict, state: dict, job: dict) -> str:
