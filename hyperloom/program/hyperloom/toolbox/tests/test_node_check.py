@@ -4,6 +4,7 @@
 """What a session asks of another node before it places a branch there: the facts read on the node, and where they are
 not the session's own. The node is this host behind a launch line that starts from an empty environment."""
 
+import errno
 import json
 import os
 import time
@@ -207,6 +208,37 @@ def test_a_reading_that_fails_says_why_and_hides_no_other(tmp_path, monkeypatch)
     assert read["cards"] == {"holders": [{"card": 3, "pid": 77, "command": "vllm serve"}]}
     assert read["settings"] == {"problems": ["GPU 2 power cap reads 750, declared 600"]}
     assert facts(_request(tmp_path, directory=str(tmp_path / "absent")))["directory"] == {"unread": "no directory"}
+
+
+def test_a_place_the_node_s_account_cannot_look_at_is_said_and_hides_no_other_reading(tmp_path, monkeypatch):
+    """A node that runs as another account cannot enter a directory that is the session's account's alone. What is
+    wrong there is the account, which only an answer can say."""
+    closed = tmp_path / "closed"
+    request = _request(
+        tmp_path,
+        directory=str(closed / "session"),
+        probe=str(closed / "session" / "node-b.probe"),
+        reads=(("the model", str(closed / "model")),),
+        runs=(("the agent's CLI", str(closed / "claude")),),
+    )
+    looked_at, denied = Path.stat, os.strerror(errno.EACCES)
+
+    def refused(path: Path, **kw):
+        if closed in path.parents:
+            raise PermissionError(errno.EACCES, denied, str(path))
+        return looked_at(path, **kw)
+
+    _readers(monkeypatch)
+    monkeypatch.setattr(Path, "stat", refused)  # a stand-in for the mode, which does not keep root out
+
+    read = facts(request)
+
+    assert read["directory"] == {"unread": denied}
+    assert [*read["reads"].values(), *read["runs"].values()] == [f"cannot be looked at there ({denied})"] * 2
+    assert problems(request, {**read, "uid": 0}, uid=1000, image_digest=DIGEST, probe="p") == [
+        "its commands run as account 0, the session as 1000",
+        f"it does not see the session's directory {request.directory}: {denied}",
+    ]
 
 
 def test_cards_whose_holders_cannot_be_read_are_said_so(tmp_path, monkeypatch):

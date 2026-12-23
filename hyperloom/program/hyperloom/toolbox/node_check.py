@@ -137,19 +137,37 @@ def facts(request: NodeRequest) -> dict[str, Any]:
     }
 
 
+def _mode(path: Path) -> int:
+    """The mode of what is at ``path``, 0 when nothing is. Raises the ``OSError`` of a place this account cannot look
+    at, such as one below a directory it may not enter."""
+
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
 def _unread(path: Path) -> str:
     """Why this account cannot read ``path`` here; empty when it can."""
 
-    if not path.exists():
+    try:
+        mode = _mode(path)
+    except OSError as error:
+        return f"cannot be looked at there ({error.strerror})"
+    if not mode:
         return "is not there"
-    wanted = os.R_OK | os.X_OK if path.is_dir() else os.R_OK
+    wanted = os.R_OK | os.X_OK if stat.S_ISDIR(mode) else os.R_OK
     return "" if os.access(path, wanted) else "cannot be read by this account there"
 
 
 def _unrun(path: Path) -> str:
     """Why this account cannot run the program at ``path`` here; empty when it can."""
 
-    if not path.is_file():
+    try:
+        mode = _mode(path)
+    except OSError as error:
+        return f"cannot be looked at there ({error.strerror})"
+    if not stat.S_ISREG(mode):
         return "is not there"
     return "" if os.access(path, os.X_OK) else "cannot be run by this account there"
 
@@ -179,7 +197,11 @@ def private_to(directory: Path, uid: int) -> bool:
 
 
 def _directory(directory: Path) -> dict[str, Any]:
-    if not directory.is_dir():
+    try:
+        mode = _mode(directory)
+    except OSError as error:
+        return {"unread": str(error.strerror)}
+    if not stat.S_ISDIR(mode):
         return {"unread": "no directory"}
     return {"private": private_to(directory, os.getuid())}
 
