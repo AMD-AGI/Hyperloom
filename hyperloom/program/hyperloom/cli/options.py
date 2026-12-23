@@ -26,7 +26,7 @@ from hyperloom.frameworks.framework_registry import (
 from hyperloom.frameworks.framework_registry import names as framework_names
 from hyperloom.common.perf_metric import add_latency_budget_argument
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV
-from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
+from hyperloom.common.url_userinfo import url_signs_in
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
@@ -736,10 +736,6 @@ def _workload_model(args: argparse.Namespace) -> str:
     return args.model
 
 
-#: Schemes whose URL user is a login name rather than a credential; any other scheme's user, or a password, is one.
-SSH_SCHEMES = frozenset({"ssh", "git+ssh", "svn+ssh"})
-
-
 def _agents(sources: list[str], free: int) -> tuple[str, ...]:
     """The agent sources; refused when one carries credentials, which come from the sandbox's environment only, or
     when there are more than the ``free`` branches the user's directions leave."""
@@ -747,11 +743,8 @@ def _agents(sources: list[str], free: int) -> tuple[str, ...]:
     if len(sources) > free:
         raise ValueError(f"--autonomous-agent is given {len(sources)} times, more than the {free} branches left")
     for source in sources:
-        credentialed = CREDENTIALED_URL_RE.match(source)
-        if credentialed is None:
-            continue
-        scheme = credentialed["scheme"].removesuffix("://")
-        if ":" in credentialed["userinfo"] or scheme.lower() not in SSH_SCHEMES:
+        if url_signs_in(source):
+            scheme = source.partition("://")[0]
             raise ValueError(f"--autonomous-agent {scheme}://... carries credentials; give them in the environment")
     return tuple(sources)
 

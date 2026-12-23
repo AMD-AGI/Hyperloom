@@ -335,8 +335,79 @@ def test_a_node_holds_what_is_named_as_a_credential_and_no_setting():
     assert all(map(held_on_node, held)) and not any(map(held_on_node, sent))
     assert held_on_node("HTTPS_PROXY", "http://user:password@proxy:3128")
     assert held_on_node("ANTHROPIC_BASE_URL", "https://team:password@gateway.example/v1")
-    plain = ("http://proxy:3128", "https://user@gateway.example", "a:b@c", "http://[not-a-host", "")
+    plain = ("http://proxy:3128", "ssh://git@host.example/agent", "http://[not-a-host", "")
     assert not any(held_on_node("HTTPS_PROXY", value) for value in plain)
+
+
+#: Part of every credential below, none of them real: what may not be in what crosses.
+FAKE = "not-a-real-credential"
+#: Values that are a credential under a name that does not say so.
+UNNAMED = {
+    "a token in the user's place of a URL": f"https://{FAKE}@packages.example/simple",
+    "a list of such URLs": f"https://packages.example/simple https://{FAKE}@packages.example/simple",
+    "a token after another address": f"ssh://git@host.example,https://{FAKE}@packages.example",
+    "a password that is not encoded": f"http://user:{FAKE}/#?@proxy.example:3128",
+    "a login with no scheme": f"user:{FAKE}@proxy.example:3128",
+    "a login with no user": f":{FAKE}@proxy.example:3128",
+    "a login after a host": f"proxy.example:3128,user:{FAKE}@proxy.example:3128",
+    "a token of a known form": f"sk-{FAKE}",
+    "a header": f"Authorization: Basic {FAKE}",
+    "headers": f"X-Team: a team\nx-api-key: {FAKE}",
+    "a bearer": f"Bearer {FAKE}",
+    "a private key": "-----BEGIN " + f"PRIVATE KEY-----\n{FAKE}\n-----END " + "PRIVATE KEY-----",
+    "a document": f'{{"headers": {{"Authorization": "Bearer {FAKE}"}}}}',
+    "a query": f"https://gateway.example/v1?api_key={FAKE}",
+}
+
+
+@pytest.mark.parametrize("value", UNNAMED.values(), ids=UNNAMED)
+def test_a_value_that_reads_as_a_credential_never_crosses_whatever_its_variable_is_called(tmp_path, value):
+    crossed = tmp_path / "crossed"
+    line = _holding(crossed, SETTING="node-own")
+
+    done = _node(line).run('echo "$SETTING"', settings=RunSettings(envs={"SETTING": value}))
+
+    assert (done.exit_code, done.stdout) == (0, "node-own\n")
+    assert FAKE not in crossed.read_text()
+    assert client_environment({"SETTING": value}) == {}
+    assert client_environment({"SETTING": value}, ("SETTING",)) == {"SETTING": value}
+
+
+#: What a node is sent as it is: commands, whatever they say, and what only looks like a credential.
+PLAIN = (
+    f"TOKEN={FAKE} ./run.sh --upstream https://user:{FAKE}@gateway.example",
+    f"curl -H 'Authorization: Bearer {FAKE}' https://gateway.example",
+    "export MAX_TOKEN=5; vllm serve /models/m --image-token 32000",
+    "git clone https://user:not-a-real-password@host.example/agent && pip install ./agent",
+    "/opt/sk-learn-models/bin:/usr/bin",
+    "vllm:0.1@sha256:0000",
+    "registry.example:5000/vllm:0.1@sha256:0000",
+    "bin:/opt/python@3/bin",
+    "https://host.example:8443/@scope/package?to=a@b.example",
+    "ssh://git@host.example/agent",
+    "git@host.example:team/agent.git",
+    "user@host.example:22",
+    "mailto:user@host.example",
+    "sha256:" + "0a" * 32,
+    '{"max_tokens": 5, "eos_token": "</s>", "contact": "user@host.example"}',
+    "localhost,127.0.0.1,.example",
+)
+
+
+@pytest.mark.parametrize("value", PLAIN)
+def test_a_command_s_text_a_path_and_an_image_cross_as_they_are(value):
+    done = _node().run('printf "%s" "$TEXT"', settings=RunSettings(envs={"TEXT": value}))
+
+    assert (done.exit_code, done.stdout) == (0, value)
+
+
+def test_a_client_is_not_given_a_text_that_says_a_credential_and_keeps_its_paths():
+    """A client can do without such a text, or be given it by name; a command cannot run without its own."""
+    said = f"serve --upstream https://user:{FAKE}@gateway.example"
+    path = "/opt/sk-learn-models/bin"
+
+    assert client_environment({"SERVE_WITH": said, "PATH": path}) == {"PATH": path}
+    assert not held_on_node("SERVE_WITH", said)
 
 
 #: A line whose client hands its own environment on to what it starts on the node, as a scheduler's step does unless

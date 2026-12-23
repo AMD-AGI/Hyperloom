@@ -14,7 +14,7 @@ list shows arguments to every account of both machines. The line therefore has t
 
 A credential does not cross at all: a line is whatever the session was given, and what it carries may be kept or
 passed on along its way.
-A variable whose name is a credential's, or whose value is a URL with a password in it (:func:`held_on_node`), is
+A variable whose name is a credential's, or whose value reads as one (:func:`held_on_node`), is
 named to the node and its value stays here: the node's own environment must hold it, given by whoever started the
 node's container, or the node's shell refuses the command with :data:`NOT_HELD_EXIT` and says which names it lacks,
 and nothing else.
@@ -23,6 +23,11 @@ environment on to what it starts, as a scheduler's step does unless it is told o
 cannot cross. What the client itself authenticates with it keeps: the socket of an ``ssh``'s agent without being
 named (:data:`CLIENT_KEEPS`), and whatever else is named beside the node's line by whoever gives the session its
 nodes (:attr:`LaunchLineSandbox.client_env`).
+
+What no rule can tell for a credential does cross: a value of no known form under a name that says nothing, a token
+before a host with no scheme, which reads as a login name does, a secret a JSON document keeps under a key alone, and
+whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its credentials
+in variables named as such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error. A
 call that brings no such line did not reach the node, or lost it: it raises
@@ -38,7 +43,9 @@ handle and leaves the node's processes to whoever marked them.
 from __future__ import annotations
 
 import base64
+import json
 import os
+import re
 import secrets
 import shlex
 import subprocess
@@ -46,10 +53,11 @@ import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
+from hyperloom.common.url_userinfo import url_signs_in
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.sandbox.socket import (
     NODE_NAME_KEY,
     CommandResult,
@@ -91,22 +99,59 @@ NOT_HELD_EXIT = 78
 NOT_HELD = "this node's environment does not hold"
 _KINDS: Mapping[str, EntryKind] = {"f": "file", "d": "dir", "l": "link"}
 _ENCODING = "utf-8"
+#: ``user:password@host``, with or without a scheme before it and whatever the password holds. A port, a list of paths,
+#: a mail address and an image's ``name:tag@sha256:`` digest are none.
+_LOGIN_RE = re.compile(
+    r"""(?:^|[,;]|//)(?!mailto:)[^\s/@:,;\\"'{\[]*:(?!/|\d+(?:[/?#,;]|$))\S{1,512}@(?!sha256:)[^\s/@]"""
+)
+#: What an address in a list or a document stands between.
+_BETWEEN_RE = re.compile(r"""[\s,;"']+""")
+#: One header, by its name.
+_HEADER_RE = re.compile(r"[ \t]*([A-Za-z][\w-]*):[ \t]+\S.*")
+#: How a token given with its scheme, and a private key, open: one value though of several words.
+_TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|bearer\s|-----BEGIN )")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
     """Whether a variable is one a node holds itself, whose value never crosses a launch line: ``name`` is a
-    credential's, or ``value`` is a URL with a password in it, as a proxy's or a gateway's address may be."""
+    credential's, or ``value`` is one value and a credential or a document that says one: an address that signs in, as
+    a proxy's or a gateway's may, a header with a credential's name, or a token or key of a known form
+    (:func:`~hyperloom_common.secret_values.redact_secret_values`).
 
-    return name in AGENT_CLI_SECRET_ENV_NAMES or is_credential_env_name(name) or _has_password(value)
+    A value that is other text, as a command is, is never held for what it says: the command would then not run."""
+
+    if name in AGENT_CLI_SECRET_ENV_NAMES or is_credential_env_name(name):
+        return True
+    return _is_one_value(value) and _says_credential(value)
 
 
-def _has_password(value: str) -> bool:
-    if "://" not in value:
-        return False
+def _is_one_value(value: str) -> bool:
+    """Whether ``value`` is one word, a token or a key, or nothing but addresses, headers or a JSON document, and not
+    text of several words, which may be a command."""
+
+    words = value.split()
+    if len(words) == 1 or _TOKEN_OR_KEY_RE.match(value) or all("://" in word for word in words):
+        return True
+    return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _is_document(value)
+
+
+def _is_document(value: str) -> bool:
     try:
-        return bool(urlsplit(value).password)
+        return isinstance(json.loads(value), (dict, list))
     except ValueError:
         return False
+
+
+def _says_credential(text: str) -> bool:
+    """Whether a credential of a known form is anywhere in ``text``; a path is none, whatever its parts look like."""
+
+    words = text.split()
+    if len(words) == 1 and words[0].startswith("/") and "://" not in text:
+        return False
+    if any(url_signs_in(part) or _LOGIN_RE.search(part) for part in (*words, *_BETWEEN_RE.split(text))):
+        return True
+    headers = filter(None, map(_HEADER_RE.fullmatch, text.splitlines()))
+    return any(is_credential_env_name(header[1]) for header in headers) or redact_secret_values(text) != text
 
 
 #: What a line's client keeps without being named: the path of the socket an ``ssh`` asks its agent through. It is
@@ -117,14 +162,19 @@ CLIENT_KEEPS = ("SSH_AUTH_SOCK",)
 
 def client_environment(environ: Mapping[str, str], kept: Collection[str] = ()) -> dict[str, str]:
     """The environment a launch line's client is started with: ``environ`` less every variable a node holds itself
-    (:func:`held_on_node`), but for :data:`CLIENT_KEEPS` and the ``kept`` names.
+    (:func:`held_on_node`) and every text that says a credential of a known form anywhere, but for
+    :data:`CLIENT_KEEPS` and the ``kept`` names.
 
     A client may hand its environment on to what it starts on the node, as a scheduler's step does unless it is told
     otherwise: a variable the client was never given cannot cross that way. ``kept`` names what else the client
     itself authenticates with; such a variable is the client's, and goes where the client takes it."""
 
     keeps = {*CLIENT_KEEPS, *kept}
-    return {name: value for name, value in environ.items() if name in keeps or not held_on_node(name, value)}
+    return {
+        name: value
+        for name, value in environ.items()
+        if name in keeps or not (held_on_node(name, value) or _says_credential(value))
+    }
 
 
 class NodeUnreached(SandboxError):
