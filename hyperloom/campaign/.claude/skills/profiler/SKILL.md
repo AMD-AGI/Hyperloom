@@ -1,6 +1,6 @@
 ---
 name: profiler
-description: Profile a GPU workload on ROCm (LLM serving on vLLM or SGLang, or training) to find where GPU time goes. Trace it with ruppell, the host's copy, which attributes every kernel (graph replays included) to its module, op and step, instead of the PyTorch profiler; collect hardware counters with rocprofv3; read windows with TraceLens. Use when asked to profile, trace, collect counters, find bottlenecks or rank optimization sites; when a dossier needs its profile or kernel census; or when a framework or workload has no ruppell adapter yet.
+description: Profile a GPU workload on ROCm (LLM serving on vLLM or SGLang, or training) to find where GPU time goes. Trace it with ruppell, which attributes every kernel (graph replays included) to its module, op and step, instead of the PyTorch profiler; collect hardware counters with rocprofv3; read windows with TraceLens. Use when asked to profile, trace, collect counters, find bottlenecks or rank optimization sites; when a dossier needs its profile or kernel census; or when a framework or workload has no ruppell adapter yet.
 metadata:
   arbor:
     modes: [use]
@@ -11,13 +11,11 @@ metadata:
 
 Audience: an agent (or a person) asked where a workload's GPU time goes and
 what to optimize. Read this file, then ruppell's own skill for your target
-(below). Counters are in [counters.md](counters.md); the host's record of its copies is
-`hyperloom/VENDOR.md`.
+(below). Counters are in [counters.md](counters.md).
 
-**In this tree ruppell is not below this skill.** The host carries its own copy of ruppell (in Hyperloom's
-tree: `hyperloom/tools/ruppell`, at the commit `hyperloom/VENDOR.md` names), and every path on this page
-that begins `ruppell/` is a path of that copy. It is in a checkout of the host's tree; an install from the
-host's wheel does not carry it.
+**In this tree ruppell is not below this skill.** It is at `hyperloom/tools/ruppell` in Hyperloom's tree,
+and every path on this page that begins `ruppell/` is a path of that folder. It is in a checkout of the tree;
+an install from the wheel does not carry it.
 
 In an Arbor campaign, a pack loads this skill by naming it in `lifecycle.load`
 in its `pack.yaml` (`docs/skills.md`). Arbor then gives it to the agent in the
@@ -67,12 +65,12 @@ checks its records against `rocprofv3` dispatch by dispatch.
 
 ## Get ruppell where the workload runs
 
-`ruppell/` is the host's copy of ruppell, at the commit the host's record of its copies names
-(`hyperloom/VENDOR.md`). Never edit it.
+`ruppell/` is `hyperloom/tools/ruppell`. Do not edit it in a campaign: a change to it is a pull request to
+Hyperloom.
 Build it on the machine, or in the container, that runs the workload:
 
 ```bash
-docker cp <the host's copy of ruppell> <container>:/ruppell   # for a containerized server
+docker cp <hyperloom/tools/ruppell> <container>:/ruppell   # for a containerized server
 bash /ruppell/runtime/build.sh           # ROCm with the profiler SDK: libruppell_tool.so, libruppell_marker.so, and
                                          #   libruppell_cpu_ops.so (the CPU op tree, on by default) when python3 has torch
 pip install -e '/ruppell[analysis]'      # the vLLM and SGLang plugins, and duckdb and pyarrow (birdeye, sql, the viewer)
@@ -114,7 +112,7 @@ pip install -e '/ruppell[analysis]'      # the vLLM and SGLang plugins, and duck
 `ruppell env` refuse, in one line with exit status 2, a tool library built from another commit than the
 copy's Python side, and any library built by 0.15.0 or earlier.
 
-- **Why it happens:** when the host takes a new commit into its copy, a build already in a running container is older
+- **Why it happens:** when ruppell's folder moves to a new commit, a build already in a running container is older
   than its Python side. Before 0.20.0 the Python side then traced without saying so, skipping what the
   old tool lacked.
 - **What to do:** rerun `build.sh` (and `build_cpu_ops.sh`) from this copy with the same `RUPPELL_BUILD`.
@@ -133,7 +131,7 @@ copy's Python side, and any library built by 0.15.0 or earlier.
 
 ## Route by target
 
-Follow ruppell's skill, in the host's copy:
+Follow ruppell's skill, in its folder:
 `ruppell/.claude/skills/ruppell-profile/SKILL.md`.
 It has the routing table, ten recommendations that hold for any target, and
 the workflow; `reference.md`
@@ -163,11 +161,10 @@ of workload may also need a schema (`ruppell/python/ruppell/schemas/serving.json
    (the process, what an adapter provides, what bit us in vLLM) and
    new-target.md, "Another framework". The SGLang adapter
    (`ruppell/python/ruppell/adapters/sglang/`) is a worked second example.
-2. Write the adapter in a ruppell checkout, on a branch from `main`, never in
-   the host's copy. It needs offline tests, and a GPU validation run as a
+2. Write the adapter in `hyperloom/tools/ruppell`, on a branch from Hyperloom's
+   `main`, not in the checkout a campaign runs from. It needs offline tests, and a GPU validation run as a
    job that exits when done, recorded with ruppell's validation runs.
-3. Upstream it: a pull request to ruppell, following its contribution rules.
-   Once merged, the host takes the new commit into its copy (`hyperloom/VENDOR.md` says how).
+3. Open a pull request to Hyperloom, following its contribution rules.
 4. Until then, `rocprofv3 --kernel-trace` gives a kernel census (names,
    counts, GPU time) without scopes or steps. Say so beside every number, and
    do not rank sites by module from it.

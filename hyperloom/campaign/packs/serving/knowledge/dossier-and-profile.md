@@ -19,7 +19,7 @@ work those directions, and write or refresh only the dossier parts they need.
 | Lookup | `bash .claude/skills/dossier-v1/find-dossier.sh` |
 | Template | `.claude/skills/dossier-v1/template.md` |
 | The served tree | the config's `workspace_root` (the framework's installed package, made a git repository) |
-| The tracer | the host's own copy of ruppell, where the profiler skill says it is; build it in the container as the profiler skill says |
+| The tracer | ruppell, where the profiler skill says it is; build it in the container as the profiler skill says |
 | Profiles | `<session>/profiles/<name>/PROFILE.md` and their small files |
 | The operating point | `knowledge/operating-point.md` |
 
