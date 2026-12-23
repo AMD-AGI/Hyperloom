@@ -4,8 +4,7 @@
 """A stand-in planner for the runner's tests: the least a planner can be (``hyperloom/workflow/planner.py``).
 
 Its spec is JSON. A block names its points, and each point gets one ``work`` job. A job leaves ``{"value": x}``; a
-point is done when a job read it at the spec's ``target`` or above. A ``merge`` block's tree is taken when each of
-its jobs ended well.
+point is done when a job read it at the spec's ``target`` or above.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ def load_spec(path) -> dict:
 
 
 def new_state(spec: dict) -> dict:
-    return {"run": "run", "step": 0, "jobs": [], "readings": [], "log": [], "tree": None, "learned": []}
+    return {"run": "run", "step": 0, "jobs": [], "readings": [], "log": []}
 
 
 def block_hash(block: dict) -> str:
@@ -75,27 +74,6 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
     job["result"] = got
     if job["state"] == ENDED and "value" in got:  # what a fake job of these tests leaves
         state["readings"].append({"job": job["id"], "point": job["point"], "value": got["value"]})
-
-
-def accept_merge(spec: dict, state: dict, k: int) -> str:
-    block = spec["_flow"][k]
-    bad = [j["point"] for j in state["jobs"] if j["name"] == block["id"] and j["state"] != ENDED]
-    if bad:
-        return f"merge {block['id']} rejected: {', '.join(bad)}"
-    state["tree"] = "merged"
-    return ""
-
-
-def learn(spec: dict, state: dict, k: int, name: str, kind: str) -> None:
-    state["learned"].append(name)
-
-
-def write_lists(spec: dict, state: dict) -> None:
-    (Path(spec["_workdir"]) / "learned.md").write_text("\n".join(state["learned"]) + "\n")
-
-
-def notes(spec: dict, state: dict, k: int, extra: str, name: str) -> None:
-    (Path(spec["_workdir"]) / f"notes-{k}.md").write_text(f"## {name}\n{extra}\n")
 
 
 def status(spec: dict, state: dict) -> dict:

@@ -176,7 +176,7 @@ def now() -> str:
 
 
 # ------------------------------------------------------------------------------------------------- files
-def load(path, planner: str | ModuleType | None = None) -> Flow:
+def load(path, planner: str | ModuleType) -> Flow:
     """The workflow the spec at ``path`` describes, read by its planner."""
     module = planner if isinstance(planner, ModuleType) else planners.load(planner)
     return flow_of(module, module.load_spec(path), path)
@@ -561,7 +561,7 @@ def plan(flow: Flow, k: int, out) -> int:
         state = read(state_before(flow, k))
         state["step"] = k
         had = len(state["log"])
-        jobs = [] if state.get("ended_early") else _unplaced(b, p.plan_block(spec, state, k))
+        jobs = _unplaced(b, p.plan_block(spec, state, k))
         doc = {
             "block": b["id"],
             "kind": b["block"],
@@ -746,10 +746,6 @@ def book(flow: Flow, k: int, out) -> int:
     doc = read(pinned(flow, k))
     state = read(state_before(flow, k))  # always from the state before: a booking run again counts once
     state["step"] = k
-    if state.get("ended_early"):  # the run ended at an earlier block: this one had no job, and adds nothing
-        state["step"] = k + 1
-        write(out, state)
-        return 0
     state["log"] += doc["log"] + [f"{doc['planned']} {b['id']}: {len(doc['jobs'])} job(s)"] + events(flow, k)
     state["launch_failures"] = failures(flow)
     state["flow"] = [{"id": x["id"], "hash": p.block_hash(x)} for x in flow.blocks]  # each block as the run found it
@@ -758,17 +754,8 @@ def book(flow: Flow, k: int, out) -> int:
         got = done.pop("result")
         state["jobs"].append(done)
         p.book(spec, state, done, got)  # its state, its end, its reading
-    why = p.accept_merge(spec, state, k) if b["block"] == "merge" else ""  # a block is a merge when its kind says so
-    if why:
-        state["log"].append(f"{now()} {why}")
-    p.learn(spec, state, k, b["id"], b["block"])
-    p.write_lists(spec, state)
-    p.notes(spec, state, k, why, b["id"])
     st = p.status(spec, state)
     state["log"].append(f"{now()} {b['id']} done: {st['booked']}/{st['of']} booked")
-    until = flow.constant("UNTIL")
-    if spec.get("until", until[0]) == until[0] and st["booked"] == st["of"]:
-        state["ended_early"] = b["id"]
     state["step"] = k + 1
     write(out, state)
     return 0

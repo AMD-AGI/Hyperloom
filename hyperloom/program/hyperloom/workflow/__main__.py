@@ -3,13 +3,13 @@
 
 """Run a workflow, or look at it.
 
-    python -m hyperloom.workflow run    <spec> [--planner P] [--poll SECONDS]     drive it; start it again to resume
-    python -m hyperloom.workflow status <spec> [--planner P] [--json]             how far it is, and what runs now
+    python -m hyperloom.workflow run    <spec> --planner P [--poll SECONDS]     drive it; start it again to resume
+    python -m hyperloom.workflow status <spec> --planner P [--json]             how far it is, and what runs now
 
 ``run`` exits 0 when the workflow is done, and then prints where it stands; 2 when a started block was changed,
 3 when only the program that wrote the record can drive the flow (a session's is one: ``hyperloom run --resume``),
-4 when another driver holds the workdir and 6 when no node is left for the jobs that wait. The planner is a module
-name; without ``--planner`` it is what ``HYPERLOOM_WORKFLOW_PLANNER`` names.
+4 when another driver holds the workdir and 6 when no node is left for the jobs that wait. The planner is named
+by its module (``hyperloom.scheduling.session_flow`` for a session's flow).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from hyperloom.workflow import driver, planner, steps
+from hyperloom.workflow import driver, steps
 
 
 def _run(flow: steps.Flow, a: argparse.Namespace) -> int:
@@ -45,7 +45,7 @@ def main(argv=None) -> int:
     for name, (arguments, _) in _COMMANDS.items():
         p = sub.add_parser(name)
         p.add_argument("spec")
-        p.add_argument("--planner", default=None, help=f"a module name; else ${planner.ENV}")
+        p.add_argument("--planner", required=True, help="the module that is the workflow's planner")
         for argument, how in arguments:
             p.add_argument(argument, **how)
     a = ap.parse_args(argv)

@@ -99,7 +99,7 @@ def test_a_workflow_runs_to_its_end_with_each_job_launched_once_and_one_job_a_no
         tmp_path,
         [
             {"id": "a", "block": "work", "points": ["p1", "p2", "p3", "p4"]},
-            {"id": "m", "block": "merge", "points": ["p1", "p2"]},
+            {"id": "m", "block": "work", "points": ["p1", "p2"]},
             {"id": "b", "block": "work", "points": ["p1", "p2"]},
         ],
         sleep=0.05,
@@ -110,26 +110,13 @@ def test_a_workflow_runs_to_its_end_with_each_job_launched_once_and_one_job_a_no
     launched = _launches(tmp_path)
     assert len(launched) == len(set(launched)) == 8  # each job once
     assert not (tmp_path / "runs" / "fake" / "violations.log").exists()  # one job a node
-    assert state["tree"] == "merged" and state["learned"] == ["a", "m", "b"] and state["step"] == 3
+    assert state["step"] == 3
     assert len(state["readings"]) == 8  # every job left a value
     assert all(j["result"]["saw_note"] for j in state["jobs"])
-    assert [p.name for p in sorted((tmp_path / "runs").glob("notes-*.md"))] == [
-        "notes-0.md",
-        "notes-1.md",
-        "notes-2.md",
-    ]
     assert not _claims(tmp_path)
     assert _run(spec) == 0 and len(_launches(tmp_path)) == 8  # run again: nothing is left to do
     assert steps.status(_flow(spec)) == 0
     assert "demo: 0/4 points done" in capsys.readouterr().out
-
-
-def test_a_merge_block_whose_job_failed_is_not_taken_and_the_log_says_why(tmp_path):
-    spec = _spec(tmp_path, [{"id": "m", "block": "merge", "points": ["p1", "p2"]}], extra=" --fail p1")
-    assert _run(spec) == 0
-    state = _state(spec)
-    assert [j["state"] for j in state["jobs"]] == ["failed", "ended"] and state["tree"] is None
-    assert any("merge m rejected: p1" in x for x in state["log"])
 
 
 def test_the_run_command_says_when_the_workflow_is_done_and_where_it_stands(tmp_path, capsys):
@@ -334,14 +321,6 @@ def test_a_job_that_names_a_node_or_another_job_is_refused_before_its_block_is_p
     assert driver.run(flow, POLL) == 0, "a key with nothing in it names nothing"
 
 
-def test_a_workflow_ends_early_when_every_point_is_done(tmp_path):
-    spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1", "p2"]}], target=1.0)
-    assert _run(spec) == 0
-    state = _state(spec)
-    assert state["ended_early"] == "a" and len(state["jobs"]) == 4 and len(_launches(tmp_path)) == 4
-    assert steps.read(steps.plan_file(_flow(spec), 1))["jobs"] == []
-
-
 def test_a_killed_driver_is_carried_on_and_no_job_is_launched_twice(tmp_path):
     points = ["p1", "p2", "p3", "p4", "p5", "p6"]
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": points}], sleep=1.0)
@@ -486,19 +465,18 @@ def test_with_no_node_left_the_driver_stops_and_says_why_and_a_driver_run_again_
     assert [j["state"] for j in state["jobs"]] == ["failed", "ended", "ended", "ended"]
 
 
-def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):
-    monkeypatch.delenv(planner.ENV, raising=False)
-    with pytest.raises(planner.NoPlanner, match="no planner: name one with --planner"):
-        planner.load(None)
+def test_a_planner_is_named_and_checked(tmp_path, capsys):
+    with pytest.raises(SystemExit) as refused:
+        command.main(["status", str(_spec(tmp_path, WORK))])
+    assert refused.value.code == 2 and "--planner" in capsys.readouterr().err
     with pytest.raises(planner.NoPlanner, match="json is no planner: it has no load_spec, new_state"):
         planner.load("json")
     for no_module in ("hyperloom.workflow.tests.no_such_planner", str(tmp_path / "planner.py"), "./planner", ""):
-        with pytest.raises(planner.NoPlanner, match="does not load|no planner: name one"):
+        with pytest.raises(planner.NoPlanner, match="does not load"):
             planner.load(no_module)
-    monkeypatch.setenv(planner.ENV, STANDIN)
-    module = planner.load(None)
+    module = planner.load(STANDIN)
     assert all(callable(getattr(module, name)) for name in planner.REQUIRED)
-    assert planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_booked"
+    assert planner.constant(module, "ENDED") == "ended" and planner.constant(module, "AWAITED") is False
 
 
 def test_a_spec_without_blocks_is_refused(tmp_path):

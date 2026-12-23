@@ -217,31 +217,14 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
     state["phases"][job["point"]] = how
 
 
-def accept_merge(spec: dict, state: dict, k: int) -> str:
-    return ""  # a session's flow has no merge block: its merges are EXPLORE's own
-
-
-def learn(spec: dict, state: dict, k: int, name: str | None = None, kind: str | None = None) -> None:
-    return None
-
-
-def write_lists(spec: dict, state: dict) -> None:
-    return None
-
-
-def notes(spec: dict, state: dict, k: int, extra: str = "", name: str | None = None) -> None:
-    return None
-
-
 def status(spec: dict, state: dict) -> dict:
-    """How far the session is: how each phase ended, and the phase that ended its last round, when one did. For
-    the runner the flow is never over before its last block: a session taken up again may go on, or add a round."""
+    """How far the session is: how each phase ended, and the phase that ended its last round, when one did."""
     phases, blocks = state.get("phases") or {}, spec["_flow"]
     last = [block["id"] for block in blocks if block["round"] == blocks[-1]["round"]]
     ended = next((name for name in last if _ends(phases.get(name))), None)
     return {
-        "of": 1,
-        "booked": 0,
+        "of": len(blocks),
+        "booked": len(phases),
         "phases": {block["id"]: phases.get(block["id"]) for block in blocks},
         "ending": None if ended is None else {"phase": ended, **phases[ended]},
     }
