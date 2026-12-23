@@ -567,7 +567,11 @@ export PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 
 Once the user has decided, run the same block with `approve --note "<their reason>"` (or
 `reject --note ...`) in place of `show`. For an unattended run, pass `--no-review-gate`
-at launch and nothing waits.
+at launch and nothing waits. A decision on a map given with `--agent-directions` stands:
+a resumed session does not ask again, unless the map or the dossier was edited since.
+Decide where both can be read at the paths `REVIEW.md` names: a decision given elsewhere
+stands for the files as the resumed session finds them, an edit after it included. A map
+that a resumed session makes itself waits for a review of its own.
 
 A session given `--stop-after-map` does not wait: it ends `mapped` once the map is
 made, and the map is reviewed offline. `MB-agent-map/agent-map.json` in its directory

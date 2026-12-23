@@ -107,6 +107,20 @@ it.
   `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
 
+- **A review's decision on a given map stands.** **Breaking** for a launcher that decides the review at every
+  resume: over a review that is already decided, `hyperloom review` exits 2.
+  For every `run --resume`, a session given `--agent-directions` no
+  longer asks again for a review that was decided, while the map and the dossier are what they were when a run of it
+  first read the decision, or, for a decision no run has read, when the person decided: before, every resume of
+  such a session paused for a person again. A rejection stands too, and the resume ends with `review_rejected`
+  again.
+
+- **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
+  the time the session was down. While a session runs, its driver now writes its clock each minute to
+  `MB-scheduling/MB-alive`, and the time down is reckoned from the later of that and the last decision. Before, a
+  killed session was also given back the time between its last decision and the kill, in which it ran. The clock is
+  not written while the session pauses for a review before EXPLORE, and that pause is still given back.
+
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now
