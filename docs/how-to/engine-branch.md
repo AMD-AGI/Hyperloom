@@ -32,7 +32,8 @@ engine works it, also with one engine branch; an unattended session takes `--no-
 - **What is taken for the engine:** a folder that has `arbor/__main__.py`, `arbor/component.py` and `docs/hosts.md`. An
   engine from before its component mode, or a copy without its docs, is refused.
 - **The session keeps the word,** not the path it stood for, so a session can be carried on from another checkout
-  of the same commit.
+  of the same commit. `hyperloom run --resume` therefore asks again, and is refused the same way (exit 2, with nothing
+  changed) where no engine is found or the installation declares no adapter for it.
 - **A path or a git URL** of an engine checkout works too, as for any `--autonomous-agent`; `URL@ref` names a ref. It is
   not held to those files on the command line: a checkout that lacks one of them is onboarded by a model, as any agent
   without an adapter is.

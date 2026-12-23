@@ -14,8 +14,9 @@ from hyperloom.specialist.component_agent import adapter_for
 
 def refuse_missing_engine(sources: Sequence[str]) -> None:
     """Raise ValueError when ``sources`` ask for the engine by its word and no engine is found here, or this install
-    declares no adapter for it, without which a model would onboard it; the session keeps the word, and
-    :func:`~hyperloom.common.engine_location.agent_source` gives its checkout where one is taken."""
+    declares no adapter for it, without which a model would onboard it. A session keeps the word and is resumed
+    where its checkout may be another, so ``run --resume`` asks again;
+    :func:`~hyperloom.common.engine_location.agent_source` gives the checkout where one is taken."""
     if ENGINE_WORD not in sources:
         return
     try:

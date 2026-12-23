@@ -3300,6 +3300,48 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
 
 
+@pytest.mark.parametrize(
+    ("engine_here", "adapted", "error"),
+    [
+        (True, False, "--autonomous-agent engine: .* declares no adapter for it: install Hyperloom again"),
+        (False, True, "--autonomous-agent engine: .* is not the engine's checkout"),
+    ],
+    ids=["no adapter", "no engine"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_of_a_session_with_an_engine_branch_is_refused_where_the_engine_cannot_run(
+    engine_here: bool,
+    adapted: bool,
+    error: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The session keeps the word, so the machine and the install that resume it are asked, before anything runs."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine if engine_here else tmp_path / "nothing"))
+    monkeypatch.setattr(component_agent, "installed", lambda: ())
+    if adapted:
+        install_arbor(monkeypatch)
+    layout = _ended_before_final(tmp_path / "session")
+    held = replace(_settings(), agents=("engine",))
+    _manifest(layout, settings=encode(held))
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root)])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert re.search(error, capsys.readouterr().err)
+    assert agent_cli == [] and _tree(layout.root) == before
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    install_arbor(monkeypatch)
+    assert cli.main(["run", "--resume", str(layout.root)]) == 0, "resumed where the engine can run"
+    assert agent_cli == [held]
+
+
 @pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"]], ids=["run --resume", "final-only"])
 @pytest.mark.usefixtures("ready_environment")
 def test_a_leg_over_a_session_held_to_launch_configuration_runs_held_to_it(

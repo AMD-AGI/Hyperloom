@@ -33,7 +33,8 @@ it.
   on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
   engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the folder `hyperloom/campaign` of a clone, when there is
   an engine in it. An installed wheel carries no engine, and a session asked for the engine where none is
-  found, or by an installation that declares no adapter for it, is refused as a usage error. Hyperloom
+  found, or by an installation that declares no adapter for it, is refused as a usage error, and so is a
+  `run --resume` of such a session there. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
   adapter was shipped, and an engine's checkout given as `--autonomous-agent PATH` was onboarded by a model, as any
   agent with no adapter is. The
