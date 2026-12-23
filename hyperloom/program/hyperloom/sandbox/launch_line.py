@@ -371,11 +371,12 @@ def _unless_held(names: Sequence[str]) -> list[str]:
     only where the node's own environment holds each of them, and the refusal says the missing names alone."""
 
     return [
-        "missing=",
-        f'for name in {" ".join(names)}; do [ -n "${{!name:-}}" ] || missing="$missing $name"; done',
-        'if [ -n "$missing" ]; then',
-        f'echo "{NOT_HELD}:$missing (a credential is never sent to a node: whoever starts its container gives it)" >&2',
-        f"code={NOT_HELD_EXIT}",
+        "__hl_missing=",
+        f"for __hl_name in {' '.join(names)}; do",
+        '[ -n "${!__hl_name:-}" ] || __hl_missing="$__hl_missing $__hl_name"; done',
+        'if [ -n "$__hl_missing" ]; then',
+        f'echo "{NOT_HELD}:$__hl_missing (a credential is never sent to a node: whoever starts its container gives it)" >&2',
+        f"__hl_code={NOT_HELD_EXIT}",
         "else",
     ]
 
@@ -385,7 +386,8 @@ def _script(cmd: str, background: bool, settings: RunSettings, mark: str) -> str
     of its own, and the line that says after ``mark`` how it ended. A credential that has a value here is named, never
     sent (:func:`held_on_node`); one that is empty here is left to the node.
 
-    All of it is one group, which the shell reads to its end before it runs any of it."""
+    All of it is one group, which the shell reads to its end before it runs any of it. Its own variables open with
+    ``__hl_``: the command's are set in the same shell, and must reach it as they were given."""
 
     lines, held = [], []
     for name, value in (settings.envs or {}).items():
@@ -399,14 +401,14 @@ def _script(cmd: str, background: bool, settings: RunSettings, mark: str) -> str
     fd = _COMMAND_FD
     if background:
         shell = f"setsid nohup bash /dev/fd/{fd} {fd}<<'{delimiter}' >/dev/null 2>&1 </dev/null &"
-        ended = "code=0"
+        ended = "__hl_code=0"
     else:
         shell = f"bash /dev/fd/{fd} {fd}<<'{delimiter}' </dev/null"
-        ended = "code=$?"
+        ended = "__hl_code=$?"
     run = [shell, cmd, delimiter, ended]
     if settings.cwd is not None:
-        run = [f"if cd -- {shlex.quote(settings.cwd)}; then", *run, "else code=1; fi"]
+        run = [f"if cd -- {shlex.quote(settings.cwd)}; then", *run, "else __hl_code=1; fi"]
     if held:
         run = [*_unless_held(held), *run, "fi"]
-    said = [f"printf '\\n%s %s\\n' {mark} \"$code\" >&2", 'exit "$code"']
+    said = [f"printf '\\n%s %s\\n' {mark} \"$__hl_code\" >&2", 'exit "$__hl_code"']
     return "\n".join(["{", *lines, *run, *said, "}", ""])

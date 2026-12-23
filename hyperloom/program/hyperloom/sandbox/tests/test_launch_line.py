@@ -303,7 +303,7 @@ def test_a_credential_is_named_to_the_node_and_its_value_never_crosses(tmp_path)
     assert (done.exit_code, done.stdout) == (0, "node-key node-token plain http://node-proxy\n")
     carried = crossed.read_text()
     assert "home-key" not in carried and "home-token" not in carried and "home-password" not in carried
-    assert "export OWN=plain" in carried and "for name in ANTHROPIC_API_KEY HF_TOKEN HTTPS_PROXY;" in carried
+    assert "export OWN=plain" in carried and "in ANTHROPIC_API_KEY HF_TOKEN HTTPS_PROXY;" in carried
 
 
 def test_a_node_that_lacks_a_named_credential_refuses_the_command_and_says_that_name_alone(tmp_path):
@@ -341,7 +341,7 @@ def test_a_credential_that_is_empty_here_is_left_to_the_node(tmp_path):
     )
 
     assert (done.exit_code, done.stdout) == (0, "node-own,unset.\n")
-    assert "export" not in crossed.read_text() and "for name in" not in crossed.read_text()
+    assert "export" not in crossed.read_text() and "for " not in crossed.read_text()
 
 
 def test_a_node_holds_what_is_named_as_a_credential_and_no_setting():
@@ -582,3 +582,14 @@ def test_a_command_that_prints_an_answer_s_mark_before_the_line_drops_is_no_succ
 
     with pytest.raises(SandboxUnavailable, match="exited -9"):
         _node().run(f"printf '\\n%s 0\\n' {mark} >&2; kill -9 $PPID; sleep 5")
+
+
+def test_a_command_s_variables_reach_it_whatever_they_are_called(tmp_path):
+    own = {"name": "a", "missing": "b", "code": "c"}
+    line = _holding(tmp_path / "crossed", HF_TOKEN="node-token")
+
+    done = _node(line).run(
+        'echo "$name $missing $code"; env | grep -c __hl_', settings=RunSettings(envs={**own, "HF_TOKEN": "home-token"})
+    )
+
+    assert done.stdout == "a b c\n0\n", "nor is a variable of the wrapper's added to them"
