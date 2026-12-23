@@ -477,7 +477,8 @@ def release(flow: Flow, node: str, me: str) -> None:
 
 def launch(flow: Flow, job: dict, state: dict, spawn_fn=None) -> tuple[dict, object]:
     """Launch a job on the node it holds (its ``ran_on``): its launch record first, then the launch, so that a step
-    that dies between the two never launches it again. The record, and the handle of the launch (``spawn_fn(spec,
+    that dies between the two never launches it again. The ``rc`` of a launch that handed the job over is not this
+    launch's, and is gone before the record is there. The record, and the handle of the launch (``spawn_fn(spec,
     node, command)`` gives it; the default runs the spec's launch line here)."""
     spec, p = flow.spec, flow.planner
     node = job["ran_on"]
@@ -490,6 +491,8 @@ def launch(flow: Flow, job: dict, state: dict, spawn_fn=None) -> tuple[dict, obj
         "started_s": time.time(),
         "command": p.command_of(spec, state, job),
     }
+    if handed_over(started.parent):  # left by a driver killed as it set the last launch aside (`handover`)
+        (started.parent / "rc").unlink()
     if getattr(spawn_fn, "awaited", False):  # it runs in this driver's own process, and is cut when the driver ends
         rec["awaited"] = True
     write(started, rec)  # before the launch: a job is never launched twice

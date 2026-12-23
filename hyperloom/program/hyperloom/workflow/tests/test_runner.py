@@ -191,6 +191,30 @@ def test_a_job_that_hands_itself_over_is_launched_again_until_it_ends_and_is_boo
     assert not (tmp_path / "runs" / "fake" / "violations.log").exists()  # one job a node, hand-overs included
 
 
+def test_a_job_whose_hand_over_was_cut_by_a_kill_is_launched_once_by_the_next_driver(tmp_path, monkeypatch):
+    """A driver killed between setting a hand-over's launch record aside and setting its ``rc`` aside leaves the job
+    pending with the 75 of the launch before. The next driver's launch is not read by that 75: read so, the job
+    would be launched a second time while it runs."""
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"]}], 0.3, " --hand-over 1", nodes=["n0"])
+    jdir, replace = tmp_path / "runs" / "run" / "s0-a-000-p1", os.replace
+
+    def killed(source, target, **how):
+        if source == jdir / "rc":
+            raise KeyboardInterrupt
+        replace(source, target, **how)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            _run(spec)
+    assert steps.handed_over(jdir) and not (jdir / steps.STARTED).exists()
+
+    assert _run(spec) == 0
+
+    assert len(_launches(tmp_path)) == 2, "the launch that handed over, and the one that carried the job on"
+    assert [(job["state"], job["handed_over"]) for job in _state(spec)["jobs"]] == [("ended", 1)]
+
+
 def test_a_job_that_hands_itself_over_too_often_is_booked_failed_with_why(tmp_path, monkeypatch):
     monkeypatch.setattr(steps, "MAX_HANDOVERS", 1)
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"]}], extra=" --hand-over 5")
