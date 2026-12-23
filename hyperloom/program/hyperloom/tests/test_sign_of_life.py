@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
+import signal
 from dataclasses import replace
 from pathlib import Path
 
@@ -31,7 +33,6 @@ from hyperloom.tests.test_skeleton import (
     _decisions,
     _resumed,
     _review_steps,
-    _signalling,
     _stage,
     _two_component_agents,
 )
@@ -40,11 +41,19 @@ from hyperloom.tests.test_skeleton import (
 PAUSED_SECONDS, DOWN_SECONDS = 3600.0, 600.0
 #: How long the person takes over the review once the session waits for it again.
 DECIDED_AFTER_SECONDS = 120.0
+#: How long a branch of a session runs before the session is stopped, over which the session writes its clock.
+RUN_SECONDS = 5.5 * ALIVE_SECONDS
 
 
 async def test_a_session_writes_its_clock_while_it_runs_and_its_stop_is_its_last_sign_of_life(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
-    stage.steps = _signalling(stage)
+
+    async def interrupted(_branch: str) -> None:
+        await stage.time.sleep(RUN_SECONDS)
+        stage.signalled_at = stage.time.now()
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    stage.steps = {"b01": interrupted}
 
     outcome = await stage.run()
 

@@ -14,7 +14,7 @@ import pytest
 
 from hyperloom.scheduling import review
 from hyperloom.scheduling.resumption import PersistedRun, resumable_run
-from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REQUESTED
+from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
 from hyperloom.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom.tests.test_sign_of_life import _reviewing_a_given_map
 from hyperloom.tests.test_skeleton import Stage, _decide, _decisions, _resumed, _review_steps, _signalling
@@ -68,3 +68,18 @@ async def test_a_resume_asks_again_for_the_review_of_a_map_edited_since_the_deci
 
     assert outcome.stop_reason in COMPLETED_REASONS and outcome.exit_code == 0
     assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_APPROVED, REVIEW_REQUESTED, REVIEW_APPROVED]
+
+
+async def test_a_rejection_stands_too_and_ends_the_resumed_session_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _reviewing_a_given_map(tmp_path, monkeypatch)
+    rejected, _decided = await asyncio.gather(stage.run(), _decide(stage, False))
+    assert rejected.stop_reason is SessionStopReason.REVIEW_REJECTED
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+
+    resumed = _resumed(stage, persisted.settings)
+    outcome = await resumed.resume(persisted.ended)
+
+    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.REVIEW_REJECTED, 0)
+    assert _review_steps(resumed) == [REVIEW_REQUESTED, REVIEW_REJECTED, REVIEW_REJECTED], "asked for once"

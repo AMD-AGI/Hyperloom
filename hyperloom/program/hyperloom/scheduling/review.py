@@ -24,8 +24,9 @@ component agent needs for one iteration; ``show`` says how long is left.
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
 
-In any run that takes a session up, a decision stands (:func:`standing`) while the map and the dossier are what the
-session read when it first took that decision; a file changed since is asked about again.
+In any run that takes a session up, a decision on a map ``--agent-directions`` gives stands (:func:`standing`) while the
+map and the dossier are what the session read when it first took that decision; a file changed since is asked about
+again.
 """
 
 from __future__ import annotations

@@ -514,8 +514,9 @@ extension does not load, and packaging is pure Python.
 
 `hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed:
 
-* **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
-  that approved the same review at every resume can stop doing so.
+* **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
+  dossier are unchanged. A launcher that approved the same review at every resume can stop doing so. To have a
+  rejected map reviewed again, edit it before the resume: unchanged, the session ends with `review_rejected` again.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.
