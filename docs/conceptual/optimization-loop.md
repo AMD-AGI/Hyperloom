@@ -224,7 +224,7 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
-| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended. `python -m hyperloom.workflow status MB-flow/flow.json --planner hyperloom.scheduling.session_flow` prints it. A session an earlier version wrote has no `MB-flow/`. |
+| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended. `python -m hyperloom.workflow status MB-flow/flow.json --planner hyperloom.scheduling.session_flow` prints it. A phase it counts as running has started and not ended: the record does not say whether the session's process still runs, and shows a killed session the same. A session an earlier version wrote has no `MB-flow/`. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |

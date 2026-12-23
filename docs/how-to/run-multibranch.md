@@ -757,7 +757,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was to stop once its map was made, or already
-  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL,
+  unless its EXPLORE had ended and its FINAL was cut: that session is taken up at FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
   `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings` is given beside `--resume`,

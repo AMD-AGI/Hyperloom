@@ -434,6 +434,9 @@ patch resolver's calls only. Blackboards that hold `critic` usage records still 
 
 Besides the steps and files named in the entries above:
 
+* **`MB-flow/`:** every session's directory now has this folder, the record of the session as a flow of its phases.
+  A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
   commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
@@ -529,14 +532,6 @@ such notes, pass them as reference material with `--reference NAME=DIR`.
 
 `scripts/partition_mode_sweep.py` is removed. To compare partition modes, set each mode with `amd-smi` and run the
 benchmark per mode by hand. The session's `--compute-partition-mode` check is unchanged.
-
-### Optional: new commands, options, variables and files
-
-A session that uses none of these runs as before.
-
-* **Files in a session's directory:** `MB-flow/` (the session as a flow), which every session now writes. A session an
-  earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
-  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 
 ---
 

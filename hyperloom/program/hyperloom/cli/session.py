@@ -115,8 +115,8 @@ root or already chose in FINAL, and with exit code 3, having written nothing in 
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
-``--launch-info-file``, ``--degraded-kb``, ``--apply-gpu-power-settings`` and ``--extend-hours N``: no PRELUDE, new
-branches on the integration head,
+``--launch-info-file``, ``--degraded-kb``, ``--apply-gpu-power-settings`` and ``--extend-hours N``: no PRELUDE, and new
+branches on the integration head, or FINAL alone when its EXPLORE had ended and its FINAL was cut;
 the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
