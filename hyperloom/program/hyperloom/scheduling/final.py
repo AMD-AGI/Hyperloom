@@ -51,6 +51,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
@@ -390,22 +391,24 @@ class _Reproduction:
 @dataclass(frozen=True)
 class _Swept:
     """What a candidate's sweep left: the primary metric at each conc it measured, and, for a sweep that ended
-    without measuring, the ``note`` its candidate's check carries."""
+    without measuring, the ``note`` its candidate's check carries. ``undecided`` marks one that failed for a reason
+    that is not the candidate's."""
 
     curve: Mapping[int, float] = field(default_factory=dict)
     note: str = ""
+    undecided: bool = False
 
 
 #: The steps of a candidate's validation, as FINAL keeps them (:mod:`~hyperloom.scheduling.final_steps`).
 _REPRODUCTION = Step(REPRODUCTION, _Reproduction)
-_SWEEP = Step(SWEEP, _Swept)
-_REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True)
+_SWEEP = Step(SWEEP, _Swept, undecided=attrgetter("undecided"))
+_REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=attrgetter("undecided"))
 
 
 class FinalSelector:
     """Validates the candidates through the toolbox, the rule gate and the regression set. With ``records`` each
-    step that ended is kept, and a FINAL that carries on one an earlier run began and did not end reads those steps
-    in place of running them again."""
+    step that ended with an answer is kept, and a FINAL that carries on one an earlier run began and did not end
+    reads those steps in place of running them again."""
 
     def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords | None = None) -> None:
         self._tests = checks.tests
@@ -493,7 +496,8 @@ class FinalSelector:
         if swept.validity is Validity.SUCCEEDED:
             return _Swept(sweep_curve(swept, self._metric))
         ended = f"{swept.validity.value} ({swept.failure_reason or 'no reason given'})"
-        return _Swept(note=f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone")
+        note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
+        return _Swept(note=note, undecided=swept.validity is Validity.MEASUREMENT_FAILED)
 
     async def _reproduction(self, candidate: FinalCandidate) -> _Reproduction:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)

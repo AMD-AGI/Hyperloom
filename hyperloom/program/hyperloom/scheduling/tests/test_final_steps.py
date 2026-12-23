@@ -4,7 +4,7 @@
 """FINAL keeps each step of a validation that ended.
 
 A FINAL that was cut is carried on from the steps that ended; one that chose is not, nor one over another state of
-the session; and a step recorded on another node, or held to another value, runs again.
+the session; and a step recorded on another node, held to another value or ended without an answer runs again.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.measurement import TestKind, TestRequest, TestResult
+from hyperloom.contracts.gate import RegressionOutcome
+from hyperloom.contracts.measurement import FailureClass, TestKind, TestRequest, TestResult, Validity
 from hyperloom.scheduling.final import FinalCandidates, FinalSelector
 from hyperloom.scheduling.final_steps import (
     CHECKS_DIR,
@@ -27,8 +28,8 @@ from hyperloom.scheduling.final_steps import (
     FinalRecords,
     session_state,
 )
-from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT
-from hyperloom.scheduling.tests.test_final import CONC, WORKLOAD, Bench, _row
+from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
+from hyperloom.scheduling.tests.test_final import CONC, WORKLOAD, Bench, CrashedSweepTests, _row
 from hyperloom.session.requests import SessionChecks, SessionTests
 
 #: The node FINAL began on, and another of the same kind.
@@ -45,6 +46,28 @@ class HeldSweepTests(SessionTests):
         if request.kind is TestKind.SWEEP:
             await asyncio.Event().wait()
         return await super().result(request)
+
+
+class LostSweepTests(SessionTests):
+    """Session tests whose sweeps all end ``measurement_failed``, as on a node that lost its cards. A failure double,
+    not a placeholder."""
+
+    async def result(self, request: TestRequest) -> TestResult:
+        measured = await super().result(request)
+        if request.kind is not TestKind.SWEEP:
+            return measured
+        lost = Validity.MEASUREMENT_FAILED
+        return replace(measured, validity=lost, failure_class=FailureClass.INFRA, failure_reason="the cards were lost")
+
+
+class UndecidedRegression(FakeRegressionCheck):
+    """A regression set whose case ends without a verdict on every commit. A failure double, not a placeholder."""
+
+    async def check_every_case(self, commit: str) -> RegressionOutcome:
+        self.every_case.append(commit)
+        return RegressionOutcome(
+            False, "kv-overflow: ended measurement_failed (the cards were lost)", 1, undecided=True
+        )
 
 
 def _final(bench: Bench) -> Path:
@@ -80,6 +103,12 @@ async def _cut_with_its_sweep_under_way(bench: Bench, node: str = FIRST) -> None
     with pytest.raises(asyncio.CancelledError):
         await selecting
     bench.tests = measuring
+
+
+def _cut(_chosen: str | None) -> None:
+    """FINAL is cut once every step has ended and before it has chosen."""
+
+    raise asyncio.CancelledError
 
 
 def _asked_since(bench: Bench, before: set[str]) -> list[str]:
@@ -180,6 +209,37 @@ async def test_a_reproduction_held_to_a_value_measured_again_since_runs_again(tm
 
     assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
     assert _records(bench)[REPRODUCTION]["held_to"] == 1010.0
+
+
+async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) -> None:
+    """The node lost its cards under the sweep and the regression set, and FINAL was cut before it chose. Neither says
+    anything of the candidate: the FINAL that carries on runs both again, and the reproduction not."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    measuring, regression = bench.tests, bench.regression
+    bench.tests, bench.regression = LostSweepTests(bench.toolbox, bench.time.clock), UndecidedRegression()
+    cut = _selector(bench)
+    cut._records.end = _cut  # type: ignore[union-attr,method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(_candidates(bench))
+    assert set(_records(bench)) == {REPRODUCTION}
+    bench.tests, bench.regression, before = measuring, regression, set(bench.final_tests())
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value]
+    [check] = choice.checks
+    assert choice.chosen == check.candidate and check.regression_passed and not check.note
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
+async def test_a_sweep_the_candidate_crashed_is_an_answer_and_is_kept(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.tests = CrashedSweepTests(bench.toolbox, bench.time.clock)
+
+    await _selector(bench).select(_candidates(bench))
+
+    assert "server crashed" in _records(bench)[SWEEP]["result"]["note"]
 
 
 async def test_a_record_that_cannot_be_read_runs_its_step_again(

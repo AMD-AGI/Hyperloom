@@ -27,6 +27,9 @@ Within an attempt a step's record is read when it still says what the step would
   and keeps every record.
 - **held to the same value.** A reproduction is judged against its commit's recorded value; where that value has
   been measured again since, the reproduction is too.
+
+Only an answer about the candidate is kept. A sweep the infrastructure failed and a regression set that failed on cases
+without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on runs them again.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, TypeVar
@@ -59,12 +62,14 @@ UTF8 = "utf-8"
 
 @dataclass(frozen=True)
 class Step(Generic[T]):
-    """One step of a candidate's validation: its ``name``, the ``kind`` of result it leaves, and whether that result
-    is the same wherever it ran (``any_node``) or the node's it was measured on."""
+    """One step of a candidate's validation: its ``name``, the ``kind`` of result it leaves, whether that result is
+    the same wherever it ran (``any_node``) or the node's it was measured on, and what tells a result that is
+    ``undecided``, no answer about the candidate; ``None`` for a step whose every result is one."""
 
     name: str
     kind: type[T]
     any_node: bool = False
+    undecided: Callable[[T], bool] | None = None
 
 
 def session_state(progress: Sequence[BranchProgress]) -> str:
@@ -123,10 +128,10 @@ class FinalRecords:
             return None
 
     def write(self, step: Step[T], commit: str, result: T, held_to: float | None = None) -> None:
-        """Keep ``result`` as what ``step`` of ``commit`` left in this attempt. Blocks."""
+        """Keep ``result`` as what ``step`` of ``commit`` left in this attempt, unless it is undecided. Blocks."""
 
         path = self._path(commit, step.name)
-        if path is None:
+        if path is None or (step.undecided is not None and step.undecided(result)):
             return
         record = {"commit": commit, "step": step.name, "node": self._node, "held_to": held_to}
         _write(path, {**record, "result": encode(result)})
