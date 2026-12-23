@@ -188,17 +188,18 @@ def _killed_at(change: int, patch: pytest.MonkeyPatch) -> None:
     patch.setattr(os, "replace", counted(os.replace))
 
 
+@pytest.mark.parametrize("ends", [MAP, EXPLORE, FINAL])
 async def test_a_flow_killed_at_any_change_of_its_record_goes_on_and_runs_no_phase_again_but_the_one_in_flight(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
 ) -> None:
-    """The record is some forty small changes, and a kill can come between any two. Whichever it is, the next run ends
-    the round as an uncut one does; a phase whose exit code was there is not run again."""
-    whole = session_flow.open_flow(tmp_path / "whole")
-    assert await _passes(whole, _Phases()) == 0
+    """The record of a round is many small changes, and a kill can come between any two. Whichever it is, the next run
+    ends the round as an uncut one does; a phase whose exit code was there is not run again."""
+    whole, uncut = session_flow.open_flow(tmp_path / "whole"), _Phases(ends)
+    assert await _passes(whole, uncut) == 0
     ended = steps.latest_state(whole)[1]["phases"]
 
     for change in itertools.count(1):
-        flow, first, second = session_flow.open_flow(tmp_path / str(change)), _Phases(), _Phases()
+        flow, first, second = session_flow.open_flow(tmp_path / str(change)), _Phases(ends), _Phases(ends)
         try:
             with monkeypatch.context() as patch:
                 _killed_at(change, patch)
@@ -208,9 +209,37 @@ async def test_a_flow_killed_at_any_change_of_its_record_goes_on_and_runs_no_pha
             pass
         over = {rc.parent.name.partition("-")[2] for rc in flow.workdir.glob(f"phases/*/{RC}")}
         assert await _passes(flow, second) == 0, change
-        assert second.ran == [name for name in session_flow.PHASES if name not in over], change
+        assert second.ran == [name for name in uncut.ran if name not in over], change
         assert steps.latest_state(flow)[1]["phases"] == ended, change
-    assert change > 40
+    assert change > len(uncut.ran), "kills were tried"
+
+
+@pytest.mark.parametrize("ends", [MAP, EXPLORE])
+async def test_a_round_added_by_a_run_that_was_cut_before_it_drove_is_the_round_of_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """Two cuts in a row: a kill once the phase that ended the round was booked, before the blocks behind it were;
+    then a run that added its round and was cut before it drove the flow. The run after them runs one round."""
+    book, booked = steps.book, []
+
+    def killed(flow: steps.Flow, k: int, out: Path) -> int:
+        if flow.blocks[k - 1]["block"] == ends:
+            raise KeyboardInterrupt(k)
+        booked.append(k)
+        return book(flow, k, out)
+
+    flow = session_flow.open_flow(tmp_path)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(steps, "book", killed)
+        await _passes(flow, _Phases(ends))
+    assert booked and session_flow.standing(flow) == Standing(None, None)
+
+    flow = session_flow.add_round(flow)
+
+    assert session_flow.standing(flow) == Standing(MAP, None), "in the round added, which nothing has run"
+    phases = _Phases()
+    assert await _passes(flow, phases) == 0
+    assert phases.ran == [MAP, EXPLORE, FINAL] and session_flow.standing(flow) == Standing(None, None)
 
 
 async def test_a_session_taken_up_after_its_last_round_was_over_gets_a_round_of_its_own(tmp_path: Path) -> None:

@@ -83,12 +83,13 @@ def add_round(flow: steps.Flow) -> steps.Flow:
 
 def standing(flow: steps.Flow) -> Standing:
     """Where ``flow`` stands (:class:`Standing`), read from its record. A phase that ended and is not booked yet has
-    ended (:func:`_ended`)."""
+    ended (:func:`_ended`). The blocks behind the phase that ended a round have no job, and are nothing to go on with
+    also while they are not booked: the flow stands in the round after it, when it has one."""
     booked, state = _ended(flow)
     blocks = flow.blocks
-    if booked >= len(blocks) or _over(state, blocks, blocks[booked]["round"]):
+    block = next((block for block in blocks[booked:] if not _over(state, blocks, block["round"])), None)
+    if block is None:
         return Standing(None, None)
-    block = blocks[booked]
     explore = state["phases"].get(_block_id(EXPLORE, block["round"])) or {}
     return Standing(block["block"], explore.get("explored"))
 
