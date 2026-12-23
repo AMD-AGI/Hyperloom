@@ -39,6 +39,12 @@ _ALLOWED: tuple[tuple[str, str, str], ...] = (
         r".",
         "This file names the old spellings in order to forbid them.",
     ),
+    (
+        "hyperloom/campaign/*",
+        r"kernel_agents|kernel-agents|KERNEL_AGENTS",
+        "The campaign engine's second forge adapter drives another program of that name, so the engine's "
+        "contract and its table of adapters name it.",
+    ),
 )
 
 

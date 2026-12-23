@@ -230,7 +230,7 @@ PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr lin
 
 ### Type checking (mypy)
 
-mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/tools/bench-config-mgr/inference_suite` and `hyperloom/tools/ruppell/python/ruppell`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/tools/bench-config-mgr/inference_suite`, `hyperloom/tools/ruppell/python/ruppell` and `hyperloom/campaign/arbor`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
@@ -245,7 +245,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/libs/kernelforge`, `hyperloom/tools/bench-config-mgr/inference_suite`, `hyperloom/tools/ruppell` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/libs/kernelforge`, `hyperloom/tools/bench-config-mgr/inference_suite`, `hyperloom/tools/ruppell`, `hyperloom/campaign` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
