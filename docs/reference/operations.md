@@ -197,6 +197,7 @@ under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-ins
 |--------------------------------|----------------------------------------------------------------------------------|-----------------|
 | Scheduler log                  | `$SESSION_DIR/MB-logs/MB-scheduler.log`                                          | text            |
 | Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
+| Sign of life                   | `$SESSION_DIR/MB-scheduling/MB-alive`, the driver's clock, written each minute while the session is driven | one line, rewritten |
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
 | Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |

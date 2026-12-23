@@ -23,6 +23,9 @@ component agent needs for one iteration; ``show`` says how long is left.
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
+
+In any run that takes a session up, a decision stands (:func:`standing`) while the map and the dossier are what the
+session read when it first took that decision; a file changed since is asked about again.
 """
 
 from __future__ import annotations
@@ -63,6 +66,9 @@ DONE = {APPROVE: APPROVED, REJECT: REJECTED}
 EXIT_REFUSED = 2
 ENCODING = "utf-8"
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+#: The key of ``review.json`` under which the first run that takes a decision keeps what the map and the dossier
+#: were then, by path; ``None`` until a run has.
+READ_DIGESTS = "read_digests"
 #: What ``REVIEW.md`` says before and after the commands: for a review that pauses the session, before EXPLORE, and for
 #: one in EXPLORE, where the clock runs (:func:`_clock`).
 PAUSED = (
@@ -155,11 +161,12 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
         "decided_at_iso": None,
         "by": None,
         "note": "",
-        "map": None if shown.map_file is None else str(shown.map_file),
-        "dossier": None if shown.dossier is None else str(shown.dossier),
+        "map": _text(shown.map_file),
+        "dossier": _text(shown.dossier),
         "made_by": shown.made_by,
         "requested_digests": digests(shown.map_file, shown.dossier),
         "changed": [],
+        READ_DIGESTS: None,
     }
     _save(directory, state)
     return state
@@ -175,17 +182,45 @@ def load(directory: Path) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
+    """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending; or
+    decided, with the map and the dossier as the session read them when it first took the decision, or not read by
+    any run yet. ``None`` when there is none, when it shows something else, or when a file changed since a run took
+    the decision: the review is then asked for again."""
+
+    state = load(directory)
+    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
+    if state is None or any(state.get(key) != value for key, value in asked.items()):
+        return None
+    read = state.get(READ_DIGESTS)
+    if state.get("status") != PENDING and read is not None and read != digests(shown.map_file, shown.dossier):
+        return None
+    return state
+
+
 async def wait(directory: Path, sleep: Callable[[float], Awaitable[None]]) -> dict[str, Any]:
     """Wait, reading ``directory``'s state every :data:`POLL_SECONDS`, until a person decided; the decided state, with
-    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back."""
+    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back.
+    The first run that takes a decision also keeps what the files were then (:data:`READ_DIGESTS`), which a later
+    run holds the decision to (:func:`standing`)."""
 
     while True:
         state = load(directory)
         if state is not None and state.get("status") in (APPROVED, REJECTED):
-            state["changed"] = _changed(state)
-            _save(directory, state)
+            if state.get(READ_DIGESTS) is None:
+                state["changed"] = _changed(state)
+                state[READ_DIGESTS] = digests(_path(state.get("map")), _path(state.get("dossier")))
+                _save(directory, state)
             return state
         await sleep(POLL_SECONDS)
+
+
+def _text(path: Path | None) -> str | None:
+    return None if path is None else str(path)
+
+
+def _path(text: object) -> Path | None:
+    return None if text is None else Path(str(text))
 
 
 def _save(directory: Path, state: Mapping[str, Any]) -> None:
@@ -197,8 +232,7 @@ def _save(directory: Path, state: Mapping[str, Any]) -> None:
 def _changed(state: Mapping[str, Any]) -> list[str]:
     """The files of the review ``state`` whose digest is not what it was when the review was asked for."""
 
-    map_file = None if state.get("map") is None else Path(state["map"])
-    dossier = None if state.get("dossier") is None else Path(state["dossier"])
+    map_file, dossier = _path(state.get("map")), _path(state.get("dossier"))
     before, after = state.get("requested_digests") or {}, digests(map_file, dossier)
     return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 

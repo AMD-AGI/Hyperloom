@@ -510,6 +510,16 @@ same way). An install that passes `--no-deps` must now provide PyYAML and packag
 Python other than the one whose pip filled the workspace: PyYAML falls back to pure Python where its compiled
 extension does not load, and packaging is pure Python.
 
+### Recommended: `run --resume` goes on from where the session stood
+
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed:
+
+* **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
+  that approved the same review at every resume can stop doing so.
+* **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
+  minute apart. Before, it also got back the time between its last decision and the kill. A session that was
+  stopped is as before.
+
 ### Optional: give the specialists domain notes with `--reference`
 
 The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
@@ -520,6 +530,14 @@ such notes, pass them as reference material with `--reference NAME=DIR`.
 
 `scripts/partition_mode_sweep.py` is removed. To compare partition modes, set each mode with `amd-smi` and run the
 benchmark per mode by hand. The session's `--compute-partition-mode` check is unchanged.
+
+### Optional: new commands, options, variables and files
+
+A session that uses none of these runs as before.
+
+* **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life). A session an earlier
+  version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 
 ---
 
