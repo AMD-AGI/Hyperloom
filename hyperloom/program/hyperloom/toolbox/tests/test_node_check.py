@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import import_roots
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.declared_hardware import DeclaredHardware
@@ -385,6 +386,36 @@ def test_a_node_whose_line_hands_this_machine_s_environment_on_answers_for_itsel
 
     assert not [said for said in found if "answers to the name" in said]
     assert [said for said in found if "its image cannot be told" in said], found
+
+
+def test_a_session_that_found_the_package_by_its_import_path_is_answered_by_a_line_that_brings_none(
+    tmp_path, monkeypatch
+):
+    """A workspace made by ``pip install --target``, or a checkout, is on ``PYTHONPATH`` alone, which an ``ssh`` or a
+    ``docker exec`` does not carry over; and the node's shell starts in another directory than the session."""
+    roots = import_roots(Path(node_check.__file__).resolve().parents[1])
+    monkeypatch.chdir(roots[0].parent)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([roots[0].name, *map(str, roots[1:])]))
+    elsewhere = ("env", "-i", "-C", str(tmp_path), f"PATH={os.environ['PATH']}")
+    request, node = _request(tmp_path, node="not-its-name"), LaunchLineSandbox("node-b", elsewhere)
+    body = 'echo "$PYTHONPATH" >&2; exit 1'
+
+    found = prove_node(node, request, DIGEST)
+    crossed = prove_node(node, request, DIGEST, python=_interpreter(tmp_path, request, body))
+
+    assert [said for said in found if "it answers to the name" in said], found
+    assert crossed[0].endswith(f": {os.pathsep.join(map(str, roots))}")
+
+
+def test_a_session_with_no_import_path_of_its_own_sends_the_node_none(tmp_path, monkeypatch):
+    """An installed package is found by the interpreter: the node's own import path stays as its container set it."""
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    request, body = _request(tmp_path), 'echo "import path: ${PYTHONPATH-none}" >&2; exit 1'
+    own = (*LINE, "PYTHONPATH=/of/the/node")
+
+    found = prove_node(LaunchLineSandbox("node-b", own), request, DIGEST, python=_interpreter(tmp_path, request, body))
+
+    assert found[0].endswith("import path: /of/the/node")
 
 
 def test_with_no_image_named_the_software_stack_is_what_is_compared(tmp_path, monkeypatch):

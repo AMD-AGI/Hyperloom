@@ -9,7 +9,8 @@ session's image and sees the session's directory at the path it has at home. And
 cards: a node can be given with a card another process holds, or at another power setting than the session declares.
 
 So each node is proved once, when the session starts (:func:`prove_node`), by one command run in its container: this
-module, by the interpreter the session itself runs on, which is at the same path there if the image is the same. The
+module, by the interpreter the session itself runs on, which is at the same path there if the image is the same, with
+the import path the session was started with, since a node's line starts from the container's own environment. The
 command answers on its standard output, in JSON, with what it read (:func:`facts`), and :func:`problems` holds the
 answer to the session's own:
 
@@ -78,6 +79,7 @@ PROVE_SECONDS = 180.0
 #: the time its question took.
 CLOCK_BOUND_SEC = 30.0
 _ENCODING = "utf-8"
+_PYTHONPATH = "PYTHONPATH"
 #: The bits of a directory's mode that give its group or everyone else anything.
 _OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
@@ -279,6 +281,14 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
     return found
 
 
+def _import_path() -> dict[str, str]:
+    """The ``PYTHONPATH`` this process was started with, each entry absolute since the node's shell starts in another
+    directory; empty without one, when the interpreter finds the package by itself, there as here."""
+
+    given = os.environ.get(_PYTHONPATH, "")
+    return {_PYTHONPATH: os.pathsep.join(map(os.path.abspath, given.split(os.pathsep)))} if given else {}
+
+
 def prove_node(
     sandbox: Sandbox,
     request: NodeRequest,
@@ -296,7 +306,7 @@ def prove_node(
     command = f"{shlex.quote(python)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
     asked = time.time()
     try:
-        done = sandbox.run(command, settings=RunSettings(timeout_sec=timeout_sec))
+        done = sandbox.run(command, settings=RunSettings(envs=_import_path(), timeout_sec=timeout_sec))
     except SandboxError as error:
         return [f"it was not reached: {error}"]
     answered = time.time()
