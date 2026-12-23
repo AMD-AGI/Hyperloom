@@ -214,6 +214,21 @@ async def test_a_resume_that_enters_at_final_is_asked_neither_for_gpu_hours_nor_
     assert [level for level, _ in said] == [logging.INFO, logging.INFO] and resumption.FINAL_ALONE in said[-1][1]
 
 
+async def test_hours_added_to_a_resume_that_enters_at_final_are_said_to_be_unused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stage = _stage(tmp_path)
+    stage.toolbox_type = _slow_final(stage, interrupt=True)
+    await stage.run()
+    explored = _phase_rows(stage).count(EXPLORE)
+
+    _, outcome = await _taken_up(stage, extend_hours=2.0)
+
+    warned = [record.getMessage() for record in caplog.records if record.name == resumption.__name__]
+    assert warned == ["this run explores nothing, so it uses none of the 2.00 h that --extend-hours adds"]
+    assert outcome.exit_code == 0 and _phase_rows(stage).count(EXPLORE) == explored
+
+
 @pytest.mark.parametrize("as_written_by", ["this tree", "a tree that named a job by its folder"])
 async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands(
     tmp_path: Path, as_written_by: str

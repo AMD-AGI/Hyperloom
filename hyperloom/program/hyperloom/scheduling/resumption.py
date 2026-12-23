@@ -184,9 +184,9 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
     """The deadline ``run --resume`` resumes the session in ``layout`` up to at ``now``: the one its manifest holds,
     moved by the time the session was down and by ``extend_hours``, its ``--extend-hours``. Logs it with the time it
     leaves, and a warning when that leaves EXPLORE none. A session whose EXPLORE had ended and whose FINAL was cut
-    is warned of nothing: its run enters at FINAL, which the deadline does not cut, and the log says that the run
-    goes on with FINAL alone, whatever time is left. GPU hours are not given back: the session reads what it
-    spent from its blackboard."""
+    is not warned of the time it has left: its run enters at FINAL, which the deadline does not cut, and the log says
+    that the run goes on with FINAL alone. Hours added to such a run buy it nothing, and a warning says so. GPU hours
+    are not given back: the session reads what it spent from its blackboard."""
 
     manifest = read_manifest(layout.manifest)
     downtime = downtime_until(layout.decisions, now)
@@ -209,6 +209,10 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
         logger.info(
             "the session's EXPLORE had ended and its FINAL was cut: %s, which the deadline does not cut", FINAL_ALONE
         )
+        if extended:
+            logger.warning(
+                "this run explores nothing, so it uses none of the %s that --extend-hours adds", _hours(extended)
+            )
     elif until <= now:
         logger.warning(
             "the session's deadline has passed, so this leg ends at once as time_exhausted, with no EXPLORE and no"
