@@ -125,8 +125,12 @@ async def test_an_arbor_restarted_after_a_crash_is_resumed_by_its_stored_manifes
     assert (json.loads(stored)["launch"], json.loads(stored)["resume"]) == (LAUNCH, LAUNCH)
     assert rig.sandbox.started == [LAUNCH, LAUNCH] and rig.sandbox.prompts == []
     assert TOKEN not in stored and TOKEN not in written
-    assert json.loads(written)["server_env"]["HF_TOKEN"] == {"sha256": hashlib.sha256(TOKEN.encode()).hexdigest()}
-    assert config.read_text() == written, "the resumed Arbor is given the credential's digest again"
+    given = json.loads(written)["server_env"]
+    assert given["HF_TOKEN"] == {"sha256": hashlib.sha256(TOKEN.encode()).hexdigest()}
+    assert config.read_text() == written, "the config Arbor resumes on is the one it was started with"
+    # The resumed session takes this for the state before Arbor's first keep: with the credential's value in place of its
+    # digest, a retraction of that keep would read as one that changes the credential too.
+    assert resumed._manifest is not None and resumed._manifest.config["server_env"] == given
     assert any(note == f"{NOTICE} the agent resumed with `{LAUNCH}`" for note in await rig.notices())
 
 
