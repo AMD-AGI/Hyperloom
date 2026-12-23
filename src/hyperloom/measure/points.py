@@ -80,7 +80,7 @@ class PointError(RecipeError):
 
 
 class ProfileUnsupported(PointError):
-    """The framework runs under no torch profiler, so none of its tests can be profiled."""
+    """The framework has no supported profile capture."""
 
 
 @dataclass(frozen=True)
@@ -429,6 +429,18 @@ def generate_points(
         check_surface(config, canonical.surface)
         check_point(config, concurrency=level, accuracy=accuracy, reference=point_values(reference))
         _check_launch_present(config, launch, environment.envs)
+        if flag := framework_registry.hal_statistics_flag(_framework(canonical)):
+            _, args = launch_carriers(config)
+            hal = [
+                key
+                for key, value in flag_occurrences(args)
+                if key in (canonical_flag_name(flag), "device-profiling-mode", "device-profiling-output")
+                and value.lower() not in ("false", "0")
+            ]
+            if hal:
+                raise PointError(
+                    f"HAL profiling is reserved for profile tests, not the measured launch: {hal[0]} is set"
+                )
         if accuracy:
             envs, carried = launch_carriers(config)
             check_eval_context(envs, carried or "")
@@ -478,7 +490,8 @@ def generate_profile_point(
 ) -> tuple[Path, ...]:
     """The one point of a ``profile`` test: the recipe's launch on the shipped profile configuration.
 
-    The profile configuration turns the torch profiler on (``PROFILE=1``, ``PROFILE_EXTRA_BODY``, the framework's
+    A HAL profile adds dispatch timing and shutdown statistics to the ordinary point. For torch the profile configuration
+    turns the profiler on (``PROFILE=1``, ``PROFILE_EXTRA_BODY``, the framework's
     capture flags) and the renderer sizes the capture window from the workload.
     The point runs at the primary concurrency without accuracy; apart from the output length the measurement surface
     must still be the canonical one. An AgentX workload profiles the point it measures: the round captures the traces
@@ -489,6 +502,17 @@ def generate_profile_point(
         (point,) = generate_points(environment, canonical, out_dir, concurrency=(canonical.primary_concurrency,))
         _limit_agentx_capture(point)
         enable_profile(point)
+        return (point,)
+    framework = _framework(canonical)
+    if flag := framework_registry.hal_statistics_flag(framework):
+        (point,) = generate_points(environment, canonical, out_dir)
+        config = yaml.safe_load(point.read_text(encoding=_UTF8))
+        envs = config["benchmark"]["envs"]
+        key = framework_registry.extra_args_env(framework)
+        # The statistics switch alone reports host queues. Drain the finite device event buffer during prefill.
+        timing = "--device_profiling_mode=dispatch-events,executable-metadata --device_profiling_flush_interval_ms=5"
+        envs[key] = merge_server_args(envs.get(key), f"{timing} {flag}=true")
+        atomic_write_text(point, yaml.safe_dump(config, sort_keys=False), options=shared_options(config))
         return (point,)
     launch = environment.recipe.launch
     if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there

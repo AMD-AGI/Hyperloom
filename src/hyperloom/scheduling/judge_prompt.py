@@ -69,7 +69,8 @@ A branch opened at a later call
 starts from the
 integration head, briefed on its focus: the op it should speed up. Name the focus of each, or leave it out and the
 branch is briefed on the open areas' ops in turn, or on none when no op shares of the integration head or a commit it builds on are known:
-it was not profiled, or its trace was not analysed. The opening batch is given no focus. A specialist branch's focus is the op it
+it was not profiled, or its analysis left none (a trace not analysed, or dispatch totals of the whole session).
+The opening batch is given no focus. A specialist branch's focus is the op it
 was opened on, empty for none; a stopped branch keeps it, so its stopped line says how a branch on that op ended.
 free_branch_slots counts the branches you may open at this call having stopped nothing; a stop frees one more for the
 same answer, and branches beyond the slots left are not opened. max_branches and free_branch_slots count specialist
@@ -77,7 +78,7 @@ branches only: the integration branch never takes one. When the open areas list 
 tests to the running branches by raising their K where the caps allow, or to the pending forks and repairs; the
 scheduler then opens only the branches you name a focus for. Reopen an op a stopped branch was opened on only for an
 angle its history has not tried, or, for one spent by a give-up, when its 'worth again if' holds, and say in your
-reasoning which. When they list no op because none is known, not profiled or its trace not analysed, no op is spent
+reasoning which. When they list no op because none is known, not profiled or its analysis left no op shares, no op is spent
 either: fill the free slots with branches left to the default focus while time is left for them.
 pending lists the shares a mapping branch asked for and the forks and repairs the rule gate asked for, that wait for a
 slot: shares first, then forks and repairs oldest first, with how long each has
@@ -130,7 +131,7 @@ The integration branch's profile_running is true while that profile runs: its PR
 integration branch's K slots, so merge tests wait for it while that K is 1; size the integration branch's K with it.
 The integration branch's K is bounded by max_parallel_tests, not by max_k_per_branch.
 A profile of the integration head starts only after a merge moved it as integration_moved says, and none is tried
-again: raising the integration branch's K starts none, so a head whose trace was not analysed stays without op shares
+again: raising the integration branch's K starts none, so a head whose analysis left no op shares stays without them
 until such a merge moves it.
 environment_changed: either the toolbox recorded cards of a measurement node as lost (gpu_ids lists them,
 quarantine_reason says why): a test's sandbox ended without its processes provably gone, so those cards take no test

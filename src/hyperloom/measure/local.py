@@ -7,8 +7,9 @@
   the test: the warmup bench (none for a point measured once, an AgentX replay), the measured bench, then, for a graded
   test (accuracy asked for), the evaluation in a round of its own that runs no bench, which the accuracy is read from.
   No bench evaluates, in a sweep arm either;
-* a single-point test whose server the lifecycle cannot hold (a profile, a framework it cannot hold) is ``run_grid``
-  with one variant: measured round, the evaluation after its bench when the point asks for one, teardown;
+* a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is
+  ``run_grid`` with one variant: measured round, the evaluation after its bench when the point asks for one, teardown.
+  A HAL profile (Loom) is held like any other point: its server prints the statistics itself;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
@@ -34,6 +35,7 @@ from typing import Any
 
 import yaml
 from inference_suite.contracts import FailedStep
+from inference_suite.frameworks import ModelFileError, framework_facts, framework_named
 
 from hyperloom.common.benchmark_config import (
     DATASET_PATH_ENV,
@@ -52,13 +54,14 @@ from hyperloom.common.outside_facts import (
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
+from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV, extra_args_env, hal_statistics_flag
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
+from hyperloom.measure.framework.loom_profile import collect_hal_statistics
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.phases import (
@@ -87,6 +90,7 @@ from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.launch.server_pins import write_server_pins
 from hyperloom.launch.frozen_base import freeze_base
+from inference_suite.argv import canonical_flag_name, flag_occurrences
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 
@@ -152,7 +156,7 @@ class LocalMeasurementBackend:
                     run = _measure(call, phases, None, notes)
             _raise_on_timeout(run)
             if run.call.kind == _PROFILE:
-                _gather_traces(run)
+                _gather_traces(run, call.points[0])
             if run.traced is not None:
                 notes.extend(run.traced.report(Path(run.call.output_dir), _ranks(run.call)))
         finally:
@@ -244,7 +248,9 @@ def _validate_profile(call: TestCall) -> None:
     """A profile test is one profiled round of one point: no accuracy, no sweep, and the point must turn the profiler on.
 
     A point that does not would run a plain round and leave no trace, which the result would then be refused for. An
-    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``.
+    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. A point of a framework
+    whose server prints HAL statistics (Loom) is the exception: it turns that flag on in its launch arguments, and it
+    must set neither the torch profiler nor ``PROFILE=1``.
     """
     if call.prep != _GRID:
         raise TestCallRefused("a profile test profiles one point; it is not a sweep")
@@ -252,6 +258,12 @@ def _validate_profile(call: TestCall) -> None:
         raise TestCallRefused("a profile test does not run accuracy")
     point = _point(call.points[0])
     client_profiling = str(point.envs.get("PROFILE", "")).strip() == "1"
+    if flag := hal_statistics_flag(point.framework):
+        args = str(point.envs.get(extra_args_env(point.framework), ""))
+        enabled = dict(flag_occurrences(args)).get(canonical_flag_name(flag))
+        if point.torch_profiler or client_profiling or not is_truthy(enabled, default=False):
+            raise TestCallRefused(f"a HAL profile needs {flag}=true and no torch profiler")
+        return
     if not point.torch_profiler or not (client_profiling or point.agentx):
         raise TestCallRefused(
             f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX)"
@@ -650,12 +662,21 @@ def _run_case(run: Run, port: int) -> None:
 
 
 def _model_of(call: TestCall) -> str:
-    return _point(call.points[0]).model
+    """The name the test's server answers to, which the case is told to send: a model package's own name, not the path
+    of the test's copy of it."""
+    point = _point(call.points[0])
+    framework = framework_named(point.framework)
+    if framework is None:
+        return point.model
+    try:
+        return framework_facts(framework).served_name(point.model)
+    except ModelFileError as exc:
+        raise ReproError(f"cannot name the model the case asks for: {exc}") from exc
 
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
     """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE:
+    if call.kind != _PROFILE or hal_statistics_flag(_point(call.points[0]).framework):
         return None
     prepared = second_tracer.prepare(call.points, os.environ)
     if isinstance(prepared, str):
@@ -714,11 +735,19 @@ def _ranks(call: TestCall) -> int:
         return 1
 
 
-def _gather_traces(run: Run) -> None:
-    """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them."""
+def _gather_traces(run: Run, point_path: str | Path) -> None:
+    """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them; for
+    a Loom point, write the dispatch statistics its server log printed instead.
+
+    ``point_path`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
+    """
     destination = Path(run.call.output_dir) / PROFILE_DIR
     ok = [result for _, result in run.results if result.workspace and not is_failure(result)]
-    moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
+    point = _point(point_path)
+    if hal_statistics_flag(point.framework):
+        moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
+    else:
+        moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
     if ok and not moved:
         run.traceless = True
         run.notes.append("profile_no_trace: the profiled round left no trace file")

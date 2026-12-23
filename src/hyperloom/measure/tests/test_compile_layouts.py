@@ -20,6 +20,7 @@ from hyperloom.measure.compile import (
     PatchApplyError,
 )
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
+from hyperloom.measure.surface import MODEL_FILE_NAMES
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with, write_tree
 
 OLD, NEW = "x = 1\n", "x = 2\n"
@@ -146,12 +147,32 @@ def test_two_upstream_paths_of_one_installed_file_are_refused(tmp_path, blobs):
 COMPILED = {"*.so", "*.so.*", "*.a", "*.o", "*.bc", "*.co", "*.hsaco", "*.cubin", "*.pyd", "*.aks2"}
 
 
-@pytest.mark.parametrize("component", sorted(COMPONENT_LAYOUTS))
-def test_every_layout_refuses_only_compiled_files_in_every_session_and_names_none_native(component):
+@pytest.mark.parametrize("component", sorted(COMPONENT_LAYOUTS.keys() - {"loom"}))
+def test_a_code_layout_refuses_only_compiled_files_in_every_session_and_names_none_native(component):
     """A native build compiles what ``native`` names; a compiled file there would start a build and be laid in it."""
     layout = COMPONENT_LAYOUTS[component]
 
     assert set(layout.refuse) <= COMPILED and not set(layout.native) & COMPILED
+
+
+def test_loom_places_the_whole_package_but_never_patches_the_model_inputs():
+    layout = COMPONENT_LAYOUTS["loom"]
+
+    assert (layout.source_base, layout.import_name, layout.native) == ("tree", "loom", ())
+    for path in ("model.json", "deployment.json", "program/decode.loom", "program/lib/ops.loom", "assets/table.txt"):
+        assert layout.place(path) == (layout.sections[0], path)
+        assert layout.refused_by(path) is None
+    for path in (
+        "parameter",
+        "parameter/shards/weights",
+        "model.gguf",
+        "weights.safetensors",
+        "tokenizer/extra/data.json",
+        *MODEL_FILE_NAMES,
+    ):
+        assert layout.refused_by(path), path
+    for name in MODEL_FILE_NAMES:
+        assert layout.refused_by(f"nested/{name}"), name
 
 
 def test_the_binary_names_of_aiter_are_refused_and_its_python_is_not(tmp_path):

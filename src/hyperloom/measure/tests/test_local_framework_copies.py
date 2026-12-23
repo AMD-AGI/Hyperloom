@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 import yaml
 
+from inference_suite.contracts import RunLayout
 from hyperloom.measure import aiter_merge_hook, local
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.framework.base import (
@@ -442,6 +443,26 @@ def test_a_python_path_the_point_names_keeps_its_place_behind_the_hook(
     rest = [env["PYTHONPATH"].split(os.pathsep)[1:] for env in server.envs]
     assert rest == [[], ["/farm/site"], ["/farm/site"]]
     assert all(env["PYTHONPATH"].split(os.pathsep)[0].endswith("hook") for env in server.envs)
+
+
+def test_a_profile_whose_point_was_copied_for_private_tables_still_moves_its_trace(
+    tmp_path: Path, session: Path, server: _Server
+) -> None:
+    def trace(env: dict[str, str]) -> None:
+        workspace = RunLayout(tmp_path / "ws" / str(len(server.envs)))
+        (workspace.profile_dir / "torch_trace").mkdir(parents=True)
+        (workspace.profile_dir / "torch_trace" / "rank0.pt.trace.json.gz").write_bytes(b"trace")
+
+    server.act = trace
+    point = tmp_path / "points" / "profiled" / "point.yaml"
+    point.parent.mkdir(parents=True)
+    envs = {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "PROFILE": "1", "PYTHONPATH": "/farm/site"}
+    config = {"framework": "sglang", "envs": envs, "profiler": {"torch_profiler": {"enabled": True}}}
+    point.write_text(yaml.safe_dump({"benchmark": config}), encoding="utf-8")
+
+    _run(tmp_path, "profiled", point, kind="profile")
+
+    assert (tmp_path / "out" / "profiled" / "profile" / "torch_trace" / "rank0.pt.trace.json.gz").is_file()
 
 
 def test_a_hook_that_cannot_be_installed_does_not_stop_the_test_which_then_says_its_merged_view_was_shared(

@@ -357,8 +357,8 @@ class ServerLifecycle:
             if watch.ready_logged and status is not None and now - asked >= _PREPARE_STATUS_SEC:
                 asked = now
                 if failed := _prepare_failures(self.base_url, status):
-                    detail = f"the server reports a model it could not prepare: {'; '.join(failed)}"
-                    return Stop(FailedStep.SERVER_MODEL_FAILED, detail)
+                    model = self._config.server.model_path.rstrip("/") + "/"
+                    return Stop(FailedStep.SERVER_MODEL_FAILED, "; ".join(failed).replace(model, ""))
             time.sleep(POLL_SEC)
 
     def _teardown(self) -> Stop | None:

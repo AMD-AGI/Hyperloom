@@ -30,7 +30,9 @@ recipe a profile already measured, maybe a branch's of its own commit, is not pr
 shares once it ended, and analyses it when no analysis left them. A backend that cannot profile, by refusing the
 PROFILE, failing it, running
 no analysis or leaving a trace no analysis can read, is not asked again in this session: on a backend that refuses after its sandbox is built, every try costs
-a cold start and holds the integration branch's slot. The toolbox's own names are imported where the profile uses
+a cold start and holds the integration branch's slot. A workload whose framework's profile leaves no op shares
+(:attr:`~.settings.Workload.scheduler_profiles`) has no head profiled here at all: PRELUDE records why, and only the
+specialists' requests profile its server. The toolbox's own names are imported where the profile uses
 them: the toolbox loads the round library, which importing the session must not.
 """
 
@@ -83,6 +85,9 @@ TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
+#: The framework's analysed profile leaves no op shares (a HAL statistics table ranks dispatches only): nothing the
+#: scheduler steers by, so it profiles no head of its own and only specialists' requests profile the server.
+PROFILE_NOT_SCHEDULED = "integration head not profiled: the framework's profile leaves no op shares"
 
 
 class EventKind(str, Enum):
@@ -224,7 +229,9 @@ class IntegrationProfiler:
     profile of its recipe exists, waits for that profile and takes its recipe's shares, analysing it when none exist.
     """
 
-    def __init__(self, toolbox: RealToolbox, tests: SessionTests, records: RecordSearch, clock: Clock) -> None:
+    def __init__(
+        self, toolbox: RealToolbox, tests: SessionTests, records: RecordSearch, clock: Clock, *, scheduled: bool = True
+    ) -> None:
         self._toolbox = toolbox
         self._tests = tests
         self._records = records
@@ -232,7 +239,7 @@ class IntegrationProfiler:
         self._task: asyncio.Future[ProfileOutcome] | None = None
         self._waiting: tuple[str, str] | None = None
         self._shares: OpShares | None = None
-        self._available = True
+        self._available = scheduled
 
     @property
     def running(self) -> bool:
@@ -264,6 +271,8 @@ class IntegrationProfiler:
         before, degraded with its reason; the wait adds nothing to PRELUDE, which waits for the baseline anyway.
         """
 
+        if not self._available:
+            return ProfileOutcome(PROFILE_NOT_SCHEDULED, {"commit": root}, available=False)
         outcome = await self._profile(root, root, baseline)
         self._available = outcome.available
         return outcome

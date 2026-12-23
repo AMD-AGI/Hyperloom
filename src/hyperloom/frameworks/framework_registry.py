@@ -36,6 +36,10 @@ class FrameworkSpec:
     # The server option that sets the engine's random seed; ``None`` when it takes none. sglang draws a fresh one at
     # every start when it is not given.
     seed_flag: str | None = None
+    # Server flags that select the workload and must stay at the base launch's value, including unset.
+    pinned_server_args: tuple[str, ...] = ()
+    # A profile-only server option that prints HAL dispatch timings at shutdown, without a torch client.
+    hal_statistics_flag: str | None = None
 
 
 SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
@@ -105,13 +109,14 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         source_root=None,
         native_component="llamacpp",
     ),
-    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, the
-    # checkout ``FRAMEWORK_REPO_PATH`` names.
+    # The server is the installed hrx-loom SDK's loom-serve; a session changes the model package named by --model.
     Framework.LOOM.value: FrameworkSpec(
         name=Framework.LOOM.value,
         extra_args_env="EXTRA_LOOM_ARGS",
         repo_url="https://github.com/ROCm/hrx-system.git",
         source_root=None,
+        pinned_server_args=("preset",),
+        hal_statistics_flag="--print_device_statistics",
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
@@ -182,6 +187,17 @@ def source_root(framework: str) -> str | None:
     return _registered_spec(framework).source_root
 
 
+def serves_model_package(framework: str | None) -> bool:
+    """Whether the framework serves a package with a model card and editable program sources."""
+    return _facts(_spec_or_default(framework)).model_card is not None
+
+
+def confined_by_rocr_mask(framework: str | None) -> bool:
+    """Whether ROCr's device mask holds the framework's server to its cards: not when it opens them another way and
+    takes its cards from a variable of its own (``FrameworkFacts.gpu_assignment_env``), as HRX does."""
+    return _facts(_spec_or_default(framework)).gpu_assignment_env is None
+
+
 def reads_hf_checkpoint(framework: str | None) -> bool:
     """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
     ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
@@ -205,6 +221,16 @@ def torch_profiled(framework: str | None) -> bool:
     """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
     command = _facts(_spec_or_default(framework)).server_command
     return command is None or not command.native
+
+
+def hal_statistics_flag(framework: str | None) -> str | None:
+    """The HAL statistics switch for a native profile, absent for servers without one."""
+    return _spec_or_default(framework).hal_statistics_flag
+
+
+def profile_has_op_shares(framework: str | None) -> bool:
+    """Whether an analysed profile of ``framework`` leaves op shares; a HAL statistics table ranks dispatches only."""
+    return hal_statistics_flag(framework) is None
 
 
 def shipped_config_name(kind: str, framework: str) -> str:

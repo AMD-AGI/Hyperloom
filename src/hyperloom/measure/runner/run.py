@@ -27,6 +27,7 @@ from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import AttachmentRef, FailureClass
 from hyperloom.contracts.power_settings import ObservedSettings
+from hyperloom.frameworks.framework_registry import serves_model_package
 from hyperloom.measure import signing
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.failures import (
@@ -58,6 +59,7 @@ from hyperloom.measure.phases import (
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR
 from hyperloom.measure.jit.native.config import store_from_environment
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.needs import TREE_ROOT
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
@@ -207,6 +209,7 @@ _MEASURED = frozenset(item.value for item in Framework)
 def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
     """A sheet's points are rounds of inference_suite: a point of a framework it does not run is refused here rather
     than handed to the benchmark backend."""
+    trees = [root.id for root in spec.environment.roots if root.kind == TREE_ROOT]
     for index, point in enumerate(spec.config):
         try:
             framework = BenchmarkPoint.from_document(yaml.safe_load(point.yaml), source=f"point {index}").framework
@@ -216,6 +219,8 @@ def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
             raise RunnerFailure(
                 SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
             )
+        if serves_model_package(framework) and trees != [framework.strip().lower()]:
+            raise RunnerFailure(SPEC_REJECTED, f"point {index}: {framework} needs its model package as the tree root")
 
 
 def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
@@ -272,12 +277,17 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
     return facts
 
 
-def _surface_sha256(points: list[Path]) -> str:
+def _surface_sha256(points: list[Path], spec: MeasurementSpec, farm: Farm | None) -> str:
     """The hash of the measurement surface of the YAML the test will execute.
 
     The points of a sheet differ only in what the concurrency level decides, so the first speaks for all of them.
+    A model package keeps the sheet's model identity, never a scratch path. MODEL_PATH stays on the test's copy so
+    the tokenizer and configuration hashes are those of the files the clients actually read.
     """
-    return extract_surface(yaml.safe_load(points[0].read_text()) or {}).sha256
+    config = yaml.safe_load(points[0].read_text()) or {}
+    if farm and farm.tree and farm.tree.is_model:
+        config["benchmark"]["model"] = yaml.safe_load(spec.config[0].yaml)["benchmark"]["model"]
+    return extract_surface(config).sha256
 
 
 def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Farm | None]:
@@ -622,7 +632,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     progress.phase("preparing")
     ctx.phases.begin(ENV_REBUILD)
     points, inferencex, farm = _prepare(ctx, spec)
-    surface = _surface_sha256(points)
+    surface = _surface_sha256(points, spec, farm)
     _build_image_own_once()
     session = _jit_session(ctx, spec, points, farm, facts)
     arch = card_arch(spec, facts[0] if facts else None)
@@ -660,7 +670,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     _write_bundle(
         ctx,
         _Signed(spec, raw, key),
-        refine_imports(refine_outcome(document, session, builds), farm),
+        refine_imports(refine_outcome(document, session, builds), farm, ctx.files),
         _Findings(files, facts, changed, timing, visible, surface, None if report is None else report.document()),
     )
 
