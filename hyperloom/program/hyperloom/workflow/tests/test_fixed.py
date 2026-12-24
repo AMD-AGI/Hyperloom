@@ -170,6 +170,7 @@ def test_a_step_s_command_outlives_a_stop_and_leaves_the_code_its_job_ended_with
     spec = _spec(tmp_path, [{"id": "w", "kind": "wait", "config": {"until": str(tmp_path / "never")}}])
     flow = _flow(spec)
     job = fixed.plan_block(flow.spec, {}, 0)[0]
+    job["ran_on"] = "here"
     out = fixed.job_dir(flow.spec, job)
     fixed.note_file(flow.spec, job)
     step = subprocess.Popen(["bash", "-c", fixed.command_of(flow.spec, {}, job)], start_new_session=True)
@@ -201,6 +202,7 @@ def test_the_program_a_launch_line_names_is_handed_the_whole_step_and_none_of_it
     spec = _spec(tmp_path, [_say("a")], nodes=["far"], launch=f"{ssh} {{node}} {{command}}")
     flow = _flow(spec)
     job = fixed.plan_block(flow.spec, {}, 0)[0]
+    job["ran_on"] = "far"
     out = fixed.job_dir(flow.spec, job)
     fixed.note_file(flow.spec, job)
 
@@ -223,6 +225,16 @@ def test_a_flow_whose_launch_line_reads_the_command_a_second_time_runs_each_step
     assert _calls(tmp_path) == ["s0-a", "s1-b"]
     booked = _booked(spec)
     assert [(booked[name]["rc"], booked[name]["status"]) for name in "ab"] == [(0, "a said"), (3, "b said")]
+
+
+@pytest.mark.parametrize("launcher", ["ssh", "env"])
+def test_step_paths_survive_a_remote_shell_and_a_direct_argv_launch(tmp_path, launcher):
+    ssh = _stand_in_ssh(tmp_path, runs=True)
+    line = f"{ssh} {{node}} {{command}}" if launcher == "ssh" else "env {command}"
+    spec = _spec(tmp_path, [_say("model check")], workdir="team's runs", launch_by_node={"here": line})
+
+    assert _run(spec) == 0
+    assert _booked(spec)["model check"]["status"] == "model check said"
 
 
 def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may_change(tmp_path, capsys):

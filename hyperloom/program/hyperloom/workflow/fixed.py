@@ -59,7 +59,7 @@ import sys
 from pathlib import Path
 from string import Formatter
 
-from hyperloom.workflow.steps import HANDED_OVER, block_of, make_dirs, write, write_text
+from hyperloom.workflow.steps import HANDED_OVER, block_of, launch_line, make_dirs, write, write_text
 from hyperloom_common.checkout import import_roots
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_common.shared_storage import child_umask, write_shared_bytes
@@ -246,7 +246,12 @@ def command_of(spec: dict, state: dict, job: dict) -> str:
     queue's client the whole step runs where the line takes it. A command of several parts, pasted into such a
     line, would be cut at its first ``;``: the line's program would get the first part, and the rest would run on
     the machine that launched it."""
-    return f"bash {shlex.quote(str(job_dir(spec, job) / SCRIPT))}"
+    script = shlex.quote(str(job_dir(spec, job) / SCRIPT))
+    line = launch_line(spec, job["ran_on"], "{command}")
+    if Path(shlex.split(line)[0]).name == "ssh":
+        # ssh joins its arguments into a string that the remote shell parses again.
+        script = shlex.quote(script)
+    return f"bash {script}"
 
 
 def _script(spec: dict, job: dict) -> str:
