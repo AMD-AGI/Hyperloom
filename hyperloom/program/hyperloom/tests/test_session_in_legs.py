@@ -29,9 +29,16 @@ from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
 from hyperloom.scheduling.leg_watch import NOTHING_TO_HAND_OVER, LegWatch
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
-from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
+from hyperloom.scheduling.stops import (
+    EXIT_HANDED_OVER,
+    SessionStatus,
+    SessionStopper,
+    SessionStopReason,
+    StopReport,
+)
 from hyperloom.scheduling.tests.peer_fakes import VirtualClock
 from hyperloom.session.layout import SessionLayout
+from hyperloom.session.processes import ProcessRecord
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet
 from hyperloom.tests.test_skeleton import (
@@ -269,6 +276,34 @@ async def test_a_leg_a_signal_stops_archives_nothing_and_the_leg_that_ends_the_s
     [tree] = (archive / "trees").glob("*.json")
     archived = {branch["name"] for branch in json.loads(tree.read_text())["tree"]["branches"]}
     assert resumed.sessions.started, "the leg that took the session up opened branches of its own"
+    assert set(stage.sessions.started) | set(resumed.sessions.started) <= archived, "the tree holds both legs"
+
+
+async def test_a_leg_whose_stop_left_something_behind_fails_and_archives_nothing_a_later_leg_could_add_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "rsi"
+    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+    stage = _stage(tmp_path)
+    left = StopReport((ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope"),), None)
+
+    async def unclean(*_: object) -> StopReport:
+        return left
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionStopper, "stop_everything", unclean)
+        _, failed = await _leg(stage, START + 1000.0)
+
+    said = (failed.stop_reason, failed.status, failed.exit_code)
+    assert said == (SessionStopReason.LEG_TIME_EXHAUSTED, SessionStatus.FAILED, 1), "the chain of legs stops here"
+    assert {step["reason"] for step in _knowledge(stage).values()} == {NOT_ENDED}
+    assert not list((archive / "trees").glob("*.json"))
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0 and _knowledge(stage)["archive"]["status"] == ARCHIVED
+    [tree] = (archive / "trees").glob("*.json")
+    archived = {branch["name"] for branch in json.loads(tree.read_text())["tree"]["branches"]}
     assert set(stage.sessions.started) | set(resumed.sessions.started) <= archived, "the tree holds both legs"
 
 

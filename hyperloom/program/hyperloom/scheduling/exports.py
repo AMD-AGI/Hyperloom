@@ -12,7 +12,9 @@ conflicting patch from the integrator's merge log, and the stop audit the knowle
 
 The CLOSE of a session its leg handed over runs none of the knowledge steps either, and reports each as
 :data:`NOT_ENDED`: the session goes on in its next leg, and the leg that ends it archives what the whole session
-found. The archive keeps what one session wrote once, so a first leg that archived would leave the rest unwritten.
+found. The archive keeps what one session wrote once, so a first leg that archived would leave the rest unwritten. So
+does the CLOSE of a leg that would have handed the session over and whose stop left something behind: the leg failed,
+and once a person has seen to it the session can be taken up all the same.
 
 The CLOSE of a leg a stop signal stopped, where a later leg can take the session up, runs none of them for the same
 reason, and reports each as :data:`STOPPED_IN_A_LEG`: in a chain of jobs a signal is one more way a leg ends, and the
@@ -200,14 +202,15 @@ class SessionExports:
         self._budget_seconds = budget_seconds
 
     async def export(
-        self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
+        self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus, goes_on: bool
     ) -> CloseExports:
-        """Write the exports of the session that stopped for ``stop_reason`` and ended ``status``."""
+        """Write the exports of the session that stopped for ``stop_reason`` and ended ``status``; ``goes_on`` is
+        whether its leg left it for a later one, whatever the stop left behind."""
 
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
-        skip = await self._unwritten(snapshot, status)
+        skip = NOT_ENDED if goes_on else await self._unwritten(snapshot)
         if skip is not None:
             skipped = CloseStep(STEP_SKIPPED, skip)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
@@ -241,12 +244,11 @@ class SessionExports:
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
         return CloseExports(kb_write_back, knowledge, breakdown, checkpoint)
 
-    async def _unwritten(self, snapshot: BlackboardSnapshot, status: SessionStatus) -> str | None:
-        """Why this CLOSE writes no knowledge step, ``None`` for one that writes them: the session was handed over,
-        an earlier CLOSE archived its tree, or a stop signal stopped the leg and a later leg can take the session up."""
+    async def _unwritten(self, snapshot: BlackboardSnapshot) -> str | None:
+        """Why this CLOSE of a session that was not left for a later leg writes no knowledge step, ``None`` for one that
+        writes them: an earlier CLOSE archived its tree, or a stop signal stopped the leg and a later leg can take the
+        session up."""
 
-        if status is SessionStatus.HANDED_OVER:
-            return NOT_ENDED
         if await asyncio.to_thread(archived_before, snapshot):
             return ARCHIVED_BEFORE
         return STOPPED_IN_A_LEG if self._stopped_in_leg else None
