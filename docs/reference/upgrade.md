@@ -580,6 +580,7 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 
 A session that uses none of these runs as before.
 
+* **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's

@@ -9,7 +9,7 @@ runs the tests, and the record of every result.
 
 | Here | What it is |
 | --- | --- |
-| `hyperloom/` | The package `hyperloom`: the nine commands of `hyperloom` (`setup`, `check`, `run`, `final-only`, `review`, `inspect`, `enablement`, `conc-sweep`, `quantize`), the session, scheduling, the specialist, the toolbox, the blackboard, measuring, the workflow |
+| `hyperloom/` | The package `hyperloom`: the ten commands of `hyperloom` (`setup`, `check`, `run`, `final-only`, `review`, `inspect`, `enablement`, `conc-sweep`, `quantize`, `workflow`), the session, scheduling, the specialist, the toolbox, the blackboard, measuring, the workflow |
 
 What it builds on is beside it, below [`hyperloom/`](../README.md): the shared helpers and KernelForge in
 `libs/`. The two skills that tell an agent how to use it are there too, in `skills/`, and so is the bench it
