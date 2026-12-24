@@ -235,6 +235,16 @@ def _for_job(config: str | Path, out: str | Path) -> list[str]:
     return ["--config", str(config), "--out", str(out)]
 
 
+def _via_ssh(line: str) -> bool:
+    """Read only the launcher name. Bash owns the rest of the line, including its comments."""
+    words = shlex.shlex(line, posix=True)
+    words.whitespace_split = True
+    program = next(words, "")
+    if program == "exec":
+        program = next(words, "")
+    return Path(program).name == "ssh"
+
+
 def command_of(spec: dict, state: dict, job: dict) -> str:
     """A step's command: ``bash`` and the step's script (:data:`SCRIPT`, which :func:`note_file` left in the
     step's folder).
@@ -244,8 +254,7 @@ def command_of(spec: dict, state: dict, job: dict) -> str:
     line, would be cut at its first ``;``: the line's program would get the first part, and the rest would run on
     the machine that launched it."""
     script = shlex.quote(str(job_dir(spec, job) / SCRIPT))
-    line = launch_line(spec, job["ran_on"], "{command}")
-    if Path(shlex.split(line)[0]).name == "ssh":
+    if _via_ssh(launch_line(spec, job["ran_on"], "{command}")):
         # ssh joins its arguments into a string that the remote shell parses again.
         script = shlex.quote(script)
     return f"bash {script}"

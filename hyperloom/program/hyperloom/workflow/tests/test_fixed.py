@@ -228,10 +228,12 @@ def test_a_flow_whose_launch_line_reads_the_command_a_second_time_runs_each_step
     assert [(booked[name]["rc"], booked[name]["status"]) for name in "ab"] == [(0, "a said"), (3, "b said")]
 
 
-@pytest.mark.parametrize("launcher", ["ssh", "env"])
-def test_step_paths_survive_a_remote_shell_and_a_direct_argv_launch(tmp_path, launcher):
+@pytest.mark.parametrize(
+    "template", ["SSH {node} {command} # team's node", "exec SSH {node} {command}", "env {command}"]
+)
+def test_step_paths_survive_a_remote_shell_and_a_direct_argv_launch(tmp_path, template):
     ssh = _stand_in_ssh(tmp_path, runs=True)
-    line = f"{ssh} {{node}} {{command}}" if launcher == "ssh" else "env {command}"
+    line = template.replace("SSH", shlex.quote(str(ssh)))
     spec = _spec(tmp_path, [_say("model check")], workdir="team's runs", launch_by_node={"here": line})
 
     assert _run(spec) == 0

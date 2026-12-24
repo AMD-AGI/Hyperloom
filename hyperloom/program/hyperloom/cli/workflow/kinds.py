@@ -105,6 +105,7 @@ EXIT_FAILED = 1
 ENABLED = "enabled"
 NOT_ENABLED = "not enabled"
 _WITHOUT_VERDICT = {2: "refused", 3: "busy"}
+_ENABLEMENT_OUT = "--out"
 #: In a session step's folder: the launch record `hyperloom run` writes, which names the session.
 LAUNCH_INFO = "launch.json"
 # The step supplies the launch record itself. All other per-leg options are switches.
@@ -143,10 +144,10 @@ def _gives(argv: list[str], option: str) -> bool:
 def enablement(config: dict[str, Any], out: Path) -> int:
     """Run the config's enablement; leave its verdict and, when the combo is enabled, what a session starts from."""
     argv = [str(word) for word in config.get("argv") or []]
-    if _gives(argv, "--out"):
+    if _gives(argv, _ENABLEMENT_OUT):
         raise SystemExit("an enablement's config names its directory as `enablement_out`, not in `argv`")
     given = Path(config["enablement_out"]) if config.get("enablement_out") else out / "enablement"
-    code = run_command(_command("enablement", *argv, "--out", str(given)))
+    code = run_command(_command("enablement", *argv, _ENABLEMENT_OUT, str(given)))
     handover = given / HANDOVER_DIR
     verdict = read_artifact(handover / VERDICT_FILE)
     enabled = bool(verdict and verdict.get("enabled")) and code == 0

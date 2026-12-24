@@ -146,7 +146,7 @@ the step's command and `{node}` for the node's name; `launch_by_node` gives one 
   name.
 - **Elsewhere:** a line such as `"ssh {node} {command}"`, or a queue's client. The step's command is one simple
   command, `bash` and a script in the step's folder (`step.sh`), so the whole step runs where the line takes it.
-  Leave `{command}` unquoted. When the launch program is `ssh`, the planner quotes the path for both shells.
+  Leave `{command}` unquoted. With `ssh` or `exec ssh` the planner quotes the script path for both shells.
   The script runs the step by the Python that runs `hyperloom workflow run`, at that Python's path, so the place
   a line reaches needs `bash`, the same installation at the same path, and the flow's `workdir` and every path
   the configs name on storage both places see.
