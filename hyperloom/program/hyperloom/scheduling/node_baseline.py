@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
@@ -106,6 +107,13 @@ class NodeBaseline:
         self._decisions.record(Decision(DecisionKind.PRELUDE, BASELINE_MEASURED_AGAIN, INTEGRATION_BRANCH, detail))
         await self._record_here()
         return NodeBaselineResult(baseline, value)
+
+    async def rounds(self, root: str, at_once: int) -> int:
+        """How many tests one after another :meth:`measure` of ``root`` takes where ``at_once`` run at a time: the
+        root's, then one of the integration head where that is not the root. A confirming retest is not in it."""
+
+        tests = math.ceil(await self._gate.baseline_test_count() / max(at_once, 1))
+        return tests + (await self._repo.head(INTEGRATION_BRANCH) != root)
 
     async def _withdraw_record(self) -> None:
         """Before the first test: the record names no node. One that cannot be written would go on naming the node the

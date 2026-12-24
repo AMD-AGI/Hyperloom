@@ -37,6 +37,8 @@ class LegWatch:
         self._started = clock.now()
         self._began: float | None = None
         self._worked = False
+        #: When the measuring of the baseline on this node began, and how long it takes, while it goes on.
+        self._baseline: tuple[float, float] | None = None
         self._layout = layout
         self._clock = clock
         self._cuts = asyncio.Event()
@@ -77,6 +79,35 @@ class LegWatch:
         now = self._clock.now()
         self._began = now if self._began is None else self._began
         self._worked = self._worked or now < self.hand_off - grace_seconds
+
+    def holds_baseline(self, takes: float, grace_seconds: float) -> bool:
+        """The baseline is to be measured on this node, which takes ``takes`` seconds: whether that ends before the
+        ``grace_seconds`` CLOSE has."""
+
+        now = self._clock.now()
+        self._baseline = (now, takes)
+        return now + takes <= self.hand_off - grace_seconds
+
+    def baseline_measured(self) -> None:
+        """The baseline is this node's: the leg did something, whatever it has time for next."""
+
+        self._baseline, self._worked = None, True
+
+    def without_baseline(self, grace_seconds: float) -> str:
+        """The error of a leg that did not get through the baseline's tests on its node; ``""`` for any other.
+
+        Another leg of its length on another node than the baseline's would not either, so the session is not handed
+        over, as in :meth:`without_headway`."""
+
+        if self._baseline is None:
+            return ""
+        began, takes = self._baseline
+        needs = began - self._started + takes + grace_seconds
+        return (
+            "the baseline was measured on another node, and measuring it on this one takes about"
+            f" {_minutes(takes)} minutes: a leg needs {_minutes(needs)} minutes from the start of its run to the end of"
+            " CLOSE: take the session up with run --resume in a leg that has them, or on the baseline's node"
+        )
 
     def without_work(self, grace_seconds: float) -> str:
         """The error of a leg whose time was over before a phase began in it; ``""`` when one ran.

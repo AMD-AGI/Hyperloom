@@ -190,15 +190,28 @@ class SessionPhases:
         once it is this node's; how the leg ends when it could not be measured. Such a leg explored nothing and
         chose nothing, and its stop reason keeps the session one that ended before FINAL, to be resumed again or
         finished: its record of where the baseline is names no node, so the next resume measures it again, and so
-        does the ``final-only`` that finishes it."""
+        does the ``final-only`` that finishes it.
+
+        FINAL needs this baseline as EXPLORE does, so the session's deadline does not cut its tests, as it does not
+        cut FINAL. Where they leave EXPLORE no time, the run goes on to FINAL, as a resume on the baseline's node with
+        no more time left does. A leg that is told its time starts none of them unless they end inside it: it ends
+        with an error, the baseline and its record as they were (:meth:`_no_headway`)."""
 
         root = (await self._blackboard.baseline()).root_commit
+        longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        takes = longest * await self._node_baseline.rounds(root, self._settings.caps.max_parallel_tests)
+        if self._budget is not None and not self._leg.holds_baseline(takes, self._budget.close_grace_seconds):
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
+        in_final, self._in_final = self._in_final, True
         logger.info("the baseline was measured on another node: measuring the root and the integration head here")
         try:
             await self._node_baseline.measure(root)
         except NodeBaselineFailed as exc:
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
+        self._leg.baseline_measured()
+        now = self._clock.now()
+        self._in_final = in_final or self._budget is not None and self._budget.explore_end(now, longest) <= now
         return None
 
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
@@ -417,8 +430,11 @@ class SessionPhases:
     def _no_headway(self) -> str:
         """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
         kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`), or no time to run
-        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`). ``""`` when it is."""
+        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`), or not the time to measure the
+        baseline on its node (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_baseline`). ``""`` when it is."""
 
+        if self._budget is not None and (unmeasured := self._leg.without_baseline(self._budget.close_grace_seconds)):
+            return unmeasured
         if self._final_alone or self._budget is None:
             return self._leg.without_headway(self._window)
         return self._leg.without_work(self._budget.close_grace_seconds)
