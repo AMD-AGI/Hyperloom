@@ -293,6 +293,9 @@ def collect(spec: dict, job: dict) -> dict:
 def book(spec: dict, state: dict, job: dict, got: dict) -> None:
     """How a step ended, in short. What it left in full stays in its folder (``result.json``)."""
     code = got.get("rc", 1)
+    if code == HANDED_OVER:
+        # Real handovers never reach booking. A launcher that exhausted its retries with 75 failed.
+        code = 1
     job["state"] = ENDED if code == 0 else FAILED
     short = {key: got[key] for key in spec.get("keep", KEEP) if key in got}
     job["result"] = {**short, "rc": code}
@@ -328,10 +331,8 @@ def render(st: dict, title: str = "") -> str:
 
 
 def _skip(needs: Path, out: Path, code: int) -> int:
-    """Inherit a failed dependency's result, never treating a skip as a request to relaunch."""
+    """Inherit the failure recorded for the step this one needs."""
     why = f"the step it needs ({needs.name}) ended with {code}"
-    if code == HANDED_OVER:
-        code, why = 1, f"the step it needs ({needs.name}) has not ended: it handed itself over"
     result = read_artifact(needs / RESULT) or {}
     write(out / RESULT, {**result, "not_run": why})
     print(f"not run: {why}", file=sys.stderr)

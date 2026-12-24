@@ -50,6 +50,12 @@ def _calls(tmp_path: Path) -> list[str]:
     return [line.split()[0] for line in noted.read_text().splitlines()] if noted.is_file() else []
 
 
+def _booked(flow: str, capsys) -> dict:
+    capsys.readouterr()
+    assert command.main(["status", flow, "--json"]) == 0
+    return json.loads(capsys.readouterr().out)["state"]["steps"]
+
+
 def test_a_flow_whose_steps_all_ended_well_exits_0_and_says_where_it_stands(tmp_path, capsys):
     flow = _flow(tmp_path, [_say("a"), {**_say("b"), "needs": "a"}])
     assert command.main(["run", flow, *POLL]) == 0
@@ -75,11 +81,23 @@ def test_a_jobs_result_cannot_override_its_exit_code_or_the_one_its_dependent_in
 
     assert command.main(["run", flow, *POLL]) == 7
     assert _calls(tmp_path) == ["s0-prep"]
-    capsys.readouterr()
-    assert command.main(["status", flow, "--json"]) == 0
-    booked = json.loads(capsys.readouterr().out)["state"]["steps"]
+    booked = _booked(flow, capsys)
     assert booked["prep"]["rc"] == booked["next"]["rc"] == 7
     assert "ended with 7" in booked["next"]["not_run"]
+
+
+def test_a_failed_launcher_cannot_hand_over_a_step_that_never_started(tmp_path, capsys):
+    first = _say("prep")
+    flow = _flow(tmp_path, [first], launch="sh -c 'exit 75' {command}", keep=["rc"])
+    assert command.main(["run", flow, *POLL]) == 1
+    assert not (tmp_path / "run" / "run" / "s0-prep" / "rc").exists()
+
+    flow = _flow(tmp_path, [first, {**_say("next"), "needs": "prep"}], keep=["not_run"])
+    assert command.main(["run", flow, *POLL]) == 1
+    assert not _calls(tmp_path)
+    booked = _booked(flow, capsys)
+    assert booked["prep"]["rc"] == booked["next"]["rc"] == 1
+    assert "ended with 1" in booked["next"]["not_run"]
 
 
 def test_a_flow_ends_with_75_where_a_step_hands_itself_over_and_is_carried_on(tmp_path, capsys):
@@ -110,9 +128,7 @@ def test_status_is_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, ca
     assert command.main(["status", flow]) == 0
     assert "a: not run yet" in capsys.readouterr().out
     assert command.main(["run", flow, *POLL]) == 0
-    capsys.readouterr()
-    assert command.main(["status", flow, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["state"]["steps"]["a"]["rc"] == 0
+    assert _booked(flow, capsys)["a"]["rc"] == 0
 
 
 def test_a_session_record_can_be_read_but_only_the_session_can_drive_it(tmp_path, capsys):

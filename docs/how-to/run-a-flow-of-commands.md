@@ -247,6 +247,8 @@ every step's record:
 
 - **A step's own code can be one of these numbers too:** 2 from a step is its command's usage error. `status`
   tells the two apart: it gives a step an exit code only when the step ended.
+- **Only a job can hand itself over.** If the launch line itself exits with 75 without a job exit file and
+  exhausts its retries, the step fails with 1. Starting the flow again will not retry that completed step.
 - **Three codes are the runner's, given to a step:** 124 for a step stopped at its bound (`measure.job_hours`),
   125 for a step whose launch was lost, and 76 for a step that handed itself over more often than the runner
   allows (only with `"handover": "again"`).
