@@ -26,9 +26,10 @@ than the pass is given it as one in the pass's own run is.
 
 One pass is not recorded: a pass that the end of EXPLORE in its run cut below its allowance and that set no map.
 It made nothing, and with its whole allowance it may: the run that takes the session up runs it again. A pass so
-cut that did set its map is recorded like any other, since its map is made. So is a pass that made no map and ended
-of itself, with its whole allowance or before EXPLORE's end came near (:data:`WIND_UP_SECONDS`): the session then
-splits a map generated from the root's shares.
+cut that did set its map is recorded like any other, since its map is made; and so is a pass that had its whole
+allowance and made no map, after which the session splits a map generated from the root's shares. Once a person is
+asked to review that generated map, a cut pass is recorded too, whatever ended it: the decision is about the map that
+stands in for the pass's, and a pass run again would ask for another.
 """
 
 from __future__ import annotations
@@ -48,8 +49,6 @@ WARM_DIR = "warm"
 #: The record in it: one JSON object, the last pass's.
 PASS = "pass.json"
 _UTF8 = "utf-8"
-#: How long before its deadline a pass may end because of it: an agent winds up before its time is over.
-WIND_UP_SECONDS = 300.0
 _MAP, _DOSSIER, _REASON, _SPLIT = "map", "dossier", "reason", "split"
 
 
@@ -142,4 +141,4 @@ class PassRecord:
         write_shared_text(self.directory / PASS, json.dumps(row, indent=2, sort_keys=True) + "\n")
 
 
-__all__ = ["PASS", "WARM_DIR", "WIND_UP_SECONDS", "PassEnded", "PassRecord"]
+__all__ = ["PASS", "WARM_DIR", "PassEnded", "PassRecord"]

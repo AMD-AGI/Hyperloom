@@ -376,6 +376,22 @@ async def test_a_pass_that_failed_long_before_its_leg_s_end_is_the_session_s_and
     assert len(second.shares) == 2 and session.split == [["m-gemm"]]
 
 
+async def test_a_pass_that_ends_at_once_for_want_of_time_is_run_again_by_a_leg_that_has_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine starts nothing it has no time to end, and says so long before the leg's end."""
+    session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=LONG_LEG)
+
+    first = await session.leg(SHORT_LEG - SHARE_MINUTES, fails=True)
+
+    assert (first.passes, first.reviews, first.shares) == (1, (), ())
+
+    second = await session.leg(2 * LONG_LEG)
+
+    assert second.passes == 1 and DOSSIER_KEPT not in second.mapped
+    assert second.reviews == (REVIEW_REQUESTED,) and review.load(session.review)["map"] == str(session.files[0])
+
+
 async def test_a_generated_map_a_person_edited_and_approved_between_two_legs_is_the_one_split(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
