@@ -17,8 +17,10 @@ never answers the home node for a lease that would have to wait there: with othe
 waits unissued. The call reaches no node and no scheduler, so it may be asked at every tick.
 
 Asking takes no card. So that two branches asked in one tick are not sent to the same cards, each answer is noted
-against its node until a lease is taken there (:meth:`NodeCards.take`, :meth:`NodeCards.taken_at_home`) or
-:data:`PLACE_HOLD_SEC` passed, the time a branch has to start.
+against its node until :data:`PLACE_HOLD_SEC` passed, the time a branch has to start, or the branch it was given to has
+its lease there (:meth:`NodeCards.take`, :meth:`NodeCards.taken_at_home`). A branch is placed once and may lease again
+later, as one installed again in a new sandbox does: only its first lease ends a note, and one that is refused ends
+none.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ class NodeCards:
         self._clock = clock
         self._guard = threading.Lock()
         self._noted: dict[str, list[float]] = {}
+        self._leased: set[str] = set()
         self._left_out: dict[str, str] = {}
 
     async def node_for_agent(self) -> str | None:
@@ -78,8 +81,8 @@ class NodeCards:
                 return HOME
             return None
 
-    def take(self, node: str, cards: int) -> tuple[int, ...]:
-        """Take ``cards`` cards of ``node`` for a branch placed there; the cards, as the node numbers them.
+    def take(self, branch: str, node: str, cards: int) -> tuple[int, ...]:
+        """Take ``cards`` cards of ``node`` for ``branch``, placed there; the cards, as the node numbers them.
 
         Raises:
             ValueError: When ``node`` is not a node of the account, or was left out: no wait will give its cards.
@@ -88,16 +91,17 @@ class NodeCards:
 
         with self._guard:
             pool = self._pool(node)
-            self._forget_note(node)
             if node in self._left_out:
                 raise ValueError(f"{node} was left out of the session: {self._left_out[node]}")
-            return pool.acquire(cards, 0)
+            gpu_ids = pool.acquire(cards, 0)
+            self._end_note(branch, node)
+            return gpu_ids
 
-    def taken_at_home(self) -> None:
-        """A lease for a branch placed at home was taken from the toolbox's own pool: its answer is no longer noted."""
+    def taken_at_home(self, branch: str) -> None:
+        """``branch``, placed at home, took a lease from the toolbox's own pool: its answer is no longer noted."""
 
         with self._guard:
-            self._forget_note(HOME)
+            self._end_note(branch, HOME)
 
     def give_back(self, node: str, gpu_ids: Iterable[int]) -> None:
         """Give the cards ``gpu_ids`` of ``node`` back.
@@ -147,7 +151,10 @@ class NodeCards:
         self._noted[node] = live
         return len(live)
 
-    def _forget_note(self, node: str) -> None:
+    def _end_note(self, branch: str, node: str) -> None:
+        """End the note of ``branch``'s answer at its first lease; a later one of the branch would end another's."""
+
         noted = self._noted.get(node)
-        if noted:
+        if noted and branch not in self._leased:
             noted.pop(0)
+        self._leased.add(branch)

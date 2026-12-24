@@ -236,7 +236,7 @@ class LocalHostedToolbox(LeasedToolbox):
             return await self.node_leases.lease(branch_id, node, cards, charge=charge)
         lease = await super().lease_placed_sandbox(branch_id, node, cards, charge=charge, lifetime_sec=lifetime_sec)
         if self.node_leases is not None:
-            self.node_leases.account.taken_at_home()
+            self.node_leases.account.taken_at_home(branch_id)
         return lease
 
     async def release_branch_sandbox(self, lease_id: str) -> None:

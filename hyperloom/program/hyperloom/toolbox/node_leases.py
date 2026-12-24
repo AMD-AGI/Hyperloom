@@ -97,7 +97,7 @@ class NodeLeases:
             if any(lease.branch_id == holder for lease in self._granted.values()):
                 raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
             try:
-                gpu_ids = self.account.take(node, cards)
+                gpu_ids = self.account.take(holder, node, cards)
             except ValueError as error:
                 raise RequestRejected(str(error), RejectionCode.INVALID_REQUEST) from None
             lease_id = f"lease-{uuid.uuid4().hex[:12]}"

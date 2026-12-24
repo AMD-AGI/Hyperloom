@@ -59,14 +59,44 @@ async def test_a_lease_taken_ends_its_answers_note_and_holds_the_cards_until_the
     account = _account({"node-b": (0, 1, 2, 3)}, cards_per_agent=2)
 
     assert await account.node_for_agent() == "node-b"
-    assert account.take("node-b", 2) == (0, 1)
+    assert account.take("b01", "node-b", 2) == (0, 1)
     assert await account.node_for_agent() == "node-b"
-    assert account.take("node-b", 2) == (2, 3)
+    assert account.take("b02", "node-b", 2) == (2, 3)
     assert await account.node_for_agent() is None
     account.give_back("node-b", (0, 1))
 
     assert account.free("node-b") == (0, 1)
     assert await account.node_for_agent() == "node-b"
+
+
+async def test_a_branch_that_leases_again_or_is_refused_ends_no_other_branch_s_note():
+    """The first branch's sandbox ended and it leases again while a second one, placed there, has not leased yet; and
+    a third asks for more cards than are free. The answer given to the second still counts."""
+    account = _account({"node-b": (0, 1)})
+    assert await account.node_for_agent() == "node-b"
+    account.give_back("node-b", account.take("b01", "node-b", 1))
+    assert await account.node_for_agent() == "node-b"
+
+    held = account.take("b01", "node-b", 1)
+    with pytest.raises(SandboxUnavailable):
+        account.take("b03", "node-b", 2)
+
+    assert await account.node_for_agent() is None, "the free card is the second branch's"
+    account.take("b02", "node-b", 1)
+    account.give_back("node-b", held)
+    assert await account.node_for_agent() == "node-b", "and its lease ended its note"
+
+
+async def test_a_branch_refused_its_first_lease_keeps_its_note_for_the_next_ask():
+    account = _account({"node-b": (0,)})
+    account.take("b01", "node-b", 1)
+    account.give_back("node-b", (0,))
+    assert await account.node_for_agent() == "node-b"
+
+    with pytest.raises(SandboxUnavailable):
+        account.take("b02", "node-b", 2)
+
+    assert await account.node_for_agent() is None
 
 
 async def test_an_answer_no_lease_was_taken_for_is_forgotten_after_a_branchs_start_limit():
@@ -87,16 +117,16 @@ async def test_the_home_node_is_answered_only_while_another_lease_still_fits_the
     answers = [await account.node_for_agent() for _ in range(3)]
 
     assert answers == [HOME, HOME, None] and home.asked == [1, 2, 3]
-    account.taken_at_home()
+    account.taken_at_home("b01")
     home.room = 1
     assert await account.node_for_agent() is None
-    account.taken_at_home()
+    account.taken_at_home("b02")
     assert await account.node_for_agent() == HOME
 
 
 async def test_a_node_left_out_is_answered_no_more_and_gives_no_lease():
     account = _account({"node-b": (0,), "node-c": (0,)})
-    held = account.take("node-b", 1)
+    held = account.take("b01", "node-b", 1)
 
     account.leave_out("node-b", "another process holds card 0")
 
@@ -104,24 +134,24 @@ async def test_a_node_left_out_is_answered_no_more_and_gives_no_lease():
     account.give_back("node-b", held)
     account.leave_out("node-b", "a later reason")
     with pytest.raises(ValueError, match="node-b was left out of the session: another process holds card 0"):
-        account.take("node-b", 1)
+        account.take("b01", "node-b", 1)
 
 
 def test_a_lease_of_cards_the_node_has_not_free_is_refused():
     account = _account({"node-b": (0, 1)})
-    account.take("node-b", 2)
+    account.take("b01", "node-b", 2)
 
     with pytest.raises(SandboxUnavailable):
-        account.take("node-b", 1)
+        account.take("b01", "node-b", 1)
     with pytest.raises(SandboxUnavailable):
-        _account({"node-b": (0,)}).take("node-b", 2)
+        _account({"node-b": (0,)}).take("b01", "node-b", 2)
 
 
 def test_a_node_the_session_was_not_given_and_a_card_it_did_not_give_out_are_refused():
     account = _account({"node-b": (0, 1)})
 
     for call in (
-        lambda: account.take("node-z", 1),
+        lambda: account.take("b01", "node-z", 1),
         lambda: account.give_back("node-z", (0,)),
         lambda: account.leave_out("node-z", "why"),
         lambda: account.free("node-z"),
