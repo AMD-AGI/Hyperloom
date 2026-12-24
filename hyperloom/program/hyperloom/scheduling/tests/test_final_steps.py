@@ -433,6 +433,24 @@ async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_n
     assert choice.chosen is not None and longer.progressed, "it ended the sweep too"
 
 
+async def test_the_time_a_leg_on_another_node_needs_counts_a_step_this_node_had_kept(tmp_path: Path) -> None:
+    """The sweep is this node's and is read back; the reproduction another node's, and measured again."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    cut = _selector(bench, FIRST)
+    cut._records.end = _cut  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(_candidates(bench))
+    [reproduction] = _final(bench).rglob(f"{REPRODUCTION}.json")
+    reproduction.write_text(json.dumps({**json.loads(reproduction.read_text()), "node": OTHER}))
+    before, window = set(bench.final_tests()), _window(bench, 1.5 * TEST_SECONDS)
+
+    await _selector(bench, FIRST).select(_candidates(bench), window)
+
+    assert _asked_since(bench, before) == [TestKind.TEST.value] and not window.progressed
+    assert window.on_another_node()[0] == 3 * TEST_SECONDS, "the reproduction, and the sweep's two tests"
+
+
 def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None:
     """A session without a regression case, or an AgentX one without a sweep, has such steps: they are kept in the leg
     that began FINAL, and only what runs tests is left."""

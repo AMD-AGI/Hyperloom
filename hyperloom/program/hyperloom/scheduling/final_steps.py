@@ -92,7 +92,8 @@ class FinalWindow:
     which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names the steps that were
     not started, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
     was kept: then the next FINAL has less to do. A step an earlier leg had measured on another node is in ``again``
-    instead, with how long it takes: a next leg on a node of its own measures it once more.
+    instead, with how long it takes, and one this node had kept is in ``read_back``: a next leg on a node of its own
+    measures both once more.
 
     The candidates' steps share the toolbox's queue, so a step is held to when every step started would have ended
     with it, whatever order the queue takes their tests in."""
@@ -104,6 +105,7 @@ class FinalWindow:
     left: dict[str, dict[str, StepTime]] = field(default_factory=dict)
     progressed: bool = False
     again: list[StepTime] = field(default_factory=list)
+    read_back: list[StepTime] = field(default_factory=list)
     _started: dict[tuple[str, str], StepTime] = field(default_factory=dict)
     _opened: float = field(init=False)
 
@@ -148,11 +150,11 @@ class FinalWindow:
         return name, seconds, self._opened + seconds - self.until
 
     def on_another_node(self) -> tuple[float, float]:
-        """How long the steps measured again and those not ended take together, which a leg on another node runs, and by
-        how much the window, from its start, is too short for that."""
+        """How long the steps measured again, those read back and those not ended take together, which a leg on another
+        node runs, and by how much the window, from its start, is too short for that."""
 
         left = (takes for steps in self.left.values() for takes in steps.values())
-        seconds = self._seconds([*self.again, *self._started.values(), *left])
+        seconds = self._seconds([*self.again, *self.read_back, *self._started.values(), *left])
         return seconds, self._opened + seconds - self.until
 
     def _seconds(self, steps: Sequence[StepTime]) -> float:

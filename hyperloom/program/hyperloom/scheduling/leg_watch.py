@@ -21,6 +21,8 @@ from hyperloom.scheduling.resumption import baseline_decided
 from hyperloom.session.clock import Clock
 from hyperloom.session.layout import SessionLayout
 
+#: What makes a container the node an earlier one was.
+SAME_NODE = "containers of one machine are one node when given the same NODE_NAME"
 #: Why a session whose leg's time was over before PRELUDE recorded its baseline is not handed over.
 NOTHING_TO_HAND_OVER = (
     "the leg's time was over before PRELUDE recorded the baseline, so there is nothing to hand over: "
@@ -115,7 +117,7 @@ class LegWatch:
                 f"{said} that no leg had ended before: it measured again what a leg on another node had, and a leg on"
                 f" a node of its own must hold all of FINAL's tests. Those known now take {_minutes(takes)}, so a leg"
                 f" needs {needs}: take the session up with run --resume in a leg that has them, or on the same node as"
-                " the leg before"
+                f" the leg before: {SAME_NODE}"
             )
         left = window.longest_left()
         if left is not None and left[2] > 0:

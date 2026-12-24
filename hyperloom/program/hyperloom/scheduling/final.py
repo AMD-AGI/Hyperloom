@@ -507,6 +507,8 @@ class FinalSelector:
         kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
         if kept is not None:
             logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
+            if window is not None and not step.any_node:
+                window.read_back.append(await self._takes(step, candidate, window.test_seconds))
             return kept
         if window is not None:
             takes = await self._takes(step, candidate, window.test_seconds)
