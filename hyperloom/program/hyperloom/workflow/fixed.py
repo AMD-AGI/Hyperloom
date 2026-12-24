@@ -59,7 +59,7 @@ import sys
 from pathlib import Path
 from string import Formatter
 
-from hyperloom.workflow.steps import HANDED_OVER, make_dirs, write_text
+from hyperloom.workflow.steps import HANDED_OVER, block_of, make_dirs, write, write_text
 from hyperloom_common.checkout import import_roots
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_common.shared_storage import child_umask, write_shared_bytes
@@ -195,9 +195,13 @@ def new_state(spec: dict) -> dict:
 
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
     block = spec["_flow"][k]
-    return [
-        {"id": f"s{k}-{block['id']}", "kind": block["block"], "point": block["id"], "name": block["id"], "round": 1}
-    ]
+    name = block["id"]
+    job = {"id": f"s{k}-{name}", "kind": block["block"], "point": name, "name": name, "round": 1}
+    if "needs" in block:
+        # The driver books a timeout as 124 even if the job leaves a different code while stopping.
+        booked = state["steps"][block["needs"]]
+        job["needs"] = {"id": Path(booked["out"]).name, "rc": booked["rc"]}
+    return [job]
 
 
 def block_hash(block: dict) -> str:
@@ -214,20 +218,19 @@ def note_file(spec: dict, job: dict) -> None:
     (``_needs``), where the step finds how it ended."""
     out = job_dir(spec, job)
     make_dirs(out)
-    ids = [block["id"] for block in spec["_flow"]]
-    block = spec["_flow"][ids.index(job["point"])]
-    config = dict(block["config"])
-    if "needs" in block:
-        config["_needs"] = str(job_dir(spec, {"id": f"s{ids.index(block['needs'])}-{block['needs']}"}))
+    config = dict(spec["_flow"][block_of(job["id"])]["config"])
+    if "needs" in job:
+        config["_needs"] = str(job_dir(spec, job["needs"]))
     write_text(out / "config.json", json.dumps(config, indent=2) + "\n")
     write_shared_bytes(out / SCRIPT, _script(spec, job).encode(UTF8), mode=SCRIPT_MODE)
 
 
 def argv_of(spec: dict, job: dict) -> list[str]:
-    """The arguments of a step, after ``python -m hyperloom.workflow.fixed``: the job's module, then what the job
-    itself is called with."""
+    """The step wrapper gets the booked failure, if any. The job itself only gets its kind, config and folder."""
     out = job_dir(spec, job)
-    return [spec["job"], job["kind"], *_for_job(out / "config.json", out)]
+    code = job["needs"]["rc"] if "needs" in job else 0
+    skip = ["--skip-with", str(code)] if code else []
+    return [spec["job"], job["kind"], *skip, *_for_job(out / "config.json", out)]
 
 
 def _for_job(config, out) -> list[str]:
@@ -275,19 +278,19 @@ def _script(spec: dict, job: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _result(out: Path) -> dict:
+    """A job may leave no JSON object; its exit code still counts."""
+    try:
+        return read_json_strict(out / RESULT, require_dict=True)
+    except (OSError, ValueError):
+        return {}
+
+
 def collect(spec: dict, job: dict) -> dict:
     out = job_dir(spec, job)
     if not (out / "rc").is_file():
         return {}
-    got = {"rc": int((out / "rc").read_text().strip() or 1)}
-    if (out / RESULT).is_file():
-        try:
-            left = json.loads((out / RESULT).read_text(encoding=UTF8))
-        except ValueError:
-            left = None  # a result that does not read as JSON adds nothing: the step is booked by its exit code
-        if isinstance(left, dict):  # and so does one that is JSON and no object
-            got.update(left)
-    return got
+    return {**_result(out), "rc": int((out / "rc").read_text().strip() or 1)}
 
 
 def book(spec: dict, state: dict, job: dict, got: dict) -> None:
@@ -327,25 +330,12 @@ def render(st: dict, title: str = "") -> str:
     return "\n".join(lines)
 
 
-def unmet(needs: Path, out: Path) -> int | None:
-    """For a step that needs another: ``None`` when that one ended with 0. Else this step does not run: that one's
-    result is left as this one's, with ``not_run`` saying why, and its exit code is returned. A needed step that
-    handed itself over has not ended: this step ends with 1, never with the code that means "carry me on"."""
-    try:
-        code = int((needs / "rc").read_text(encoding=UTF8).strip())
-    except (OSError, ValueError):
-        code = 1  # it has not ended, or left no code
-    if code == 0:
-        return None
+def _skip(needs: Path, out: Path, code: int) -> int:
+    """Inherit a failed dependency's result, never treating a skip as a request to relaunch."""
     why = f"the step it needs ({needs.name}) ended with {code}"
     if code == HANDED_OVER:
         code, why = 1, f"the step it needs ({needs.name}) has not ended: it handed itself over"
-    try:
-        result = json.loads((needs / RESULT).read_text(encoding=UTF8))
-    except (OSError, ValueError):
-        result = {}
-    result = result if isinstance(result, dict) else {}
-    write_text(out / RESULT, json.dumps({**result, "not_run": why}, indent=2) + "\n")
+    write(out / RESULT, {**_result(needs), "not_run": why})
     print(f"not run: {why}", file=sys.stderr)
     return code
 
@@ -355,15 +345,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog=f"python -m {MODULE}", description=main.__doc__)
     ap.add_argument("job", help="the module whose main(argv) does the step's work")
     ap.add_argument("kind", help="the word the job is called with")
+    ap.add_argument("--skip-with", type=int, metavar="RC", help="the failure the step inherits from its dependency")
     ap.add_argument("--config", required=True, help="the step's config, a JSON file")
     ap.add_argument("--out", required=True, help="the step's folder")
     a = ap.parse_args(argv)
     out = Path(a.out)
     make_dirs(out)
-    needs = json.loads(Path(a.config).read_text(encoding=UTF8)).get("_needs")
-    code = unmet(Path(str(needs)), out) if needs is not None else None
-    if code is not None:
-        return code
+    if a.skip_with is not None:
+        needs = read_json_strict(Path(a.config))["_needs"]
+        return _skip(Path(needs), out, a.skip_with)
     try:
         job = importlib.import_module(a.job)
     except ImportError as exc:

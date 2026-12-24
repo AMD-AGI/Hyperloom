@@ -114,6 +114,29 @@ def test_a_step_that_needs_a_failed_one_does_not_run_and_ends_as_that_one_did(tm
     assert json.loads((run / "s4-e" / "result.json").read_text())["needed"] == str(run / "s0-a")
 
 
+def test_a_job_config_does_not_declare_a_dependency(tmp_path):
+    spec = _spec(tmp_path, [_say("a", _needs="a job setting")])
+
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-a"] and _booked(spec)["a"]["rc"] == 0
+
+
+def test_a_dependent_inherits_the_timeout_even_when_the_job_handles_the_stop(tmp_path):
+    slow = {"id": "slow", "kind": "wait", "config": {"until": str(tmp_path / "never")}}
+    spec = _spec(tmp_path, [slow, {**_say("after"), "needs": "slow"}], measure={"job_hours": {"wait": 0.000001}})
+    out = tmp_path / "run" / "run" / "s0-slow"
+    with driver.driving(_flow(spec)) as advance:
+        assert advance() is None
+        _wait_for(out / "ready")  # the job must have installed its signal handler before the first timeout check
+        while (code := advance()) is None:
+            time.sleep(POLL)
+
+    assert code == 0 and _calls(tmp_path) == ["s0-slow"]
+    assert (out / "rc").read_text().strip() == "7"
+    booked = _booked(spec)
+    assert booked["slow"]["rc"] == booked["after"]["rc"] == 124
+
+
 def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
     spec = _spec(tmp_path, [_say("a", more={"count": 4, "long": ["x"] * 9})], keep=["count"])
     flow = _flow(spec)

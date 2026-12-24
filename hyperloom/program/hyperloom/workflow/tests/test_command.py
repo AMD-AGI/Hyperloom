@@ -68,6 +68,19 @@ def test_the_exit_code_is_that_of_the_first_step_that_failed(tmp_path, capsys):
     assert _calls(tmp_path) == ["s0-a", "s1-b", "s3-d"]
 
 
+def test_a_jobs_result_cannot_override_its_exit_code_or_the_one_its_dependent_inherits(tmp_path, capsys):
+    failed = _say("prep", code=7, more={"rc": 0})
+    flow = _flow(tmp_path, [failed, {**_say("next"), "needs": "prep"}], keep=["rc", "not_run"])
+
+    assert command.main(["run", flow, *POLL]) == 7
+    assert _calls(tmp_path) == ["s0-prep"]
+    capsys.readouterr()
+    assert command.main(["status", flow, "--json"]) == 0
+    booked = json.loads(capsys.readouterr().out)["state"]["steps"]
+    assert booked["prep"]["rc"] == booked["next"]["rc"] == 7
+    assert "ended with 7" in booked["next"]["not_run"]
+
+
 def test_a_flow_ends_with_75_where_a_step_hands_itself_over_and_is_carried_on(tmp_path, capsys):
     """A flow over several jobs: each job runs the same command on the same flow file, which need not say so."""
     hand = {"id": "long", "kind": "hand", "config": {"times": 1}}
