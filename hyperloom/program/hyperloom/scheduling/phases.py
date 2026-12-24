@@ -37,7 +37,7 @@ from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, session_candidates
 from hyperloom.scheduling.final_steps import FinalUnfinished, FinalWindow
 from hyperloom.scheduling.leg_watch import KEEPS_BASELINE, Held
-from hyperloom.scheduling.node_baseline import NodeBaselineFailed
+from hyperloom.scheduling.node_baseline import HeadNotMeasured, NodeBaselineFailed
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
 from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
@@ -194,7 +194,10 @@ class SessionPhases:
         FINAL needs this baseline as EXPLORE does, so the session's deadline does not cut its tests, as it does not
         cut FINAL. Where they leave EXPLORE no time, the run goes on to FINAL, as a resume on the baseline's node with
         no more time left does. A leg that is told its time starts none of them unless they end inside it: it ends
-        with an error, the baseline and its record as they were (:meth:`_no_headway`)."""
+        with an error, the baseline and its record as they were (:meth:`_no_headway`).
+
+        A run of FINAL alone goes on without the head's value: FINAL starts the head itself, and refuses it for the
+        same fault, so another candidate can still be chosen."""
 
         root = (await self._blackboard.baseline()).root_commit
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
@@ -206,6 +209,9 @@ class SessionPhases:
         try:
             await self._node_baseline.measure(root)
         except NodeBaselineFailed as exc:
+            if self._final_alone and isinstance(exc, HeadNotMeasured):
+                logger.warning("%s: FINAL holds the head to its first record", exc)
+                return None
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
         self._leg.baseline_measured(await self._held())

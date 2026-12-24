@@ -54,6 +54,11 @@ class NodeBaselineFailed(RuntimeError):
     """The baseline could not be measured on this node: the session judges nothing here."""
 
 
+class HeadNotMeasured(NodeBaselineFailed):
+    """The root is this node's and the integration head's value is not: no test can be held to that value, and FINAL,
+    which starts the head itself and holds it to its first record, can go on."""
+
+
 class NodeBaseline:
     """Measures the root and the integration head again through the session's own tests and gate.
 
@@ -84,7 +89,7 @@ class NodeBaseline:
                 was measured; the toolbox refused a test, which takes back the root tests accepted before it; or the
                 tests gave the gate nothing to record. Whatever was recorded before the failure stays: a root whose
                 baseline is this node's and a head whose value is not is the state a second call mends, and the
-                record names no node until one has.
+                record names no node until one has. :class:`HeadNotMeasured` for that state.
         """
 
         await self._withdraw_record()
@@ -148,13 +153,13 @@ class NodeBaseline:
         try:
             return await self._tests.judged(request, self._gate.remeasure)
         except RequestRejected as exc:
-            raise NodeBaselineFailed(f"the toolbox refused the test of the integration head: {exc}") from exc
+            raise HeadNotMeasured(f"the toolbox refused the test of the integration head: {exc}") from exc
         except NotMeasured as exc:
-            raise NodeBaselineFailed(f"the integration head did not measure on this node: {exc}") from exc
+            raise HeadNotMeasured(f"the integration head did not measure on this node: {exc}") from exc
 
     async def _withdraw(self, request_ids: list[str]) -> None:
         for request_id in request_ids:
             await self._tests.withdraw(request_id)
 
 
-__all__ = ["BASELINE_MEASURED_AGAIN", "NodeBaseline", "NodeBaselineFailed"]
+__all__ = ["BASELINE_MEASURED_AGAIN", "HeadNotMeasured", "NodeBaseline", "NodeBaselineFailed"]

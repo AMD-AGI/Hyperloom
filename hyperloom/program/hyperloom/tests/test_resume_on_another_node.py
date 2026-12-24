@@ -112,11 +112,11 @@ def _this_image(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(IMAGE_DIGEST_VAR, BASE_IMAGE_DIGEST)
 
 
-def _on(node: str, *, refusing: bool = False, cards: int = CARDS) -> type[LeasingToolbox]:
+def _on(node: str, *, refusing: bool = False, headless: bool = False, cards: int = CARDS) -> type[LeasingToolbox]:
     """The stage's toolbox on ``node``, whose pool holds ``cards``: it knows where its tests run, as the toolbox of a
     session on this machine's cards does, so its first baseline test records it, and every result names ``node``, as
     that toolbox's do: the fake names the nodes of a fleet, which no test of such a session runs on. ``refusing``
-    refuses every baseline test."""
+    refuses every baseline test, ``headless`` the test of the integration head beside them."""
 
     class OnNode(LeasingToolbox):
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
@@ -124,6 +124,8 @@ def _on(node: str, *, refusing: bool = False, cards: int = CARDS) -> type[Leasin
             self.measured_on = MeasuredOn(log.parent, node, BASE_IMAGE_DIGEST, cards)
             if refusing:
                 self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.BASELINE else None)
+            if headless:
+                self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.INTEGRATION else None)
             measure = self.executor.run
 
             async def run(job: Any) -> Any:
@@ -172,12 +174,12 @@ def _record(stage: Stage) -> dict[str, Any]:
     return recorded
 
 
-async def _resume_on(stage: Stage, node: str, *, refusing: bool = False) -> tuple[Stage, Any]:
-    """Resume ``stage``'s session on ``node``: the stage of the resumed leg and its outcome."""
+async def _resume_on(stage: Stage, node: str, **on: Any) -> tuple[Stage, Any]:
+    """Resume ``stage``'s session on ``node``: the stage of the resumed leg and its outcome. ``on`` is :func:`_on`'s."""
 
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
-    resumed.toolbox_type = _on(node, refusing=refusing)
+    resumed.toolbox_type = _on(node, **on)
     return resumed, await resumed.resume(persisted.ended)
 
 
@@ -472,6 +474,25 @@ async def test_a_resume_that_enters_at_final_on_another_node_measures_its_baseli
     assert reasons.count("explore") == 1 and not resumed.sessions.started, "EXPLORE did not open again"
     measured, final = reasons.index(BASELINE_MEASURED_AGAIN), len(reasons) - 1 - reasons[::-1].index("final")
     assert reasons.index("resume") < measured < final, "after the resume is recorded, before this run's FINAL"
+
+
+@pytest.mark.parametrize("again", [_resume_on, _finish_on], ids=["run --resume", "final-only"])
+async def test_final_alone_on_another_node_goes_on_when_only_the_head_could_not_be_measured_there(
+    tmp_path: Path, again: Any
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    root, head = await stage.root(), await stage.repo.head(INTEGRATION_BRANCH)
+    assert head != root
+    kept = await stage.handle(Role.OBSERVER).recorded_value(head)
+
+    leg, outcome = await again(stage, OTHER, headless=True)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert len(_baseline_tests(stage, leg)) == BASELINE_TESTS
+    assert await stage.handle(Role.OBSERVER).recorded_value(head) == kept
+    assert _record(stage)["node"] is None, "a later run measures the baseline again"
 
 
 async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_it_there_before_final(

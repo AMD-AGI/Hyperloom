@@ -845,7 +845,8 @@ of its validation that had ended, which `MB-final/` holds.
   same `NODE_NAME`, or the containers the same hostname. On any node, the baseline's own included, a resume in another
   image, on another count of cards or from another base launch is refused (exit 1) and leaves the session as it was. A
   test of the integration head that dropped requests, or that the gate refuses for anything else but speed, is no
-  value to hold later tests to: that resume ends with exit 1 too, and the next one measures again.
+  value to hold later tests to: that resume ends with exit 1 too, and the next one measures again. A run that has only
+  FINAL left goes on without that value: FINAL starts the head itself, and can choose another candidate.
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
