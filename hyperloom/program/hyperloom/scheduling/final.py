@@ -155,7 +155,7 @@ class FinalCandidates:
     integration: FinalCandidate
     best_branch: FinalCandidate | None
     baseline_value: float
-    state: str = ""
+    state: str
 
     @property
     def each(self) -> tuple[FinalCandidate, ...]:
@@ -407,11 +407,11 @@ _REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=attrg
 
 
 class FinalSelector:
-    """Validates the candidates through the toolbox, the rule gate and the regression set. With ``records`` each
-    step that ended with an answer is kept, and a FINAL that carries on one an earlier run began and did not end
-    reads those steps in place of running them again."""
+    """Validates the candidates through the toolbox, the rule gate and the regression set. ``records`` keeps each
+    step that ended with an answer, and a FINAL that carries on one an earlier run began and did not end reads those
+    steps in place of running them again."""
 
-    def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords | None = None) -> None:
+    def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords) -> None:
         self._tests = checks.tests
         self._gate = checks.gate
         self._regression = checks.regression
@@ -425,13 +425,11 @@ class FinalSelector:
         is cut leaves the steps that ended for the FINAL that carries on; one that chose leaves nothing to carry
         on from."""
 
-        if self._records is not None:
-            await asyncio.to_thread(self._records.begin, candidates.state)
+        await asyncio.to_thread(self._records.begin, candidates.state)
         baseline = candidates.baseline_value
         checks = await asyncio.gather(*(self._validated(candidate, baseline) for candidate in candidates.each))
         choice = pick_final(tuple(checks), self._metric, self._workload.conc)
-        if self._records is not None:
-            await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
+        await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
@@ -477,15 +475,12 @@ class FinalSelector:
         carries on, else what ``run`` gives, kept for the FINAL that carries on this one. One that was judged against
         anything else, as a recorded value that has been measured again since, is run again."""
 
-        records = self._records
-        if records is not None:
-            kept = await asyncio.to_thread(records.read, step, candidate.commit, held_to)
-            if kept is not None:
-                logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
-                return kept
+        kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
+        if kept is not None:
+            logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
+            return kept
         result = await run()
-        if records is not None:
-            await asyncio.to_thread(records.write, step, candidate.commit, result, held_to)
+        await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
         return result
 
     async def _regressed(self, candidate: FinalCandidate) -> RegressionOutcome:
@@ -516,10 +511,10 @@ class FinalSelector:
     def of_session(
         cls, checks: SessionChecks, settings: RunSettings, layout: SessionLayout, measured_on: MeasuredOn | None
     ) -> FinalSelector:
-        """The selector of the session in ``layout``, keeping the
-        steps of its validation in the session's FINAL directory. ``measured_on`` is what the session's toolbox
-        knows of where its tests run: its node is the one a kept step must have been measured on, unless the
-        session is measured in a grant's sandboxes or its toolbox says nothing of it."""
+        """The selector of the session in ``layout``, keeping the steps of its validation in the session's FINAL
+        directory. ``measured_on`` is what the session's toolbox knows of where its tests run: its node is the one a
+        kept step must have been measured on, unless the session is measured in a grant's sandboxes or its toolbox
+        says nothing of it."""
 
         node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
         return cls(checks, settings.workload, FinalRecords(layout.final, node))

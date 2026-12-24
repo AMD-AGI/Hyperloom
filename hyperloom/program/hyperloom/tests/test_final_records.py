@@ -109,7 +109,7 @@ def _node_of(layout: SessionLayout, measured_on: MeasuredOn | None) -> str | Non
 
     checks = SessionChecks(None, None, None)  # type: ignore[arg-type]
     selector = FinalSelector.of_session(checks, SETTINGS, layout, measured_on)
-    return selector._records._node  # type: ignore[union-attr]
+    return selector._records._node
 
 
 def test_a_kept_step_is_held_to_the_node_of_a_session_on_this_machine_s_cards_alone(tmp_path: Path) -> None:

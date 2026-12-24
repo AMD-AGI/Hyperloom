@@ -93,9 +93,8 @@ class FinalRecords:
         self._node = node
         self._attempt: Path | None = None
 
-    def begin(self, state: str) -> Path:
-        """Take up the attempt an earlier FINAL began over ``state`` and did not end, or begin a new one; its
-        directory. Blocks."""
+    def begin(self, state: str) -> None:
+        """Take up the attempt an earlier FINAL began over ``state`` and did not end, or begin a new one. Blocks."""
 
         made = sorted(self._attempts(state))
         if made and not (made[-1][1] / CHOSEN_FILE).is_file():
@@ -103,7 +102,6 @@ class FinalRecords:
             logger.info("FINAL carries on the validation an earlier run began (%s)", self._attempt)
         else:
             self._attempt = self._checks / f"{state}-{(made[-1][0] if made else 0) + 1}"
-        return self._attempt
 
     def _attempts(self, state: str) -> list[tuple[int, Path]]:
         found = []

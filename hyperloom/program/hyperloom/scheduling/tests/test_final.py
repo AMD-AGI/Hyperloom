@@ -49,6 +49,8 @@ from hyperloom.scheduling.final import (
     pick_final,
     sweep_curve,
 )
+from hyperloom.scheduling.final_steps import FinalRecords
+from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom.scheduling.tests.peer_fakes import (
@@ -74,6 +76,8 @@ WORKLOAD = Workload("org/model", "vllm", 8, CONC, "fp8", "mi355x", InferenceXSha
 START = 100.0
 #: Far longer than FINAL's reserve of any budget the tests set.
 VALIDATION_SECONDS = 24 * 3600.0
+#: The name of what the session had committed when its candidates were chosen.
+STATE = "0123456789ab"
 INTEGRATION = FinalCandidate("integration", INTEGRATION_BRANCH, "i1", 1040.0)
 BRANCH = FinalCandidate("best_branch", "b02", "c7", 1060.0)
 #: What a test of either committed tag measures, where the tests are about which commits are candidates at all.
@@ -306,14 +310,15 @@ class Bench:
     def candidates(self, both: bool = True) -> FinalCandidates:
         integration = replace(INTEGRATION, commit=self.commits["i1"])
         return FinalCandidates(
-            integration, replace(BRANCH, commit=self.commits["c7"]) if both else None, BASELINE_VALUE
+            integration, replace(BRANCH, commit=self.commits["c7"]) if both else None, BASELINE_VALUE, STATE
         )
 
     async def baseline(self) -> BaselineRecord:
         return await self.handle(Role.OBSERVER).baseline()
 
-    def selector(self, workload: Workload = WORKLOAD) -> FinalSelector:
-        return FinalSelector(SessionChecks(self.tests, self.gate, self.regression), workload)
+    def selector(self, workload: Workload = WORKLOAD, node: str | None = None) -> FinalSelector:
+        checks = SessionChecks(self.tests, self.gate, self.regression)
+        return FinalSelector(checks, workload, FinalRecords(self.tmp_path / FINAL_DIR, node))
 
     def fail(self, tag: str, fate: Fate, kind: TestKind | None = None) -> None:
         """Every FINAL test of ``tag``'s commit (of ``kind`` when given) ends in ``fate``."""

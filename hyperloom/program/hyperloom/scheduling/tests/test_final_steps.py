@@ -26,16 +26,15 @@ from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
     SWEEP,
-    FinalRecords,
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
-from hyperloom.scheduling.tests.test_final import CONC, WORKLOAD, Bench, CrashedSweepTests, _row
-from hyperloom.session.requests import SessionChecks, SessionTests
+from hyperloom.scheduling.tests.test_final import CONC, STATE, Bench, CrashedSweepTests, _row
+from hyperloom.session.layout import FINAL_DIR
+from hyperloom.session.requests import SessionTests
 
 #: The node FINAL began on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
-STATE = "0123456789ab"
 CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
 
 
@@ -72,12 +71,11 @@ class UndecidedRegression(FakeRegressionCheck):
 
 
 def _final(bench: Bench) -> Path:
-    return bench.tmp_path / "MB-final"
+    return bench.tmp_path / FINAL_DIR
 
 
 def _selector(bench: Bench, node: str | None = FIRST) -> FinalSelector:
-    checks = SessionChecks(bench.tests, bench.gate, bench.regression)
-    return FinalSelector(checks, WORKLOAD, FinalRecords(_final(bench), node))
+    return bench.selector(node=node)
 
 
 def _candidates(bench: Bench, state: str = STATE) -> FinalCandidates:
@@ -241,7 +239,7 @@ async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) ->
     measuring, regression = bench.tests, bench.regression
     bench.tests, bench.regression = LostSweepTests(bench.toolbox, bench.time.clock), UndecidedRegression()
     cut = _selector(bench)
-    cut._records.end = _cut  # type: ignore[union-attr,method-assign]
+    cut._records.end = _cut  # type: ignore[method-assign]
     with pytest.raises(asyncio.CancelledError):
         await cut.select(_candidates(bench))
     assert set(_records(bench)) == {REPRODUCTION}
@@ -292,11 +290,3 @@ async def test_records_that_cannot_be_written_do_not_end_final(
 
     assert choice.chosen is not None
     assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
-
-
-async def test_a_selector_without_records_validates_as_it_did(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path).build(CURVES)
-
-    choice = await bench.selector().select(bench.candidates(both=False))
-
-    assert choice.chosen is not None and not _final(bench).exists()
