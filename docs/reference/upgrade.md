@@ -578,9 +578,8 @@ A session that uses none of these runs as before.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
   steps, made when FINAL has one to keep: a new session's directory has no empty one) and
-  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it; a session on this
-  machine's own cards writes it). A session an earlier version wrote has none of them, and `run --resume` and
-  `final-only` refuse such a session as before; see
+  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it). A session an earlier
+  version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 
 ---

@@ -136,11 +136,8 @@ def _node_of(layout: SessionLayout, measured_on: MeasuredOn | None) -> str | Non
     return selector._records._node
 
 
-def test_a_kept_step_is_held_to_the_node_of_a_session_on_this_machine_s_cards_alone(tmp_path: Path) -> None:
+def test_a_kept_step_is_held_to_the_node_the_session_s_toolbox_names(tmp_path: Path) -> None:
     layout = SessionLayout(tmp_path / "MB-session")
-    here = MeasuredOn(layout.toolbox, "node-a", BASE_IMAGE_DIGEST, 8)
 
-    assert _node_of(layout, here) == "node-a"
+    assert _node_of(layout, MeasuredOn(layout.toolbox, "node-a", BASE_IMAGE_DIGEST, 8)) == "node-a"
     assert _node_of(layout, None) is None, "a toolbox that says nothing of where its tests run"
-    layout.runner_source.mkdir(parents=True)
-    assert _node_of(layout, here) is None, "a session measured in a grant's sandboxes"

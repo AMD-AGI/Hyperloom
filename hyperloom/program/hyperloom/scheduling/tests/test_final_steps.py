@@ -74,7 +74,7 @@ def _final(bench: Bench) -> Path:
     return bench.tmp_path / FINAL_DIR
 
 
-def _selector(bench: Bench, node: str | None = FIRST) -> FinalSelector:
+def _selector(bench: Bench, node: str = FIRST) -> FinalSelector:
     return bench.selector(node=node)
 
 
@@ -186,16 +186,6 @@ async def test_on_another_node_what_was_measured_runs_again_and_the_regression_v
         SWEEP: OTHER,
         REGRESSION: FIRST,
     }
-
-
-async def test_a_session_measured_in_a_grant_s_sandboxes_keeps_a_step_wherever_it_ran(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path).build(CURVES)
-    await _cut_with_its_sweep_under_way(bench, FIRST)
-    before = set(bench.final_tests())
-
-    await _selector(bench, None).select(_candidates(bench))
-
-    assert _asked_since(bench, before) == [TestKind.SWEEP.value]
 
 
 async def test_a_reproduction_held_to_a_value_measured_again_since_runs_again(tmp_path: Path) -> None:

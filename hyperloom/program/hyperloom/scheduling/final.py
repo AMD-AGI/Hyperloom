@@ -512,11 +512,10 @@ class FinalSelector:
         cls, checks: SessionChecks, settings: RunSettings, layout: SessionLayout, measured_on: MeasuredOn | None
     ) -> FinalSelector:
         """The selector of the session in ``layout``, keeping the steps of its validation in the session's FINAL
-        directory. ``measured_on`` is what the session's toolbox knows of where its tests run: its node is the one a
-        kept step must have been measured on, unless the session is measured in a grant's sandboxes or its toolbox
-        says nothing of it."""
+        directory. ``measured_on`` is what the session's toolbox knows of where its tests run, ``None`` for nothing:
+        its node is the one a kept step must have been measured on."""
 
-        node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
+        node = None if measured_on is None else measured_on.node
         return cls(checks, settings.workload, FinalRecords(layout.final, node))
 
     async def _judge_reproduction(self, root: bool, request_id: str) -> _Reproduction:

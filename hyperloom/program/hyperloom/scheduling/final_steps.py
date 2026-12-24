@@ -20,10 +20,8 @@ running the step again.
 
 Within an attempt a step's record is read when it still says what the step would measure now:
 
-- **on this node.** A session whose tests run on this machine's cards ranks its candidates on one node's
-  measurements, so a reproduction or a sweep recorded on another node is run again here. A regression verdict is
-  kept wherever it ran: a case reproduces or it does not. A session measured in a grant's sandboxes gives no node,
-  and keeps every record.
+- **on this node.** FINAL ranks its candidates on one node's measurements, so a reproduction or a sweep recorded on
+  another node is run again here. A regression verdict is kept wherever it ran: a case reproduces or it does not.
 - **held to the same value.** A reproduction is judged against its commit's recorded value; where that value has
   been measured again since, the reproduction is too.
 - **over the same cases.** A regression verdict says nothing of a case it did not run. The FINAL that carries on can
@@ -86,9 +84,9 @@ def session_state(progress: Sequence[BranchProgress]) -> str:
 
 class FinalRecords:
     """The records of FINAL's steps in ``directory``, the session's FINAL directory, for a FINAL measured on
-    ``node``; ``None`` for a session measured in a grant's sandboxes, whose tests run where the grant puts them."""
+    ``node``; ``None`` where the session's toolbox does not say where its tests run."""
 
-    def __init__(self, directory: Path, node: str | None = None) -> None:
+    def __init__(self, directory: Path, node: str | None) -> None:
         self._checks = directory / CHECKS_DIR
         self._node = node
         self._attempt: Path | None = None
@@ -121,7 +119,7 @@ class FinalRecords:
             return None
         try:
             record = json.loads(path.read_text(encoding=UTF8))
-            here = step.any_node or self._node is None or record["node"] == self._node
+            here = step.any_node or record["node"] == self._node
             if record["held_to"] != encode(held_to) or not here:
                 return None
             return decode(step.kind, record["result"])
