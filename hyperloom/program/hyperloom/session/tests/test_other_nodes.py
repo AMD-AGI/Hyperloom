@@ -144,6 +144,24 @@ async def test_a_node_with_a_problem_is_left_out_and_the_record_says_why(local: 
     assert record["home"]
 
 
+async def test_a_node_with_fewer_cards_than_an_agent_s_lease_is_left_out_with_both_numbers(
+    local: Make, tmp_path: Path
+) -> None:
+    """It is asked all the same: an earlier leg may have left a branch there."""
+    box = await local(cards=4)
+    proofs = _Proofs()
+    directory = tmp_path / "session-0"
+    workload = SimpleNamespace(**{**vars(WORKLOAD), "tp": 4})
+    environ = _environ(tmp_path, _node("node-b", 0, 1), _node("node-c", 0, 1, 2, 3))
+
+    joined = _joined(LegSession(directory, directory / "toolbox", workload, DIGEST), box, environ, proofs)
+
+    assert joined is not None and joined.places.nodes() == ("node-c",)
+    assert set(proofs.asked) == set(joined.lines) == {"node-b", "node-c"}
+    record = json.loads((directory / "toolbox" / NODES_DIR / NODES_RECORD).read_text())
+    assert record["nodes"][0]["problems"] == ["it was given 2 card(s) and an agent's lease takes 4"]
+
+
 async def test_a_leg_whose_other_nodes_all_fail_runs_every_branch_at_home(local: Make, tmp_path: Path) -> None:
     box = await local(cards=2)
 

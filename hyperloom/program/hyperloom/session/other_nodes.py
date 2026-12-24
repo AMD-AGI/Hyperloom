@@ -223,9 +223,15 @@ def branch_needs(session: LegSession, environ: Mapping[str, str]) -> BranchNeeds
     return BranchNeeds(here, tuple(sorted(held | lent)), tuple(read for read in places if read not in here), runs)
 
 
+def _too_few_cards(node: GivenNode, lease: int) -> list[str]:
+    given = len(node.cards)
+    return [f"it was given {given} card(s) and an agent's lease takes {lease}"] if given < lease else []
+
+
 def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], needs: BranchNeeds) -> dict[str, list[str]]:
     """What keeps each of ``nodes`` from taking a branch of ``session``, by name, empty for one that may: every node
-    is asked at once, for ``needs`` too, and the answers are kept in :data:`NODES_RECORD` and said in the log."""
+    is asked at once, for ``needs`` too, and the answers are kept in :data:`NODES_RECORD` and said in the log. A node
+    given fewer cards than an agent's lease takes is asked too, since what an earlier leg left there is still ended."""
 
     proofs = session.toolbox_dir / NODES_DIR
     proofs.mkdir(parents=True, exist_ok=True)
@@ -244,7 +250,7 @@ def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], needs: B
         )
         request = replace(request, reads=needs.reads, credentials=needs.credentials, runs=needs.runs)
         sandbox = LaunchLineSandbox(node.name, node.launch, client_env=node.client_env)
-        return sweep_then_prove(sandbox, request, session.image_digest)
+        return [*_too_few_cards(node, workload.tp), *sweep_then_prove(sandbox, request, session.image_digest)]
 
     with ThreadPoolExecutor(max_workers=len(nodes), thread_name_prefix="hl-prove-node") as pool:
         found = dict(zip((node.name for node in nodes), pool.map(proved, nodes)))

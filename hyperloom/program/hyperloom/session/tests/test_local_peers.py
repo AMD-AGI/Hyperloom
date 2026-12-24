@@ -1755,7 +1755,8 @@ async def test_peers_with_another_node_record_that_its_agents_run_unconfined_the
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     nodes = tmp_path / "nodes.json"
-    nodes.write_text(json.dumps({"nodes": [{"name": "node-b", "cards": [0], "launch": ["ssh", "node-b"]}]}))
+    cards = list(range(WORKLOAD.tp))
+    nodes.write_text(json.dumps({"nodes": [{"name": "node-b", "cards": cards, "launch": ["ssh", "node-b"]}]}))
     monkeypatch.setenv(NODES_ENV, str(nodes))
     monkeypatch.setattr(other_nodes, "sweep_then_prove", lambda sandbox, request, image_digest: [])
 

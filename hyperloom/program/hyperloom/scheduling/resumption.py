@@ -69,10 +69,13 @@ async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | Non
 def persisted_run(root: Path) -> PersistedRun:
     """The session in ``root``, read back from what the session manifest and CLOSE left there, or from what
     a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it,
-    another tree having written it included (:func:`refuse_other_tree`). Creates nothing. Blocks."""
+    another tree having written it included (:func:`refuse_other_tree`). ``root`` may name it through a link or by a
+    relative path: the layout holds its real path, which the processes of the runs before are marked with. Creates
+    nothing. Blocks."""
 
     if not root.is_dir():
         raise ValueError(f"{root} is not a directory")
+    root = root.resolve()
     layout = SessionLayout(root)
     manifest = manifest_of_run(layout)
     refuse_other_tree(root, manifest)

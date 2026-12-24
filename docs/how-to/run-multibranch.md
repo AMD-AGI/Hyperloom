@@ -770,7 +770,7 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
 - **Each node is proved once,** when the session starts, before a branch is placed on it, and before that what an
   earlier run of the session left running on the node is ended. The proof: the node answers to its name, runs
   commands as the session's account, runs the session's image, sees the session's directory with what the session
-  just wrote there, has no process on the cards it was given with, and those cards are of the kind of the session's
+  just wrote there, was given at least `--tp` cards, has no process on them, and those cards are of the kind of the session's
   own and read as the session declares them. It also holds each credential the session names, and `HF_TOKEN` when
   this environment holds it for a measured server; it can read the model where that is a path, and what the gate's
   client reads (the staged tools, a dataset's prompts, an AgentX round's trace corpus, the packages its command runs
