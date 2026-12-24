@@ -348,6 +348,21 @@ async def test_what_a_branch_has_on_a_node_that_did_not_confirm_its_end_is_asked
     assert session.stops()["b04"] is not None and "b04" in session.sessions.stopped
 
 
+async def test_a_branch_an_earlier_leg_left_on_a_node_this_leg_was_not_given_is_not_reported_as_ended(
+    tmp_path: Path,
+) -> None:
+    session = await Stage(tmp_path).opened()
+    [agent] = await session.branches.open_agent_branches(("/agents/component",), session.root, HARD_STOP)
+    session.roster.placed(agent.branch, "node-b")  # as the roster of the earlier leg names it
+
+    report = await session.stopper.stop_everything(SessionStopReason.SIGNAL, HARD_STOP)
+
+    assert not report.clean and report.failures == (
+        "RuntimeError: what b04 ran on node-b is not known to have ended: this leg was not given that node",
+        "what b04 has on node-b was not confirmed ended",
+    )
+
+
 async def test_a_stop_that_overruns_the_hard_stop_is_cut_and_every_process_killed(tmp_path: Path) -> None:
     session = await Stage(tmp_path, hanging=frozenset({"b01"})).opened()
     pids = await session.spawn_trees(tmp_path, ("b01", "b03"))

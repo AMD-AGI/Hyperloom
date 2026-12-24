@@ -55,16 +55,18 @@ class Places(Protocol):
 
 
 class HomeOnly:
-    """The places of a session on one node."""
+    """The places of a leg that was given no other node."""
 
     async def node_for_agent(self) -> str:
         return HOME
 
     async def end_on_node(self, branch: str, node: str) -> None:
-        """Nothing: no branch of a session on one node is on another."""
+        """Raises: a branch on another node is one an earlier leg placed there, and this leg has no way to reach it."""
+
+        raise RuntimeError(f"what {branch} ran on {node} is not known to have ended: this leg was not given that node")
 
     def could_not_start(self, node: str, why: str) -> None:
-        """Nothing: a session on one node placed no agent on another."""
+        """Nothing: a leg on one node places no agent on another."""
 
 
 __all__ = ["HomeOnly", "Places"]
