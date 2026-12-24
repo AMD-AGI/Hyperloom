@@ -779,10 +779,11 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which also says what each node was asked
   (`asked`) and what none was (`not_asked`: paths the session names that are not there at home). With no node that
   passes, the log says so once and every branch runs at home.
-- **A branch is stopped on its node too:** what it runs there is ended, by SIGTERM and then SIGKILL, and the node is
-  asked whether anything is left. An end the node does not confirm is a failed step of that stop. The session asks
-  once more as it stops, and one still not confirmed is named among the `failures` of the report's `stop`: the stop
-  was not clean, and the command exits 1.
+- **A branch is stopped on its node too:** what it runs there is ended with every process that started, by SIGTERM and
+  then SIGKILL, and the node is asked whether anything is left. An end the node does not confirm is a failed step of
+  that stop. The session asks once more as it stops, and one still not confirmed is named among the `failures` of the
+  report's `stop`: the stop was not clean, and the command exits 1. What an agent leaves by killing every `python3` on
+  its node, the program that holds its own commands with them, may escape that and is left to the container.
 - **A node that stops answering** takes no further branch until the session is started or resumed again: one that
   answers no call for ten minutes, one on which a branch's processes could not be confirmed ended, or one where an
   agent's install or launch failed. A branch that runs there goes on through a shorter silence; one whose node was
