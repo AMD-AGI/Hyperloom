@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A session taken up again does not ask again for the review of a given map that a person decided, until the map
+"""A session taken up again does not ask again for the review of a map that a person decided, until the map
 changes."""
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_PAGE, REVIEW_REJ
 from hyperloom.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom.tests.test_sign_of_life import _kill, _reviewing_a_given_map
 from hyperloom.tests.test_skeleton import (
+    MAPPED,
+    DossierOutcome,
+    DossierStart,
     Stage,
     _decide,
     _decisions,
@@ -138,10 +141,10 @@ async def test_a_map_replaced_under_a_pending_review_is_asked_about_with_a_page_
     assert "`m-new`" in page and "`m-gemm`" not in page
 
 
-async def test_a_mapping_branch_asks_for_its_own_review_in_every_run(
+async def test_a_mapping_branch_that_maps_again_asks_for_a_review_of_its_new_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
+    stage, map_file, dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
 
     async def approved_then_stopped() -> None:
         await _decide(stage, True)
@@ -153,7 +156,12 @@ async def test_a_mapping_branch_asks_for_its_own_review_in_every_run(
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
 
     resumed = _resumed(stage, persisted.settings)
-    resumed.dossier_pass = stage.dossier_pass  # it hands back the same map and dossier, unchanged
+
+    async def maps_again(start: DossierStart) -> DossierOutcome:
+        map_file.write_text(json.dumps({"directions": [{"id": "m-new"}]}))
+        return DossierOutcome(map_file, dossier, MAPPED)
+
+    resumed.dossier_pass = maps_again
     outcome, _ = await asyncio.gather(resumed.resume(persisted.ended), _approve_once_pending(resumed))
 
     assert outcome.stop_reason in COMPLETED_REASONS and outcome.exit_code == 0
