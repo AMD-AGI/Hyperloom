@@ -495,7 +495,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(setup, lambda branch: built.worktrees(branch))
     sandboxes, places = other_node_sandboxes(host, setup, toolbox, sandboxes)
-    isolation = launch_isolation()
+    isolation = launch_isolation(places.cards.nodes() if places else ())
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)

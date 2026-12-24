@@ -95,8 +95,13 @@ from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.session.layout import SESSION_PREFIX, SessionLayout, create_session
-from hyperloom.session import launch_isolation as launch_isolation_module, local_peers as local_peers_module
+from hyperloom.session import (
+    launch_isolation as launch_isolation_module,
+    local_peers as local_peers_module,
+    other_nodes,
+)
 from hyperloom.session.launch_isolation import launch_isolation
+from hyperloom.session.nodes import NODES_ENV
 from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.local_peers import (
     AGENTX_OUTSIDE_TRACE_SEC,
@@ -1744,6 +1749,19 @@ async def test_peers_on_this_machine_record_and_say_once_how_their_sandboxes_and
     said = [record for record in caplog.records if record.name == launch_isolation_module.__name__]
     assert [record.levelno for record in said] == [level]
     assert said[0].getMessage().startswith(said_first)
+
+
+async def test_peers_with_another_node_record_that_its_agents_run_unconfined_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nodes = tmp_path / "nodes.json"
+    nodes.write_text(json.dumps({"nodes": [{"name": "node-b", "cards": [0], "launch": ["ssh", "node-b"]}]}))
+    monkeypatch.setenv(NODES_ENV, str(nodes))
+    monkeypatch.setattr(other_nodes, "sweep_then_prove", lambda sandbox, request, image_digest: [])
+
+    async with _peers(tmp_path, monkeypatch, WORKLOAD) as built:
+        assert built.peers.isolation.nodes == ("node-b",)
+        assert built.peers.places is not None and built.peers.places.cards.nodes() == ("node-b",)
 
 
 def _agent_clients(monkeypatch: pytest.MonkeyPatch) -> list[GateClient | None]:
