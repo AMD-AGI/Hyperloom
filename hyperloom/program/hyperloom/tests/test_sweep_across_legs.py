@@ -39,8 +39,9 @@ from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
-from hyperloom.tests.test_session_in_legs import SHORT_LEG, _final_rows, _handed_over, _leg
+from hyperloom.tests.test_session_in_legs import GRACE, SHORT_LEG, _final_only, _final_rows, _handed_over, _leg
 from hyperloom.tests.test_skeleton import (
+    ONE_TEST_SECONDS,
     SETTINGS,
     START,
     Stage,
@@ -579,3 +580,25 @@ def test_a_leg_of_the_sweep_alone_that_measures_no_point_ends_with_the_session_s
     assert "measured no point more" in caplog.text and only_sweep_left(layout)
 
     assert resume() == 0 and not only_sweep_left(layout), "a leg that has the time still ends the sweep"
+
+
+async def test_a_final_only_in_a_leg_over_a_round_whose_sweep_is_left_runs_final_in_a_round_with_a_sweep_of_its_own(
+    tmp_path: Path,
+) -> None:
+    """FINAL chose nothing, and the round's sweep was not run yet. The ``final-only`` leaves a step for the next leg,
+    whose ``run --resume`` ends that FINAL; the sweep is then the one of that round, over the commit it chose."""
+
+    stage = _stage(tmp_path)
+    stage.settings, stage.regression = SWEPT, FailingRegressionSet()
+    await stage.run()
+    assert only_sweep_left(stage.layout)
+
+    _, left = await _final_only(stage, GRACE + 1.5 * ONE_TEST_SECONDS)
+
+    assert left.exit_code == EXIT_HANDED_OVER and left.final is None and not only_sweep_left(stage.layout)
+    assert session_flow.standing(_flow(stage)).next == FINAL
+    resumed, finished = await _taken_up(stage)
+
+    assert finished.final is not None and finished.final.chosen is not None and not resumed.sessions.started
+    phases = steps.latest_state(_flow(stage))[1]["phases"]
+    assert phases[SWEEP]["swept"] == NOT_SWEPT and "sweep-2" not in phases and only_sweep_left(stage.layout)
