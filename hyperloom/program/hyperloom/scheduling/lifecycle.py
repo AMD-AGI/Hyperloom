@@ -394,10 +394,10 @@ class Session(SessionPhases):
         is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
         isolated, as its manifest recorded.
 
-        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
-        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
-        that takes the session up afterwards explores again and does not run FINAL a second time over the same
-        candidates.
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over, and in a leg that is told
+        its time wherever it stands: the FINAL run here is that block's job, and one that ran to its end ends the
+        round there (:meth:`_final_of_a_finish`), so a run that takes the session up afterwards explores again and
+        does not run FINAL a second time over the same candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None

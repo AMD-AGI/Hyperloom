@@ -662,3 +662,76 @@ async def test_a_final_only_that_chose_nothing_ends_the_round_in_the_flow_and_a_
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
     blocks = [block["id"] for block in _flow(stage).blocks]
     assert blocks == [PRELUDE, MAP, EXPLORE, FINAL, "map-2", "explore-2", "final-2"], "a round of its own"
+
+
+@pytest.mark.parametrize("before", ["cut in EXPLORE", "handed over in EXPLORE", "FINAL chose nothing"])
+async def test_a_final_only_before_the_flow_s_final_leaves_its_steps_to_a_resume_that_goes_on_with_final(
+    tmp_path: Path, before: str
+) -> None:
+    """A ``final-only`` finishes a session that was not at its FINAL, in a leg that has no time for every step. The
+    next leg's ``run --resume`` ends that FINAL. It does not explore."""
+
+    stage = _stage(tmp_path)
+    if before == "handed over in EXPLORE":
+        assert _handed_over((await _leg(stage, START + 1000.0))[1])
+    else:
+        stage.steps = _signalling(stage)
+        assert (await _leg(stage, BUDGET.deadline + 600.0))[1].stop_reason is SessionStopReason.SIGNAL
+    if before == "FINAL chose nothing":
+        persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+        resumed = _resumed(stage, persisted.settings)
+        resumed.regression = FailingRegressionSet()
+        nothing = await resumed.resume(persisted.ended)
+        assert nothing.final is not None and nothing.final.chosen is None
+        assert session_flow.standing(_flow(stage)) == (None, None)
+    ended = json.loads(stage.layout.report.read_text())["stop_reason"]
+
+    recovery, left = await _final_only(stage, GRACE + 1.5 * ONE_TEST_SECONDS)
+
+    assert _handed_over(left) and _final_tests(recovery), "one step ended, and one is left"
+    assert session_flow.standing(_flow(stage)) == (FINAL, ended), "the flow stands at the FINAL that was begun"
+
+    rows = len(_phase_rows(stage))
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert _phase_rows(stage)[rows:] == [RESUME, FINAL, CLOSE] and not resumed.sessions.started, "no EXPLORE"
+    assert finished.final is not None and finished.final.chosen is not None
+    assert finished.stop_reason.value == ended, "it ends as the session had when it was finished"
+    before_it = recovery.toolbox.requests
+    asked = {test.kind for rid, test in resumed.toolbox.requests.items() if rid not in before_it}
+    assert asked == {TestKind.SWEEP}, "the reproduction, which ended, is not run again"
+    assert session_flow.standing(_flow(stage)) == (None, None), "that FINAL ended the round"
+
+
+async def test_a_final_only_in_a_leg_that_chose_nothing_before_the_flow_s_final_is_explored_after(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    assert (await _leg(stage, BUDGET.deadline + 600.0))[1].stop_reason is SessionStopReason.SIGNAL
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    recovery.regression = FailingRegressionSet()
+    with pytest.MonkeyPatch.context() as patch:
+        hand_off = recovery.time.now() + SETTINGS.max_hours * 3600
+        patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
+        nothing = await recovery.finish(persisted.ended)
+    assert nothing.final is not None and nothing.final.chosen is None
+
+    resumed, outcome = await _leg(stage, None, taken_up=True)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert EXPLORE in _phase_rows(stage)[_phase_rows(stage).index(RESUME) :] and resumed.sessions.started
+
+
+async def test_a_final_only_that_is_told_no_time_books_nothing_before_the_flow_s_final(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    assert (await _leg(stage, None))[1].stop_reason is SessionStopReason.SIGNAL
+    stood = steps.latest_state(_flow(stage))
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+
+    finished = await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert finished.final is not None and finished.final.chosen is not None
+    assert steps.latest_state(_flow(stage)) == stood

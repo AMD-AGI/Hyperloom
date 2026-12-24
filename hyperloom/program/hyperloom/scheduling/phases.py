@@ -174,7 +174,8 @@ class SessionPhases:
         """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
         folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs. A phase
         that the end of the leg's time ended has not ended: its job hands itself over, the drive ends there, and
-        the session's next run goes on with it."""
+        the session's next run goes on with it. A FINAL that ran has ended, also in a session that a hand-over had
+        stopped in EXPLORE and that ends for that reason."""
 
         outcome = await entry()
         if outcome is None:
@@ -182,7 +183,7 @@ class SessionPhases:
                 session_flow.leave_explored(out, self._explored.value)
             return 0
         ended.append(outcome)
-        if outcome.stop_reason in HANDED_OVER_REASONS:
+        if outcome.final is None and outcome.stop_reason in HANDED_OVER_REASONS:
             return steps.HANDED_OVER
         session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
         return 0
@@ -316,12 +317,24 @@ class SessionPhases:
         runs a round of its own and explores again, where it would have entered at a FINAL that had already run. A
         job a kill or a stop left started and not ended is set aside first, as a run that takes the session up sets
         it aside. One that left steps for the next leg has not ended: its job hands itself over, and the next run
-        enters at it. Where the flow stands earlier, the session stopped before its EXPLORE was over: nothing is
-        booked, and a later run goes on with that EXPLORE."""
+        enters at it.
 
-        if not session_flow.final_is_next(self._layout.flow):
+        Where the flow stands earlier, the session stopped before its EXPLORE was over. A run that is told no leg's
+        time runs its FINAL to its end, and books nothing: a later run goes on with that EXPLORE. In a leg FINAL may
+        leave steps, and what follows is a run that takes the session up, which must go on with them. So the phases
+        before FINAL, in a round more once the last one was over, are booked as ended, with nothing run for them and
+        EXPLORE ended for ``reason``, and FINAL is its block's job."""
+
+        if math.isinf(self._leg.hand_off) and not session_flow.final_is_next(self._layout.flow):
             return await self._final(candidates, reason)
-        flow, ran = session_flow.open_flow(self._layout.flow), []
+        flow, ran = await self._round_to_run(session_flow.open_flow(self._layout.flow)), []
+
+        async def passed(_: Path) -> int:
+            return 0
+
+        async def explored(out: Path) -> int:
+            session_flow.leave_explored(out, reason.value)
+            return 0
 
         async def final(out: Path) -> int:
             ran.append(outcome := await self._final(candidates, reason))
@@ -330,7 +343,14 @@ class SessionPhases:
             session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
             return 0
 
-        jobs = Awaited({session_flow.FINAL: final})
+        jobs = Awaited(
+            {
+                session_flow.PRELUDE: passed,
+                session_flow.MAP: passed,
+                session_flow.EXPLORE: explored,
+                session_flow.FINAL: final,
+            }
+        )
         code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
         if not ran:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
