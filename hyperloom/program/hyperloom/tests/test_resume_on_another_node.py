@@ -779,7 +779,7 @@ async def test_a_lead_that_strands_on_the_node_a_session_was_carried_to_is_repor
     assert (span["branch"], span["peak_lead_pct"]) == ("b03", pytest.approx(6.0))
     said = _lead(await stage.handle(Role.OBSERVER).snapshot(), await resumed.repo.head("b03"), await stage.root())
     assert "+6.00% above the integration head" in said
-    assert "the two as the session held them when your head was recorded, carried to its latest baseline" in said
+    assert "the two as the session held them when the later was recorded, carried to its latest baseline" in said
 
 
 async def test_a_branch_of_the_later_leg_is_read_beside_the_head_as_that_node_measured_it_again(tmp_path: Path) -> None:

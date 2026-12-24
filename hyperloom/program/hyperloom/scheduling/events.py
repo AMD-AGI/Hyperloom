@@ -201,9 +201,9 @@ def behind_integration_pct(
 
     Each branch's head and the integration head are read as a pair, both worth against the latest baseline of
     ``snapshot`` (:func:`~hyperloom.blackboard.carried.heads_beside`), which ``root_value`` is: the values as they are
-    recorded in a session of one baseline. In a session carried on to another node, a branch the later node recorded
-    stands beside the integration head as that node measured it again, and a branch an earlier leg recorded beside
-    the head as that leg recorded it: it is behind by what the two gained, and not by what the nodes differ by."""
+    recorded in a session of one baseline. In a session carried on to another node, a branch that has not committed
+    stands on the head its leg began with, read as that leg's node measured it again beside what the leg merged since;
+    a branch is behind by what the two gained, and not by what the nodes differ by."""
 
     rows = tuple(progress)
     integration = next((row for row in rows if row.branch == INTEGRATION_BRANCH), None)

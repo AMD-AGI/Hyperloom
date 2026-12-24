@@ -45,7 +45,7 @@ from hyperloom.blackboard.changes import describe_change
 #: Opens the branch-log entry with which a specialist asks for its branch to follow the integration head.
 REROOT = "REROOT"
 #: Said of the two values of a lead in a session that measured its baseline more than once.
-_CARRIED = ", the two as the session held them when your head was recorded, carried to its latest baseline"
+_CARRIED = ", the two as the session held them when the later was recorded, carried to its latest baseline"
 #: Merged commits a listing names, the latest last: a long session merges a few dozen, and older ones are what every
 #: branch opened since holds anyway.
 MERGED_SHOWN = 40
@@ -148,11 +148,11 @@ def _lead(snapshot: BlackboardSnapshot, head: str, onto: str) -> str:
     above the integration head's by more than the session's bar on a metric the baseline sets one on, and a specialist
     commit of it is not merged. A head whose commits are all merged holds nothing the integration head lacks.
 
-    The two values are read as a pair (:func:`~hyperloom.blackboard.carried.beside`): the head's record, and the
-    integration head as the session held it when that record was made, both worth against the session's latest
-    baseline, which the line says of a session that measured its baseline more than once. A head recorded on one
-    node is not above a head measured again on another by what the nodes differ by, and a head recorded on the later
-    node stands beside the integration head as that node measured it."""
+    The two values are read as a pair (:func:`~hyperloom.blackboard.carried.beside`): both as the session held them
+    when the later of the two was made, and worth against the session's latest baseline, which the line says of a
+    session that measured its baseline more than once. A head recorded on one node is not above a head measured again
+    on another by what the nodes differ by, and a head recorded on the later node stands beside the integration head as
+    that node measured it."""
 
     unmerged = set(snapshot.lineage.ancestry(head)) - set(snapshot.lineage.ancestry(onto))
     if not _specialist_commits(snapshot, unmerged):

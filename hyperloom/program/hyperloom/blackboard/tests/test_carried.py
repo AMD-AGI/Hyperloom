@@ -79,6 +79,17 @@ def test_a_head_made_after_a_commit_had_no_value_by_then_and_is_read_by_its_reco
     )
 
 
+def test_a_head_measured_again_stands_beside_a_later_merge_as_that_node_measured_it_whichever_is_named_first() -> None:
+    """The later node measured both: ``c1`` again at 1010, and ``c3``, which that leg merged on it, at 1017. By the
+    first node's record of ``c1`` carried, 1019.2, the merge would read as a loss no node measured."""
+
+    pair = beside(OFF, "c1", "c3", METRIC, (1010.0, 1017.0))
+
+    assert pair == (pytest.approx(1010.0), pytest.approx(1017.0))
+    for one, other in (("c1", "c2"), ("c1", "c3"), ("c2", "c3"), ("c2", "c4"), (ROOT, "c3")):
+        assert beside(OFF, one, other, METRIC, (0.0, 0.0)) == beside(OFF, other, one, METRIC, (0.0, 0.0))[::-1]
+
+
 def test_what_the_session_holds_now_of_a_head_measured_again_is_that_measurement() -> None:
     assert worth(OFF, "c1", METRIC, 1010.0, NOW) == pytest.approx(1010.0)
     assert worth(OFF, "c1", METRIC, 1010.0) == pytest.approx(1040.0 * 0.98), "its record, carried"

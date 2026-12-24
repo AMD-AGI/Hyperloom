@@ -16,9 +16,10 @@ when the commit was made; or what the session held of it at another time, which 
 latest measurement by then. :func:`worth` is what a reader calls: in a session of one baseline it is the value as it
 is recorded.
 
-:func:`beside` reads a pair: a commit's record, and another commit as the session held it when the first was made.
-Where one node measured both, the two are that node's own values, a branch of an earlier leg beside the head as that
-leg recorded it and a branch of the later leg beside the head as the later node measured it again; only where no node
+:func:`beside` reads a pair: both commits as the session held them when the later of the two was made, whichever is
+named first. Where one leg measured both, the two are that leg's own values: a branch of an earlier leg beside the
+head as that leg recorded it, a branch of the later leg beside the head as the later node measured it again, and that
+head, which a branch that has not committed still stands on, beside what the later leg merged since. Only where no leg
 measured both are two values of two nodes compared, each carried.
 
 They are read where a head is set beside another head or beside the baseline: what FINAL holds a candidate to and
@@ -92,20 +93,19 @@ def beside(
     snapshot: BlackboardSnapshot, commit_id: str, other: str, metric: str, held: tuple[float | None, float | None]
 ) -> tuple[float | None, float | None]:
     """The values on ``metric`` of ``commit_id`` and of ``other`` for a comparison of the two, each worth against the
-    latest baseline of ``snapshot``: the record of ``commit_id``, and ``other`` as the session held it when
-    ``commit_id`` was made. ``held`` are the values a reader holds of the two, in that order, which is what a
-    session of one baseline reads, and nothing else.
+    latest baseline of ``snapshot``: both as the session held them when the later of the two was made, so the reading
+    is the same whichever is named first. ``held`` are the values a reader holds of the two, in that order, which is
+    what a session of one baseline reads, and nothing else.
 
-    Where one node measured both, the two are that node's: a commit of an earlier leg stands beside ``other`` as that
-    leg recorded it, and a commit of the later leg beside ``other`` as the later node measured it again. A commit
-    made after ``commit_id`` had no value by then, and is read by its record: the two are then of two nodes where
-    two nodes recorded them, each carried."""
+    A leg on another node measures the integration head again before it makes a commit, so where the leg that made the
+    later commit measured both, the two are that leg's. Where it did not, no leg did: each is carried from the node
+    that measured it."""
 
     if len(snapshot.baselines) < 2:
         return held
-    made = snapshot.lineage.commit(commit_id)
-    when = made.at if made is not None else None
-    return worth(snapshot, commit_id, metric, held[0]), worth(snapshot, other, metric, held[1], when)
+    made = [node.at for node in (snapshot.lineage.commit(commit_id), snapshot.lineage.commit(other)) if node]
+    when = max(made) if made else None
+    return worth(snapshot, commit_id, metric, held[0], when), worth(snapshot, other, metric, held[1], when)
 
 
 def heads_beside(

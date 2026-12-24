@@ -146,6 +146,20 @@ def test_a_branch_an_earlier_node_recorded_lies_behind_the_head_by_what_the_two_
     assert (1010.0 - 1030.0) / 980.0 * 100.0 == pytest.approx(-2.04, abs=0.01)
 
 
+def test_a_branch_that_has_not_committed_lies_behind_a_merge_of_its_leg_by_that_leg_s_own_two_values() -> None:
+    """The later node measured the merged head again at 1010 and merged on it at 1017. ``b03`` opened on that head there
+    and has not committed: it is 0.71 % of the root behind. By the head's first record carried, 1019.2, it would be
+    told ahead."""
+
+    moved: Any = CarriedOn(1000.0, 980.0, {"c1": 1040.0, "c2": 1017.0}, frozenset({"c1"}), {"c1": 1010.0})
+    progress = (
+        BranchProgress(INTEGRATION_BRANCH, True, "c-root", "c2", 1, 2, 1.0, {METRIC: 1017.0}),
+        BranchProgress("b03", True, "c1", "c1", 1, 0, 1.0, {METRIC: 1010.0}),
+    )
+
+    assert behind_integration_pct(moved, progress, {METRIC: 980.0}, METRIC) == {"b03": pytest.approx(700.0 / 980.0)}
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     """The two views of a blackboard snapshot the events read."""

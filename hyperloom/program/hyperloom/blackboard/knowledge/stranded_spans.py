@@ -12,13 +12,12 @@ each value holds from the commit that recorded it until the next one on its bran
 the minutes such a lead held, until the snapshot was taken, and finds when it peaked: a lead can stay stranded for
 hours.
 
-Each lead is read from a pair (:func:`~hyperloom.blackboard.carried.beside`): the branch's commit by its record, and
-integration's commit as the session held it when the branch's was made, both worth against the session's latest
-baseline; the root is that baseline. A session carried on to another node measures its baseline again there, and
-its integration head: a commit of the later leg over the root as the first node read it, or a commit of the earlier
-leg over a head measured again on the later node, is a lead no node measured. Read as a pair, a commit of the
-earlier leg stands beside the head as that leg recorded it, and a commit of the later leg beside the head as the
-later node measured it.
+Each lead is read from a pair (:func:`~hyperloom.blackboard.carried.beside`): the branch's commit and integration's as
+the session held them when the later of the two was made, both worth against the session's latest baseline; the root is
+that baseline. A session carried on to another node measures its baseline again there, and its integration head: a
+commit of the later leg over the root as the first node read it, or a commit of the earlier leg over a head measured
+again on the later node, is a lead no node measured. Read as a pair, a commit of the earlier leg stands beside the head
+as that leg recorded it, and a commit of the later leg beside the head as the later node measured it.
 """
 
 from __future__ import annotations

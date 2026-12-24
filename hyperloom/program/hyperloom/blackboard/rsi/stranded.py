@@ -11,12 +11,12 @@ lower base, for hours at times.
 :func:`stranded_leads` reads them off a snapshot, the largest lead first, each with the commits that did not merge, how
 many merges each took part in, and why its last one failed.
 
-A branch's head and the integration head are read as a pair (:func:`~hyperloom.blackboard.carried.heads_beside`):
-the branch's record, and the integration head as the session held it when that record was made, both worth against
-the session's latest baseline. In a session carried on to another node the integration head is measured again there
-while a branch an earlier leg left keeps its own node's record, and the two values differ by what the nodes differ
-by: a lead read from them is one no node measured. Read as a pair, a branch of the earlier leg stands beside the
-head as that leg recorded it, and a branch of the later leg beside the head as the later node measured it.
+A branch's head and the integration head are read as a pair (:func:`~hyperloom.blackboard.carried.heads_beside`): both
+as the session held them when the later of the two was made, and worth against the session's latest baseline. In a
+session carried on to another node the integration head is measured again there while a branch an earlier leg left
+keeps its own node's record, and the two values differ by what the nodes differ by: a lead read from them is one no
+node measured. Read as a pair, a branch of the earlier leg stands beside the head as that leg recorded it, and a branch
+of the later leg beside the head as the later node measured it.
 """
 
 from __future__ import annotations
