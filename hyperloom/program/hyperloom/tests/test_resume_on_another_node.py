@@ -248,7 +248,7 @@ async def test_a_resume_on_the_node_of_its_baseline_measures_no_baseline_again(t
 def _decided_and_reported(stage: Stage) -> tuple[list[tuple[str, str]], dict[str, Any]]:
     """What ``stage``'s session decided and the FINAL its report gives, its commits without their ids."""
 
-    report = re.sub(r"[0-9a-f]{40}", "commit", (stage.layout.reports / "MB-report.json").read_text())
+    report = re.sub(r"[0-9a-f]{40}", "commit", (stage.layout.reports / "MB-report.json").read_text())
     return sorted((row["kind"], row["reason"]) for row in _decisions(stage)), json.loads(report)["final"]
 
 
