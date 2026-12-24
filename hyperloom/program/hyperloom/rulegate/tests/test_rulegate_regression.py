@@ -376,6 +376,28 @@ async def test_a_case_that_reproduces_on_a_commit_but_runs_clean_on_the_root_fai
     assert outcome == RegressionOutcome(False, "fp8_overflow: reproduced", cases=2)
 
 
+@pytest.mark.parametrize(
+    ("overflow", "nan", "undecided"),
+    [
+        (None, NOT_REPRODUCED, True),
+        (_fixed_on("c1", root=None), NOT_REPRODUCED, True),
+        (_fixed_on("c1", root=NOT_REPRODUCED), NOT_REPRODUCED, False),
+        (_fixed_on("c1", root=NOT_REPRODUCED), None, False),
+        (NOT_REPRODUCED, NOT_REPRODUCED, False),
+    ],
+    ids=["no-verdict", "no-verdict-on-the-root", "reproduced", "reproduced-beside-no-verdict", "clean"],
+)
+async def test_a_set_no_case_reproduced_in_is_undecided(session, overflow, nan, undecided):
+    """A case that ended without a verdict fails the commit now and says nothing of it: it runs again next time. One
+    that reproduces on the commit and runs clean on the root settles it, whatever the others did."""
+
+    session.answers.update({"fp8_overflow": overflow, "nan_logits": nan})
+
+    outcome = await session.regression.check_every_case("c2")
+
+    assert (outcome.undecided, outcome.passed) == (undecided, overflow == nan == NOT_REPRODUCED)
+
+
 async def test_final_case_seconds_are_the_cases_own_runs_still_to_make_on_the_commits_and_the_root(tmp_path):
     session = _Session(tmp_path / "blackboard")
     session.toolbox.seconds = lambda request: {"fp8_overflow": 400.0, "nan_logits": 900.0}[request.attachments[0].id]
@@ -571,6 +593,20 @@ async def test_the_pools_cases_run_on_the_root_once_and_a_case_on_the_root_alrea
 
     assert pool.reads == 2
     assert len(session.seeded()) == 1
+
+
+async def test_the_cases_collected_are_the_session_s_own_and_those_of_the_pool_that_run_clean_on_the_root(session):
+    clean, broken = _pooled(b"clean case", "past-1 c7"), _pooled(b"broken case", "past-2 c9")
+    session.answers[broken.case_id] = REPRODUCED
+
+    own = await session.regression.collect_cases()
+    collected = await session.pooled_set(clean, broken).collect_cases()
+    # The run that finishes a session builds its regression set again, and names the same cases.
+    again = await session.pooled_set(clean, broken).collect_cases()
+
+    [on_root] = await session.blackboard.regression_cases_for(ROOT)
+    assert own == {"p1", "p2"}
+    assert collected == again == own | {on_root.request_id}
 
 
 async def test_a_pooled_run_that_raises_leaves_the_pool_to_the_next_check(session):

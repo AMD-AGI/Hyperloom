@@ -707,7 +707,8 @@ server arguments and environment variables: one that fits where no patch and no 
 `hyperloom run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
 lost machine) from where it stood, on the settings its manifest holds: with EXPLORE, FINAL and CLOSE, or with FINAL
 and CLOSE alone when its EXPLORE had ended and its FINAL was cut. It runs no PRELUDE. The baseline,
-the profile and the root commit are the ones the first PRELUDE recorded.
+the profile and the root commit are the ones the first PRELUDE recorded. A FINAL that was cut goes on from the steps
+of its validation that had ended, which `MB-final/` holds.
 
 - **What it continues:** the earlier run's unfinished tests are withdrawn and the branches it left open are stopped.
   The roster and the integration branch open again (a `reopen` lineage event), and EXPLORE opens new branches, new
