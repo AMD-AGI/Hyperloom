@@ -256,7 +256,7 @@ class Session(SessionPhases):
         self._open_llm_roles(services)
         self._own_changes = OwnChanges(peers.repo, self._roster)
         self._events = SessionEvents(self._blackboard, self._decisions, profiler, peers.toolbox, settings.workload)
-        self._selector = FinalSelector(checks, settings.workload)
+        self._selector = FinalSelector.of_session(checks, settings, self._layout, peers.toolbox.measured_on)
         self._signals = StopSignals()
         self._in_final = False
         self._agent_isolation: LaunchIsolation | None = peers.isolation

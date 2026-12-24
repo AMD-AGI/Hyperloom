@@ -92,5 +92,5 @@ async def test_a_record_that_cannot_be_written_leaves_the_baseline_test_accepted
     request_id = await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
 
     assert rig.toolbox._log.get(request_id).settled  # type: ignore[union-attr]
-    assert "cannot be recorded, so a resume will refuse" in caplog.text
+    assert "what the baseline is measured on cannot be recorded: " in caplog.text
     assert not (tmp_path / BASELINE_ENVIRONMENT_FILE).exists()

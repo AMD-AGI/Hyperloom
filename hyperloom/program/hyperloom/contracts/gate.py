@@ -76,12 +76,14 @@ class RegressionOutcome:
     """What the regression set found: ``passed``, or why not in ``reason``, naming each failed case and its cause, and
     how many ``cases`` it checked, so a set with no case is told from one whose cases all ran clean. ``carried`` names
     the cases that reproduced on the root as well, the root's defects a commit lacking their fixes still carries, which
-    :meth:`RegressionCheck.check_every_case` names rather than fails on."""
+    :meth:`RegressionCheck.check_every_case` names rather than fails on. ``undecided`` marks a set that method failed on
+    cases without a verdict alone: it may pass when they run again."""
 
     passed: bool
     reason: str = ""
     cases: int = 0
     carried: tuple[str, ...] = ()
+    undecided: bool = False
 
 
 class RegressionCheck(Protocol):
@@ -99,6 +101,11 @@ class RegressionCheck(Protocol):
     async def check(
         self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
     ) -> RegressionOutcome: ...
+
+    async def collect_cases(self) -> frozenset[str]:
+        """Run the cases of other sessions on the root, which is done once, and register those that ran clean there.
+        Returns every case the session then holds, by the request id of its repro test: the ones
+        :meth:`check_every_case` runs."""
 
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         """Run every case the session registered on ``commit``, its fix in ``commit``'s ancestry or not, as FINAL
