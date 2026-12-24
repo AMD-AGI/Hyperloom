@@ -77,6 +77,7 @@ from hyperloom.contracts.blackboard.interfaces import UnknownRequest
 from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, RequestRejected
+from hyperloom.toolbox.node_leases import lease_of, lease_record
 from hyperloom.specialist.agent_import import (
     AITER,
     ComponentStart,
@@ -497,15 +498,17 @@ class AutonomousSession:
 
     async def _dropped(self) -> None:
         """Stop the sandbox the agent runs in, its holder and scratch with it, when there is one; a sandbox whose agent
-        could not be killed is noted. The agent has no sandbox after."""
+        could not be killed is noted. The agent has no sandbox after, unless the stop raised: the sandbox is kept then,
+        so a stop that is run again asks it again."""
 
-        sandbox, self._sandbox = self._sandbox, None
+        sandbox = self._sandbox
         if sandbox is not None:
             try:
                 await sandbox.stop()
             except SandboxUnavailable as error:
                 log.warning("the agent of %s could not be killed: %s", self._start.branch, error)
                 await self._note(f"the agent could not be killed: {error}")
+        self._sandbox = None
 
     async def _running(self) -> tuple[AgentManifest, AgentProcess, AgentSandbox]:
         """The agent preflight started, or, in a run after a crash, the agent resumed by the stored manifest, and the
@@ -603,21 +606,16 @@ class AutonomousSession:
         return lease
 
     def _hold(self, lease: BranchLease) -> None:
-        """Keep ``lease`` for :meth:`release` and a later run."""
+        """Keep ``lease`` for :meth:`release` and a later run, with its node when its cards are another node's."""
 
-        document = {
-            "lease_id": lease.lease_id,
-            "branch_id": lease.branch_id,
-            "gpu_ids": list(lease.gpu_ids),
-            "root": str(lease.root),
-            "env": dict(lease.env),
-            "remaining_cards": lease.remaining_cards,
-        }
-        write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(document))
+        write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(lease_record(lease)))
 
     async def _lease_now(self, cards: int) -> BranchLease:
-        return await self._setup.toolbox.lease_branch_sandbox(
+        """The cards of the node the scheduler placed the branch on: the home node's, or another node's."""
+
+        return await self._setup.toolbox.lease_placed_sandbox(
             self._start.branch,
+            self._start.task.node,
             cards,
             charge=LeaseCharge(LeaseKind.AUTONOMOUS, self._start.branch),
             lifetime_sec=max(self._start.task.deadline - self._setup.clock(), 1.0),
@@ -632,8 +630,7 @@ class AutonomousSession:
         return left > 0 and run_seconds(left, records, CUTOFF_SECONDS) >= self._setup.least_run_seconds
 
     def _held(self) -> BranchLease:
-        document = json.loads((self._place.workspace / LEASE_FILE).read_text(encoding=ENCODING))
-        return BranchLease(**{**document, "gpu_ids": tuple(document["gpu_ids"]), "root": Path(document["root"])})
+        return lease_of(json.loads((self._place.workspace / LEASE_FILE).read_text(encoding=ENCODING)))
 
     async def _ended(self, manifest: AgentManifest, process: AgentProcess, watch: KeepWatch) -> None:
         """End the run of an agent that exited: for good when it refused its config, a crash when it failed, else once
