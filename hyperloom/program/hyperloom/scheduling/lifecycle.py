@@ -733,7 +733,7 @@ class Session(SessionPhases):
             adapted = await self._component_agents()
             map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
             dossier = None if made is None else made.dossier
-            if outcome is not None:
+            if outcome is not None and outcome.map is None and self._pass_cut:
                 self._passes.note_pass(outcome)
             try:
                 await self._review(Path(map_file) if map_file else None, dossier, made_by, branch=branch)
