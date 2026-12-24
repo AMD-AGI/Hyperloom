@@ -118,7 +118,7 @@ def let_go(lock: Path, own: os.stat_result) -> None:
     except FileNotFoundError:
         return
     if os.path.samestat(own, there):
-        lock.unlink()
+        lock.unlink(missing_ok=True)
 
 
 __all__ = [
