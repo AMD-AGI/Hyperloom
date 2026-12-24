@@ -309,7 +309,7 @@ class Session(SessionPhases):
     def _map_calls(self) -> MapCalls:
         from hyperloom.specialist.map_session import MapCalls
 
-        return MapCalls(self._map_start, self._map_split)
+        return MapCalls(self._map_start, self._map_split, self._passes.dossier)
 
     def _score_with_defaults(self) -> None:
         """Score with the defaults for the session's budget, against the trees archived by every other session."""

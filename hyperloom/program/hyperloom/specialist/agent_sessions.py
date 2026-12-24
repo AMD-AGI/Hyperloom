@@ -221,9 +221,10 @@ class AgentSessions:
     ``sandboxes`` the agents run in, ``None`` when the session runs no agent; and ``client``, the gate's benchmark
     client, ``None`` when the session has none to
     give. ``dossier`` is the dossier every agent branch is given: the one the run was given with its reviewed map, or
-    the one the session's dossier pass wrote, once it has. ``maps`` is the scheduler's side of a mapping branch,
-    ``None`` in a session that opens none. ``least_run_seconds`` is the least an agent must have left to run for its
-    branch to wait for cards its lease was refused (``AutonomousSetup.least_run_seconds``). ``served`` is what a test
+    the one the session's dossier pass wrote, once it has; one a pass of an earlier run wrote is asked of ``maps``
+    (:attr:`MapCalls.dossier`). ``maps`` is the scheduler's side of a mapping branch, ``None`` in a session that opens
+    none. ``least_run_seconds`` is the least an agent must have left to run for its branch to wait for cards its lease
+    was refused (``AutonomousSetup.least_run_seconds``). ``served`` is what a test
     starts its server with for a recipe's launch, which an agent's servers start with for its start commit's."""
 
     spec: AgentSpec
@@ -249,7 +250,8 @@ class AgentSessions:
             if self.maps is None:
                 raise ValueError(f"{branch} is a mapping branch, and the session has no maps to hand out")
             return MapSession(start, self.maps, partial(self._mapped, branch, place))
-        spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=self.dossier)
+        dossier = self.dossier or self._earlier_dossier()
+        spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=dossier)
         onboard = cli_onboard(self.command, self.env, branch, place.blackboard)
         sandboxes = self._agent_sandboxes(branch)
         sandbox = self._sandbox(branch, place)
@@ -273,6 +275,12 @@ class AgentSessions:
             least_run_seconds=self.least_run_seconds,
         )
         return AutonomousSession(start, setup, place)
+
+    def _earlier_dossier(self) -> str | None:
+        """The dossier of a pass an earlier run of the session ran."""
+
+        dossier = None if self.maps is None else self.maps.dossier()
+        return None if dossier is None else str(dossier)
 
     async def dossier_pass(self, start: DossierStart, place: Callable[[], BranchPlace]) -> DossierOutcome:
         """Run the session's dossier pass of ``start`` in the place ``place`` makes when it starts, and keep the

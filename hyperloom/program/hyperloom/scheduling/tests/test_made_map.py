@@ -41,6 +41,22 @@ def test_a_pass_that_ended_is_kept_for_its_round_until_its_map_is_handed_out(tmp
     assert record.kept(0) is None, "once the map was handed out, a mapping branch that opens later maps again"
 
 
+def test_the_dossier_on_record_is_the_session_s_before_and_after_its_map_is_handed_out(tmp_path: Path) -> None:
+    record, map_file, dossier = _session(tmp_path)
+    assert record.dossier() is None
+
+    record.note_pass(0, DossierOutcome(map_file, dossier, REASON))
+    assert record.dossier() == dossier
+    record.note_split()
+    assert record.dossier() == dossier
+    (dossier / "index.md").unlink()
+    dossier.rmdir()
+    assert record.dossier() is None, "one that is gone is given to nobody"
+
+    record.note_pass(0, DossierOutcome(map_file, None, REASON))
+    assert record.dossier() is None
+
+
 def test_a_pass_that_made_no_map_is_kept_too(tmp_path: Path) -> None:
     record, _map_file, dossier = _session(tmp_path)
 

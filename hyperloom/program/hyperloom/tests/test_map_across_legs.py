@@ -88,6 +88,7 @@ class Session:
         self.stage.judge = ScriptedCompletion([])
         self.review = self.stage.layout.review
         self._legs = 0
+        self.dossiers: list[Path | None] = []
         self.now = 0.0
 
     async def leg(self, minutes: float, pass_needs: float = PASS_NEEDS) -> Leg:
@@ -114,6 +115,7 @@ class Session:
             patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
             outcome = await (leg.resume(persisted.ended) if persisted is not None else leg.run())
         self.now = leg.time.now()
+        self.dossiers.append(leg.sessions.maps.dossier())
         rows = [str(row["reason"]) for row in _decisions(leg)[before:]]
         return Leg(
             outcome.exit_code,
@@ -140,6 +142,7 @@ async def test_a_leg_that_holds_a_share_and_not_the_pass_hands_out_the_map_the_l
     assert second.passes == 0, "the pass is the session's: the next leg does not run it again"
     assert second.mapped.count(DOSSIER_KEPT) == 1 and SHARES_TOO_LATE not in second.mapped
     assert len(second.shares) == 2, "and each component agent's share opens in the leg that holds one"
+    assert session.dossiers[-1] == session.files[1], "a share there is given the dossier the pass wrote"
     assert second.exit_code == HANDED_OVER
 
     third = await session.leg(LONG_LEG)

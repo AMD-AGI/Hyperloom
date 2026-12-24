@@ -22,7 +22,8 @@ The record names its map round, so a round's record is read by that round's mapp
 and the dossier by their paths from the session's directory where they lie inside it, so it holds for a session read
 at another path. A record whose map or dossier is no longer there says nothing: the pass then runs again, as it does
 with no record. Once the map was handed out the record says nothing either: a mapping branch that opens after that
-maps again.
+maps again. The dossier it names stays the session's (:meth:`PassRecord.dossier`): a share that opens in another run
+than the pass is given it as one in the pass's own run is.
 
 One pass is not recorded: a pass that the end of EXPLORE in its run cut below its allowance and that set no map.
 It made nothing, and with its whole allowance it may: the run that takes the session up runs it again. A pass so
@@ -101,6 +102,13 @@ class PassRecord:
         if map_file is not None and not map_file.is_file() or dossier is not None and not dossier.is_dir():
             return None
         return PassEnded(map_file, dossier, str(row.get(_REASON) or ""))
+
+    def dossier(self) -> Path | None:
+        """The dossier of the pass on record, whether its map was handed out or not; ``None`` when it wrote none, or it
+        is gone."""
+
+        dossier = self._found(self._read().get(_DOSSIER))
+        return dossier if dossier is not None and dossier.is_dir() else None
 
     def _kept(self, path: Path | None) -> str | None:
         """``path`` as the record keeps it: by its path from the session's directory when it lies inside, else

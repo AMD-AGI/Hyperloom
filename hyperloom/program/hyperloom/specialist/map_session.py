@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from hyperloom.specialist.dossier_pass import DossierOutcome, DossierStart
 from hyperloom.specialist.runtime import SessionFinished, SessionStart
@@ -30,10 +31,12 @@ class MapCalls:
     """The scheduler's side of a mapping branch: ``start(source, start_commit, deadline)``, the dossier pass of the
     agent ``source`` to run by ``deadline``, ``None`` to run none, as while the map of an earlier pass is still to hand
     out; ``split(branch, start_commit, map_for, outcome)``, which hands the map out to the agents ``map_for``
-    (``outcome`` ``None`` when no pass ran) and says how."""
+    (``outcome`` ``None`` when no pass ran) and says how; ``dossier()``, the dossier of the session's last pass, in
+    whichever run it ran, ``None`` without one."""
 
     start: Callable[[str, str, float], Awaitable[DossierStart | None]]
     split: Callable[[str, str, tuple[str, ...], DossierOutcome | None], Awaitable[str]]
+    dossier: Callable[[], Path | None]
 
 
 class MapSession:
