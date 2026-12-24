@@ -56,6 +56,14 @@ it.
   the tree that wrote it, the same release or, from a checkout, the same commit. See
   [Upgrade](reference/upgrade.md#recommended-run---resume-goes-on-from-where-the-session-stood).
 
+- **A FINAL that was cut goes on from the steps that had ended.** FINAL keeps each step of a validation that ended (in
+  `MB-final/`, which is made when FINAL has a step to keep: a new session's directory has no empty one). A `final-only`
+  over a session whose FINAL was cut, and a `run --resume` that goes straight to FINAL, read those steps back and run
+  the ones that are left, where they started over before. A reproduction or a sweep is read back only on the node that
+  measured it, and a regression verdict only while the session holds the cases it covered, which a case registered by
+  another session can join. A sweep that the infrastructure failed, or a regression set whose only failures are cases
+  without a verdict, runs again.
+
 ### Changed
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m

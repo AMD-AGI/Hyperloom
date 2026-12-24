@@ -198,6 +198,11 @@ class RegressionSet:
         failed = [f"{case.case_ref}: {outcome}" for case, outcome in zip(cases, outcomes) if outcome != NOT_REPRODUCED]
         return RegressionOutcome(not failed, "; ".join(failed), len(cases))
 
+    async def collect_cases(self) -> frozenset[str]:
+        await self._pooled()
+        _, cases = await self._every_case()
+        return frozenset(case.request_id for case in cases)
+
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         await self._pooled()
         root, cases = await self._every_case()
@@ -213,7 +218,10 @@ class RegressionSet:
             if outcome != NOT_REPRODUCED and case.request_id not in carried
         ]
         named = tuple(case.case_ref for case in cases if case.request_id in carried)
-        return RegressionOutcome(not failed, "; ".join(failed), len(cases), named)
+        # A case that reproduces on the commit and not on the root settles it; any other failure is a run without a
+        # verdict.
+        undecided = bool(failed) and NOT_REPRODUCED not in on_root
+        return RegressionOutcome(not failed, "; ".join(failed), len(cases), named, undecided)
 
     async def final_case_seconds(self, commits: tuple[str, ...], pooled_seconds: float) -> tuple[float, ...]:
         root, cases = await self._every_case()

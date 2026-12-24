@@ -1,0 +1,282 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""FINAL keeps each step of a validation that ended.
+
+A FINAL that was cut is carried on from the steps that ended; one that chose is not, nor one over another state of
+the session; and a step recorded on another node, held to another value or other cases, or ended without an answer runs
+again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from hyperloom.contracts.gate import RegressionOutcome
+from hyperloom.contracts.measurement import FailureClass, TestKind, TestRequest, TestResult, Validity
+from hyperloom.scheduling.final import FinalCandidates, FinalSelector
+from hyperloom.scheduling.final_steps import (
+    CHECKS_DIR,
+    CHOSEN_FILE,
+    REGRESSION,
+    REPRODUCTION,
+    SWEEP,
+    session_state,
+)
+from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
+from hyperloom.scheduling.tests.test_final import CONC, STATE, Bench, CrashedSweepTests, _row
+from hyperloom.session.layout import FINAL_DIR
+from hyperloom.session.requests import SessionTests
+
+#: The node FINAL began on, and another of the same kind.
+FIRST, OTHER = "node-a", "node-b"
+CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
+
+
+class HeldSweepTests(SessionTests):
+    """Session tests whose sweeps never end: the rest of a validation ends, and the sweep is under way when FINAL is
+    cut. A failure double, not a placeholder."""
+
+    async def result(self, request: TestRequest) -> TestResult:
+        if request.kind is TestKind.SWEEP:
+            await asyncio.Event().wait()
+        return await super().result(request)
+
+
+class LostSweepTests(SessionTests):
+    """Session tests whose sweeps all end ``measurement_failed``, as on a node that lost its cards. A failure double,
+    not a placeholder."""
+
+    async def result(self, request: TestRequest) -> TestResult:
+        measured = await super().result(request)
+        if request.kind is not TestKind.SWEEP:
+            return measured
+        lost = Validity.MEASUREMENT_FAILED
+        return replace(measured, validity=lost, failure_class=FailureClass.INFRA, failure_reason="the cards were lost")
+
+
+class UndecidedRegression(FakeRegressionCheck):
+    """A regression set whose case ends without a verdict on every commit. A failure double, not a placeholder."""
+
+    async def check_every_case(self, commit: str) -> RegressionOutcome:
+        self.every_case.append(commit)
+        return RegressionOutcome(
+            False, "kv-overflow: ended measurement_failed (the cards were lost)", 1, undecided=True
+        )
+
+
+def _final(bench: Bench) -> Path:
+    return bench.tmp_path / FINAL_DIR
+
+
+def _selector(bench: Bench, node: str = FIRST) -> FinalSelector:
+    return bench.selector(node=node)
+
+
+def _candidates(bench: Bench, state: str = STATE) -> FinalCandidates:
+    return replace(bench.candidates(both=False), state=state)
+
+
+def _records(bench: Bench, attempt: str = f"{STATE}-1") -> dict[str, dict]:
+    """The step records of the integration candidate in ``attempt``, by step."""
+
+    directory = _final(bench) / CHECKS_DIR / attempt / bench.commits["i1"]
+    return {path.stem: json.loads(path.read_text()) for path in sorted(directory.glob("*.json"))}
+
+
+async def _cut_with_its_sweep_under_way(bench: Bench, node: str = FIRST) -> None:
+    """A FINAL of the integration head on ``node`` that is cancelled once its reproduction and its regression set
+    ended, its sweep still running."""
+
+    measuring = bench.tests
+    bench.tests = HeldSweepTests(bench.toolbox, bench.time.clock)
+    selecting = asyncio.ensure_future(_selector(bench, node).select(_candidates(bench)))
+    while set(_records(bench)) != {REPRODUCTION, REGRESSION}:
+        await asyncio.sleep(0)
+    selecting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await selecting
+    bench.tests = measuring
+
+
+def _cut(_chosen: str | None) -> None:
+    """FINAL is cut once every step has ended and before it has chosen."""
+
+    raise asyncio.CancelledError
+
+
+def _asked_since(bench: Bench, before: set[str]) -> list[str]:
+    """The kinds of the FINAL tests the toolbox was asked for since ``before``, sorted."""
+
+    return sorted(test.kind.value for rid, test in bench.final_tests().items() if rid not in before)
+
+
+async def test_a_final_that_was_cut_is_carried_on_from_the_steps_that_ended(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    first = _records(bench)
+    assert first[REPRODUCTION]["node"] == FIRST and first[REPRODUCTION]["held_to"] == 1040.0
+    assert not (_final(bench) / CHECKS_DIR / f"{STATE}-1" / CHOSEN_FILE).exists(), "a FINAL that was cut chose nothing"
+    before, asked_of_regression = set(bench.final_tests()), len(bench.regression.every_case)
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the sweep alone is run"
+    assert len(bench.regression.every_case) == asked_of_regression
+    [check] = choice.checks
+    assert choice.chosen == check.candidate and check.reproduced and check.accuracy_passed
+    assert dict(check.curve) == {32: 1040.0, CONC: 1040.0, 128: 1040.0}
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+    chosen = json.loads((_final(bench) / CHECKS_DIR / f"{STATE}-1" / CHOSEN_FILE).read_text())
+    assert chosen == {"chosen": bench.commits["i1"]}
+
+
+async def test_a_final_that_chose_is_not_carried_on_and_a_later_one_measures_again(tmp_path: Path) -> None:
+    """Running FINAL again over a session whose FINAL ended is asking for its measurements again."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    await _selector(bench).select(_candidates(bench))
+    before = set(bench.final_tests())
+
+    await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
+    assert set(_records(bench, f"{STATE}-2")) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
+async def test_a_final_over_another_state_of_the_session_reads_nothing_of_the_one_that_was_cut(tmp_path: Path) -> None:
+    """More EXPLORE moved a branch: FINAL's candidates and its regression set may be others."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    before, asked_of_regression = set(bench.final_tests()), len(bench.regression.every_case)
+
+    await _selector(bench).select(_candidates(bench, state="ba9876543210"))
+
+    assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
+    assert len(bench.regression.every_case) == asked_of_regression + 1
+
+
+def test_the_state_names_every_branch_s_head_and_its_commits() -> None:
+    rows = [_row("b01", "c1", 1.0), _row("b02", "c7", 2.0, commits=2)]
+
+    assert session_state(rows) == session_state(list(reversed(rows)))
+    assert session_state(rows) != session_state([rows[0], _row("b02", "c8", 2.0, commits=3)])
+    assert session_state(rows) != session_state([*rows, _row("b03", "c9", 3.0)])
+
+
+async def test_on_another_node_what_was_measured_runs_again_and_the_regression_verdict_is_kept(tmp_path: Path) -> None:
+    """Candidates are ranked on one node's reproductions; a case reproduces or it does not, wherever it ran."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench, FIRST)
+    before, asked_of_regression = set(bench.final_tests()), len(bench.regression.every_case)
+
+    await _selector(bench, OTHER).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
+    assert len(bench.regression.every_case) == asked_of_regression
+    assert {step: record["node"] for step, record in _records(bench).items()} == {
+        REPRODUCTION: OTHER,
+        SWEEP: OTHER,
+        REGRESSION: FIRST,
+    }
+
+
+async def test_a_reproduction_held_to_a_value_measured_again_since_runs_again(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    before = set(bench.final_tests())
+    measured_again = replace(_candidates(bench).integration, recorded_value=1010.0)
+
+    await _selector(bench).select(replace(_candidates(bench), integration=measured_again))
+
+    assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
+    assert _records(bench)[REPRODUCTION]["held_to"] == 1010.0
+
+
+async def test_a_regression_verdict_is_read_back_only_while_the_session_holds_the_cases_it_covered(
+    tmp_path: Path,
+) -> None:
+    """The run that finishes the session adds a case of another session's, with no commit, and the candidate reproduces
+    it: the candidate is refused on all three cases, though it had passed on the two there were."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    commit = bench.commits["i1"]
+    bench.regression.held, bench.regression.cases = frozenset({"p1", "p2"}), {commit: 2}
+    await _cut_with_its_sweep_under_way(bench)
+    before = set(bench.final_tests())
+    joined = {"held": frozenset({"p1", "p2", "p3"}), "cases": {commit: 3}, "failures": {commit: "p3: reproduced"}}
+    bench.regression = replace(bench.regression, **joined)
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    [check] = choice.checks
+    assert (choice.chosen, check.regression_passed, check.regression_cases) == (None, False, 3)
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the reproduction is read back as before"
+
+
+async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) -> None:
+    """The node lost its cards under the sweep and the regression set, and FINAL was cut before it chose. Neither says
+    anything of the candidate: the FINAL that carries on runs both again, and the reproduction not."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    measuring, regression = bench.tests, bench.regression
+    bench.tests, bench.regression = LostSweepTests(bench.toolbox, bench.time.clock), UndecidedRegression()
+    cut = _selector(bench)
+    cut._records.end = _cut  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(_candidates(bench))
+    assert set(_records(bench)) == {REPRODUCTION}
+    bench.tests, bench.regression, before = measuring, regression, set(bench.final_tests())
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value]
+    [check] = choice.checks
+    assert choice.chosen == check.candidate and check.regression_passed and not check.note
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
+async def test_a_sweep_the_candidate_crashed_is_an_answer_and_is_kept(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.tests = CrashedSweepTests(bench.toolbox, bench.time.clock)
+
+    await _selector(bench).select(_candidates(bench))
+
+    assert "server crashed" in _records(bench)[SWEEP]["result"]["note"]
+
+
+async def test_a_record_that_cannot_be_read_runs_its_step_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    record = _final(bench) / CHECKS_DIR / f"{STATE}-1" / bench.commits["i1"] / f"{REPRODUCTION}.json"
+    record.write_text("{ not a record")
+    before = set(bench.final_tests())
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
+    assert choice.chosen is not None and "its record cannot be read" in caplog.text
+
+
+async def test_records_that_cannot_be_written_do_not_end_final(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FINAL has each step's result, and its choice, whether or not it could keep them."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    _final(bench).mkdir()
+    (_final(bench) / CHECKS_DIR).write_text("no directory can be made here")
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert choice.chosen is not None
+    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))

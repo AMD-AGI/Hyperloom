@@ -547,7 +547,8 @@ extension does not load, and packaging is pure Python.
 * **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
   again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
   such a session, and still works. A resume that enters at FINAL explores nothing: hours given to it with
-  `--extend-hours` are not used, and a WARNING says so.
+  `--extend-hours` are not used, and a WARNING says so. FINAL then reads back the steps of its validation that had
+  ended, from `MB-final/`, and runs the rest; under `final-only` too.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a
@@ -581,7 +582,9 @@ A session that uses none of these runs as before.
 
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
-* **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life). A session an earlier
+* **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
+  steps, made when FINAL has one to keep: a new session's directory has no empty one) and
+  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it). A session an earlier
   version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 
