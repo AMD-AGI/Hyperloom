@@ -163,6 +163,22 @@ it.
   killed session was also given back the time between its last decision and the kill, in which it ran. The clock is
   not written while the session pauses for a review before EXPLORE, and that pause is still given back.
 
+- **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed. A merge test the node failed, or whose regression set did not come back clean, has no answer
+  either; for a failure of the node a commit gets two more tests on one head, however often the session is resumed.
+  An AgentX session first tests the commits it has ready in one merge, and each of them alone when that merge is not
+  kept. The next run now makes those single tests too, where the run ended before they started.
+
+- **An error in one test of the concurrency sweep no longer ends the sweep.** Before, the first test that raised an
+  error in the sweep itself, as when the report could not be written, ended the sweep: the tests that had not ended
+  were lost, and `MB-reports/conc_sweep_summary.json` named neither them nor the error. Now the other tests run, and
+  each point the failed test did not measure reads `failed` with the error. A later `hyperloom conc-sweep` measures
+  those points again. Such a sweep ends by what its other tests measured, as a rule `partial`, and
+  `hyperloom conc-sweep` exits 0. Before, an error that came ahead of the first pair measured ended it `failed`,
+  exit 1; a sweep in which every test fails still ends so.
+
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now

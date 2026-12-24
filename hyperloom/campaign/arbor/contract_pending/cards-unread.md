@@ -1,4 +1,4 @@
-intent: Say in the record how many rows amd-smi printed that Arbor could not read, and refuse a declared value while any stands; and declare the missing key #123 added without one.
+intent: Say in the record how many rows amd-smi printed that Arbor could not read, and refuse a declared value while any stands; and declare the missing key an earlier fix added without one.
 author: named in the engine's own repository
 
 ## history

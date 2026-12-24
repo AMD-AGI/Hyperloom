@@ -265,7 +265,7 @@ def unwritable(tmp):
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         vd2 = os.path.join(tmp, "ro2", "view")
         os.makedirs(vd2)
-        os.chmod(vd2, 0o555)
+        os.chmod(vd2, 0o500)
         try:
             st2 = Markers(vd2, 0, {}, user="u")
             st2.add({"t0": 1, "label": "x"})
@@ -275,7 +275,7 @@ def unwritable(tmp):
                 "a read-only view directory: in memory, nothing written",
             )
         finally:
-            os.chmod(vd2, 0o755)
+            os.chmod(vd2, 0o700)
     vd3 = os.path.join(tmp, "bad", "view")
     os.makedirs(vd3)
     with open(os.path.join(vd3, "markers.json"), "w") as f:
