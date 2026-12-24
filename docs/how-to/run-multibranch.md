@@ -630,8 +630,9 @@ times.
   breaks the budget is regressed. The specialists' role names the ceilings and the three refusals.
 - **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
   foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
-  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived for the
-  root.
+  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived, for the
+  root, and for a candidate whose value was recorded on another node than FINAL's those of them that compare its
+  cold start with that value.
 - **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
   report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
   ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
@@ -777,7 +778,9 @@ of its validation that had ended, which `MB-final/` holds.
   [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
-tree that wrote it.
+tree that wrote it. On another node than the one that measured the session's latest baseline, a session on this
+machine's cards measures its root and its integration head again there before FINAL, as a resume there does before
+it explores.
 
 ## A session across several legs
 

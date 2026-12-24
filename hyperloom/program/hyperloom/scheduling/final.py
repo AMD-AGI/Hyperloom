@@ -26,9 +26,8 @@ nodes. The rule's gates against the root's baseline are this node's, and hold it
 each back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE
 baseline, what that reproduction measured against the commit's record as it is carried here, what refused it and,
 for a reproduction that was not held to them, the speed refusals it was not held to; a FINAL that chooses nothing
-names each candidate's reason. FINAL waits
-for every validation test it started, past its reserve and the session's deadline if need be. In a leg that is told when its time is over it starts
-no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
+names each candidate's reason. FINAL waits for every validation test it started, past its reserve and the session's
+deadline if need be. In a leg that is told when its time is over it starts no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
 A candidate whose sweep points fall more than :data:`SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -534,8 +533,8 @@ class FinalSelector:
     ) -> T | None:
         """What ``step`` of ``candidate`` leaves, judged against ``held_to``: what it left in the validation this FINAL
         carries on, else what ``run`` gives, kept for the FINAL that carries on this one. One that was judged against
-        anything else, as a record that has been measured again since or is carried by a baseline that has, is run again. ``None`` for a step to
-        run that would end past ``window``."""
+        anything else, as a record that has been measured again since or is carried by a baseline that has, is run
+        again. ``None`` for a step to run that would end past ``window``."""
 
         kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
         if kept is not None:

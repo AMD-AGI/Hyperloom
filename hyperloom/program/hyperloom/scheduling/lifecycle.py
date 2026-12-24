@@ -413,7 +413,6 @@ class Session(SessionPhases):
         the session started on included once a later leg measured the baseline elsewhere, the root and the integration
         head are measured again here before FINAL (:meth:`_final_phases`).
 
-
         The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over, and in a leg that is told
         its time wherever it stands: the FINAL run here is that block's job, and one that ran to its end ends the
         round there (:meth:`_final_of_a_finish`), so a run that takes the session up afterwards explores again and

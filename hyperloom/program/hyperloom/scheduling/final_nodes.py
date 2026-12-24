@@ -6,7 +6,7 @@
 A recorded value is a node's: it was measured there, against that node's baseline. A session whose tests run on the
 cards of the machine that submits them may be carried from one node to another between two legs, and each leg on a
 new node measures the baseline again there. FINAL then meets heads whose values were recorded on a node it does not
-run on:
+run on.
 
 Both of FINAL's questions are then asked of a head's record carried to the node FINAL runs on
 (:attr:`Anchor.carried`): the value the judgement that made the commit recorded, times this node's baseline over the

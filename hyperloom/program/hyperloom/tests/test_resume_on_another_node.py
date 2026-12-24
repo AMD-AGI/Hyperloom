@@ -13,6 +13,7 @@ import functools
 import json
 import logging
 import os
+import re
 import signal
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -242,6 +243,28 @@ async def test_a_resume_on_the_node_of_its_baseline_measures_no_baseline_again(t
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
     assert _baseline_tests(stage, resumed) == [] and _record(stage)["node"] == FIRST
     assert not [row for row in _decisions(stage) if row["reason"] == BASELINE_MEASURED_AGAIN]
+
+
+def _decided_and_reported(stage: Stage) -> tuple[list[tuple[str, str]], dict[str, Any]]:
+    """What ``stage``'s session decided and the FINAL its report gives, its commits without their ids."""
+
+    report = re.sub(r"[0-9a-f]{40}", "commit", (stage.layout.reports / "MB-report.json").read_text())
+    return sorted((row["kind"], row["reason"]) for row in _decisions(stage)), json.loads(report)["final"]
+
+
+async def test_a_session_that_stays_on_its_node_decides_and_reports_as_one_that_records_no_node(tmp_path: Path) -> None:
+    stage = await _left_on_the_first_node(tmp_path / "node")
+    _, outcome = await _resume_on(stage, FIRST)
+    plain = _stage(tmp_path / "plain")
+    plain.steps = _signalling(plain)
+    await plain.run()
+    persisted = await asyncio.to_thread(resumable_run, plain.layout.root)
+    without = await _resumed(plain, persisted.settings).resume(persisted.ended)
+
+    decided, final = _decided_and_reported(stage)
+    assert (decided, final) == _decided_and_reported(plain) and outcome.exit_code == without.exit_code == 0
+    offered = [final["chosen"], *(check["candidate"] for check in final["checks"])]
+    assert offered and all(candidate["node"] is candidate["carried"] is None for candidate in offered)
 
 
 async def test_a_resume_on_another_node_measures_its_baseline_there_before_it_explores(tmp_path: Path) -> None:

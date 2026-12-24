@@ -95,10 +95,28 @@ it.
   left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session that
   closed after FINAL and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
   it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
-  sweep's report marks each point left for want of time, and the session's flow record says how many. `--extend-hours`
-  over a session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
-  left is not run, and the round it then runs ends with a sweep of its own. Without it, a session whose FINAL chose
-  nothing is swept alone too, where a resume explored again before.
+  sweep's report marks each point left for want of time, the session's flow record says how many, and a point's row
+  names the node its test ran on. `--extend-hours` over a session whose sweep is left goes on with the session
+  instead, when FINAL chose nothing: the sweep that round left is not run, and the round it then runs ends with a
+  sweep of its own. Without it, a session whose FINAL chose nothing is swept alone too, where a resume explored again
+  before.
+
+- **A session resumed on another node measures its baseline there, and FINAL reads each value against its own node's
+  baseline.** **Breaking** for a reader of the report's FINAL table: the column `waived for the root` is now `waived
+  (the root, or a record of another node)`. A `run --resume` on another node of the same kind measures the root and
+  the integration head again before EXPLORE opens, or before a FINAL it enters alone: before, every new test was
+  judged against the baseline another node had measured. In another image, on another count of cards or from another
+  base launch the resume is refused (exit 1) and the session is left as it was. The deadline does not cut these tests:
+  with no time left after them the session goes on to FINAL, and a leg told its time that is too short for them starts
+  none, exits 1 and says how long a leg must be. FINAL ranks heads recorded on different nodes by what each gained
+  over its own node's baseline, and holds each candidate to its record carried to the node FINAL runs on: the value
+  the judgement that made the commit recorded, times this node's baseline over the baseline that value was read
+  against, within the tolerance a record always had. That holds a head recorded on another node, and the head a leg
+  measured again on its node, so a commit that does not hold its record is not reproduced under another node name
+  either. Two things every session on this machine's cards now writes, whether or not it changes node:
+  `MB-toolbox/baseline-environment.json`, what the baseline was measured on (before, only a hosted session wrote it),
+  which the resume reads; and, in `MB-report.json`, the keys `node` and `carried` for each FINAL candidate, null
+  unless the baseline was measured more than once.
 
 ### Changed
 
