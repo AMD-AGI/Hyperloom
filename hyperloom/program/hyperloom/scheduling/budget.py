@@ -10,11 +10,15 @@ its reserve is the time it is expected to take, not a bound on it. CLOSE keeps n
 plus the CLOSE grace is the hard stop, and a FINAL that ends later leaves CLOSE one CLOSE grace from its end. A GPU-hour
 budget keeps FINAL its share (:data:`FINAL_SHARE`): EXPLORE ends once the tests' GPU time plus the card time any
 lease holds has used the rest of it.
+
+A session may run in legs, each a job of a scheduler that holds its node for a few hours. A leg is told when its
+time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`).
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -27,6 +31,25 @@ EXPLORE_SHARE = 85
 FINAL_SHARE = 5
 CLOSE_GRACE_CAP_SECONDS = 120.0
 CLOSE_GRACE_FRACTION = 0.02
+#: The environment variable that tells a session's process when the leg it runs in is over, in Unix seconds: the
+#: time its scheduler's job ends, less whatever the job needs after the session.
+LEG_UNTIL_ENV = "HYPERLOOM_LEG_UNTIL"
+
+
+def leg_hand_off(environ: Mapping[str, str]) -> float:
+    """When the leg this process runs in is over, as ``environ`` says (:data:`LEG_UNTIL_ENV`), in clock seconds;
+    ``math.inf`` when it says nothing. Raises ValueError for a value that is no time."""
+
+    given = environ.get(LEG_UNTIL_ENV, "").strip()
+    if not given:
+        return math.inf
+    try:
+        at = float(given)
+    except ValueError:
+        at = math.nan
+    if not math.isfinite(at) or at <= 0:
+        raise ValueError(f"{LEG_UNTIL_ENV}={given!r} is no time: give the Unix seconds at which the leg is over")
+    return at
 
 
 def budget_seconds(max_hours: float) -> float:
@@ -130,9 +153,11 @@ __all__ = [
     "DEFAULT_MAX_HOURS",
     "EXPLORE_SHARE",
     "FINAL_SHARE",
+    "LEG_UNTIL_ENV",
     "UNLIMITED_HOURS",
     "HardStop",
     "SessionBudget",
     "budget_seconds",
+    "leg_hand_off",
     "explore_gpu_seconds",
 ]

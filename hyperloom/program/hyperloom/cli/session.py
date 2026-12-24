@@ -209,6 +209,8 @@ from hyperloom.session.environment import (
 )
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
+from hyperloom.scheduling import leg_lock
+from hyperloom.scheduling.budget import leg_hand_off
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.session.settings import (
     RunSettings,
@@ -299,11 +301,15 @@ async def _run_session(
         require_specialist_reach(layout.branches)
     host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
     session = Session(settings, peer_factory, host, services)
-    outcome = await session.run()
-    if _sweeps_after(settings, outcome):
-        with _lock_file(layout.final_only_lock) as held:
-            if held:
-                await sweep_closed(layout, settings, peer_factory, services)
+    # A session's first leg holds the session's lock while it runs, as every later leg does: a leg on another node
+    # cannot see this one's processes. A session that is not run in legs holds none before its sweep.
+    in_leg = bool(leg_lock.leg(os.environ))
+    with _lock_file(layout.final_only_lock) if in_leg else contextlib.nullcontext(False) as held:
+        outcome = await session.run()
+        if _sweeps_after(settings, outcome):
+            with contextlib.nullcontext(True) if held else _lock_file(layout.final_only_lock) as free:
+                if free:
+                    await sweep_closed(layout, settings, peer_factory, services)
     return outcome.exit_code
 
 
@@ -405,15 +411,20 @@ def _over_session(
 
 @contextlib.contextmanager
 def _lock_file(lock: Path) -> Iterator[bool]:
-    """Hold the lock file ``lock`` for the block, yielding whether it was free; a held one is named on stderr."""
+    """Hold the lock file ``lock`` for the block, yielding whether it was free; a held one is named on stderr. The
+    lock names the leg this run is, when it is one, and a lock the leg before it left is taken over first
+    (:mod:`~hyperloom.scheduling.leg_lock`). That holds for every lock taken here: a session's, and the one an
+    ``enablement`` holds on its ``--out`` directory, which a later job of the same chain may so run again."""
 
+    if leg_lock.take_over(lock, os.environ):
+        log.warning("took over %s, which the leg %s left", lock, leg_lock.leg_before(os.environ))
     try:
         holder = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         print(f"{PROG}: {held_lock(lock)}", file=sys.stderr)
         yield False
         return
-    os.write(holder, f"{os.getpid()}\n".encode())
+    os.write(holder, leg_lock.lock_text(os.environ).encode())
     os.close(holder)
     try:
         yield True
@@ -540,7 +551,7 @@ def _enablement(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
-        load_operator_env()
+        _operator_environment()
         ready = command.prepared(enablement_settings(args))
     except ValueError as exc:
         parser.error(str(exc))
@@ -569,6 +580,16 @@ _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser
 }
 
 
+def _operator_environment() -> None:
+    """Load the operator's environment file, then read what the environment says of the leg this run is, before
+    anything is built: a time that is no time and a name that is no name are usage errors (``ValueError``)."""
+
+    load_operator_env()
+    leg_hand_off(os.environ)
+    leg_lock.leg(os.environ)
+    leg_lock.leg_before(os.environ)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     return execute(parser, parser.parse_args(argv))
@@ -581,7 +602,7 @@ def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     persisted = swept = pinned = None
     try:
-        load_operator_env()
+        _operator_environment()
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
