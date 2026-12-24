@@ -544,6 +544,7 @@ class FinalSelector:
             takes = await self._takes(step, candidate, window.test_seconds)
             if not window.starts(candidate.label, step.name, takes):
                 return None
+        again = await asyncio.to_thread(self._records.of_another_node, step, candidate.commit)
         try:
             result = await run()
         finally:
@@ -551,7 +552,10 @@ class FinalSelector:
                 window.ended(candidate.label, step.name)
         kept = await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
         if window is not None and kept and takes.tests:
-            window.progressed = True
+            if again:
+                window.again.append(takes)
+            else:
+                window.progressed = True
         return result
 
     async def _takes(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> StepTime:

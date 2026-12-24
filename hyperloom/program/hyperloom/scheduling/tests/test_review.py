@@ -179,7 +179,9 @@ def test_a_review_in_explore_shows_its_clock_and_show_says_how_long_is_left_unti
     )
     late = _time_left(pending, NOW + 90 * 60)
     assert late.startswith("Now 2026-11-01T03:56:40Z: past 2026-11-01T03:46:40Z;")
-    assert "no share branch opens, whatever is decided" in late
+    assert "no share branch opens in this run" in late
+    for said in (page, late):
+        assert "A later decision is read by the run that takes the session up" in said
     assert "\nStatus: pending\nNow " in str(show(directory))  # one of the two, whenever this runs
     decide(directory, True, "alice", "", NOW + 90 * 60)
     assert _time_left(load(directory) or {}, NOW + 95 * 60) == "" and "Now " not in str(show(directory))

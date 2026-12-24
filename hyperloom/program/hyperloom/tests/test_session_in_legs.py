@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.scheduling import lifecycle, session_flow
+from hyperloom.scheduling import final, lifecycle, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
@@ -30,7 +30,7 @@ from hyperloom.contracts.toolbox import QueueState
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
-from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
+from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP, FinalRecords
 from hyperloom.scheduling.leg_watch import NOTHING_TO_HAND_OVER, LegWatch
 from hyperloom.scheduling.phases import FINAL_LEFT
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
@@ -296,6 +296,32 @@ async def test_a_leg_of_final_alone_too_short_for_any_step_fails_and_says_how_lo
     assert _handed_over(longer) or longer.exit_code == 0
     kept = {path.stem for path in (stage.layout.final / CHECKS_DIR).rglob("*.json")}
     assert kept & {SWEEP, REPRODUCTION}, "a step that takes a test ended"
+
+
+async def test_legs_of_final_alone_on_two_nodes_in_turn_do_not_go_on_for_ever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each leg can end a reproduction and no sweep, and one of another node is measured again: the second leg has
+    nothing the first had not, and the next would have nothing either."""
+
+    stage = _stage(tmp_path)
+    assert _handed_over((await _leg(stage, SHORT_LEG))[1])
+
+    async def leg(node: str, seconds: float) -> SessionOutcome:
+        monkeypatch.setattr(final, "FinalRecords", lambda directory, _node: FinalRecords(directory, node))
+        return (await _final_only(stage, seconds))[1]
+
+    seconds = GRACE + 1.5 * ONE_TEST_SECONDS
+    assert _handed_over(await leg("node-a", seconds)), "a step ended that no leg had ended"
+    second = await leg("node-b", seconds)
+
+    assert _without_headway(second), "not 75"
+    said = re.search(r"measured again what a leg on another node had.* so a leg needs (\d+) minutes", second.error)
+    assert said is not None, second.error
+
+    ended = await leg("node-c", int(said[1]) * 60.0)
+
+    assert ended.final is not None and ended.final.chosen is not None, "a leg of that length ends FINAL on any node"
 
 
 async def test_a_final_only_that_its_leg_cuts_with_no_step_ended_fails_and_a_longer_leg_goes_on_with_it(

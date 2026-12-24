@@ -28,7 +28,9 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     review once it was decided, while the map and the dossier are what they were when a run of it first read the
     decision, or, for a decision no run has read, when you decided; a file edited after that is asked about again.
     A rejection stands too: until the map or the dossier is edited, a resume with a map you gave ends with
-    `review_rejected` again, and one with a map the session made opens no share branch on it.
+    `review_rejected` again, and one with a map the session made opens no share branch on it. To have the session
+    make a new map, delete the map file `REVIEW.md` names before the resume: a new map gets a review of its own,
+    and one that comes out the same stays rejected.
     Decide on a machine that reads the files at the paths `REVIEW.md` names: from one that does not, the decision
     holds for the files as the session finds them when it first reads it, an edit after the decision included. A
     review still pending at a resume is asked for anew, with a new `REVIEW.md`, when a file changed since it was
@@ -93,7 +95,8 @@ hyperloom review --session <session dir> reject --note "why"
   iteration of a component agent may need.
   - **On the page:** `REVIEW.md` says when it was asked, by when to decide for the shares to open, and when EXPLORE
     ends; `review.json` keeps `open_by_iso` and `explore_end_iso`.
-  - **Time left:** `review show` says how many minutes are left, or that the time has passed.
+  - **Time left:** `review show` says how many minutes are left, or that the time has passed. A later decision opens no share in
+    this run, and the run that takes the session up reads it.
   - **Too late:** the session checks before the review and after it. Below that floor it opens no share and records a `SHARE`
     decision, `agent map: too little time left for the shares`, with the minutes a share would have had.
     `--agent-share-minutes 0` opens them whatever the time.

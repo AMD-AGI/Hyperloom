@@ -403,7 +403,7 @@ class RecordedSessions:
         """Give the mapping branches their calls once the sessions are built, for calls that need what is built
         after them."""
 
-        self._maps = maps
+        self.maps = maps
 
     def __call__(self, start: SessionStart) -> RecordedSession | MapSession:
         branch = start.branch

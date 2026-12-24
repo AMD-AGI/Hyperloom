@@ -412,6 +412,27 @@ async def test_a_window_progressed_once_a_step_that_ran_tests_is_kept_and_not_fo
         assert (window.progressed, window.running) == (progressed, False)
 
 
+async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_no_leg_had_ended_is(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench, FIRST)
+    short = _window(bench, 1.5 * TEST_SECONDS)
+
+    with pytest.raises(FinalUnfinished):
+        await _selector(bench, OTHER).select(_candidates(bench), short)
+
+    assert _records(bench)[REPRODUCTION]["node"] == OTHER
+    assert (short.progressed, short.again) == (False, [StepTime(TEST_SECONDS, TEST_SECONDS)])
+    takes, too_short = short.on_another_node()
+    assert takes == 3 * TEST_SECONDS and too_short > 0, "the reproduction again, and the sweep's two tests"
+
+    longer = _window(bench, takes + 1.0)
+    choice = await _selector(bench, FIRST).select(_candidates(bench), longer)
+
+    assert choice.chosen is not None and longer.progressed, "it ended the sweep too"
+
+
 def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None:
     """A session without a regression case, or an AgentX one without a sweep, has such steps: they are kept in the leg
     that began FINAL, and only what runs tests is left."""

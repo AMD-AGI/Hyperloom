@@ -383,7 +383,9 @@ async def test_a_leg_that_ends_no_test_but_the_baseline_s_is_not_handed_over_and
     moved, outcome = await _leg_on(stage, OTHER, seconds)
 
     assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.LEG_TIME_EXHAUSTED, 1), "not 75 for ever"
-    said = re.search(r"no other test ended in it: .* needs more than (\d+) minutes: .* the same NODE_NAME", outcome.error)
+    said = re.search(
+        r"no other test ended in it: .* needs more than (\d+) minutes: .* the same NODE_NAME", outcome.error
+    )
     assert said is not None, outcome.error
     assert len(_baseline_tests(stage, moved)) == BASELINE_TESTS and _record(stage)["node"] == OTHER
 

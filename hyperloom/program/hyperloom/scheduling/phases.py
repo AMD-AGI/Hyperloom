@@ -431,7 +431,7 @@ class SessionPhases:
         map is still to hand out."""
 
         records = (await self._blackboard.snapshot()).records
-        return sum(record.measured for record in records), await asyncio.to_thread(self._passes.kept, 0)
+        return sum(record.measured for record in records), await asyncio.to_thread(self._passes.kept)
 
     async def _no_headway(self) -> str:
         """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and

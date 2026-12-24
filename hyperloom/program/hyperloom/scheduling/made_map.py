@@ -12,14 +12,13 @@ or split; and that the map was handed out, once its shares were asked of the for
 (:meth:`PassRecord.note_split`).
 
 A mapping branch that opens later, in a run that takes the session up, asks the record first
-(:meth:`PassRecord.kept`). While the pass of its map round has ended and its map was not handed out, it runs no
+(:meth:`PassRecord.kept`). While the last pass has ended and its map was not handed out, it runs no
 pass and hands out what that one left: the pass's map, or one generated from the root's shares when the pass made
 none. A leg that holds a share and not the pass before it then opens the shares at once, and a review of that map
 which a person decided between two legs is the one the session reads (:func:`hyperloom.scheduling.review.standing`).
 A mapping branch restarted after its pass had ended does the same.
 
-The record names its map round, so a round's record is read by that round's mapping branch alone. It names the map
-and the dossier by their paths from the session's directory where they lie inside it, so it holds for a session read
+The record names the map and the dossier by their paths from the session's directory where they lie inside it, so it holds for a session read
 at another path. A record whose map or dossier is no longer there says nothing: the pass then runs again, as it does
 with no record. Once the map was handed out the record says nothing either: a mapping branch that opens after that
 maps again. The dossier it names stays the session's (:meth:`PassRecord.dossier`): a share that opens in another run
@@ -27,8 +26,9 @@ than the pass is given it as one in the pass's own run is.
 
 One pass is not recorded: a pass that the end of EXPLORE in its run cut below its allowance and that set no map.
 It made nothing, and with its whole allowance it may: the run that takes the session up runs it again. A pass so
-cut that did set its map is recorded like any other, since its map is made; and so is a pass that had its whole
-allowance and made no map, after which the session splits a map generated from the root's shares.
+cut that did set its map is recorded like any other, since its map is made. So is a pass that made no map and ended
+of itself, with its whole allowance or before EXPLORE's end came near (:data:`WIND_UP_SECONDS`): the session then
+splits a map generated from the root's shares.
 """
 
 from __future__ import annotations
@@ -48,7 +48,9 @@ WARM_DIR = "warm"
 #: The record in it: one JSON object, the last pass's.
 PASS = "pass.json"
 _UTF8 = "utf-8"
-_ROUND, _MAP, _DOSSIER, _REASON, _SPLIT = "round", "map", "dossier", "reason", "split"
+#: How long before its deadline a pass may end because of it: an agent winds up before its time is over.
+WIND_UP_SECONDS = 300.0
+_MAP, _DOSSIER, _REASON, _SPLIT = "map", "dossier", "reason", "split"
 
 
 @dataclass(frozen=True)
@@ -69,12 +71,11 @@ class PassRecord:
     directory: Path
     home: Path
 
-    def note_pass(self, map_round: int, outcome: DossierOutcome) -> None:
-        """Record that the dossier pass of the map round ``map_round`` ended with ``outcome``, and that its map is
-        not handed out yet. It replaces what an earlier pass left."""
+    def note_pass(self, outcome: DossierOutcome) -> None:
+        """Record that the dossier pass ended with ``outcome``, and that its map is not handed out yet. It replaces
+        what an earlier pass left."""
 
         row = {
-            _ROUND: map_round,
             _MAP: self._kept(outcome.map),
             _DOSSIER: self._kept(outcome.dossier),
             _REASON: outcome.reason,
@@ -90,13 +91,13 @@ class PassRecord:
         if row.get(_SPLIT) is False:
             self._write({**row, _SPLIT: True})
 
-    def kept(self, map_round: int) -> PassEnded | None:
-        """How the dossier pass of the map round ``map_round`` ended, while its map is still to be handed out and
-        what it left is still there; ``None`` otherwise: with no record, for another round's, once the map was handed
-        out, and when the map or the dossier it names is gone."""
+    def kept(self) -> PassEnded | None:
+        """How the last dossier pass ended, while its map is still to be handed out and what it left is still there;
+        ``None`` otherwise: with no record, once the map was handed out, and when the map or the dossier it names is
+        gone."""
 
         row = self._read()
-        if row.get(_ROUND) != map_round or row.get(_SPLIT) is not False:
+        if row.get(_SPLIT) is not False:
             return None
         map_file, dossier = self._found(row.get(_MAP)), self._found(row.get(_DOSSIER))
         if map_file is not None and not map_file.is_file() or dossier is not None and not dossier.is_dir():
@@ -141,4 +142,4 @@ class PassRecord:
         write_shared_text(self.directory / PASS, json.dumps(row, indent=2, sort_keys=True) + "\n")
 
 
-__all__ = ["PASS", "WARM_DIR", "PassEnded", "PassRecord"]
+__all__ = ["PASS", "WARM_DIR", "WIND_UP_SECONDS", "PassEnded", "PassRecord"]

@@ -325,7 +325,11 @@ def test_a_driver_asked_to_stop_ends_before_the_next_block_and_a_driver_run_agai
     spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1"]}], sleep=0.05)
     flow, first = _flow(spec), len(WORK[0]["points"])
 
-    assert driver.run(flow, POLL, stop=lambda: steps.latest_state(flow)[0] == 1) == driver.EXIT_STOPPED
+    steps.make_dirs(flow.workdir)
+    drive = driver.passes(flow, stop=lambda: steps.latest_state(flow)[0] == 1)
+    while (code := driver.more(drive)) is None:
+        time.sleep(POLL)
+    assert code == driver.EXIT_STOPPED
 
     assert len(_launches(tmp_path)) == first and _state(spec)["step"] == 1, (
         "the block that ran was waited for and booked"
