@@ -28,6 +28,7 @@ from hyperloom.scheduling.final_steps import (
     SWEEP,
     FinalUnfinished,
     FinalWindow,
+    StepTime,
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
@@ -40,6 +41,7 @@ FIRST, OTHER = "node-a", "node-b"
 #: What a window prices one test at.
 TEST_SECONDS = 600.0
 CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
+TWO_CURVES = {**CURVES, frozenset({"c7"}): {MAIN_POINT: 1060.0, 128: 1060.0}}
 
 
 class HeldSweepTests(SessionTests):
@@ -286,8 +288,8 @@ async def test_records_that_cannot_be_written_do_not_end_final(
     assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
 
 
-def _window(bench: Bench, seconds: float) -> FinalWindow:
-    return FinalWindow(bench.time.now() + seconds, bench.time.now, TEST_SECONDS)
+def _window(bench: Bench, seconds: float, tests_at_once: int = 1) -> FinalWindow:
+    return FinalWindow(bench.time.now() + seconds, bench.time.now, TEST_SECONDS, tests_at_once)
 
 
 async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_says_what_it_left(tmp_path: Path) -> None:
@@ -332,11 +334,49 @@ async def test_the_regression_set_is_priced_by_the_runs_it_has_still_to_make(tmp
     assert set(_records(bench)) == {REPRODUCTION, SWEEP}
 
 
+async def test_a_step_waits_for_the_tests_of_the_steps_started_before_it_and_is_priced_with_them(
+    tmp_path: Path,
+) -> None:
+    """Either candidate's reproduction would end in the window were it alone. One test runs at a time, so the second
+    would run behind the first and end past it: it is left."""
+
+    bench = await Bench(tmp_path).build(TWO_CURVES)
+    before = set(bench.final_tests())
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(bench.candidates(), _window(bench, 1.5 * TEST_SECONDS))
+
+    assert _asked_since(bench, before) == [TestKind.TEST.value]
+    left = {label: set(names) for label, names in unfinished.value.left.items()}
+    assert sorted(map(len, left.values())) == [1, 2] and all(SWEEP in names for names in left.values())
+
+
+async def test_steps_whose_tests_run_at_once_are_all_started_in_the_window_of_one(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(TWO_CURVES)
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(bench.candidates(), _window(bench, 1.5 * TEST_SECONDS, tests_at_once=2))
+
+    assert unfinished.value.left == {"integration": (SWEEP,), "best_branch": (SWEEP,)}
+
+
+def test_a_window_counts_what_was_started_until_it_ends_and_the_longest_run_of_tests_that_wait_for_each_other() -> None:
+    window = FinalWindow(100.0, lambda: 0.0, 10.0, tests_at_once=2)
+
+    assert window.starts("a", SWEEP, StepTime(60.0, 60.0))
+    assert window.starts("a", REPRODUCTION, StepTime(10.0, 10.0)), "beside the sweep"
+    assert not window.starts("b", SWEEP, StepTime(80.0, 80.0)), "75 of tests for each slot, and 40 behind them"
+    assert window.starts("b", REGRESSION, StepTime(60.0, 20.0)), "a set of short cases fills the free slot"
+    window.ended("a", SWEEP)
+    assert window.starts("b", SWEEP, StepTime(40.0, 40.0))
+    assert window.left == {"b": [SWEEP]}
+
+
 async def test_the_cases_of_other_sessions_are_not_run_on_the_root_where_that_would_end_past_the_window(
     tmp_path: Path,
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    bench.regression.pooled = 6
+    bench.regression.pooled = 2  # each on the root, on the candidate and on the root again
 
     with pytest.raises(FinalUnfinished) as unfinished:
         await _selector(bench).select(_candidates(bench), _window(bench, 5 * TEST_SECONDS))

@@ -333,12 +333,14 @@ class SessionPhases:
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
-        session's longest root test. ``None``, no bound, for a session that is told no such time."""
+        session's longest root test, beside as many others as the toolbox would start now. ``None``, no bound, for a
+        session that is told no such time."""
 
         if math.isinf(self._leg.hand_off) or self._budget is None:
             return None
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
-        return FinalWindow(self._leg.hand_off - self._budget.close_grace_seconds, self._clock.now, longest)
+        slots = max((await self._toolbox.queue_state()).idle_test_slots, 1)
+        return FinalWindow(self._leg.hand_off - self._budget.close_grace_seconds, self._clock.now, longest, slots)
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

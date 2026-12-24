@@ -92,6 +92,7 @@ from hyperloom.scheduling.final_steps import (
     FinalWindow,
     HeldTo,
     Step,
+    StepTime,
     session_state,
 )
 from hyperloom.scheduling.integrator import defects_beyond_gain
@@ -504,33 +505,45 @@ class FinalSelector:
             logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
             return kept
         if window is not None:
-            seconds = await self._seconds(step, candidate, window.test_seconds)
-            if not window.starts(candidate.label, step.name, seconds):
+            takes = await self._takes(step, candidate, window.test_seconds)
+            if not window.starts(candidate.label, step.name, takes):
                 return None
-        result = await run()
+        try:
+            result = await run()
+        finally:
+            if window is not None:
+                window.ended(candidate.label, step.name)
         await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
         return result
 
-    async def _seconds(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> float:
-        """How long ``step`` of ``candidate`` takes when its tests run one after the other: one test for the
-        reproduction, one for each of the sweep's concs, and every run the regression set still makes."""
+    async def _takes(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> StepTime:
+        """How long ``step`` of ``candidate`` takes: one test for the reproduction; one after the other, one for each
+        of the sweep's concs; and every run the regression set still makes, at once, but for a case of another
+        session's, which waits for its first run on the root, and one that reproduces, whose run on the root waits for
+        the set."""
 
-        if step is _REPRODUCTION:
-            return test_seconds
-        if step is _SWEEP:
-            return len(self._workload.final_sweep_concs) * test_seconds
-        return sum(await self._regression.final_case_seconds((candidate.commit,), test_seconds))
+        if step is not _REGRESSION:
+            tests = 1 if step is _REPRODUCTION else len(self._workload.final_sweep_concs)
+            return StepTime(tests * test_seconds, tests * test_seconds)
+        cases = await self._regression.final_case_seconds((candidate.commit,), test_seconds)
+        pooled = await self._regression.collect_seconds(test_seconds)
+        chain = 2 * max(cases, default=0.0) + max(pooled, default=0.0)
+        return StepTime(sum(cases), min(chain, sum(cases)))
 
     async def _regressed(self, candidate: FinalCandidate, window: FinalWindow | None) -> RegressionOutcome | None:
         """Every case the session holds on ``candidate``, those of other sessions collected first: a verdict an earlier
-        run left counts only while it covers them all. Collecting them runs tests too, so it is not begun where those
-        would end past ``window``."""
+        run left counts only while it covers them all. Collecting them runs tests too: where it does, the step starts
+        with it."""
 
-        if window is not None:
-            seconds = sum(await self._regression.collect_seconds(window.test_seconds))
-            if not window.starts(candidate.label, REGRESSION, seconds):
+        if window is not None and await self._regression.collect_seconds(window.test_seconds):
+            takes = await self._takes(_REGRESSION, candidate, window.test_seconds)
+            if not window.starts(candidate.label, REGRESSION, takes):
                 return None
-        cases = await self._regression.collect_cases()
+        try:
+            cases = await self._regression.collect_cases()
+        finally:
+            if window is not None:
+                window.ended(candidate.label, REGRESSION)
         every_case = partial(self._regression.check_every_case, candidate.commit)
         return await self._step(_REGRESSION, candidate, every_case, window, cases)
 

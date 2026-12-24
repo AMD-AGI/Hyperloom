@@ -43,7 +43,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, NamedTuple, TypeVar
 
 from hyperloom.blackboard.codec import decode, encode
 from hyperloom.common.session_files import shared_options
@@ -77,26 +77,54 @@ class Step(Generic[T]):
     undecided: Callable[[T], bool] | None = None
 
 
+class StepTime(NamedTuple):
+    """How long a step takes: ``tests``, the seconds of all its tests, and ``chain``, those of the longest run of them
+    that go one after the other however many tests run at once."""
+
+    tests: float
+    chain: float
+
+
 @dataclass
 class FinalWindow:
     """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
-    clock, which ``now`` reads, and ``test_seconds`` is how long one test of the workload at its primary conc takes,
-    which prices a step. ``left`` names the steps that were not started, by candidate."""
+    clock, which ``now`` reads. ``test_seconds`` is how long one test of the workload at its primary conc takes,
+    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names the steps that were
+    not started, by candidate.
+
+    The candidates' steps share the toolbox's queue, so a step is held to when every step started would have ended
+    with it, whatever order the queue takes their tests in."""
 
     until: float
     now: Callable[[], float]
     test_seconds: float
+    tests_at_once: int = 1
     left: dict[str, list[str]] = field(default_factory=dict)
+    _started: dict[tuple[str, str], StepTime] = field(default_factory=dict)
 
-    def starts(self, label: str, step: str, seconds: float) -> bool:
-        """Whether ``step`` of the candidate ``label``, which takes ``seconds``, may start now. One that would end
-        past the window may not, and is noted as left."""
+    def starts(self, label: str, step: str, takes: StepTime) -> bool:
+        """Whether ``step`` of the candidate ``label``, which ``takes`` that long, may start now; it then counts as
+        started until it has :meth:`ended`. One that would end past the window may not, and is noted as left."""
 
-        if self.now() + seconds <= self.until:
+        if self.now() + self._seconds((*self._started.values(), takes)) <= self.until:
+            self._started[label, step] = takes
             return True
         logger.info("FINAL: the %s of %s would end past the hand-off: not started", step, label)
         self.left.setdefault(label, []).append(step)
         return False
+
+    def ended(self, label: str, step: str) -> None:
+        """``step`` of ``label`` has no test left in the queue."""
+
+        self._started.pop((label, step), None)
+
+    def _seconds(self, steps: Sequence[StepTime]) -> float:
+        """The longest ``steps`` take together: the queue leaves no slot free while a test waits, so all slots are
+        busy but while the last chain runs out."""
+
+        slots = self.tests_at_once
+        tests, chain = sum(step.tests for step in steps), max(step.chain for step in steps)
+        return (tests + (slots - 1) * chain) / slots
 
 
 class FinalUnfinished(Exception):
@@ -203,5 +231,6 @@ __all__ = [
     "FinalWindow",
     "HeldTo",
     "Step",
+    "StepTime",
     "session_state",
 ]

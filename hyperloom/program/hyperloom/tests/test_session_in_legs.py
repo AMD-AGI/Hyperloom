@@ -24,6 +24,7 @@ from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.measurement import Purpose, TestKind
+from hyperloom.contracts.toolbox import QueueState
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
@@ -209,6 +210,27 @@ async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_a
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE]
     assert list((stage.layout.final / CHECKS_DIR).iterdir()) == [attempt], "the same validation was carried on"
     assert json.loads((attempt / CHOSEN_FILE).read_text()) == {"chosen": finished.final.chosen.commit}
+
+
+async def test_final_counts_on_as_many_tests_at_once_as_the_toolbox_would_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reproduction, a test, and the sweep, two, end in this leg side by side, and not one after the other."""
+
+    started = []
+    for free in (1, 2):
+
+        async def queue_state(_: object, free: int = free) -> QueueState:
+            return QueueState(idle_test_slots=free)
+
+        stage = _stage(tmp_path / str(free))
+        assert _handed_over((await _leg(stage, SHORT_LEG))[1])
+        with monkeypatch.context() as patch:
+            patch.setattr(LeasingToolbox, "queue_state", queue_state)
+            recovery, _ = await _final_only(stage, GRACE + 2.75 * ONE_TEST_SECONDS, _slow_final)
+        started.append(len(_final_tests(recovery)))
+
+    assert started == [1, 2]
 
 
 async def test_a_final_only_that_leaves_steps_leaves_its_block_pending_and_the_next_leg_enters_at_final(

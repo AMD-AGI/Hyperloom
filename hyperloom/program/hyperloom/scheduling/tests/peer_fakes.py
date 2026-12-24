@@ -757,7 +757,8 @@ class FakeRegressionCheck:
         return (pooled_seconds,) * self.pooled
 
     async def final_case_seconds(self, commits: tuple[str, ...], pooled_seconds: float) -> tuple[float, ...]:
-        return tuple(seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ()))
+        cases = [seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ())]
+        return (*cases, *(pooled_seconds,) * (self.pooled * (2 + len(set(commits)))))
 
 
 def judged(verdict: Verdict, gain_pct: float, request_id: str, value: float) -> Judgement:
