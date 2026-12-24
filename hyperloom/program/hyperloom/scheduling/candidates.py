@@ -21,11 +21,13 @@ every head costs a test each time. The session's base image is fixed, and
 things a change names here.
 
 One merge attempt comes back on the same head: a merge test an earlier run of the session left with no answer. A run
-that ends takes its merge tests back, and the run that carries the session on finds the head where it was. Each
-commit of such a test was recorded as tried on that head when the toolbox took the test, so it would wait for
-another merge to move the head, with a gain the session measured once and never landed, or never measured at all.
+that ends takes its merge tests back, and the run that carries the session on finds the head where it was. The
+commit such a test was made for was recorded as tried on that head when the toolbox took the test, so it would wait
+for another merge to move the head, with a gain the session measured once and never landed, or never measured at all.
 The run that finds it offers it once more on that head, unless what its test said is an answer about its own change.
-Once this run has started a merge test of it, it is offered once per head again.
+Once this run has started a merge test of it, it is offered once per head again. A commit the test only carried, since
+the one it was made for is built on it, does not come back for it: its own merge test may have answered on that head,
+and the test made again carries it again.
 
 An answer the rule gate measured is released at most once: a candidate not stackable on
 :data:`NOT_STACKABLE_ANSWERS` integration heads is not offered again, whatever later merges change. A change that
@@ -235,15 +237,15 @@ class Candidates:
         if last.outcome is MergeOutcome.ALREADY_ON_HEAD:
             return False
         if last.integration_head == head:
-            return await self._left_unanswered(commit.commit_id, last)
+            return await self._left_unanswered(commit.commit_id, head)
         if not await self._answered_the_change(commit.commit_id, last):
             return True
         own = await self._touched_between(_merge_base(commit, unmerged), commit.commit_id)
         return bool(own & await self._touched_between(last.integration_head, head))
 
-    async def _left_unanswered(self, candidate: str, last: MergeState) -> bool:
-        """Whether ``last``, a merge attempt on the head now offered on, is a merge test an earlier run of the session
-        left with no answer about ``candidate``.
+    async def _left_unanswered(self, candidate: str, head: str) -> bool:
+        """Whether the latest merge attempt made on ``head`` for ``candidate`` itself is a merge test an earlier run of
+        the session left with no answer about it.
 
         It is one that is still ``PENDING``, that this run did not start (:meth:`record_started`), and that is no
         answer about the candidate's own change (:meth:`_answered_the_change`): a test taken back before it ended, one
@@ -252,11 +254,10 @@ class Candidates:
         regression set did not run clean is not tested again and again on a head that does not move.
         """
 
-        if last.outcome is not MergeOutcome.PENDING or last.request_id is None:
+        own = [merge for merge in await self._blackboard.own_merges(candidate) if merge.integration_head == head]
+        if not own or own[-1].outcome is not MergeOutcome.PENDING or str(own[-1].request_id) in self._started:
             return False
-        if str(last.request_id) in self._started:
-            return False
-        return not await self._answered_the_change(candidate, last)
+        return not await self._answered_the_change(candidate, own[-1])
 
     async def _answered_the_change(self, candidate: str, last: MergeState) -> bool:
         """Whether ``last`` settled something about ``candidate``'s own change rather than about the head it met.

@@ -101,6 +101,9 @@ class _Committed:
     async def committed(self) -> tuple[CommittedCommit, ...]:
         return self._commits
 
+    async def own_merges(self, commit_id: str) -> tuple[MergeState, ...]:
+        return tuple(c.last_merge for c in self._commits if c.commit_id == commit_id and c.last_merge is not None)
+
     async def record(self, request_id: str) -> TestRecord:
         return self._records[request_id]
 
