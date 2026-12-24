@@ -2135,6 +2135,31 @@ async def test_a_commit_bundled_with_one_built_on_it_is_offered_again_as_well_wh
     assert alone is not None and (alone.candidate, alone.outcome) == (c1, MergeOutcome.MERGED)
 
 
+async def test_the_members_of_a_bundle_that_did_not_improve_are_each_tested_alone_when_the_run_ends_before_their_own_tests(
+    tmp_path: Path,
+) -> None:
+    """One merge at a time, the run ends during ``c1``'s own test, with ``d1`` and ``e1`` still to come. Only that run
+    knew what it owed them. They are not bundled again on the head ``c1`` moved: that is the recipe the bundle tested."""
+
+    curves = {**BUNDLED, frozenset({"c1", "d1", "e1"}): {MAIN_POINT: 1005.0}}
+    bench = await _bench(tmp_path, curves, tags=("c1",), bundles=True)
+    c1 = bench.commits["c1"]
+    d1 = await _committed_off_root(bench, "s2", "d1", 2.0)
+    e1 = await _committed_off_root(bench, "s3", "e1", 1.0)
+    bundle = await _one(bench)
+    assert bundle is not None and (bundle.members, bundle.outcome) == ((c1, d1, e1), MergeOutcome.NOT_STACKABLE)
+    assert await _cut(bench, 1) == [c1]
+
+    bench.integrator = bench.next_run()
+    rounds = [await _one(bench) for _ in range(4)]
+
+    assert [(report.candidate, report.members, report.outcome) for report in rounds if report is not None] == [
+        (c1, (), MergeOutcome.MERGED),
+        (d1, (), MergeOutcome.MERGED),
+        (e1, (), MergeOutcome.NOT_STACKABLE),
+    ]
+
+
 async def test_a_member_that_does_not_combine_is_left_out_of_the_bundle_and_takes_the_single_path(
     tmp_path: Path,
 ) -> None:

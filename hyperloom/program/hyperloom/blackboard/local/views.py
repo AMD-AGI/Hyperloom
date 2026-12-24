@@ -30,6 +30,7 @@ from hyperloom.contracts.blackboard.records import (
     LineageView,
     MergeAttempt,
     MergeState,
+    OwnMerge,
     BlackboardSnapshot,
     PendingCandidate,
     Probation,
@@ -239,11 +240,11 @@ def committed(state: BlackboardState, view: LineageView) -> tuple[CommittedCommi
     return tuple(sorted(found, key=lambda commit: (not commit.foundation_fix, -commit.gain_pct)))
 
 
-def own_merges(state: BlackboardState, commit_id: str) -> tuple[MergeState, ...]:
+def own_merges(state: BlackboardState, commit_id: str) -> tuple[OwnMerge, ...]:
     """The merge attempts made for ``commit_id``, the latest last."""
 
     return tuple(
-        merge_state(state, attempt, at)
+        OwnMerge(merge_state(state, attempt, at), bundled=len(attempt.made_for) > 1)
         for attempt, at in zip(state.merge_attempts, state.merge_attempted_at)
         if commit_id in attempt.made_for
     )

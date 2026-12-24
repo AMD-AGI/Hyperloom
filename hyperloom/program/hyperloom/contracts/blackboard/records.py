@@ -693,6 +693,15 @@ class MergeState:
 
 
 @dataclass(frozen=True)
+class OwnMerge:
+    """Where a merge attempt made for a commit stands. One made for others too is ``bundled``: what came of it is about
+    them together and no answer about the commit alone."""
+
+    state: MergeState
+    bundled: bool
+
+
+@dataclass(frozen=True)
 class CommittedCommit:
     """A specialist commit as the integrator sees it; ``gain_pct`` is its own gain over its parent commit,
     ``merge_attempts`` how many merge attempts it took part in, ``not_stackable`` how many of them were not stackable,
@@ -1121,6 +1130,7 @@ __all__ = [
     "MergeState",
     "BlackboardSnapshot",
     "OpShares",
+    "OwnMerge",
     "PeerReplay",
     "PendingCandidate",
     "Probation",

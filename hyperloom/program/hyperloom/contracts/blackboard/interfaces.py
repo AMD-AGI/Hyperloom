@@ -43,9 +43,9 @@ from hyperloom.contracts.blackboard.records import (
     ManifestFingerprint,
     MapDirection,
     MergeAttempt,
-    MergeState,
     BlackboardSnapshot,
     OpShares,
+    OwnMerge,
     QuarantineEvent,
     RecordedValue,
     RegressionCase,
@@ -299,7 +299,7 @@ class CommitQuery(Protocol):
     async def committed(self) -> tuple[CommittedCommit, ...]:
         """Specialist commits, foundation fixes first, then by their own gain."""
 
-    async def own_merges(self, commit_id: str) -> tuple[MergeState, ...]:
+    async def own_merges(self, commit_id: str) -> tuple[OwnMerge, ...]:
         """The merge attempts made for ``commit_id`` itself, alone or in a bundle, the latest last; none of those that
         carried it for a commit built on it."""
 

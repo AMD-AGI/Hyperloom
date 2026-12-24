@@ -18,7 +18,7 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, Validity
 from hyperloom.blackboard.tests.factories import intent, judgement, request, result
-from hyperloom.contracts.blackboard.records import CommittedCommit, MergeState, RetractionRef, TestRecord
+from hyperloom.contracts.blackboard.records import CommittedCommit, MergeState, OwnMerge, RetractionRef, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion, MergeOutcome
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.rulegate.rules import RETRACTION_ID
@@ -93,16 +93,23 @@ def test_two_recipes_that_differ_in_nothing_name_nothing() -> None:
 
 
 class _Committed:
-    """The integrator's view of committed commits and the records behind them."""
+    """The integrator's view of committed commits and the records behind them. The latest merge of each commit is its
+    own, and that of a commit ``bundled`` names was a bundle's."""
 
-    def __init__(self, commits: tuple[CommittedCommit, ...], records: dict[str, TestRecord]) -> None:
-        self._commits, self._records = commits, records
+    def __init__(
+        self,
+        commits: tuple[CommittedCommit, ...],
+        records: dict[str, TestRecord],
+        bundled: frozenset[str] = frozenset(),
+    ) -> None:
+        self._commits, self._records, self._bundled = commits, records, bundled
 
     async def committed(self) -> tuple[CommittedCommit, ...]:
         return self._commits
 
-    async def own_merges(self, commit_id: str) -> tuple[MergeState, ...]:
-        return tuple(c.last_merge for c in self._commits if c.commit_id == commit_id and c.last_merge is not None)
+    async def own_merges(self, commit_id: str) -> tuple[OwnMerge, ...]:
+        merges = [commit.last_merge for commit in self._commits if commit.commit_id == commit_id]
+        return tuple(OwnMerge(last, commit_id in self._bundled) for last in merges if last is not None)
 
     async def record(self, request_id: str) -> TestRecord:
         return self._records[request_id]
@@ -238,6 +245,16 @@ async def test_a_merge_test_this_run_started_is_not_offered_again_on_its_head() 
     assert await candidates.offered_on("i0") == ()
 
 
+async def test_a_cut_merge_test_comes_back_though_the_commits_built_on_its_candidate_were_not_stackable() -> None:
+    """Their merge tests carried the candidate, so their answers count towards its cap. Its own test, the only one about
+    it alone, was still running when the run ended."""
+
+    candidate = replace(_tested("below"), not_stackable=NOT_STACKABLE_ANSWERS)
+    records = {"r-below": _landed("below", Verdict.IMPROVED), "m-below": _merge_test("below", None)}
+
+    assert await Candidates(_Committed((candidate,), records), None).offered_on("i0") == (candidate,)
+
+
 async def test_a_merge_an_earlier_run_concluded_on_the_head_is_not_offered_there_again() -> None:
     commits = (
         _tested("not-stackable", outcome=MergeOutcome.NOT_STACKABLE),
@@ -247,3 +264,24 @@ async def test_a_merge_an_earlier_run_concluded_on_the_head_is_not_offered_there
     records.update({f"m-{commit.commit_id}": _merge_test(commit.commit_id, Validity.SUCCEEDED) for commit in commits})
 
     assert await Candidates(_Committed(commits, records), None).offered_on("i0") == ()
+
+
+async def test_a_commit_whose_bundle_an_earlier_run_could_not_merge_is_offered_on_any_head_and_tested_alone() -> None:
+    """What came of the bundle is about its members together, though it counts towards the cap for each of them. The run
+    owed each a merge test of its own, and ended first."""
+
+    outcomes = {"regressed": MergeOutcome.NOT_STACKABLE, "refused": MergeOutcome.CONFLICT_SKIPPED}
+    commits = tuple(
+        replace(_tested(name, outcome=outcome), not_stackable=NOT_STACKABLE_ANSWERS)
+        for name, outcome in outcomes.items()
+    )
+    records = {f"r-{name}": _landed(name, Verdict.IMPROVED) for name in outcomes}
+    candidates = Candidates(_Committed(commits, records, bundled=frozenset(outcomes)), None)
+
+    for head in ("i0", "i1"):
+        assert [commit.commit_id for commit in await candidates.offered_on(head)] == list(outcomes)
+    assert [await candidates.owed_alone(name) for name in outcomes] == [True, True]
+
+    for name in outcomes:
+        candidates.record_started(f"m-{name}")
+    assert await candidates.offered_on("i0") == (), "a run keeps what it owes the members of its own bundles itself"

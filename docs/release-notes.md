@@ -160,6 +160,8 @@ it.
   integration head, and waited for another merge to move the head with its gain never measured, or measured once
   and never landed. A merge test the node failed, or whose regression set did not come back clean, has no answer
   either; for a failure of the node a commit gets two more tests on one head, however often the session is resumed.
+  An AgentX session first tests the commits it has ready in one merge, and each of them alone when that merge is not
+  kept. The next run now makes those single tests too, where the run ended before they started.
 
 - **An error in one test of the concurrency sweep no longer ends the sweep.** Before, the first test that raised an
   error in the sweep itself, as when the report could not be written, ended the sweep: the tests that had not ended

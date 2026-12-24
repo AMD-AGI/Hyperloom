@@ -30,6 +30,11 @@ the one it was made for is built on it, does not come back for it: its own merge
 and the test made again carries it again. Nor does one whose tests there the infrastructure ended more than
 :data:`MERGE_INFRA_RETRIES` times over the runs of the session, or each run would spend another on the same node.
 
+A member of a bundle that did not merge comes back as well, on whatever head is current, where the run that tested the
+bundle ended before the member's own merge test started. What came of a bundle is about its members together, and only
+that run knew that it owed each of them a test. What an earlier run owed comes before the cap below: the answers of a
+bundle, and of a commit built on the candidate, count towards it too.
+
 An answer the rule gate measured is released at most once: a candidate not stackable on
 :data:`NOT_STACKABLE_ANSWERS` integration heads is not offered again, whatever later merges change. A change that
 names a file every change of its kind patches is released by nearly every merge, and a head that only grows by
@@ -58,15 +63,15 @@ which the judge reads of each running branch.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Protocol
 
 from hyperloom_common.unified_diff import touched_paths
 from hyperloom.contracts.measurement import FailureClass, Validity
 from hyperloom.contracts.recipe import PatchRef, Recipe, diff
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, RecordSearch
-from hyperloom.contracts.blackboard.records import CommittedCommit, MergeState
-from hyperloom.contracts.blackboard.vocab import MergeOutcome
+from hyperloom.contracts.blackboard.records import CommittedCommit, MergeState, OwnMerge
+from hyperloom.contracts.blackboard.vocab import FAILED_MERGES, MergeOutcome
 from hyperloom.contracts.repo import ExperimentRepo
 
 #: How many times a candidate is offered again after a merge test that ended as an infrastructure failure.
@@ -231,57 +236,57 @@ class Candidates:
 
     async def _offered(self, commit: CommittedCommit, head: str, unmerged: Mapping[str, CommittedCommit]) -> bool:
         last = commit.last_merge
-        if commit.merged_into is not None or no_longer_offered(commit):
+        if commit.merged_into is not None:
             return False
-        if last is None:
+        if last is None or await self._left_unanswered(commit.commit_id, head):
             return True
-        if last.outcome is MergeOutcome.ALREADY_ON_HEAD:
+        if no_longer_offered(commit) or last.integration_head == head or last.outcome is MergeOutcome.ALREADY_ON_HEAD:
             return False
-        if last.integration_head == head:
-            return await self._left_unanswered(commit.commit_id, head)
         if not await self._answered_the_change(commit.commit_id, last):
             return True
         own = await self._touched_between(_merge_base(commit, unmerged), commit.commit_id)
         return bool(own & await self._touched_between(last.integration_head, head))
 
     async def _left_unanswered(self, candidate: str, head: str) -> bool:
-        """Whether the latest merge attempt made on ``head`` for ``candidate`` itself is a merge test an earlier run of
-        the session left with no answer about it.
+        """Whether an earlier run of the session ended before it had the answer about ``candidate`` itself it was to
+        get, by the latest merge attempt made for it.
 
-        It is one that is still ``PENDING``, that this run did not start (:meth:`record_started`), and that is no
-        answer about the candidate's own change (:meth:`_answered_the_change`): a test taken back before it ended, one
-        that measured and whose merge was never concluded, or one the infrastructure ended. A merge skipped untested
-        is none: a conflict is the same on the same head. A test this run started is none either, so a merge whose
-        regression set did not run clean is not tested again and again on a head that does not move. The runs of the
-        session share one limit of :data:`MERGE_INFRA_RETRIES` on a head.
+        That is a bundle that did not merge, on any head: its answer is about its members together, and the run owed
+        each of them a merge test of its own. Or it is a merge test on ``head`` that is still ``PENDING`` and no answer
+        about the candidate's own change (:meth:`_answered_the_change`): one taken back before it ended, one that
+        measured and whose merge was never concluded, or one the infrastructure ended, for which the runs of the session
+        share one limit of :data:`MERGE_INFRA_RETRIES` on a head. A merge of the candidate skipped untested is neither:
+        a conflict is the same on the same head.
         """
 
-        own = await self._own_merges(head, candidate)
-        if not own or own[-1].outcome is not MergeOutcome.PENDING or str(own[-1].request_id) in self._started:
+        own = await self._earlier_merges(candidate)
+        if not own:
             return False
-        if await self._answered_the_change(candidate, own[-1]):
+        last = own[-1].state
+        if own[-1].bundled and last.outcome in FAILED_MERGES:
+            return True
+        if last.outcome is not MergeOutcome.PENDING or last.integration_head != head:
             return False
-        tests = [merge.request_id for merge in own if merge.request_id is not None]
-        return len([test for test in tests if await self._ended_by_infra(test)]) <= MERGE_INFRA_RETRIES
+        if await self._answered_the_change(candidate, last):
+            return False
+        tests = [merge.state.request_id for merge in own if merge.state.integration_head == head]
+        return len([test for test in tests if test and await self._ended_by_infra(test)]) <= MERGE_INFRA_RETRIES
 
-    async def not_answered_on(self, head: str, commits: Sequence[CommittedCommit]) -> list[CommittedCommit]:
-        """Those of ``commits``, all offered on ``head``, for which no merge test there was judged not stackable. One
-        offered still after such a verdict was in the bundle it is about: that says nothing about the commit alone, and
-        an earlier run left the test of its own it was then owed with no answer."""
+    async def owed_alone(self, candidate: str) -> bool:
+        """Whether an earlier run of the session said nothing about ``candidate`` alone since a bundle it was in did not
+        merge: it is tested on its own then, and joins no other bundle before."""
 
-        return [
-            commit
-            for commit in commits
-            if all(
-                merge.outcome is not MergeOutcome.NOT_STACKABLE
-                for merge in await self._own_merges(head, commit.commit_id)
-            )
-        ]
+        merges = await self._earlier_merges(candidate)
+        answers = [merge for merge in merges if merge.state.outcome is not MergeOutcome.PENDING]
+        return bool(answers) and answers[-1].bundled
 
-    async def _own_merges(self, head: str, candidate: str) -> list[MergeState]:
-        """The merge attempts made on ``head`` for ``candidate`` itself, the latest last."""
+    async def _earlier_merges(self, candidate: str) -> tuple[OwnMerge, ...]:
+        """The merge attempts made for ``candidate``, the latest last, while the latest is an earlier run's; none once
+        this run started a merge test of it (:meth:`record_started`), so one whose regression set did not run clean is
+        not tested again and again on a head that does not move."""
 
-        return [merge for merge in await self._blackboard.own_merges(candidate) if merge.integration_head == head]
+        own = await self._blackboard.own_merges(candidate)
+        return () if own and own[-1].state.request_id in self._started else own
 
     async def _answered_the_change(self, candidate: str, last: MergeState) -> bool:
         """Whether ``last`` settled something about ``candidate``'s own change rather than about the head it met.

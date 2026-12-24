@@ -961,10 +961,17 @@ async def test_a_merge_attempt_is_the_own_one_of_each_commit_it_was_made_for(ope
         carried = tuple(sorted({*commits, "c1"} if "c2" in commits else commits))
         await integrator.record_merge_attempt(MergeAttempt(carried, "c0", request_id=request_id, made_for=commits))
 
-    own = {commit: [merge.request_id for merge in await integrator.own_merges(commit)] for commit in ("c1", "c2", "d1")}
+    own = {
+        commit: [(merge.state.request_id, merge.bundled) for merge in await integrator.own_merges(commit)]
+        for commit in ("c1", "c2", "d1")
+    }
     latest = {commit.commit_id: commit.last_merge.request_id for commit in await integrator.committed()}
 
-    assert own == {"c1": ["m1", "m2", "m3"], "c2": ["m2", "m4", "m5"], "d1": ["m3", "m5"]}
+    assert own == {
+        "c1": [("m1", False), ("m2", True), ("m3", True)],
+        "c2": [("m2", True), ("m4", False), ("m5", True)],
+        "d1": [("m3", True), ("m5", True)],
+    }
     assert latest == {"c1": "m5", "c2": "m5", "d1": "m5"}
 
 
