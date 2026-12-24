@@ -93,23 +93,24 @@ def test_two_recipes_that_differ_in_nothing_name_nothing() -> None:
 
 
 class _Committed:
-    """The integrator's view of committed commits and the records behind them. The latest merge of each commit is its
-    own, and that of a commit ``bundled`` names was a bundle's."""
+    """The integrator's view of committed commits and the records behind them. The latest merge of a commit is its own
+    and no bundle's, where ``own`` gives no other."""
 
     def __init__(
         self,
         commits: tuple[CommittedCommit, ...],
         records: dict[str, TestRecord],
-        bundled: frozenset[str] = frozenset(),
+        own: dict[str, OwnMerge] | None = None,
     ) -> None:
-        self._commits, self._records, self._bundled = commits, records, bundled
+        self._commits, self._records = commits, records
+        latest = {commit.commit_id: commit.last_merge for commit in commits}
+        self._own = {name: OwnMerge(last, bundled=False) for name, last in latest.items() if last} | (own or {})
 
     async def committed(self) -> tuple[CommittedCommit, ...]:
         return self._commits
 
     async def own_merges(self, commit_id: str) -> tuple[OwnMerge, ...]:
-        merges = [commit.last_merge for commit in self._commits if commit.commit_id == commit_id]
-        return tuple(OwnMerge(last, commit_id in self._bundled) for last in merges if last is not None)
+        return (self._own[commit_id],) if commit_id in self._own else ()
 
     async def record(self, request_id: str) -> TestRecord:
         return self._records[request_id]
@@ -245,14 +246,16 @@ async def test_a_merge_test_this_run_started_is_not_offered_again_on_its_head() 
     assert await candidates.offered_on("i0") == ()
 
 
-async def test_a_cut_merge_test_comes_back_though_the_commits_built_on_its_candidate_were_not_stackable() -> None:
-    """Their merge tests carried the candidate, so their answers count towards its cap. Its own test, the only one about
-    it alone, was still running when the run ended."""
+async def test_a_cut_merge_test_is_owed_again_whatever_the_commits_built_on_its_candidate_answered() -> None:
+    """Their merge tests carried the candidate, so what came of them counts towards its cap and stands as its latest
+    merge, on the head its own test was cut on and on a later one. That test alone was about it alone."""
 
-    candidate = replace(_tested("below"), not_stackable=NOT_STACKABLE_ANSWERS)
-    records = {"r-below": _landed("below", Verdict.IMPROVED), "m-below": _merge_test("below", None)}
+    records = {"r-below": _landed("below", Verdict.IMPROVED), "m-own": _merge_test("own", None)}
+    own = {"below": OwnMerge(MergeState(MergeOutcome.PENDING, "i0", "m-own"), bundled=False)}
 
-    assert await Candidates(_Committed((candidate,), records), None).offered_on("i0") == (candidate,)
+    for head in ("i0", "i1"):
+        carried = replace(_tested("below", head, MergeOutcome.NOT_STACKABLE), not_stackable=NOT_STACKABLE_ANSWERS)
+        assert await Candidates(_Committed((carried,), records, own), None).offered_on(head) == (carried,)
 
 
 async def test_a_merge_an_earlier_run_concluded_on_the_head_is_not_offered_there_again() -> None:
@@ -276,7 +279,8 @@ async def test_a_commit_whose_bundle_an_earlier_run_could_not_merge_is_offered_o
         for name, outcome in outcomes.items()
     )
     records = {f"r-{name}": _landed(name, Verdict.IMPROVED) for name in outcomes}
-    candidates = Candidates(_Committed(commits, records, bundled=frozenset(outcomes)), None)
+    own = {commit.commit_id: OwnMerge(commit.last_merge, bundled=True) for commit in commits if commit.last_merge}
+    candidates = Candidates(_Committed(commits, records, own), None)
 
     for head in ("i0", "i1"):
         assert [commit.commit_id for commit in await candidates.offered_on(head)] == list(outcomes)

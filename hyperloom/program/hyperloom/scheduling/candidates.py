@@ -20,20 +20,22 @@ every head costs a test each time. The session's base image is fixed, and
 :func:`~hyperloom.repo.merge.carry` refuses a candidate that moves it, so an image is never one of the
 things a change names here.
 
-One merge attempt comes back on the same head: a merge test an earlier run of the session left with no answer. A run
-that ends takes its merge tests back, and the run that carries the session on finds the head where it was. The
-commit such a test was made for was recorded as tried on that head when the toolbox took the test, so it would wait
-for another merge to move the head, with a gain the session measured once and never landed, or never measured at all.
-The run that finds it offers it once more on that head, unless what its test said is an answer about its own change.
-Once this run has started a merge test of it, it is offered once per head again. A commit the test only carried, since
-the one it was made for is built on it, does not come back for it: its own merge test may have answered on that head,
-and the test made again carries it again. Nor does one whose tests there the infrastructure ended more than
-:data:`MERGE_INFRA_RETRIES` times over the runs of the session, or each run would spend another on the same node.
+An answer an earlier run of the session ended without is still owed: the run that carries the session on offers the
+candidate once more, on whatever head is current, the one it was tried on included. A run that ends takes its merge
+tests back, and the next one finds the head where it was. The commit such a test was made for was recorded as tried on
+that head when the toolbox took the test, so it would wait for another merge to move the head, with a gain the session
+measured once and never landed, or never measured at all. Nothing is owed where what the test said is an answer about
+the candidate's own change, nor once this run has started a merge test of it. A commit the test only carried, since the
+one it was made for is built on it, is owed nothing by it: its own merge test may have answered on that head, and the
+test made again carries it again. Nor is a commit offered on a head where the infrastructure ended more than
+:data:`MERGE_INFRA_RETRIES` of its tests over the runs of the session, or each run would spend another on the same node.
 
-A member of a bundle that did not merge comes back as well, on whatever head is current, where the run that tested the
-bundle ended before the member's own merge test started. What came of a bundle is about its members together, and only
-that run knew that it owed each of them a test. What an earlier run owed comes before the cap below: the answers of a
-bundle, and of a commit built on the candidate, count towards it too.
+A member of a bundle that did not merge is owed an answer too, where the run that tested the bundle ended before the
+member's own merge test started. What came of a bundle is about its members together, and only that run knew that it
+owed each of them a test.
+
+What is owed comes before the cap below and before what came of a commit built on the candidate: that one's merge test
+carries the candidate, so its answer counts towards the candidate's cap and stands as its latest merge.
 
 An answer the rule gate measured is released at most once: a candidate not stackable on
 :data:`NOT_STACKABLE_ANSWERS` integration heads is not offered again, whatever later merges change. A change that
@@ -251,22 +253,20 @@ class Candidates:
         """Whether an earlier run of the session ended before it had the answer about ``candidate`` itself it was to
         get, by the latest merge attempt made for it.
 
-        That is a bundle that did not merge, on any head: its answer is about its members together, and the run owed
-        each of them a merge test of its own. Or it is a merge test on ``head`` that is still ``PENDING`` and no answer
-        about the candidate's own change (:meth:`_answered_the_change`): one taken back before it ended, one that
-        measured and whose merge was never concluded, or one the infrastructure ended, for which the runs of the session
-        share one limit of :data:`MERGE_INFRA_RETRIES` on a head. A merge of the candidate skipped untested is neither:
-        a conflict is the same on the same head.
+        That is a bundle that did not merge: its answer is about its members together, and the run owed each of them a
+        merge test of its own. Or it is a merge test that is still ``PENDING`` and no answer about the candidate's own
+        change (:meth:`_answered_the_change`): one taken back before it ended, one that measured and whose merge was
+        never concluded, or one the infrastructure ended, for which the runs of the session share one limit of
+        :data:`MERGE_INFRA_RETRIES` on ``head``. A merge of the candidate skipped untested is neither: a conflict is the
+        same on the same head.
         """
 
         own = await self._earlier_merges(candidate)
         if not own:
             return False
         last = own[-1].state
-        if own[-1].bundled and last.outcome in FAILED_MERGES:
-            return True
-        if last.outcome is not MergeOutcome.PENDING or last.integration_head != head:
-            return False
+        if last.outcome is not MergeOutcome.PENDING:
+            return own[-1].bundled and last.outcome in FAILED_MERGES
         if await self._answered_the_change(candidate, last):
             return False
         tests = [merge.state.request_id for merge in own if merge.state.integration_head == head]
