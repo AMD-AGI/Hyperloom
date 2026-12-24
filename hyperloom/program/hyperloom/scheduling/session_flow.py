@@ -234,7 +234,7 @@ def load_spec(path) -> dict:
 
 
 def new_state(spec: dict) -> dict:
-    return {"step": 0, "jobs": [], "log": [], "candidate": None, "phases": {}}
+    return {"step": 0, "jobs": [], "log": [], "phases": {}}
 
 
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
