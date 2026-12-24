@@ -141,14 +141,9 @@ def _check_kinds(path: Path, job: str, listed: list[dict]) -> list[dict]:
 
 def _record_name(value: object) -> bool:
     """Nodes and step IDs go into filenames; the driver strips whitespace when it reads a claim's job ID."""
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and value == value.strip()
-        and "/" not in value
-        and "\0" not in value
-        and len(value.encode(UTF8, errors="surrogatepass")) <= NAME_BYTES
-    )
+    if not isinstance(value, str) or len(value.encode(UTF8, errors="surrogatepass")) > NAME_BYTES:
+        return False
+    return bool(value) and value == value.strip() and "/" not in value and "\0" not in value
 
 
 def _check_launches(path: Path, spec: dict) -> None:

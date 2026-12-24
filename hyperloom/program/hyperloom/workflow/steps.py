@@ -32,15 +32,11 @@ These records take no lock. One driver at a time runs a flow, in one thread: the
 
 The job itself runs in a session of its own (``spawn``), so it outlives a killed driver too.
 
-**A launch line that ends with an error before its job began** (it left neither a ``job.log`` nor an ``rc``)
-started nothing: under the driver that ran the line the job is pending again and is launched anew,
-``LAUNCH_TRIES`` times at most (:func:`launch_failed`). A line that ends with an error after its job began (a
-connection that dropped) leaves the job where it runs: it is looked at, as a driver started later looks at every
-job it finds started. That driver runs no launch line again: it looks for the job's ``rc`` until the job's bound,
-so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
-
-**A job stopped at its bound** is booked failed (rc 124) once its processes are gone, whatever ``rc`` it left
-while it stopped; until then it holds its node (:func:`past_bound`).
+**A launch line that ends with an error before its job began** (it left no ``job.log``) started nothing: under
+the driver that ran the line the job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most
+(:func:`launch_failed`). A driver started later runs no launch line again, nor one whose job began: it looks for
+the job's ``rc`` until the job's bound, so a job that died with its launch line is booked only then, unless a
+person writes its ``rc``. A job stopped at its bound is booked once its processes are gone, whatever ``rc`` it left.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
@@ -107,8 +103,7 @@ UTF8 = "utf-8"
 STARTED = "started.json"
 #: How often a job's launch failed, and how often the job handed itself over, in its folder.
 TRIES = "tries.json"
-#: What a launched job printed, in its folder, when its launch line keeps it there: each launch writes it anew. Once
-#: it is there the job has begun, and a launch line that fails after that has started something.
+#: What a launched job printed, in its folder, when its launch line keeps it there: each launch writes it anew.
 JOB_LOG = "job.log"
 #: The count of each node's failed launches in a row, in the nodes' folder.
 FAILURES = "failures.json"
@@ -682,13 +677,10 @@ def look(flow: Flow, job: dict, rec: dict, handle) -> Looked:
     """One look at a started job. What it left when it has ended (its ``rc`` is there, or this look ended it: a
     launch that failed for the last time, a launch that was lost, a job past its bound); ``AGAIN`` when its launch
     failed or it handed itself over, and it is pending again; else ``None``. With the launch record as this look
-    left it (a job stopped at its bound is marked there) and the launch's handle, none for a job pending again.
-
-    A job stopped at its bound is booked by :func:`past_bound` whatever ``rc`` it left: what it wrote while it
-    stopped is not how it ended, and a job whose own process ended while its children still stop holds its node."""
+    left it (a job stopped at its bound is marked there) and the launch's handle, none for a job pending again."""
     spec, p = flow.spec, flow.planner
     jdir = p.job_dir(spec, job)
-    if rec.get("stopping"):
+    if rec.get("stopping"):  # its rc, if any, was written while it stopped: it holds its node until its group is gone
         return past_bound(flow, job, rec, handle, _bound(flow, job))
     if (jdir / "rc").is_file():
         good_launch(flow, rec["node"])
@@ -714,8 +706,8 @@ def _bound(flow: Flow, job: dict) -> float:
 
 
 def _without_rc(flow: Flow, job: dict, launch: Launch) -> Looked:
-    """The rest of a look, for a job that has left no ``rc``: its launch failed before the job began, or was lost,
-    or the job is past its bound; else it runs, or ran where its launch line took it before that line failed."""
+    """The rest of a look, for a job that has left no ``rc``: its launch failed, or was lost, or the job is past
+    its bound; else it runs."""
     rec, handle, code = launch
     jdir = flow.planner.job_dir(flow.spec, job)
     age = time.time() - rec["started_s"]

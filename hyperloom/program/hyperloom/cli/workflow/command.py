@@ -6,8 +6,9 @@
     hyperloom workflow run    FLOW [--poll SECONDS] [--planner P]    run the steps; start it again to carry it on
     hyperloom workflow status FLOW [--json] [--planner P]            how far it is, and what runs now
 
-``FLOW`` is a JSON file that lists steps, each one Hyperloom command (``kinds.py`` says what a step of each kind
-takes and leaves). A session that starts from an enablement's base launch, and is swept after it closed:
+``FLOW`` is a JSON file that lists steps, each one Hyperloom command (``docs/how-to/run-a-flow-of-commands.md``
+says what a step of each kind takes and leaves). A session that starts from an enablement's base launch, and is
+swept after it closed:
 
     {"workdir": "run",
      "nodes": ["here"],

@@ -4,91 +4,21 @@
 """The jobs of a flow that are Hyperloom commands: an enablement or a quantization before a session, the session,
 and its sweep.
 
-A flow of fixed steps names this module as its job (``"job": "hyperloom.cli.workflow.kinds"``, ``fixed.py``), and a
-step's ``kind`` is ``enablement``, ``quantize``, ``session`` or ``sweep``. Each is one Hyperloom command, run as
-that command and not imported, so a step is what a person would type:
+A flow of fixed steps runs this module as its job (``fixed.py``), with a step's ``kind`` one of :data:`KINDS`. Each
+kind runs its Hyperloom command as a command, not imported, so a step is what a person would type:
 
-    python -m hyperloom.cli.workflow.kinds enablement --config C --out DIR
-    python -m hyperloom.cli.workflow.kinds quantize   --config C --out DIR
-    python -m hyperloom.cli.workflow.kinds session    --config C --out DIR
-    python -m hyperloom.cli.workflow.kinds sweep      --config C --out DIR
+    python -m hyperloom.cli.workflow.kinds KIND --config C --out DIR
 
-The job leaves ``result.json`` in its folder ``DIR`` and ends with the command's own exit code. The step that
-follows reads what it needs from a path the config named, or from the folder of the step it ``needs``, so a flow
-can be written before any of its steps has run; a step that needs a failed one does not start.
+The job leaves ``result.json`` in ``DIR`` and ends with the command's own exit code. The keys each kind's config
+takes are :data:`CONFIGS`, checked (:func:`check`) when the flow is loaded and again when the job runs on its own.
+What each key means, what each kind leaves and its exit codes are in ``docs/how-to/run-a-flow-of-commands.md``.
 
-**A config is checked before any step of its flow starts** (``check``): a kind this job does not know, a key its
-kind does not take or of another type than the tables below give, and a key it cannot do without are refused when
-the flow is loaded, and again when the job is run on its own.
-
-**A stop waits for the command.** A step stopped at its time limit is sent SIGTERM, its command among it: the job
-waits for the command to end in its own way and ends with the command's code.
-
-**An enablement's config** is a JSON object:
-
-| Key | What it is |
-| --- | --- |
-| ``argv`` | the arguments of ``hyperloom enablement``, without ``--out`` |
-| ``enablement_out`` | the directory the command is given as ``--out``; ``DIR/enablement`` when not named |
-
-It leaves ``status`` (``enabled``, or why not), ``enabled``, the verdict as the command wrote it,
-``reference_script`` (the base launch record a session takes as ``--reference-script``, when the combo is
-enabled), what was left in place in the environment, and ``rebuild`` (the script that puts it back after a
-container restart, when there is one). Exit codes: 0 enabled, 1 not enabled or the machine cannot run it, 2
-usage, 3 another run holds the directory.
-
-**A quantization's config:**
-
-| Key | What it is |
-| --- | --- |
-| ``prompt`` | the request, in plain words |
-| ``workspace`` | where the command writes its runs |
-| ``quark_root`` | the AMD Quark checkout; ``QUARK_ROOT`` of the environment when not named |
-| ``acceptable_eval_gap``, ``max_requantize_attempts`` | the command's options of those names |
-| ``model_link`` | a path at which the job leaves a link to the quantized model, for the next step's ``--model`` |
-| ``allow_partial`` | false makes a partial result fail the job; true, the default, lets the flow go on |
-
-It leaves ``status`` (the command's: ``success``, ``partial`` or ``failed``), ``quantized_model_dir``,
-``run_dir`` and the command's assessment. The command answers on its output, as one JSON object; the job keeps
-that output as ``quantize.json`` beside its result. Exit codes: 0 a model was written (``status`` says whether its
-audit was complete), 1 failed, 2 usage.
-
-**Neither job is carried on.** A cut enablement or quantization starts over when its job is launched again: both
-commands begin a new run each time. A killed enablement leaves its lock, ``enablement.lock`` in its
-``enablement_out``: once its process is gone, that file is deleted by hand, or the next launch is refused as held
-(3). An enablement may install into the environment it runs in, so the session after it runs there, or after the
-rebuild.
-
-**A session's config:**
-
-| Key | What it is |
-| --- | --- |
-| ``argv`` | the arguments of ``hyperloom run``, without ``--resume`` and ``--launch-info-file`` |
-
-It leaves ``session_dir``, ``status`` (the stop reason the session's report gives) and what FINAL chose
-(``final``). Its exit code is the command's: 0 the session ran its course, 1 it failed or was stopped, 2 usage, 3
-another process holds it. **A session is carried on:** the step keeps the command's launch record in its folder,
-and a step launched again continues the session that record names (``hyperloom run --resume``) and starts no
-second one. The session keeps its own settings, so a step launched again gives
-none of them; it does give again the switches of its ``argv`` that hold for one run of the command and that no
-session keeps (``--degraded-kb``, ``--apply-gpu-power-settings``, ``-v``), each by its full name. The command
-itself takes such a name cut short (``--degraded``); a step could not give that again, so a config that cuts one
-short is refused with the flow, before any session exists.
-
-**A sweep's config:**
-
-| Key | What it is |
-| --- | --- |
-| ``session_dir`` | the closed session to sweep; without it, the one the step it needs left |
-| ``concs`` | the concurrencies, in place of those the session's recipe publishes |
-
-It leaves ``session_dir``, ``status`` and ``summary``, the sweep's summary file. The status is the summary's own
-(``succeeded``, ``partial``, ``skipped``, ``failed``, ``cancelled``); ``not swept`` when the command wrote no
-summary. The command ends with 0 for a sweep that settled, one that measured nothing among them.
-
-**What a step reads of its command's files is what this run of the command wrote:** an enablement's verdict and a
-sweep's summary stay in their folder from one run to the next, and one left by an earlier run says nothing of this
-one.
+- **A stop waits for the command:** the job ends with the command's code once the command has ended.
+- **A step reads only what this run of its command wrote:** an enablement's verdict and a sweep's summary stay in
+  their folder from one run to the next.
+- **A session is carried on:** the step keeps the command's launch record (:data:`LAUNCH_INFO`), and a step launched
+  again resumes that session, giving again only the switches of its ``argv`` that hold for one run
+  (:data:`PER_RUN_SWITCHES`). An enablement or a quantization starts over.
 """
 
 from __future__ import annotations
