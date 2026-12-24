@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.model_sessions import ModelSessions
     from hyperloom.specialist.tools import WorktreeFor
     from hyperloom.toolbox.mcp_tools import SpecialistToolOptions
+    from hyperloom.session.other_nodes import NodePlaces
     from hyperloom.toolbox.option_reviews import OptionReviews
     from hyperloom.toolbox.toolbox import RealToolbox
     from hyperloom.toolbox.acceptance import AcceptanceSetup
@@ -493,6 +494,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(setup, lambda branch: built.worktrees(branch))
+    sandboxes, places = other_node_sandboxes(host, setup, toolbox, sandboxes)
     isolation = launch_isolation()
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
@@ -525,7 +527,38 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         isolation,
         built.dossier_pass,
         leases,
+        places,
     )
+
+
+def other_node_sandboxes(
+    host: MeasurementHost, setup: PeerSetup, toolbox: RealToolbox, sandboxes: BranchSandboxes
+) -> tuple[BranchSandboxes, NodePlaces | None]:
+    """``sandboxes`` with the agent of a branch placed on one of this leg's other nodes run there, and what answers
+    where the next agent's branch can start and ends what a branch has on a node; ``sandboxes`` as given, and
+    ``None``, for a leg on one node (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes).
+    Raises :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
+
+    from hyperloom.measure.points import CANONICAL_FILE
+    from hyperloom.session.other_nodes import LegSession, NodePlaces, OtherNodesRefused, bench_reads, join_other_nodes
+    from hyperloom.specialist.agent_sessions import SANDBOX_DIR, NodeAgentSandboxes
+    from hyperloom.specialist.model_sessions import SESSION_DIR
+
+    layout = setup.layout
+    rendered = layout.toolbox / CANONICAL_DIR / CANONICAL_FILE
+    reads = partial(bench_reads, rendered, layout.toolbox, attempt_timeout_sec(setup.workload))
+    leg = LegSession(layout.root, layout.toolbox, setup.workload, host.image.digest, reads if setup.agents else tuple)
+    try:
+        others = join_other_nodes(leg, toolbox)
+    except OtherNodesRefused as error:
+        raise PeersUnavailable(str(error)) from error
+    if others is None:
+        return sandboxes, None
+    agents = NodeAgentSandboxes(
+        sandboxes.agents, others.lines, on_gone=others.places.leave_out, client_env=others.client_env
+    )
+    places = NodePlaces(others.places, agents.handle, lambda b: layout.branch_dir(b) / SESSION_DIR / SANDBOX_DIR)
+    return replace(sandboxes, agents=agents), places
 
 
 def _option_reviews(base: BaseLaunch, toolbox: RealToolbox, directory: Path) -> OptionReviews | None:

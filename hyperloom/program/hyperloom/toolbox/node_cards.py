@@ -127,6 +127,12 @@ class NodeCards:
             self._left_out[node] = why
         logger.warning("no branch is placed on %s from now on: %s", node, why)
 
+    def nodes(self) -> tuple[str, ...]:
+        """The nodes a branch may still be placed on, in the order they were given."""
+
+        with self._guard:
+            return tuple(node for node in self._pools if node not in self._left_out)
+
     def free(self, node: str) -> tuple[int, ...]:
         """The cards of ``node`` no branch holds.
 
