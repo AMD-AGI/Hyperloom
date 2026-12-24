@@ -614,6 +614,9 @@ extension does not load, and packaging is pure Python.
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+A node is known by `NODE_NAME`, or by the hostname when that is not set, and a container has a hostname of its own: a
+resume in a new container on the same machine measures again too. To keep the baseline there, give the first run and
+the resume the same `NODE_NAME`, or the containers the same hostname.
 The session's deadline does not cut these tests, as it does not cut FINAL: where they leave EXPLORE no time, the
 resume goes on to FINAL. A leg that is told its time (`HYPERLOOM_LEG_UNTIL`) and has too little of it for them starts
 none of them and exits 1: its `error` says how many minutes a leg needs, and the session can still be resumed.

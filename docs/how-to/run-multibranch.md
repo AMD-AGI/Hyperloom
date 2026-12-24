@@ -736,6 +736,11 @@ of its validation that had ended, which `MB-final/` holds.
   a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
   where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
   session over (see [A session across several legs](#a-session-across-several-legs)).
+- **Node:** on another node than the one that measured the baseline, a session on this machine's cards measures its
+  root and its integration head again before anything else, which takes GPU time. A node is known by `NODE_NAME`, or
+  by the hostname when that is not set. A container has a hostname of its own, so a resume in a new container on the
+  same machine counts as another node. To keep the baseline there, give the session's first run and its resume the
+  same `NODE_NAME`, or the containers the same hostname.
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
