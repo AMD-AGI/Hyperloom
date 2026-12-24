@@ -24,11 +24,11 @@ from hyperloom.session.local_peers import leg_session
 from hyperloom.session.nodes import NODES_ENV
 from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
 from hyperloom.sandbox.socket import SandboxGone
+from hyperloom.session.node_places import END_GRACE_SECONDS, NodePlaces
 from hyperloom.session.other_nodes import (
     NODES_DIR,
     NODES_RECORD,
     LegSession,
-    NodePlaces,
     agents_on_nodes,
     bench_reads,
     branch_needs,
@@ -291,7 +291,7 @@ async def test_a_node_where_a_branch_could_not_be_ended_is_left_out_and_the_sche
 
 def test_the_scheduler_waits_long_enough_for_a_node_that_answers_no_call_to_be_left_out() -> None:
     """Cut before that, the end would be asked of a node that is still in the account and takes the next branch."""
-    assert NODE_KILL_TRIES * (other_nodes.END_GRACE_SECONDS + CALL_SECONDS) < SPECIALIST_CALL_SECONDS
+    assert NODE_KILL_TRIES * (END_GRACE_SECONDS + CALL_SECONDS) < SPECIALIST_CALL_SECONDS
 
 
 async def test_a_branch_on_a_node_this_leg_was_not_given_is_not_known_to_have_ended(tmp_path: Path) -> None:

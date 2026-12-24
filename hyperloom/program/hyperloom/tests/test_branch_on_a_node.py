@@ -30,7 +30,7 @@ from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom.sandbox.launch_line import NodeUnreached, held_on_node
-from hyperloom.session.other_nodes import NodePlaces
+from hyperloom.session.node_places import NodePlaces
 from hyperloom.specialist import autonomous_session
 from hyperloom.specialist.agent_onboarding import AgentSandbox, OnboardingSetup
 from hyperloom.specialist.agent_session import BranchPlace

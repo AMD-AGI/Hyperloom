@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.dev_sandbox import DevLeases
     from hyperloom.specialist.dossier_pass import DossierPass
     from hyperloom.specialist.map_session import MapCalls
-    from hyperloom.session.other_nodes import NodePlaces
+    from hyperloom.session.node_places import NodePlaces
     from hyperloom.toolbox.toolbox import RealToolbox
 
 
