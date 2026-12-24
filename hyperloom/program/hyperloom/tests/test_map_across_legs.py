@@ -3,10 +3,11 @@
 
 """A map a mapping branch's dossier pass made outlives the leg that made it.
 
-A session in legs whose map a mapping branch makes: two component agents, no map given, the options' defaults for the
-pass (90 minutes) and a share (63). A leg that holds the pass and not a share after it leaves the map to the next
-leg, which hands it out with no second pass; and a review of that map decided between two legs is the one the next
-leg reads. Each case runs on the session stage (:mod:`hyperloom.tests.test_skeleton`).
+A session in legs whose map a mapping branch makes: two component agents and no map given. A leg that holds the pass
+and not a share after it leaves the map to the next leg, which hands it out with no second pass; and a review of that
+map decided between two legs is the one the next leg reads, whenever the leg before was killed. Each case runs on the
+session stage (:mod:`hyperloom.tests.test_skeleton`), with a pass and a share shorter than the options' defaults: the
+stage polls through every minute.
 """
 
 from __future__ import annotations
@@ -14,13 +15,16 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import math
+import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
-from hyperloom.scheduling import lifecycle, review
+from hyperloom.scheduling import lifecycle, made_map, review
 from hyperloom.scheduling.agent_plans import DOSSIER_KEPT, DOSSIER_STARTED, GENERATED_MAP, SHARES_TOO_LATE
 from hyperloom.scheduling.resumption import resumable_run
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
@@ -33,6 +37,7 @@ from hyperloom.tests.test_skeleton import (
     SETTINGS,
     DossierOutcome,
     DossierStart,
+    _as_another_pod,
     _decisions,
     _origins,
     _pass_wrote,
@@ -40,17 +45,18 @@ from hyperloom.tests.test_skeleton import (
     _stage,
     _two_component_agents,
 )
+from hyperloom.workflow import steps
 
 AGENTS = ("/agents/component", "/agents/component")
 PLANS = ("/shares/share-1.json", "/shares/share-2.json")
 MINUTE = 60.0
-#: A leg that holds the 90 minutes of the pass and, after it, less than the 63 of a share; and one that holds both.
-SHORT_LEG, LONG_LEG = 150.0, 190.0
-#: A leg whose EXPLORE ends before the pass's 90 minutes do: the pass is given a little less than its allowance.
-CUT_LEG = 90.0
-PASS_MINUTES = 90.0
+PASS_MINUTES, SHARE_MINUTES = 20.0, 20.0
+#: A leg that holds the pass and, after it, less than a share; and one that holds both.
+SHORT_LEG, LONG_LEG = 55.0, 80.0
+#: A leg whose EXPLORE ends before the pass's minutes do: the pass is given a little less than its allowance.
+CUT_LEG = 20.0
 #: How long the stand-in pass takes to set its map; given less, it is stopped at its deadline with none.
-PASS_NEEDS = 89.5
+PASS_NEEDS = 19.5
 NO_MAP = "it set no map by its deadline and was stopped"
 HANDED_OVER = 75
 
@@ -98,7 +104,7 @@ class Session:
             agents=AGENTS,
             review_gate=review_on,
             max_hours=24.0,
-            agent_share_minutes=63.0,
+            agent_share_minutes=SHARE_MINUTES,
             agent_dossier_minutes=pass_minutes,
         )
         self.stage.judge = ScriptedCompletion([])
@@ -106,6 +112,34 @@ class Session:
         self._legs = 0
         self.dossiers: list[Path | None] = []
         self.now = 0.0
+
+    async def leg_kept_at_every_change(self, keep: Path, minutes: float = LONG_LEG) -> tuple[Leg, list[Path]]:
+        """Run a leg of ``minutes``, and keep under ``keep`` the session's directory as a kill would leave it before each write
+        of the made map's record, of the review, and, from the first of those on, of the flow's record."""
+
+        kept: list[Path] = []
+
+        def keeping(write: Callable[..., None], begins: bool) -> Callable[..., None]:
+            def kept_first(path: Path, *args: object, **how: object) -> None:
+                if kept or begins:
+                    kept.append(keep / f"{len(kept)}-{path.name}")
+                    shutil.copytree(self.stage.layout.root, kept[-1], symlinks=True)
+                write(path, *args, **how)
+
+            return kept_first
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(made_map, "write_shared_text", keeping(made_map.write_shared_text, begins=True))
+            patch.setattr(review, "write_shared_text", keeping(review.write_shared_text, begins=True))
+            patch.setattr(steps, "write_shared_bytes", keeping(steps.write_shared_bytes, begins=False))
+            return await self.leg(minutes), kept
+
+    def killed_at(self, kept: Path) -> None:
+        """Put the session's directory back as ``kept`` has it, its processes gone with their pod."""
+
+        shutil.rmtree(self.stage.layout.root)
+        shutil.copytree(kept, self.stage.layout.root, symlinks=True)
+        _as_another_pod(self.stage.layout.pids)
 
     async def leg(self, minutes: float, pass_needs: float = PASS_NEEDS) -> Leg:
         """Run the session's next leg, of ``minutes``, with a dossier pass that sets its map after ``pass_needs``
@@ -151,7 +185,7 @@ async def test_a_leg_that_holds_a_share_and_not_the_pass_hands_out_the_map_the_l
     first = await session.leg(SHORT_LEG)
 
     assert (first.exit_code, first.passes, first.shares) == (HANDED_OVER, 1, ())
-    assert first.mapped.count(SHARES_TOO_LATE) == 1  # the pass took its 90 minutes, and a share has 35 left of 63
+    assert first.mapped.count(SHARES_TOO_LATE) == 1  # the pass took its minutes, and a share has too few left
 
     second = await session.leg(SHORT_LEG)
 
@@ -174,7 +208,7 @@ async def test_a_pass_the_leg_cut_before_it_set_a_map_is_run_again_by_the_next_l
 
     first = await session.leg(CUT_LEG)
 
-    # EXPLORE ends with the leg, before the pass's 90 minutes: it is stopped with no map, and no share fits.
+    # EXPLORE ends with the leg, before the pass's minutes do: it is stopped with no map, and no share fits.
     assert (first.exit_code, first.passes, first.shares) == (HANDED_OVER, 1, ())
     assert first.mapped.count(SHARES_TOO_LATE) == 1
 
@@ -189,7 +223,7 @@ async def test_a_pass_the_leg_cut_after_it_set_its_map_is_kept_like_any_other(
 ) -> None:
     session = Session(tmp_path, monkeypatch, review_on=False)
 
-    first = await session.leg(CUT_LEG, pass_needs=80.0)
+    first = await session.leg(CUT_LEG, pass_needs=10.0)
 
     assert (first.exit_code, first.passes, first.shares) == (HANDED_OVER, 1, ())
 
@@ -291,3 +325,117 @@ async def test_a_generated_map_a_person_edited_and_approved_between_two_legs_is_
     assert second.reviews == (REVIEW_APPROVED,) and len(second.shares) == 2
     assert session.split == [["m-gemm"]] and _directions(map_file) == ["m-gemm"], "the map as the person left it"
     assert review.load(session.review)["changed"] == [str(map_file)]
+
+
+async def test_a_map_edited_while_its_review_was_pending_is_shown_as_it_is_and_still_named_as_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=True)
+    await session.leg(LONG_LEG)
+    _write_map(session.files[0], "m-moe")
+
+    second = await session.leg(LONG_LEG)
+
+    assert second.passes == 0 and second.reviews == (REVIEW_REQUESTED,)
+    page = (session.review / review.REVIEW_PAGE).read_text()
+    assert "m-moe" in page and "m-attn" not in page
+    assert review.decide(session.review, True, "reviewer", "as edited", session.now) == []
+
+    third = await session.leg(LONG_LEG)
+
+    assert third.reviews == (REVIEW_APPROVED,) and session.split == [["m-moe"]]
+    assert review.load(session.review)["changed"] == [str(session.files[0])]
+
+
+async def test_a_leg_killed_at_any_change_of_the_map_and_its_review_loses_neither(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=True)
+    _first, kept = await session.leg_kept_at_every_change(tmp_path / "kept")
+    names = [cut.name.partition("-")[2] for cut in kept]
+    assert names[:3] == [made_map.PASS, review.REVIEW_PAGE, review.REVIEW_FILE] and len(names) > 3, names
+
+    for cut in kept:
+        session.killed_at(cut)
+        _write_map(session.files[0], "m-attn")
+        asked = review.load(session.review)
+        if asked is not None:
+            _write_map(session.files[0], "m-moe")
+            assert review.decide(session.review, True, "reviewer", "as edited", session.now) == []
+        session.split.clear()
+
+        after = await session.leg(LONG_LEG)
+
+        assert after.passes == (1 if cut is kept[0] else 0), f"{cut.name}: a pass that ended is not run again"
+        if asked is None:
+            assert (after.reviews, session.split) == ((REVIEW_REQUESTED,), []), cut.name
+        else:
+            assert (after.reviews, session.split) == ((REVIEW_APPROVED,), [["m-moe"]]), cut.name
+
+
+async def test_a_leg_killed_at_any_change_after_the_decision_opens_its_shares_on_the_approved_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=True)
+    await session.leg(LONG_LEG)
+    _write_map(session.files[0], "m-moe")
+    assert review.decide(session.review, True, "reviewer", "as edited", session.now) == []
+
+    _second, kept = await session.leg_kept_at_every_change(tmp_path / "kept")
+    names = [cut.name.partition("-")[2] for cut in kept]
+    assert names[:2] == [review.REVIEW_FILE, made_map.PASS] and len(names) > 2, names
+
+    for cut in kept:
+        session.killed_at(cut)
+        session.split.clear()
+
+        after = await session.leg(LONG_LEG)
+
+        # Killed before the record says the map was handed out, the leg hands it out; after it, its branch maps again.
+        assert after.passes == (0 if cut in kept[:2] else 1), cut.name
+        assert (after.reviews, session.split) == ((REVIEW_APPROVED,), [["m-moe"]]), cut.name
+        assert review.load(session.review)["by"] == "reviewer", cut.name
+
+
+async def test_a_mapping_branch_restarted_after_its_pass_ended_hands_out_that_pass_s_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=False)
+    split, crashed = lifecycle.agent_plans, []
+
+    async def crashes_once(*given: object) -> tuple[str, ...]:
+        if not crashed:
+            crashed.append(given)
+            raise RuntimeError("the split crashed")
+        return await split(*given)
+
+    monkeypatch.setattr(lifecycle, "agent_plans", crashes_once)
+
+    first = await session.leg(LONG_LEG)
+
+    assert crashed and first.passes == 1 and first.mapped.count(DOSSIER_KEPT) == 1
+    assert session.split == [["m-attn"]] and len(first.shares) == 2
+
+
+async def test_a_session_that_is_told_no_time_and_was_killed_hands_out_the_map_its_pass_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=False)
+    session.stage.settings = replace(session.stage.settings, max_hours=3.0)
+    whole, kept = await session.leg_kept_at_every_change(tmp_path / "kept", math.inf)
+    assert (whole.exit_code, whole.passes, len(whole.shares)) == (0, 1, 2)
+
+    session.killed_at(kept[1])  # its pass is on record, and that its shares were asked is not
+    after = await session.leg(math.inf)
+
+    assert (after.exit_code, after.passes) == (0, 0) and after.mapped.count(DOSSIER_KEPT) == 1
+    assert len(after.shares) >= 2
+
+
+async def test_a_session_with_no_mapping_branch_keeps_no_record_of_a_pass(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+
+    outcome = await stage.run()
+
+    assert outcome.exit_code == 0 and stage.sessions.maps is None
+    assert not (stage.layout.agent_plans / made_map.WARM_DIR).exists()
