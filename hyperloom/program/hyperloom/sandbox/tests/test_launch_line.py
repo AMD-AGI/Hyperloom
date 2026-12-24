@@ -4,6 +4,7 @@
 """A node's sandbox against launch lines that run on this host: one that starts from an empty environment, as a line
 that crosses to another machine does, and ones that never reach a node."""
 
+import json
 import base64
 import os
 import re
@@ -444,6 +445,8 @@ PLAIN = (
     "mailto:user@host.example",
     "sha256:" + "0a" * 32,
     '{"max_tokens": 5, "eos_token": "</s>", "contact": "user@host.example"}',
+    '{"stop_token": ["<|eot_id|>", "[SEP]"], "image_token": "<image>", "pad_token": "!", "token": null}',
+    '{"eot_token": {"content": "<|eot_id|>", "lstrip": false}}',
     '{"time_to_first_token": 0.2, "password": null, "api_key": "", "author": "a team", "key": "a name"}',
     "localhost,127.0.0.1,.example",
 )
@@ -463,6 +466,14 @@ def test_a_client_is_not_given_a_text_that_says_a_credential_and_keeps_its_paths
 
     assert client_environment({"SERVE_WITH": said, "PATH": path}) == {"PATH": path}
     assert not held_on_node("SERVE_WITH", said)
+
+
+@pytest.mark.parametrize("key", ["access_token", "auth_token", "bot_token", "refresh_token", "api_token", "stop_token"])
+def test_a_token_in_a_document_is_a_credential_unless_it_reads_as_a_tokenizer_s_own(key):
+    """The key alone cannot tell: a bot's token and a stop token are named alike."""
+    for value in (FAKE, [FAKE], ["</s>", FAKE], {"value": FAKE}, {"content": FAKE}, f"<s>{FAKE}"):
+        assert held_on_node("SETTING", json.dumps({"serving": {key: value}})), value
+    assert held_on_node("SETTING", '{"password": "<abc>"}'), "only a token is written so"
 
 
 #: A line whose client hands its own environment on to what it starts on the node, as a scheduler's step does unless

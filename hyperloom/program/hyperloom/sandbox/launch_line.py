@@ -127,8 +127,8 @@ _SETTING_RE = re.compile(r"[A-Za-z_][\w.-]*=\S*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
 _TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|(?:bearer|basic|token)\s+\S+\s*$|-----BEGIN )")
 _BASIC_RE = re.compile(r"(?i)\s*basic\s+(\S+)\s*")
-#: The key of a tokenizer's special token, which is named as a credential's is and holds none.
-_SPECIAL_TOKEN_RE = re.compile(r"(?i)(?:^|[_-])(?:[bes]os|cls|mask|pad|sep|unk)_?token$")
+#: A special token as a tokenizer writes one, ``<|eot_id|>``, ``</s>``, ``[SEP]`` or a mark or two: no secret is one.
+_SPECIAL_TOKEN_RE = re.compile(r"(?s)<.+>|\[.+\]|.{0,3}")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
@@ -174,9 +174,21 @@ def _keeps_secret(document: object) -> bool:
         return any(map(_keeps_secret, document))
     if not isinstance(document, dict):
         return False
-    named = (key for key, value in document.items() if value and isinstance(value, (str, list, dict)))
-    return any(is_secret_key(key) and not _SPECIAL_TOKEN_RE.search(key) for key in named) or any(
+    named = (item for item in document.items() if item[1] and isinstance(item[1], (str, list, dict)))
+    return any(is_secret_key(key) and not _is_special_token(key, value) for key, value in named) or any(
         map(_keeps_secret, document.values())
+    )
+
+
+def _is_special_token(key: str, value: object) -> bool:
+    """Whether ``value``, kept under ``key``, is a tokenizer's special token or a list of them. A model's configuration
+    names them as credentials are named (``stop_token``, ``image_token``), so the value says which it is."""
+
+    if isinstance(value, dict):
+        value = value.get("content")  # how a tokenizer's configuration writes a token with its settings
+    texts = value if isinstance(value, list) else [value]
+    return key.lower().endswith("token") and all(
+        isinstance(text, str) and _SPECIAL_TOKEN_RE.fullmatch(text) for text in texts
     )
 
 
