@@ -16,6 +16,7 @@ import pytest
 
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.contracts.blackboard.vocab import LeaseKind
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.contracts.toolbox import LeaseCharge
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.session import other_nodes
@@ -39,7 +40,7 @@ from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom.toolbox.node_check import NodeRequest
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.peers import PeersUnavailable
-from hyperloom.tests.test_skeleton import _stage
+from hyperloom.tests.test_skeleton import SETTINGS, _stage
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.tests import test_branch_leases
 from hyperloom.toolbox.tests.test_branch_leases import Make
@@ -185,6 +186,25 @@ async def test_a_session_hands_its_leg_s_places_to_the_scheduler_and_the_home_no
 
     assert isinstance(alone._session()._context.places, HomeOnly)
     assert given._session()._context.places is places
+
+
+async def test_a_session_on_one_node_starts_its_agent_and_its_specialists_at_home_and_no_record_names_a_node(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",))
+
+    await stage.run()
+
+    roster = json.loads(stage.layout.roster.read_text())["entries"]
+    assert {"agent", "first_batch"} <= {entry["origin"] for entry in roster}, "an agent's branch and specialists'"
+    assert set(stage.sessions.nodes.values()) == {HOME}
+    decisions = [json.loads(line) for line in stage.layout.decisions.read_text().splitlines()]
+    assert not any("node" in row for row in (*roster, *(row["detail"] for row in decisions)))
+    assert '"node"' not in stage.layout.judge.read_text(), "the judge is shown none"
+    for record in (stage.layout.manifest, stage.layout.report):
+        assert "nodes" not in json.loads(record.read_text())["agent_isolation"]
+    assert not (stage.layout.toolbox / NODES_DIR).exists()
 
 
 #: A node's launch line on this host, and one that reaches no node.
