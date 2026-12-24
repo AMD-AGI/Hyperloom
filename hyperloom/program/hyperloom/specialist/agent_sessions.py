@@ -171,16 +171,16 @@ class NodeAgentSandboxes:
     on_gone: Callable[[str, str], None] | None = None
     client_env: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     _handles: dict[str, LaunchLineSandbox] = field(default_factory=dict, init=False)
-    _placed: dict[Path, str] = field(default_factory=dict, init=False)
+    _placed: set[Path] = field(default_factory=set, init=False)
 
     def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
         """Raises :class:`~hyperloom.sandbox.SandboxGone` when ``lease`` names a node this leg was not given."""
 
         if not isinstance(lease, NodeBranchLease):
-            self._placed.pop(place.workspace, None)
+            self._placed.discard(place.workspace)
             return self.home.sandbox(branch, place, source, lease)
         handle = self.handle(lease.node)
-        self._placed[place.workspace] = lease.node
+        self._placed.add(place.workspace)
         return RemoteAgentSandbox(
             handle,
             place.workspace / SANDBOX_DIR,
@@ -200,10 +200,8 @@ class NodeAgentSandboxes:
         if node not in self.lines:
             raise SandboxGone(f"{node} is no node this session was given")
         if node not in self._handles:
-            kept = tuple(self.client_env.get(node, ()))
-            self._handles[node] = LaunchLineSandbox(
-                node, tuple(self.lines[node]), on_gone=self.on_gone, client_env=kept
-            )
+            kept = self.client_env.get(node, ())
+            self._handles[node] = LaunchLineSandbox(node, self.lines[node], on_gone=self.on_gone, client_env=kept)
         return self._handles[node]
 
     def claude_config(self, place: BranchPlace) -> Path:

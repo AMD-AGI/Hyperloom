@@ -360,12 +360,12 @@ class SpecialistRuntime:
                 await state.session.run()
                 return
             except SessionFinished as error:
-                unstopped = await self._unstopped(state, state.session)
+                unstopped = await self._unstopped(state)
                 state.gave_up, state.finished = True, str(error)
                 await _notice(state, f"{error}; it is not restarted{unstopped}")
                 return
             except SessionIdle as error:
-                unstopped = await self._unstopped(state, state.session)
+                unstopped = await self._unstopped(state)
                 logger.info("the specialist of %s found nothing to test: %s", state.name, error)
                 idle = 0 if error.tested else idle + 1
                 if idle < MAX_IDLE_SESSIONS and not unstopped:
@@ -378,7 +378,7 @@ class SpecialistRuntime:
                 return
             except Exception as error:
                 logger.exception("the specialist of %s crashed", state.name)
-                unstopped = await self._unstopped(state, state.session)
+                unstopped = await self._unstopped(state)
                 state.crashes += 1
                 state.lost += isinstance(error, SessionCrashed) and error.lost
                 why = restarts.give_up(error, self._pacing.clock())
@@ -389,9 +389,9 @@ class SpecialistRuntime:
                 await _notice(state, f"the specialist {why or _UNSTOPPED} ({error!r}); it is not restarted{unstopped}")
                 return
 
-    async def _unstopped(self, state: _Branch, session: Session) -> str:
-        """Stop the branch's ``session``, whose run ended or which could not be made ready, and let go of it; ``""``
-        once it is stopped, else what the notice of its end says of a stop that failed.
+    async def _unstopped(self, state: _Branch) -> str:
+        """Stop the branch's session, whose run ended or which could not be made ready, and let go of it; ``""``
+        once none is left, else what the notice of its end says of a stop that failed.
 
         A stop that failed is no stop: what the session ran is not known to have ended, as on a node whose launch
         line no longer answers. The caller then starts no session beside it and gives the specialist up, so that the
@@ -399,7 +399,8 @@ class SpecialistRuntime:
         anything the branch holds is given back."""
 
         try:
-            await session.stop()
+            if state.session is not None:
+                await state.session.stop()
         except Exception as error:
             logger.exception("the session of %s could not be stopped", state.name)
             return f"; its session's stop failed ({error})"
@@ -433,7 +434,7 @@ class SpecialistRuntime:
             logger.exception("the preflight of %s failed", state.name)
         else:
             return True
-        unstopped = await self._unstopped(state, session)
+        unstopped = await self._unstopped(state)
         state.gave_up, state.unready = True, why
         state.failed_in_sandbox = in_sandbox
         await _notice(state, f"the specialist's preflight failed ({why}); it is not started{unstopped}")
@@ -461,7 +462,7 @@ class SpecialistRuntime:
             supervisor.cancel()
             renewal.cancel()
             await asyncio.gather(supervisor, renewal, return_exceptions=True)
-            unstopped = "" if state.session is None else await self._unstopped(state, state.session)
+            unstopped = await self._unstopped(state)
             await _notice(state, f"judging this branch failed ({error!r}); its specialist is stopped{unstopped}")
 
     async def _renew(self, state: _Branch) -> None:

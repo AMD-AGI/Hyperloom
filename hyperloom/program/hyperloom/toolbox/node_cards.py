@@ -29,9 +29,8 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from hyperloom.sandbox.gpu_pool import GpuPool
-from hyperloom.sandbox.socket import SandboxUnavailable
 
-__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards", "NodeLeftOut"]
+__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards"]
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +38,6 @@ logger = logging.getLogger(__name__)
 HOME = ""
 #: How long an answer is counted against its node while no lease has been taken for it: a branch's start limit.
 PLACE_HOLD_SEC = 300.0
-
-
-class NodeLeftOut(SandboxUnavailable):
-    """A node was left out of the session: it takes no branch, however long a lease waits for its cards."""
 
 
 class NodeCards:
@@ -60,10 +55,6 @@ class NodeCards:
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        if cards_per_agent < 1:
-            raise ValueError(f"an agent's lease takes at least one card, not {cards_per_agent}")
-        if HOME in nodes:
-            raise ValueError("the home node's cards are the toolbox's, not another node's")
         self._pools = {name: GpuPool(cards) for name, cards in nodes.items()}
         self._cards = cards_per_agent
         self._home_fits = home_fits
@@ -91,8 +82,7 @@ class NodeCards:
         """Take ``cards`` cards of ``node`` for a branch placed there; the cards, as the node numbers them.
 
         Raises:
-            ValueError: When ``node`` is not a node of the account.
-            NodeLeftOut: When the node was left out: no wait will give its cards.
+            ValueError: When ``node`` is not a node of the account, or was left out: no wait will give its cards.
             SandboxUnavailable: When the node has not that many cards free.
         """
 
@@ -100,7 +90,7 @@ class NodeCards:
             pool = self._pool(node)
             self._forget_note(node)
             if node in self._left_out:
-                raise NodeLeftOut(f"{node} was left out of the session: {self._left_out[node]}")
+                raise ValueError(f"{node} was left out of the session: {self._left_out[node]}")
             return pool.acquire(cards, 0)
 
     def taken_at_home(self) -> None:
@@ -133,12 +123,6 @@ class NodeCards:
                 return
             self._left_out[node] = why
         logger.warning("no branch is placed on %s from now on: %s", node, why)
-
-    def nodes(self) -> tuple[str, ...]:
-        """The nodes a branch may still be placed on, in the order they were given."""
-
-        with self._guard:
-            return tuple(node for node in self._pools if node not in self._left_out)
 
     def free(self, node: str) -> tuple[int, ...]:
         """The cards of ``node`` no branch holds.

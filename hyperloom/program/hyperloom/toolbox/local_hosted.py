@@ -196,8 +196,7 @@ class LocalHostedToolbox(LeasedToolbox):
     provider: LocalSandboxProvider
     leases: BranchLeases
     sandboxes: Path
-    #: The account of the cards of the session's other nodes and the leases on them; ``None`` for a session on one node.
-    node_cards: NodeCards | None = None
+    #: The leases on the cards of the session's other nodes, with the account of those cards; ``None`` on one node.
     node_leases: NodeLeases | None = None
     _reported_cards: frozenset[int] = frozenset()
 
@@ -223,7 +222,7 @@ class LocalHostedToolbox(LeasedToolbox):
             account, self.trace_root / _BRANCH_SANDBOXES, lambda: self.leases.capacity().measurement_cards
         )
         leases.ledger = self._lease_ledger()
-        self.node_cards, self.node_leases = account, leases
+        self.node_leases = leases
         return account
 
     async def lease_placed_sandbox(
@@ -236,8 +235,8 @@ class LocalHostedToolbox(LeasedToolbox):
         if node != HOME and self.node_leases is not None:
             return await self.node_leases.lease(branch_id, node, cards, charge=charge)
         lease = await super().lease_placed_sandbox(branch_id, node, cards, charge=charge, lifetime_sec=lifetime_sec)
-        if self.node_cards is not None:
-            self.node_cards.taken_at_home()
+        if self.node_leases is not None:
+            self.node_leases.account.taken_at_home()
         return lease
 
     async def release_branch_sandbox(self, lease_id: str) -> None:

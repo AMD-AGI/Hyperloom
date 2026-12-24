@@ -121,14 +121,21 @@ echo "$code" >"$run/$n.exit"
 """
 
 PROCS_SCRIPT = """#!/bin/bash
-# hl-procs.sh list|kill NAME=VALUE [GRACE]: the processes whose environment holds NAME=VALUE; kill sends them SIGTERM
-# and, GRACE seconds later, SIGKILL to what is left.
+# hl-procs.sh list|kill NAME=VALUE [GRACE]: the processes whose environment holds NAME=VALUE, or, for a VALUE that ends
+# in /, NAME with any value that starts so; kill sends them SIGTERM and, GRACE seconds later, SIGKILL to what is left.
 mark=$2
+held() {
+  case "$mark" in */) ;; *) grep -qzxF -- "$mark" "$1"; return ;; esac
+  while IFS= read -r -d '' variable; do
+    case "$variable" in "$mark"*) return 0 ;; esac
+  done <"$1"
+  return 1
+}
 marked() {
   for environ in /proc/[0-9]*/environ; do
     pid=${environ#/proc/}
     pid=${pid%/environ}
-    [ "$pid" != "$$" ] && grep -qzxF -- "$mark" "$environ" 2>/dev/null && echo "$pid"
+    [ "$pid" != "$$" ] && held "$environ" 2>/dev/null && echo "$pid"
   done
 }
 pids=$(marked)
@@ -322,8 +329,6 @@ class RemoteAgentSandbox:
         return f"{SANDBOX_TMP}-{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}"
 
     def __post_init__(self) -> None:
-        if self.node_cards and len(self.node_cards) != self.cards:
-            raise ValueError(f"a sandbox of {self.cards} cards was given the cards {self.node_cards} of its node")
         # A node's container makes its home and its cache directory itself, on its own disk (the launcher).
         shared = (BIN_DIR, LOG_DIR, RUN_DIR) if self.node_cards else (BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR)
         for name in shared:
@@ -519,50 +524,24 @@ async def end_marked(sandbox: Sandbox, root: Path, *, grace: float = GRACE_SECON
     raise NodeUnreached(f"what ran in {root} is not known to have ended on {sandbox.sandbox_id}: {why}")
 
 
-#: Ends every process whose environment holds a mark that starts with $1 (SIGTERM, SIGKILL to what is left after $2
-#: seconds) and prints how many there were.
-_END_UNDER_SCRIPT = """mark=$1
-found() {
-  for environ in /proc/[0-9]*/environ; do
-    pid=${environ#/proc/}
-    pid=${pid%/environ}
-    [ "$pid" = "$$" ] && continue
-    while IFS= read -r -d '' variable; do
-      case "$variable" in "$mark"*) echo "$pid"; break ;; esac
-    done < "$environ" 2>/dev/null
-  done
-}
-pids=$(found)
-count=$(echo $pids | wc -w)
-if [ -n "$pids" ]; then
-  kill -TERM $pids 2>/dev/null
-  end=$((SECONDS + $2))
-  while [ -n "$pids" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.5; pids=$(found); done
-  [ -n "$pids" ] && kill -KILL $pids 2>/dev/null
-fi
-echo "$count"
-"""
-
-
 def end_under(sandbox: Sandbox, directory: Path, grace: float = 10.0) -> int:
     """End, in ``sandbox``, a node's container, every process that carries the mark of a sandbox rooted below
     ``directory``, a session's directory, and return how many there were: what an earlier leg of the session left
     there, which no process of this leg started and none of its stops reaches. Blocks.
 
     Raises:
-        SandboxUnavailable, SandboxGone: When the node was not reached, or did not say how many it ended.
+        SandboxUnavailable, SandboxGone: When the node was not reached, or could not look for them.
     """
 
-    arguments = f"{shlex.quote(f'{MARKER}={directory}/')} {math.ceil(grace)}"
-    command = f"bash -c {shlex.quote(_END_UNDER_SCRIPT)} end-under {arguments}"
+    procs, mark = f"bash -c {shlex.quote(PROCS_SCRIPT)} {PROCS}", shlex.quote(f"{MARKER}={directory}/")
+    command = f"{procs} list {mark} && {procs} kill {mark} {math.ceil(grace)}"
     done = sandbox.run(command, settings=RunSettings(timeout_sec=grace + NODE_KILL_SECONDS))
-    counted = done.stdout.strip()
-    if done.exit_code != 0 or not counted.isdigit():
+    if done.exit_code != 0:
         said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
         raise SandboxUnavailable(
             f"what an earlier leg left on {sandbox.sandbox_id} could not be ended: {said[0][:300]}"
         )
-    return int(counted)
+    return len(done.stdout.split())
 
 
 def _code_in(path: Path) -> int | None:

@@ -190,7 +190,7 @@ async def test_a_grant_the_blackboard_could_not_record_is_refused_and_its_cards_
 async def test_the_home_nodes_cards_are_not_leased_here(tmp_path: Path) -> None:
     leases = NodeLeases(NodeCards({"node-b": (4,)}, 1, lambda cards: True), tmp_path, lambda: 2)
 
-    with pytest.raises(RequestRejected, match="the toolbox's own pool"):
+    with pytest.raises(RequestRejected, match="not a node the session was given"):
         await leases.lease("agent", HOME, 1, charge=LeaseCharge(LeaseKind.DEV, "agent"))
 
 

@@ -31,7 +31,7 @@ from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RejectionCode,
 from hyperloom.sandbox.launch_line import TEMPLATE
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.toolbox.lease_ledger import LeaseLedger
-from hyperloom.toolbox.node_cards import HOME, NodeCards, NodeLeftOut
+from hyperloom.toolbox.node_cards import NodeCards
 
 __all__ = ["NodeBranchLease", "NodeLeases", "lease_of", "lease_record"]
 
@@ -52,17 +52,7 @@ def lease_record(lease: BranchLease) -> dict[str, Any]:
     """What a branch keeps of its lease in a file, for its release and for a run after a crash: the lease's fields,
     and the node of one whose cards are another node's."""
 
-    record: dict[str, Any] = {
-        "lease_id": lease.lease_id,
-        "branch_id": lease.branch_id,
-        "gpu_ids": list(lease.gpu_ids),
-        "root": str(lease.root),
-        "env": dict(lease.env),
-        "remaining_cards": lease.remaining_cards,
-    }
-    if isinstance(lease, NodeBranchLease):
-        record["node"] = lease.node
-    return record
+    return {**vars(lease), "gpu_ids": list(lease.gpu_ids), "root": str(lease.root), "env": dict(lease.env)}
 
 
 def lease_of(record: Mapping[str, Any]) -> BranchLease:
@@ -81,7 +71,7 @@ class NodeLeases:
     is guarded by one lock: a lease and its release may come from any task or thread."""
 
     def __init__(self, account: NodeCards, area: Path, measurement_cards: Callable[[], int]) -> None:
-        self._account = account
+        self.account = account
         self._area = area
         self._measurement_cards = measurement_cards
         self._guard = threading.Lock()
@@ -101,18 +91,14 @@ class NodeLeases:
             RequestRejected, SandboxUnavailable: When the blackboard did not record the grant; the cards go back.
         """
 
-        if node == HOME:
-            raise RequestRejected(
-                "the home node's cards are leased from the toolbox's own pool", RejectionCode.INVALID_REQUEST
-            )
         with self._guard:
             if self._closed:
                 raise SandboxUnavailable("the toolbox is closing")
             if any(lease.branch_id == holder for lease in self._granted.values()):
                 raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
             try:
-                gpu_ids = self._account.take(node, cards)
-            except (ValueError, NodeLeftOut) as error:
+                gpu_ids = self.account.take(node, cards)
+            except ValueError as error:
                 raise RequestRejected(str(error), RejectionCode.INVALID_REQUEST) from None
             lease_id = f"lease-{uuid.uuid4().hex[:12]}"
             directory = self._area / fs_safe_id(holder) / lease_id
@@ -161,5 +147,5 @@ class NodeLeases:
             lease = self._granted.pop(lease_id, None)
             if lease is None:
                 return False
-            self._account.give_back(lease.node, lease.gpu_ids)
+            self.account.give_back(lease.node, lease.gpu_ids)
         return True

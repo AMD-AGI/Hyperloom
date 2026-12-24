@@ -242,11 +242,6 @@ def test_a_link_in_the_place_of_the_agent_clis_process_directory_is_left_alone(t
     assert (config / "projects" / "said.jsonl").is_file()
 
 
-def test_a_nodes_cards_that_are_not_as_many_as_the_sandboxs_are_refused(tmp_path):
-    with pytest.raises(ValueError, match="2 cards"):
-        RemoteAgentSandbox(SubprocessSandbox(), tmp_path / "sandbox", (), cards=2, node_cards=(4,))
-
-
 def test_sglangs_jit_cache_is_on_the_sandboxs_own_disk_not_the_shared_storage(tmp_path):
     """The shared storage refuses SGLang's rename of a staging directory that holds an open file."""
     remote = _remote(tmp_path)
