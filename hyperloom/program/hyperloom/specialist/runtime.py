@@ -294,7 +294,8 @@ class SpecialistRuntime:
         judge ends with the stop, and so does one an earlier stop left finishing. The first stop decides for the
         specialist. The stop runs in a task of its own that a caller who stops waiting does not cancel, as a cancelled
         stop would leave the branch's run and what it holds behind: the next call waits for that same stop, and one
-        that failed is run again."""
+        that failed is run again. A session whose stop fails keeps what the branch holds from being given back, and
+        its judge and the renewal of its claims end all the same."""
 
         state = self._branches.get(branch)
         if state is not None:
@@ -317,11 +318,23 @@ class SpecialistRuntime:
 
     async def _stop_steps(self, state: _Branch, finish_tests: bool) -> None:
         timed = _StepTimes()
-        supervisor, judge, renewal = state.tasks
+        supervisor = state.tasks[0]
         supervisor.cancel()
         await timed("supervisor", asyncio.gather(supervisor, return_exceptions=True))
-        if state.session is not None:
-            await timed("session stop", state.session.stop())
+        try:
+            if state.session is not None:
+                await timed("session stop", state.session.stop())
+        finally:  # a stop that fails holds back the release alone: no judge or claim outlives the branch's work
+            await self._end_judging(state, finish_tests, timed)
+        if state.last is not None:
+            await timed("release", state.last.release())
+        timed.report_if_slow(state.name)
+
+    async def _end_judging(self, state: _Branch, finish_tests: bool, timed: _StepTimes) -> None:
+        """End the renewal of the branch's claims and its judge, which with ``finish_tests`` ends by itself once no
+        test of the branch is left in flight."""
+
+        _, judge, renewal = state.tasks
         ending = [renewal]
         if finish_tests and not judge.done() and state.judge is not None:
             state.judge.finish()
@@ -332,9 +345,6 @@ class SpecialistRuntime:
         for task in ending:
             task.cancel()
         await timed("judge and claims", asyncio.gather(*ending, return_exceptions=True))
-        if state.last is not None:
-            await timed("release", state.last.release())
-        timed.report_if_slow(state.name)
 
     async def _supervise(self, state: _Branch) -> None:
         restarts = _Restarts()
@@ -451,9 +461,8 @@ class SpecialistRuntime:
             supervisor.cancel()
             renewal.cancel()
             await asyncio.gather(supervisor, renewal, return_exceptions=True)
-            if state.session is not None:
-                await state.session.stop()
-            await _notice(state, f"judging this branch failed ({error!r}); its specialist is stopped")
+            unstopped = "" if state.session is None else await self._unstopped(state, state.session)
+            await _notice(state, f"judging this branch failed ({error!r}); its specialist is stopped{unstopped}")
 
     async def _renew(self, state: _Branch) -> None:
         ttl = self._pacing.claim_ttl_seconds

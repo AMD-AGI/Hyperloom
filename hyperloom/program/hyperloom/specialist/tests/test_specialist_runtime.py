@@ -488,6 +488,45 @@ async def test_a_first_crash_whose_session_was_not_stopped_is_given_up_with_both
     await runtime.stop(BRANCH)
 
 
+def _left_of(branch: str) -> list[str]:
+    """The tasks of ``branch`` that still run."""
+    names = (f"specialist of {branch}", f"judge of {branch}", f"claim renewal of {branch}")
+    return [task.get_name() for task in asyncio.all_tasks() if task.get_name() in names and not task.done()]
+
+
+async def test_a_stop_that_fails_ends_the_branch_s_judge_and_its_claims_renewal_and_gives_nothing_back(session):
+    """Nothing may ask for the stop again while the node does not answer: a judge left running would go on taking
+    tests for a stopped branch, and a renewal would keep its claims from every other one."""
+    runs = _Runs()
+    runs.stop_fails = NodeUnreached(UNREACHED)
+    runtime = session.runtime(runs)
+    await runtime.start(BRANCH, await session.repo.head(BRANCH))
+    await _until(lambda: _true(runs.started), "the first run")
+
+    with pytest.raises(NodeUnreached):
+        await runtime.stop(BRANCH)
+
+    assert _left_of(BRANCH) == [] and runs.released == []
+    runs.stop_fails = None
+    await runtime.stop(BRANCH)
+    assert runs.started[0].stopped.is_set() and runs.released == [BRANCH]
+
+
+async def test_a_failed_judge_is_said_though_the_session_it_stops_cannot_be_stopped(session):
+    runs = _Runs()
+    runs.stop_fails = NodeUnreached(UNREACHED)
+    runtime = session.runtime(runs, blackboard=_JudgeFails)
+
+    await runtime.start(BRANCH, await session.repo.head(BRANCH))
+    await _until(lambda: _any_notice(session, "judging this branch failed"), "the judge to fail")
+
+    [failed] = [notice for notice in await session.notices() if "judging this branch failed" in notice]
+    assert "the inbox is corrupt" in failed and UNREACHED in failed
+    runs.stop_fails = None
+    await runtime.stop(BRANCH)
+    assert runs.started[0].stopped.is_set(), "the branch's stop asked the session again"
+
+
 @pytest.mark.parametrize("kind", ["", "direction", "repair"])
 async def test_two_idle_sessions_in_a_row_end_the_specialist_after_one_fresh_session_and_no_crash(session, kind):
     blocked = Judgement(
@@ -805,6 +844,26 @@ async def test_a_plain_stop_ends_the_judge_at_once_and_ends_one_left_finishing_t
     await judged.toolbox.drain()
     await asyncio.sleep(0.1)
     assert (await judged.reader.record(first)).judgement is None
+
+
+async def test_a_stop_that_fails_leaves_the_judge_to_finish_the_tests_it_was_asked_to_finish(judged):
+    runs = _Runs()
+    runs.stop_fails = NodeUnreached(UNREACHED)
+    runtime = judged.runtime(runs)
+    await runtime.start(BRANCH, await judged.repo.head(BRANCH))
+    await _until(lambda: _true(runs.started), "the first run")
+    first = await judged.explore(FAST)
+
+    with pytest.raises(NodeUnreached):
+        await runtime.stop(BRANCH, finish_tests=True)
+    assert set(_left_of(BRANCH)) <= {f"judge of {BRANCH}"}, "its last test may be judged by now"
+    await judged.toolbox.drain()
+    await _until(lambda: _true(not _judges()), "the judge to end once no test of the branch is in flight")
+
+    assert (await judged.reader.record(first)).conclusion is Conclusion.COMMITTED
+    runs.stop_fails = None
+    await runtime.stop(BRANCH)
+    assert runs.released == [BRANCH]
 
 
 async def test_a_refused_retest_of_a_finishing_branch_is_noted_and_its_judge_ends_without_failing(judged):
