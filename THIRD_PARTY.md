@@ -6,12 +6,13 @@ SPDX-License-Identifier: MIT
 # Third-party content
 
 Hyperloom is MIT. This file lists the content in it that is not AMD's work:
-what ships in the wheel, because forge's knowledge base and its runnable
-examples are packaged data. `REUSE.toml` carries the machine-readable version
-of this table and `reuse lint` enforces it; this file records *why* each entry
-is there, which the annotations cannot. One kind is named in `REUSE.toml`
-alone: the recorded answers of other projects under `examples/agentx/recorded`,
-which are inputs to tests and stay out of the wheel.
+first what ships in the wheel, because forge's knowledge base and its runnable
+examples are packaged data, then what is in the tree and stays out of the
+wheel. `REUSE.toml` carries the machine-readable version of both tables and
+`reuse lint` enforces it; this file records *why* each entry is there, which
+the annotations cannot. One kind is named in `REUSE.toml` alone: the recorded
+answers of other projects under `examples/agentx/recorded`, which are inputs to
+tests and stay out of the wheel too.
 
 | Content | Origin | Licence | Why it ships |
 |---|---|---|---|
@@ -24,10 +25,16 @@ which are inputs to tests and stay out of the wheel.
 
 `languages/flydsl/API_docs/cute_layout_algebra_guide.md` describes the CuTe
 layout algebra and cites CUTLASS (BSD-3-Clause) as its origin. The prose is
-AMD's own and the guide embeds no CUTLASS source, so there is no BSD-3-Clause
-file under `LICENSES/` and none is needed. If CUTLASS code is ever quoted into
-that guide, add `LICENSES/BSD-3-Clause.txt` and an override annotation at the
-same time.
+AMD's own and the guide embeds no CUTLASS source, so `REUSE.toml` declares
+nothing of CUTLASS: `LICENSES/BSD-3-Clause.txt` is there for the NCCL headers
+below. If CUTLASS code is ever quoted into that guide, add an override
+annotation at the same time.
+
+## In the tree, and not in the wheel
+
+| Content | Origin | Licence | Why it is here |
+|---|---|---|---|
+| `hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/*.h` and `LICENSE.txt` | NCCL `v2.29.2-1`, `ext-profiler/example/nccl/`: the profiler-plugin headers, unchanged, as ruppell carries them | BSD-3-Clause, NVIDIA CORPORATION ([`LICENSES/BSD-3-Clause.txt`](LICENSES/BSD-3-Clause.txt)) | `hyperloom/tools/ruppell/` is ruppell, AMD's tracer under MIT; its collectives plugin is built against these headers. Its own [`THIRD_PARTY.md`](hyperloom/tools/ruppell/THIRD_PARTY.md) says the same |
 
 ## Third-party tools and agents
 

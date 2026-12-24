@@ -14,6 +14,9 @@ launchers and second-tier entry points.
 A module is looked for in each folder the build finds packages in (``[tool.setuptools.packages.find] where`` of the
 tree's ``pyproject.toml``), so the check follows a package to another folder with no change here.
 
+A page may also start one of the programs in the tree that the build does not carry (``_UNPACKAGED_PROGRAMS``): a module
+of it must be in its folder and run with ``-m``.
+
 Usage:
     python scripts/check_cli_references.py [REPO_ROOT]
 
@@ -58,6 +61,9 @@ _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
 _RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge"})
+#: The programs in the tree that the build does not carry and a page may start with ``-m``: each one's top-level module,
+#: and the folder it is imported from.
+_UNPACKAGED_PROGRAMS = {"arbor": "hyperloom/campaign", "ruppell": "hyperloom/tools/ruppell/python"}
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "build", "node_modules"})
 
 
@@ -91,7 +97,10 @@ def _runnable(places: list[Path], module: str) -> str | None:
 
 
 def _check_module(root: Path, module: str, command: str | None) -> str | None:
-    if module.split(".")[0] not in _RUNNABLE_TOP_LEVEL:
+    program = module.split(".")[0]
+    if program in _UNPACKAGED_PROGRAMS:
+        return _runnable([root / _UNPACKAGED_PROGRAMS[program]], module)
+    if program not in _RUNNABLE_TOP_LEVEL:
         return None if _external_module_ok(module) else f"module {module} is not a hyperloom/kernelforge module"
     if module != "hyperloom":
         return _runnable(_places(root), module)

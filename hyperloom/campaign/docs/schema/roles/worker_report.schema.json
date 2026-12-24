@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.worker_report/3",
+  "title": "worker_report.json: what a worker's stretch did",
+  "description": "Written when a stretch ends (the worker then exits `reported`), beside WORKER_REPORT.md, and kept as roles/NNNN-worker_report.json. It answers one work order, by `order`. The report of a round of `arbor run --split workers` answers the master's own order, and adds `workers` and `integration`. An Arbor before arbor.host 2.11 wrote the same record as arbor.worker_report/1.",
+  "type": "object",
+  "required": [
+    "schema",
+    "order",
+    "arbor",
+    "written_at",
+    "session",
+    "round",
+    "iterations",
+    "ended",
+    "detail",
+    "decisions",
+    "keeps",
+    "bar",
+    "directions",
+    "summary"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.worker_report/3"
+    },
+    "order": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the id of the work order it answers"
+    },
+    "arbor": {
+      "type": "string",
+      "description": "the release of the Arbor that wrote it"
+    },
+    "written_at": {
+      "type": "string",
+      "description": "when it was written, ISO 8601, UTC"
+    },
+    "session": {
+      "type": "string",
+      "description": "the session the stretch ran in"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "iterations": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 2,
+      "description": "the stretch's first and last iteration; the last is one less than the first when it ran none"
+    },
+    "ended": {
+      "type": "string",
+      "description": "why it ended: round_end, map (the map left active), spent (a share handed back), drained or time (a round of several workers), or the run's own reason (done, aborted, sigterm, ...)"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "decisions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "how many rows of each decision the stretch booked"
+    },
+    "keeps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [],
+        "additionalProperties": false,
+        "properties": {
+          "iteration": {
+            "type": "integer"
+          },
+          "change": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metric": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "secondary": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "bar": {
+      "type": "object",
+      "description": "the bar: the baseline, the best booked result, and their scale",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the primary metric's name"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "max or min"
+        },
+        "baseline": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "best": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "the factor that puts this node's readings on the first node's scale"
+        }
+      }
+    },
+    "directions": {
+      "type": "object",
+      "required": [
+        "closed",
+        "open",
+        "added",
+        "proposals"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "type": "array",
+          "description": "the directions the stretch closed",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "status",
+              "why"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "done",
+                  "killed",
+                  "below_floor",
+                  "plan"
+                ]
+              },
+              "why": {
+                "type": "string"
+              },
+              "spent": {
+                "type": "boolean",
+                "description": "closed because the share was worked out, not on evidence: the master's next map may bring it back"
+              }
+            }
+          }
+        },
+        "open": {
+          "type": "array",
+          "description": "the directions it leaves open",
+          "items": {
+            "type": "string"
+          }
+        },
+        "added": {
+          "type": "array",
+          "description": "the directions its agent added to the map",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "a direction the worker proposes for the next round's map",
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "the direction's map id, m-<component>"
+              },
+              "kind": {
+                "enum": [
+                  "increment",
+                  "rewrite"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "rank": {
+                "type": "integer",
+                "description": "its place in the map, 1 the best"
+              },
+              "ceiling": {
+                "type": "string",
+                "description": "the most it could give, as the map states it"
+              },
+              "why": {
+                "type": "string",
+                "description": "what the direction is expected to give, or the evidence so far"
+              },
+              "lane": {
+                "enum": [
+                  "increment",
+                  "kernel-plan",
+                  "architectural",
+                  "upstream"
+                ]
+              },
+              "plan": {
+                "type": "string",
+                "description": "a kernel-plan lane's plan: a file in the dossier"
+              },
+              "depends_on": {
+                "type": "array",
+                "description": "the directions it waits on; only those that travel with it are listed",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "nodes": {
+                "type": "integer",
+                "description": "the nodes it needs, 1 or more"
+              },
+              "upstream": {
+                "type": "object",
+                "description": "an upstream lane's change: where it is, and the image it needs when it needs one",
+                "required": [
+                  "repo",
+                  "pr",
+                  "commit"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "pr": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string"
+                  }
+                }
+              },
+              "ops": {
+                "type": "array",
+                "description": "the ops it works on",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tier": {
+                "enum": [
+                  "config",
+                  "framework",
+                  "kernel",
+                  "feature"
+                ]
+              },
+              "measured": {
+                "type": "boolean",
+                "description": "whether its ceiling comes from a profile of the served config"
+              },
+              "reopens": {
+                "type": "object",
+                "required": [
+                  "round",
+                  "why"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "round": {
+                    "type": "integer"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                }
+              },
+              "iteration": {
+                "type": "integer",
+                "description": "the iteration that proposed it"
+              }
+            }
+          }
+        }
+      }
+    },
+    "revisit": {
+      "type": "array",
+      "description": "the changes the session still holds unmeasured, at most 20; absent when none waits",
+      "items": {
+        "type": "object",
+        "required": [
+          "iteration",
+          "change",
+          "why"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "iteration": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "change": {
+            "type": "string"
+          },
+          "why": {
+            "enum": [
+              "not_measured",
+              "inconclusive"
+            ]
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "description": "the report in a few sentences"
+    },
+    "account": {
+      "type": "string",
+      "description": "the worker's own account, WORKER_SUMMARY.md, when this stretch's end wrote one"
+    },
+    "workers": {
+      "type": "array",
+      "description": "on a round's report: each worker's stretch",
+      "items": {
+        "type": "object",
+        "required": [
+          "order",
+          "ended",
+          "keeps"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keeps": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "integration": {
+      "type": "string",
+      "description": "on a round's report: the round's integration.json"
+    }
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.slots_plan/3",
+  "title": "what `arbor slots plan` prints: the campaign's slots, the order size and the integration's reserve",
+  "description": "One JSON object on stdout, for a launcher that deals. A command's answer to the launcher, not a record between a master and a worker. The command reads only.",
+  "type": "object",
+  "required": [
+    "schema",
+    "slots",
+    "size",
+    "reserve_s",
+    "reserve_from",
+    "ab_s",
+    "ab_from",
+    "kernel_lane"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.slots_plan/3"
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "container",
+          "workspace",
+          "gpu_ids",
+          "port"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the slot's name: w1, w2, ... in the config's order"
+          },
+          "container": {
+            "type": "string",
+            "description": "the slot's container"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "the path of the slot's workspace, in that container"
+          },
+          "gpu_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "the slot's cards, `tp` of them"
+          },
+          "port": {
+            "type": "integer",
+            "description": "the port the slot's server listens on"
+          }
+        }
+      },
+      "description": "the slots of the config's `workers` block, one worker each"
+    },
+    "size": {
+      "type": "integer",
+      "description": "the directions dealt in one order (`workers.size`)"
+    },
+    "reserve_s": {
+      "type": "number",
+      "description": "the integration's reserve, in seconds: the time the master keeps before the campaign's end to measure what its workers kept. No order is dealt with less left, and a worker's deadline is the campaign's less this"
+    },
+    "reserve_from": {
+      "enum": [
+        "config",
+        "default"
+      ],
+      "description": "`config`: `workers.reserve_minutes` states it. `default`: one A/B (`ab_s`) for each slot"
+    },
+    "ab_s": {
+      "type": "number",
+      "description": "the time of one integration A/B, in seconds, which the default reserve is made of"
+    },
+    "ab_from": {
+      "enum": [
+        "stated",
+        "declared",
+        "default"
+      ],
+      "description": "what `ab_s` rests on. `stated`: `round_ab_minutes` in the config's or the pack's policy. `declared`: the bench time the pack declares, for Arbor's own A/B. `default`: 150 minutes, a guess that nothing of the campaign states; nothing measures it"
+    },
+    "kernel_lane": {
+      "const": "off",
+      "description": "a dealt worker runs no kernel lane: the config `prepare` writes for it says so (`policy.kernel_lane`)"
+    }
+  }
+}

@@ -10,8 +10,6 @@ import logging
 import sys
 from pathlib import Path
 
-from hyperloom.inspector.server import ServeOptions, serve
-from hyperloom.inspector.watcher import WatchOptions
 from hyperloom.session.layout import SessionLayout
 
 COMMAND = "inspect"
@@ -85,6 +83,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
 def main(args: argparse.Namespace) -> int:
     """Serve the Inspector until interrupted: 2 when there is no session, 1 when it cannot listen."""
+    from hyperloom.inspector.server import ServeOptions, serve
+    from hyperloom.inspector.watcher import WatchOptions
+
     logging.basicConfig(
         level=logging.WARNING - 10 * min(args.verbose, 2), format="%(asctime)s %(name)s [%(levelname)s] %(message)s"
     )

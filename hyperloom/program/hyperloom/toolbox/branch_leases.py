@@ -127,7 +127,7 @@ class BranchLeases:
         self.ledger = LeaseLedger()
 
     def capacity(self) -> MeasurementCapacity:
-        """The provider's cards, less the ones lost for good, with the promised ones counted as leased."""
+        """The provider's cards, less the ones lost for good, with the promised and withheld ones counted as leased."""
 
         with self._guard:
             return self._capacity()
@@ -251,8 +251,10 @@ class BranchLeases:
 
     def _capacity(self) -> MeasurementCapacity:
         total = self._provider.pool.total
-        usable = total - len(self._provider.quarantined)
-        leased = sum(self._promised.values()) + len(self._held_out)
+        lost = self._provider.lost_cards()
+        usable = total - len(lost)
+        withheld = self._provider.quarantined - lost
+        leased = sum(self._promised.values()) + len(self._held_out) + len(withheld)
         return MeasurementCapacity(total, usable, leased_cards=min(leased, usable))
 
     def _leaves_a_test(self, cards: int) -> bool:

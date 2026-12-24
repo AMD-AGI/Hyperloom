@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import grp
 import os
-import pwd
 import shutil
 import stat
 from dataclasses import dataclass
@@ -673,6 +671,9 @@ def resolve_run_as(user: str | None) -> RunAs | None:
             switch to it fails with EINVAL, or under a fakeroot preload seems to
             succeed while the child stays root.
     """
+    import grp
+    import pwd
+
     name = (user or "").strip()
     if not name:
         return None

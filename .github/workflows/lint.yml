@@ -163,7 +163,10 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite
+        # ruppell and the engine are given whole. ruppell: its package, its adapters, its
+        # examples, its scripts and its tests. The engine: its package with its tests,
+        # its packs, its skills' scripts and its evals.
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign
 
   bandit:
     name: bandit (medium+, production code)
@@ -205,7 +208,7 @@ jobs:
           # kernelforge/data out of the scan) is inert unless the config is
           # passed. B101 in the same table is already below --severity-level
           # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/libs/kernelforge hyperloom/tools/bench-config-mgr/inference_suite scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/libs/kernelforge hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -274,7 +277,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell hyperloom/campaign/arbor
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'

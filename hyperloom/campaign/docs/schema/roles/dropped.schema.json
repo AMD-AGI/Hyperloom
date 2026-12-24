@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.dropped/3",
+  "title": "dropped.json: a person dropped a dealt order's work with its round",
+  "description": "`<session>/workers/<order id>/dropped.json`, written by the launcher when a person says that a round's dealt work is dropped (`arbor launch --drop-round N`), in the folder of each order of that round. The master reads it when it takes the round in again: such an order is in no delivery by a person's decision, and its `undelivered` note says so. A marker that does not validate, or that names another order or another round, is passed over; nothing is refused for it.",
+  "type": "object",
+  "required": [
+    "schema",
+    "order",
+    "round",
+    "by",
+    "at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.dropped/3"
+    },
+    "order": {
+      "type": "string",
+      "description": "the dealt work order's id, as the folder is named"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round whose dealt work was dropped"
+    },
+    "by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "who said so; null when the launcher was given no name"
+    },
+    "at": {
+      "type": "string",
+      "description": "when, ISO 8601 UTC"
+    }
+  }
+}

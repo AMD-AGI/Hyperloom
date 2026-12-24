@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.usage/1",
+  "title": "python3 -m arbor usage --json: what each iteration of a session used",
+  "description": "From arbor.host 2.58; `stages` and `by_stage` from 2.60; `forge` and `forges` from 2.74; a forge's `read`, and `forges` leaving a read out, from 2.77. Printed on stdout as one JSON object, read from the session's rows; it changes nothing. Each key's meaning is the contract's queries.usage.fields.",
+  "type": "object",
+  "required": ["schema", "session", "interface", "arbor", "iterations", "by_verdict", "by_skill", "by_stage"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "arbor.usage/1"},
+    "session": {"type": "string"},
+    "interface": {"type": "string"},
+    "arbor": {"type": "object", "required": ["version", "commit"], "additionalProperties": false,
+              "properties": {"version": {"type": "string"}, "commit": {"type": ["string", "null"]}}},
+    "iterations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["iteration", "verdict", "decision", "cause", "intent", "skills", "knowledge", "owed", "stages"],
+        "additionalProperties": false,
+        "properties": {
+          "iteration": {"type": "integer"},
+          "verdict": {"type": "string", "description": "the row's verdict; its decision for a row written before verdicts"},
+          "decision": {"type": ["string", "null"]},
+          "cause": {"type": ["string", "null"]},
+          "intent": {"type": ["string", "null"]},
+          "skills": {"type": "array", "items": {"type": "string"}, "description": "the row's used.skills; empty when it used none"},
+          "knowledge": {
+            "type": "object", "additionalProperties": false, "description": "the row's used.knowledge; a key absent when zero",
+            "properties": {"find": {"type": "integer"}, "get": {"type": "integer"}, "ask": {"type": "integer"},
+                           "refused": {"type": "integer"}}
+          },
+          "owed": {"type": "object", "additionalProperties": {"type": ["string", "null"]},
+                   "description": "each skill the iteration's turns owed, with its state in the row's skills_owed"},
+          "forge": {
+            "type": "object", "required": ["item", "status"], "additionalProperties": false,
+            "description": "the row's forge, on an iteration whose next item was a forged stage's; absent otherwise. seconds: the row's own forge's wall time; usd: every forge that ran in the iteration, a wave's others included",
+            "properties": {"item": {"type": "string"}, "status": {"type": "string"},
+                           "seconds": {"type": "number"}, "usd": {"type": "number"},
+                           "pinned": {"type": "integer"}, "read": {"type": "boolean"}, "why": {"type": "string"},
+                           "wave": {"type": "object", "additionalProperties": {"type": "string"}}}
+          },
+          "stages": {
+            "type": "array", "description": "a kernel lane's stage attempts made in the iteration; empty outside a lane",
+            "items": {"type": "object", "required": ["item", "stage", "declared", "harness"], "additionalProperties": false,
+                      "properties": {"item": {"type": "string"}, "stage": {"type": ["string", "null"]},
+                                     "declared": {"type": ["string", "null"]},
+                                     "harness": {"type": ["string", "null"]}}}
+          }
+        }
+      }
+    },
+    "by_verdict": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["iterations", "with_skills", "with_knowledge", "with_nothing", "knowledge_calls"],
+        "additionalProperties": false,
+        "properties": {"iterations": {"type": "integer"}, "with_skills": {"type": "integer"},
+                       "with_knowledge": {"type": "integer"}, "with_nothing": {"type": "integer"},
+                       "knowledge_calls": {"type": "integer"}}
+      }
+    },
+    "by_skill": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["iterations", "owed", "by_verdict"],
+        "additionalProperties": false,
+        "properties": {"iterations": {"type": "integer"}, "owed": {"type": "integer"},
+                       "by_verdict": {"type": "object", "additionalProperties": {"type": "integer"}}}
+      }
+    },
+    "forges": {
+      "type": "object", "required": ["ran", "seconds", "usd"], "additionalProperties": false,
+      "description": "the forges that ran in the session's iterations: how many ran a campaign (a wave's others included; a call that only read a result is none), the wall time the lane's cards were a forge's (a wave counted once, not card-seconds), and the forges' own model use in USD where they said",
+      "properties": {"ran": {"type": "integer"}, "seconds": {"type": "number"}, "usd": {"type": "number"}}
+    },
+    "by_stage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["attempts", "results", "declared", "with_skills", "with_knowledge"],
+        "additionalProperties": false,
+        "properties": {"attempts": {"type": "integer"}, "with_skills": {"type": "integer"},
+                       "with_knowledge": {"type": "integer"},
+                       "results": {"type": "object", "additionalProperties": {"type": "integer"}},
+                       "declared": {"type": "object", "additionalProperties": {"type": "integer"}}}
+      }
+    }
+  }
+}

@@ -16,5 +16,7 @@ from __future__ import annotations
 DEFAULT_ISL = 1024
 DEFAULT_OSL = 1024
 DEFAULT_CONC = 64
+#: A scriptable workload's script makes one image at a time.
+SCRIPTABLE_CONC = 1
 DEFAULT_TP = 1
 DEFAULT_EP = 1

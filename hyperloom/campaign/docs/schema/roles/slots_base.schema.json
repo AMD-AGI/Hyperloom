@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.slots_base/3",
+  "title": "what `arbor slots base` prints: the master's tree exported for a round's workers",
+  "description": "One JSON object on stdout, for a launcher that deals. A command's answer to the launcher, not a record between a master and a worker. The command writes the round's base under the session and changes no workspace. Given again for a round that has its base, it answers with the recorded one and writes nothing. Since arbor.host 2.82 it also exports each editable package the master tracks (`packages`).",
+  "type": "object",
+  "required": [
+    "schema",
+    "round",
+    "commit",
+    "patch",
+    "dir"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.slots_base/3"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round, as the master's work order numbers it"
+    },
+    "commit": {
+      "type": "string",
+      "description": "the master's workspace HEAD the base was exported at"
+    },
+    "patch": {
+      "type": "string",
+      "description": "the absolute path of the base's patch: the served files, from the workspace's first commit to that HEAD"
+    },
+    "dir": {
+      "type": "string",
+      "description": "the absolute path of the base's directory, `<session>/integrate/round-<n>/base`, with `base.json` and the patch"
+    },
+    "packages": {
+      "type": "array",
+      "description": "each editable package the master tracks (the config's `editable_packages`, other than the workspace), for `arbor slots prepare` to lay in a slot's own tree. Always written since arbor.host 2.82, empty when the master tracks none. Since 2.83 each entry carries the package's kept tree by its content (`image`, `kept_tree`, `archive`, `files`); an entry without `archive` is one written by 2.82",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "tree",
+          "commit",
+          "patch"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the package's `name` in the config's `editable_packages`: what a reader matches a package by"
+          },
+          "path": {
+            "type": "string",
+            "description": "where the container that wrote this holds the package. Another container may hold it elsewhere"
+          },
+          "tree": {
+            "type": "string",
+            "description": "the tree hash of the package's baseline in the master's session, in the container it runs in: what `patch` is against. A baseline is that container's own; in a container the session was restored into it holds the restored KEEPs. Since arbor.host 2.83 `prepare` does not compare it with a slot's tree: a reader takes `kept_tree`"
+          },
+          "commit": {
+            "type": "string",
+            "description": "the head the master last kept in the package (its kept.json), or the tree's HEAD when it has kept nothing yet"
+          },
+          "patch": {
+            "type": "string",
+            "description": "the absolute path of the package's diff from its baseline to `commit`, `<dir>/packages/<name>.patch`; empty when the master kept nothing in it in this container. Since arbor.host 2.83 `prepare` lays `archive` and does not apply it"
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the id of the image the master's container runs; null where the server is not in a container. `prepare` refuses a slot whose container runs another: a worker on another image is another arm, whatever the package's files are. Since arbor.host 2.83"
+          },
+          "kept_tree": {
+            "type": "string",
+            "description": "the tree hash of `commit`: the package's tracked files as the master last kept them. It says their content, so it is the same in every container. `prepare` leaves the slot's tree for the package at it, and checks. Since arbor.host 2.83"
+          },
+          "archive": {
+            "type": "string",
+            "description": "the absolute path of a tar of those files (`git archive` of `commit`), `<session>/integrate/packages/<name>-<kept_tree>.tar`: written once for a kept tree and named by every round's base that has it. The package's tracked sources, not its built libraries. Since arbor.host 2.83"
+          },
+          "files": {
+            "type": "string",
+            "description": "the absolute path of their listing, beside the archive (`.files`): one line a file, `<mode> <type> <content hash>`, a tab, the path, as `git ls-tree -r` prints it. Since arbor.host 2.83"
+          },
+          "submodules": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "what the master's last start recorded of the submodules of the package's repository: `{path from the repository's top: fingerprint}` for each submodule whose own content differs from its commit, {} when none does; null where the master's record says nothing (its last start was before arbor.host 2.87). A fingerprint is of content alone, the same in any container that holds the same. `prepare` looks at the slot's own tree the same way and refuses the slot when the two differ, or when it cannot look, before anything is reset: a submodule's content is in no commit, so nothing carries it or puts it back. Since arbor.host 2.88"
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "from @since(addition-sources): where each pinned source of the config (`pinned_sources`) stands in the master's container, recorded with the round's base (`base.json`): the commit an addition of this round is held to. Empty when the config names none",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "commit",
+          "clean"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the source's name in the config's `pinned_sources`"
+          },
+          "path": {
+            "type": "string",
+            "description": "where the container holds it: the config's path"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the checkout's HEAD there; null where the path is no git checkout"
+          },
+          "clean": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether its tracked files are as that commit has them; null with no commit. A file git does not track is not looked at"
+          }
+        }
+      }
+    }
+  }
+}

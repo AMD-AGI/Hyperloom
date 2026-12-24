@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from hyperloom_common.fs_utils import read_text_nofollow
+from hyperloom_common.fs_utils import directory_nofollow_flags, read_text_nofollow
 from hyperloom_common.shared_storage import (
     SHARED_CHILD_UMASK,
     SHARED_DIR_MODE,
@@ -153,7 +153,6 @@ _PROGRAM_STATE = ("hooks", "info")
 #: another repository's config, and a ``config.worktree`` another config.
 _NEVER_IN_COMMON = (_COMMONDIR, "config.worktree")
 _OPEN_TO_OTHERS = stat.S_IWGRP | stat.S_IWOTH
-_DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def git_dir_umask() -> int:
@@ -207,7 +206,7 @@ def share_objects_and_refs(git_dir: Path) -> None:
     Raises:
         OSError: ``git_dir`` is a link or is not this account's.
     """
-    top = os.open(git_dir, _DIR_NOFOLLOW)
+    top = os.open(git_dir, directory_nofollow_flags())
     try:
         if os.fstat(top).st_uid != os.geteuid():
             raise OSError(errno.EPERM, "only the account that made a repository lays it out", str(git_dir))
@@ -253,7 +252,7 @@ def _walk_modes(
         _set_mode(directory, name, files(stat.S_IMODE(info.st_mode)), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     if not stat.S_ISDIR(info.st_mode):
         return
-    held = os.open(name, _DIR_NOFOLLOW, dir_fd=directory)
+    held = os.open(name, directory_nofollow_flags(), dir_fd=directory)
     try:
         wanted = directories(stat.S_IMODE(info.st_mode))
         if stat.S_IMODE(os.fstat(held).st_mode) != wanted:
