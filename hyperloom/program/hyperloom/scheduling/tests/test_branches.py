@@ -910,6 +910,26 @@ async def test_an_end_the_node_did_not_confirm_is_a_failed_step_of_the_stop_and_
     assert await bench.control.stop_unconfirmed_specialists() == (), "the specialist's stop was confirmed long since"
 
 
+async def test_a_later_run_asks_a_node_for_the_end_an_earlier_one_did_not_get_and_for_no_other(tmp_path: Path) -> None:
+    """The branch is stopped on the roster before its node is asked, so a killed run leaves it looking ended."""
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+    await bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW))
+    places.unreached = {NODE_B}
+    await bench.control.stop_branch("b02", BranchStop(StopCause.JUDGE, "flat", NOW))
+
+    roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK)
+
+    assert roster.entry("b02").stop is not None and roster.left_on_nodes() == (("b02", NODE_B),)
+    bench.roster = roster
+    later = bench.controlling(bench.toolbox, tmp_path)
+    assert await later.end_unconfirmed_on_nodes() == (("b02", NODE_B),)
+    places.unreached = set()
+    assert await later.end_unconfirmed_on_nodes() == ()
+    assert Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK).left_on_nodes() == ()
+
+
 class _HangingPlaces(GivenPlaces):
     """Places whose end on a node does not answer while it ``hangs``; a failure double, not a placeholder."""
 

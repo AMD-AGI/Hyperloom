@@ -170,7 +170,6 @@ class BranchControl:
         self._finishing: set[str] = set()
         self._deadlines: dict[str, float] = {}
         self._map: SharedMap | None = None
-        self._unended: dict[str, str] = {}
 
     async def record_map(self, shared: SharedMap) -> None:
         """Keep ``shared`` on the blackboard as the session's map, whose shares the agent branches open on; each share
@@ -387,8 +386,6 @@ class BranchControl:
         if entry.stop is not None:
             return ()
         self._roster.stop(branch, stop)
-        if entry.node:
-            self._unended[branch] = entry.node  # before any wait: a stop that is cancelled is asked for again there
         forks = await self._stop_admitted_forks(branch, stop)
         orphaned = f"parent {branch} stopped: {stop.reason}"
         steps = await self._settle_voided(self._desk.void_from(branch, orphaned), orphaned)
@@ -456,11 +453,11 @@ class BranchControl:
 
     async def end_unconfirmed_on_nodes(self) -> tuple[tuple[str, str], ...]:
         """Ask again, concurrently, for the end of what each branch has on another node whose end there was not
-        confirmed; returns the branches it is still not confirmed for, each with its node."""
+        confirmed, in this run of the session or an earlier one; returns the branches it is still not confirmed for,
+        each with its node."""
 
-        unended = sorted(self._unended.items())
-        await asyncio.gather(*(self._end_on_node(branch, node) for branch, node in unended))
-        return tuple(sorted(self._unended.items()))
+        await asyncio.gather(*(self._end_on_node(branch, node) for branch, node in self._roster.left_on_nodes()))
+        return self._roster.left_on_nodes()
 
     def agent_unstarted(self, branch: str, why: str) -> None:
         """Tell the session's places that the agent of ``branch`` could not be started in its sandbox, for ``why``,
@@ -480,7 +477,7 @@ class BranchControl:
         ending = self._places.end_on_node(branch, node)
         ended = await settled(self._clock.wait_for(ending, SPECIALIST_CALL_SECONDS))
         if not isinstance(ended, BaseException):
-            self._unended.pop(branch, None)
+            self._roster.ended_there(branch)
         return ended
 
     async def _stop_specialist(self, branch: str, *, finish_tests: bool = False) -> None | BaseException:

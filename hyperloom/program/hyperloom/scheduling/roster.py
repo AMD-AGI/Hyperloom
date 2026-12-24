@@ -100,7 +100,7 @@ class BranchEntry:
     """One branch of the roster; ``start_commit`` is empty while an admitted branch waits to start: a fork or repair
     for its turn, an agent's branch for a node. ``node`` is where the branch's agent runs, by the name the session's
     nodes are given under: ``""`` for the node the session itself runs on, which is where every branch runs unless
-    it was placed on another."""
+    it was placed on another. ``ended_there`` says that node confirmed that nothing of the branch runs on it any more."""
 
     branch: str
     kind: BranchKind
@@ -111,6 +111,7 @@ class BranchEntry:
     from_branch: str = ""
     stop: BranchStop | None = None
     node: str = ""
+    ended_there: bool = False
 
     @property
     def status(self) -> BranchStatus:
@@ -293,6 +294,19 @@ class Roster:
         self._held.pop(branch, None)
         return self._update(entry, stop=stop)
 
+    def ended_there(self, branch: str) -> None:
+        """The node ``branch`` was placed on confirmed that nothing of it runs there any more."""
+
+        self._update(self._entries[branch], ended_there=True)
+
+    def left_on_nodes(self) -> tuple[tuple[str, str], ...]:
+        """Each branch placed on another node than the session's, with that node, until its end there is confirmed: a
+        branch an earlier run of the session placed is among them."""
+
+        return tuple(
+            (entry.branch, entry.node) for entry in self._entries.values() if entry.node and not entry.ended_there
+        )
+
     def quota_policy(self, busy: Collection[str], deadlines: Mapping[str, float]) -> QueuePolicy:
         """The toolbox's queue policy under the global cap on running tests: the K of every running branch, and of
         every stopped branch whose stop lets its tests finish while ``busy``, the branches the toolbox holds a test of,
@@ -388,12 +402,13 @@ def _entry_from_record(record: dict[str, Any]) -> BranchEntry:
         from_branch=record["from_branch"],
         stop=None if stop is None else BranchStop(StopCause(stop["cause"]), stop["reason"], float(stop["at"])),
         node=str(record.get("node", "")),
+        ended_there=bool(record.get("ended_there", False)),
     )
 
 
 def _entry_record(entry: BranchEntry) -> dict[str, object]:
-    """``entry`` as ``MB-roster.json`` keeps it. ``node`` is written only for a branch placed on another node than the
-    session's, so the roster of a session on one node reads as it always did."""
+    """``entry`` as ``MB-roster.json`` keeps it. ``node`` and ``ended_there`` are written only for a branch placed on
+    another node than the session's, so the roster of a session on one node reads as it always did."""
 
     stop = entry.stop
     record: dict[str, object] = {
@@ -408,7 +423,7 @@ def _entry_record(entry: BranchEntry) -> dict[str, object]:
         "stop": None if stop is None else {"cause": stop.cause.value, "reason": stop.reason, "at": stop.at},
     }
     if entry.node:
-        record["node"] = entry.node
+        record.update(node=entry.node, ended_there=entry.ended_there)
     return record
 
 
