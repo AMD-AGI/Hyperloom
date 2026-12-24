@@ -703,6 +703,20 @@ def points_left_for_time(report: Mapping[str, Any]) -> int:
     return left
 
 
+def sweep_went_on(before: Mapping[str, Any] | None, after: Mapping[str, Any] | None) -> bool:
+    """Whether the run of a sweep that left the report ``after`` got further than the one that left ``before``: a point
+    more was measured, or a test ended for one that had been left for want of time. With no report before it, a run is
+    taken to have."""
+
+    if before is None or after is None:
+        return True
+    return points_left_for_time(after) < points_left_for_time(before) or _measured(after) > _measured(before)
+
+
+def _measured(report: Mapping[str, Any]) -> int:
+    return sum(point["status"] == _SUCCEEDED for arm in (BASELINE, OPTIMIZED) for point in report[arm]["points"])
+
+
 def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     shape = workload.inferencex
     return {
@@ -1041,5 +1055,6 @@ __all__ = [
     "sweep_curve",
     "sweep_plan",
     "sweep_tests_at_once",
+    "sweep_went_on",
     "write_skipped",
 ]

@@ -168,8 +168,8 @@ from hyperloom.cli.power_options import establish_declared_power
 from hyperloom.cli.gpu_power_apply import restore_applied_settings
 from hyperloom.scheduling.close import SessionBusy, reported_status
 from hyperloom.session.clock import Clock
-from hyperloom.scheduling.conc_sweep.report import SETTLED
-from hyperloom.scheduling.final import points_left_for_time, sweep_plan, write_skipped
+from hyperloom.scheduling.conc_sweep.report import SETTLED, read_summary
+from hyperloom.scheduling.final import points_left_for_time, sweep_plan, sweep_went_on, write_skipped
 from hyperloom.inspector import cli as inspector_cli
 from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
@@ -468,7 +468,10 @@ def _sweep_leg(persisted: PersistedRun, ready: ReadySession, announce: SessionAn
     carries on from its own report and starts no point that would end past the leg's time. The session's own exit
     code, as its report gives it (:func:`_reported_code`): 0 for a session that ran its course once the sweep left no
     point for want of time, and 75 when it did again; 1 for a session that failed, whatever the sweep left.
-    :data:`EXIT_BUSY` when another run holds the lock."""
+    :data:`EXIT_BUSY` when another run holds the lock.
+
+    A leg that got the sweep no further had no time for any point it lacks, and the next leg of its length would have
+    none either: it hands nothing over, and a warning says what is left to do."""
 
     layout, settings = persisted.layout, persisted.settings
     with _lock_file(layout.final_only_lock) as held:
@@ -478,8 +481,16 @@ def _sweep_leg(persisted: PersistedRun, ready: ReadySession, announce: SessionAn
         own = _reported_code(layout)  # read before the sweep: a report that does not say it starts no test
         hand_off = leg_hand_off(os.environ)
         sweep = partial(sweep_closed, layout, settings, ready.peer_factory, ready.services)
+        before = read_summary(layout.reports)
         with adopting_orphans():
             left = asyncio.run(_sweep_block(layout, sweep, leg_work_end(hand_off, settings.max_hours)))
+        if left not in ("", _SWEEP_CANCELLED) and not sweep_went_on(before, read_summary(layout.reports)):
+            log.warning(
+                "this leg had nothing but the conc sweep to run and measured no point more of it: a point takes about"
+                " as long as the session's longest root test, which the sweep's plan in the log names. Take the session"
+                " up with run --resume in a longer leg, or run conc-sweep over it"
+            )
+            return own
     return _exit_after_sweep(own, left, hand_off)
 
 

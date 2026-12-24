@@ -23,6 +23,7 @@ import pytest
 from hyperloom.cli import session as cli
 from hyperloom.scheduling import final, lifecycle, session_flow
 from hyperloom.scheduling.budget import LEG_UNTIL_ENV, SessionBudget, leg_work_end
+from hyperloom.scheduling.conc_sweep.report import SUMMARY_FILE
 from hyperloom.scheduling.phases import NOT_SWEPT
 from hyperloom.scheduling.resumption import (
     SWEEP_ALONE,
@@ -547,3 +548,34 @@ async def test_a_final_only_killed_inside_close_over_a_round_that_chose_nothing_
     assert _reported(stage)["final"]["chosen"]["commit"] == finished.final.chosen.commit
     assert session_flow.closed(_flow(stage)) == (booked, SessionStopReason.TIME_EXHAUSTED.value, True)
     assert only_sweep_left(stage.layout), "it closed now, with its choice in the report: the sweep is what is left"
+
+
+def test_a_leg_of_the_sweep_alone_that_measures_no_point_ends_with_the_session_s_code_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A point that takes longer than a leg is left by every leg: exit 75 would ask for legs without end."""
+
+    layout = SessionLayout(tmp_path / "MB-session")
+    layout.root.mkdir()
+    _phases_over(layout)
+    layout.reports.mkdir(exist_ok=True)
+    reports = [_report(PARTIAL, left=left) for left in (2, 1, 1, 0)]
+
+    async def sweep_closed(*_: object) -> dict[str, Any]:
+        report = reports.pop(0)
+        (layout.reports / SUMMARY_FILE).write_text(json.dumps(report), encoding="utf-8")
+        return report
+
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    monkeypatch.setenv(LEG_UNTIL_ENV, str(LEG_END))
+    persisted = PersistedRun(layout, SWEPT, SessionStopReason.TIME_EXHAUSTED)
+    ready = SimpleNamespace(peer_factory=None, services=None)
+    resume = partial(cli.resume, persisted, ready, ResumeDeadline(LEG_END), lambda *_: None)  # type: ignore[arg-type]
+
+    assert [resume(), resume()] == [EXIT_HANDED_OVER] * 2, "each measured what it had time for"
+    assert "measured no point more" not in caplog.text
+
+    assert resume() == 0, "the session's own code: no leg like this one measures the point that is left"
+    assert "measured no point more" in caplog.text and only_sweep_left(layout)
+
+    assert resume() == 0 and not only_sweep_left(layout), "a leg that has the time still ends the sweep"
