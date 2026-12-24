@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import stat
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -18,7 +19,7 @@ from hyperloom.sandbox.socket import SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held_on_node
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
-from hyperloom.specialist.agent_watch import MARKER, marked_pids
+from hyperloom.specialist.agent_watch import MARKER, marked_pids, sandbox_pids
 from hyperloom.specialist.remote_sandbox import (
     CLI_PROCESS_DIR,
     LOST,
@@ -31,6 +32,7 @@ from hyperloom.specialist.remote_sandbox import (
     forget_cli_processes,
     forwarded_env,
 )
+from hyperloom.specialist.tests.test_specialist_agent_sandbox import _end, _escape, _until
 from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
 
 
@@ -533,13 +535,111 @@ async def test_what_an_earlier_leg_left_below_the_session_s_directory_is_ended_a
     await elsewhere.stop()
 
 
-def test_a_node_that_could_not_look_for_what_an_earlier_leg_left_is_not_one_that_has_nothing_left(tmp_path):
+def test_a_node_that_could_not_look_for_what_an_earlier_leg_left_is_not_one_that_has_nothing_left(
+    tmp_path, monkeypatch
+):
     """Its cards would be given to a branch while an earlier leg's agent may still serve on them."""
-    bash = shutil.which("bash")
-    without_tools = LaunchLineSandbox("node-b", (bash, "-c", f"exec env -i PATH={tmp_path} {bash} -s", "line"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "no-such-python"))
 
-    with pytest.raises(SandboxUnavailable, match="on node:node-b could not be ended: .*not found"):
-        end_under(without_tools, tmp_path, grace=1.0)
+    with pytest.raises(SandboxUnavailable, match="on node:node-b could not be ended: .*No such file"):
+        end_under(LaunchLineSandbox("node-b", NODE_LINE), tmp_path, grace=1.0)
+
+
+async def _escaped(pids: Path) -> int:
+    """The pid of what :data:`ESCAPE` left: a process with no mark, in a session of its own, whose parent ended."""
+    await _until(lambda: pids.exists() and pids.read_text().strip())
+    pid = int(pids.read_text())
+    await _until(lambda: _environ(pid) == b"")
+    return pid
+
+
+def _environ(pid: int) -> bytes:
+    return Path(f"/proc/{pid}/environ").read_bytes()
+
+
+def _runs(pid: int) -> bool:
+    try:
+        return _environ(pid) is not None and Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+@pytest.mark.parametrize("end", ["stop", "kill", "timeout", "a-later-leg"])
+async def test_a_process_on_a_node_that_dropped_its_mark_ends_with_what_started_it(tmp_path, end):
+    """A server started with an emptied environment, or one that renames itself over it, carries no mark. Left running
+    by a stop that reported itself done, it would hold the card the next branch is given."""
+    node, remote = _on_node(tmp_path / "session" / "b01")
+    escape, pids = _escape(tmp_path)
+
+    try:
+        if end == "timeout":
+            running = asyncio.create_task(remote.run(f"{escape}; sleep 60", tmp_path, {}, timeout=3.0))
+            escaped = await _escaped(pids)
+            assert _runs(escaped) and (await running).returncode == TIMED_OUT
+        else:
+            process = await remote.start(f"{escape}; sleep 60", tmp_path, {})
+            escaped = await _escaped(pids)
+            assert _runs(escaped) and escaped not in marked_pids(str(remote.root))
+            if end == "stop":
+                await remote.stop()
+            elif end == "kill":
+                await process.kill()
+            else:
+                assert end_under(node, tmp_path / "session", grace=1.0) == 2, "the command and what it left"
+
+        assert not _runs(escaped)
+        assert sandbox_pids(str(remote.root)) == (set(), set()), "nor is a launcher left"
+    finally:
+        _end(pids)
+
+
+async def test_what_a_command_that_ended_on_a_node_left_running_is_ended_by_the_stop(tmp_path):
+    """Its launcher stays for as long as anything it started runs, and goes with the last of it."""
+    _, remote = _on_node(tmp_path)
+    escape, pids = _escape(tmp_path)
+
+    try:
+        done = await remote.run(escape, tmp_path, {}, timeout=20)
+        escaped = await _escaped(pids)
+        assert done.returncode == 0 and _runs(escaped) and remote.alive()
+        await remote.stop()
+        assert not _runs(escaped)
+    finally:
+        _end(pids)
+    ended = await remote.run("exit 3", tmp_path, {}, timeout=20)
+    await _until(lambda: sandbox_pids(str(remote.root)) == (set(), set()))
+    assert ended.returncode == 3
+
+
+async def test_a_branch_s_stop_on_a_node_spares_the_unmarked_processes_of_another_branch(tmp_path):
+    _, one = _on_node(tmp_path / "b01")
+    _, other = _on_node(tmp_path / "b02")
+    escape, pids = _escape(tmp_path)
+
+    try:
+        await other.start(f"{escape}; sleep 60", tmp_path, {})
+        escaped = await _escaped(pids)
+        await one.start("sleep 60", tmp_path, {})
+        await one.stop()
+
+        assert _runs(escaped) and marked_pids(str(other.root)) != []
+        await other.stop()
+    finally:
+        _end(pids)
+
+
+async def test_a_launcher_on_a_node_shows_no_word_of_the_command_it_holds(tmp_path):
+    """An agent's ``pkill -f`` of what it runs would match it, and leave what dropped its mark to the container's init,
+    where no kill finds it."""
+    _, remote = _on_node(tmp_path)
+
+    process = await remote.start("sleep 300 & wait # the-server", tmp_path, {})
+    await _until(lambda: len(sandbox_pids(str(remote.root))[0]) == 2)
+    launchers = sandbox_pids(str(remote.root))[1]
+    shown = [Path(f"/proc/{pid}/cmdline").read_bytes() for pid in launchers]
+    await process.kill()
+
+    assert len(shown) == 1 and b"the-server" not in shown[0]
 
 
 async def test_on_a_node_python3_in_a_branch_s_command_is_the_session_s_interpreter_before_the_container_s_own(

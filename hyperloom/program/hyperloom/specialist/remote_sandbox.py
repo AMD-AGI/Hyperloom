@@ -21,8 +21,9 @@ the group's too.
 
 Every process a command starts carries :data:`~hyperloom.specialist.agent_watch.MARKER` set to the root, and
 :data:`PROCESS_MARKER` set to the root and the command's number, so a kill (:data:`PROCS_SCRIPT`) ends a command's or
-the whole sandbox's processes, whatever session they moved to. The sandbox is a container of its own: nothing else
-runs in it, so no wrapper confines ``pkill`` and no watch confines the cards.
+the whole sandbox's processes, whatever session they moved to. A platform's sandbox is a container of its own: nothing
+else runs in it, so no wrapper confines ``pkill`` and no watch confines the cards, and what dropped its mark ends with
+the container.
 
 A process whose launcher and command are gone without an exit code, or whose sandbox ended, ends with :data:`LOST`
 and a line in its log naming the cause; :meth:`RemoteProcess.output` probes for that every
@@ -40,7 +41,13 @@ its node and may hold several branches, so a branch's commands are pinned to the
 (:func:`~hyperloom_common.visible_devices.pin_cards`), and each sandbox has a temporary directory of its own. Its home
 and its cache directory are in that one, on the node's own disk, and not below the root: only its logs, its
 scripts, its pid and exit files and the agent CLI's directory are in the session directory
-(:attr:`RemoteAgentSandbox.home`).
+(:attr:`RemoteAgentSandbox.home`). Nor does it end anything by itself, so a command there runs under the subreaper a
+command at home runs under (:mod:`hyperloom.sandbox.launcher`): what it starts and what then emptied its environment,
+renamed itself or detached is still that launcher's descendant, and every kill ends the launcher's tree with what
+carries the mark (:mod:`~hyperloom.specialist.node_processes`). No wrapper keeps an agent's ``pkill`` off the launcher
+there, as one does at home: a launcher an agent killed by its pid or as ``python3`` leaves what dropped its mark to the
+container's init, where no kill finds it; the launcher's own command line holds no word of the agent's command, so a
+``pkill -f`` of what the agent runs does not match it.
 """
 
 from __future__ import annotations
@@ -52,6 +59,7 @@ import logging
 import math
 import os
 import shlex
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -64,12 +72,14 @@ from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import NodeUnreached
+from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult
 from hyperloom.specialist.agent_sandbox import HOME_DIR, TIMED_OUT, read_tail
 from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import GRACE_SECONDS, MARKER, PROCESS_MARKER
+from hyperloom.specialist.node_processes import kill_on, list_on
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +89,8 @@ LOST = 137
 PROBE_SECONDS = 30.0
 #: How long one call that starts, probes or lists processes may take.
 CONTROL_SECONDS = 60.0
-#: How often a node is asked to end what a sandbox ran there before the kill counts as not confirmed, and how
-#: long one such call may take beyond its grace.
+#: How often a node is asked to end what a sandbox ran there before the kill counts as not confirmed.
 NODE_KILL_TRIES = 2
-NODE_KILL_SECONDS = 12.0
 #: The sandbox's temporary directory, on its local disk.
 SANDBOX_TMP = "/tmp/hl"
 BIN_DIR, LOG_DIR, RUN_DIR, CACHE_DIR = "bin", "logs", "run", "cache"
@@ -94,48 +102,51 @@ _SCRIPT_MODE = 0o755
 #: How long a start waits, in tenths of a second, for the launcher to write its pid.
 _START_TENTHS = 100
 
+_SUBREAPER = shlex.quote(LAUNCHER_SOURCE)
 LAUNCH_SCRIPT = f"""#!/bin/bash
 # hl-launch.sh RUN N LOG CWD: run $HL_COMMAND in CWD, in a session of its own, its output appended to LOG; write
 # "LAUNCHER COMMAND" pids to RUN/N.pid and the exit code to RUN/N.exit. Only the command carries the marks, so a kill
 # leaves the launcher to write how the command ended. On shared storage HL_UMASK makes what it and the command make the
-# group's to write, as the next leg's account may be another one of it.
+# group's to write, as the next leg's account may be another one of it. With HL_PYTHON the command runs under the
+# subreaper a sandbox at home runs its commands under: COMMAND is then its pid, it says on a pipe how the command ended,
+# and it stays while anything the command started runs.
 if [ -n "$HL_UMASK" ]; then umask "$HL_UMASK"; fi
 run=$1 n=$2 log=$3 cwd=$4
-command=$HL_COMMAND
+command=$HL_COMMAND python=$HL_PYTHON
 export PATH="${{HL_PATH_PREFIX:+$HL_PATH_PREFIX:}}$PATH"
 export PYTHONPATH="$HL_PYTHONPATH${{PYTHONPATH:+:$PYTHONPATH}}"
 root=$HL_ROOT
-unset HL_COMMAND HL_PATH_PREFIX HL_PYTHONPATH HL_ROOT HL_UMASK
+unset HL_COMMAND HL_PATH_PREFIX HL_PYTHON HL_PYTHONPATH HL_ROOT HL_UMASK
 mkdir -p "$TMPDIR" "$HOME" "$XDG_CACHE_HOME"
-if cd "$cwd" 2>>"$log"; then
-  env "{MARKER}=$root" "{PROCESS_MARKER}=$root/$n" setsid bash -c "$command" >>"$log" 2>&1 </dev/null &
+marks=("{MARKER}=$root" "{PROCESS_MARKER}=$root/$n")
+if ! cd "$cwd" 2>>"$log"; then
+  echo "$$" >"$run/$n.pid"
+  code=1
+elif [ -n "$python" ]; then
+  exec 4< <(exec env "${{marks[@]}}" "HL_COMMAND=$command" setsid "$python" -I -c {_SUBREAPER} 3 \
+    bash -c 'exec env -u HL_COMMAND bash -c "$HL_COMMAND"' 3>&1 >>"$log" 2>&1 </dev/null)
+  echo "$$ $!" >"$run/$n.pid"
+  read -r code <&4 || code={LOST}
+  [ "$code" -lt 0 ] && code=$((128 - code))
+else
+  env "${{marks[@]}}" setsid bash -c "$command" >>"$log" 2>&1 </dev/null &
   child=$!
   echo "$$ $child" >"$run/$n.pid"
   wait "$child"
   code=$?
-else
-  echo "$$" >"$run/$n.pid"
-  code=1
 fi
 echo "$code" >"$run/$n.exit"
 """
 
 PROCS_SCRIPT = """#!/bin/bash
-# hl-procs.sh list|kill NAME=VALUE [GRACE]: the processes whose environment holds NAME=VALUE, or, for a VALUE that ends
-# in /, NAME with any value that starts so; kill sends them SIGTERM and, GRACE seconds later, SIGKILL to what is left.
+# hl-procs.sh list|kill NAME=VALUE [GRACE]: the processes whose environment holds NAME=VALUE; kill sends them SIGTERM
+# and, GRACE seconds later, SIGKILL to what is left.
 mark=$2
-held() {
-  case "$mark" in */) ;; *) grep -qzxF -- "$mark" "$1"; return ;; esac
-  while IFS= read -r -d '' variable; do
-    case "$variable" in "$mark"*) return 0 ;; esac
-  done <"$1"
-  return 1
-}
 marked() {
   for environ in /proc/[0-9]*/environ; do
     pid=${environ#/proc/}
     pid=${pid%/environ}
-    [ "$pid" != "$$" ] && held "$environ" 2>/dev/null && echo "$pid"
+    [ "$pid" != "$$" ] && grep -qzxF -- "$mark" "$environ" 2>/dev/null && echo "$pid"
   done
 }
 pids=$(marked)
@@ -336,7 +347,9 @@ class RemoteAgentSandbox:
         make_shared_dirs(claude_config_dir(self.root))
         start = max((int(log.name.split("-", 1)[0]) for log in (self.root / LOG_DIR).glob("*-*.log")), default=0)
         self._numbers = itertools.count(start + 1)
-        for name, script in ((LAUNCHER, LAUNCH_SCRIPT), (PROCS, PROCS_SCRIPT)):
+        # What a node's container runs is found and ended by a module of this package, not by a script.
+        scripts = {LAUNCHER: LAUNCH_SCRIPT} if self.node_cards else {LAUNCHER: LAUNCH_SCRIPT, PROCS: PROCS_SCRIPT}
+        for name, script in scripts.items():
             write_shared_text(self.root / BIN_DIR / name, script, mode=_SCRIPT_MODE)
 
     def env(self, env: Mapping[str, str]) -> dict[str, str]:
@@ -371,6 +384,7 @@ class RemoteAgentSandbox:
         if self.node_cards:
             # A node's container shows every card of the node: the branch's own are named, numbered from 0 inside.
             pin_cards(merged, self.node_cards)
+            merged["HL_PYTHON"] = sys.executable
             before = [entry for entry in (path or os.environ.get("PATH", "")).split(os.pathsep) if entry]
         else:
             # Every card of the sandbox, numbered from 0 as HIP numbers them: the docker shim indexes a mask into it.
@@ -461,8 +475,16 @@ class RemoteAgentSandbox:
         self._alive, self._alive_at = False, self.clock()
 
     async def kill_marked(self, mark: str) -> None:
-        """SIGTERM every process whose environment holds ``mark``, SIGKILL what is left after the grace."""
+        """SIGTERM every process whose environment holds ``mark``, SIGKILL what is left after the grace; in a node's
+        container what a marked launcher holds too, and the kill confirmed.
 
+        Raises:
+            NodeUnreached: In a node's container, when what carried the mark is not known to have ended.
+        """
+
+        if self.node_cards:
+            await _end_on_node(self.sandbox, mark, self.grace_seconds)
+            return
         grace = math.ceil(self.grace_seconds)
         command = f"{shlex.quote(str(self.root / BIN_DIR / PROCS))} kill {shlex.quote(mark)} {grace}"
         await self.control(command, timeout=grace + CONTROL_SECONDS)
@@ -482,8 +504,7 @@ class RemoteAgentSandbox:
 
     async def _look(self) -> None:
         try:
-            listed = await self.control(f"{shlex.quote(str(self.root / BIN_DIR / PROCS))} list {MARKER}={self.root}")
-            self._alive = bool(listed.stdout.strip())
+            self._alive = await self._listed()
         except SandboxGone:
             self._alive = False
         except SandboxUnavailable:
@@ -491,57 +512,62 @@ class RemoteAgentSandbox:
         finally:
             self._alive_at, self._refresh = self.clock(), None
 
+    async def _listed(self) -> bool:
+        mark = f"{MARKER}={self.root}"
+        if self.node_cards:
+            return bool((await asyncio.to_thread(list_on, self.sandbox, mark)).found)
+        listed = await self.control(f"{shlex.quote(str(self.root / BIN_DIR / PROCS))} list {mark}")
+        return bool(listed.stdout.strip())
+
 
 async def end_marked(sandbox: Sandbox, root: Path, *, grace: float = GRACE_SECONDS) -> None:
-    """End every process in ``sandbox``, a node's container, that carries the mark of the sandbox rooted at ``root``,
-    and return once none is left: SIGTERM, SIGKILL after ``grace``, then the marks are listed again. A call that does
-    not reach the node, or leaves something alive, is made again, :data:`NODE_KILL_TRIES` in all. Safe to call again,
-    and for a root no sandbox was ever started in, which has nothing to end. Once nothing is left, what the agent CLI
-    kept of its processes below ``root`` is removed (:func:`forget_cli_processes`); never before.
+    """End every process of the sandbox rooted at ``root`` in ``sandbox``, a node's container, and return once none is
+    left: what carries its mark and what its launchers hold, marked or not (:func:`~.node_processes.kill_on`). A call
+    that does not reach the node, or leaves something alive, is made again, :data:`NODE_KILL_TRIES` in all. Safe to
+    call again, and for a root no sandbox was ever started in, which has nothing to end. Once nothing is left, what the
+    agent CLI kept of its processes below ``root`` is removed (:func:`forget_cli_processes`); never before.
 
     Raises:
-        NodeUnreached: When no call confirmed that nothing carries the mark any more.
+        NodeUnreached: When no call confirmed that nothing of the sandbox runs any more.
     """
 
-    procs = root / BIN_DIR / PROCS
-    if not procs.is_file():
+    if not root.exists():
         return
-    script, mark = shlex.quote(str(procs)), shlex.quote(f"{MARKER}={root}")
-    command = f"{script} kill {mark} {math.ceil(grace)}; {script} list {mark}"
-    settings = RunSettings(timeout_sec=grace + NODE_KILL_SECONDS)
+    await _end_on_node(sandbox, f"{MARKER}={root}", grace)
+    await asyncio.to_thread(forget_cli_processes, claude_config_dir(root))
+
+
+async def _end_on_node(sandbox: Sandbox, mark: str, grace: float) -> None:
     why = "it was not asked"
     for _ in range(NODE_KILL_TRIES):
         try:
-            done = await asyncio.to_thread(sandbox.run, command, settings=settings)
+            left = (await asyncio.to_thread(kill_on, sandbox, mark, grace)).left
         except (SandboxUnavailable, SandboxGone) as error:
             why = str(error)
             continue
-        left = done.stdout.split()
-        if done.exit_code == 0 and not left:
-            await asyncio.to_thread(forget_cli_processes, claude_config_dir(root))
+        if not left:
             return
-        why = f"processes {' '.join(left)} still carry its mark" if left else f"its kill exited {done.exit_code}"
-    raise NodeUnreached(f"what ran in {root} is not known to have ended on {sandbox.sandbox_id}: {why}")
+        why = f"processes {' '.join(map(str, left))} still run"
+    raise NodeUnreached(f"what ran under {mark} is not known to have ended on {sandbox.sandbox_id}: {why}")
 
 
 def end_under(sandbox: Sandbox, directory: Path, grace: float = 10.0) -> int:
-    """End, in ``sandbox``, a node's container, every process that carries the mark of a sandbox rooted below
-    ``directory``, a session's directory, and return how many there were: what an earlier leg of the session left
-    there, which no process of this leg started and none of its stops reaches. Blocks.
+    """End, in ``sandbox``, a node's container, every process of a sandbox rooted below ``directory``, a session's
+    directory, and return how many there were: what an earlier leg of the session left there, which no process of this
+    leg started and none of its stops reaches. Blocks.
 
     Raises:
-        SandboxUnavailable, SandboxGone: When the node was not reached, or could not look for them.
+        SandboxUnavailable, SandboxGone: When the node was not reached, could not look for them, or still runs one.
     """
 
-    procs, mark = f"bash -c {shlex.quote(PROCS_SCRIPT)} {PROCS}", shlex.quote(f"{MARKER}={directory}/")
-    command = f"{procs} list {mark} && {procs} kill {mark} {math.ceil(grace)}"
-    done = sandbox.run(command, settings=RunSettings(timeout_sec=grace + NODE_KILL_SECONDS))
-    if done.exit_code != 0:
-        said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
-        raise SandboxUnavailable(
-            f"what an earlier leg left on {sandbox.sandbox_id} could not be ended: {said[0][:300]}"
-        )
-    return len(done.stdout.split())
+    failed = f"what an earlier leg left on {sandbox.sandbox_id} could not be ended"
+    try:
+        ended = kill_on(sandbox, f"{MARKER}={directory}/", grace)
+    except SandboxUnavailable as error:
+        raise SandboxUnavailable(f"{failed}: {error}") from error
+    if ended.left:
+        raise SandboxUnavailable(f"{failed}: processes {' '.join(map(str, ended.left))} still run")
+    return len(ended.found)
 
 
 def _code_in(path: Path) -> int | None:
