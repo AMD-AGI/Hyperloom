@@ -24,28 +24,13 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.credential_names import SECRET_KEY_NAMES, is_credential_env_name, is_secret_key
 
 from hyperloom.common.env_safety import is_env_field, redact_secret_values
 
 MASK = "<redacted>"
 # The marker redact_secret_values writes in place of a secret; the Inspector shows its own.
 _HYPERLOOM_MASK = "[REDACTED]"
-
-# Matched against the *end* of a dict key, so ``HF_TOKEN`` / ``api_key`` mask
-# while counters such as ``input_tokens`` stay visible. A name starts the key, follows ``_``, ``-`` or ``.``, or
-# starts at a step from a lower-case letter or a digit to an upper-case one, so a camel-case key masks too
-# (``peerToken``, ``clientSecret``, ``dbPassword``) while ``maxTokens`` and ``tokenLimit`` stay visible. Only the
-# names are matched without regard to case: the step is a matter of case.
-_SECRET_NAMES = (
-    r"api[_\-]?key|(?:secret|private|access)[_\-]?key|token|secret|password|passwd|credentials?"
-    r"|authorization|custom[_\-]?headers"
-)
-_NAME_START = r"(?:^|[_\-.]|(?<=[a-z0-9])(?=[A-Z]))"
-_SECRET_KEY = re.compile(rf"{_NAME_START}(?i:{_SECRET_NAMES})$")
-# A token is never a bare number, so a number under a key ending in it is a figure (``time_to_first_token``,
-# ``joules_per_output_token``); a number under any other secret name may be a password YAML read as one.
-_TOKEN_KEY = re.compile(rf"{_NAME_START}(?i:token)$")
 
 _TEXT_PATTERNS = [
     # Anthropic / OpenAI style keys.
@@ -62,11 +47,11 @@ _ASSIGN = re.compile(
     r"(?i)\b([A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[\"']?\s*[:=]\s*[\"']?)"
     r"((?=[^\s\"',;]*[A-Za-z])[^\s\"',;]{4,})"
 )
-# A quoted value under a key that names a secret (:data:`_SECRET_NAMES`) in text that is not parsed (a torn JSON file,
+# A quoted value under a key that names a secret (:data:`SECRET_KEY_NAMES`) in text that is not parsed (a torn JSON file,
 # YAML): the structural masking of :func:`redact` cannot reach it. The lookbehind starts a match only at the start of a
 # key, so a long run of key characters is scanned once, not once per position.
 _KEYED_STRING = re.compile(
-    rf"(?i)((?<![\w.\-])[\w.\-]*(?:{_SECRET_NAMES})[\"']?\s*[:=]\s*)"
+    rf"(?i)((?<![\w.\-])[\w.\-]*(?:{SECRET_KEY_NAMES})[\"']?\s*[:=]\s*)"
     r"(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')"
 )
 # ``NAME=value`` / ``"NAME": "value"`` for an upper-case environment name, masked when Hyperloom calls the name a
@@ -131,12 +116,6 @@ def _json_object(line: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def is_secret_key(key: str) -> bool:
-    """Whether a dict key names a secret anywhere in a document: a credential-shaped key or one of Hyperloom's own
-    secret environment names."""
-    return bool(_SECRET_KEY.search(key)) or key.upper() in CONTROL_PLANE_CREDENTIAL_ENV_NAMES
-
-
 def redact(value: Any) -> Any:
     """Return a copy of *value* with secrets masked, recursing into dicts and lists."""
     return _redact(value, _masks_in_a_document)
@@ -167,7 +146,9 @@ def _masks_in_a_document(key: str, value: Any) -> bool:
     if not is_secret_key(key) or value is None or value == "" or isinstance(value, bool):
         return False
     if isinstance(value, (int, float)):
-        return not _TOKEN_KEY.search(key)
+        # A token is never a bare number, so one is a figure (``time_to_first_token``, ``joules_per_output_token``);
+        # a number under any other secret name may be a password YAML read as one.
+        return not key.lower().endswith("token")
     return True
 
 

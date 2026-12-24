@@ -14,10 +14,12 @@ __all__ = [
     "CREDENTIAL_PLACE",
     "KNOWN_CREDENTIAL_ENV_NAMES",
     "LENT_CREDENTIAL_ENV_NAMES",
+    "SECRET_KEY_NAMES",
     "env_name_spelled_by",
     "is_credential_env_name",
     "is_credential_flag",
     "is_declared_credential",
+    "is_secret_key",
 ]
 
 #: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
@@ -113,6 +115,17 @@ _TOKEN_KNOB_PHRASE_RE = re.compile(
 _KEY_LAST_SEGMENT_RE = re.compile(r"(?:^|_)KEY$")
 _CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
+# What names a secret as a key of a document. Matched against the *end* of a key, so ``HF_TOKEN`` / ``api_key`` are
+# secrets and counters such as ``input_tokens`` are not. A name starts the key, follows ``_``, ``-`` or ``.``, or
+# starts at a step from a lower-case letter or a digit to an upper-case one, so a camel-case key is one too
+# (``peerToken``, ``clientSecret``, ``dbPassword``) while ``maxTokens`` and ``tokenLimit`` are not. Only the
+# names are matched without regard to case: the step is a matter of case.
+SECRET_KEY_NAMES = (
+    r"api[_\-]?key|(?:secret|private|access)[_\-]?key|token|secret|password|passwd|credentials?"
+    r"|authorization|custom[_\-]?headers"
+)
+_SECRET_KEY_RE = re.compile(rf"(?:^|[_\-.]|(?<=[a-z0-9])(?=[A-Z]))(?i:{SECRET_KEY_NAMES})$")
+
 
 def env_name_spelled_by(name: object) -> str:
     """The env name an env name or a flag spells: ``--hf-auth`` and ``--hfAuth`` as ``HF_AUTH``."""
@@ -145,3 +158,9 @@ def is_declared_credential(name: str, value: str) -> bool:
     of :data:`KNOWN_CREDENTIAL_ENV_NAMES`, or a value :func:`~hyperloom_common.secret_values.is_secret_value` recognises.
     No other name is guessed at."""
     return name in KNOWN_CREDENTIAL_ENV_NAMES or is_secret_value(value)
+
+
+def is_secret_key(key: str) -> bool:
+    """Whether a dict key names a secret anywhere in a document: a credential-shaped key or one of Hyperloom's own
+    secret environment names."""
+    return bool(_SECRET_KEY_RE.search(key)) or key.upper() in CONTROL_PLANE_CREDENTIAL_ENV_NAMES

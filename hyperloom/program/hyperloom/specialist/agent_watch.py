@@ -137,8 +137,10 @@ def marked_pids(value: str) -> list[int]:
 def sandbox_pids(marker: str, variable: str = MARKER) -> tuple[set[int], set[int]]:
     """The live processes of the sandbox, or of the command, whose processes set ``variable`` to ``marker``: those
     carrying it and every descendant of its launchers, marked or not; and its launchers, which are the marked processes
-    running the launcher's source."""
+    running the launcher's source. A ``marker`` that ends in ``/`` is a directory and stands for every sandbox rooted
+    below it."""
 
+    mark, below = f"{variable}={marker}".encode(), marker.endswith("/")
     parents: dict[int, list[int]] = {}
     marked: set[int] = set()
     for pid in _pids():
@@ -147,7 +149,8 @@ def sandbox_pids(marker: str, variable: str = MARKER) -> tuple[set[int], set[int
             if state == _ZOMBIE:
                 continue
             parents.setdefault(ppid, []).append(pid)
-            if f"{variable}={marker}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            if mark in environ or below and any(entry.startswith(mark) for entry in environ):
                 marked.add(pid)
         except (OSError, ValueError, IndexError):
             continue
@@ -169,11 +172,13 @@ async def kill_marked(
     variable: str = MARKER,
 ) -> None:
     """SIGTERM every process whose processes set ``variable`` to ``marker`` (:func:`sandbox_pids`), SIGKILL what is
-    left after ``grace_seconds``, then the launchers; return once none is left. ``reap`` collects a child of this
-    process that ended, which would otherwise linger as a zombie."""
+    left after ``grace_seconds``, then the launchers; return once none is left. A launcher with nothing left ends by
+    itself once it has said how its command ended, and is killed only when the next look still finds it. ``reap``
+    collects a child of this process that ended, which would otherwise linger as a zombie."""
 
     until = time.monotonic() + grace_seconds
     termed: set[int] = set()
+    emptied = False
     while True:
         reap()
         pids, launchers = sandbox_pids(marker, variable)
@@ -181,7 +186,9 @@ async def kill_marked(
             return
         if not pids:
             # Killed last: a launcher gone first would leave what it still holds to init.
-            _signal(launchers, signal.SIGKILL)
+            if emptied:
+                _signal(launchers, signal.SIGKILL)
+            emptied = True
         elif time.monotonic() >= until:
             _signal(pids, signal.SIGKILL)
         else:

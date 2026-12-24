@@ -78,6 +78,10 @@ class GateClient(Protocol):
         """Write what measuring a server on ``port`` as the gate does needs, and return the shell command that measures
         it, writing its result in ``result_dir``."""
 
+    def reads(self) -> tuple[tuple[str, str], ...]:
+        """The paths the command of :meth:`stage` reads besides what it is staged with, each after what it is. A
+        machine the command runs on, other than this one, must show them at the same paths."""
+
 
 @dataclass(frozen=True)
 class FixedGateClient:
@@ -104,6 +108,13 @@ class FixedGateClient:
         env = [f"{name}={value}" for name, value in fixed_client_env(tool).items()]
         passes = [client_pass for client_pass in (warmup_pass(self.workload), measured) if client_pass is not None]
         return " && ".join(shlex.join([*env, *client_argv(tool, target, self.workload, p)]) for p in passes)
+
+    def reads(self) -> tuple[tuple[str, str], ...]:
+        """The staged InferenceX the client runs from, and the prompts of a load that names a dataset."""
+
+        dataset = self.workload.dataset
+        prompts = () if dataset is None else (("the prompts the gate's client sends", dataset.path),)
+        return (("the staged tools the gate's client runs from", self.package_root), *prompts)
 
 
 @dataclass(frozen=True)
@@ -135,6 +146,17 @@ class AgentxGateClient:
         packages = os.pathsep.join(map(str, _suite_packages()))
         argv = [sys.executable, "-m", "inference_suite", "run", "--config", str(path), "--run-dir", str(result_dir)]
         return shlex.join([f"PYTHONPATH={packages}", *argv])
+
+    def reads(self) -> tuple[tuple[str, str], ...]:
+        """The trace corpus the replay sends, the staged tools it runs, and the packages its command is run with."""
+
+        agentx = self.config.agentx
+        corpus = () if agentx is None else (("the trace corpus of the gate's AgentX round", agentx.dataset),)
+        return (
+            *corpus,
+            ("the staged tools the gate's round runs", self.config.paths.tool_cache),
+            *(("the packages the gate's round is run with", str(packages)) for packages in _suite_packages()),
+        )
 
 
 def _suite_packages() -> tuple[Path, ...]:

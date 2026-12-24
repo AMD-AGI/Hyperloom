@@ -57,7 +57,7 @@ from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ImagePinError, ImageSource, pin_session_image
-from hyperloom.sandbox.node import node_name
+from hyperloom.sandbox.node import import_path, node_name
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
 
 __all__ = [
@@ -79,7 +79,6 @@ PROVE_SECONDS = 180.0
 #: the time its question took.
 CLOCK_BOUND_SEC = 30.0
 _ENCODING = "utf-8"
-_PYTHONPATH = "PYTHONPATH"
 #: The bits of a directory's mode that give its group or everyone else anything.
 _OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
@@ -306,14 +305,6 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
     return found
 
 
-def _import_path() -> dict[str, str]:
-    """The ``PYTHONPATH`` this process was started with, each entry absolute since the node's shell starts in another
-    directory; empty without one, when the interpreter finds the package by itself, there as here."""
-
-    given = os.environ.get(_PYTHONPATH, "")
-    return {_PYTHONPATH: os.pathsep.join(map(os.path.abspath, given.split(os.pathsep)))} if given else {}
-
-
 def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
     """Ask the node behind ``sandbox`` for its :func:`facts` and hold them to this session's (:func:`problems`): the
     session runs on the image ``image_digest`` and as this process's account. Writes the request's probe file first;
@@ -324,7 +315,7 @@ def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> lis
     command = f"{shlex.quote(sys.executable)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
     asked = time.time()
     try:
-        done = sandbox.run(command, settings=RunSettings(envs=_import_path(), timeout_sec=PROVE_SECONDS))
+        done = sandbox.run(command, settings=RunSettings(envs=import_path(), timeout_sec=PROVE_SECONDS))
     except SandboxError as error:
         return [f"it was not reached: {error}"]
     answered = time.time()
