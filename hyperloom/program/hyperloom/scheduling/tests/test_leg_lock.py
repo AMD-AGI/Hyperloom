@@ -52,9 +52,38 @@ def test_the_leg_told_the_name_a_lock_names_takes_it_over_and_no_other_does(tmp_
     assert lock.read_text() == f"4242\n{FIRST}\n"
 
     assert leg_lock.take_over(lock, {LEG_ENV: SECOND, LEG_BEFORE_ENV: FIRST})
-    aside = tmp_path / f"MB-final-only.lock.left-by-{FIRST}"
+    [aside] = tmp_path.glob(f"MB-final-only.lock.left-by-{FIRST}.*")
     assert not lock.exists() and aside.read_text() == f"4242\n{FIRST}\n", "set aside under a name that says whose"
     assert not leg_lock.take_over(lock, {LEG_BEFORE_ENV: FIRST}), "a second run told the same name finds none"
+
+
+def test_of_two_runs_told_the_same_name_one_takes_the_lock_over_and_the_other_leaves_it_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second run has read the leftover when the first takes it over and makes a lock of its own."""
+    lock = tmp_path / "MB-final-only.lock"
+    lock.write_text(f"4242\n{FIRST}\n")
+    told = {LEG_ENV: SECOND, LEG_BEFORE_ENV: FIRST}
+
+    def after_the_first(*args: object) -> None:
+        monkeypatch.undo()
+        assert leg_lock.take_over(lock, told)
+        lock.write_text(f"4243\n{SECOND}\n")
+        os.link(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "link", after_the_first)
+
+    assert not leg_lock.take_over(lock, told)
+    assert lock.read_text() == f"4243\n{SECOND}\n", "the first run holds the session"
+
+
+def test_a_name_whose_leftover_was_taken_over_before_is_taken_over_again_when_it_left_another(tmp_path: Path) -> None:
+    """What starts the legs may start a killed one again under its name."""
+    lock, told = tmp_path / "MB-final-only.lock", {LEG_BEFORE_ENV: FIRST}
+    for written in (1, 2):
+        lock.write_text(f"4242\n{FIRST}\n")
+        os.utime(lock, ns=(written, written))
+        assert leg_lock.take_over(lock, told) and not lock.exists()
 
 
 def test_a_lock_of_a_run_that_is_no_leg_is_taken_over_by_nobody(tmp_path: Path) -> None:

@@ -13,7 +13,8 @@ A leg therefore has a name (:data:`LEG_ENV`), which what starts the legs chooses
 writes it into the lock it holds. The next leg is told the name of the leg before it (:data:`LEG_BEFORE_ENV`):
 
 - **A lock that names the leg before this one** is that leg's leftover. What starts the legs starts one only once
-  the one before it has ended, so this leg takes the lock over (:func:`take_over`).
+  the one before it has ended, so this leg takes the lock over (:func:`take_over`). Of two runs told the same name
+  one does, and the other is refused by the lock of the first.
 - **Any other lock is refused, as before:** one that names another leg, and one that names none (a run that is no
   leg). Someone has to say that run is gone, by deleting the lock.
 - **A leg that ends by itself leaves no lock,** a leg that hands the session over included.
@@ -64,14 +65,21 @@ def lock_text(environ: Mapping[str, str]) -> str:
     return f"{os.getpid()}\n" + (f"{name}\n" if name else "")
 
 
+def _read(lock: Path) -> tuple[str, int]:
+    """The name of the leg whose run wrote ``lock``, and when it did (the file's own time, in nanoseconds), both of
+    the one file that is there now; ``""`` for a run that is no leg, and for a lock that cannot be read."""
+    try:
+        with lock.open(encoding=_UTF8) as file:
+            lines, written = file.read().splitlines(), os.fstat(file.fileno()).st_mtime_ns
+    except OSError:
+        return "", 0
+    return (lines[1].strip() if len(lines) > 1 else ""), written
+
+
 def holder(lock: Path) -> str:
     """The name of the leg whose run wrote ``lock``; ``""`` for a run that is no leg, and for a lock that cannot be
     read."""
-    try:
-        lines = lock.read_text(encoding=_UTF8).splitlines()
-    except OSError:
-        return ""
-    return lines[1].strip() if len(lines) > 1 else ""
+    return _read(lock)[0]
 
 
 def left_by_the_leg_before(lock: Path, environ: Mapping[str, str]) -> bool:
@@ -82,14 +90,20 @@ def left_by_the_leg_before(lock: Path, environ: Mapping[str, str]) -> bool:
 
 
 def take_over(lock: Path, environ: Mapping[str, str]) -> bool:
-    """Set aside the lock the leg before this one left, under a name that says whose it was; whether one was set
-    aside. Of two runs told the same name, one sets it aside, and the other then meets the lock of the first."""
-    if not left_by_the_leg_before(lock, environ):
+    """Set aside the lock the leg before this one left, under a name that says whose it was; whether this run did.
+
+    The name also says when the leftover was written, so every run that read the same leftover asks for the same one,
+    and a link gives it to one of them. A run that asks after another has it leaves the lock alone: by then it may
+    be the other's own. A run killed between the link and the removal leaves the lock where it was, and no later run
+    takes it over: a person deletes it, as the refusal says."""
+    before, (name, written) = leg_before(environ), _read(lock)
+    if not before or name != before:
         return False
     try:
-        os.replace(lock, lock.with_name(f"{lock.name}.left-by-{leg_before(environ)}"))
-    except FileNotFoundError:
+        os.link(lock, lock.with_name(f"{lock.name}.left-by-{before}.{written}"))
+    except (FileExistsError, FileNotFoundError):
         return False
+    lock.unlink(missing_ok=True)
     return True
 
 
