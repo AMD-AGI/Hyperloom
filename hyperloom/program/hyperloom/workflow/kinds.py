@@ -88,6 +88,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.workflow.fixed import RESULT, UTF8
+from hyperloom_common.jsonio import read_json_strict
 
 #: What an enablement hands over, relative to its ``--out``: the folder, the base launch record, the verdict and the
 #: rebuild script. The command's own names; a test holds these to them.
@@ -170,12 +171,18 @@ def _why_not(code: int, verdict: dict[str, Any] | None) -> str:
     return _WITHOUT_VERDICT.get(code, NOT_ENABLED)
 
 
+def _gives(argv: list[str], option: str) -> bool:
+    """Argparse accepts long options in abbreviated form, with a separate value or with ``=``."""
+    names = (word.partition("=")[0] for word in argv)
+    return any(len(name) > 2 and option.startswith(name) for name in names)
+
+
 def enablement(
     config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
 ) -> int:
     """Run the config's enablement; leave its verdict and, when the combo is enabled, what a session starts from."""
     argv = [str(word) for word in config.get("argv") or []]
-    if "--out" in argv or any(word.startswith("--out=") for word in argv):
+    if _gives(argv, "--out"):
         raise SystemExit("an enablement's config names its directory as `enablement_out`, not in `argv`")
     given = Path(config["enablement_out"]) if config.get("enablement_out") else out / "enablement"
     code = (run or run_command)(_command("enablement", *argv, "--out", str(given)), environ=environ)
@@ -293,11 +300,18 @@ def quantize(
 
 
 def _begun(out: Path) -> Path | None:
-    """The session an earlier launch of this step began, by the launch record in the step's folder; ``None``
-    when there is none, or its directory is gone."""
-    record = _document(out / LAUNCH_INFO) or {}
+    """Only a missing record permits a first launch. The session command checks the recorded directory on resume."""
+    path = out / LAUNCH_INFO
+    try:
+        record = read_json_strict(path, require_dict=True)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{path}: cannot read the session launch record: {exc}") from exc
     named = record.get(SESSION_DIR)
-    return Path(str(named)) if named and Path(str(named)).is_dir() else None
+    if not isinstance(named, str) or not named.strip():
+        raise SystemExit(f"{path}: the launch record does not name a session directory ({SESSION_DIR})")
+    return Path(named)
 
 
 def _ended(code: int, session_dir: Path | None) -> dict[str, Any]:
@@ -325,7 +339,7 @@ def _first_launch(given: list[str]) -> list[str]:
     """The config's ``argv`` as a step's first launch gives it: refused when it names what the step gives itself,
     or a switch of one run in a form the step could not give again at a later launch."""
     for option in ("--resume", "--launch-info-file"):
-        if any(word == option or word.startswith(option + "=") for word in given):
+        if _gives(given, option):
             raise SystemExit(f"a session's config does not give {option}: the step gives it")
     for word in given:
         if full := _in_full(word):
@@ -349,7 +363,7 @@ def session(
     else:
         argv = _first_launch(given)
     code = (run or run_command)(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)), environ=environ)
-    _write(out / RESULT, _ended(code, _begun(out)))
+    _write(out / RESULT, _ended(code, begun or _begun(out)))
     return code
 
 

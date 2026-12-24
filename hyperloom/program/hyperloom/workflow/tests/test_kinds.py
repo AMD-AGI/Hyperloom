@@ -77,8 +77,9 @@ def test_a_directory_of_its_own_is_named_in_the_config_and_never_in_argv(tmp_pat
     out, given = tmp_path / "job", tmp_path / "elsewhere"
     assert kinds.enablement({"argv": ["--model", "/m"], "enablement_out": str(given)}, out, run=ran) == 0
     assert _result(out)["reference_script"] == str(given / launch.HANDOVER_DIR / BASE_LAUNCH_FILE)
-    with pytest.raises(SystemExit, match="enablement_out"):
-        kinds.enablement({"argv": ["--model", "/m", "--out", str(given)]}, out, run=ran)
+    for option in (["--out", str(given)], [f"--ou={given}"]):
+        with pytest.raises(SystemExit, match="enablement_out"):
+            kinds.enablement({"argv": ["--model", "/m", *option]}, out, run=_Recorded(0))
 
 
 def test_a_combo_left_not_enabled_fails_the_job_and_names_no_record(tmp_path):
@@ -365,6 +366,25 @@ def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_seco
     assert _result(out)["session_dir"] == str(tmp_path / "MB-session") and _result(out)["status"] == "deadline"
 
 
+def test_a_recorded_session_is_resumed_even_when_its_directory_is_not_visible(tmp_path):
+    recorded = tmp_path / "unavailable"
+    (tmp_path / kinds.LAUNCH_INFO).write_text(json.dumps({"session_dir": str(recorded)}))
+    ran = _Recorded(1)
+
+    assert kinds.session({"argv": ["--model", "/m"]}, tmp_path, run=ran) == 1
+    assert ran.argv[ran.argv.index("run") + 1 : -2] == ["--resume", str(recorded)]
+    assert _result(tmp_path)["session_dir"] == str(recorded)
+
+
+@pytest.mark.parametrize("record", ["{", "{}"])
+def test_a_broken_launch_record_never_starts_another_session(tmp_path, record):
+    (tmp_path / kinds.LAUNCH_INFO).write_text(record)
+    ran = _Recorded(0)
+    with pytest.raises(SystemExit, match=kinds.LAUNCH_INFO):
+        kinds.session({"argv": ["--model", "/m"]}, tmp_path, run=ran)
+    assert not ran.argv
+
+
 def test_a_session_step_launched_again_gives_the_switches_that_hold_for_one_run_again(tmp_path):
     """A session keeps none of them: a step that dropped ``--degraded-kb`` at its second launch ran the rest of its
     session with the Recipe KB of its environment."""
@@ -400,10 +420,10 @@ def test_a_session_that_was_refused_leaves_no_directory(tmp_path):
     assert result["session_dir"] is None and result["status"] == "no report" and result["final"] is None
 
 
-@pytest.mark.parametrize("option", ["--resume", "--launch-info-file=/x"])
-def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, option):
+@pytest.mark.parametrize("argv", [["--resume", "/s"], ["--resu=/s"], ["--launch-info-file=/x"], ["--launch-i", "/x"]])
+def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, argv):
     with pytest.raises(SystemExit, match="the step gives it"):
-        kinds.session({"argv": ["--model", "/m", option, "/y"]}, tmp_path / "job", run=_Session(tmp_path, 0))
+        kinds.session({"argv": argv}, tmp_path / "job", run=_Recorded(0))
 
 
 def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path):
