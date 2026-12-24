@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -78,6 +79,8 @@ from hyperloom.specialist.component_agent import (
 from hyperloom.specialist.geak_interface import geak_prompt, runs_geak_interface, with_geak_interface
 from hyperloom.specialist.runtime import PreflightFailed
 from hyperloom.specialist.worktree import keep_git_files_own
+
+logger = logging.getLogger(__name__)
 
 ATTEMPTS = 3
 #: How long the next attempt waits after a failed one, and the first pause after one that met the gateway down.
@@ -243,7 +246,8 @@ async def make_ready(source: str, spec: AgentSpec, agent_dir: Path, setup: Onboa
     """Fetch ``source`` into ``agent_dir``, onboard it for ``spec`` and start it; raise
     :class:`~hyperloom.specialist.runtime.PreflightFailed` with one line per failed attempt, saying whether the
     attempt that ended it failed at a command in the branch's sandbox (:attr:`AttemptFailed.in_sandbox`). An attempt
-    that met the gateway down is made again, not counted, until :func:`gateway_wait` of ``spec`` has passed."""
+    that met the gateway down is made again, not counted, until :func:`gateway_wait` of ``spec`` has passed. One that
+    lost a call to the sandbox is followed by another only once the sandbox is stopped."""
 
     failures: list[str] = []
     attempt, pause = 1, RETRY_SECONDS
@@ -260,8 +264,15 @@ async def make_ready(source: str, spec: AgentSpec, agent_dir: Path, setup: Onboa
                 pause = min(pause * 2, GATEWAY_PAUSE_SECONDS)
                 continue
             failed: Exception = error
-        except (AttemptFailed, OSError, SandboxError) as error:
+        except (AttemptFailed, OSError) as error:
             failed = error
+        except SandboxError as error:
+            failed = error
+            try:
+                # The call that was lost may have started its command: no attempt runs beside what another left.
+                await setup.sandbox.stop()
+            except SandboxError as left:
+                raise PreflightFailed([*failures, f"attempt {attempt}: {error}; {left}"]) from left
         failures.append(f"attempt {attempt}: {failed}")
         if attempt == ATTEMPTS:
             in_sandbox = isinstance(failed, AttemptFailed) and failed.in_sandbox
@@ -311,14 +322,25 @@ async def _attempt(
     env = agent_env(agent_dir)
     await install(manifest, setup, checkout, env)
     process = await setup.sandbox.start(manifest.launch, checkout, env)
-    started = False
     try:
         await _started(process, manifest, checkout, setup, final=adapted)
-        started = True
-    finally:
-        if not started:
-            await process.kill()
+    except asyncio.CancelledError:
+        await ended_in_cancel(process.kill())
+        raise
+    except BaseException:
+        await process.kill()
+        raise
     return ReadyAgent(manifest, checkout, process, notes, spec.source_unkept if adapted else "")
+
+
+async def ended_in_cancel(ending: Awaitable[None]) -> None:
+    """Await ``ending``, which ends what a cancelled task had started, and log it when its sandbox could not be asked:
+    its error would take the cancel's place, and the task go on. The stop that follows a cancel asks the sandbox again."""
+
+    try:
+        await ending
+    except SandboxError:
+        logger.warning("what a cancelled command started could not be ended; the stop asks again", exc_info=True)
 
 
 async def install(manifest: AgentManifest, setup: OnboardingSetup, checkout: Path, env: Mapping[str, str]) -> None:
@@ -686,6 +708,7 @@ __all__ = [
     "ReadyAgent",
     "agent_env",
     "component_config",
+    "ended_in_cancel",
     "gateway_wait",
     "install",
     "make_ready",

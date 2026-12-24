@@ -984,6 +984,33 @@ async def test_the_lease_of_a_failed_install_whose_sandbox_was_not_stopped_goes_
     await asyncio.wait_for(running, 10)
 
 
+async def test_a_branch_stopped_while_its_agent_is_installed_again_ends_though_the_sandbox_cannot_be_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error of the sandbox's stop, in the cancel's place, would be a crash the specialist is restarted after."""
+    rig, sandboxes = await _crashed_on_a_sandbox_that_ended(tmp_path, "true installed")
+    sandboxes.unreached.add("L2")
+    installing = asyncio.Event()
+
+    async def install(*_args: object) -> CommandResult:
+        installing.set()
+        await asyncio.sleep(60)
+        return CommandResult(0, "")
+
+    monkeypatch.setattr(_LeaseSandbox, "run", install)
+    resumed = rig.restart()
+    running = asyncio.create_task(resumed.run())
+    await asyncio.wait_for(installing.wait(), 10)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(running), 10)
+    assert rig.toolbox.released == ["L1"], "no stop is confirmed yet"
+    sandboxes.unreached.clear()
+    await resumed.stop()
+
+    assert rig.toolbox.released == ["L1", "L2"]
+
+
 async def test_a_keep_file_with_no_counter_is_one_keep_at_each_change(tmp_path: Path) -> None:
     rig = await _rig(tmp_path, Agent(keeps=(256,), keep={"path": "run/state.json"}, tail=30.0))
 

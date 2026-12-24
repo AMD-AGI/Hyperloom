@@ -106,6 +106,7 @@ from hyperloom.specialist.agent_onboarding import (
     AttemptFailed,
     OnboardingSetup,
     agent_env,
+    ended_in_cancel,
     install,
     make_ready,
     tail,
@@ -553,19 +554,21 @@ class AutonomousSession:
 
         await self._note("the agent is installed in a new sandbox and resumed")
         lease = await self._lease(self._setup.spec.tp)
-        installed = False
         try:
             sandbox = self._sandbox = self._setup.sandbox(lease)
             await install(
                 manifest, self._setup.onboarding(sandbox), self._agent_dir / SOURCE_DIR, agent_env(self._agent_dir)
             )
-            installed = True
-        except AttemptFailed as failed:
-            raise SessionCrashed(f"the agent's install in its new sandbox failed: {failed}") from failed
-        finally:
-            if not installed:
-                self._unreturned = lease
-                await asyncio.shield(self._dropped())
+        except asyncio.CancelledError:
+            self._unreturned = lease
+            await ended_in_cancel(asyncio.shield(self._dropped()))
+            raise
+        except BaseException as failed:
+            self._unreturned = lease
+            await asyncio.shield(self._dropped())
+            if isinstance(failed, AttemptFailed):
+                raise SessionCrashed(f"the agent's install in its new sandbox failed: {failed}") from failed
+            raise
         self._hold(lease)
         return sandbox
 

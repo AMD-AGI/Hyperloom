@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 
 from hyperloom.common.engine_location import ENGINE_WORD, ENV_ENGINE_ROOT
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
+from hyperloom.sandbox.socket import CommandResult as Answer, RunSettings, SandboxUnavailable
 from hyperloom.specialist import agent_onboarding
 from hyperloom.specialist.agent_manifest import AgentManifest, ConfigSource, KeepSignal
 from hyperloom.specialist.agent_onboard import cli_onboard
@@ -34,9 +36,11 @@ from hyperloom.specialist.agent_onboarding import (
     split_source,
 )
 from hyperloom.specialist.agent_spec import AgentSpec
+from hyperloom.specialist.agent_watch import marked_pids
 from hyperloom.specialist.agent_session import AgentCommand
 from hyperloom.specialist.component_agent import AgentCheckout
 from hyperloom.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, RUNNER, with_geak_interface
+from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom.specialist.runtime import PreflightFailed
 from hyperloom.tests.agent_rig import Onboarder, Process, Sandbox, _committed, _setup, _write
 from hyperloom.tests.arbor_rig import CHECKOUT_FILES
@@ -747,3 +751,114 @@ async def test_a_checkout_its_agent_made_a_partial_clone_fetches_nothing_behind_
     done = await agent_onboarding._git(["git", "cat-file", "-p", commit], checkout)
 
     assert done.returncode != 0 and not ran.exists()
+
+
+class _LossyNode(LaunchLineSandbox):
+    """A node whose line loses the answer of a call: of every kill while ``deaf``, which then does nothing there, and of
+    the first ``starts`` that start a command, which run there all the same."""
+
+    deaf = False
+    starts = 0
+    #: How long a call that starts a command is on its way.
+    slow = 0.0
+
+    def run(self, cmd: str, *, background: bool = False, settings: RunSettings = RunSettings()) -> Answer:
+        if self.deaf and " kill " in cmd:
+            raise SandboxUnavailable("the line was cut")
+        started = "nohup" in cmd
+        if started:
+            time.sleep(self.slow)
+        done = super().run(cmd, background=background, settings=settings)
+        if started and self.starts:
+            self.starts -= 1
+            raise SandboxUnavailable("the line was cut")
+        return done
+
+
+def _on_a_node(tmp_path: Path) -> tuple[_LossyNode, RemoteAgentSandbox]:
+    node = _LossyNode("node-b", ("env", "-i", f"PATH={os.environ['PATH']}"))
+    sandbox = RemoteAgentSandbox(
+        node,
+        tmp_path / "sandbox",
+        (),
+        cards=1,
+        node_cards=(3,),
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+    return node, sandbox
+
+
+@pytest.mark.parametrize("during", ["its-install", "its-start"])
+async def test_a_branch_stopped_while_its_node_loses_the_kill_starts_nothing_more(tmp_path: Path, during: str) -> None:
+    """The error of the kill, in the cancel's place, would count as a failed attempt, and the next one would install and
+    start the agent on a branch that was stopped."""
+    node, sandbox = _on_a_node(tmp_path)
+    long = {"its-install": {"install": ["sleep 60"]}, "its-start": {"install": [], "launch": "sleep 60"}}[during]
+    onboard = Onboarder([_manifest(**long)] * 3)
+    setup = replace(_setup(sandbox, onboard), start_seconds=60.0)
+
+    preflight = asyncio.create_task(make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", setup))
+    while not marked_pids(str(sandbox.root)):
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(1.0)  # the call that started it has answered
+    node.deaf = True
+    preflight.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(preflight), 20)
+    node.deaf = False
+    await sandbox.stop()
+
+    assert len(onboard.prompts) == 1
+    assert marked_pids(str(sandbox.root)) == []
+
+
+async def test_a_branch_stopped_while_the_call_that_starts_a_command_is_on_its_way_leaves_no_command(
+    tmp_path: Path,
+) -> None:
+    """The call cannot be taken back: a stop that did not wait for it would look before the command runs."""
+    node, sandbox = _on_a_node(tmp_path)
+    node.slow = 1.5
+
+    running = asyncio.create_task(sandbox.run("sleep 60", tmp_path, {}, timeout=60))
+    await asyncio.sleep(0.3)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await sandbox.stop()
+    await asyncio.sleep(node.slow)
+
+    assert marked_pids(str(sandbox.root)) == []
+
+
+async def test_an_attempt_follows_one_whose_call_was_lost_only_once_its_node_runs_nothing_of_it(tmp_path: Path) -> None:
+    node, sandbox = _on_a_node(tmp_path)
+    node.starts = 1
+    onboard = Onboarder([_manifest(install=[], launch="exec sleep 60", keep=None)] * 2)
+
+    ready = await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(sandbox, onboard))
+    commands = [
+        pid for pid in marked_pids(str(sandbox.root)) if Path(f"/proc/{pid}/cmdline").read_bytes() == b"sleep\x0060\x00"
+    ]
+    await sandbox.stop()
+
+    assert len(onboard.prompts) == 2 and ready.process.number == 2
+    assert len(commands) == 1, "one agent runs on the branch's cards"
+
+
+async def test_no_attempt_follows_one_whose_sandbox_cannot_be_stopped(tmp_path: Path) -> None:
+    class Cut(Sandbox):
+        async def start(self, *_args: object) -> Process:
+            raise SandboxUnavailable("the line was cut")
+
+        async def stop(self) -> None:
+            raise NodeUnreached("what ran there is not known to have ended")
+
+    onboard = Onboarder([_manifest(install=[])] * 3)
+
+    with pytest.raises(PreflightFailed) as failed:
+        await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(Cut([]), onboard))
+
+    assert failed.value.reasons == ("attempt 1: the line was cut; what ran there is not known to have ended",)
+    assert len(onboard.prompts) == 1

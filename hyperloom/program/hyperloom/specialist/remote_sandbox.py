@@ -75,7 +75,7 @@ from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
-from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult
+from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult, ended_in_cancel
 from hyperloom.specialist.agent_sandbox import HOME_DIR, TIMED_OUT, read_tail
 from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import GRACE_SECONDS, MARKER, PROCESS_MARKER
@@ -407,7 +407,7 @@ class RemoteAgentSandbox:
                 await asyncio.sleep(self.poll_seconds)
                 await process.check()
         except asyncio.CancelledError:
-            await process.kill()
+            await ended_in_cancel(process.kill())
             raise
         if process.returncode is None:
             await process.kill()
@@ -435,8 +435,16 @@ class RemoteAgentSandbox:
             f"setsid nohup {' '.join(shlex.quote(str(arg)) for arg in launch)} >/dev/null 2>&1 </dev/null & "
             f"for _ in $(seq {_START_TENTHS}); do [ -s {pid} ] && exit 0; sleep 0.1; done; exit 1"
         )
-        done = await self.control(script, {**self.env(env), "HL_COMMAND": command})
+        launching = asyncio.ensure_future(self.control(script, {**self.env(env), "HL_COMMAND": command}))
+        try:
+            done = await asyncio.shield(launching)
+        except asyncio.CancelledError:
+            # A cancel does not reach the call's thread: left alone, it would start the command after the stop looked.
+            await asyncio.gather(launching, return_exceptions=True)
+            await ended_in_cancel(process.kill())
+            raise
         if done.exit_code != 0:
+            await process.kill()  # a launcher slower than the call waited for it starts the command yet
             raise OSError(f"`{command}` did not start in sandbox {self.sandbox.sandbox_id}: {done.stderr.strip()}")
         self._alive, self._alive_at = True, self.clock()
         return process
