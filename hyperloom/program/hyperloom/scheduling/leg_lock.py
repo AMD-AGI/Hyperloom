@@ -96,18 +96,21 @@ def take_over(lock: Path, environ: Mapping[str, str]) -> bool:
     """Set aside the lock the leg before this one left, under a name that says whose it was; whether this run did.
 
     The name also says when the leftover was written, so every run that read the same leftover asks for the same one,
-    and a link gives it to one of them. A run that asks after another has it leaves the lock alone: by then it may
-    be the other's own. A run killed between the link and the removal leaves the lock where it was, and no later run
+    and a file made exclusively under it gives it to one of them; the leftover then replaces that file. A run that asks
+    after another has it leaves the lock alone: by then it may be the other's own. No hard link is made: a kernel may
+    refuse one to another account's file, and accounts of one group take turns over a session. A run killed between
+    the two steps leaves the lock where it was, and no later run
     takes it over, not even one told the same name: to take it from a run that may only be slow would let that run
     remove the next one's lock. A person deletes it, as the refusal says."""
     before, (name, written) = leg_before(environ), _read(lock)
     if not before or name != before:
         return False
+    aside = lock.with_name(f"{lock.name}.left-by-{before}.{written}")
     try:
-        os.link(lock, lock.with_name(f"{lock.name}.left-by-{before}.{written}"))
-    except (FileExistsError, FileNotFoundError):
+        os.close(os.open(aside, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        os.replace(lock, aside)
+    except (FileExistsError, FileNotFoundError):  # another run has it, or its holder removed it as it ended
         return False
-    lock.unlink(missing_ok=True)
     return True
 
 
