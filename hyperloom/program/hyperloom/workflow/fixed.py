@@ -23,8 +23,8 @@ The spec is a JSON file:
   own kinds (``hyperloom.workflow.kinds``).
 - **The nodes** (``nodes``) are a list of names, one at least: a spec that gives none, or something else, is
   refused when it is loaded.
-- **A step** is one call of that job: its ``kind`` is a word the job knows, and its ``config`` is what the job is
-  handed, as the file.
+- **A step** has a unique ``id``, a non-empty string that names one folder. Its ``kind`` is a word the job knows,
+  and its ``config`` is what the job is handed, as the file.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
   stop the ones after it: each stands for itself, and the run's state says how each ended (``steps``).
 - **A step may need an earlier one** (``needs``, that step's ``id``): when that one did not end with 0, the step
@@ -57,9 +57,11 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from string import Formatter
 
 from hyperloom.workflow.steps import HANDED_OVER, make_dirs, write_text
 from hyperloom_common.checkout import import_roots
+from hyperloom_common.jsonio import read_json_strict
 from hyperloom_common.shared_storage import child_umask, write_shared_bytes
 
 ENDED, FAILED = "ended", "failed"
@@ -79,9 +81,12 @@ DEFAULT_JOB = "hyperloom.workflow.kinds"
 _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
-def load_spec(path) -> dict:
+def load_spec(path: str | Path) -> dict:
     path = Path(path)
-    spec = json.loads(path.read_text(encoding=UTF8))
+    try:
+        spec = read_json_strict(path)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{path}: cannot read the flow as JSON: {exc}") from exc
     if not isinstance(spec, dict):
         raise SystemExit(f"{path}: a flow of fixed steps is a JSON object, with its steps under `steps`")
     job = spec.setdefault("job", DEFAULT_JOB)
@@ -90,11 +95,17 @@ def load_spec(path) -> dict:
     keep = spec.get("keep", list(KEEP))
     if not isinstance(keep, list) or not all(isinstance(key, str) for key in keep):
         raise SystemExit(f"{path}: `keep` lists the keys of a step's result that the run's state keeps")
-    nodes = spec.get("nodes")
-    if not isinstance(nodes, list) or not nodes or not all(isinstance(node, str) and node for node in nodes):
-        raise SystemExit(f"{path}: a flow names the nodes its steps may run on (`nodes`), a list of names")
-    spec.setdefault("handover", "stop")  # a run ends where a step hands itself over, unless the spec says otherwise
-    spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
+    _check_launches(path, spec)
+    _check_job_hours(path, spec.get("measure", {}))
+    if spec.setdefault("handover", "stop") not in ("stop", "again"):
+        raise SystemExit(f"{path}: `handover` must be 'stop' or 'again'")
+    workdir = spec.get("workdir", "run")
+    if not isinstance(workdir, str) or not workdir.strip():
+        raise SystemExit(f"{path}: `workdir` must be a non-empty path string")
+    try:
+        spec["_workdir"] = str((path.parent / workdir).resolve())
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"{path}: cannot resolve `workdir`: {exc}") from exc
     spec["_flow"] = [
         {
             "id": step["id"],
@@ -109,21 +120,72 @@ def load_spec(path) -> dict:
     return spec
 
 
-def _listed(path: Path, listed) -> list[dict]:
+def _record_name(value: object) -> bool:
+    """Nodes and step IDs go into filenames; the driver strips whitespace when it reads a claim's job ID."""
+    return isinstance(value, str) and bool(value) and value == value.strip() and "/" not in value and "\0" not in value
+
+
+def _check_launches(path: Path, spec: dict) -> None:
+    nodes = spec.get("nodes")
+    if not isinstance(nodes, list) or not nodes or not all(_record_name(node) for node in nodes):
+        raise SystemExit(f"{path}: a flow names the nodes its steps may run on (`nodes`), a list of names without '/'")
+    if "launch" in spec:
+        _check_line(path, "launch", spec["launch"])
+    overrides = spec.get("launch_by_node", {})
+    if not isinstance(overrides, dict):
+        raise SystemExit(f"{path}: `launch_by_node` maps node names to launch lines")
+    for node, line in overrides.items():
+        _check_line(path, f"launch_by_node.{node}", line)
+
+
+def _check_line(path: Path, key: str, line: object) -> None:
+    why = f"{path}: `{key}` must be a launch line with {{command}} and optionally {{node}}"
+    if not isinstance(line, str) or "\0" in line:
+        raise SystemExit(why)
+    has_command = False
+    try:
+        for _, field, fmt, conversion in Formatter().parse(line):
+            if field is None:
+                continue
+            if field not in ("command", "node") or fmt or conversion:
+                raise SystemExit(why)
+            if field == "command":
+                has_command = True
+    except ValueError as exc:
+        raise SystemExit(f"{why}: {exc}") from exc
+    if not has_command:
+        raise SystemExit(why)
+
+
+def _check_job_hours(path: Path, measure: object) -> None:
+    if not isinstance(measure, dict):
+        raise SystemExit(f"{path}: `measure` must be a JSON object")
+    hours = measure.get("job_hours", {})
+    if not isinstance(hours, dict) or not all(
+        type(limit) in (int, float) and 0 < limit <= sys.float_info.max for limit in hours.values()
+    ):
+        raise SystemExit(f"{path}: `measure.job_hours` maps step kinds to positive, finite numbers of hours")
+
+
+def _listed(path: Path, listed: object) -> list[dict]:
     """The steps a spec lists, checked: each with an ``id`` of its own, a ``kind``, a ``config``, and a ``needs``
     that names a step before it."""
     if not isinstance(listed, list) or not listed:
         raise SystemExit(f"{path}: a flow of fixed steps lists them (`steps`)")
-    ids = [str(step.get("id") or "") for step in listed if isinstance(step, dict)]
-    if len(ids) != len(listed) or "" in ids or len(set(ids)) != len(ids):
-        raise SystemExit(f"{path}: each step has an `id` of its own")
-    for step in listed:
-        if not isinstance(step.get("kind"), str) or not step["kind"]:
-            raise SystemExit(f"{path}: step {step['id']} has no `kind`, the word its job is called with")
+    earlier: set[str] = set()
+    for index, step in enumerate(listed):
+        if not isinstance(step, dict):
+            raise SystemExit(f"{path}: steps[{index}] must be a JSON object")
+        step_id = step.get("id")
+        if not _record_name(step_id) or step_id in earlier:
+            raise SystemExit(f"{path}: steps[{index}] must have an `id` of its own, a non-empty string without '/'")
+        if not isinstance(step.get("kind"), str) or not step["kind"].strip():
+            raise SystemExit(f"{path}: step {step_id} has no `kind`, the word its job is called with")
         if not isinstance(step.get("config"), dict):
-            raise SystemExit(f"{path}: step {step['id']} has no `config`, the config of its job")
-        if "needs" in step and step["needs"] not in ids[: ids.index(step["id"])]:
-            raise SystemExit(f"{path}: step {step['id']} needs {step['needs']!r}, which is no step before it")
+            raise SystemExit(f"{path}: step {step_id} has no `config`, the config of its job")
+        if "needs" in step and (not isinstance(step["needs"], str) or step["needs"] not in earlier):
+            raise SystemExit(f"{path}: step {step_id} needs {step['needs']!r}, which is no step before it")
+        earlier.add(step_id)
     return listed
 
 

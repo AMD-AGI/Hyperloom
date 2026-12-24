@@ -36,15 +36,17 @@ session:
 
 | Key | What it is |
 |---|---|
-| `steps` | The steps, in the order they run. Each has an `id` of its own, a `kind`, a `config`, and may name one earlier step it `needs` |
+| `steps` | The steps, in the order they run. Each has a unique `id`, a `kind`, a `config` object, and may name one earlier step by its `id` in `needs` |
 | `workdir` | The folder of the run's record, relative to the flow file; `run` when not named |
 | `nodes` | The names of the places a step may run on, one at least: a flow file that names none is refused. One name is enough for a flow on one machine |
-| `launch` | The line that starts a step on a node; see [Where a step runs](#where-a-step-runs) |
+| `launch` | The line that starts a step on a node. It must include `{command}` and may use `{node}`; see [Where a step runs](#where-a-step-runs) |
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
-| `measure.job_hours` | The longest a step of a kind may run, in hours, as `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
-| `handover` | `"again"` has a step that hands itself over launched again in the same run; without it the run ends there with 75 |
+| `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
+| `handover` | `"stop"` (the default) ends the run with 75 when a step hands itself over; `"again"` relaunches the step in the same run |
 | `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.workflow.kinds` when not named: the four kinds below |
 
+- **Step IDs and node names** are non-empty strings without `/`, a null character or surrounding whitespace.
+  Use `"2"`, not `2`, for a numeric label. `needs` must match an earlier ID exactly.
 - **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that one
   did not end with 0: it ends with that step's exit code, and its result says `not_run`. When the needed step
   handed itself over and has not ended, the step ends with 1, not with that step's 75. A step that needs none

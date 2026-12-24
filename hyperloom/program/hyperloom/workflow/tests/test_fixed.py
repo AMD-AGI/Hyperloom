@@ -229,6 +229,10 @@ def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may
         ({"steps": []}, "lists them"),
         ({"steps": [{"id": "a", "kind": "say", "config": {}}] * 2}, "an `id` of its own"),
         ({"steps": [{"kind": "say", "config": {}}]}, "an `id` of its own"),
+        ({"steps": [{**_say("a"), "id": 2}]}, "`id`"),
+        ({"steps": [_say("a"), {**_say("b"), "id": 2, "needs": "a"}]}, "`id`"),
+        ({"steps": [_say("prep/a")]}, "`id`"),
+        ({"steps": [_say("a"), {**_say("b"), "needs": ["a"]}]}, "no step before it"),
         ({"steps": [{"id": "a", "config": {}}]}, "has no `kind`"),
         ({"steps": [{"id": "a", "kind": "say"}]}, "has no `config`"),
         (
@@ -243,6 +247,11 @@ def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may
         ({"job": None}, "names the module"),
         ({"job": "not a module"}, "names the module"),
         ({"keep": "status"}, "`keep` lists"),
+        ({"workdir": 17}, "`workdir`"),
+        ({"handover": "later"}, "`handover`"),
+        ({"launch": "ssh {host} {command}"}, "`launch`"),
+        ({"launch_by_node": {"here": 1}}, "launch_by_node"),
+        ({"measure": {"job_hours": {"say": "forever"}}}, "measure.job_hours"),
         ({"nodes": []}, "names the nodes"),
         ({"nodes": "here"}, "names the nodes"),  # a word is no list: its letters would each be taken for a node
         ({"nodes": ["here", ""]}, "names the nodes"),
@@ -255,7 +264,15 @@ def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, cha
     path.write_text(json.dumps(spec))
     with pytest.raises(SystemExit) as refused:
         fixed.load_spec(path)
-    assert why in str(refused.value)
+    assert str(path) in str(refused.value) and why in str(refused.value)
+
+
+def test_a_malformed_flow_file_is_refused_with_the_path_and_json_location(tmp_path):
+    path = tmp_path / "flow.json"
+    path.write_text('{"steps": [')
+    with pytest.raises(SystemExit) as refused:
+        steps.load(path, fixed)
+    assert str(path) in str(refused.value) and "line 1" in str(refused.value)
 
 
 @pytest.mark.parametrize("text", ["[]", '[{"id": "a", "kind": "say", "config": {}}]', '"flow"', "5", "null"])
