@@ -48,8 +48,10 @@ it.
 - **`hyperloom workflow` runs several Hyperloom commands as one flow.** A JSON file lists steps, each one command
   (an enablement, a quantization, a session, a sweep); `hyperloom workflow run FLOW` runs them in their order and
   keeps a record of how each ended, a step that needs a failed one does not run, and `run` on a flow that was cut
-  carries it on. `run` exits 0 when every step did, else with the first failed step's code; a step that hands
-  itself over ends the run with 75, and the next `run` launches that step again. See
+  carries it on. The flow file is checked whole before its first step starts: a kind, a config key or a value
+  the step could not run is refused with the step's ID. `run` exits 0 when every step did, else with the first
+  failed step's code; a step that hands itself over ends the run with 75, and the next `run` launches that step
+  again. See
   [Run several Hyperloom commands as one flow](how-to/run-a-flow-of-commands.md).
 
 - **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the

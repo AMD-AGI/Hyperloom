@@ -20,11 +20,12 @@ The spec is a JSON file:
   ``<kind> --config FILE --out DIR``, does the step's work, may leave a ``result.json`` in ``DIR``, and returns
   the step's exit code. The result is a JSON object: a file that is none adds nothing to what the step left, and
   the step is booked by its exit code. This planner has no job of its own: a spec that names none runs the tree's
-  own kinds (``hyperloom.cli.workflow.kinds``).
+  own kinds (``hyperloom.cli.workflow.kinds``), and each step's kind and config are checked by that job when the
+  spec is loaded, so that a mistake in a late step is found before the first one runs.
 - **The nodes** (``nodes``) are a list of names, one at least: a spec that gives none, or something else, is
   refused when it is loaded.
-- **A step** has a unique ``id``, a non-empty string that names one folder. Its ``kind`` is a word the job knows,
-  and its ``config`` is what the job is handed, as the file.
+- **A step** has a unique ``id``, a non-empty string that names one folder, of :data:`NAME_BYTES` bytes at most,
+  as a node's name. Its ``kind`` is a word the job knows, and its ``config`` is what the job is handed, as the file.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
   stop the ones after it: each stands for itself, and the run's state says how each ended (``steps``).
 - **A step may need an earlier one** (``needs``, that step's ``id``): when that one did not end with 0, the step
@@ -76,6 +77,9 @@ SCRIPT = "step.sh"
 SCRIPT_MODE = 0o644
 #: The module that runs the steps of a spec that names none: the tree's own job kinds.
 DEFAULT_JOB = f"{__package__}.kinds"
+#: The longest step ID or node name, in bytes: each names a file, which holds 255, and the runner adds a step's
+#: number before its ID and a suffix after either.
+NAME_BYTES = 200
 _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
@@ -104,6 +108,7 @@ def load_spec(path: str | Path) -> dict:
         spec["_workdir"] = str((path.parent / workdir).resolve())
     except (OSError, RuntimeError, ValueError) as exc:
         raise SystemExit(f"{path}: cannot resolve `workdir`: {exc}") from exc
+    listed = _check_kinds(path, job, _listed(path, spec.get("steps")))
     spec["_flow"] = [
         {
             "id": step["id"],
@@ -113,20 +118,46 @@ def load_spec(path: str | Path) -> dict:
             "config": step["config"],
             **({"needs": step["needs"]} if "needs" in step else {}),
         }
-        for step in _listed(path, spec.get("steps"))
+        for step in listed
     ]
     return spec
 
 
+def _check_kinds(path: Path, job: str, listed: list[dict]) -> list[dict]:
+    """The steps, each checked as the tree's own kinds check it (``kinds.check``) when ``job`` is that module; the
+    job of another module checks its own. Imported here: a step's own process runs this module, and a job of another
+    module has no use for the commands' modules."""
+    if job != DEFAULT_JOB:
+        return listed
+    from hyperloom.cli.workflow import kinds
+
+    for step in listed:
+        try:
+            kinds.check(step["kind"], step["config"], needs="needs" in step)
+        except ValueError as exc:
+            raise SystemExit(f"{path}: step {step['id']}: {exc}") from exc
+    return listed
+
+
 def _record_name(value: object) -> bool:
     """Nodes and step IDs go into filenames; the driver strips whitespace when it reads a claim's job ID."""
-    return isinstance(value, str) and bool(value) and value == value.strip() and "/" not in value and "\0" not in value
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value == value.strip()
+        and "/" not in value
+        and "\0" not in value
+        and len(value.encode(UTF8, errors="surrogatepass")) <= NAME_BYTES
+    )
 
 
 def _check_launches(path: Path, spec: dict) -> None:
     nodes = spec.get("nodes")
     if not isinstance(nodes, list) or not nodes or not all(_record_name(node) for node in nodes):
-        raise SystemExit(f"{path}: a flow names the nodes its steps may run on (`nodes`), a list of names without '/'")
+        raise SystemExit(
+            f"{path}: a flow names the nodes its steps may run on (`nodes`), a list of names without '/', of"
+            f" {NAME_BYTES} bytes at most"
+        )
     if "launch" in spec:
         _check_line(path, "launch", spec["launch"])
     overrides = spec.get("launch_by_node", {})
@@ -176,7 +207,10 @@ def _listed(path: Path, listed: object) -> list[dict]:
             raise SystemExit(f"{path}: steps[{index}] must be a JSON object")
         step_id = step.get("id")
         if not _record_name(step_id) or step_id in earlier:
-            raise SystemExit(f"{path}: steps[{index}] must have an `id` of its own, a non-empty string without '/'")
+            raise SystemExit(
+                f"{path}: steps[{index}] must have an `id` of its own, a non-empty string without '/', of"
+                f" {NAME_BYTES} bytes at most"
+            )
         if not isinstance(step.get("kind"), str) or not step["kind"].strip():
             raise SystemExit(f"{path}: step {step_id} has no `kind`, the word its job is called with")
         if not isinstance(step.get("config"), dict):
@@ -188,7 +222,7 @@ def _listed(path: Path, listed: object) -> list[dict]:
 
 
 def new_state(spec: dict) -> dict:
-    return {"step": 0, "jobs": [], "log": [], "candidate": None, "steps": {}}
+    return {"step": 0, "jobs": [], "log": [], "steps": {}}
 
 
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:

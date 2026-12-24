@@ -41,12 +41,15 @@ session:
 | `nodes` | The names of the places a step may run on, one at least: a flow file that names none is refused. One name is enough for a flow on one machine |
 | `launch` | The line that starts a step on a node. It must include `{command}` and may use `{node}`; see [Where a step runs](#where-a-step-runs) |
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
-| `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
+| `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is sent SIGTERM and ends with 124 once its command has ended; the next step starts only then |
 | `handover` | `"stop"` (the default) ends the run with 75 when a step hands itself over; `"again"` relaunches the step in the same run |
 | `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.cli.workflow.kinds` when not named: the four kinds below |
 
-- **Step IDs and node names** are non-empty strings without `/`, a null character or surrounding whitespace.
-  Use `"2"`, not `2`, for a numeric label. `needs` must match an earlier ID exactly.
+- **Step IDs and node names** are non-empty strings without `/`, a null character or surrounding whitespace, of
+  200 bytes at most. Use `"2"`, not `2`, for a numeric label. `needs` must match an earlier ID exactly.
+- **The flow file is checked before the first step starts:** a `kind` that is none of the four below, a key a
+  kind's config does not take or of another type than its table says, and a key it cannot do without are refused
+  with the step's ID, and no step runs.
 - **The order:** the steps run one after the other. A step that `needs` an earlier one waits for it to end.
   If the earlier step failed, the dependent step skips its command, inherits the failure code recorded by
   the runner and leaves `not_run` in its result. A step that needs none runs whatever the steps before it did.
@@ -69,7 +72,8 @@ Runs `hyperloom enablement`.
 | `argv` | The arguments of `hyperloom enablement`, without `--out` |
 | `enablement_out` | The directory the command is given as `--out`; a folder `enablement` in the step's own folder when not named. Name one, so the session after it can be given a path |
 
-- **Leaves:** `status` (`enabled`, or why not), `enabled`, the verdict as the command wrote it, `reference_script`
+- **Leaves:** `status` (`enabled`, or why not), `enabled`, the verdict as this run of the command wrote it (none
+  when it wrote none: one an earlier run left in the directory is not read), `reference_script`
   (the base launch record, when the combo is enabled), `left_in_place` (what the enablement installed into the
   environment that no launch carries) and `rebuild` (the script that puts it back after a container restart, when
   there is one).
@@ -122,8 +126,11 @@ Runs `hyperloom conc-sweep` on a closed session.
 | `session_dir` | The session to sweep; without it, the session of the step this one `needs` |
 | `concs` | The concurrencies, in place of those the session's recipe publishes |
 
-- **Leaves:** `session_dir`, `status` (`swept` or `not swept`) and `summary`, the path of the sweep's summary file.
-- **Exit codes:** the command's.
+- **Leaves:** `session_dir`, `status` and `summary`, the path of the summary file this run of the sweep wrote. The
+  status is the summary's own: `succeeded`, `partial`, `skipped`, `failed` or `cancelled`; `not swept` when the
+  command wrote no summary.
+- **Exit codes:** the command's: 0 for a sweep that settled, one that measured nothing (`skipped`) or not every
+  point (`partial`) among them. Read `status` for which.
 
 ## What a step hands the next
 
@@ -147,6 +154,10 @@ the step's command and `{node}` for the node's name; `launch_by_node` gives one 
 - **Elsewhere:** a line such as `"ssh {node} {command}"`, or a queue's client. The step's command is one simple
   command, `bash` and a script in the step's folder (`step.sh`), so the whole step runs where the line takes it.
   Leave `{command}` unquoted. With `ssh` or `exec ssh` the planner quotes the script path for both shells.
+  A line that ends with an error before the step's script began (no `job.log` in the step's folder) started
+  nothing: the step is launched again, three times at most. Once the script began, a line that ends with an error
+  (a connection that dropped) leaves the step where it runs: `run` waits for its `rc` until its bound, as for a
+  step a cut `run` left running.
   The script runs the step by the Python that runs `hyperloom workflow run`, at that Python's path, so the place
   a line reaches needs `bash`, the same installation at the same path, and the flow's `workdir` and every path
   the configs name on storage both places see.
@@ -178,7 +189,7 @@ Once the flow has ended:
 3 of 3 steps booked
   repair: exit 0, enabled
   session: exit 0, time_exhausted
-  sweep: exit 0, swept
+  sweep: exit 0, succeeded
 ```
 
 - **A step is booked when it has ended:** its line then gives its exit code and its `status`. Until then it reads
@@ -221,17 +232,24 @@ every step's record:
   A missing session directory or an unreadable record fails the step instead of starting a second session.
   The session keeps its own settings; the step gives again the three switches of its `argv` that hold for one run
   of the command and that no session keeps: `--degraded-kb`, `--apply-gpu-power-settings` and `-v`. Write each in
-  full: the command would take `--degraded`, but the step could not give it again, so it refuses a switch cut
-  short, and `-vv`, when it first starts.
+  full: the command would take `--degraded`, but the step could not give it again, so the flow file is refused
+  for a switch cut short, and for `-vv`.
 - **A step that hands itself over ends the run:** when a step's command ends with 75, `run` ends there with 75 and
   runs no step after it. The flow has not ended: `hyperloom workflow run FLOW` again, in the next job, launches
   that step again and it goes on, a session with the session it began. The step's folder keeps each earlier launch
   as `handover-<n>.json`, `handover-<n>.rc` and `handover-<n>.log`. A flow file that says `"handover": "again"` has
   the step launched again in the same run instead, sixteen times at most.
-- **An enablement or a quantization that was cut starts over:** both commands begin a new run each time.
+- **An enablement or a quantization that was cut starts over:** both commands begin a new run each time. A
+  killed enablement leaves its lock, `<enablement_out>/enablement.lock` (`enablement/` in the step's folder when
+  the config names no `enablement_out`): once its process is gone, delete that file before the step is launched
+  again, or the enablement is refused as held and the step fails with 3.
 - **A started step is not changed.** `run` refuses a flow file whose started step has another kind or config,
   or another `job` (exit 2). Give another request a new `workdir`.
 - **One `run` at a time:** a second `run` on the same `workdir` is refused (exit 4).
+- **Ctrl-C stops `run`, not the step:** the step runs in a session of its own and goes on, and `run` again looks
+  at it. To stop a step that runs on this machine, send SIGTERM to its process group, whose ID is the `pid` in
+  the step's `started.json`: `kill -TERM -- -<pid>`. The step's command ends in its own way, and `run` books the
+  step by the exit code it leaves.
 
 ## Exit codes of `run`
 

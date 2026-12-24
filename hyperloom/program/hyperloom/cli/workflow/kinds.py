@@ -17,6 +17,13 @@ The job leaves ``result.json`` in its folder ``DIR`` and ends with the command's
 follows reads what it needs from a path the config named, or from the folder of the step it ``needs``, so a flow
 can be written before any of its steps has run; a step that needs a failed one does not start.
 
+**A config is checked before any step of its flow starts** (``check``): a kind this job does not know, a key its
+kind does not take or of another type than the tables below give, and a key it cannot do without are refused when
+the flow is loaded, and again when the job is run on its own.
+
+**A stop waits for the command.** A step stopped at its time limit is sent SIGTERM, its command among it: the job
+waits for the command to end in its own way and ends with the command's code.
+
 **An enablement's config** is a JSON object:
 
 | Key | What it is |
@@ -47,8 +54,10 @@ that output as ``quantize.json`` beside its result. Exit codes: 0 a model was wr
 audit was complete), 1 failed, 2 usage.
 
 **Neither job is carried on.** A cut enablement or quantization starts over when its job is launched again: both
-commands begin a new run each time. An enablement may install into the environment it runs in, so the session
-after it runs there, or after the rebuild.
+commands begin a new run each time. A killed enablement leaves its lock, ``enablement.lock`` in its
+``enablement_out``: once its process is gone, that file is deleted by hand, or the next launch is refused as held
+(3). An enablement may install into the environment it runs in, so the session after it runs there, or after the
+rebuild.
 
 **A session's config:**
 
@@ -64,7 +73,7 @@ second one. The session keeps its own settings, so a step launched again gives
 none of them; it does give again the switches of its ``argv`` that hold for one run of the command and that no
 session keeps (``--degraded-kb``, ``--apply-gpu-power-settings``, ``-v``), each by its full name. The command
 itself takes such a name cut short (``--degraded``); a step could not give that again, so a config that cuts one
-short is refused when the step first starts, before any session exists.
+short is refused with the flow, before any session exists.
 
 **A sweep's config:**
 
@@ -73,19 +82,26 @@ short is refused when the step first starts, before any session exists.
 | ``session_dir`` | the closed session to sweep; without it, the one the step it needs left |
 | ``concs`` | the concurrencies, in place of those the session's recipe publishes |
 
-It leaves ``session_dir``, ``status`` and the sweep's summary file when the session has one.
+It leaves ``session_dir``, ``status`` and ``summary``, the sweep's summary file. The status is the summary's own
+(``succeeded``, ``partial``, ``skipped``, ``failed``, ``cancelled``); ``not swept`` when the command wrote no
+summary. The command ends with 0 for a sweep that settled, one that measured nothing among them.
+
+**What a step reads of its command's files is what this run of the command wrote:** an enablement's verdict and a
+sweep's summary stay in their folder from one run to the next, and one left by an earlier run says nothing of this
+one.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from hyperloom.cli.options import LEG_OPTIONS
 from hyperloom.cli.workflow import NEEDS, RESULT, read_artifact
@@ -114,6 +130,82 @@ PER_RUN_SWITCHES = ("-v", *(f"--{name.replace('_', '-')}" for name in LEG_OPTION
 SESSION_DIR = "session_dir"
 EXIT_CODE = "exit_code"
 STATUS = "status"
+#: A sweep's status when the command wrote no summary.
+NOT_SWEPT = "not swept"
+_ARGV = "argv"
+
+
+class _Value(NamedTuple):
+    """What a key of a config holds: a test of the value, and the words that say what passes it."""
+
+    holds: Callable[[object], bool]
+    says: str
+
+
+def _words(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(word, str) for word in value)
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _concs(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and all(type(conc) is int and conc > 0 for conc in value)
+
+
+_ARGUMENTS = _Value(_words, "a list of strings, the command's arguments as they are typed")
+_PATH = _Value(_text, "a non-empty string")
+#: The keys each kind's config takes, and what each holds; the tables of the module's page say what each is.
+CONFIGS: dict[str, dict[str, _Value]] = {
+    "enablement": {_ARGV: _ARGUMENTS, "enablement_out": _PATH},
+    "quantize": {
+        "prompt": _PATH,
+        "workspace": _PATH,
+        "quark_root": _PATH,
+        "acceptable_eval_gap": _Value(lambda value: type(value) in (int, float), "a number"),
+        "max_requantize_attempts": _Value(lambda value: type(value) is int and value >= 0, "a whole number, 0 or more"),
+        "model_link": _PATH,
+        "allow_partial": _Value(lambda value: isinstance(value, bool), "true or false"),
+    },
+    "session": {_ARGV: _ARGUMENTS},
+    "sweep": {SESSION_DIR: _PATH, "concs": _Value(_concs, "a non-empty list of positive whole numbers")},
+}
+#: The keys of a quantization's config that are the command's options of the same names, in this order.
+_QUANTIZE_OPTIONS = ("prompt", "workspace", "quark_root", "acceptable_eval_gap", "max_requantize_attempts")
+#: The keys a kind's config cannot do without.
+_NEEDED = {"quantize": _QUANTIZE_OPTIONS[:2]}
+#: The options of each kind's command that its step gives itself, and that its config's ``argv`` does not.
+_GIVEN_BY_THE_STEP = {"enablement": (_ENABLEMENT_OUT,), "session": ("--resume", "--launch-info-file")}
+
+
+def check(kind: str, config: dict[str, Any], *, needs: bool) -> None:
+    """Refuse, with why (``ValueError``), a config this job could not run as a step of ``kind``: a kind it does not
+    know, a key the kind does not take or of another type (:data:`CONFIGS`), a key the kind cannot do without, and
+    an ``argv`` that gives what the step gives itself. ``needs``: the step names one it needs, whose session a sweep
+    takes when its config names none."""
+    if kind not in CONFIGS:
+        raise ValueError(f"`kind` is one of {', '.join(CONFIGS)}, not {kind!r}")
+    _check_keys(kind, config)
+    missing = [key for key in _NEEDED.get(kind, ()) if key not in config]
+    if missing:
+        raise ValueError(f"the config of a {kind} step names its `{missing[0]}`")
+    _check_argv(kind, config.get(_ARGV, []))
+    if kind == "sweep" and SESSION_DIR not in config and not needs:
+        raise ValueError(f"the config of a sweep step names its session (`{SESSION_DIR}`), or the step needs one")
+
+
+def _check_keys(kind: str, config: dict[str, Any]) -> None:
+    """Refuse a key of the config that ``kind`` does not take, or a value of another type than it takes. The folder of
+    the step it needs (``_needs``) is the planner's."""
+    takes = CONFIGS[kind]
+    for key, value in config.items():
+        if key == NEEDS:
+            continue
+        if key not in takes:
+            raise ValueError(f"the config of a {kind} step takes {', '.join(takes)}, and not {key!r}")
+        if not takes[key].holds(value):
+            raise ValueError(f"`{key}` in the config of a {kind} step is {takes[key].says}")
 
 
 def _command(*words: str) -> list[str]:
@@ -121,10 +213,45 @@ def _command(*words: str) -> list[str]:
     return [sys.executable, "-m", "hyperloom", *words]
 
 
+def _keep_waiting(_number: int, _frame: object) -> None:
+    """A stop of the step reaches its command too: the job goes on waiting for the command's end."""
+
+
 def run_command(argv: Sequence[str], *, stdout: Path | None = None) -> int:
-    """Run ``argv`` to its end. Its errors go to this job's own, which the flow keeps as the job's log."""
-    with stdout.open("wb") if stdout is not None else nullcontext() as output:
-        return subprocess.run(argv, check=False, stdout=output).returncode
+    """Run ``argv`` to its end. Its errors go to this job's own, which the flow keeps as the job's log.
+
+    A stop is sent to the step's whole process group, and the command ends in its own way: this job waits for that
+    end and gives the command's code, so that the step's ``rc`` is written only once the command is gone. It waits
+    by a handler, not by ``SIG_IGN``, which the command would inherit."""
+    stops = (signal.SIGTERM, signal.SIGINT)
+    before = {number: signal.signal(number, _keep_waiting) for number in stops}
+    try:
+        with stdout.open("wb") if stdout is not None else nullcontext() as output:
+            return subprocess.run(argv, check=False, stdout=output).returncode
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+class _Stamp(NamedTuple):
+    """Which file is at a path, and when it was written. The commands write their records whole, as a new file in
+    place of the old one, so one written within the same tick of the clock as the last is still another inode."""
+
+    inode: int
+    written_ns: int
+
+
+def _stamp(path: Path) -> _Stamp | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return _Stamp(stat.st_ino, stat.st_mtime_ns)
+
+
+def _written_since(path: Path, before: _Stamp | None) -> dict[str, Any] | None:
+    """The JSON object at ``path`` when it was written since ``before`` (:func:`_stamp`), else ``None``."""
+    return read_artifact(path) if _stamp(path) not in (None, before) else None
 
 
 def _why_not(code: int, verdict: dict[str, Any] | None) -> str:
@@ -142,14 +269,13 @@ def _gives(argv: list[str], option: str) -> bool:
 
 
 def enablement(config: dict[str, Any], out: Path) -> int:
-    """Run the config's enablement; leave its verdict and, when the combo is enabled, what a session starts from."""
-    argv = [str(word) for word in config.get("argv") or []]
-    if _gives(argv, _ENABLEMENT_OUT):
-        raise SystemExit("an enablement's config names its directory as `enablement_out`, not in `argv`")
+    """Run the config's enablement; leave its verdict and, when the combo is enabled, what a session starts from.
+    A verdict an earlier run left in the directory is not this run's: the step reads one this run wrote."""
     given = Path(config["enablement_out"]) if config.get("enablement_out") else out / "enablement"
-    code = run_command(_command("enablement", *argv, _ENABLEMENT_OUT, str(given)))
     handover = given / HANDOVER_DIR
-    verdict = read_artifact(handover / VERDICT_FILE)
+    before = _stamp(handover / VERDICT_FILE)
+    code = run_command(_command("enablement", *config.get(_ARGV, []), _ENABLEMENT_OUT, str(given)))
+    verdict = _written_since(handover / VERDICT_FILE, before)
     enabled = bool(verdict and verdict.get("enabled")) and code == 0
     base = handover / BASE_LAUNCH_FILE
     rebuild = handover / REBUILD_FILE
@@ -166,7 +292,7 @@ def enablement(config: dict[str, Any], out: Path) -> int:
             # What the enablement left in the environment that no launch carries. A session started from it runs
             # in this environment, or after the rebuild.
             "left_in_place": list((verdict or {}).get("left_in_place") or []),
-            "rebuild": str(rebuild) if rebuild.is_file() else None,
+            "rebuild": str(rebuild) if verdict is not None and rebuild.is_file() else None,
         },
     )
     if code == 0 and not enabled:
@@ -187,17 +313,10 @@ def _link(link: Path, target: Path) -> None:
 
 def _quantize_argv(config: dict[str, Any]) -> list[str]:
     """The arguments of ``hyperloom quantize`` for a job: the config's request, with nobody to ask."""
-    for key in ("prompt", "workspace"):
-        if not config.get(key):
-            raise SystemExit(f"a quantization's config names its `{key}`")
-    argv = ["--prompt", str(config["prompt"]), "--workspace", str(config["workspace"]), "--interactive", "off"]
-    if config.get("quark_root"):
-        argv += ["--quark-root", str(config["quark_root"])]
-    if config.get("acceptable_eval_gap") is not None:
-        argv += ["--acceptable-eval-gap", str(config["acceptable_eval_gap"])]
-    if config.get("max_requantize_attempts") is not None:
-        argv += ["--max-requantize-attempts", str(config["max_requantize_attempts"])]
-    return argv
+    argv = []
+    for key in (key for key in _QUANTIZE_OPTIONS if key in config):
+        argv += [f"--{key.replace('_', '-')}", str(config[key])]
+    return [*argv, "--interactive", "off"]
 
 
 def quantize(config: dict[str, Any], out: Path) -> int:
@@ -277,30 +396,27 @@ def _in_full(word: str) -> str | None:
     return "-v" if len(word) > 2 and word[0] == "-" and set(word[1:]) == {"v"} else None
 
 
-def _first_launch(given: list[str]) -> list[str]:
-    """The config's ``argv`` as a step's first launch gives it: refused when it names what the step gives itself,
-    or a switch of one run in a form the step could not give again at a later launch."""
-    for option in ("--resume", "--launch-info-file"):
+def _check_argv(kind: str, given: list[str]) -> None:
+    """Refuse an ``argv`` that gives what the step of ``kind`` gives its command itself, and for a session a switch
+    of one run in a form the step could not give again at a later launch (:func:`_in_full`)."""
+    for option in _GIVEN_BY_THE_STEP.get(kind, ()):
         if _gives(given, option):
-            raise SystemExit(f"a session's config does not give {option}: the step gives it")
-    for word in given:
+            raise ValueError(f"the step gives {option} itself, and `argv` of a {kind} step does not")
+    for word in given if kind == "session" else ():
         if full := _in_full(word):
-            raise SystemExit(
-                f"a session's config names {full} in full, not as {word}: the step gives it again at each launch,"
-                " by that name"
+            raise ValueError(
+                f"the config of a session step names {full} in full, not as {word}: the step gives it again at each"
+                " launch, by that name"
             )
-    return given
 
 
 def session(config: dict[str, Any], out: Path) -> int:
     """Run the config's session, or carry on the one an earlier launch of this step began, with the switches of the
     config that hold for one run (:data:`PER_RUN_SWITCHES`); leave where it is and how it ended."""
     begun = _begun(out)
-    given = [str(word) for word in config.get("argv") or []]
+    argv = config.get(_ARGV, [])
     if begun is not None:
-        argv = ["--resume", str(begun), *(word for word in given if word in PER_RUN_SWITCHES)]
-    else:
-        argv = _first_launch(given)
+        argv = ["--resume", str(begun), *(word for word in argv if word in PER_RUN_SWITCHES)]
     code = run_command(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)))
     write(out / RESULT, _ended(code, begun or _begun(out)))
     return code
@@ -317,20 +433,23 @@ def _session_of(config: dict[str, Any]) -> Path:
 
 
 def sweep(config: dict[str, Any], out: Path) -> int:
-    """Sweep the config's closed session over concurrencies; leave how the sweep ended and where its summary is."""
+    """Sweep the config's closed session over concurrencies; leave how the sweep ended, by the summary this run of
+    the command wrote, and where that summary is."""
     session_dir = _session_of(config)
     argv = [str(session_dir)]
-    if config.get("concs"):
-        argv += ["--conc-sweep-concs", ",".join(str(int(conc)) for conc in config["concs"])]
+    if "concs" in config:
+        argv += ["--conc-sweep-concs", ",".join(str(conc) for conc in config["concs"])]
+    path = session_dir / REPORTS_DIR / SUMMARY_FILE
+    before = _stamp(path)
     code = run_command(_command("conc-sweep", *argv))
-    summary = session_dir / REPORTS_DIR / SUMMARY_FILE
+    summary = _written_since(path, before)
     write(
         out / RESULT,
         {
             EXIT_CODE: code,
-            STATUS: "swept" if code == 0 else "not swept",
+            STATUS: str(summary.get(STATUS)) if summary is not None else NOT_SWEPT,
             SESSION_DIR: str(session_dir),
-            "summary": str(summary) if summary.is_file() else None,
+            "summary": str(path) if summary is not None else None,
         },
     )
     return code
@@ -356,6 +475,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = read_json_strict(args.config, require_dict=True)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"{args.config}: cannot read the job's config: {exc}") from exc
+    try:
+        check(args.kind, config, needs=NEEDS in config)
+    except ValueError as exc:
+        raise SystemExit(f"{args.config}: {exc}") from exc
     return KINDS[args.kind](config, args.out)
 
 

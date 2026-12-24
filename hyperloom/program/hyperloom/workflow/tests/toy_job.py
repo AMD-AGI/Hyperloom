@@ -15,6 +15,9 @@ kinds:
 - ``wait`` leaves ``ready`` in its folder and waits for the file the config names (``until``). A SIGTERM ends it
   in its own way: a moment later, with 7. With no file after the config's ``most`` seconds (120 without one) it
   gives up, with 9.
+- ``parent`` starts a command and waits for it, as a job that runs a Hyperloom command does, with no handler of
+  its own: a SIGTERM ends it at once. The command leaves ``ready`` in the folder once it handles SIGTERM and
+  SIGINT, and either ends it the config's ``stopping`` seconds later, with 5, once it left ``stopped`` there.
 """
 
 from __future__ import annotations
@@ -23,9 +26,27 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
+
+#: The command a ``parent`` job starts: ``python -c COMMAND FOLDER SECONDS``.
+COMMAND = """
+import signal, sys, time
+from pathlib import Path
+out, stopping, stopped = Path(sys.argv[1]), float(sys.argv[2]), []
+for number in (signal.SIGTERM, signal.SIGINT):
+    signal.signal(number, lambda number, _frame: stopped.append(number))
+(out / "ready").write_text("")
+for _ in range(12000):
+    if stopped:
+        break
+    time.sleep(0.01)
+time.sleep(stopping)
+(out / "stopped").write_text("")
+sys.exit(5)
+"""
 
 
 def _leave(out: Path, result: dict) -> None:
@@ -62,9 +83,13 @@ def _wait(config: dict, out: Path) -> int:
     return 7
 
 
+def _parent(config: dict, out: Path) -> int:
+    return subprocess.run([sys.executable, "-c", COMMAND, str(out), str(config["stopping"])], check=False).returncode
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("kind", choices=("say", "hand", "wait"))
+    ap.add_argument("kind", choices=("say", "hand", "wait", "parent"))
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -75,6 +100,8 @@ def main(argv=None) -> int:
         return _hand(config, out)
     if a.kind == "wait":
         return _wait(config, out)
+    if a.kind == "parent":
+        return _parent(config, out)
     if "raw" in config:  # the result's text as it stands: JSON that is no object, or no JSON at all
         (out / "result.json").write_text(str(config["raw"]), encoding="utf-8")
     else:

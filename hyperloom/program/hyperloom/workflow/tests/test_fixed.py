@@ -138,6 +138,29 @@ def test_a_dependent_inherits_the_timeout_even_when_the_job_handles_the_stop(tmp
     assert booked["slow"]["rc"] == booked["after"]["rc"] == 124
 
 
+def test_a_step_stopped_at_its_bound_holds_its_node_until_its_command_ended_and_is_booked_with_124(
+    tmp_path, monkeypatch
+):
+    """The step's job ends at the SIGTERM, and the command it started takes longer than the runner waits to stop:
+    the step's shell writes the job's code (143) while the command still runs. The step is booked with 124 once the
+    command has ended, and the step after it starts only then, not beside it on the same node."""
+    monkeypatch.setattr(steps, "STOP_GRACE_S", 0.05)
+    parent = {"id": "p", "kind": "parent", "config": {"stopping": 1.5}}
+    spec = _spec(tmp_path, [parent, _say("b")], measure={"job_hours": {"parent": 0.000001}})
+    run = tmp_path / "run" / "run"
+    with driver.driving(_flow(spec)) as advance:
+        assert advance() is None
+        _wait_for(run / "s0-p" / "ready")  # the command handles the stop before the first look finds it past its bound
+        while (code := advance()) is None:
+            time.sleep(POLL)
+
+    assert code == 0 and _calls(tmp_path) == ["s0-p", "s1-b"]
+    assert (run / "s0-p" / "rc").read_text().strip() == "143"
+    booked = _booked(spec)
+    assert booked["p"]["rc"] == 124 and booked["b"]["rc"] == 0
+    assert (run / "s0-p" / "stopped").stat().st_mtime_ns <= (run / "s1-b" / steps.STARTED).stat().st_mtime_ns
+
+
 def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
     spec = _spec(tmp_path, [_say("a", more={"count": 4, "long": ["x"] * 9})], keep=["count"])
     flow = _flow(spec)
@@ -228,6 +251,37 @@ def test_a_flow_whose_launch_line_reads_the_command_a_second_time_runs_each_step
     assert [(booked[name]["rc"], booked[name]["status"]) for name in "ab"] == [(0, "a said"), (3, "b said")]
 
 
+def test_a_launch_line_that_fails_after_its_step_began_launches_the_step_no_second_time(tmp_path):
+    """A connection that drops ends ``ssh`` with an error while the step runs on at the far end. The step's script
+    began, and its log is there: the step is looked at until it ends, and not launched again beside itself."""
+    go, step = tmp_path / "go", tmp_path / "run" / "run" / "s0-w"
+    ssh = tmp_path / "ssh"
+    ssh.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {shlex.quote(str(tmp_path / "ssh.args"))}\n'
+        'shift; sh -c "$*" &\n'
+        f"while [ ! -e {shlex.quote(str(step / steps.JOB_LOG))} ]; do sleep 0.01; done\n"
+        "exit 255\n"
+    )
+    ssh.chmod(0o755)
+    waits = {"id": "w", "kind": "wait", "config": {"until": str(go)}}
+    spec = _spec(tmp_path, [waits, _say("b")], nodes=["far"], launch=f"{ssh} {{node}} {{command}}")
+    with driver.driving(_flow(spec)) as advance:
+        assert advance() is None
+        _wait_for(step / "ready")
+        for _ in range(5):  # looks at the step after its launch line ended with 255
+            time.sleep(0.05)
+            assert advance() is None
+        go.write_text("")
+        while (code := advance()) is None:
+            time.sleep(POLL)
+
+    assert code == 0 and _calls(tmp_path) == ["s0-w", "s1-b"]
+    assert len((tmp_path / "ssh.args").read_text().splitlines()) == 2  # one launch of each step
+    assert _booked(spec)["w"] == {"rc": 0, "status": "waited", "out": str(step)}
+    assert not (step / steps.TRIES).exists() and not list(step.glob("launch-*.json"))
+
+
 @pytest.mark.parametrize(
     "template", ["SSH {node} {command} # team's node", "exec SSH {node} {command}", "env {command}"]
 )
@@ -270,6 +324,8 @@ def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may
         ({"steps": [{**_say("a"), "id": 2}]}, "`id`"),
         ({"steps": [_say("a"), {**_say("b"), "id": 2, "needs": "a"}]}, "`id`"),
         ({"steps": [_say("prep/a")]}, "`id`"),
+        ({"steps": [_say("x" * (fixed.NAME_BYTES + 1))]}, f"{fixed.NAME_BYTES} bytes at most"),
+        ({"steps": [_say("é" * (fixed.NAME_BYTES // 2 + 1))]}, f"{fixed.NAME_BYTES} bytes at most"),
         ({"steps": [_say("a"), {**_say("b"), "needs": ["a"]}]}, "no step before it"),
         ({"steps": [{"id": "a", "config": {}}]}, "has no `kind`"),
         ({"steps": [{"id": "a", "kind": "say"}]}, "has no `config`"),
@@ -294,6 +350,7 @@ def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may
         ({"nodes": "here"}, "names the nodes"),  # a word is no list: its letters would each be taken for a node
         ({"nodes": ["here", ""]}, "names the nodes"),
         ({"nodes": [1]}, "names the nodes"),
+        ({"nodes": ["n" * (fixed.NAME_BYTES + 1)]}, f"{fixed.NAME_BYTES} bytes at most"),
     ],
 )
 def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, change, why):
@@ -303,6 +360,37 @@ def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, cha
     with pytest.raises(SystemExit) as refused:
         fixed.load_spec(path)
     assert str(path) in str(refused.value) and why in str(refused.value)
+
+
+def test_the_longest_id_a_step_may_have_names_its_folder_and_its_record(tmp_path):
+    longest = "x" * fixed.NAME_BYTES
+    spec = _spec(tmp_path, [_say(longest)])
+    assert _run(spec) == 0 and _booked(spec)[longest]["rc"] == 0
+
+
+@pytest.mark.parametrize(
+    ("step", "why"),
+    [
+        ({"kind": "conc-sweep", "config": {}}, "`kind` is one of"),
+        ({"kind": "sweep", "needs": "session", "config": {"concs": "16"}}, "`concs`"),
+        ({"kind": "sweep", "config": {"concs": [16]}}, "names its session"),
+        ({"kind": "session", "config": {"argv": ["--model", "/m", "--degraded"]}}, "in full"),
+        ({"kind": "enablement", "config": {"argv": ["--model", "/m"], "out": "/x"}}, "not 'out'"),
+        ({"kind": "quantize", "config": {"prompt": "fp8"}}, "`workspace`"),
+    ],
+)
+def test_a_later_step_of_the_tree_s_own_kinds_that_could_not_run_is_refused_before_the_first_one_starts(
+    tmp_path, step, why
+):
+    """A step is refused with the flow, not once the steps before it have run: a session of hours would run first,
+    and the step could not then be corrected, as it would have started."""
+    first = {"id": "session", "kind": "session", "config": {"argv": ["--model", "/m"]}}
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps({"nodes": ["here"], "steps": [first, {"id": "late", **step}]}))
+    with pytest.raises(SystemExit) as refused:
+        steps.load(path, fixed)
+    assert f"{path}: step late: " in str(refused.value) and why in str(refused.value)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["flow.json"]
 
 
 def test_a_malformed_flow_file_is_refused_with_the_path_and_json_location(tmp_path):

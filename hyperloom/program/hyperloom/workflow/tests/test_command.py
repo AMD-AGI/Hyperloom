@@ -145,20 +145,20 @@ def test_a_session_record_can_be_read_but_only_the_session_can_drive_it(tmp_path
 def test_a_flow_that_names_no_job_runs_the_jobs_that_are_hyperloom_commands(tmp_path, monkeypatch):
     """A user's flow file lists steps and need not say what runs them."""
     assert fixed.DEFAULT_JOB == kinds.__name__
-    ran: list[str] = []
+    ran: list[list[str]] = []
 
     def stand_in(config, out):
-        ran.append(config["say"])
+        ran.append(config["argv"])
         return 0
 
     monkeypatch.setattr(steps, "spawn", inline)
     monkeypatch.setitem(kinds.KINDS, "session", stand_in)
     spec = {"workdir": "run", "nodes": ["here"], "launch": "{command}"}
-    spec["steps"] = [{"id": "one", "kind": "session", "config": {"say": "ran"}}]
+    spec["steps"] = [{"id": "one", "kind": "session", "config": {"argv": ["--model", "/m"]}}]
     path = tmp_path / "flow.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
     assert command.main(["run", str(path), "--poll", "0"]) == 0
-    assert ran == ["ran"]
+    assert ran == [["--model", "/m"]]
 
 
 def test_another_planner_may_be_named_and_a_bad_command_line_is_refused(tmp_path, capsys):

@@ -7,7 +7,11 @@ command's own names, the command lines the commands' own parsers take, and the j
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,6 +27,7 @@ from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.scheduling.conc_sweep import report as sweep_report
 from hyperloom.session import layout
 from hyperloom.workflow import driver, steps
+from hyperloom.workflow.tests import toy_job
 from hyperloom.workflow.tests.inline import inline
 
 
@@ -50,7 +55,7 @@ class _Enablement:
         self.argv = list(argv)
         directory = Path(argv[argv.index("--out") + 1]) / launch.HANDOVER_DIR
         if self.verdict is not None:
-            directory.mkdir(parents=True)
+            directory.mkdir(parents=True, exist_ok=True)
             (directory / handover.VERDICT_FILE).write_text(json.dumps(self.verdict.to_document()), encoding="utf-8")
             if self.verdict.enabled and self.base:
                 (directory / BASE_LAUNCH_FILE).write_text("{}", encoding="utf-8")
@@ -81,8 +86,25 @@ def test_a_directory_of_its_own_is_named_in_the_config_and_never_in_argv(tmp_pat
     assert kinds.enablement({"argv": ["--model", "/m"], "enablement_out": str(given)}, out) == 0
     assert _result(out)["reference_script"] == str(given / launch.HANDOVER_DIR / BASE_LAUNCH_FILE)
     for option in (["--out", str(given)], [f"--ou={given}"]):
-        with pytest.raises(SystemExit, match="enablement_out"):
-            kinds.enablement({"argv": ["--model", "/m", *option]}, out)
+        with pytest.raises(ValueError, match="gives --out itself"):
+            kinds.check("enablement", {"argv": ["--model", "/m", *option]}, needs=False)
+
+
+def test_a_verdict_an_earlier_run_left_in_the_directory_says_nothing_of_this_run(tmp_path, use_command):
+    """A refused enablement writes no verdict, and the one the last run left stays in the directory: the step
+    reads only one this run wrote, and its status is the exit code's meaning."""
+    given = tmp_path / "repair"
+    config = {"argv": ["--model", "/m"], "enablement_out": str(given)}
+    verdict = Verdict(enabled=False, origin=Origin.BOOT, rounds=8, stop_reason=StopReason.TIME_EXHAUSTED)
+    use_command(_Enablement(verdict, 1, left=True))
+    assert kinds.enablement(config, tmp_path / "first") == 1
+    assert _result(tmp_path / "first")["status"] == StopReason.TIME_EXHAUSTED.value
+
+    use_command(_Enablement(None, 2))
+    assert kinds.enablement(config, tmp_path / "again") == 2
+    result = _result(tmp_path / "again")
+    assert result["status"] == "refused" and result["verdict"] is None and result["rebuild"] is None
+    assert result["enabled"] is False and result["reference_script"] is None
 
 
 def test_a_combo_left_not_enabled_fails_the_job_and_names_no_record(tmp_path, use_command):
@@ -217,10 +239,66 @@ def test_an_exit_of_0_that_names_no_model_fails_the_job(tmp_path, capsys, use_co
 
 
 def test_a_quantization_s_config_names_its_request_and_its_workspace(tmp_path):
-    with pytest.raises(SystemExit, match="prompt"):
-        kinds.quantize({"workspace": str(tmp_path)}, tmp_path / "job")
-    with pytest.raises(SystemExit, match="workspace"):
-        kinds.quantize({"prompt": "fp8"}, tmp_path / "job")
+    with pytest.raises(ValueError, match="`prompt`"):
+        kinds.check("quantize", {"workspace": str(tmp_path)}, needs=False)
+    with pytest.raises(ValueError, match="`workspace`"):
+        kinds.check("quantize", {"prompt": "fp8"}, needs=False)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "why"),
+    [
+        ("conc-sweep", {}, "`kind` is one of enablement, quantize, session, sweep, not 'conc-sweep'"),
+        ("sweep", {"session_dir": "/s", "concs": "16"}, "`concs` in the config of a sweep step is a non-empty list"),
+        ("sweep", {"session_dir": "/s", "concs": [16, 0]}, "`concs`"),
+        ("sweep", {"session_dir": "/s", "concs": [16, True]}, "`concs`"),
+        ("sweep", {"session_dir": "/s", "concs": []}, "`concs`"),
+        ("sweep", {"concs": [16]}, "names its session (`session_dir`), or the step needs one"),
+        ("sweep", {"session": "/s"}, "takes session_dir, concs, and not 'session'"),
+        ("session", {"argv": ["--model", "/m", "--max-hours", 2]}, "`argv` in the config of a session step is a list"),
+        ("session", {"argv": "--model /m"}, "`argv`"),
+        ("enablement", {"argv": ["--model", "/m"], "enablement_out": ""}, "`enablement_out`"),
+        ("quantize", {"prompt": "fp8", "workspace": "/w", "allow_partial": "no"}, "`allow_partial`"),
+        ("quantize", {"prompt": "fp8", "workspace": "/w", "max_requantize_attempts": 1.5}, "a whole number"),
+        ("quantize", {"prompt": "fp8", "workspace": "/w", "acceptable_eval_gap": "3%"}, "is a number"),
+    ],
+)
+def test_a_config_the_job_could_not_run_is_refused_with_why(kind, config, why):
+    with pytest.raises(ValueError) as refused:
+        kinds.check(kind, config, needs=False)
+    assert why in str(refused.value)
+
+
+def test_a_config_as_its_tables_say_passes_and_a_sweep_may_take_the_session_of_the_step_it_needs():
+    kinds.check("enablement", {"argv": ["--model", "/m"], "enablement_out": "/data/repair"}, needs=False)
+    kinds.check("session", {"argv": ["--model", "/m", "-v"]}, needs=True)
+    kinds.check("sweep", {"concs": [16, 64]}, needs=True)
+    kinds.check("sweep", {"session_dir": "/s"}, needs=False)
+    every = {"quark_root": "/q", "acceptable_eval_gap": 0.03, "max_requantize_attempts": 0, "allow_partial": False}
+    kinds.check("quantize", {"prompt": "fp8", "workspace": "/w", "model_link": "/l", **every}, needs=False)
+    kinds.check("sweep", {"_needs": "/run/s1-session"}, needs=True)  # what the planner adds to a step that needs one
+
+
+def test_a_job_stopped_with_its_command_waits_for_the_command_and_gives_the_command_s_code(tmp_path):
+    """A stop goes to the step's whole process group. The job waits for its command to end in its own way, so that
+    the step's ``rc`` is written only once the command is gone, and gives the command's code, not the signal's."""
+    command = [sys.executable, "-c", toy_job.COMMAND, str(tmp_path), "1.0"]
+    script = f"import sys\nfrom hyperloom.cli.workflow import kinds\nsys.exit(kinds.run_command({command!r}))\n"
+    for number in (signal.SIGTERM, signal.SIGINT):
+        for left in ("ready", "stopped"):
+            (tmp_path / left).unlink(missing_ok=True)
+        job = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+        try:
+            deadline = time.monotonic() + 30.0
+            while not (tmp_path / "ready").exists():  # the command handles the stop only from then on
+                assert job.poll() is None and time.monotonic() < deadline, "the command did not get ready"
+                time.sleep(0.01)
+            os.killpg(job.pid, number)
+            assert job.wait(timeout=30) == 5, number
+            assert (tmp_path / "stopped").exists(), "the job ended before its command did"
+        finally:
+            if job.poll() is None:
+                os.killpg(job.pid, signal.SIGKILL)
 
 
 def test_the_command_reads_a_config_and_runs_its_kind(tmp_path, monkeypatch):
@@ -425,16 +503,15 @@ def test_a_session_that_was_refused_leaves_no_directory(tmp_path, use_command):
 
 
 @pytest.mark.parametrize("argv", [["--resume", "/s"], ["--resu=/s"], ["--launch-info-file=/x"], ["--launch-i", "/x"]])
-def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, argv, use_command):
-    use_command(_Recorded(0))
-    with pytest.raises(SystemExit, match="the step gives it"):
-        kinds.session({"argv": argv}, tmp_path / "job")
+def test_a_session_s_config_does_not_give_what_the_step_gives(argv):
+    with pytest.raises(ValueError, match="itself, and `argv` of a session step does not"):
+        kinds.check("session", {"argv": argv}, needs=False)
 
 
 def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path, use_command):
     """The command's parser takes a long name cut short, and a step gives a switch again only by its name: a config
     that said ``--degraded`` would run its first leg with no Recipe KB and every later one with the environment's.
-    So the step refuses it before any session exists, and ``-v`` given more than once in one word with it."""
+    So the flow is refused before any session exists, and for ``-v`` given more than once in one word."""
     parser, taken = build_parser(), []
     for name in (name for name in kinds.PER_RUN_SWITCHES if name.startswith("--")):
         for word in (name[:length] for length in range(3, len(name))):
@@ -447,41 +524,73 @@ def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path, use_comm
             taken.append(word)
     assert {"--degraded", "--apply-gpu", "--verb"} <= set(taken)
 
-    ran = use_command(_Session(tmp_path, 0))
     for word in (*taken, "-vv", "-vvv"):
-        with pytest.raises(SystemExit, match=f"in full, not as {word}:"):
-            kinds.session({"argv": ["--model", "/m", word]}, tmp_path / "job")
-    assert not ran.argv, "no command was run for a config the step refused"
+        with pytest.raises(ValueError, match=f"in full, not as {word}:"):
+            kinds.check("session", {"argv": ["--model", "/m", word]}, needs=False)
     # A full name, another option, a negative number and the end of the options are none of them.
     full = ["--model", "/m", "-v", "--verbose", "--degraded-kb", "--apply-gpu-power-settings", "--tp", "-1", "--"]
+    kinds.check("session", {"argv": full}, needs=False)
+    ran = use_command(_Session(tmp_path, 0))
     assert kinds.session({"argv": full}, tmp_path / "full") == 0
     assert ran.argv[0][ran.argv[0].index("run") + 1 : -2] == full
 
 
+class _Sweep:
+    """Stands in for ``hyperloom conc-sweep``: writes the sweep's summary with ``status`` as the command does, a new
+    file in place of the one an earlier sweep left, unless ``status`` is ``None``; and ends with ``code``."""
+
+    def __init__(self, status: str | None, code: int) -> None:
+        self.status, self.code = status, code
+        self.argv: list[str] = []
+
+    def __call__(self, argv, *, stdout=None) -> int:
+        self.argv = list(argv)
+        if self.status is not None:
+            reports = Path(argv[argv.index("conc-sweep") + 1]) / layout.REPORTS_DIR
+            reports.mkdir(parents=True, exist_ok=True)
+            written = reports / "summary.tmp"
+            written.write_text(json.dumps({"status": self.status}), encoding="utf-8")
+            os.replace(written, reports / sweep_report.SUMMARY_FILE)
+        return self.code
+
+
 def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp_path, use_command):
     session_dir = tmp_path / "MB-session"
-    (session_dir / layout.REPORTS_DIR).mkdir(parents=True)
-    ran, out = use_command(_Recorded(0)), tmp_path / "job"
+    summary = session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE
+    ran, out = use_command(_Sweep("succeeded", 0)), tmp_path / "job"
     assert kinds.sweep({"session_dir": str(session_dir), "concs": [16, 8]}, out) == 0
     words = ran.argv[ran.argv.index("conc-sweep") :]
     assert words == ["conc-sweep", str(session_dir), "--conc-sweep-concs", "16,8"]
     args = build_parser().parse_args(words)
     assert args.session_dir == session_dir and args.conc_sweep_concs == (8, 16)
-    assert _result(out)["summary"] is None and _result(out)["status"] == "swept"
-    # Without a session of its own, the one the step it needs left; and the summary the sweep wrote there.
+    assert _result(out)["summary"] == str(summary) and _result(out)["status"] == "succeeded"
+    # Without a session of its own, the one the step it needs left.
     needed = tmp_path / "needed"
     needed.mkdir()
     (needed / "result.json").write_text(json.dumps({"session_dir": str(session_dir)}), encoding="utf-8")
-    (session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE).write_text("{}", encoding="utf-8")
     assert kinds.sweep({"_needs": str(needed)}, tmp_path / "other") == 0
-    result = _result(tmp_path / "other")
-    assert result["session_dir"] == str(session_dir)
-    assert result["summary"] == str(session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE)
+    assert _result(tmp_path / "other")["session_dir"] == str(session_dir)
     with pytest.raises(SystemExit, match="session"):
         kinds.sweep({}, tmp_path / "none")
-    use_command(_Recorded(1))
-    assert kinds.sweep({"session_dir": str(session_dir)}, tmp_path / "failed") == 1
-    assert _result(tmp_path / "failed")["status"] == "not swept"
+
+
+@pytest.mark.parametrize(("status", "code"), [("skipped", 0), ("partial", 0), ("failed", 1), ("cancelled", 1)])
+def test_a_sweep_is_listed_by_the_status_of_the_summary_it_wrote(tmp_path, use_command, status, code):
+    """The command ends with 0 for a sweep that measured nothing, or not every point: the exit code alone does not
+    say that the session was swept."""
+    use_command(_Sweep(status, code))
+    assert kinds.sweep({"session_dir": str(tmp_path / "MB-session")}, tmp_path / "job") == code
+    assert _result(tmp_path / "job")["status"] == status
+
+
+def test_a_summary_an_earlier_sweep_left_says_nothing_of_this_one(tmp_path, use_command):
+    config = {"session_dir": str(tmp_path / "MB-session")}
+    use_command(_Sweep("succeeded", 0))
+    assert kinds.sweep(config, tmp_path / "first") == 0
+    use_command(_Sweep(None, 1))
+    assert kinds.sweep(config, tmp_path / "again") == 1
+    result = _result(tmp_path / "again")
+    assert result["status"] == "not swept" and result["summary"] is None
 
 
 def _session_flow(tmp_path: Path) -> steps.Flow:
@@ -503,13 +612,13 @@ def _session_flow(tmp_path: Path) -> steps.Flow:
 
 
 def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, use_command):
-    commands = _Commands(**{"run": _Session(tmp_path, 0), "conc-sweep": _Recorded(0)})
+    commands = _Commands(**{"run": _Session(tmp_path, 0), "conc-sweep": _Sweep("succeeded", 0)})
     use_command(commands)
     flow = _session_flow(tmp_path)
     assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["run", "conc-sweep"]
-    assert booked["session"]["rc"] == 0 and booked["sweep"]["rc"] == 0 and booked["sweep"]["status"] == "swept"
+    assert booked["session"]["rc"] == 0 and booked["sweep"]["rc"] == 0 and booked["sweep"]["status"] == "succeeded"
     assert booked["sweep"]["session_dir"] == booked["session"]["session_dir"] == str(tmp_path / "MB-session")
 
 
