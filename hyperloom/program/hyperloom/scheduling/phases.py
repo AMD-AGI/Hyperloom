@@ -287,6 +287,7 @@ class SessionPhases:
             opening.plans,
             opening.map_for,
             source_changes=self._settings.source_changes,
+            rounds=await self._map_rounds(),
             hand_off=hand_off,
         )
         with self._leg.ends_itself():

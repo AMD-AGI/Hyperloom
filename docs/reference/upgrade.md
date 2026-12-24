@@ -614,7 +614,7 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 
 A session that uses none of these runs as before.
 
-* **Options of `run`:** the word `engine` after `--autonomous-agent`.
+* **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
   names of that leg and of the leg before it), and `HYPERLOOM_NODES` (a file of a session's other nodes).

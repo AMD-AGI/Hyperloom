@@ -77,6 +77,7 @@ from hyperloom.scheduling.agent_plans import (
     ROOT_SHARES_READ,
     SHARES_TOO_LATE,
     agent_plans,
+    round_dir,
     component_agents,
     generated_map,
     keep_map,
@@ -111,6 +112,7 @@ from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prom
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
+from hyperloom.scheduling.map_rounds import MapRounds
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
@@ -312,7 +314,7 @@ class Session(SessionPhases):
     def _map_calls(self) -> MapCalls:
         from hyperloom.specialist.map_session import MapCalls
 
-        return MapCalls(self._map_start, self._map_split, self._passes.dossier)
+        return MapCalls(self._map_start, self._map_split, lambda: self._passes.dossier())
 
     def _score_with_defaults(self) -> None:
         """Score with the defaults for the session's budget, against the trees archived by every other session."""
@@ -633,13 +635,14 @@ class Session(SessionPhases):
         Without one, two or more component agents, or one under the review, wait for a mapping branch, which EXPLORE
         opens beside the others: its map is the dossier pass's, else one generated from the root's shares, and is
         reviewed, split and handed out as share branches (:meth:`_map_split`), so no other branch waits for it. Fewer
-        component agents map their own directions and open at once. Raises
+        component agents map their own directions and open at once. A session taken up in a further map round opens
+        that round's mapping branch, whatever its first round started on (:mod:`.map_rounds`). Raises
         :class:`~hyperloom.scheduling.review.ReviewRejected` when the person rejects the user's map."""
 
-        settings, work = self._settings, self._layout.agent_plans
+        settings, work, further = self._settings, self._layout.agent_plans, self._roster.rounds.opened > 0
         if settings.agents and not settings.review_gate:
             self._decisions.record(Decision(DecisionKind.PRELUDE, REVIEW_SKIPPED, INTEGRATION_BRANCH, {}))
-        if not settings.agents or settings.agent_directions:
+        if not settings.agents or (settings.agent_directions and not further):
             if settings.agent_directions and settings.review_gate and await self._component_agents():
                 dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
                 await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
@@ -647,7 +650,7 @@ class Session(SessionPhases):
             await self._hand_map(settings.agent_directions, plans)
             return AgentBranches(settings.agents, plans)
         adapted = await self._component_agents()
-        if not adapted or (len(adapted) < GENERATED_FOR and not settings.review_gate):
+        if not adapted or (len(adapted) < GENERATED_FOR and not settings.review_gate and not further):
             return AgentBranches(settings.agents, await agent_plans(settings.agents, "", work))
         others = tuple(agent for index, agent in enumerate(settings.agents) if index not in adapted)
         return AgentBranches(others, ("",) * len(others), tuple(settings.agents[index] for index in sorted(adapted)))
@@ -703,7 +706,7 @@ class Session(SessionPhases):
         shares = None if self._prelude is None else await self._mapped_shares(self._prelude)
         map_file = "" if made is None or made.map is None else str(made.map)
         if self._settings.review_gate:
-            made_by = MADE_BY_PASS if map_file else MADE_BY_SHARES
+            made_by = self._made_by(map_file)
             adapted = await self._component_agents()
             map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
             dossier = None if made is None else made.dossier
@@ -715,7 +718,7 @@ class Session(SessionPhases):
                 return f"the map was rejected at its review ({exc}); no share branch opens"
             if late := await self._too_late(branch, map_for, "after the review"):
                 return late
-        work = self._layout.agent_plans
+        work = self._round_plans
         given = () if shares is None else (shares.shares, shares.source)
         plans = await agent_plans(map_for, map_file, work, *given)
         await self._hand_map(map_file, plans)
@@ -743,9 +746,24 @@ class Session(SessionPhases):
 
     @property
     def _passes(self) -> PassRecord:
-        """The session's record of how its last dossier pass ended."""
+        """The record of how the last dossier pass of the map round under way ended."""
 
-        return PassRecord(self._layout.agent_plans / WARM_DIR, self._layout.root)
+        return PassRecord(self._round_plans / WARM_DIR, self._layout.root)
+
+    @property
+    def _round_plans(self) -> Path:
+        """Where the map round under way keeps the map generated for it, the shares its map was split into and the
+        record of its dossier pass: each further round in a directory of its own, so its map leaves alone the one a
+        person decided on before it, and is asked about for itself."""
+
+        return round_dir(self._layout.agent_plans, self._roster.rounds.opened)
+
+    def _made_by(self, map_file: str) -> str:
+        """What made the map a review shows, ``map_file`` when a dossier pass set one. A further round is named, so one
+        that has no map to show is asked about for itself too."""
+
+        made_by, further = MADE_BY_PASS if map_file else MADE_BY_SHARES, self._roster.rounds.opened
+        return f"{made_by}, map round {1 + further}" if further else made_by
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -753,7 +771,7 @@ class Session(SessionPhases):
         none when nothing was split."""
 
         if any(plans):
-            given = Path(map_file) if map_file else self._layout.agent_plans / GENERATED_MAP
+            given = Path(map_file) if map_file else self._round_plans / GENERATED_MAP
             await self._branches.record_map(SharedMap.read(given, plans))
 
     async def _too_late(self, branch: str, map_for: tuple[str, ...], step: str) -> str:
@@ -789,12 +807,12 @@ class Session(SessionPhases):
         split; ``""`` when there are none, or the agent cannot. A map a review was asked for is left as it is: the
         person edits that file, and the decision is about it."""
 
-        generated = self._layout.agent_plans / GENERATED_MAP
+        generated = self._round_plans / GENERATED_MAP
         if asked_for(self._layout.review, generated):
             return str(generated)
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         try:
-            return str(await generated_map(adapted[min(adapted)], *given, self._layout.agent_plans))
+            return str(await generated_map(adapted[min(adapted)], *given, self._round_plans))
         except SplitFailed as exc:
             logger.warning("no map could be generated for the review: %s", exc)
             return ""
@@ -906,6 +924,21 @@ class Session(SessionPhases):
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
+
+    async def _map_rounds(self) -> MapRounds:
+        """How many map rounds the session's component agents run, and what a further one takes: the agents it maps
+        for, the time of its dossier pass and the least a share must have left. A session of one round, which is
+        every session that is not given more, asks for no agent."""
+
+        settings = self._settings
+        if settings.map_rounds <= 1:
+            return MapRounds()
+        adapted = await self._component_agents()
+        agents = tuple(settings.agents[index] for index in sorted(adapted))
+        if not agents:
+            logger.warning("--max-rounds opens no further map round: no agent of the session is a component agent")
+        dossier, share = settings.agent_dossier_minutes * MINUTE, settings.agent_share_minutes * MINUTE
+        return MapRounds(settings.map_rounds, agents, dossier, share)
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,

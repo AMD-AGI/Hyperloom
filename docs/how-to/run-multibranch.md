@@ -302,7 +302,7 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
   the engine's checkout; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`, `--max-rounds N`; for GEAK see
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
   from the agent's own files (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change it left in the branch's
@@ -323,6 +323,20 @@ value but `on`, `off` or empty is refused when the toolbox is built.
   group `hyperloom_multibranch.component_agents`, by Hyperloom or by a package installed beside it; Hyperloom
   declares one, for the engine (see [Run a session with an engine branch](engine-branch.md)). A source no adapter
   recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
+  `--max-rounds N` (default 1) gives the component agents N map rounds. One map round is one map, split into a share
+  for each agent, each share a branch that runs until its agent ends. A further round opens once every agent's
+  branch of the round before has ended: a mapping branch maps again from the integration head as it stands then,
+  and its shares open from the same commit, as branches the way the first round's did. That head may not yet hold
+  the keeps of the round before: a keep is merged after tests of the merged head, and the round does not wait for
+  them, so a keep still in those tests is not in what the round maps and works from. Every round is inside the
+  one EXPLORE. A further round opens only while EXPLORE has time left for a dossier pass
+  (`--agent-dossier-minutes`), a share (`--agent-share-minutes`) and one test of the workload; with less left, the
+  session ends EXPLORE as a session of one round does. While a further round is still to come, a slot an agent's
+  branch leaves is kept for that round and opens to no other branch. With the review on, each round's map waits
+  for a person (see [Review the agent map](multibranch-review-gate.md)), so an unattended session of several rounds
+  takes `--no-review-gate`. A resumed session carries its count of rounds on, and one taken up in a further round
+  maps for that round, also where `--agent-directions` gave the first round its map. A count below 1 is a usage error,
+  and so is more than one round with no `--autonomous-agent`.
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Running without a Recipe KB](../reference/integrate-kb.md#running-without-a-recipe-kb)); `run --resume`
   and `final-only` take it too, each leg its own, and `conc-sweep` accepts it, reading no Recipe KB either way.

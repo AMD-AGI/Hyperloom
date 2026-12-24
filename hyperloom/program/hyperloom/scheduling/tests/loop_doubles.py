@@ -51,10 +51,11 @@ class NotedDesk(ForkDesk):
 
 
 class NotedControl:
-    """The branch control: it notes in ``noted`` what the loop asks of it, and starts nothing. A time is noted as
-    seconds from the tests' ``NOW``."""
+    """The branch control: it notes in ``noted`` what the loop asks of it, opens a mapping branch as an entry on the
+    roster, holding its shares' slots, and starts nothing. A time is noted as seconds from the tests' ``NOW``."""
 
-    def __init__(self, noted: list[str]) -> None:
+    def __init__(self, roster: Roster, noted: list[str]) -> None:
+        self._roster = roster
         self._noted = noted
 
     async def push_quota(self) -> None:
@@ -77,6 +78,15 @@ class NotedControl:
     ) -> tuple[BranchEntry, ...]:
         self._noted.append(f"batch of {count} to start by +{start.deadline - NOW:g}")
         return ()
+
+    async def open_map_branch(
+        self, map_for: tuple[str, ...], start_commit: str, _deadline: float
+    ) -> tuple[BranchEntry, ...]:
+        self._noted.append(f"map round for {len(map_for)} from {start_commit}")
+        branch = self._roster.next_branch_id()
+        entry = self._roster.open(branch, origin=BranchOrigin.AGENT, start_commit=start_commit, k=1)
+        self._roster.hold(branch, len(map_for) - 1)
+        return (entry,)
 
 
 class NotedSpecialists:
@@ -170,7 +180,7 @@ def doubled_loop(tmp_path: Path) -> DoubledLoop:
     )
     explorer = UnjudgedExplorer(
         context,  # type: ignore[arg-type]
-        NotedControl(noted),  # type: ignore[arg-type]
+        NotedControl(roster, noted),  # type: ignore[arg-type]
         NotedIntegrator(noted),  # type: ignore[arg-type]
         steering,  # type: ignore[arg-type]
         NotedStopper(noted),  # type: ignore[arg-type]
