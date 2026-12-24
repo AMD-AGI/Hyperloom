@@ -203,13 +203,14 @@ it.
   leg that is told its time asks for the review and hands itself over at once (`stop_reason` `review_awaited`, exit 75,
   `outcome.status` `handed_over`); the next leg takes the decision up, and a leg that finds none hands over again.
 
-- **A review's decision on a given map stands.** **Breaking** for a launcher that decides the review at every
+- **A review's decision on a map stands.** **Breaking** for a launcher that decides the review at every
   resume: over a review that is already decided, `hyperloom review` exits 2.
   For every `run --resume`, a session given `--agent-directions` no
   longer asks again for a review that was decided, while the map and the dossier are what they were when a run of it
   first read the decision, or, for a decision no run has read, when the person decided: before, every resume of
   such a session paused for a person again. A rejection stands too, and the resume ends with `review_rejected`
-  again.
+  again. The same holds for a map the session made and has not handed out: the resume opens its shares on an approved
+  one and none on a rejected one.
 
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to

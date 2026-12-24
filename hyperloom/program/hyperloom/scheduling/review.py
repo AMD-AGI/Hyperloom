@@ -114,6 +114,7 @@ RUNNING_DECIDED = (
     "Approved, the session reads the map and the dossier again and opens one share branch per component agent on them;",
     "rejected, it opens none and goes on.",
 )
+LATER = "A later decision is read by the run that takes the session up (`hyperloom run --resume`)."
 
 
 class ReviewRejected(Exception):
@@ -359,7 +360,7 @@ def _time_left(state: Mapping[str, Any], now: float) -> str:
         return ""
     if now < open_by:
         return f"Now {_iso(now)}: {(open_by - now) / 60:.0f} min left to decide, until {_iso(open_by)}\n"
-    return f"Now {_iso(now)}: past {_iso(open_by)}; no share branch opens, whatever is decided\n"
+    return f"Now {_iso(now)}: past {_iso(open_by)}; no share branch opens in this run. {LATER}\n"
 
 
 def _login() -> str:
@@ -410,7 +411,8 @@ def _clock(session: Path, shown: Reviewed, now: float) -> list[str]:
     if open_by is not None:
         by = [
             f"- **Decide by about:** {_iso(open_by)}, {(open_by - now) / 60:.0f} min after it was asked. After that",
-            "  the shares would start with less than one iteration of a component agent needs, and none would open.",
+            "  the shares would start with less than one iteration of a component agent needs, and none would open in",
+            f"  this run. {LATER}",
         ]
     return [
         "",

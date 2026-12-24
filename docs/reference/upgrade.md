@@ -582,10 +582,11 @@ extension does not load, and packaging is pure Python.
 * **Over a session whose FINAL chose nothing and whose sweep was cut, it runs the sweep alone.** Before, it explored
   again. Give `--extend-hours` to go on with the session. One started with `--max-hours 0` does not take that option:
   the `run --resume` after the sweep has ended explores again.
-* **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
-  dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
+* **It does not ask again for a decided review,** of a map given with `--agent-directions` or of one the session made
+  and has not handed out, while the map and the dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a
-  rejected map reviewed again, edit it before the resume: unchanged, the session ends with `review_rejected` again.
+  rejected map reviewed again, edit it before the resume: unchanged, the session ends with `review_rejected` again,
+  or, for a map the session made, opens no share branch.
   A decision given on a machine that does not read the map and the dossier at the session's paths cannot be held to
   them: until a run has read it, it stands for the files as they are, edited since or not.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a

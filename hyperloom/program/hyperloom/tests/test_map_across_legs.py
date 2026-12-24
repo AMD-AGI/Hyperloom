@@ -20,6 +20,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -58,6 +59,7 @@ CUT_LEG = 20.0
 #: How long the stand-in pass takes to set its map; given less, it is stopped at its deadline with none.
 PASS_NEEDS = 19.5
 NO_MAP = "it set no map by its deadline and was stopped"
+NO_CARDS = "no cards were leased for it"
 HANDED_OVER = 75
 
 
@@ -141,17 +143,25 @@ class Session:
         shutil.copytree(kept, self.stage.layout.root, symlinks=True)
         _as_another_pod(self.stage.layout.pids)
 
-    async def leg(self, minutes: float, pass_needs: float = PASS_NEEDS) -> Leg:
+    async def leg(
+        self, minutes: float, pass_needs: float = PASS_NEEDS, *, fails: bool = False, named: Path | None = None
+    ) -> Leg:
         """Run the session's next leg, of ``minutes``, with a dossier pass that sets its map after ``pass_needs``
-        minutes, and is stopped at its deadline with no map when it is given less."""
+        minutes, and is stopped at its deadline with no map when it is given less; one that ``fails`` ends after a
+        minute with nothing. A resume names the session's directory as ``named``, its own path without it."""
 
         first = self.stage
         before = len(_decisions(first)) if first.layout.decisions.exists() else 0
-        persisted = await asyncio.to_thread(resumable_run, first.layout.root) if self._legs else None
-        leg = _resumed(first, persisted.settings) if persisted is not None else first
+        persisted = await asyncio.to_thread(resumable_run, named or first.layout.root) if self._legs else None
+        leg = first
+        if persisted is not None:
+            leg = _resumed(SimpleNamespace(layout=persisted.layout), persisted.settings)  # type: ignore[arg-type]
         self._legs += 1
 
         async def a_pass(start: DossierStart) -> DossierOutcome:
+            if fails:
+                await leg.time.sleep(MINUTE)
+                return DossierOutcome(None, None, NO_CARDS)
             given = max(0.0, start.deadline - leg.time.now())
             if given < pass_needs * MINUTE:
                 await leg.time.sleep(given)
@@ -303,14 +313,73 @@ async def test_a_map_on_record_that_is_no_longer_there_is_mapped_again(
     assert second.passes == 1 and DOSSIER_KEPT not in second.mapped, "with its map gone the record says nothing"
 
 
+async def test_a_decision_taken_as_the_next_leg_reads_the_review_is_not_asked_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Session(tmp_path, monkeypatch, review_on=True)
+    await session.leg(LONG_LEG)
+    read, decided = review.digests, []
+
+    def decided_meanwhile(map_file: Path | None, dossier: Path | None) -> dict[str, str]:
+        if not decided:
+            decided.append(True)
+            assert review.decide(session.review, True, "reviewer", "read it", session.now) == []
+        return read(map_file, dossier)
+
+    monkeypatch.setattr(review, "digests", decided_meanwhile)
+
+    second = await session.leg(LONG_LEG)
+
+    assert decided and second.reviews == (REVIEW_APPROVED,) and len(second.shares) == 2
+    assert review.load(session.review)["by"] == "reviewer"
+
+
+async def _generated(checkout: Path, shares: object, source: str, work_dir: Path) -> Path:
+    _write_map(work_dir / GENERATED_MAP, "m-attn", "m-gemm")
+    return work_dir / GENERATED_MAP
+
+
+@pytest.mark.parametrize("through_link", [True, False], ids=["link", "relative"])
+async def test_an_edited_and_approved_map_is_kept_by_a_resume_that_names_the_session_by_another_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, through_link: bool
+) -> None:
+    monkeypatch.setattr(lifecycle, "generated_map", _generated)
+    session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=0.0)
+    root = session.stage.layout.root
+    await session.leg(LONG_LEG)
+    _write_map(session.stage.layout.agent_plans / GENERATED_MAP, "m-gemm")
+    assert review.decide(session.review, True, "reviewer", "attention is done", session.now) == []
+    (tmp_path / "link").symlink_to(root)
+    monkeypatch.chdir(root.parent)
+
+    second = await session.leg(LONG_LEG, named=tmp_path / "link" if through_link else Path(root.name))
+
+    assert second.reviews == (REVIEW_APPROVED,) and len(second.shares) == 2 and session.split == [["m-gemm"]]
+
+
+async def test_a_pass_that_failed_long_before_its_leg_s_end_is_the_session_s_and_its_approved_map_is_handed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The leg ends before the pass's minutes would, and the pass had failed by itself long before."""
+    monkeypatch.setattr(lifecycle, "generated_map", _generated)
+    session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=LONG_LEG + 10.0)
+
+    first = await session.leg(LONG_LEG, fails=True)
+
+    assert (first.passes, first.reviews, first.shares) == (1, (REVIEW_REQUESTED,), ())
+    _write_map(session.stage.layout.agent_plans / GENERATED_MAP, "m-gemm")
+    assert review.decide(session.review, True, "reviewer", "attention is done", session.now) == []
+
+    second = await session.leg(LONG_LEG)
+
+    assert second.passes == 0 and second.reviews == (REVIEW_APPROVED,)
+    assert len(second.shares) == 2 and session.split == [["m-gemm"]]
+
+
 async def test_a_generated_map_a_person_edited_and_approved_between_two_legs_is_the_one_split(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def generated(checkout: Path, shares: object, source: str, work_dir: Path) -> Path:
-        _write_map(work_dir / GENERATED_MAP, "m-attn", "m-gemm")
-        return work_dir / GENERATED_MAP
-
-    monkeypatch.setattr(lifecycle, "generated_map", generated)
+    monkeypatch.setattr(lifecycle, "generated_map", _generated)
     session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=0.0)
     map_file = session.stage.layout.agent_plans / GENERATED_MAP
 
