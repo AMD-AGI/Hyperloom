@@ -16,7 +16,19 @@ as the same user as the client. The client must be able to run the absolute path
 ### KernelForge PR Monitor on Linux
 
 Activate a virtual environment with Hyperloom installed. The child interpreter uses
-isolated mode, so a checkout on `PYTHONPATH` alone is insufficient. From the repository root, run
+isolated mode, so a checkout on `PYTHONPATH` alone is insufficient.
+
+If you use your own knowledge base, export `KB_STORE_URL` in the shell that prints
+the entry and in any shell that runs `--check`. The helper does not read `.env`.
+It copies a nonblank URL into the PR Monitor entry's `env` so a desktop client can
+use the same service. The URL appears in the printed JSON and client settings.
+Keep credentials out of the URL. The helper never copies `KB_STORE_TOKEN`.
+
+An unset or blank URL leaves the client's environment in control. If the client
+also lacks a URL, PR Monitor in local mode uses the
+[default knowledge base endpoint](../reference/environment-variables/env-vars-knowledge-base.md).
+
+From the repository root, run
 
 ```bash
 python scripts/mcp_client.py --pr-monitor
@@ -73,9 +85,11 @@ On Linux use `python scripts/mcp_client.py --pr-monitor --check codebuddy --veri
 or substitute `workbuddy`. A successful check reports the server, the client checked and
 `"catalog_verified": true`.
 
-- `--check` alone reads the settings without launching a server. It expects the exact
-  generated command and arguments, optionally with `"type": "stdio"`. A changed interpreter,
-  additional environment settings or duplicate JSON keys fail the check. Review differences
+- `--check` alone reads the settings without launching a server. It compares the command,
+  arguments and environment with the generated entry, including `KB_STORE_URL` when set.
+  The client may add `"type": "stdio"`, `"disabled": false` or both. If `"disabled": true`,
+  enable the server in the client before checking again. A different endpoint, additional
+  environment settings or duplicate JSON keys fail the check. Review differences
   locally and keep credentials private. Use a regular settings file of at most 1 MiB.
   On Windows, mapped drives and paths through junctions or symlinks are rejected.
 - `--verify` runs the selected server directly using the generated command. It sends

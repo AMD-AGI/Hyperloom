@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import stat
 import subprocess  # nosec B404 - explicit local stdio handshake
 import sys
@@ -28,16 +29,24 @@ class Server:
     name: str
     args: tuple[str, ...]
     tools: frozenset[str]
+    env_keys: tuple[str, ...] = ()
 
     def entry(self) -> dict:
-        return {"command": sys.executable, "args": [*_CHILD_ARGS, *self.args]}
+        entry: dict[str, object] = {"command": sys.executable, "args": [*_CHILD_ARGS, *self.args]}
+        env = {key: os.environ[key] for key in self.env_keys if os.environ.get(key, "").strip()}
+        if env:
+            entry["env"] = env
+        return entry
 
 
 def monitor() -> Server:
+    # Keep the name and tools in sync with PR Monitor's SERVER_NAME and TOOL_NAMES.
+    # Importing KernelForge here would require POSIX APIs even for previews on Windows.
     return Server(
         "kernelforge-pr-monitor",
         ("-m", "kernelforge.knowledge.pr_knowledge.mcp_server"),
         frozenset({"pr_find_references", "pr_get_reference", "pr_get_file_patch", "pr_check_inclusion"}),
+        env_keys=("KB_STORE_URL",),
     )
 
 
@@ -99,11 +108,17 @@ def check_entry(server: Server, config: Path) -> None:
         raise ValueError("Client settings exceed 1 MiB")
     data = _decode(raw)
     entries = data.get(_SERVERS) if isinstance(data, dict) else None
-    if not isinstance(entries, dict) or server.name not in entries:
+    if not isinstance(entries, dict) or not isinstance(entries.get(server.name), dict):
         raise ValueError(f"No {server.name} entry in {_SERVERS}")
+    entry = entries[server.name]
+    disabled = entry.pop("disabled", False)
+    if disabled is True:
+        raise ValueError(f"{server.name} is disabled in the client")
+    if disabled is not False:
+        raise ValueError("The disabled setting must be a boolean")
     expected = server.entry()
-    if entries[server.name] not in (expected, {**expected, "type": "stdio"}):
-        raise ValueError("The client entry differs from the generated command, arguments or transport")
+    if entry not in (expected, {**expected, "type": "stdio"}):
+        raise ValueError("The client entry differs from the generated command, arguments, transport or environment")
 
 
 def _send(pipe, method: str, request_id: int | None, params: dict) -> None:
