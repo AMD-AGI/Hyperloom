@@ -5,9 +5,10 @@
 
 ``subprocess.run`` kills only the process it started when its timeout passes: a compiler driver's children (``hipcc``,
 ``clang``, ``ninja`` and their jobs) keep running, holding CPUs and the build directory, long after the build was given
-up. :func:`run_in_group` starts the command as the leader of a new session, and so of a new process group, and kills
-that whole group when the timeout passes or anything else ends the wait before the command did. A process that leaves
-the group on its own (``setsid``) is not reached.
+up, and what a remote shell's client was started by or goes through (a wrapper script, a proxy command) keeps its
+connection. :func:`run_in_group` starts the command as the leader of a new session, and so of a new process group, and
+kills that whole group when the timeout passes or anything else ends the wait before the command did. A process that
+leaves the group on its own (``setsid``) is not reached.
 """
 
 from __future__ import annotations
@@ -22,9 +23,15 @@ __all__ = ["run_in_group"]
 
 
 def run_in_group(
-    argv: Sequence[str], *, timeout: float | None = None, capture_output: bool = False, **popen: Any
+    argv: Sequence[str],
+    *,
+    stdin_text: str | None = None,
+    timeout: float | None = None,
+    capture_output: bool = False,
+    **popen: Any,
 ) -> subprocess.CompletedProcess[Any]:
-    """``subprocess.run(argv, timeout=..., capture_output=..., **popen)`` with the command in a session of its own.
+    """``subprocess.run(argv, timeout=..., capture_output=..., **popen)`` with the command in a session of its own;
+    ``stdin_text`` is what ``subprocess.run`` calls ``input``, for a command read and written as text.
 
     Raises:
         subprocess.TimeoutExpired: The command did not end within ``timeout``; its whole process group was killed and
@@ -32,9 +39,11 @@ def run_in_group(
     """
     if capture_output:
         popen["stdout"] = popen["stderr"] = subprocess.PIPE
+    if stdin_text is not None:
+        popen["stdin"] = subprocess.PIPE
     with subprocess.Popen(argv, start_new_session=True, **popen) as process:
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(stdin_text, timeout=timeout)
         except BaseException:
             _kill_group(process.pid)
             process.wait()  # not communicate: a process that left the group may still hold the pipes open
