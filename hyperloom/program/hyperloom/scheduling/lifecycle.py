@@ -20,7 +20,10 @@ unwinding of the cancelled phases and CLOSE share it. An unhandled error brings 
 starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A session told
 when its leg's time is over (:attr:`~hyperloom.scheduling.session_types.SessionHost.hand_off`) hands itself over one
 CLOSE grace before it: EXPLORE ends itself then, any other phase is cut, CLOSE has the grace, and the session, which
-has not ended, is taken up by its next leg (:mod:`.leg_watch`). A second signal,
+has not ended, is taken up by its next leg (:mod:`.leg_watch`). A stop signal ends such a leg as it ends any session;
+once PRELUDE recorded the baseline, its CLOSE leaves the knowledge steps to the close that ends the session, as the
+CLOSE of a hand-over does. A run that only carries the signal an earlier run was stopped by (:meth:`Session.finish`)
+is no such leg: it ends the session. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
 A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
@@ -211,6 +214,7 @@ class Session(SessionPhases):
         self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
         self._leg = LegWatch(host.layout, host.clock, host.hand_off)
+        self._stopped_in_leg = False
         self._open_records()
         desk = ForkDesk(self._roster, self._decisions, self._clock)
         self._desk = desk
@@ -524,6 +528,8 @@ class Session(SessionPhases):
         if self._signals.received is not None:
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
             hard_stop.bring_forward()
+            # A later leg can take up what could be handed over: this leg's CLOSE then leaves the knowledge steps.
+            self._stopped_in_leg = math.isfinite(self._leg.hand_off) and not await self._leg.nothing_to_hand_over()
         elif leg.done() and (self._in_final or not deadline.done()):
             error = await self._leg.nothing_to_hand_over()
             ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
@@ -923,6 +929,7 @@ class Session(SessionPhases):
             self._blobs,
             self._briefs.warm,
             _checkpoint_scope(self._settings),
+            self._stopped_in_leg,
         )
         closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, self._recipe_kb)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)

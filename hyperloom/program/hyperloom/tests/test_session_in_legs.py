@@ -11,14 +11,21 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import os
+import signal
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hyperloom.scheduling import lifecycle, session_flow
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
+from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling.budget import SessionBudget
+from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
 from hyperloom.scheduling.leg_watch import NOTHING_TO_HAND_OVER, LegWatch
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
@@ -37,6 +44,7 @@ from hyperloom.tests.test_skeleton import (
     KEPT_MAP,
     DossierOutcome,
     DossierStart,
+    LeasingToolbox,
     ScriptedCompletion,
     Stage,
     _decisions,
@@ -46,6 +54,7 @@ from hyperloom.tests.test_skeleton import (
     _recovery,
     _regression_set_taking,
     _resumed,
+    _signalling,
     _slow_final,
     _stage,
 )
@@ -207,6 +216,123 @@ async def test_a_leg_whose_explore_ended_of_itself_waits_for_no_merge_past_the_h
     assert _handed_over(outcome) and outcome.final is None
     assert stage.time.now() <= hand_off, "the session closed inside its leg, not at its own deadline"
     assert await stage.repo.head(INTEGRATION_BRANCH) == await stage.root(), "the merge still being checked is given up"
+
+
+async def test_the_leg_that_ends_the_session_archives_it_and_a_leg_that_hands_it_over_archives_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "rsi"
+    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+    stage = _stage(tmp_path)
+
+    assert _handed_over((await _leg(stage, START + 1000.0))[1])
+
+    knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
+    assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(STEP_SKIPPED, NOT_ENDED)}
+    assert not list((archive / "trees").glob("*.json")), "the session has not ended: nothing is archived yet"
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0
+    report = json.loads(stage.layout.report.read_text())
+    assert report["exports"]["knowledge"]["archive"]["status"] == ARCHIVED
+    assert len(list((archive / "trees").glob("*.json"))) == 1, "the leg that ended the session archived it, once"
+
+
+def _knowledge(stage: Stage) -> dict[str, dict[str, str]]:
+    """The knowledge steps of the latest CLOSE of the session of ``stage``, as its report gives them."""
+    steps_said: dict[str, dict[str, str]] = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
+    return steps_said
+
+
+async def test_a_leg_a_signal_stops_archives_nothing_and_the_leg_that_ends_the_session_archives_every_leg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "rsi"
+    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+
+    _, stopped = await _leg(stage, BUDGET.deadline + 600.0)
+
+    said = (stopped.stop_reason, stopped.status, stopped.exit_code)
+    assert said == (SessionStopReason.SIGNAL, SessionStatus.ABORTED, 1), "as any session a signal stopped"
+    assert {(step["status"], step["reason"]) for step in _knowledge(stage).values()} == {
+        (STEP_SKIPPED, STOPPED_IN_A_LEG)
+    }
+    assert not list((archive / "trees").glob("*.json")), "a later leg can take the session up: nothing is archived"
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0 and finished.final is not None and finished.final.chosen is not None
+    assert _knowledge(stage)["archive"]["status"] == ARCHIVED
+    [tree] = (archive / "trees").glob("*.json")
+    archived = {branch["name"] for branch in json.loads(tree.read_text())["tree"]["branches"]}
+    assert resumed.sessions.started, "the leg that took the session up opened branches of its own"
+    assert set(stage.sessions.started) | set(resumed.sessions.started) <= archived, "the tree holds both legs"
+
+
+async def test_a_final_only_in_a_leg_ends_a_session_a_signal_stopped_and_archives_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "rsi"
+    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    assert (await _leg(stage, BUDGET.deadline + 600.0))[1].stop_reason is SessionStopReason.SIGNAL
+    assert not list((archive / "trees").glob("*.json"))
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+
+    with pytest.MonkeyPatch.context() as patch:
+        hand_off = recovery.time.now() + SETTINGS.max_hours * 3600
+        patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
+        finished = await recovery.finish(persisted.ended)
+
+    # The run carries the signal the leg before it was stopped by, and was stopped by none: it ends the session.
+    assert finished.stop_reason is SessionStopReason.SIGNAL and finished.final is not None
+    assert finished.final.chosen is not None and recovery.time.now() < hand_off
+    assert _knowledge(stage)["archive"]["status"] == ARCHIVED
+    assert len(list((archive / "trees").glob("*.json"))) == 1
+
+
+def _stopped_in_its_baseline(stage: Stage) -> type[LeasingToolbox]:
+    """A toolbox whose first baseline test is still running when the operator stops the session."""
+
+    class StoppedInItsBaseline(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: Any) -> Any:
+                if job.request.purpose is Purpose.BASELINE and not stage.signalled_at:
+                    stage.signalled_at = stage.time.now()
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    await stage.time.sleep(ONE_TEST_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    return StoppedInItsBaseline
+
+
+async def test_a_leg_a_signal_stops_before_the_baseline_closes_as_a_session_that_is_told_no_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+    steps_of = {}
+    for name, hand_off in (("in-a-leg", BUDGET.deadline + 600.0), ("told-no-time", None)):
+        stage = _stage(tmp_path / name)
+        stage.toolbox_type = _stopped_in_its_baseline(stage)
+        _, stopped = await _leg(stage, hand_off)
+        assert stopped.stop_reason is SessionStopReason.SIGNAL and _phase_rows(stage) == [PRELUDE, CLOSE]
+        steps_of[name] = {step: (said["status"], said["reason"]) for step, said in _knowledge(stage).items()}
+        with pytest.raises(ResumeRefused, match="recorded no baseline to resume from"):
+            await asyncio.to_thread(resumable_run, stage.layout.root)
+
+    # No leg could take the session up, so the leg's close is the one that ends it: it leaves nothing to another.
+    assert steps_of["in-a-leg"] == steps_of["told-no-time"]
+    assert STOPPED_IN_A_LEG not in {reason for _, reason in steps_of["in-a-leg"].values()}
 
 
 async def test_a_session_goes_through_as_many_legs_as_its_time_takes(tmp_path: Path) -> None:
