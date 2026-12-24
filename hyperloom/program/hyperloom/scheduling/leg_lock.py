@@ -17,7 +17,8 @@ writes it into the lock it holds. The next leg is told the name of the leg befor
   one does, and the other is refused by the lock of the first.
 - **Any other lock is refused, as before:** one that names another leg, and one that names none (a run that is no
   leg). Someone has to say that run is gone, by deleting the lock.
-- **A leg that ends by itself leaves no lock,** a leg that hands the session over included.
+- **A leg that ends by itself leaves no lock,** a leg that hands the session over included. It removes the lock it
+  made and no other (:func:`let_go`): one that was thought to have ended finds another leg's lock there.
 - **A session's first leg holds the lock too,** for as long as it runs. A session that is not run in legs is as it
   was: its first run holds no lock.
 - **Every lock the command takes is such a lock:** the one an ``enablement`` holds on its ``--out`` directory is
@@ -107,6 +108,16 @@ def take_over(lock: Path, environ: Mapping[str, str]) -> bool:
     return True
 
 
+def let_go(lock: Path, own: os.stat_result) -> None:
+    """Remove ``lock`` at the end of the run that made it, while it is still that run's (``own``, the file it made)."""
+    try:
+        there = lock.stat()
+    except FileNotFoundError:
+        return
+    if os.path.samestat(own, there):
+        lock.unlink()
+
+
 __all__ = [
     "LEG_BEFORE_ENV",
     "LEG_ENV",
@@ -114,6 +125,7 @@ __all__ = [
     "left_by_the_leg_before",
     "leg",
     "leg_before",
+    "let_go",
     "lock_text",
     "take_over",
 ]

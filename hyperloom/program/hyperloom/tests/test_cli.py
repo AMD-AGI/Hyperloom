@@ -2703,6 +2703,24 @@ def test_a_leg_takes_over_the_lock_the_leg_before_it_left_and_holds_the_session_
     assert aside.read_text(encoding="utf-8") == "4242\njob-1041\n", "the lock it took over is kept, by its leg's name"
 
 
+def test_a_leg_that_was_thought_to_have_ended_leaves_the_lock_of_the_leg_that_took_its_own_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "MB-final-only.lock"
+    monkeypatch.setenv("HYPERLOOM_LEG", "job-1041")
+
+    with cli._lock_file(lock) as held:
+        assert held
+        monkeypatch.setenv("HYPERLOOM_LEG", "job-1042")
+        monkeypatch.setenv("HYPERLOOM_LEG_BEFORE", "job-1041")
+        next_leg = cli._lock_file(lock)
+        assert next_leg.__enter__()
+
+    assert lock.read_text(encoding="utf-8") == f"{os.getpid()}\njob-1042\n", "the next leg still holds the session"
+    next_leg.__exit__(None, None, None)
+    assert not lock.exists()
+
+
 def test_a_session_s_first_leg_holds_its_lock_while_it_runs_and_a_session_not_run_in_legs_holds_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

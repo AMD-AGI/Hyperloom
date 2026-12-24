@@ -425,11 +425,12 @@ def _lock_file(lock: Path) -> Iterator[bool]:
         yield False
         return
     os.write(holder, leg_lock.lock_text(os.environ).encode())
+    own = os.fstat(holder)
     os.close(holder)
     try:
         yield True
     finally:
-        lock.unlink()
+        leg_lock.let_go(lock, own)
 
 
 async def _run_leg(persisted: PersistedRun, ready: ReadySession, leg: SessionLeg) -> int:
