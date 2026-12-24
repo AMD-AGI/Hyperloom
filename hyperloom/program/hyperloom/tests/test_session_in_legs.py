@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 """A session that runs in legs. Told when its leg's time is over, it hands itself over one CLOSE grace before that
-time: EXPLORE ends itself, any other phase is cut, the session closes inside the leg and its process exits 75. The
-next leg takes the session up and goes on with the phase the hand-over left: EXPLORE in the same round, or FINAL
-alone. A session that is told no time runs as it always did."""
+time: EXPLORE ends itself, FINAL starts no step that would end later, any other phase is cut, the session closes inside
+the leg and its process exits 75. The next leg takes the session up and goes on with the phase the hand-over left:
+EXPLORE in the same round, or FINAL alone, with the steps that ended. A session that is told no time runs as it always did."""
 
 from __future__ import annotations
 
@@ -23,10 +23,13 @@ from hyperloom.scheduling import lifecycle, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.measurement import Purpose
+from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.scheduling.budget import SessionBudget
+from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
+from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
 from hyperloom.scheduling.leg_watch import NOTHING_TO_HAND_OVER, LegWatch
+from hyperloom.scheduling.phases import FINAL_LEFT
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
 from hyperloom.scheduling.stops import (
@@ -71,6 +74,11 @@ PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
 CLOSE, RESUME = "close", "resume"
 BUDGET = SessionBudget.from_hours(SETTINGS.max_hours, START)
 GRACE = BUDGET.close_grace_seconds
+#: What a leg has left when its FINAL begins, in the tests of a FINAL that cannot end a step: less than one test
+#: before the hand-off.
+SHORT = GRACE + 0.9 * ONE_TEST_SECONDS
+#: When the first leg of those tests is over: that long after the session's EXPLORE ends by its own budget.
+SHORT_LEG = BUDGET.explore_end(START, ONE_TEST_SECONDS) + SHORT
 
 
 async def _leg(stage: Stage, hand_off: float | None, taken_up: bool = False) -> tuple[Stage, SessionOutcome]:
@@ -90,6 +98,28 @@ async def _leg(stage: Stage, hand_off: float | None, taken_up: bool = False) -> 
 
 def _phase_rows(stage: Stage) -> list[str]:
     return [str(row["reason"]) for row in _decisions(stage) if row["kind"] == "phase"]
+
+
+def _final_rows(stage: Stage) -> list[dict[str, Any]]:
+    """FINAL's decisions, one for each FINAL that was not cut."""
+    return [row for row in _decisions(stage) if row["kind"] == DecisionKind.FINAL.value]
+
+
+def _final_tests(stage: Stage) -> list[Any]:
+    return [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
+
+
+async def _final_only(stage: Stage, seconds: float, toolbox_type: Any = None) -> tuple[Stage, SessionOutcome]:
+    """A ``final-only`` over the session of ``stage``, in a leg whose time is over ``seconds`` after it starts."""
+
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    if toolbox_type is not None:
+        recovery.toolbox_type = toolbox_type(recovery)
+    with pytest.MonkeyPatch.context() as patch:
+        hand_off = recovery.time.now() + seconds
+        patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
+        return recovery, await recovery.finish(persisted.ended)
 
 
 def _flow(stage: Stage) -> steps.Flow:
@@ -151,6 +181,55 @@ async def test_a_leg_whose_time_is_over_in_final_cuts_final_and_the_next_leg_ent
     assert finished.stop_reason is SessionStopReason.TIME_EXHAUSTED and finished.exit_code == 0
     assert finished.final is not None and finished.final.chosen is not None
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE again"
+
+
+async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_and_the_next_leg_carries_final_on(
+    tmp_path: Path,
+) -> None:
+    stage, hand_off = _stage(tmp_path), SHORT_LEG
+
+    _, outcome = await _leg(stage, hand_off)
+
+    assert _handed_over(outcome) and outcome.final is None
+    assert stage.time.now() < hand_off - GRACE, "FINAL was not cut: it started no test it could not end"
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE]
+    [left] = _final_rows(stage)
+    assert left["reason"] == FINAL_LEFT and left["detail"]["chosen"] is None
+    steps_left = left["detail"]["left"]
+    assert steps_left and all(set(names) == {SWEEP, REPRODUCTION} for names in steps_left.values()), "each takes a test"
+    assert not _final_tests(stage)
+    assert session_flow.standing(_flow(stage)) == (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
+    [attempt] = (stage.layout.final / CHECKS_DIR).iterdir()
+    assert {path.stem for path in attempt.rglob("*.json")} == {REGRESSION}, "the step that took no test is kept"
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.stop_reason is SessionStopReason.TIME_EXHAUSTED and finished.exit_code == 0
+    assert finished.final is not None and finished.final.chosen is not None and _final_tests(resumed)
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE]
+    assert list((stage.layout.final / CHECKS_DIR).iterdir()) == [attempt], "the same validation was carried on"
+    assert json.loads((attempt / CHOSEN_FILE).read_text()) == {"chosen": finished.final.chosen.commit}
+
+
+async def test_a_final_only_that_leaves_steps_leaves_its_block_pending_and_the_next_leg_enters_at_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    assert _handed_over((await _leg(stage, SHORT_LEG))[1])
+
+    recovery, again = await _final_only(stage, GRACE + 1.5 * ONE_TEST_SECONDS)
+
+    assert _handed_over(again) and again.final is None, "FINAL has steps left: it has not ended"
+    assert [row["reason"] for row in _final_rows(stage)] == [FINAL_LEFT, FINAL_LEFT]
+    assert set(_final_rows(stage)[-1]["detail"]["left"]["integration"]) == {SWEEP}
+    assert [request.kind for request in _final_tests(recovery)] == [TestKind.TEST] * len(_final_tests(recovery))
+    pending = (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
+    assert session_flow.standing(_flow(stage)) == pending, "so its block is not booked"
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.final is not None and finished.final.chosen is not None and finished.exit_code == 0
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE"
 
 
 async def test_a_final_only_that_its_leg_cuts_leaves_final_to_the_next_leg(tmp_path: Path) -> None:

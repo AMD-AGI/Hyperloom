@@ -4,8 +4,9 @@
 """The end of a leg's time, for the session that runs in the leg.
 
 A session that is told when its leg is over hands itself over one CLOSE grace before that time. EXPLORE ends itself
-then (:func:`~hyperloom.scheduling.explore.in_leg`), and whatever else runs is cut, FINAL included; CLOSE has the
-grace. A session that is told no such time watches for nothing: :meth:`LegWatch.over` never returns.
+then (:func:`~hyperloom.scheduling.explore.in_leg`), FINAL starts no step that would end later
+(:class:`~hyperloom.scheduling.final_steps.FinalWindow`), and whatever still runs is cut; CLOSE has the grace. A
+session that is told no such time watches for nothing: :meth:`LegWatch.over` never returns.
 """
 
 from __future__ import annotations

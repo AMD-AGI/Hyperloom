@@ -107,6 +107,10 @@ class RegressionCheck(Protocol):
         Returns every case the session then holds, by the request id of its repro test: the ones
         :meth:`check_every_case` runs."""
 
+    async def collect_seconds(self, pooled_seconds: float) -> tuple[float, ...]:
+        """The wall seconds of each run :meth:`collect_cases` would make on the root now, each ``pooled_seconds``;
+        none once it has run them."""
+
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         """Run every case the session registered on ``commit``, its fix in ``commit``'s ancestry or not, as FINAL
         holds a candidate to every defect the session found: a candidate that lacks a fix still carries its defect.

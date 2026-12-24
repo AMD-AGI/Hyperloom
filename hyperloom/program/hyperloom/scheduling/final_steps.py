@@ -30,6 +30,9 @@ Within an attempt a step's record is read when it still says what the step would
 
 Only an answer about the candidate is kept. A sweep the infrastructure failed and a regression set that failed on cases
 without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on runs them again.
+
+**A window** (:class:`FinalWindow`) is the time a FINAL has in the leg it runs in. A step that would end past it is
+not started: the next leg's FINAL carries the attempt on and runs it. A FINAL without one starts every step.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
@@ -72,6 +75,38 @@ class Step(Generic[T]):
     kind: type[T]
     any_node: bool = False
     undecided: Callable[[T], bool] | None = None
+
+
+@dataclass
+class FinalWindow:
+    """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
+    clock, which ``now`` reads, and ``test_seconds`` is how long one test of the workload at its primary conc takes,
+    which prices a step. ``left`` names the steps that were not started, by candidate."""
+
+    until: float
+    now: Callable[[], float]
+    test_seconds: float
+    left: dict[str, list[str]] = field(default_factory=dict)
+
+    def starts(self, label: str, step: str, seconds: float) -> bool:
+        """Whether ``step`` of the candidate ``label``, which takes ``seconds``, may start now. One that would end
+        past the window may not, and is noted as left."""
+
+        if self.now() + seconds <= self.until:
+            return True
+        logger.info("FINAL: the %s of %s would end past the hand-off: not started", step, label)
+        self.left.setdefault(label, []).append(step)
+        return False
+
+
+class FinalUnfinished(Exception):
+    """FINAL did not finish its validation: ``left`` names, by candidate, the steps that would have ended past its
+    window and were not started. What ended is kept, and the FINAL that carries on runs what is left."""
+
+    def __init__(self, left: Mapping[str, Sequence[str]]) -> None:
+        steps = "; ".join(f"{label}: {', '.join(names)}" for label, names in left.items())
+        super().__init__(f"FINAL is not finished: these steps would have ended past the hand-off ({steps})")
+        self.left = {label: tuple(names) for label, names in left.items()}
 
 
 def session_state(progress: Sequence[BranchProgress]) -> str:
@@ -164,6 +199,8 @@ __all__ = [
     "REPRODUCTION",
     "SWEEP",
     "FinalRecords",
+    "FinalUnfinished",
+    "FinalWindow",
     "HeldTo",
     "Step",
     "session_state",

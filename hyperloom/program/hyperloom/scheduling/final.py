@@ -20,7 +20,8 @@ slower than its baseline is noise in the reference, not a defect of the commit. 
 back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE baseline,
 what that reproduction measured against the commit's record, what refused it and, for the root, the speed refusals it
 was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits for every validation test it
-started, past its reserve and the session's deadline if need be.
+started, past its reserve and the session's deadline if need be. In a leg that is told when its time is over it starts
+no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
 A candidate whose sweep points fall more than :data:`SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -87,6 +88,8 @@ from hyperloom.scheduling.final_steps import (
     REPRODUCTION,
     SWEEP,
     FinalRecords,
+    FinalUnfinished,
+    FinalWindow,
     HeldTo,
     Step,
     session_state,
@@ -419,24 +422,33 @@ class FinalSelector:
         self._metric = workload.metric
         self._records = records
 
-    async def select(self, candidates: FinalCandidates) -> FinalChoice:
-        """Validate every candidate concurrently and pick one, however long the validation runs: no clock bounds it,
+    async def select(self, candidates: FinalCandidates, window: FinalWindow | None = None) -> FinalChoice:
+        """Validate every candidate concurrently and pick one. Without a ``window`` no clock bounds the validation:
         the toolbox's per-test timeout bounds a test that hangs, and only a cancel cuts it short. A validation that
         is cut leaves the steps that ended for the FINAL that carries on; one that chose leaves nothing to carry
-        on from."""
+        on from.
+
+        Raises:
+            FinalUnfinished: A step would have ended past ``window`` and was not started. The steps that were started
+                have ended and are kept, and nothing was chosen.
+        """
 
         await asyncio.to_thread(self._records.begin, candidates.state)
         baseline = candidates.baseline_value
-        checks = await asyncio.gather(*(self._validated(candidate, baseline) for candidate in candidates.each))
-        choice = pick_final(tuple(checks), self._metric, self._workload.conc)
+        checks = await asyncio.gather(*(self._validated(candidate, baseline, window) for candidate in candidates.each))
+        if window is not None and window.left:
+            raise FinalUnfinished(window.left)
+        choice = pick_final(tuple(filter(None, checks)), self._metric, self._workload.conc)
         await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
 
-    async def _validated(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
+    async def _validated(
+        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
+    ) -> CandidateCheck | None:
         try:
-            return await self._check(candidate, baseline)
+            return await self._check(candidate, baseline, window)
         except TestWithdrawn as exc:
             return CandidateCheck(candidate, error=f"a validation test was withdrawn: {exc}")
         except RequestRejected as exc:
@@ -444,13 +456,19 @@ class FinalSelector:
         except NotMeasured as exc:
             return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
 
-    async def _check(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
-        sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate)))
+    async def _check(
+        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
+    ) -> CandidateCheck | None:
+        """``candidate``'s check, ``None`` when ``window`` left a step of it."""
+
+        sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate), window))
         reproduce = partial(self._reproduction, candidate)
-        repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, candidate.recorded_value))
-        regression = asyncio.ensure_future(self._regressed(candidate))
+        repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, window, candidate.recorded_value))
+        regression = asyncio.ensure_future(self._regressed(candidate, window))
         await together(sweep, repro, regression)
         swept, reproduction, regressed = sweep.result(), repro.result(), regression.result()
+        if swept is None or reproduction is None or regressed is None:
+            return None
         curve = {int(conc): value for conc, value in swept.curve.items()}  # a record read back names concs as text
         return CandidateCheck(
             candidate,
@@ -469,27 +487,52 @@ class FinalSelector:
         )
 
     async def _step(
-        self, step: Step[T], candidate: FinalCandidate, run: Callable[[], Awaitable[T]], held_to: HeldTo = None
-    ) -> T:
+        self,
+        step: Step[T],
+        candidate: FinalCandidate,
+        run: Callable[[], Awaitable[T]],
+        window: FinalWindow | None,
+        held_to: HeldTo = None,
+    ) -> T | None:
         """What ``step`` of ``candidate`` leaves, judged against ``held_to``: what it left in the validation this FINAL
         carries on, else what ``run`` gives, kept for the FINAL that carries on this one. One that was judged against
-        anything else, as a recorded value that has been measured again since, is run again."""
+        anything else, as a recorded value that has been measured again since, is run again. ``None`` for a step to
+        run that would end past ``window``."""
 
         kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
         if kept is not None:
             logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
             return kept
+        if window is not None:
+            seconds = await self._seconds(step, candidate, window.test_seconds)
+            if not window.starts(candidate.label, step.name, seconds):
+                return None
         result = await run()
         await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
         return result
 
-    async def _regressed(self, candidate: FinalCandidate) -> RegressionOutcome:
-        """Every case the session holds on ``candidate``, those of other sessions collected first: a verdict an earlier
-        run left counts only while it covers them all."""
+    async def _seconds(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> float:
+        """How long ``step`` of ``candidate`` takes when its tests run one after the other: one test for the
+        reproduction, one for each of the sweep's concs, and every run the regression set still makes."""
 
+        if step is _REPRODUCTION:
+            return test_seconds
+        if step is _SWEEP:
+            return len(self._workload.final_sweep_concs) * test_seconds
+        return sum(await self._regression.final_case_seconds((candidate.commit,), test_seconds))
+
+    async def _regressed(self, candidate: FinalCandidate, window: FinalWindow | None) -> RegressionOutcome | None:
+        """Every case the session holds on ``candidate``, those of other sessions collected first: a verdict an earlier
+        run left counts only while it covers them all. Collecting them runs tests too, so it is not begun where those
+        would end past ``window``."""
+
+        if window is not None:
+            seconds = sum(await self._regression.collect_seconds(window.test_seconds))
+            if not window.starts(candidate.label, REGRESSION, seconds):
+                return None
         cases = await self._regression.collect_cases()
         every_case = partial(self._regression.check_every_case, candidate.commit)
-        return await self._step(_REGRESSION, candidate, every_case, cases)
+        return await self._step(_REGRESSION, candidate, every_case, window, cases)
 
     async def _sweep(self, candidate: FinalCandidate) -> _Swept:
         concs = self._workload.final_sweep_concs

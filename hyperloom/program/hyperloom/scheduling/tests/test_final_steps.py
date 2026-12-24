@@ -5,7 +5,7 @@
 
 A FINAL that was cut is carried on from the steps that ended; one that chose is not, nor one over another state of
 the session; and a step recorded on another node, held to another value or other cases, or ended without an answer runs
-again.
+again. One that has a window starts no step that would end past it, and says which it left.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
     SWEEP,
+    FinalUnfinished,
+    FinalWindow,
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
@@ -35,6 +37,8 @@ from hyperloom.session.requests import SessionTests
 
 #: The node FINAL began on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
+#: What a window prices one test at.
+TEST_SECONDS = 600.0
 CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
 
 
@@ -280,3 +284,73 @@ async def test_records_that_cannot_be_written_do_not_end_final(
 
     assert choice.chosen is not None
     assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
+
+
+def _window(bench: Bench, seconds: float) -> FinalWindow:
+    return FinalWindow(bench.time.now() + seconds, bench.time.now, TEST_SECONDS)
+
+
+async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_says_what_it_left(tmp_path: Path) -> None:
+    """The reproduction is one test and fits; the sweep is a test for each of its two concs and does not."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    before = set(bench.final_tests())
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 1.5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (SWEEP,)}
+    assert "integration: sweep" in str(unfinished.value)
+    assert _asked_since(bench, before) == [TestKind.TEST.value], "what fits ran"
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION} and not list(_final(bench).rglob(CHOSEN_FILE))
+    before = set(bench.final_tests())
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the next leg runs what was left"
+    assert choice.chosen is not None and choice.checks[0].reproduced
+
+
+async def test_a_window_that_holds_every_step_changes_nothing(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+
+    choice = await _selector(bench).select(_candidates(bench), _window(bench, 10 * TEST_SECONDS))
+
+    assert choice.chosen is not None and set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
+async def test_the_regression_set_is_priced_by_the_runs_it_has_still_to_make(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.case_seconds = {bench.commits["i1"]: (4 * TEST_SECONDS, 4 * TEST_SECONDS)}
+    asked_of_regression = len(bench.regression.every_case)
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (REGRESSION,)}
+    assert len(bench.regression.every_case) == asked_of_regression
+    assert set(_records(bench)) == {REPRODUCTION, SWEEP}
+
+
+async def test_the_cases_of_other_sessions_are_not_run_on_the_root_where_that_would_end_past_the_window(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.pooled = 6
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (REGRESSION,)} and bench.regression.collected == 0
+    assert set(_records(bench)) == {REPRODUCTION, SWEEP}
+
+
+async def test_a_verdict_an_earlier_leg_kept_is_read_in_a_window_too_short_to_run_its_cases(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.case_seconds = {bench.commits["i1"]: (4 * TEST_SECONDS,)}
+    await _cut_with_its_sweep_under_way(bench)
+    asked_of_regression = len(bench.regression.every_case)
+
+    choice = await _selector(bench).select(_candidates(bench), _window(bench, 2 * TEST_SECONDS))
+
+    assert choice.chosen is not None and len(bench.regression.every_case) == asked_of_regression
