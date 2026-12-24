@@ -37,8 +37,11 @@ from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held
 from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.socket import Sandbox, SandboxError, SandboxGone
 from hyperloom.session.nodes import NODES_ENV, GivenNode, given_nodes
+from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.settings import Workload
+from hyperloom.specialist.agent_sessions import SANDBOX_DIR, AgentSandboxes, NodeAgentSandboxes
 from hyperloom.specialist.gate_client import read_gate_client
+from hyperloom.specialist.model_sessions import SESSION_DIR
 from hyperloom.specialist.remote_sandbox import end_marked, end_under, forwarded_env
 from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from hyperloom_common.gpu_card import session_card
@@ -54,8 +57,8 @@ __all__ = [
     "LegSession",
     "NodePlaces",
     "OtherNodes",
-    "OtherNodesRefused",
     "Reads",
+    "agents_on_nodes",
     "bench_reads",
     "branch_needs",
     "join_other_nodes",
@@ -76,11 +79,6 @@ Reads = tuple[tuple[str, str], ...]
 #: The programs an agent's commands run by name, each after what it is: the interpreter an agent is installed and
 #: run with, and the agent's CLI.
 NODE_PROGRAMS = (("the session's python3", "python3"), ("the agent's CLI", "claude"))
-
-
-class OtherNodesRefused(RuntimeError):
-    """The other nodes a leg was given cannot be used at all; the message says why. The session's peers are then
-    unavailable, which is the caller's to say: this module knows nodes and names no peers."""
 
 
 @dataclass(frozen=True)
@@ -164,7 +162,7 @@ def join_other_nodes(session: LegSession, toolbox: RealToolbox) -> OtherNodes | 
     the nodes answer, all at once.
 
     Raises:
-        OtherNodesRefused: The file of the nodes cannot be read as one, ``toolbox`` measures elsewhere than on this
+        PeersUnavailable: The file of the nodes cannot be read as one, ``toolbox`` measures elsewhere than on this
             machine's cards, or another account can reach the session's directory.
     """
 
@@ -172,16 +170,16 @@ def join_other_nodes(session: LegSession, toolbox: RealToolbox) -> OtherNodes | 
     try:
         nodes = given_nodes(os.environ, home)
     except ValueError as error:
-        raise OtherNodesRefused(f"the session's other nodes cannot be read: {error}") from error
+        raise PeersUnavailable(f"the session's other nodes cannot be read: {error}") from error
     if not nodes:
         return None
     if not isinstance(toolbox, LocalHostedToolbox):
-        raise OtherNodesRefused(
+        raise PeersUnavailable(
             f"{NODES_ENV} names other nodes, which are only for a session whose tests run on this machine's cards;"
             " this session's tests run elsewhere"
         )
     if not private_to(session.directory, os.getuid()):
-        raise OtherNodesRefused(
+        raise PeersUnavailable(
             f"a session with other nodes must be in a directory no other account can reach, since the nodes execute"
             f" what it writes there: make {session.directory}, or a directory above it, this account's alone (mode 700)"
         )
@@ -198,6 +196,20 @@ def join_other_nodes(session: LegSession, toolbox: RealToolbox) -> OtherNodes | 
     )
     kept = {node.name: node.client_env for node in joined if node.client_env}
     return OtherNodes(places, {node.name: node.launch for node in joined}, kept)
+
+
+def agents_on_nodes(
+    session: LegSession, toolbox: RealToolbox, home: AgentSandboxes, branch_dir: Callable[[str], Path]
+) -> tuple[AgentSandboxes, NodePlaces | None]:
+    """The sandboxes of the session's agents, an agent placed on one of this leg's other nodes run there and any other
+    as ``home`` runs it, and what the scheduler asks of those nodes; ``home`` and ``None`` for a leg on one node.
+    ``branch_dir`` is where a branch keeps its files. Raises as :func:`join_other_nodes`."""
+
+    others = join_other_nodes(session, toolbox)
+    if others is None:
+        return home, None
+    agents = NodeAgentSandboxes(home, others.lines, on_gone=others.places.leave_out, client_env=others.client_env)
+    return agents, NodePlaces(others.places, agents.handle, lambda b: branch_dir(b) / SESSION_DIR / SANDBOX_DIR)
 
 
 def sweep_then_prove(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
