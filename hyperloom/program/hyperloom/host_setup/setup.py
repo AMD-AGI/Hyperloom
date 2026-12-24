@@ -11,8 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
-from hyperloom.host_setup import ASSETS_DIR
+from hyperloom.host_setup import ASSETS_DIR, parse_host_args
 from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 
 _INSTALL_BAREMETAL_SH = ASSETS_DIR / "install_baremetal.sh"
@@ -57,7 +56,9 @@ def _scrub_ambient_setup_env(env: dict[str, str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    args = parse_host_args(_build_parser(), argv)
+    from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
+
     installer = _INSTALL_BAREMETAL_SH
     if not installer.is_file():
         print(f"[hyperloom setup] ERROR: installer not found at {installer}", file=sys.stderr)

@@ -161,7 +161,7 @@ def _blockwise_reference(x, w, xs, ws):
 
 def numeric_aiter(monkeypatch, scale: float = 1.0) -> list[dict]:
     """Install a CPU ``aiter`` whose asm op computes the blockscale GEMM times ``scale``, reading x_scale column-major,
-    and measure on the CPU; skips the test where torch is not installed, as in CI."""
+    and measure on the CPU; skips the test where torch is not installed."""
     torch = pytest.importorskip("torch")
 
     op = "a8w8_blockscale_bpreshuffle"

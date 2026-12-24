@@ -199,6 +199,7 @@ under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-ins
 | Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
 | Sign of life                   | `$SESSION_DIR/MB-scheduling/MB-alive`, the driver's clock, written each minute while the session is driven, but not while it pauses for a review before EXPLORE | one line, rewritten |
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
+| Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `python -m hyperloom.workflow status "$SESSION_DIR/MB-flow/flow.json" --planner hyperloom.scheduling.session_flow` (`--json` for the state; a phase it counts as running has started and not ended, in a session that was killed too) | JSON, per phase |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
 | Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |
 | Session breakdown (final)      | `$SESSION_DIR/MB-reports/session_breakdown.json`                                 | JSON, snapshot  |
@@ -241,7 +242,11 @@ How to run it (in a pod too) and what it shows is in the [Inspector](../inspecto
    hyperloom run --resume "$SESSION_DIR" --extend-hours 2
    ```
    Without `--extend-hours` the session has only the time it had left when
-   it stopped. Or finish it now, FINAL and CLOSE alone:
+   it stopped, and past its deadline it ends at once as `time_exhausted`,
+   with no FINAL. A session whose EXPLORE had ended and whose FINAL was cut
+   does not explore again and is not ended that way: its resume runs FINAL
+   alone, which the deadline does not cut, and uses none of the added
+   hours. Or finish it now, FINAL and CLOSE alone:
    ```bash
    hyperloom final-only "$SESSION_DIR"
    ```

@@ -705,7 +705,8 @@ server arguments and environment variables: one that fits where no patch and no 
 ## Resuming a stopped session
 
 `hyperloom run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
-lost machine) with EXPLORE, FINAL and CLOSE, on the settings its manifest holds. It runs no PRELUDE. The baseline,
+lost machine) from where it stood, on the settings its manifest holds: with EXPLORE, FINAL and CLOSE, or with FINAL
+and CLOSE alone when its EXPLORE had ended and its FINAL was cut. It runs no PRELUDE. The baseline,
 the profile and the root commit are the ones the first PRELUDE recorded.
 
 - **What it continues:** the earlier run's unfinished tests are withdrawn and the branches it left open are stopped.
@@ -729,13 +730,18 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
   it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
-  `--max-gpu-hours` nor `--max-llm-usd`.
+  `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
+  a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended.
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
   test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
   for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
-  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. A session whose EXPLORE had ended and whose
+  FINAL was cut gets no such WARNING, whatever time it has left: its resume enters at FINAL, which the deadline does
+  not cut, and the log says that the run goes on with FINAL alone. Hours added to such a resume buy it nothing, and a
+  WARNING says that it uses none of them. Otherwise the resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Knowledge steps:** a CLOSE of a session whose search tree the RSI archive already holds runs none of the knowledge
   steps: no RSI archive. Each is reported `skipped` with the reason
@@ -758,7 +764,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was to stop once its map was made, or already
-  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL,
+  unless its EXPLORE had ended and its FINAL was cut: that session is taken up at FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
   `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings` is given beside `--resume`,

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.role_exit/3",
+  "title": "role_exit.json: how a master or worker command ended",
+  "description": "Written by `arbor master` and `arbor worker` (and by each side of `arbor run`) at their end, for the caller that starts the next command. The exit record (exit.json) says `ordered` or `reported` as its reason too.",
+  "type": "object",
+  "required": [
+    "schema",
+    "side",
+    "outcome",
+    "path",
+    "reason",
+    "detail",
+    "written_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.role_exit/3"
+    },
+    "side": {
+      "enum": [
+        "master",
+        "worker"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "ordered",
+        "reported",
+        "ended"
+      ],
+      "description": "ordered: the master wrote a work order, a worker runs next. reported: a worker wrote its report, the master runs next. ended: the campaign ended"
+    },
+    "path": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the record it wrote: the work order or the report"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the run's own reason when the run itself ended (done, aborted, ...)"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "written_at": {
+      "type": "string",
+      "description": "when it was written, ISO 8601, UTC"
+    }
+  }
+}

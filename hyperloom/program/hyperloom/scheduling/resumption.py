@@ -26,6 +26,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import BaselineRecord
+from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.budget import SessionBudget, explore_gpu_seconds
 from hyperloom.scheduling.close import SessionBusy, ended_before_final
 from hyperloom.scheduling.decisions import downtime_until
@@ -40,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 #: The writer name a resume check reads a session's blackboard as; it writes nothing.
 RESUME_READER = "resume-check"
+#: What the log says of a resume over a session whose EXPLORE had ended and whose FINAL was cut.
+FINAL_ALONE = "this run goes on with FINAL alone"
 
 
 @dataclass(frozen=True)
@@ -122,10 +125,13 @@ class ResumeRefused(ValueError):
     """Why a session that ended before FINAL cannot be resumed; it can still be finished."""
 
 
-def require_resumable(persisted: PersistedRun) -> None:
+def require_resumable(persisted: PersistedRun, *, explores: bool = True) -> None:
     """Raise ResumeRefused when a resume has nothing to continue ``persisted`` from: PRELUDE recorded no baseline or
     not the decision that names it, the session was to stop once its map was made, or it already spent the GPU hours
-    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL. Blocks."""
+    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL.
+
+    The GPU hours are asked only of a resume that is held to having an EXPLORE to run (``explores``);
+    ``run --resume`` is not, over a session it takes up as it stands (:func:`needs_no_explore_hours`). Blocks."""
 
     root = persisted.layout.root
     if baseline_decision(read_jsonl(persisted.layout.decisions)) is None:
@@ -133,7 +139,7 @@ def require_resumable(persisted: PersistedRun) -> None:
     if persisted.settings.stop_after_map:
         raise ResumeRefused(f"the session in {root} was to stop once its map was made, so it has no EXPLORE to resume")
     explore_gpu = explore_gpu_seconds(persisted.settings.max_gpu_hours)
-    if explore_gpu != math.inf:
+    if explores and explore_gpu != math.inf:
         reader = LocalBlackboard(persisted.layout.blackboard, Writer(Role.OBSERVER, RESUME_READER))
         spent = spent_gpu_seconds(asyncio.run(reader.progress()))
         if spent >= explore_gpu:
@@ -143,13 +149,22 @@ def require_resumable(persisted: PersistedRun) -> None:
             )
 
 
+def needs_no_explore_hours(persisted: PersistedRun) -> bool:
+    """Whether ``run --resume`` takes ``persisted`` up whatever is left of the GPU hours EXPLORE has under
+    ``--max-gpu-hours``: its flow stands at FINAL with its EXPLORE over, however it was cut there, so its resume
+    enters at FINAL alone and runs no EXPLORE. Reads only. Blocks."""
+
+    return session_flow.final_is_next(persisted.layout.flow)
+
+
 def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun:
     """:func:`persisted_run` for ``run --resume``, given ``--extend-hours`` or not; raises what
     :func:`require_resumable` raises, and ResumeRefused too when ``extend_hours`` is given to a session
-    ``--max-hours 0`` set no time limit. Writes nothing."""
+    ``--max-hours 0`` set no time limit. The GPU hours EXPLORE has do not refuse a session that is taken up at FINAL
+    alone (:func:`needs_no_explore_hours`). Writes nothing."""
 
     persisted = persisted_run(root)
-    require_resumable(persisted)
+    require_resumable(persisted, explores=not needs_no_explore_hours(persisted))
     if extend_hours is not None and not persisted.settings.max_hours:
         raise ResumeRefused(
             f"the session in {root} has no time limit (--max-hours 0), so --extend-hours has nothing to extend"
@@ -168,8 +183,10 @@ class ResumeDeadline:
 def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | None = None) -> ResumeDeadline:
     """The deadline ``run --resume`` resumes the session in ``layout`` up to at ``now``: the one its manifest holds,
     moved by the time the session was down and by ``extend_hours``, its ``--extend-hours``. Logs it with the time it
-    leaves, and a warning when that leaves EXPLORE none. GPU hours are not given back: the session reads what it
-    spent from its blackboard."""
+    leaves, and a warning when that leaves EXPLORE none. A session whose EXPLORE had ended and whose FINAL was cut
+    is not warned of the time it has left: its run enters at FINAL, which the deadline does not cut, and the log says
+    that the run goes on with FINAL alone. Hours added to such a run buy it nothing, and a warning says so. GPU hours
+    are not given back: the session reads what it spent from its blackboard."""
 
     manifest = read_manifest(layout.manifest)
     downtime = downtime_until(layout.decisions, now)
@@ -188,7 +205,15 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
     baseline = baseline_decision(read_jsonl(layout.decisions))
     assert baseline is not None, "resumable_run admits a session only once PRELUDE recorded its baseline decision"
     budget = SessionBudget(manifest.started_at, until - manifest.started_at)
-    if until <= now:
+    if session_flow.final_is_next(layout.flow):
+        logger.info(
+            "the session's EXPLORE had ended and its FINAL was cut: %s, which the deadline does not cut", FINAL_ALONE
+        )
+        if extended:
+            logger.warning(
+                "this run explores nothing, so it uses none of the %s that --extend-hours adds", _hours(extended)
+            )
+    elif until <= now:
         logger.warning(
             "the session's deadline has passed, so this leg ends at once as time_exhausted, with no EXPLORE and no"
             " FINAL: give --extend-hours to explore further, or finish the session with final-only"
@@ -211,11 +236,13 @@ def _hours(seconds: float) -> str:
 
 __all__ = [
     "RESUME_READER",
+    "FINAL_ALONE",
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
     "held_lock",
     "manifest_of_run",
+    "needs_no_explore_hours",
     "persisted_run",
     "recorded_baseline",
     "refuse_held",

@@ -40,7 +40,7 @@ from hyperloom.cli import options as cli_options
 
 def _settings() -> RunSettings:
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(cli_options, "machine_parallel_tests", lambda tp: 4)
+        patch.setattr("hyperloom.session.local_peers.machine_parallel_tests", lambda tp: 4)
         return cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]))
 
 

@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `mcp` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `mcp` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `workflow` > `common`: a package imports only from layers below it, and not from another package of its own layer |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
 | `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
@@ -230,7 +230,7 @@ PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr lin
 
 ### Type checking (mypy)
 
-mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom` and `hyperloom/tools/bench-config-mgr/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/tools/bench-config-mgr/inference_suite`, `hyperloom/tools/ruppell/python/ruppell` and `hyperloom/campaign/arbor`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
@@ -245,7 +245,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/libs/kernelforge`, `hyperloom/tools/bench-config-mgr/inference_suite` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/libs/kernelforge`, `hyperloom/tools/bench-config-mgr/inference_suite`, `hyperloom/tools/ruppell`, `hyperloom/campaign` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.

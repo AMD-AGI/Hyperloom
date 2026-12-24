@@ -33,7 +33,11 @@ def is_private_dir(directory: Path | str) -> bool:
 
 
 _PRIVATE_MODE = 0o600
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def directory_nofollow_flags() -> int:
+    """Open a directory for reading, refusing a link at its name."""
+    return os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _open_below(base: Path, parts: Sequence[str]) -> int:
@@ -43,12 +47,13 @@ def _open_below(base: Path, parts: Sequence[str]) -> int:
     ``base`` itself is refused when it is a link (a link above it is followed): a less-privileged process that writes
     the directory holding it can swap it for a link to anywhere.
     """
-    fd = os.open(base, _DIR_FLAGS)
+    flags = directory_nofollow_flags()
+    fd = os.open(base, flags)
     try:
         for name in parts:
             with contextlib.suppress(FileExistsError):
                 os.mkdir(name, 0o777, dir_fd=fd)
-            nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            nxt = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
     except BaseException:

@@ -1,0 +1,64 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+# The serving template with knowledge search: the serving template on the lifecycle (as packs/serving-m10), plus
+# the `kernels` and `hardware` skills and `knowledge:search` (arbor/knowledge/). The campaign's sources are synced
+# at its start; agents find, get and ask in the map chapters, the iterations and a round's end, with every call
+# logged and budgeted per iteration; Read is denied on the cache and on the two skills' reference/ trees, which are
+# behind search (the registry's behind_search); the dossier cites what it took from search with its pin, and
+# arbor.dossier.check resolves each citation.
+# It extends the serving template (packs/serving) and holds what differs: the description, the load list in place of
+# `skills:`, and the two rules that name the dossier's skills. `python3 -m arbor pack show serving-knowledge` prints
+# the pack as it is loaded.
+schema: arbor.pack/3
+name: serving-knowledge
+extends: serving
+description: >
+  An LLM serving campaign on AMD Instinct: the model, framework and launch named in the
+  campaign config, on the GPUs the config (or the host) gives, gated on output tok/s per GPU at
+  the operating point the bench runs (concurrency, input and output length).
+
+  THE METHOD: local increments balanced against the big
+  directions and kernel plans that one-change iterations rarely reach. The dossier (the map of
+  where the work is, section 3) is written by the lifecycle's map chapters before the iterations
+  and read with `dossier:read` in them, and `profiler` profiles (every profile uses the skill's tracer,
+  not the PyTorch profiler). The `hardware` and `kernels` skills say what the hardware is and how to
+  write and prove a kernel; their pages (`knowledge/kernelforge/`), KernelForge's knowledge base, KernelWiki
+  (techniques written for other GPUs), Arbor's notes and, where the config opts in (`knowledge.opt_in`),
+  an optional private source (configured on the internal tree) are reached through `knowledge:search` (find, get, ask),
+  never read whole, and what a dossier part takes from them keeps its pinned citation. Four
+  harness rules (section 12): a documented bundle is one claim; every dead end carries its image
+  and operating point; each arm's configuration is proven; a change to a numerics knob is gated
+  on accuracy.
+
+  THREE STANDING DIRECTIVES, in force for every iteration:
+
+    1. PROBE CONSTANTLY. A probe confined to eval/ and the ledger skips the server run
+       entirely. It is the cheapest instrument here and the one that makes every other
+       iteration cheaper. Probe BEFORE you build.
+
+    2. FOUNDATION WORK (FIX) IS THE DEFAULT AMBITION. Bringing up a capability ROCm is
+       missing ships NEUTRAL, on evidence, with no throughput requirement.
+
+    3. PRINCIPLED SOLUTIONS ONLY, NO HACKS. When a gate blocks your shape, ask why the fast
+       path could not serve it; do not widen the gate.
+
+  THREE RUNGS, CHEAPEST FIRST. Search in eval/ (seconds, one component). Screen on a short
+  bench (the bench with a fifth of the prompts). Confirm on the full bench, the only number
+  that books a claim.
+
+skills: null        # the serving template's list goes: the load list below takes its place
+# No `skills:` list: the pack loads its skills, and each one's metadata places it (docs/skills.md).
+# The benchmark's study and the dossier's writers run in turns of their own, in their chapters; the
+# iterations use the read-only `dossier:read`, and the profiler is there while measuring and iterating.
+# `worker-summary` writes a worker's own account of each stretch, when it ends (docs/master-worker.md).
+lifecycle:
+  load: ["benchmark:study", "dossier:discover", "dossier:measure", "dossier:directions", "dossier:update",
+         "dossier:read", profiler, worker-summary, kernels, hardware, "knowledge:search"]
+
+# The serving template's rules, with the two that name the dossier's skills replaced, each in its place.
+constraints:
+  replace:
+    "LOOK THE DOSSIER UP":
+      "THE DOSSIER IS WRITTEN BEFORE THE ITERATIONS, by the lifecycle's map chapters. Read it with the `dossier:read` skill: it runs find-dossier.sh, which searches docs/dossier/ in this Arbor checkout, and cites its parts. Work from its part 11 (directions). The writers are not yours to run: a part that is missing or stale is a LEDGER UNKNOWN, and the next round's `dossier:update` takes it up."
+    "A REWRITE IS NOT":
+      "A REWRITE IS NOT A SINGLE ITERATION: build it in stages from its kernel plan (the dossier's 11.uK-plan-<region>.md, which `dossier:directions` writes; `dossier:read` finds it), each stage with its own gate."
