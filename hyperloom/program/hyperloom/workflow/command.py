@@ -45,10 +45,18 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from threading import TIMEOUT_MAX
 
 from hyperloom.workflow import fixed, steps
 
 _PLANNER = "--planner"
+
+
+def _poll_seconds(word: str) -> float:
+    seconds = float(word)
+    if not 0 <= seconds <= TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError(f"expected an interval between 0 and {TIMEOUT_MAX} seconds")
+    return seconds
 
 
 def _planned(args: argparse.Namespace) -> steps.Flow:
@@ -81,7 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hyperloom workflow", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run the flow's steps in their order; start it again to carry it on.")
-    run.add_argument("--poll", type=float, default=steps.POLL_S, help="seconds between two looks at a running step")
+    run.add_argument("--poll", type=_poll_seconds, default=steps.POLL_S, help="seconds between checks on a running step")
     run.set_defaults(handler=_run)
     said = "How far the flow is, and what runs now. The runner's own options follow the flow."
     commands.add_parser("status", help=said).set_defaults(handler=_passed_on)

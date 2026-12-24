@@ -159,6 +159,15 @@ def test_another_planner_may_be_named_and_a_bad_command_line_is_refused(tmp_path
     assert unknown.value.code == 2 and "unrecognized arguments: --json" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "1e100"])
+def test_invalid_poll_is_refused_before_the_first_launch(tmp_path, capsys, value):
+    flow = _flow(tmp_path, [_say("a")])
+    with pytest.raises(SystemExit) as refused:
+        command.main(["run", flow, "--poll", value])
+    assert refused.value.code == 2 and "--poll" in capsys.readouterr().err
+    assert not (tmp_path / "run").exists()
+
+
 PLANNER = "some.planner"
 
 
