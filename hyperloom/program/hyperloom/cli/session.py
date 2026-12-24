@@ -423,14 +423,22 @@ def conc_sweep(
     announce: SessionAnnouncer = announce_session,
 ) -> int:
     """``conc-sweep SESSION_DIR``: :func:`sweep_closed` under the session's lock file, with ``announce`` called once
-    it is held; 0 once the sweep settled, :data:`EXIT_BUSY` when another run holds the lock."""
+    it is held; 0 once the sweep settled, :data:`EXIT_BUSY` when another run holds the lock. Where the session's flow
+    has its sweep still to run, this is that sweep (:func:`_sweep_block`), and no ``run --resume`` runs it again."""
+
+    reports: list[dict[str, Any]] = []
+
+    async def sweep(_: float | None) -> dict[str, Any]:
+        reports.append(await sweep_closed(layout, settings, ready.peer_factory, ready.services))
+        return reports[-1]
 
     with _lock_file(layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(layout, settings.workload)
         with adopting_orphans():
-            payload = asyncio.run(sweep_closed(layout, settings, ready.peer_factory, ready.services))
+            asyncio.run(_sweep_block(layout, sweep, None))
+    [payload] = reports
     print(f"{PROG}: conc sweep {payload['status']} {payload.get('skip_reason', '')}".rstrip(), flush=True)
     return 0 if payload["status"] in SETTLED else EXIT_FAILED
 
