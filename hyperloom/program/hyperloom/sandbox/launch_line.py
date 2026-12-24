@@ -30,9 +30,9 @@ all, named or not: a node that was handed it would answer with it in its own pla
 
 What no rule can tell for a credential does cross. Of a variable whose name says nothing: a value of no known form; a
 token before a host with no scheme, which reads as a login name does; a secret that a JSON document keeps under a key
-alone; and text of several words that may be a command, such as an option and its value. And whatever a command says
-in its own text, which is sent as it is, or it could not run. Give a command its credentials in variables named as
-such.
+that does not name one, or as a number; and text of several words that may be a command, such as an option and its
+value. And whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its
+credentials in variables named as such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
 What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
@@ -67,7 +67,7 @@ from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES, valid_env_ke
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.common.process_group import run_in_group
 from hyperloom.common.url_userinfo import url_signs_in
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.credential_names import is_credential_env_name, is_secret_key
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.sandbox.socket import (
     NODE_NAME_ENV,
@@ -127,13 +127,16 @@ _SETTING_RE = re.compile(r"[A-Za-z_][\w.-]*=\S*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
 _TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|(?:bearer|basic|token)\s+\S+\s*$|-----BEGIN )")
 _BASIC_RE = re.compile(r"(?i)\s*basic\s+(\S+)\s*")
+#: The key of a tokenizer's special token, which is named as a credential's is and holds none.
+_SPECIAL_TOKEN_RE = re.compile(r"(?i)(?:^|[_-])(?:[bes]os|cls|mask|pad|sep|unk)_?token$")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
     """Whether a variable is one a node holds itself, whose value never crosses a launch line: ``name`` is a
     credential's, or ``value`` is one value and a credential or a document that says one: an address that signs in, as
-    a proxy's or a gateway's may, a header with a credential's name, or a token or key of a known form
-    (:func:`~hyperloom_common.secret_values.redact_secret_values`).
+    a proxy's or a gateway's may, a header with a credential's name, what a JSON document keeps under a key that names
+    a secret (:func:`~hyperloom_common.credential_names.is_secret_key`), a number apart, or a token or key of a known
+    form (:func:`~hyperloom_common.secret_values.redact_secret_values`).
 
     A value that is other text, as a command is, is never held for what it says: the command would then not run."""
 
@@ -151,14 +154,30 @@ def _is_one_value(value: str) -> bool:
         return True
     if all("://" in word or _SETTING_RE.fullmatch(word) for word in words):
         return True
-    return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _is_document(value)
+    return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _document(value) is not None
 
 
-def _is_document(value: str) -> bool:
+def _document(value: str) -> dict[str, object] | list[object] | None:
+    """The JSON object or list ``value`` is, ``None`` for any other text."""
+
     try:
-        return isinstance(json.loads(value), (dict, list))
+        document = json.loads(value)
     except ValueError:
+        return None
+    return document if isinstance(document, (dict, list)) else None
+
+
+def _keeps_secret(document: object) -> bool:
+    """Whether ``document`` keeps a text, a list or a document under a key that names a secret, at any depth."""
+
+    if isinstance(document, list):
+        return any(map(_keeps_secret, document))
+    if not isinstance(document, dict):
         return False
+    named = (key for key, value in document.items() if value and isinstance(value, (str, list, dict)))
+    return any(is_secret_key(key) and not _SPECIAL_TOKEN_RE.search(key) for key in named) or any(
+        map(_keeps_secret, document.values())
+    )
 
 
 def _is_basic(value: str) -> bool:
@@ -190,6 +209,8 @@ def _says_credential(text: str) -> bool:
     if len(words) == 1 and words[0].startswith("/") and "://" not in text:
         return False
     if _is_basic(text) or any(map(url_signs_in, _addresses(text))) or any(map(_LOGIN_RE.search, words)):
+        return True
+    if _keeps_secret(_document(text)):
         return True
     headers = filter(None, map(_HEADER_RE.fullmatch, text.splitlines()))
     return any(is_credential_env_name(header[1]) for header in headers) or redact_secret_values(text) != text

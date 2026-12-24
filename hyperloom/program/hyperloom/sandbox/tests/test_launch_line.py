@@ -400,6 +400,9 @@ UNNAMED = {
     "an environment file": f"SETTING=1\nAPI_KEY={FAKE}",
     "a private key": "-----BEGIN " + f"PRIVATE KEY-----\n{FAKE}\n-----END " + "PRIVATE KEY-----",
     "a document": f'{{"headers": {{"Authorization": "Bearer {FAKE}"}}}}',
+    "a document's password": f'{{"password": "{FAKE}"}}',
+    "a document's key, further down": f'[{{"store": {{"region": "here", "accessKey": "{FAKE}"}}}}]',
+    "a document's token, of several words": f'{{\n  "auth": {{"token": ["{FAKE}"]}},\n  "retries": 3\n}}',
     "a query": f"https://gateway.example/v1?api_key={FAKE}",
 }
 
@@ -441,6 +444,7 @@ PLAIN = (
     "mailto:user@host.example",
     "sha256:" + "0a" * 32,
     '{"max_tokens": 5, "eos_token": "</s>", "contact": "user@host.example"}',
+    '{"time_to_first_token": 0.2, "password": null, "api_key": "", "author": "a team", "key": "a name"}',
     "localhost,127.0.0.1,.example",
 )
 
