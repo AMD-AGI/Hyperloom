@@ -492,7 +492,7 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 | `signal` with `final=none` | Stopped by a signal before FINAL. | Ask the user; [resume or finish it](#resume-or-finish-a-stopped-session). |
 | `aborted` with `final=none` | The session raised an error before FINAL; `error` says which. | Fix the cause, then resume or finish it. |
 | `leg_time_exhausted` with `final=none` and an empty `error` | The time of the leg the session ran in was used up. The session handed itself over (exit 75) and has not ended. | Do not report it as ended. In a chain of jobs the next leg resumes it; with no next leg, ask the user. See [A session across several legs](#a-session-across-several-legs). |
-| `leg_time_exhausted` with `final=none` and an `error` | The leg did not hand the session over (exit 1); `error` says why. | Stop the chain. When the leg's time was over before PRELUDE recorded the baseline, start a new session in a leg that has the time for PRELUDE: a resume is refused. When no step of FINAL ended in the leg, resume it in a leg as long as `error` asks for. |
+| `leg_time_exhausted` with `final=none` and an `error` | The leg did not hand the session over (exit 1); `error` says why. | Stop the chain. When the leg's time was over before PRELUDE recorded the baseline, start a new session in a leg that has the time for PRELUDE: a resume is refused. When the leg had no time to run anything, or no step of FINAL ended in it, resume it in a leg as long as `error` asks for. |
 | `leg_time_exhausted` with `final=ran` | `final-only` ran FINAL over a handed-over session. | Report the result. With `Chosen: none` the session stays handed over. |
 | `review_awaited` | In a leg told its time, the session reached the review of its agent map before EXPLORE. It asked for the review and handed itself over (exit 75); no branch opened, and it has not ended. | Show the review to the user and pass on their decision ([Agent map review](#agent-map-review)). Only then start the next leg: a leg that finds the review still pending hands over again at once. |
 | `killed` | Reported by `final-only` for a session that died without a report. | Already finished. |
@@ -578,9 +578,8 @@ hand-off time behaves as the sections above say.
   environment, before the launch block: the Unix seconds at which the leg is over, which
   is when the job ends less what the job itself needs after the session. It is not an
   option of `run`. A value that is no time (words, `inf`, `nan`, 0, a negative number)
-  is a usage error, exit 2, before anything runs. A time already past is taken: a
-  session that has its baseline hands over at once, and a new session ends at once with
-  exit 1 (see the hand-over below).
+  is a usage error, exit 2, before anything runs. A time already past is taken,
+  and nothing runs in it: exit 1 (see the hand-over below).
 - **Name each leg:** export `HYPERLOOM_LEG`, the name of the leg (the scheduler's job id
   is the natural one), and from the second leg on `HYPERLOOM_LEG_BEFORE`, the name the
   leg before it was given. A name is letters, digits, dots, dashes and underscores,
@@ -601,7 +600,8 @@ hand-off time behaves as the sections above say.
   next leg would have no baseline to go on from. The process exits 1, the report reads
   `stop_reason` `leg_time_exhausted` with an `error` that says so, and `outcome.status`
   reads `failed`. Start a new session in a leg that has the time for PRELUDE.
-  A leg that has only FINAL to run and is too short for a step of it exits 1 in the
+  A leg with no time to run anything, or one that has only FINAL to run and is too
+  short for a step of it, exits 1 in the
   same way; its `error` says how many minutes a leg needs. That session is not lost:
   resume it in a leg that long.
 - **The next leg** is the resume of

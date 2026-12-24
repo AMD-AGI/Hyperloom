@@ -188,3 +188,14 @@ def test_a_leg_s_hand_off_time_is_read_from_the_environment_and_none_is_no_leg()
 def test_a_hand_off_time_that_is_no_time_is_refused(given: str) -> None:
     with pytest.raises(ValueError, match="is no time: give the Unix seconds"):
         leg_hand_off({LEG_UNTIL_ENV: given})
+
+
+def test_no_hard_stop_is_later_than_the_leg_s_end() -> None:
+    budget = SessionBudget.from_hours(1.0, 0.0)
+    times = [600.0]
+    leg_end = 600.0 + budget.close_grace_seconds
+    hard_stop = HardStop(budget, Clock(now=lambda: times[0]), leg_end)
+    assert hard_stop.at == leg_end
+    times[0] += 42.0  # the phases took that long to unwind
+
+    assert hard_stop.follow_final() == hard_stop.bring_forward() == hard_stop.extend(60.0) == hard_stop.at == leg_end

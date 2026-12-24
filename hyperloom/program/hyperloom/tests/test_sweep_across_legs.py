@@ -602,3 +602,27 @@ async def test_a_final_only_in_a_leg_over_a_round_whose_sweep_is_left_runs_final
     assert finished.final is not None and finished.final.chosen is not None and not resumed.sessions.started
     phases = steps.latest_state(_flow(stage))[1]["phases"]
     assert phases[SWEEP]["swept"] == NOT_SWEPT and "sweep-2" not in phases and only_sweep_left(stage.layout)
+
+
+async def test_a_sweep_run_by_hand_ends_the_sweep_the_session_s_flow_had_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``conc-sweep`` runs the sweep a ``run --resume`` would run, so there is nothing left for one."""
+
+    stage = await _closed(tmp_path)
+    reports = [_report(CANCELLED, left=2), _report(SUCCEEDED, left=0), _report(PARTIAL, left=0)]
+
+    async def sweep_closed(*_: object) -> dict[str, Any]:
+        return reports.pop(0)
+
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    ready = SimpleNamespace(peer_factory=None, services=None)
+    by_hand = partial(cli.conc_sweep, stage.layout, SWEPT, ready, lambda *_: None)  # type: ignore[arg-type]
+
+    assert await asyncio.to_thread(by_hand) == cli.EXIT_FAILED and only_sweep_left(stage.layout), "a signal cut it"
+    assert await asyncio.to_thread(by_hand) == 0
+
+    assert _swept(stage) == {"rc": 0, "swept": SUCCEEDED, "left": 0} and not only_sweep_left(stage.layout)
+    with pytest.raises(ValueError, match="already chose"):
+        await asyncio.to_thread(resumable_run, stage.layout.root)
+    assert await asyncio.to_thread(by_hand) == 0, "it runs again by hand as often as it is asked for"

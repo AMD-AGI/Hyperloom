@@ -8,6 +8,8 @@ always was."""
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -65,13 +67,13 @@ def test_of_two_runs_told_the_same_name_one_takes_the_lock_over_and_the_other_le
     lock.write_text(f"4242\n{FIRST}\n")
     told = {LEG_ENV: SECOND, LEG_BEFORE_ENV: FIRST}
 
-    def after_the_first(*args: object) -> None:
+    def after_the_first(*args: object) -> int:
         monkeypatch.undo()
         assert leg_lock.take_over(lock, told)
         lock.write_text(f"4243\n{SECOND}\n")
-        os.link(*args)  # type: ignore[arg-type]
+        return os.open(*args)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(os, "link", after_the_first)
+    monkeypatch.setattr(os, "open", after_the_first)
 
     assert not leg_lock.take_over(lock, told)
     assert lock.read_text() == f"4243\n{SECOND}\n", "the first run holds the session"
@@ -117,3 +119,41 @@ def test_a_run_over_a_session_is_refused_by_a_lock_unless_the_leg_before_it_left
     lock.write_text("4242\n")
     with pytest.raises(SessionBusy, match="is held, by the pid it names; delete it if that run is gone"):
         refuse_held(layout)
+
+
+def test_a_lock_is_taken_over_where_no_hard_link_to_it_can_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: object, **__: object) -> None:
+        raise PermissionError("hard links to another account's files are protected")
+
+    lock = tmp_path / "MB-final-only.lock"
+    lock.write_text(f"4242\n{FIRST}\n")
+    monkeypatch.setattr(os, "link", refused)
+
+    assert leg_lock.take_over(lock, {LEG_ENV: SECOND, LEG_BEFORE_ENV: FIRST}) and not lock.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0, reason="only root can act as two accounts")
+def test_another_account_of_the_group_takes_over_the_lock_a_killed_leg_left() -> None:
+    session, group, before, after = Path(tempfile.mkdtemp()), 54321, 54322, 54323
+    try:
+        os.chown(session, before, group)
+        session.chmod(0o2775)
+        lock = session / "MB-final-only.lock"
+        lock.write_text(f"4242\n{FIRST}\n")
+        os.chown(lock, before, group)
+        lock.chmod(0o755)
+        child = os.fork()
+        if not child:
+            took = False
+            try:
+                os.setgroups([group])
+                os.setgid(group)
+                os.setuid(after)
+                took = leg_lock.take_over(lock, {LEG_ENV: SECOND, LEG_BEFORE_ENV: FIRST})
+            finally:
+                os._exit(0 if took else 1)
+        assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0 and not lock.exists()
+    finally:
+        shutil.rmtree(session)

@@ -71,8 +71,8 @@ it.
   exits **75**. The report then has `stop_reason` `leg_time_exhausted` and no FINAL, and
   `session_breakdown.json` has `outcome.status` `handed_over`: the session has not ended, and
   `hyperloom run --resume` in the next job carries it on, as often as its time takes. A leg that failed, or whose
-  stop left something behind, exits 1 and never 75, and so does a leg too short for PRELUDE, or for one step of FINAL
-  where it has nothing else to run: its `error` says how long a leg must be. `HYPERLOOM_LEG` and
+  stop left something behind, exits 1 and never 75, and so does a leg too short for PRELUDE, for anything but
+  CLOSE, or for one step of FINAL where it has nothing else to run: its `error` says how long a leg must be. `HYPERLOOM_LEG` and
   `HYPERLOOM_LEG_BEFORE` name a leg and the leg before it: a named leg holds the session's lock under its name, the
   first leg too, and the next leg takes over the lock a killed leg left, where before a person had to delete it.
   The search tree is archived by the leg that ends the session. Before, a session longer than a job was killed by the
@@ -97,7 +97,8 @@ it.
   it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
   sweep's report marks each point left for want of time, and the session's flow record says how many. `--extend-hours`
   over a session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
-  left is not run, and the round it then runs ends with a sweep of its own.
+  left is not run, and the round it then runs ends with a sweep of its own. Without it, a session whose FINAL chose
+  nothing is swept alone too, where a resume explored again before.
 
 ### Changed
 

@@ -410,8 +410,8 @@ sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three 
   **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
   `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
   with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
-  PRELUDE recorded the baseline, and a leg of FINAL alone that was too short for a step of it, hand nothing over: they
-  exit 1 with `leg_time_exhausted`, an `error` that says so and the status `failed`. With `review_awaited` a person
+  PRELUDE recorded the baseline, one with no time to run anything, and a leg of FINAL alone that was too short for a
+  step of it, hand nothing over: they exit 1 with `leg_time_exhausted`, an `error` that says so and the status `failed`. With `review_awaited` a person
   decides the review before the next job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is
   added: a consumer that takes the three values for all of them meets the fourth only where a launcher sets
   `HYPERLOOM_LEG_UNTIL`.
@@ -578,7 +578,10 @@ extension does not load, and packaging is pure Python.
   ended, from `MB-final/`, and runs the rest; under `final-only` too.
 * **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs
   the sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
-  sweep is over still gets.
+  sweep is over, by a `conc-sweep` run by hand too, still gets.
+* **Over a session whose FINAL chose nothing and whose sweep was cut, it runs the sweep alone.** Before, it explored
+  again. Give `--extend-hours` to go on with the session. One started with `--max-hours 0` does not take that option:
+  the `run --resume` after the sweep has ended explores again.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a

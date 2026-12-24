@@ -35,6 +35,8 @@ class LegWatch:
     def __init__(self, layout: SessionLayout, clock: Clock, hand_off: float) -> None:
         self.hand_off = hand_off
         self._started = clock.now()
+        self._began: float | None = None
+        self._worked = False
         self._layout = layout
         self._clock = clock
         self._cuts = asyncio.Event()
@@ -68,6 +70,29 @@ class LegWatch:
         reason still the leg's time."""
 
         return "" if await asyncio.to_thread(baseline_decided, self._layout) else NOTHING_TO_HAND_OVER
+
+    def begins(self, grace_seconds: float) -> None:
+        """A phase begins: the leg runs something when there is time before the ``grace_seconds`` CLOSE has."""
+
+        now = self._clock.now()
+        self._began = now if self._began is None else self._began
+        self._worked = self._worked or now < self.hand_off - grace_seconds
+
+    def without_work(self, grace_seconds: float) -> str:
+        """The error of a leg whose time was over before a phase began in it; ``""`` when one ran.
+
+        The next leg of its length would run nothing either, with as much of the session's time left. So the session
+        is not handed over, as in :meth:`without_headway`, and a longer leg goes on with it."""
+
+        if self._worked:
+            return ""
+        began = self._clock.now() if self._began is None else self._began
+        needs = grace_seconds + began - self._started
+        return (
+            f"this leg of {_minutes(max(self.hand_off - self._started, 0.0))} minutes had no time to run anything:"
+            f" a leg needs more than {_minutes(needs)} minutes, which its start and CLOSE take: take the session up with"
+            " run --resume in a longer leg"
+        )
 
     def without_headway(self, window: FinalWindow | None) -> str:
         """The error of a leg that had nothing but FINAL to run, which had ``window`` (``None`` when the leg was over
