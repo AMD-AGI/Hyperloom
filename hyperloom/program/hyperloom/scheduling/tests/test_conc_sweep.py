@@ -520,7 +520,7 @@ def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_as_failed_with_
     assert sorted(rows) == [(arm, conc) for arm in ("baseline", "optimized") for conc in (4, 16, 32)]
     failed = {key: row["error"] for key, row in rows.items() if row["status"] != "succeeded"}
     assert failed == {("baseline", 4): "LookupError: no such sandbox"} and payload["status"] != "succeeded"
-    assert "the test baseline-c4 failed in the sweep itself" in caplog.text
+    assert "the test baseline-c4 could not be run or recorded" in caplog.text
 
 
 def test_a_test_the_report_cannot_be_written_for_is_logged_by_its_name_and_the_rest_run(

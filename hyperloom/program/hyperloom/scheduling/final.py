@@ -743,10 +743,7 @@ class ConcSweep:
 
     async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> None:
         """Measure ``arm`` at ``concs`` and record each point. A test that a stop of the sweep cut, or came before,
-        records nothing: its points are still to run.
-
-        A test that fails in the sweep itself ended: each point it had asked for is recorded as failed, with the
-        error, as the points of a refused request are. A point it had left for want of time stays as that."""
+        records nothing: its points are still to run."""
         if self.cancel_reason:
             return
         concs = tuple(ladder(concs, self.workload.conc))
@@ -764,9 +761,6 @@ class ConcSweep:
             return
         except RequestRejected as exc:
             rows = _failed_points(arm, concs, str(exc))
-        except Exception as exc:  # this one test: its points are recorded as failed, and the others run
-            logger.exception("conc_sweep: the test %s failed in the sweep itself", _test_name(arm, concs))
-            rows = _failed_points(arm, concs, f"{type(exc).__name__}: {exc}")
         self._record(rows)
 
     def _points_that_fit(self, wanted: int) -> int:

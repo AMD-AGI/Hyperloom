@@ -165,7 +165,9 @@ it.
   error in the sweep itself, as when the report could not be written, ended the sweep: the tests that had not ended
   were lost, and `MB-reports/conc_sweep_summary.json` named neither them nor the error. Now the other tests run, and
   each point the failed test did not measure reads `failed` with the error. A later `hyperloom conc-sweep` measures
-  those points again.
+  those points again. Such a sweep ends by what its other tests measured, as a rule `partial`, and
+  `hyperloom conc-sweep` exits 0. Before, an error that came ahead of the first pair measured ended it `failed`,
+  exit 1; a sweep in which every test fails still ends so.
 
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
