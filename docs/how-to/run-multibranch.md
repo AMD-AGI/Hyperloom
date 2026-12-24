@@ -1014,6 +1014,9 @@ esac
   and how many minutes a leg needs for it, counted from the start of the command, or says that a test that ran outlasted
   the leg. Nothing is lost: `run --resume` in a longer leg goes on with FINAL, and the session is archived by the leg
   that ends it.
+- **Legs of FINAL alone on different nodes:** a reproduction or a sweep is a node's, so a leg on another node measures
+  again what the leg before had ended, and that alone is no step forward: such a leg exits 1 too, and the `error` says
+  how many minutes a leg needs to hold all of FINAL's tests. Give the legs that time, or keep them on one node.
 - **`final-only` in a leg** starts no step it cannot end either. With steps left it exits 75, and the next leg's
   `run --resume` ends that FINAL, also where the session had not reached FINAL when it was stopped: it runs no EXPLORE.
 

@@ -119,7 +119,8 @@ def _jobs(flow: Flow, k: int, handles: dict, spawn_fn, spent):
 def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     """The drive itself, as a generator, for a caller that holds the workdir (``driving``). It yields each time a
     pass over a block left jobs running: the caller waits there, in its own way, and asks for the next pass. Its
-    value is the driver's exit code (``run``)."""
+    value is the driver's exit code (``run``), or 7 when ``stop()`` said to stop, which is asked before each block, so
+    that a job that runs is waited for and booked."""
     why = changed(flow)
     if why:
         print(f"{why}: put it back as it was, or start a new workdir", file=sys.stderr)
@@ -156,7 +157,7 @@ def more(drive) -> int | None:
 
 
 @contextlib.contextmanager
-def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
+def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None):
     """Hold the workdir for one driver, and give its drive as a function: each call makes passes until jobs are
     left running and returns ``None``, or returns the exit code when the drive is over. With the workdir held by
     another driver, the function returns ``EXIT_HELD`` at once. It returns ``EXIT_AWAITED``, with no file touched,
@@ -179,22 +180,21 @@ def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
             print(f"another driver holds {flow.workdir} (the lock is {held})", file=sys.stderr)
             yield lambda: EXIT_HELD
             return
-        drive = passes(flow, spawn_fn, max_loops, stop)
+        drive = passes(flow, spawn_fn, max_loops)
         try:
             yield functools.partial(more, drive)
         finally:
             drive.close()
 
 
-def run(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | None = None, stop=None) -> int:
+def run(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | None = None) -> int:
     """Drive the workflow to its end, or to the point where it stops. 0: done. 2: a started block was changed.
     3: the flow's jobs run in a process of their own program, not under this driver. 4: another driver holds the
-    workdir. 5: ``max_loops`` passes were made, and jobs still run. 6: no node is left for the jobs that wait. 7:
-    ``stop()`` said to stop, which is asked before each block, so that a job that runs is waited for and booked. 75: a
+    workdir. 5: ``max_loops`` passes were made, and jobs still run. 6: no node is left for the jobs that wait. 75: a
     job handed itself over and the spec says the driver ends there (``handover: stop``); a driver run again launches
     it. ``spawn_fn(spec, node, command)`` starts a job and gives a handle with ``poll()``; the default runs the
     spec's launch line here."""
-    with driving(flow, spawn_fn, max_loops, stop) as more:
+    with driving(flow, spawn_fn, max_loops) as more:
         while (code := more()) is None:
             time.sleep(poll)
     return code

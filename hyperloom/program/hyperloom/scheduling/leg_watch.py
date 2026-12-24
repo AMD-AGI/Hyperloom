@@ -96,7 +96,7 @@ class LegWatch:
 
     def without_headway(self, window: FinalWindow | None) -> str:
         """The error of a leg that had nothing but FINAL to run, which had ``window`` (``None`` when the leg was over
-        before it), and kept no step of it; ``""`` when it kept one.
+        before it), and kept no step of it that no leg had kept before; ``""`` when it kept one.
 
         The next leg would have the same steps to run, and one as long as this would end as this one did, and so on
         without end. So the session is not handed over: it ends failed, exit 1, its stop reason still the leg's time,
@@ -108,6 +108,15 @@ class LegWatch:
         said = f"FINAL ended no step in this leg of {_minutes(leg)} minutes"
         if window is None:
             return f"{said}, which was over before it began: it needs a longer leg"
+        if window.again:
+            takes, short = window.on_another_node()
+            needs = f"{_minutes(leg + short)} minutes from the start of its run" if short > 0 else "more time"
+            return (
+                f"{said} that no leg had ended before: it measured again what a leg on another node had, and a leg on"
+                f" a node of its own must hold all of FINAL's tests. Those known now take {_minutes(takes)}, so a leg"
+                f" needs {needs}: take the session up with run --resume in a leg that has them, or on the same node as"
+                " the leg before"
+            )
         left = window.longest_left()
         if left is not None and left[2] > 0:
             name, takes, short = left
