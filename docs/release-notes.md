@@ -80,6 +80,16 @@ it.
   as it was. See [A session across several legs](how-to/run-multibranch.md#a-session-across-several-legs) and
   [Upgrade](reference/upgrade.md#required-a-launcher-that-tells-a-session-its-jobs-end-handles-exit-code-75).
 
+- **A map a mapping branch's dossier pass made outlives its leg.** The session records how the pass ended, in
+  `warm/pass.json` under its agent plans, before the map is reviewed or split. A mapping branch that opens in a later
+  run, a plain `hyperloom run --resume` included, while that map is still to hand out, runs no pass again and records
+  `agent map: the dossier pass of an earlier run is used`. So a leg that holds the pass and too little time for a
+  share after it leaves the map to the next leg, and a review of the map that a person decided between two legs is the
+  one the next leg reads. A review still pending gets a new page with that leg's clock. The map is split as the person
+  left it, one generated from the root's profile included, and a share that opens in a later leg is given the dossier
+  the pass wrote. Before, the next leg ran the pass and asked for the review again. See
+  [Review the agent map](how-to/multibranch-review-gate.md).
+
 - **The concurrency sweep is the last block of a session's flow and goes on across legs.** In a leg that is told
   its time the sweep starts no point that would end later than one CLOSE grace before that time, and with points
   left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session that

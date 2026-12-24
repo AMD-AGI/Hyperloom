@@ -615,8 +615,9 @@ A session that uses none of these runs as before.
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
   names of that leg and of the leg before it).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
-  steps, made when FINAL has one to keep: a new session's directory has no empty one) and
-  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it). A session an earlier
+  steps, made when FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it) and, under the agent
+  plans, `warm/pass.json` (how the dossier pass of a mapping branch ended). A session an earlier
   version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **In reports:** the session's flow record says how many points of the concurrency sweep were left for want of time,
