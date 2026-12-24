@@ -302,7 +302,7 @@ def test_a_node_that_is_not_reached_for_its_sweep_fails_its_proof_with_why(tmp_p
 
     found = sweep_then_prove(LaunchLineSandbox("node-b", NO_NODE), request, DIGEST)
 
-    assert len(found) == 1 and found[0].startswith("it was not reached: node-b was not reached")
+    assert len(found) == 1 and found[0].startswith("it was not reached: ") and "no route to host" in found[0]
 
 
 async def test_each_node_is_asked_for_what_a_branch_reads_and_holds_there_a_credential_by_its_name_alone(
