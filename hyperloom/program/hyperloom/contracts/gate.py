@@ -19,7 +19,7 @@ from typing import Protocol
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.judgement import Judgement
-from hyperloom.contracts.blackboard.records import BaselineRecord
+from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
 
 
 class NotMeasured(Exception):
@@ -59,6 +59,16 @@ class SessionGate(Protocol):
     async def compare(self, request_id: str) -> Judgement:
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
+    async def remeasure(self, request_id: str) -> RecordedValue:
+        """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.
+
+        A session carried on to another node measures there the commits its next tests are judged against: a value
+        is a node's, and a test here judged against a value recorded elsewhere is judged on the difference between
+        the two nodes. The root is measured again as a baseline (:meth:`establish_baseline`); this is for a commit a
+        judgement made, whose value only that judgement recorded. The test is judged as any is, its confirming retest
+        included, and what the judgement records is what the commit is worth here, whatever its verdict. A test that
+        carries a change is refused (``ValueError``): it measures the change, not the commit."""
+
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are
         short enough to spend one the judgement may not need; ``""`` for a rule whose are not. :meth:`compare` judges a
@@ -69,6 +79,10 @@ class SessionGate(Protocol):
 
     async def speed_gates(self) -> frozenset[str]:
         """The refusals of the session's rule that say only that a candidate is not faster than its parent."""
+
+    async def root_gates(self) -> frozenset[str]:
+        """Those of :meth:`speed_gates` that read a candidate against the root's baseline and nothing of its parent's
+        record: they hold on the node the baseline was measured on, wherever the parent's value was recorded."""
 
 
 @dataclass(frozen=True)

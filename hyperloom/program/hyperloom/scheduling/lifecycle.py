@@ -111,6 +111,7 @@ from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prom
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
+from hyperloom.scheduling.node_baseline import NodeBaseline
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -152,7 +153,12 @@ from hyperloom.scheduling.review import (
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
 from hyperloom.session.requests import SessionChecks, SessionTests
-from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
+from hyperloom.scheduling.resumption import (
+    ResumeDeadline,
+    baseline_is_here,
+    final_baseline_is_here,
+    recorded_baseline,
+)
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import (
@@ -245,6 +251,7 @@ class Session(SessionPhases):
         tests = SessionTests(peers.toolbox, self._clock)
         self._tests = tests
         checks = SessionChecks(tests, peers.gate, peers.regression)
+        self._node_baseline = NodeBaseline(checks, peers.repo, self._decisions, peers.toolbox.measured_on)
         self._metric = settings.workload.metric
         self._budget_seconds = budget_seconds(settings.max_hours)
         self._score_with_defaults()
@@ -400,6 +407,13 @@ class Session(SessionPhases):
         is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
         isolated, as its manifest recorded.
 
+        FINAL reads every candidate's gain over the session's latest baseline. A session whose tests run on this
+        machine's cards is therefore asked where that baseline was measured, as a resume is and as early
+        (:func:`~hyperloom.scheduling.resumption.final_baseline_is_here`): on another node than this one, the node
+        the session started on included once a later leg measured the baseline elsewhere, the root and the integration
+        head are measured again here before FINAL (:meth:`_final_phases`).
+
+
         The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over, and in a leg that is told
         its time wherever it stands: the FINAL run here is that block's job, and one that ran to its end ends the
         round there (:meth:`_final_of_a_finish`), so a run that takes the session up afterwards explores again and
@@ -408,6 +422,9 @@ class Session(SessionPhases):
 
         landed = await recorded_baseline(self._blackboard) is not None
         candidates = await self._final_candidates() if landed else None
+        here = candidates is None or await asyncio.to_thread(
+            final_baseline_is_here, self._layout, self._toolbox.measured_on
+        )
         if candidates is not None:
             self._processes.record_scheduler()
         manifest = read_manifest(self._layout.manifest)
@@ -418,7 +435,7 @@ class Session(SessionPhases):
         self._in_final = self._final_alone = True
         hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         ending = SessionOutcome(ended, None, None, "")
-        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended)
+        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended, here)
         return await self._run_and_close(work, ending, budget, hard_stop)
 
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
@@ -457,13 +474,23 @@ class Session(SessionPhases):
         decides whether the time the session was down is given back and ``--extend-hours`` added
         (:func:`~hyperloom.scheduling.resumption.resume_deadline`). That run's tests are withdrawn and its open branches
         stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the integration
-        head."""
+        head.
 
+        A session whose tests run on this machine's cards is first held to what its baseline was measured on
+        (:func:`~hyperloom.scheduling.resumption.baseline_is_here`), before anything is written: on another node of
+        the same kind it measures its root and its integration head again before EXPLORE (:meth:`_baseline_here`).
+
+        Raises:
+            ResumeRefused: The baseline was measured in another image, on another count of cards or from another base
+                launch than this run's. Nothing was written and nothing started: the session is as it was left.
+        """
+
+        here = await asyncio.to_thread(baseline_is_here, self._layout, self._toolbox.measured_on)
         budget = self._resumed_budget(ended, deadline)
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
-        return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
+        return await self._run_and_close(self._taken_up(budget, ended, here), aborted, budget, hard_stop)
 
     def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
@@ -919,14 +946,26 @@ class Session(SessionPhases):
         self._decisions.record(Decision(DecisionKind.PRELUDE, DOSSIER_ENDED, INTEGRATION_BRANCH, ended))
         return outcome
 
-    async def _final_phases(self, candidates: FinalCandidates, ended: SessionStopReason) -> SessionOutcome:
+    async def _final_phases(
+        self, candidates: FinalCandidates, ended: SessionStopReason, here: bool = True
+    ) -> SessionOutcome:
         """FINAL alone over ``candidates``, inside the phases coroutine, so a failure still goes through CLOSE and
         leaves a report. The dead session's unfinished tests belong to branches that are over: they are withdrawn
         (:meth:`_take_up`), so the quota admits FINAL's validation alone.
+
+        Unless the latest baseline is this node's (``here``), it is measured here first, under that same quota, whose
+        one branch its tests are; FINAL then runs over the candidates as they stand after it, the integration head
+        with the value this node recorded. A baseline that could not be measured leaves no FINAL: the run ends as the
+        session ended, with the error, and the session is open to another ``final-only`` or a resume.
         """
 
         await self._take_up(ended)
         await self._toolbox.set_policy(final_quota(self._settings.caps))
+        if not here:
+            failed = await self._baseline_here()
+            if failed is not None:
+                return replace(failed, stop_reason=ended)
+            candidates = await self._final_candidates()
         return await self._final_of_a_finish(candidates, ended)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:

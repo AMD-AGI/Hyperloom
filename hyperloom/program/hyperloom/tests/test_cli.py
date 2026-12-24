@@ -99,6 +99,7 @@ from hyperloom.scheduling import resumption
 from hyperloom.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    ResumeRefused,
     persisted_run,
 )
 from hyperloom.session.image import record_stack
@@ -4031,3 +4032,22 @@ def test_a_run_under_a_power_budget_starts_no_session_where_gpu_power_cannot_be_
     monkeypatch.setattr(peers_module, "gpu_power_sampling_unavailable", lambda: "")
     assert cli.main(["run", *WORKLOAD_ARGS, "--max-power-w", "2800"]) == 0
     assert [run.workload.power_budget for run in agent_cli] == [PowerBudget(total_w=2800.0)]
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_refused_once_the_session_is_built_exits_one_with_its_reason(
+    agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    why = "the session's baseline was measured in another image; finish it with final-only, or start a new session"
+
+    def refused(*_leg: object) -> int:
+        raise ResumeRefused(why)
+
+    monkeypatch.setattr(cli, "resume", refused)
+
+    assert cli.main(["run", "--resume", str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"cannot run a session, {why}" in captured.err and captured.out == ""
+    assert agent_cli == []

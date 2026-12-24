@@ -137,10 +137,15 @@ def recipe_identity(profile: SessionProfile) -> tuple[str, RecipeScope]:
 
 
 def _metrics(snapshot: BlackboardSnapshot, final: FinalRecipe, scope: RecipeScope) -> dict[str, float]:
-    """The record's metrics, as the Recipe KB names them for the session's kind of workload."""
+    """The record's metrics, as the Recipe KB names them for the session's kind of workload: the commit's recorded
+    value and its gain over the baseline that value is read against
+    (:meth:`~hyperloom.contracts.blackboard.records.BlackboardSnapshot.baseline_of`), the session's own where it has
+    one. In a session that measured its baseline again on another node the value and the baseline it is divided by
+    are so one node's."""
 
     current = snapshot.value_of(final.commit_id)
-    anchor = snapshot.baseline.values if snapshot.baseline else {}
+    own = snapshot.baseline_of(final.commit_id)
+    anchor = own.values if own is not None else {}
     value, baseline = current.get(final.metric), anchor.get(final.metric)
     if value is None or not baseline:
         raise RecipeError(f"{final.commit_id} and the baseline need a recorded {final.metric} to publish")

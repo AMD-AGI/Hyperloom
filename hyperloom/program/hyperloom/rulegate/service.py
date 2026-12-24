@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from typing import Protocol
 
 from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.gate import NotMeasured, ResultVerifier
 from hyperloom.contracts.judgement import Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords, RecordSearch, SnapshotQuery
@@ -72,6 +73,17 @@ class GateService:
                 judgement = await self._rule.retest(judgement, retest, parent, root)
         return await self._flagged(judgement, recorded)
 
+    async def remeasure(self, request_id: str) -> RecordedValue:
+        first = await self._measured(request_id)
+        if first.request.delta != RecipeDelta():
+            raise ValueError(
+                f"{request_id} carries a change: it measures the change, not {first.request.parent_commit}"
+            )
+        judgement = await self.compare(request_id)
+        value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
+        await self._blackboard.write_remeasured(value)
+        return value
+
     async def _flagged(self, judgement: Judgement, recorded: RecordedValue) -> Judgement:
         """``judgement`` with the kinds of compiled-code cache its tests met in another state than the tests behind the
         parent's value (:func:`~.cache_states.with_cache_states`); a test that cannot be read back is left out."""
@@ -102,6 +114,9 @@ class GateService:
 
     async def speed_gates(self) -> frozenset[str]:
         return self._rule.speed_gates
+
+    async def root_gates(self) -> frozenset[str]:
+        return self._rule.root_gates
 
     async def _retest_of(self, first: TestRecord) -> str:
         snapshot = await self._blackboard.snapshot()

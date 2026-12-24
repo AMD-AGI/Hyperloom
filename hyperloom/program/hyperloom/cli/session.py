@@ -187,6 +187,7 @@ from hyperloom.session.processes import ProcessRegistry, adopting_orphans
 from hyperloom.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    ResumeRefused,
     held_lock,
     manifest_of_run,
     only_sweep_left,
@@ -767,7 +768,7 @@ def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             _require_reach(settings, persisted.layout)
             return resume(persisted, ready, deadline, announce)
         return _start(settings, announce, pinned, kb)
-    except (EnvironmentIncomplete, PeersUnavailable) as exc:
+    except (EnvironmentIncomplete, PeersUnavailable, ResumeRefused) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
     finally:

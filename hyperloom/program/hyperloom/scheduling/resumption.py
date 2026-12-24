@@ -8,6 +8,10 @@ it up to.
 ``run --resume`` admits it with :func:`resumable_run` and gives back the time it was down, and what ``--extend-hours``
 adds (:func:`resume_deadline`); it refuses with :class:`ResumeRefused`, which leaves the session to be finished
 instead.
+
+A session whose tests run on this machine's cards is held to one thing more, which only the resumed session itself can
+name: what its baseline was measured on (:func:`baseline_is_here`). On another node of the same kind it measures the
+baseline again before it explores; in another image, or on another count of cards, it is refused.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from hyperloom.session.manifest import SessionManifest, code_version, read_manif
 from hyperloom.scheduling.prelude import baseline_decision
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.toolbox.resume_guard import BaselineNotReusable, MeasuredOn, check_local_baseline
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +242,54 @@ def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun
     return persisted
 
 
+def baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> bool:
+    """Whether a resume of the session in ``layout`` may judge its next tests against the baseline as it is recorded;
+    ``False`` when the session must first measure it again on this node
+    (:class:`~hyperloom.scheduling.node_baseline.NodeBaseline`).
+
+    ``measured_on`` is what the resumed session's own toolbox knows of where its tests run, with the image it was
+    built on and the cards it holds, which :func:`resumable_run` cannot name: it admits the resume before the image is
+    pinned and the peers are built. So this is asked by the session, before it writes anything. A session measured in
+    a grant's sandboxes is not held to it, and a toolbox that records nothing has nothing to hold the
+    baseline to: both go on as they are. Reads only. Blocks.
+
+    Raises:
+        ResumeRefused: The baseline was measured in another image, on another count of cards or from another base
+            launch than this run's, or the record that says so cannot be read: no test measured here could be judged
+            against it.
+    """
+
+    if measured_on is None or layout.runner_source.exists():
+        return True
+    try:
+        return check_local_baseline(layout.toolbox, measured_on.node, measured_on.cards)
+    except BaselineNotReusable as exc:
+        raise ResumeRefused(
+            f"the session in {layout.root} cannot be resumed on this machine: {exc.reason}. Finish it with"
+            " final-only, or start a new session"
+        ) from exc
+
+
+def final_baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> bool:
+    """Whether a ``final-only`` over the session in ``layout`` may read its candidates' gains over the baseline as it
+    is recorded; ``False`` when it must first measure the baseline again on this node, as a resume there does
+    (:func:`baseline_is_here`): the latest baseline is another node's, or nothing says whose it is.
+
+    A ``final-only`` is what finishes a session that cannot be resumed, so what refuses a resume does not refuse it:
+    on another count of cards, from another base launch or over a record that cannot be read, FINAL goes on against
+    the baseline as it is recorded, as it did before a session kept that record, and a WARNING says so. Another image
+    refuses the command before the session is built. Reads only. Blocks.
+    """
+
+    if measured_on is None or layout.runner_source.exists():
+        return True
+    try:
+        return check_local_baseline(layout.toolbox, measured_on.node, measured_on.cards)
+    except BaselineNotReusable as exc:
+        logger.warning("FINAL reads its candidates against the baseline as the session recorded it: %s", exc.reason)
+        return True
+
+
 @dataclass(frozen=True)
 class ResumeDeadline:
     """The deadline a resume runs a session up to, and the seconds of it ``--extend-hours`` added."""
@@ -312,6 +365,8 @@ __all__ = [
     "ResumeRefused",
     "SWEEP_ALONE",
     "baseline_decided",
+    "baseline_is_here",
+    "final_baseline_is_here",
     "held_lock",
     "manifest_of_run",
     "needs_no_explore_hours",
