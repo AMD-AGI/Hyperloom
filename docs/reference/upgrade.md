@@ -434,6 +434,9 @@ patch resolver's calls only. Blackboards that hold `critic` usage records still 
 
 Besides the steps and files named in the entries above:
 
+* **`MB-flow/`:** every session's directory now has this folder, the record of the session as a flow of its phases.
+  A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
   commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
@@ -514,6 +517,10 @@ extension does not load, and packaging is pure Python.
 
 `hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed:
 
+* **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
+  again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
+  such a session, and still works. A resume that enters at FINAL explores nothing: hours given to it with
+  `--extend-hours` are not used, and a WARNING says so.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a

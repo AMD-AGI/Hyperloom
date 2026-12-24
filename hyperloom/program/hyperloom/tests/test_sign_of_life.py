@@ -20,8 +20,9 @@ import pytest
 from hyperloom.scheduling import lifecycle, review
 from hyperloom.scheduling.decisions import ALIVE_SECONDS, alive_file, downtime_until
 from hyperloom.scheduling.review import REVIEW_APPROVED
-from hyperloom.scheduling.resumption import resumable_run, resume_deadline
+from hyperloom.scheduling.resumption import persisted_run, resumable_run, resume_deadline
 from hyperloom.scheduling.stops import COMPLETED_REASONS, SessionStopReason
+from hyperloom.scheduling.tests.peer_fakes import LeasingToolbox
 from hyperloom.tests.test_skeleton import (
     DOWNTIME_SECONDS,
     SETTINGS,
@@ -31,8 +32,10 @@ from hyperloom.tests.test_skeleton import (
     _as_another_pod,
     _decide,
     _decisions,
+    _recovery,
     _resumed,
     _review_steps,
+    _slow_final,
     _stage,
     _two_component_agents,
 )
@@ -45,7 +48,13 @@ DECIDED_AFTER_SECONDS = 120.0
 RUN_SECONDS = 5.5 * ALIVE_SECONDS
 
 
-async def test_a_session_writes_its_clock_while_it_runs_and_its_stop_is_its_last_sign_of_life(tmp_path: Path) -> None:
+def _last_sign(stage: Stage) -> float:
+    return float(alive_file(stage.layout.decisions).read_text(encoding="utf-8"))
+
+
+async def _stopped_in_explore(tmp_path: Path) -> Stage:
+    """A session its operator stopped while a branch ran, :data:`RUN_SECONDS` into it."""
+
     stage = _stage(tmp_path)
 
     async def interrupted(_branch: str) -> None:
@@ -54,16 +63,55 @@ async def test_a_session_writes_its_clock_while_it_runs_and_its_stop_is_its_last
         os.kill(os.getpid(), signal.SIGTERM)
 
     stage.steps = {"b01": interrupted}
-
     outcome = await stage.run()
-
     assert outcome.stop_reason is SessionStopReason.SIGNAL
-    written = float(alive_file(stage.layout.decisions).read_text(encoding="utf-8"))
+    return stage
+
+
+async def test_a_session_writes_its_clock_while_it_runs_and_its_stop_is_its_last_sign_of_life(tmp_path: Path) -> None:
+    stage = await _stopped_in_explore(tmp_path)
+
+    written = _last_sign(stage)
     stopped = float(str(_decisions(stage)[-1]["at"]))
     assert START < written <= stopped, "the driver wrote it, and the stop was decided after"
     assert stage.signalled_at - written <= ALIVE_SECONDS, "it was written until the session was stopped"
     # A session that stopped is down from its stop.
     assert downtime_until(stage.layout.decisions, stopped + DOWNTIME_SECONDS) == DOWNTIME_SECONDS
+
+
+async def test_a_final_only_writes_the_session_s_clock_until_its_final_has_chosen(tmp_path: Path) -> None:
+    stage = await _stopped_in_explore(tmp_path)
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    recovery.toolbox_type = _slow_final(recovery)
+
+    outcome = await recovery.finish(persisted.ended)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    [chose] = [float(str(row["at"])) for row in _decisions(recovery) if row["kind"] == "final"]
+    assert 0 <= chose - _last_sign(recovery) <= ALIVE_SECONDS, "a kill in FINAL gives back no time FINAL ran"
+
+
+@pytest.mark.parametrize("command", ["resume", "final-only"])
+async def test_a_run_that_takes_a_session_up_writes_its_clock_while_it_withdraws_the_earlier_run_s_tests(
+    tmp_path: Path, command: str
+) -> None:
+    stage = await _stopped_in_explore(tmp_path)
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    later = (_resumed if command == "resume" else _recovery)(stage, persisted.settings)
+    signs: list[float] = []
+
+    class SlowToWithdraw(LeasingToolbox):
+        async def withdraw_all(self, reason: str = "session stopped") -> tuple[str, ...]:
+            await later.time.sleep(RUN_SECONDS)
+            signs.append(later.time.now() - _last_sign(later))
+            return await super().withdraw_all(reason)
+
+    later.toolbox_type = SlowToWithdraw
+
+    await (later.resume if command == "resume" else later.finish)(persisted.ended)
+
+    assert 0 <= signs[0] <= ALIVE_SECONDS
 
 
 def _reviewing_a_given_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stage:

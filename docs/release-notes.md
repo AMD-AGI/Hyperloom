@@ -22,6 +22,19 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+### Added
+
+- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the
+  blocks of one flow, and `MB-flow/` in the session's directory records which phase the session is in and how each
+  one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
+  hyperloom.scheduling.session_flow`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
+  EXPLORE goes on with EXPLORE, as before. A session whose EXPLORE had ended and whose FINAL was cut enters at FINAL
+  alone: before, a resume always went through EXPLORE again, and one whose deadline had passed ended at once with no
+  FINAL. Hours given to such a resume with `--extend-hours` are not used, and a WARNING says so. A session an earlier
+  version wrote has no `MB-flow/`, and `run --resume` and `final-only` refuse it as before: a session is resumed by
+  the tree that wrote it, the same release or, from a checkout, the same commit. See
+  [Upgrade](reference/upgrade.md#recommended-run---resume-goes-on-from-where-the-session-stood).
+
 ### Changed
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
