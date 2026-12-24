@@ -657,9 +657,15 @@ A session that uses none of these runs as before. Two of them every session on t
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
-  names of that leg and of the leg before it).
+  names of that leg and of the leg before it), and `HYPERLOOM_NODES` (a file of a session's other nodes).
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the session starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
   steps, made when FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/nodes/nodes.json` (a session's other nodes and their proofs),
   `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it; a session on this
   machine's own cards writes it, and a resume and a `final-only` read it) and, under the agent plans, `warm/pass.json`
   (how the dossier pass of a mapping branch ended). A session an earlier version wrote has none of them, and `run

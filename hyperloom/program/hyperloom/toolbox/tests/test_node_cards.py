@@ -5,8 +5,9 @@
 
 import pytest
 
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.toolbox.node_cards import HOME, PLACE_HOLD_SEC, NodeCards
+from hyperloom.toolbox.node_cards import PLACE_HOLD_SEC, NodeCards
 
 
 class _Clock:

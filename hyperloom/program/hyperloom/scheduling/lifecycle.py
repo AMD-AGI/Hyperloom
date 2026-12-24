@@ -113,6 +113,7 @@ from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
 from hyperloom.scheduling.node_baseline import NodeBaseline
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
+from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -243,6 +244,7 @@ class Session(SessionPhases):
             self._clock,
             desk,
             peers.reserved,
+            peers.places or HomeOnly(),
         )
         self._toolbox = peers.toolbox
         self._dossier_pass = peers.dossier_pass

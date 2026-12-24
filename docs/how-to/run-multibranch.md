@@ -703,6 +703,108 @@ server arguments and environment variables: one that fits where no patch and no 
   that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
   and a file of another session's directory that the launch of a replayed Recipe KB champion names.
 
+## A session on several nodes
+
+A session allocates no node. Whoever starts it may start the session's container on other nodes too, with the
+session's directory at the path it has at home, and name those nodes in a file. The branch of an
+`--autonomous-agent` may then run on one of them, on that node's cards, where the agent measures inside its lease.
+Every test the session runs itself (the baseline, every gate and integration test, FINAL) stays on the cards of the
+node the session runs on, and so do a specialist's branch and the mapping branch.
+
+```bash
+export HYPERLOOM_NODES=/runs/nodes.json
+hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-branches 3
+```
+
+```json
+{"nodes": [
+  {"name": "node-b", "cards": [0, 1, 2, 3], "launch": ["ssh", "node-b", "docker", "exec", "-i", "session"]}
+]}
+```
+
+- **`name`** is the name the node answers to: `NODE_NAME` in that container's environment when it is set, else the
+  container's hostname. A container's hostname is its own unless it was started with the host's, so set `NODE_NAME`
+  when you start the container there. The session's records name the node by it, and a node that answers to another
+  name is left out.
+- **`cards`** are numbered as that node numbers them. A node may be given with some of its cards only.
+- **`launch`** is a list of words that runs a command in the session's container on that node. It is run as it is,
+  with `bash -s` added and no shell on this machine reading it, and it must pass its standard input on: a command
+  and its environment reach the node that way. The line is opened again for every command, several times a minute
+  while a branch runs there, so let an `ssh` share a connection that is open already (`ControlMaster` in the
+  account's `ssh` configuration) where signing in is slow or counted.
+- **The container names its image itself:** when `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`
+  name the session's image at home, start the node's container with both as well. Without them a node is identified
+  by its software stack, which is never the image named at home, and it is left out.
+- **A credential that can be told for one stays at home:** a variable with a credential's name (`HF_TOKEN`,
+  `ANTHROPIC_API_KEY`), or whose value reads as one (a URL with a password in it, as a proxy's address may be, a
+  key of a known form, a JSON document with a `password`), is named to the node and its value is not sent. The node's
+  container must hold it in its own environment, given by whoever starts the container there; a command that names one
+  the node lacks is refused there, with the missing names. Any other value is sent, and so is the text of a command:
+  give a command its credentials in variables named as such.
+  `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not withhold a credential on a node: a command there has what the
+  node's container was given.
+- **The line's own program is started without those variables too.** Some programs hand their environment on to
+  what they start on the node (a scheduler's step does, unless it is told otherwise), so the first word of
+  `launch` is started with this machine's environment less every such variable, whatever the line is. One is
+  kept without being named: `SSH_AUTH_SOCK`, the path of the socket an `ssh` asks its agent through.
+- **`client_env`**, which a node need not have, names what else that program itself needs of those variables, as
+  a list: `"client_env": ["AWS_PROFILE"]` for a cloud's client that signs in by a named profile. A variable named
+  there is the program's, and goes where the program takes it. A node whose line cannot sign in for want of such
+  a variable fails its proof when the session starts, with the program's own words, and is left out.
+- **An agent on another node runs unconfined in the node's container.** The bubblewrap sandbox an agent has at home
+  is not made there, so the container is what separates it from the node, and from the other branches placed in it.
+  The session says so as it starts, and `agent_isolation` in `MB-manifest.json` and `MB-report.json` lists the nodes.
+- **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
+  container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
+  and the agent's CLI are found where a command at home finds them. The node's container must have them at the
+  same paths, which it has when it is what the home's is: the same image and the same install.
+- **The home node** is not in the file: its cards are the session's own.
+- **Where an agent's branch is placed:** on another node first, while that node has the lease's cards free (a lease
+  is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
+  waits. With the file above, at `--tp 1` both engine branches go to `node-b`; at `--tp 4` the first goes to
+  `node-b`, and the second runs at home when home has eight cards, or waits.
+- **A branch on another node keeps its home and its caches on that node,** in a directory of its own below `/tmp`
+  in that node's container and not in the session's directory: what its commands compile there (a framework's
+  kernels, a compiled model) is thousands of files and no part of the session's record. They go with the
+  container, and the container's `/tmp` needs room for them, which a small one or one kept in memory has not. The
+  branch's logs and the agent's transcripts stay in the session's directory.
+- **Each node is proved once,** when the session starts, before a branch is placed on it, and before that what an
+  earlier run of the session left running on the node is ended. The proof: the node answers to its name, runs
+  commands as the session's account, runs the session's image, sees the session's directory with what the session
+  just wrote there, was given at least `--tp` cards, has no process on them, and those cards are of the kind of the session's
+  own and read as the session declares them. It also holds each credential the session names, and `HF_TOKEN` when
+  this environment holds it for a measured server; it can read the model where that is a path, and what the gate's
+  client reads (the staged tools, a dataset's prompts, an AgentX round's trace corpus, the packages its command runs
+  with); it has the programs a branch's commands run by name, the session's `python3` and the agent's CLI, at the
+  paths this machine's `PATH` finds them; and its clock is within 30 s of the home's. A node with a problem is left
+  out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which also says what each node was asked
+  (`asked`) and what none was (`not_asked`: paths the session names that are not there at home). With no node that
+  passes, the log says so once and every branch runs at home.
+- **A branch is stopped on its node too:** what it runs there is ended with every process that started, by SIGTERM and
+  then SIGKILL, and the node is asked whether anything is left. An end the node does not confirm is a failed step of
+  that stop. The session asks once more as it stops, and one still not confirmed is named among the `failures` of the
+  report's `stop`: the stop was not clean, and the command exits 1. What an agent leaves by killing every `python3` on
+  its node, the program that holds its own commands with them, may escape that and is left to the container.
+- **A node that stops answering** takes no further branch until the session is started or resumed again: one that
+  answers no call for ten minutes, one on which a branch's processes could not be confirmed ended, or one where an
+  agent's install or launch failed. A branch that runs there goes on through a shorter silence; one whose node was
+  silent for ten minutes is given up, and stopped as above.
+- **`hyperloom run --resume` reads the file again,** so it names the nodes it has. Give it the nodes of the run before
+  it: what a killed run left on a node is ended there as the resume starts. A branch left on a node the resume is not
+  given is not known to have ended, which the report says as above. Without the variable a resume runs on one node.
+- **What a node needs and the session does not prove:** its own way out to the LLM gateway and, unless the image
+  has them, to the package index; and the ports of a branch's block free, since a branch's ports are the session's
+  numbering (`--agent-port`), used on the node it runs on.
+- **Not after an enablement that installed into the environment:** give no other nodes to a session whose
+  environment `hyperloom enablement` installed into. The proof compares the image as it was built, so what the
+  enablement installed at home afterwards is not on the node, and nothing refuses such a session.
+- **The session's directory must be this account's alone** (mode 700, on it or on a directory above it): a node
+  executes scripts the session writes there.
+- **Three refusals, before any node is asked,** in this order: the file cannot be read as a nodes file; the
+  session's tests run elsewhere than on this machine's cards; another account can reach the session's directory.
+  Each ends the command at its start, a `--resume` too, before PRELUDE measures anything, with
+  `hyperloom: cannot run a session, <why>` on standard error and exit code 1.
+
 ## Resuming a stopped session
 
 `hyperloom run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,

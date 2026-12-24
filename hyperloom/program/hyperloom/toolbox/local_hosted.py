@@ -89,6 +89,7 @@ from hyperloom.sandbox.socket import SandboxDenied
 from hyperloom.sandbox.templates import LocalTemplate
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom.toolbox.branch_leases import BranchLeases, CardDrain
@@ -107,7 +108,7 @@ from hyperloom.toolbox.leased_toolbox import (
     session_tools,
     started_backend,
 )
-from hyperloom.toolbox.node_cards import HOME, NodeCards
+from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_leases import NodeLeases
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.resume_guard import MeasuredOn
