@@ -23,11 +23,13 @@ from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.tests._agentx_point import agentx_base, agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.launch.tests._frozen_base import freeze_base
+from hyperloom.specialist import gate_client
 from hyperloom.specialist.gate_client import AgentxGateClient, FixedGateClient, read_gate_client
 from hyperloom_common.checkout import import_roots
 from inference_suite import inferencex_root
 from inference_suite.cli import read_config
 from inference_suite.contracts import Lifecycle, LifecycleMode, WorkloadKind
+from inference_suite.contracts.config import PromptDataset
 
 MODEL = "Qwen/Qwen3-14B-FP8"
 
@@ -203,3 +205,53 @@ def test_an_agentx_client_is_refused_when_the_session_froze_no_base_or_staged_no
         read_gate_client(canonical, canonical.parent.parent, 4800)
     with pytest.raises(SuiteRoundRefused, match="froze no base launch"):
         read_gate_client(canonical, tmp_path, 4800)
+
+
+def test_a_fixed_client_says_the_paths_its_command_reads(tmp_path: Path, tool_cache: Path) -> None:
+    """A branch placed on another node runs the command there, so the node must show what it reads."""
+    client = _read(_canonical(tmp_path, ISL="128", OSL="128", CONC="4", NUM_PROMPTS="40", NUM_WARMUPS="0"))
+    prompts = replace(client, workload=replace(client.workload, dataset=PromptDataset("/data/prompts.jsonl")))
+
+    assert client.reads() == (("the staged tools the gate's client runs from", str(inferencex_root(tool_cache))),)
+    assert prompts.reads() == (*client.reads(), ("the prompts the gate's client sends", "/data/prompts.jsonl"))
+
+
+def test_an_agentx_client_says_the_corpus_the_tools_and_the_packages_its_command_reads(
+    tmp_path: Path, tool_cache: Path
+) -> None:
+    canonical, _ = _agentx_session(tmp_path, tool_cache)
+    client = read_gate_client(canonical, canonical.parent.parent, 4800)
+    assert isinstance(client, AgentxGateClient) and client.config.agentx is not None
+    packages = import_roots(Path(inference_suite.__file__).resolve().parent)
+
+    assert client.reads() == (
+        ("the trace corpus of the gate's AgentX round", client.config.agentx.dataset),
+        ("the staged tools the gate's round runs", str(tool_cache)),
+        *(("the packages the gate's round is run with", str(folder)) for folder in packages),
+    )
+
+
+def test_an_agentx_client_s_command_and_its_reads_name_every_folder_the_suite_imports_from(
+    tmp_path: Path, tool_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canonical, _ = _agentx_session(tmp_path, tool_cache)
+    client = read_gate_client(canonical, canonical.parent.parent, 4800)
+    assert isinstance(client, AgentxGateClient)
+    asked: list[Path] = []
+
+    def folders(package: Path) -> tuple[Path, ...]:
+        asked.append(package)
+        return (Path("/app/tools"), Path("/app/libs"))
+
+    monkeypatch.setattr(gate_client, "import_roots", folders)
+
+    words = shlex.split(client.stage(31110, tmp_path / "agent" / "mb-bench"))
+
+    # The suite's own folder and the one its imports are in: the command imports from both, and whoever must let
+    # the command read its packages is told both.
+    assert words[0] == "PYTHONPATH=" + os.pathsep.join(["/app/tools", "/app/libs"])
+    assert client.reads()[-2:] == (
+        ("the packages the gate's round is run with", "/app/tools"),
+        ("the packages the gate's round is run with", "/app/libs"),
+    )
+    assert set(asked) == {Path(inference_suite.__file__).resolve().parent}

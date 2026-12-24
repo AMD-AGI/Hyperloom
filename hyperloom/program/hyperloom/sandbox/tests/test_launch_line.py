@@ -4,6 +4,7 @@
 """A node's sandbox against launch lines that run on this host: one that starts from an empty environment, as a line
 that crosses to another machine does, and ones that never reach a node."""
 
+import json
 import base64
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.proctree import running
 from hyperloom.sandbox import launch_line
 from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import (
@@ -102,6 +104,21 @@ def test_a_background_command_returns_at_once_and_keeps_running(tmp_path):
 def test_a_command_past_its_time_limit_is_unavailable():
     with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
         _node().run("sleep 5", settings=RunSettings(timeout_sec=0.2))
+
+
+def test_a_line_past_its_time_limit_is_ended_with_every_process_its_client_started(tmp_path):
+    """A line is often a script that starts the client, or a client that starts a proxy: each would keep its
+    connection to the node, and a node that does not answer is asked again and again."""
+    started = tmp_path / "started"
+    line = ("bash", "-c", f"sleep 300 & echo $! > {started}; wait", "line")
+
+    with pytest.raises(SandboxUnavailable, match="ran past 1 s"):
+        _node(line).run("true", settings=RunSettings(timeout_sec=1.0))
+
+    child, until = int(started.read_text()), time.monotonic() + 10
+    while running(child) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert not running(child)
 
 
 def test_a_call_that_names_no_time_limit_has_one_all_the_same(tmp_path, monkeypatch):
@@ -384,6 +401,9 @@ UNNAMED = {
     "an environment file": f"SETTING=1\nAPI_KEY={FAKE}",
     "a private key": "-----BEGIN " + f"PRIVATE KEY-----\n{FAKE}\n-----END " + "PRIVATE KEY-----",
     "a document": f'{{"headers": {{"Authorization": "Bearer {FAKE}"}}}}',
+    "a document's password": f'{{"password": "{FAKE}"}}',
+    "a document's key, further down": f'[{{"store": {{"region": "here", "accessKey": "{FAKE}"}}}}]',
+    "a document's token, of several words": f'{{\n  "auth": {{"token": ["{FAKE}"]}},\n  "retries": 3\n}}',
     "a query": f"https://gateway.example/v1?api_key={FAKE}",
 }
 
@@ -425,6 +445,9 @@ PLAIN = (
     "mailto:user@host.example",
     "sha256:" + "0a" * 32,
     '{"max_tokens": 5, "eos_token": "</s>", "contact": "user@host.example"}',
+    '{"stop_token": ["<|eot_id|>", "[SEP]"], "image_token": "<image>", "pad_token": "!", "token": null}',
+    '{"eot_token": {"content": "<|eot_id|>", "lstrip": false}}',
+    '{"time_to_first_token": 0.2, "password": null, "api_key": "", "author": "a team", "key": "a name"}',
     "localhost,127.0.0.1,.example",
 )
 
@@ -443,6 +466,71 @@ def test_a_client_is_not_given_a_text_that_says_a_credential_and_keeps_its_paths
 
     assert client_environment({"SERVE_WITH": said, "PATH": path}) == {"PATH": path}
     assert not held_on_node("SERVE_WITH", said)
+
+
+@pytest.mark.parametrize("key", ["access_token", "auth_token", "bot_token", "refresh_token", "api_token", "stop_token"])
+def test_a_token_in_a_document_is_a_credential_unless_it_reads_as_a_tokenizer_s_own(key):
+    """The key alone cannot tell: a bot's token and a stop token are named alike."""
+    for value in (FAKE, [FAKE], ["</s>", FAKE], {"value": FAKE}, {"content": FAKE}, f"<s>{FAKE}"):
+        assert held_on_node("SETTING", json.dumps({"serving": {key: value}})), value
+    assert held_on_node("SETTING", '{"password": "<abc>"}'), "only a token is written so"
+    for value in (f"<Assertion><ID>{FAKE}</ID></Assertion>", f"<a {FAKE}>", f'["{FAKE}"]', f"[a [{FAKE}]]"):
+        assert held_on_node("SETTING", json.dumps({key: value})), "a document or a list in brackets is no mark"
+
+
+@pytest.mark.parametrize("key", ["auth", "passphrase", "signing_key", "basicAuth", "x-auth", "authorization_code"])
+def test_a_document_s_key_that_names_a_credential_as_a_variable_s_name_does_holds_it(key):
+    assert held_on_node("SETTING", json.dumps({"registry": {key: FAKE}}))
+    assert held_on_node("SETTING", json.dumps({key: {"user": "a team", "value": [FAKE]}}))
+
+
+#: What a model's directory says of it, in the forms its files write it, with the keys that read most like a credential's.
+MODEL_FILES = {
+    "config.json": {
+        "architectures": ["Qwen3ForCausalLM"],
+        "auto_map": {"AutoConfig": "configuration_x.XConfig", "AutoTokenizer": ["tokenization_x.XTokenizer", None]},
+        "bos_token_id": 151643,
+        "eos_token_id": [151645, 151643],
+        "decoder_start_token_id": None,
+        "image_token_index": 32000,
+        "head_dim": 128,
+        "key_dim": 64,
+        "num_key_value_heads": 8,
+        "attn_implementation": "eager",
+        "token_dropout": False,
+        "tokenizer_class": "Qwen2Tokenizer",
+        "torch_dtype": "bfloat16",
+        "quantization_config": {"quant_method": "fp8", "ignored_layers": ["lm_head"], "weight_block_size": [128, 128]},
+    },
+    "generation_config.json": {
+        "max_new_tokens": 512,
+        "suppress_tokens": [1, 2],
+        "forced_decoder_ids": [[1, 2]],
+        "watermarking_config": {"hashing_key": 15485863, "seeding_scheme": "lefthash"},
+        "cache_implementation": "static",
+        "stop_strings": ["Observation:"],
+    },
+    "tokenizer_config.json": {
+        "added_tokens_decoder": {"151643": {"content": "<|endoftext|>", "special": True}},
+        "additional_special_tokens": ["<|im_start|>", "<|im_end|>"],
+        "bos_token": {"__type": "AddedToken", "content": "<|begin_of_sentence|>", "lstrip": False},
+        "eos_token": "</s>",
+        "sep_token": "[SEP]",
+        "pad_token": "!",
+        "unk_token": None,
+        "chat_template": "{% for message in messages %}{{ message['content'] }}{% endfor %}",
+        "extra_special_tokens": {"image_token": "<|image_pad|>", "vision_bos_token": "<|vision_start|>"},
+        "model_input_names": ["input_ids", "token_type_ids"],
+        "special_tokens_map_file": "special_tokens_map.json",
+        "tokenizer_file": "tokenizer.json",
+    },
+    "a model's card": {"author": "a team", "co_authors": ["one", "another"], "authority": "a board", "key": "a name"},
+}
+
+
+@pytest.mark.parametrize("document", MODEL_FILES.values(), ids=MODEL_FILES)
+def test_what_a_model_s_files_say_crosses_as_it_is(document):
+    assert not held_on_node("SETTING", json.dumps(document))
 
 
 #: A line whose client hands its own environment on to what it starts on the node, as a scheduler's step does unless

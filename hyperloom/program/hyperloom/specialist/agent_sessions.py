@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.specialist.launch.launch_env import worktree_git_dirs
+from hyperloom.sandbox.socket import SandboxGone
+from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
@@ -62,11 +64,13 @@ from hyperloom.specialist.gate_client import GateClient
 from hyperloom.specialist.map_session import MapCalls, MapSession
 from hyperloom.specialist.model_sessions import ModelSessions, branch_place
 from hyperloom.specialist.remote_sandbox import (
+    RemoteAgentSandbox,
     claude_config_dir,
     forwarded_env,
 )
 from hyperloom.specialist.runtime import Session, SessionStart
 from hyperloom.specialist.worktree import WorktreeError
+from hyperloom.toolbox.node_leases import NodeBranchLease
 
 if TYPE_CHECKING:
     from hyperloom.toolbox.toolbox import RealToolbox
@@ -146,6 +150,67 @@ class LocalAgentSandboxes:
         if isinstance(isolation, BwrapIsolation):
             return claude_config_dir(place.workspace / SANDBOX_DIR)
         return Path(os.environ.get(CONFIG_ENV) or Path.home() / STATE_DIRNAME)
+
+
+@dataclass
+class NodeAgentSandboxes:
+    """The sandboxes of a session that was given other nodes. A branch whose lease holds another node's cards
+    (:class:`~hyperloom.toolbox.node_leases.NodeBranchLease`) runs in that node's container, which ``lines`` says how
+    to enter (:class:`~hyperloom.sandbox.launch_line.LaunchLineSandbox`), rooted in the branch's session directory,
+    which the node sees at the same path, and pinned to the lease's cards. Every other branch runs as ``home`` runs it.
+
+    The branches placed on one node share its handle (:meth:`handle`), so a node no call reaches for long is gone
+    for all of them, and ``on_gone`` is told so once, with the node and why. A handle holds nothing but the node's
+    name and its line: a run after a crash, which reads its lease from the lease file, is given its sandbox again,
+    as a lease this process did not grant is not refused here. ``client_env`` holds, for a node whose file names
+    some, the variables that node's line gives its own client
+    (:attr:`~hyperloom.sandbox.launch_line.LaunchLineSandbox.client_env`)."""
+
+    home: AgentSandboxes
+    lines: Mapping[str, tuple[str, ...]]
+    on_gone: Callable[[str, str], None] | None = None
+    client_env: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    _handles: dict[str, LaunchLineSandbox] = field(default_factory=dict, init=False)
+    _placed: set[Path] = field(default_factory=set, init=False)
+
+    def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
+        """Raises :class:`~hyperloom.sandbox.SandboxGone` when ``lease`` names a node this leg was not given."""
+
+        if not isinstance(lease, NodeBranchLease):
+            self._placed.discard(place.workspace)
+            return self.home.sandbox(branch, place, source, lease)
+        handle = self.handle(lease.node)
+        self._placed.add(place.workspace)
+        return RemoteAgentSandbox(
+            handle,
+            place.workspace / SANDBOX_DIR,
+            (source,),
+            len(lease.gpu_ids),
+            forwarded_env(os.environ),
+            node_cards=lease.gpu_ids,
+        )
+
+    def handle(self, node: str) -> LaunchLineSandbox:
+        """The one handle on ``node``'s container, made at its first use.
+
+        Raises:
+            SandboxGone: When this leg was not given ``node``.
+        """
+
+        if node not in self.lines:
+            raise SandboxGone(f"{node} is no node this session was given")
+        if node not in self._handles:
+            kept = self.client_env.get(node, ())
+            self._handles[node] = LaunchLineSandbox(node, self.lines[node], on_gone=self.on_gone, client_env=kept)
+        return self._handles[node]
+
+    def claude_config(self, place: BranchPlace) -> Path:
+        """Where the latest sandbox of ``place`` keeps its agent's transcripts: in the branch's session directory for
+        one on another node, else where ``home`` says."""
+
+        if place.workspace in self._placed:
+            return claude_config_dir(place.workspace / SANDBOX_DIR)
+        return self.home.claude_config(place)
 
 
 @dataclass
