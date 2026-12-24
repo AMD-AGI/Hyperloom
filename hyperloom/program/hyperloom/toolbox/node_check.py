@@ -10,7 +10,8 @@ cards: a node can be given with a card another process holds, or at another powe
 
 So each node is proved once, when the session starts (:func:`prove_node`), by one command run in its container: this
 module, by the interpreter the session itself runs on, which is at the same path there if the image is the same, with
-the import path the session was started with, since a node's line starts from the container's own environment. The
+the import path the session was started with and the name of its snapshot of an operator's tree, since a node's line
+starts from the container's own environment. The
 command answers on its standard output, in JSON, with what it read (:func:`facts`), and :func:`problems` holds the
 answer to the session's own:
 
@@ -59,6 +60,7 @@ from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ImagePinError, ImageSource, pin_session_image
+from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.sandbox.node import import_path, node_name
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
 from hyperloom_common.amd_smi import AmdSmiError
@@ -338,6 +340,14 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
     return found
 
 
+def _user_tree() -> dict[str, str]:
+    """The session's snapshot of the operator's tree, which lies in the session's directory and is part of what
+    identifies the software stack of a session that serves one; empty for any other session."""
+
+    tree = os.environ.get(USER_TREE_ENV, "")
+    return {USER_TREE_ENV: tree} if tree else {}
+
+
 def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
     """Ask the node behind ``sandbox`` for its :func:`facts` and hold them to this session's (:func:`problems`): the
     session runs on the image ``image_digest`` and as this process's account. Writes the request's probe file first;
@@ -348,7 +358,8 @@ def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> lis
     command = f"{shlex.quote(sys.executable)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
     asked = time.time()
     try:
-        done = sandbox.run(command, settings=RunSettings(envs=import_path(), timeout_sec=PROVE_SECONDS))
+        settings = RunSettings(envs={**import_path(), **_user_tree()}, timeout_sec=PROVE_SECONDS)
+        done = sandbox.run(command, settings=settings)
     except SandboxError as error:
         return [f"it was not reached: {error}"]
     answered = time.time()

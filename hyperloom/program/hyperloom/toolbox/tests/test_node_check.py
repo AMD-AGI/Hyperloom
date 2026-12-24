@@ -23,6 +23,7 @@ from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, ImagePinError, PinnedImage
 from hyperloom.measure.runner.hardware import SettingsCheck
 from hyperloom.measure.stack_identity import StackIdentity
+from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.sandbox.card_occupancy import CardReading, Holder
 from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.sandbox.node import node_name
@@ -513,6 +514,14 @@ def test_a_session_with_no_import_path_of_its_own_sends_the_node_none(tmp_path, 
     found = _proof(monkeypatch, request, body, line=own)
 
     assert found[0].endswith("import path: /of/the/node")
+
+
+def test_the_session_s_snapshot_of_an_operator_s_tree_is_named_to_the_node(tmp_path, monkeypatch):
+    """A session that serves the operator's tree and names no image is identified by its stack, the tree included."""
+    monkeypatch.setenv(USER_TREE_ENV, str(tmp_path / "session" / "tree"))
+    request, body = _request(tmp_path), 'echo "tree: $HYPERLOOM_USER_TREE" >&2; exit 1'
+
+    assert _proof(monkeypatch, request, body)[0].endswith(f"tree: {tmp_path / 'session' / 'tree'}")
 
 
 def test_with_no_image_named_the_software_stack_is_what_is_compared(tmp_path, monkeypatch):
