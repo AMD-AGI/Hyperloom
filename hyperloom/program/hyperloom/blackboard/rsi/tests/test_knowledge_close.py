@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.compile import LocalBlobStore
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import LearningKind

@@ -9,7 +9,8 @@ import dataclasses
 
 import pytest
 
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, ActiveImage
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.stack_identity import STACK_REF_PREFIX
 from hyperloom.enablement.tests.rig import base_launch
 from hyperloom.session.peers import PeersUnavailable

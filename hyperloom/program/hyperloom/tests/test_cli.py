@@ -34,6 +34,7 @@ from unittest.mock import Mock
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.engine_location import ENV_ENGINE_ROOT, agent_source
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
@@ -75,7 +76,7 @@ from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.cli import session as cli, options as cli_options, gpu_power_apply, run_defaults
-from hyperloom.inspector import cli as inspector_cli
+from hyperloom.inspector import server as inspector_server
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BaselineRecord
@@ -91,6 +92,9 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom.scheduling import review
 from hyperloom.session.layout import REVIEW_DIR, SessionLayout
+from hyperloom.specialist import component_agent
+from hyperloom.tests import agent_rig
+from hyperloom.tests.arbor_rig import CHECKOUT_FILES, install_arbor
 from hyperloom.scheduling import resumption
 from hyperloom.scheduling.resumption import (
     PersistedRun,
@@ -891,6 +895,43 @@ def test_an_agent_source_with_credentials_or_one_too_many_is_a_usage_error(extra
         _settings(*extra)
 
 
+def test_the_word_engine_asks_for_the_engine_this_tree_holds_and_is_kept_as_the_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The word stands for a path of this machine. The session keeps the word, so that it can be carried on from
+    another checkout; whoever takes the agent's checkout asks for the path then."""
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    install_arbor(monkeypatch)
+
+    settings = _settings("--max-branches", "2", "--autonomous-agent", "engine", "--autonomous-agent", "/agents/b")
+
+    assert settings.agents == ("engine", "/agents/b")
+    assert agent_source("engine") == str(engine)
+    assert agent_source("/agents/b") == "/agents/b"
+
+
+def test_the_word_engine_is_a_usage_error_where_the_install_declares_no_adapter_for_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An install made before the adapter was declared, or a checkout used without one, has none: the engine would be
+    onboarded by a model, as an agent nobody knows."""
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    monkeypatch.setattr(component_agent, "installed", lambda: ())
+
+    with pytest.raises(ValueError, match="--autonomous-agent engine: .* declares no adapter for it: install Hyperloom"):
+        _settings("--autonomous-agent", "engine")
+    assert _settings("--autonomous-agent", str(engine)).agents == (str(engine),), "a path is any agent's"
+
+
+def test_the_word_engine_with_no_engine_here_is_a_usage_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(tmp_path / "nothing"))
+
+    with pytest.raises(ValueError, match="--autonomous-agent engine: .* is not the engine's checkout"):
+        _settings("--autonomous-agent", "engine")
+
+
 @pytest.mark.parametrize("source", ["ssh://git@github.com/acme/agent.git", "git@github.com:acme/agent.git@v1"])
 def test_an_agent_source_whose_user_is_an_ssh_login_is_accepted(source: str) -> None:
     assert _settings("--autonomous-agent", source).agents == (source,)
@@ -1137,7 +1178,7 @@ def test_inspect_serves_the_session_below_the_directory_given_with_no_environmen
     session.mkdir(parents=True)
     SessionLayout(session).manifest.write_text("{}")
     served: list[tuple[Path, object]] = []
-    monkeypatch.setattr(inspector_cli, "serve", lambda session_dir, options: served.append((session_dir, options)))
+    monkeypatch.setattr(inspector_server, "serve", lambda session_dir, options: served.append((session_dir, options)))
     for name in list(os.environ):
         monkeypatch.delenv(name)
 
@@ -3248,7 +3289,7 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     def no_defaults(*_: object) -> NoReturn:
         raise AssertionError("a resume takes every workload value from its manifest")
 
-    monkeypatch.setattr(cli_options, "fill_run_defaults", no_defaults)
+    monkeypatch.setattr(run_defaults, "fill_run_defaults", no_defaults)
 
     before = time.time()
     assert cli.main(["run", "--resume", str(layout.root), "-v"]) == 0
@@ -3257,6 +3298,48 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     assert not any(workspace.iterdir())
     [deadline] = RESUMED_TO
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
+
+
+@pytest.mark.parametrize(
+    ("engine_here", "adapted", "error"),
+    [
+        (True, False, "--autonomous-agent engine: .* declares no adapter for it: install Hyperloom again"),
+        (False, True, "--autonomous-agent engine: .* is not the engine's checkout"),
+    ],
+    ids=["no adapter", "no engine"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_of_a_session_with_an_engine_branch_is_refused_where_the_engine_cannot_run(
+    engine_here: bool,
+    adapted: bool,
+    error: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The session keeps the word, so the machine and the install that resume it are asked, before anything runs."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    engine = agent_rig._write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine if engine_here else tmp_path / "nothing"))
+    monkeypatch.setattr(component_agent, "installed", lambda: ())
+    if adapted:
+        install_arbor(monkeypatch)
+    layout = _ended_before_final(tmp_path / "session")
+    held = replace(_settings(), agents=("engine",))
+    _manifest(layout, settings=encode(held))
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root)])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert re.search(error, capsys.readouterr().err)
+    assert agent_cli == [] and _tree(layout.root) == before
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+    install_arbor(monkeypatch)
+    assert cli.main(["run", "--resume", str(layout.root)]) == 0, "resumed where the engine can run"
+    assert agent_cli == [held]
 
 
 @pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"]], ids=["run --resume", "final-only"])

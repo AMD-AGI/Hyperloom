@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
+import errno
 import json
 import time
 from dataclasses import replace
@@ -15,7 +16,7 @@ from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge
-from hyperloom.specialist import dossier_pass, worktree as worktree_module
+from hyperloom.specialist import component_agent, dossier_pass, worktree as worktree_module
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_onboarding import PROFILE_FILE
 from hyperloom.specialist.component_agent import DOSSIER_PASS, MAPPED, ResolvedLaunch
@@ -33,6 +34,7 @@ from hyperloom.tests.agent_rig import (
     DOSSIER_DIR,
     ENTRY_POINT,
     ROOT,
+    SET_MAP,
     SHIPPED,
     LocalProcess,
     LocalSandbox,
@@ -42,12 +44,14 @@ from hyperloom.tests.agent_rig import (
     _write,
     install_stand_in,
     launch_of,
+    stand_in_agent,
 )
 
 #: The stand-in agent's entry point, run as a dossier pass: what it does is fake-dossier.json's ``do``. ``mapped``
 #: writes a dossier, the map and exits 0 with ``mapped``; ``nomap`` writes the dossier and ends with ``deadline``;
 #: ``hang`` writes the dossier and waits to be stopped; ``crash`` dies with exit 1; ``refuse`` refuses its config
-#: (exit 2). Every run keeps the config it was given in seen-config.json.
+#: (exit 2). ``set`` and ``set-hang`` are ``nomap`` and ``hang`` of a run that set its map and has not started it.
+#: Every run keeps the config it was given in seen-config.json.
 FAKE_DOSSIER = """
 import json, pathlib, sys, time
 config = json.loads(pathlib.Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
@@ -69,14 +73,16 @@ if do == "refuse":
 if do == "crash":
     print("Traceback: the profiler died", flush=True)
     sys.exit(1)
+directions = [{"id": "m-attn", "kind": "increment", "title": "Attention", "status": "open"}]
+if do in ("set", "set-hang"):
+    (session / "map-set.json").write_text(json.dumps({"directions": directions}))
 dossier = (session if fake.get("in_session") else pathlib.Path(".")) / "docs/dossier/qwen3-8b-1k1k-c64"
 dossier.mkdir(parents=True, exist_ok=True)
 (dossier / "README.md").write_text("# Qwen3-8B 1k/1k C64\\n")
-if do == "hang":
+if do in ("hang", "set-hang"):
     time.sleep(600)
-if do == "nomap":
+if do in ("nomap", "set"):
     leave("deadline")
-directions = [{"id": "m-attn", "kind": "increment", "title": "Attention", "status": "open"}]
 (session / "directions.json").write_text(json.dumps({"directions": directions}))
 leave("mapped")
 """
@@ -254,6 +260,37 @@ async def test_a_pass_that_sets_no_map_says_why_keeps_its_dossier_and_gives_the_
     assert outcome.map is None and outcome.reason.startswith(said)
     assert (outcome.dossier is not None) == wrote
     assert toolbox.released == ["L1"]
+
+
+async def test_a_pass_whose_set_map_cannot_be_written_says_so_and_gives_the_cards_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_session: Path) -> Path | None:
+        raise OSError(errno.ENOSPC, "no space left")
+
+    agent = replace(stand_in_agent(), set_map=full_disk)
+    monkeypatch.setattr(component_agent, "installed", lambda: (agent,))
+
+    outcome, toolbox, _, _ = await _pass(tmp_path, "set")
+
+    assert outcome.map is None and outcome.dossier is not None
+    assert outcome.reason == f"the map it set could not be kept: [Errno {errno.ENOSPC}] no space left"
+    assert toolbox.released == ["L1"]
+
+
+@pytest.mark.parametrize("do", ["set", "set-hang"])
+async def test_a_pass_that_set_its_map_and_ended_or_was_stopped_before_starting_it_gives_that_map(
+    tmp_path: Path, do: str
+) -> None:
+    """The agent's map becomes its map file's only at a later step of its run; a pass whose time ends before that
+    step has made its map, and its adapter says where it is."""
+    outcome, toolbox, checkout, _ = await _pass(tmp_path, do, seconds=0.6)
+
+    waiting = checkout / DOSSIER_PASS.session_dir / SET_MAP
+    how = "was stopped at its deadline" if do == "set-hang" else "ended"
+    assert (outcome.map, outcome.reason) == (waiting, f"{MAPPED}: the map it set had not started when it {how}")
+    assert [entry["id"] for entry in json.loads(waiting.read_text())["directions"]] == ["m-attn"]
+    assert outcome.dossier is not None and toolbox.released == ["L1"]
 
 
 async def test_a_source_no_adapter_recognises_or_no_cards_to_lease_runs_no_pass(tmp_path: Path) -> None:

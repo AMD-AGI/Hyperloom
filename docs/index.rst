@@ -28,6 +28,7 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
     * :doc:`Run a Hyperloom session </how-to/run-multibranch>`
     * :doc:`Optimize your own workload </how-to/optimize-custom-workload>`
     * :doc:`Quantize a model with AMD Quark </how-to/quantization-quark>`
+    * :doc:`Run a session with an engine branch </how-to/engine-branch>`
     * :doc:`Review the agent map before the agent branches open </how-to/multibranch-review-gate>`
     * :doc:`Run a session on a framework built from its checkout </how-to/framework-from-checkout>`
     * :doc:`Connect WorkBuddy or CodeBuddy over MCP </how-to/mcp-clients>`

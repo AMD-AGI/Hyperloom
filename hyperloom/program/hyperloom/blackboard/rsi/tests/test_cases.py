@@ -17,7 +17,7 @@ import pytest
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot, RegressionCase, TestRecord
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.blackboard.rsi.cases import (

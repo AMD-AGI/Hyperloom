@@ -51,6 +51,8 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   and no console script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
   help and usage, the prefix of its messages and the `component` tag of its judge and patch resolver LLM calls all
   say `hyperloom`. Each command hands its command line over as given.
+- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine, an optimizer with a loop
+  of its own, which is a checkout of its own; see [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 
@@ -297,7 +299,8 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
-- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
+- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
+  the engine's checkout; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
   `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
@@ -316,10 +319,10 @@ value but `on`, `off` or empty is refused when the toolbox is built.
   on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
   `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
   (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
-  A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
-  beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
-  none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
-  no agent to act on.
+  A component agent is a source whose checkout an adapter recognises. An adapter is declared under the entry-point
+  group `hyperloom_multibranch.component_agents`, by Hyperloom or by a package installed beside it; Hyperloom
+  declares one, for the engine (see [Run a session with an engine branch](engine-branch.md)). A source no adapter
+  recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Running without a Recipe KB](../reference/integrate-kb.md#running-without-a-recipe-kb)); `run --resume`
   and `final-only` take it too, each leg its own, and `conc-sweep` accepts it, reading no Recipe KB either way.
@@ -702,7 +705,8 @@ server arguments and environment variables: one that fits where no patch and no 
 ## Resuming a stopped session
 
 `hyperloom run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
-lost machine) with EXPLORE, FINAL and CLOSE, on the settings its manifest holds. It runs no PRELUDE. The baseline,
+lost machine) from where it stood, on the settings its manifest holds: with EXPLORE, FINAL and CLOSE, or with FINAL
+and CLOSE alone when its EXPLORE had ended and its FINAL was cut. It runs no PRELUDE. The baseline,
 the profile and the root commit are the ones the first PRELUDE recorded.
 
 - **What it continues:** the earlier run's unfinished tests are withdrawn and the branches it left open are stopped.
@@ -726,13 +730,18 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
   it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
-  `--max-gpu-hours` nor `--max-llm-usd`.
+  `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
+  a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended.
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
   test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
   for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
-  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. A session whose EXPLORE had ended and whose
+  FINAL was cut gets no such WARNING, whatever time it has left: its resume enters at FINAL, which the deadline does
+  not cut, and the log says that the run goes on with FINAL alone. Hours added to such a resume buy it nothing, and a
+  WARNING says that it uses none of them. Otherwise the resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Knowledge steps:** a CLOSE of a session whose search tree the RSI archive already holds runs none of the knowledge
   steps: no RSI archive. Each is reported `skipped` with the reason
@@ -755,7 +764,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was to stop once its map was made, or already
-  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL,
+  unless its EXPLORE had ended and its FINAL was cut: that session is taken up at FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
   `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings` is given beside `--resume`,

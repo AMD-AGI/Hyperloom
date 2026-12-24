@@ -115,8 +115,8 @@ root or already chose in FINAL, and with exit code 3, having written nothing in 
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
-``--launch-info-file``, ``--degraded-kb``, ``--apply-gpu-power-settings`` and ``--extend-hours N``: no PRELUDE, new
-branches on the integration head,
+``--launch-info-file``, ``--degraded-kb``, ``--apply-gpu-power-settings`` and ``--extend-hours N``: no PRELUDE, and new
+branches on the integration head, or FINAL alone when its EXPLORE had ended and its FINAL was cut;
 the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
@@ -150,6 +150,7 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.cli.agent_options import refuse_missing_engine
 from hyperloom.cli.options import (
     CONC_SWEEP_COMMAND,
     ENABLEMENT_COMMAND,
@@ -570,7 +571,11 @@ _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    return execute(parser, parser.parse_args(argv))
+
+
+def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Run the parsed command, using the originating parser to report invalid settings."""
     if args.command in _OTHER_COMMANDS:
         return _OTHER_COMMANDS[args.command](args, parser)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
@@ -589,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
             refuse_options_beside_resume(args)
             persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
+            refuse_missing_engine(settings.agents)
         else:
             settings = settings_from(args)
         require_session_environment(settings, os.environ)
@@ -631,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "ReadySession",
+    "execute",
     "final_only",
     "main",
     "ready_session",

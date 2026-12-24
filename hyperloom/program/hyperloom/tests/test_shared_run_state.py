@@ -65,7 +65,7 @@ def test_the_manifest_a_later_leg_finishes_the_session_from_is_the_group_s(
     shared: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tmp_path = shared
-    monkeypatch.setattr(cli_options, "machine_parallel_tests", lambda _tp: 1)
+    monkeypatch.setattr("hyperloom.session.local_peers.machine_parallel_tests", lambda _tp: 1)
     settings = cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]))
     manifest = SessionManifest(
         code_version=code_version(),

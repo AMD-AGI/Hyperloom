@@ -35,9 +35,10 @@ import secrets
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import BinaryIO
 
@@ -48,14 +49,6 @@ SHARED_FILE_MODE = 0o664
 #: The umask of a child process that creates entries in a shared tree (git, shells, installers).
 SHARED_CHILD_UMASK = 0o002
 
-_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-#: How each directory of a path is opened on the way (:func:`open_directory`): only to name what is below it, which
-#: needs no read permission (a home directory may be ``0711``), and never through a link.
-_WAY = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-#: How a link on the way is opened to check whose it is and read it (:meth:`_Walk.follow`).
-_LINK = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
-_NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-_APPEND = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC
 _PROBE_PREFIX = ".hl-writable-"
 #: What a new file is made with, before ``fchmod`` gives it its mode: the umask never decides it.
 _OWNER_ONLY = 0o600
@@ -71,6 +64,30 @@ _OPEN_TO_OTHERS = stat.S_IWGRP | stat.S_IWOTH
 _NO_LINKS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
 #: What the kernel writes its reports under /proc in.
 _PROC_ENCODING = "ascii"
+
+
+@dataclass(frozen=True)
+class _OpenFlags:
+    directory: int
+    way: int
+    link: int
+    new_file: int
+    append: int
+
+
+@cache
+def _flags() -> _OpenFlags:
+    """Require Linux descriptor semantics at first use, even when only reading a directory."""
+    if not hasattr(os, "O_PATH"):
+        raise NotImplementedError("Shared storage requires Linux O_PATH and directory descriptors")
+    mandatory = os.O_NOFOLLOW | os.O_CLOEXEC
+    return _OpenFlags(
+        directory=os.O_RDONLY | os.O_DIRECTORY | mandatory,
+        way=os.O_PATH | os.O_DIRECTORY | mandatory,
+        link=os.O_PATH | mandatory,
+        new_file=os.O_WRONLY | os.O_CREAT | os.O_EXCL | mandatory,
+        append=os.O_WRONLY | os.O_APPEND | mandatory,
+    )
 
 
 def open_directory(path: Path, *, make: int | None = None) -> int:
@@ -121,7 +138,7 @@ def _walk_to(path: Path, *, make: int | None, stop_at_missing: bool = False) -> 
     """The walk of :func:`open_directory` to ``path``, done: its :attr:`_Walk.descriptor` is the caller's to close.
     With ``stop_at_missing`` it ends at the nearest directory of ``path`` that exists."""
     parts = list(Path(os.path.abspath(path)).parts[1:])
-    walk = _Walk(os.open("/", _WAY))
+    walk = _Walk(os.open("/", _flags().way))
     try:
         while parts:
             walk.arrive(len(parts))
@@ -248,7 +265,7 @@ class _Walk:
         Raises:
             OSError: ``ELOOP`` for another account's link past such a directory, or after too many links.
         """
-        link = os.open(name, _LINK, dir_fd=self.descriptor)
+        link = os.open(name, _flags().link, dir_fd=self.descriptor)
         try:
             owner = os.fstat(link).st_uid
             if self.shared and not _trusted(owner):
@@ -279,10 +296,10 @@ class _Walk:
         self._move(name, self.here.parent if name == ".." else self.here / name, self.descriptor)  # ELOOP if changed
 
     def _move(self, name: str, here: Path, directory: int | None = None) -> None:
-        """Hold the directory ``name`` of ``directory`` (``here``) instead, opened as the way is (:data:`_WAY`): it is
+        """Hold the directory ``name`` of ``directory`` (``here``) instead, opened with ``O_PATH``: it is
         the walk's from the open on, whatever closing the last one does."""
         left = self.descriptor
-        self.descriptor = os.open(name, _WAY, dir_fd=directory)
+        self.descriptor = os.open(name, _flags().way, dir_fd=directory)
         self.here = here
         os.close(left)
 
@@ -290,7 +307,7 @@ class _Walk:
 def read_directory(descriptor: int) -> int:
     """The directory open as ``descriptor`` (:func:`open_directory`) opened again for reading: to list it or flush it.
     The caller closes it."""
-    return os.open(".", _DIRECTORY, dir_fd=descriptor)
+    return os.open(".", _flags().directory, dir_fd=descriptor)
 
 
 def _make_directory(parent: int, name: str, mode: int, made: Path, *, widen: bool) -> bool:
@@ -310,7 +327,7 @@ def _make_directory(parent: int, name: str, mode: int, made: Path, *, widen: boo
 def _share(parent: int, name: str, mode: int, directory: Path) -> None:
     """Give the directory ``name`` of ``parent`` (``directory``), opened without following a link, its ``mode``;
     logged when it does not keep setgid."""
-    descriptor = os.open(name, _DIRECTORY, dir_fd=parent)
+    descriptor = os.open(name, _flags().directory, dir_fd=parent)
     try:
         os.fchmod(descriptor, mode)
         setgid_kept = os.fstat(descriptor).st_mode & stat.S_ISGID
@@ -348,7 +365,7 @@ def share_new_directory(directory: Path) -> None:
         if widen:
             _share(parent, name, SHARED_DIR_MODE, directory)
         else:
-            os.close(os.open(name, _DIRECTORY, dir_fd=parent))  # a link at its name is refused (ELOOP)
+            os.close(os.open(name, _flags().directory, dir_fd=parent))  # a link at its name is refused (ELOOP)
 
 
 @contextmanager
@@ -376,7 +393,7 @@ def _new_temporary(directory: int, name: str, mode: int, flags: int = 0) -> tupl
         temporary = f".{name}.{secrets.token_hex(6)}{_TEMPORARY_SUFFIX}"
         try:
             descriptor = os.open(
-                temporary, _NEW_FILE | flags, _OWNER_ONLY, dir_fd=directory
+                temporary, _flags().new_file | flags, _OWNER_ONLY, dir_fd=directory
             )  # the umask never decides it
         except FileExistsError:
             continue
@@ -397,7 +414,7 @@ def create_shared_file(path: Path) -> None:
     with shared_parent(path) as (directory, name, widen):
         try:
             descriptor = os.open(
-                name, _NEW_FILE, _OWNER_ONLY, dir_fd=directory
+                name, _flags().new_file, _OWNER_ONLY, dir_fd=directory
             )  # the umask never decides it: fchmod below
         except FileExistsError:
             descriptor = None
@@ -539,7 +556,7 @@ def open_shared_append(path: Path, *, mode: int = SHARED_FILE_MODE, make_parents
     with shared_parent(path) as (directory, name, widen):
         for _ in range(_TEMPORARY_TRIES):
             try:
-                return os.open(name, _APPEND, dir_fd=directory)
+                return os.open(name, _flags().append, dir_fd=directory)
             except FileNotFoundError:
                 pass
             try:
@@ -592,7 +609,7 @@ def publish_shared_bytes(path: Path, data: bytes, *, mode: int, exact_mode: bool
 
 
 def _create_in_place(directory: int, name: str, mode: int) -> int:
-    descriptor = os.open(name, _NEW_FILE | os.O_APPEND, _OWNER_ONLY, dir_fd=directory)
+    descriptor = os.open(name, _flags().new_file | os.O_APPEND, _OWNER_ONLY, dir_fd=directory)
     try:
         os.fchmod(descriptor, mode)
     except BaseException:
@@ -627,6 +644,49 @@ def copy_shared_file(source: Path, path: Path, *, mode: int = SHARED_FILE_MODE) 
     rename it over ``path`` (:func:`replace_shared_file`), without holding the content in memory."""
     with replace_shared_file(path, mode=mode) as handle, open(source, "rb") as content:
         shutil.copyfileobj(content, handle)
+
+
+def copy_shared_tree(tree: Path, target: Path, *, skipped: Collection[str] = ()) -> None:
+    """Copy what the directory ``tree`` holds into the directory ``target``, made when it is missing, but the entries
+    named in ``skipped``: each directory by :func:`make_shared_dirs`, each file by :func:`copy_shared_file` with its mode
+    plus group write. A link in ``tree`` is copied as the link, one to nothing too, so that nothing outside ``tree`` is
+    copied.
+
+    Raises:
+        OSError: What could not be read or written, ``shutil.SpecialFileError`` for an entry that is no file, directory
+            or link. What was copied by then stays.
+    """
+    make_shared_dirs(target)
+    # Not following links, the walk lists a link to a directory among the directories, and does not go into it.
+    for directory, subdirectories, files in os.walk(tree, onerror=_raise):
+        subdirectories[:] = [name for name in subdirectories if name not in skipped]
+        for name in (*subdirectories, *(name for name in files if name not in skipped)):
+            _copy_entry(Path(directory) / name, target / Path(directory).relative_to(tree) / name)
+
+
+def _copy_entry(source: Path, target: Path) -> None:
+    """Copy the entry ``source`` of a tree to ``target``, a directory as a new empty one."""
+    mode = os.lstat(source).st_mode
+    if stat.S_ISDIR(mode):
+        make_shared_dirs(target)
+    elif stat.S_ISLNK(mode):
+        _copy_link(source, target)
+    elif stat.S_ISREG(mode):
+        copy_shared_file(source, target, mode=mode & 0o777 | stat.S_IWGRP)
+    else:
+        raise shutil.SpecialFileError(f"{source} is not a file, directory or link")
+
+
+def _copy_link(source: Path, target: Path) -> None:
+    """Make a link to what ``source`` links to at ``target``, replacing what is there by rename."""
+    with shared_parent(target) as (directory, name, _shared):
+        made = f".{name}.{os.getpid()}.link"
+        os.symlink(os.readlink(source), made, dir_fd=directory)
+        os.replace(made, name, src_dir_fd=directory, dst_dir_fd=directory)
+
+
+def _raise(error: OSError) -> None:
+    raise error
 
 
 def write_shared_text(path: Path, text: str, *, mode: int = SHARED_FILE_MODE) -> None:
@@ -685,6 +745,7 @@ __all__ = [
     "Flush",
     "child_umask",
     "copy_shared_file",
+    "copy_shared_tree",
     "create_shared_file",
     "current_umask",
     "directory_is_shared",

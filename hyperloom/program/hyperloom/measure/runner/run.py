@@ -56,7 +56,7 @@ from hyperloom.measure.phases import (
     PhaseRecorder,
     manifest_document,
 )
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR
 from hyperloom.measure.jit.native.config import store_from_environment
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.jit.native.needs import TREE_ROOT

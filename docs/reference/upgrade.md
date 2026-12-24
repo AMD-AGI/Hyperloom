@@ -422,6 +422,33 @@ hyperloom.common.outside_facts.rule_pack.RulePackError: rule pack PATH: has no e
 Copy the entry from the shipped pack, `hyperloom/common/outside_facts/packs/default.yaml`, into yours, or start again
 from the shipped pack.
 
+### Required: uninstall an adapter package for the engine
+
+If an adapter package for the engine is installed beside Hyperloom, uninstall it. Hyperloom now declares the
+engine's adapter itself, under the entry-point group `hyperloom_multibranch.component_agents`, and with two adapters
+for one agent the one that runs is whichever sorts first by its name, not the newer. An installation with no such
+package has nothing to do.
+
+### Required: a session given an Arbor checkout waits for a review of its map
+
+This concerns a session started with `--autonomous-agent` and the path or URL of a checkout of the engine,
+[Arbor](https://arxiv.org/abs/2606.12563), without an adapter package installed. 1.3.0 had a model onboard it, and its
+branch started by itself. Hyperloom now recognises the checkout and runs it through its own adapter, so the session
+first makes a map of directions and then waits for a person to approve it, also with a single agent. When
+nobody decides, EXPLORE ends with no change of the engine's. Do one of two things:
+
+* Pass `--no-review-gate`, for a session nobody watches. With one engine branch the engine then starts at once, as
+  before; with two or more the session still makes one map first and splits it among them, and nobody is asked.
+* Decide on the review: `hyperloom review --session SESSION_DIR show`, then `approve` or `reject` (see
+  [Review the agent map](../how-to/multibranch-review-gate.md)).
+
+A checkout of Hyperloom used without an install declares no adapter: there a model onboards the engine as before.
+
+### Required: an agent in a folder named `engine` is given as `./engine`
+
+After `--autonomous-agent` the word `engine` now stands for the engine. An agent of your own in a folder of that name in
+the working directory, which `--autonomous-agent engine` started before, is given as `--autonomous-agent ./engine`.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -434,6 +461,9 @@ patch resolver's calls only. Blackboards that hold `critic` usage records still 
 
 Besides the steps and files named in the entries above:
 
+* **`MB-flow/`:** every session's directory now has this folder, the record of the session as a flow of its phases.
+  A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
   commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
@@ -514,6 +544,10 @@ extension does not load, and packaging is pure Python.
 
 `hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed:
 
+* **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
+  again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
+  such a session, and still works. A resume that enters at FINAL explores nothing: hours given to it with
+  `--extend-hours` are not used, and a WARNING says so.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a
@@ -539,6 +573,8 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 
 A session that uses none of these runs as before.
 
+* **Options of `run`:** the word `engine` after `--autonomous-agent`.
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life). A session an earlier
   version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.common.engine_location import ENGINE_WORD, ENV_ENGINE_ROOT
 from hyperloom.specialist import agent_onboarding
 from hyperloom.specialist.agent_manifest import AgentManifest, ConfigSource, KeepSignal
 from hyperloom.specialist.agent_onboard import cli_onboard
@@ -38,6 +39,7 @@ from hyperloom.specialist.component_agent import AgentCheckout
 from hyperloom.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, RUNNER, with_geak_interface
 from hyperloom.specialist.runtime import PreflightFailed
 from hyperloom.tests.agent_rig import Onboarder, Process, Sandbox, _committed, _setup, _write
+from hyperloom.tests.arbor_rig import CHECKOUT_FILES
 
 SPEC = AgentSpec(
     model="/models/Qwen3-14B-FP8",
@@ -425,6 +427,33 @@ async def test_a_bare_repository_source_is_cloned_not_copied(tmp_path: Path) -> 
 
     assert commit == _git_out(repo, "rev-parse", "HEAD")
     assert sorted(path.name for path in (tmp_path / "checkout").iterdir()) == [".git", "README.md"]
+
+
+async def test_the_word_for_the_engine_is_fetched_from_the_engine_s_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _agent_repo(tmp_path)
+    _write(repo, CHECKOUT_FILES)
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(repo))
+
+    commit = await fetch_source(ENGINE_WORD, tmp_path / "checkout")
+
+    assert commit == _git_out(repo, "rev-parse", "HEAD"), "the checkout the word stands for, cloned as any repository"
+    # A folder that happens to be named like the word is not what the word asks for.
+    (tmp_path / ENGINE_WORD).mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert await fetch_source(ENGINE_WORD, tmp_path / "again") == commit
+
+
+async def test_the_word_for_the_engine_fails_the_attempt_where_no_engine_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(tmp_path / "no-engine"))
+
+    with pytest.raises(AttemptFailed, match=ENV_ENGINE_ROOT):
+        await fetch_source(ENGINE_WORD, tmp_path / "checkout")
+
+    assert not (tmp_path / "checkout").exists()
 
 
 def test_a_source_ref_follows_its_last_at_unless_that_names_a_host() -> None:

@@ -1,0 +1,314 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A session's phases, as the entries of its flow (:mod:`.session_flow`).
+
+PRELUDE, the map, EXPLORE and FINAL each run as one job of the session's flow, awaited in the session's own task.
+The flow's record says which phase the session is in and how each ended; the phase itself is what it was. An entry
+gives the outcome the session ends with, or ``None`` when the phase after it is to run.
+
+A session taken up again goes on from where its flow stands (:func:`~hyperloom.scheduling.session_flow.standing`):
+with the phase a stop cut, with FINAL when EXPLORE had ended, or with a round of its own when the last one was
+over. PRELUDE is never run again.
+
+:class:`SessionPhases` is the part of :class:`~hyperloom.scheduling.lifecycle.Session` that holds them. It reads
+what the session built when it was made, and keeps between two phases what the later one needs of the earlier.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections.abc import Awaitable, Callable
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+from hyperloom.blackboard.codec import encode
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom.contracts.blackboard.records import LineageEvent
+from hyperloom.contracts.blackboard.vocab import LineageKind
+from hyperloom.scheduling import session_flow
+from hyperloom.scheduling.budget import explore_gpu_seconds
+from hyperloom.scheduling.decisions import Decision, DecisionKind
+from hyperloom.scheduling.explore import ExploreWindow
+from hyperloom.scheduling.final import FinalCandidates, session_candidates
+from hyperloom.scheduling.policy import SCHEDULING_POLICY
+from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
+from hyperloom.scheduling.review import ReviewRejected
+from hyperloom.scheduling.roster import final_quota
+from hyperloom.scheduling.session_types import SessionOutcome
+from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.workflow import driver
+from hyperloom.workflow.awaited import Awaited
+
+if TYPE_CHECKING:
+    from hyperloom.scheduling.budget import SessionBudget
+    from hyperloom.workflow.steps import Flow
+
+logger = logging.getLogger(__name__)
+
+NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
+
+
+class AgentBranches(NamedTuple):
+    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the component agents a
+    mapping branch maps for (empty for none)."""
+
+    agents: tuple[str, ...]
+    plans: tuple[str, ...]
+    map_for: tuple[str, ...] = ()
+
+
+#: A phase as its entry: the outcome the session ends with, or ``None`` when the phase after it is to run.
+Entry = Callable[[], Awaitable["SessionOutcome | None"]]
+
+
+class TakenUp(NamedTuple):
+    """How a session is taken up again: the reason its earlier run ended for, and why its EXPLORE had ended, when this
+    run enters at FINAL (else ``None``)."""
+
+    ended: SessionStopReason
+    explored: str | None
+
+
+class SessionPhases:
+    """The phases of one session. Everything an entry reads is the session's own, built when the session was made;
+    ``_rooted``, ``_opening`` and ``_explored`` are what one phase leaves for the next, in this run of the session's
+    process or, read back, in a later one."""
+
+    _rooted: PreludeResult
+    _opening: AgentBranches | None = None
+    _explored: SessionStopReason
+    #: Whether the session waits for a person's review of its agent map before EXPLORE.
+    _reviewing: bool
+
+    async def _phases(self, budget: SessionBudget) -> SessionOutcome:
+        """The phases of a session's first run, from PRELUDE on."""
+
+        flow = session_flow.open_flow(self._layout.flow)
+        return await self._drive(flow, budget, self._enter_prelude)
+
+    def _taken_up(self, budget: SessionBudget, ended: SessionStopReason) -> Awaitable[SessionOutcome]:
+        """The phases of a session taken up again, which ended for ``ended`` in an earlier run: they go on from
+        where its flow stands, with a round of their own when the last one was over.
+
+        Where it stands is read here, before the session's deadline is watched: a run that enters at FINAL is in
+        FINAL from its start, and FINAL is not cut by the deadline."""
+
+        flow = session_flow.open_flow(self._layout.flow)
+        standing = session_flow.standing(flow)
+        explored = standing.explored if standing.next == session_flow.FINAL else None
+        self._in_final = explored is not None
+        taken = TakenUp(ended, explored)
+        return self._resumed_phases(flow, budget, taken)
+
+    async def _resumed_phases(self, flow: Flow, budget: SessionBudget, taken: TakenUp) -> SessionOutcome:
+        """Take the session up, then drive its flow on. The earlier run's unfinished tests are withdrawn. Before
+        EXPLORE, that run's open branches are stopped and the roster and the integration branch open again; before
+        FINAL alone, the quota is FINAL's."""
+
+        flow = await self._round_to_run(flow)
+        await self._take_up(taken.ended)
+        await (self._reopen(taken) if taken.explored is None else self._before_final(taken))
+        return await self._drive(flow, budget, self._landed)
+
+    async def _round_to_run(self, flow: Flow) -> Flow:
+        """``flow`` as a run that takes the session up drives it: as it stands while a round is in course, and with
+        a round more once the last one was over."""
+
+        standing = session_flow.standing(flow).next
+        return session_flow.add_round(flow) if standing is None else flow
+
+    async def _reopen(self, taken: TakenUp) -> None:
+        await self._on_this_node(taken)
+        self._rooted = await self._prelude.landed()
+        self._briefs.references = await asyncio.to_thread(self._reference_leads, self._rooted.profile)
+        await self._record_versions()
+
+    async def _on_this_node(self, taken: TakenUp) -> None:
+        """The earlier run's open branches are stopped, in every record of them, and the integration branch opens
+        again, with its quota."""
+
+        await self._stopper.end_exploration(taken.ended)
+        if self._roster.reopen():
+            reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {taken.ended.value}")
+            await self._blackboard.record_lineage(reopen)
+        await self._branches.push_quota()
+
+    async def _before_final(self, taken: TakenUp) -> None:
+        """FINAL alone, in a run that enters at it: the quota is FINAL's, and FINAL ends the session for the reason its
+        EXPLORE ended."""
+
+        await self._toolbox.set_policy(final_quota(self._settings.caps))
+        self._explored = SessionStopReason(str(taken.explored))
+
+    async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
+        """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels
+        the phase in flight as it always did, and a phase's error is the session's. The outcome is that of the phase
+        that ended the session."""
+
+        ended: list[SessionOutcome] = []
+        entries = {
+            session_flow.PRELUDE: prelude,
+            session_flow.MAP: self._enter_map,
+            session_flow.EXPLORE: partial(self._enter_explore, budget),
+            session_flow.FINAL: self._enter_final,
+        }
+        jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
+        # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
+        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+        if code != 0 or not ended:
+            raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
+        return ended[-1]
+
+    async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:
+        """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
+        folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs."""
+
+        outcome = await entry()
+        if outcome is None:
+            if name == session_flow.EXPLORE:
+                session_flow.leave_explored(out, self._explored.value)
+            return 0
+        ended.append(outcome)
+        session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
+        return 0
+
+    async def _landed(self) -> None:
+        """PRELUDE in a session taken up again. It landed in an earlier run, which is what admits a session to be
+        taken up, so there is nothing to run."""
+
+    async def _enter_prelude(self) -> SessionOutcome | None:
+        """PRELUDE: the toolbox started, the session rooted with its baseline, and its policy versions recorded. A
+        failed PRELUDE ends the session."""
+
+        await self._toolbox.start()
+        await self._branches.push_quota()
+        self._phase(session_flow.PRELUDE)
+        self._decisions.record(
+            Decision(DecisionKind.PRELUDE, "scheduling policy", detail={"values": dict(SCHEDULING_POLICY)})
+        )
+        try:
+            self._rooted = await self._root_session()
+        except PreludeFailed as exc:
+            return SessionOutcome(SessionStopReason.PRELUDE_FAILED, None, None, str(exc))
+        await self._record_versions()
+        return None
+
+    async def _enter_map(self) -> SessionOutcome | None:
+        """The map: which agents open a branch at once, and each one's share of the directions. A run asked to stop
+        once its component agents' directions are mapped ends here, and so does one whose map a person rejected."""
+
+        if self._settings.stop_after_map:
+            # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
+            return await self._stop_after_map(self._rooted)
+        return await self._mapped(self._rooted)
+
+    async def _mapped(self, prelude: PreludeResult) -> SessionOutcome | None:
+        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session."""
+
+        self._prelude = prelude
+        try:
+            self._opening = await self._agent_branches(prelude)
+        except ReviewRejected as exc:
+            logger.info("the agent map was rejected at its review: %s", exc)
+            return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
+        return None
+
+    async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
+        """EXPLORE, up to the end the budget gives it. An EXPLORE that ran out of cards to measure on ends the session;
+        any other leaves why it ended for FINAL."""
+
+        if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
+            rejected = await self._mapped(self._rooted)
+            if rejected is not None:
+                return rejected
+        prelude, opening = self._prelude, self._opening
+        budget = self._budget or budget  # a review's pause moved the deadline
+        now = self._clock.now()
+        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test)
+        self._phase(session_flow.EXPLORE, explore_end=explore_end)
+        window = ExploreWindow(
+            prelude.root_commit,
+            prelude.start_commit,
+            explore_end,
+            budget.deadline,
+            prelude.longest_root_test,
+            explore_gpu_seconds(self._settings.max_gpu_hours),
+            self._settings.max_llm_usd or math.inf,
+            self._settings.user_directions,
+            opening.agents,
+            opening.plans,
+            opening.map_for,
+            source_changes=self._settings.source_changes,
+        )
+        reason = await self._explorer().run(window)
+        if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
+            return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
+        self._explored = reason
+        return None
+
+    async def _enter_final(self) -> SessionOutcome:
+        """FINAL over the candidates the session has now; the session ends for the reason EXPLORE ended."""
+
+        return await self._final(await self._final_candidates(), self._explored)
+
+    async def _root_session(self) -> PreludeResult:
+        """PRELUDE: the root commit with its baseline, the commit EXPLORE opens on and the warm-start leads every
+        specialist is briefed on."""
+
+        prelude = await self._prelude.root(self._settings.workload, self._base_image_digest)
+        self._briefs.warm = prelude.warm_leads
+        self._briefs.references = await asyncio.to_thread(self._reference_leads, prelude.profile)
+        return prelude
+
+    async def _final(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
+        """FINAL over ``candidates``; the session ends for ``reason``."""
+
+        self._in_final = True
+        self._phase(session_flow.FINAL, candidates=encode(candidates.each))
+        final = await self._selector.select(candidates)
+        self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
+        return SessionOutcome(reason, final, None, "")
+
+    async def _final_of_a_finish(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
+        """FINAL over ``candidates`` in a run that finishes the session, which ends for ``reason``.
+
+        Where the session's flow stands at FINAL, its EXPLORE over, this FINAL is that block's job. One that ran to
+        its end is booked ended, whether it chose or not, whatever the reason the session keeps: the round is over
+        in the flow as it is in the report, with the report's reason, so a run that takes the session up afterwards
+        runs a round of its own and explores again, where it would have entered at a FINAL that had already run. A
+        job a kill or a stop left started and not ended is set aside first, as a run that takes the session up sets
+        it aside. Where the flow stands earlier, the session stopped before its EXPLORE was over: nothing is
+        booked, and a later run goes on with that EXPLORE."""
+
+        if not session_flow.final_is_next(self._layout.flow):
+            return await self._final(candidates, reason)
+        flow, ran = session_flow.open_flow(self._layout.flow), []
+
+        async def final(out: Path) -> int:
+            ran.append(outcome := await self._final(candidates, reason))
+            session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
+            return 0
+
+        jobs = Awaited({session_flow.FINAL: final})
+        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+        if not ran:
+            raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
+        return ran[-1]
+
+    async def _final_candidates(self) -> FinalCandidates:
+        return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)
+
+    def _phase(self, name: str, **detail: object) -> None:
+        self._decisions.record(Decision(DecisionKind.PHASE, name, detail=detail))
+
+
+__all__ = [
+    "NO_CARDS_LEFT",
+    "AgentBranches",
+    "SessionPhases",
+    "TakenUp",
+]
