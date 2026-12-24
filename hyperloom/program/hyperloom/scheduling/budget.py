@@ -12,7 +12,8 @@ budget keeps FINAL its share (:data:`FINAL_SHARE`): EXPLORE ends once the tests'
 lease holds has used the rest of it.
 
 A session may run in legs, each a job of a scheduler that holds its node for a few hours. A leg is told when its
-time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`).
+time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`). One CLOSE grace before that time the session hands itself
+over: EXPLORE ends, or what else runs is cut, CLOSE has the grace, and the next leg takes the session up.
 """
 
 from __future__ import annotations
@@ -55,6 +56,15 @@ def leg_hand_off(environ: Mapping[str, str]) -> float:
 def budget_seconds(max_hours: float) -> float:
     """``--max-hours`` in seconds; 0 means :data:`UNLIMITED_HOURS`."""
     return (max_hours or UNLIMITED_HOURS) * SECONDS_PER_HOUR
+
+
+def leg_work_end(hand_off: float, max_hours: float) -> float | None:
+    """When work that follows a closed session in its leg must have ended (its conc sweep): one CLOSE grace of a
+    session of ``max_hours`` before the leg's ``hand_off``. ``None`` for a leg that is told no time."""
+
+    if math.isinf(hand_off):
+        return None
+    return hand_off - SessionBudget.from_hours(max_hours, 0.0).close_grace_seconds
 
 
 def explore_gpu_seconds(max_gpu_hours: float) -> float:
@@ -159,5 +169,6 @@ __all__ = [
     "SessionBudget",
     "budget_seconds",
     "leg_hand_off",
+    "leg_work_end",
     "explore_gpu_seconds",
 ]

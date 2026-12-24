@@ -61,7 +61,8 @@ lands after it starts is what the next session takes. A session whose toolbox ha
 usable cards left than one test needs ends EXPLORE with ``no_measurement_cards`` and skips FINAL. Exit codes: 0 when
 the session ran its course, its wall-clock, GPU-hour or LLM budget spent included, 1 when it failed or was stopped,
 ``no_measurement_cards`` included, 2 on a usage error, 3 when another process holds the session a command was to run
-over. Once the session directory is in place, and for a command over an existing session once it holds the session's
+over, 75 when a leg handed the session over: it has not ended, and the next leg's ``run --resume`` goes on with it.
+Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
 the line's keys to PATH as JSON. Every command but ``review`` and ``inspect`` first fills what
@@ -210,8 +211,8 @@ from hyperloom.session.environment import (
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling import leg_lock
-from hyperloom.scheduling.budget import leg_hand_off
-from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.scheduling.budget import leg_hand_off, leg_work_end
+from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
 from hyperloom.session.settings import (
     RunSettings,
     Workload,
@@ -219,6 +220,8 @@ from hyperloom.session.settings import (
 
 EXIT_FAILED = 1
 EXIT_USAGE = 2
+#: The stop reasons after which a session's conc sweep does not run.
+_NO_SWEEP_AFTER = (SessionStopReason.SIGNAL, *HANDED_OVER_REASONS)
 #: Another process holds the session: its lock file is taken, or a process the session recorded still runs here.
 EXIT_BUSY = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -287,6 +290,15 @@ def run_session(
         return asyncio.run(_run_session(settings, peer_factory, services, announce))
 
 
+def _require_reach(settings: RunSettings, layout: SessionLayout) -> None:
+    """Refuse a session whose specialists run as an account that cannot reach its directory
+    (:func:`~hyperloom.session.specialist_reach.require_specialist_reach`), as it starts and as a leg takes it up.
+    A session that stops once its map is made starts no specialist, and is asked for no reach either time."""
+
+    if not settings.stop_after_map:
+        require_specialist_reach(layout.branches)
+
+
 async def _run_session(
     settings: RunSettings,
     peer_factory: PeerFactory,
@@ -297,9 +309,9 @@ async def _run_session(
     layout = create_session(workspace_root(), settings.workload.model_basename, clock)
     announce(layout, settings.workload)
     logging.getLogger().addHandler(_file_handler(layout.scheduler_log))
-    if not settings.stop_after_map:
-        require_specialist_reach(layout.branches)
-    host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
+    _require_reach(settings, layout)
+    hand_off = leg_hand_off(os.environ)
+    host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
     session = Session(settings, peer_factory, host, services)
     # A session's first leg holds the session's lock while it runs, as every later leg does: a leg on another node
     # cannot see this one's processes. A session that is not run in legs holds none before its sweep.
@@ -309,7 +321,8 @@ async def _run_session(
         if _sweeps_after(settings, outcome):
             with contextlib.nullcontext(True) if held else _lock_file(layout.final_only_lock) as free:
                 if free:
-                    await sweep_closed(layout, settings, peer_factory, services)
+                    end = leg_work_end(hand_off, settings.max_hours)
+                    await sweep_closed(layout, settings, peer_factory, services, end)
     return outcome.exit_code
 
 
@@ -321,9 +334,10 @@ def _with_sweep_options(settings: RunSettings, concs: tuple[int, ...] | None, pa
 
 
 def _sweeps_after(settings: RunSettings, outcome: SessionOutcome) -> bool:
-    """Whether the session's conc sweep runs once it closed: asked for, and the session was not stopped by a signal."""
+    """Whether the session's conc sweep runs once it closed: asked for, and the session was not stopped by a signal
+    nor handed over by its leg, which has no time left for a sweep and whose session has not ended."""
 
-    return settings.conc_sweep and outcome.stop_reason is not SessionStopReason.SIGNAL
+    return settings.conc_sweep and outcome.stop_reason not in _NO_SWEEP_AFTER
 
 
 async def sweep_closed(
@@ -439,11 +453,13 @@ async def _run_leg(persisted: PersistedRun, ready: ReadySession, leg: SessionLeg
     handler = _file_handler(layout.scheduler_log)
     logging.getLogger().addHandler(handler)
     try:
-        host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
+        hand_off = leg_hand_off(os.environ)
+        host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
         session = Session(persisted.settings, ready.peer_factory, host, ready.services)
         outcome = await leg(session, persisted.ended)
         if _sweeps_after(persisted.settings, outcome):
-            await sweep_closed(layout, persisted.settings, ready.peer_factory, ready.services)
+            end = leg_work_end(hand_off, persisted.settings.max_hours)
+            await sweep_closed(layout, persisted.settings, ready.peer_factory, ready.services, end)
         return outcome.exit_code
     finally:
         logging.getLogger().removeHandler(handler)
@@ -647,7 +663,7 @@ def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready, announce=announce)
             deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
-            require_specialist_reach(persisted.layout.branches)
+            _require_reach(settings, persisted.layout)
             return resume(persisted, ready, deadline, announce)
         return _start(settings, announce, pinned, kb)
     except (EnvironmentIncomplete, PeersUnavailable) as exc:

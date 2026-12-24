@@ -17,7 +17,10 @@ before FINAL starts or an unhandled error skip straight to CLOSE, which always r
 stop if need be, and moves the hard stop to no sooner than one CLOSE grace from its end. The deadline plus the CLOSE
 grace bounds CLOSE itself; a stop signal brings that hard stop forward to the CLOSE grace from the signal, once, and the
 unwinding of the cancelled phases and CLOSE share it. An unhandled error brings it forward the same way when CLOSE
-starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
+starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A session told
+when its leg's time is over (:attr:`~hyperloom.scheduling.session_types.SessionHost.hand_off`) hands itself over one
+CLOSE grace before it: EXPLORE ends itself then, any other phase is cut, CLOSE has the grace, and the session, which
+has not ended, is taken up by its next leg (:mod:`.leg_watch`). A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
 A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
@@ -101,6 +104,7 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
+from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -142,6 +146,7 @@ from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import (
+    HANDED_OVER_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -203,6 +208,7 @@ class Session(SessionPhases):
         self._settings = settings
         self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
+        self._leg = LegWatch(host.layout, host.clock, host.hand_off)
         self._open_records()
         desk = ForkDesk(self._roster, self._decisions, self._clock)
         self._desk = desk
@@ -498,14 +504,16 @@ class Session(SessionPhases):
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        leg = asyncio.ensure_future(self._leg.over(budget.close_grace_seconds))
         alive = asyncio.ensure_future(self._alive())
         try:
-            await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({phases, signal, deadline, leg}, return_when=asyncio.FIRST_COMPLETED)
             if self._in_final:
-                await asyncio.wait({phases, signal}, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({phases, signal, leg}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             signal.cancel()
             deadline.cancel()
+            leg.cancel()
             alive.cancel()
         if self._in_final:
             hard_stop.follow_final()
@@ -513,6 +521,10 @@ class Session(SessionPhases):
             return phases.result()
         if self._signals.received is not None:
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
+            hard_stop.bring_forward()
+        elif leg.done() and (self._in_final or not deadline.done()):
+            error = await self._leg.nothing_to_hand_over()
+            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
             hard_stop.bring_forward()
         else:
             ending = SessionOutcome(
@@ -924,8 +936,8 @@ class Session(SessionPhases):
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
-        if ending.stop_reason is SessionStopReason.ABORTED:
-            hard_stop.bring_forward()
+        if ending.stop_reason in (SessionStopReason.ABORTED, *HANDED_OVER_REASONS):
+            hard_stop.bring_forward()  # a handed-over session closes inside the grace its leg has left
         close_by = hard_stop.at
         try:
             self._phase("close", stop_reason=ending.stop_reason.value, error=ending.error)

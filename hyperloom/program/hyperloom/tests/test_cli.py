@@ -2935,6 +2935,83 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_run_resume_takes_up_a_stop_after_map_session_a_leg_handed_over_and_asks_no_specialist_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its map is not made yet, so the next leg makes it. Such a session starts no specialist, so its first leg asked
+    for no reach of theirs, and the leg that takes it up asks for none either."""
+
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _manifest(layout, settings=encode(replace(_settings(), stop_after_map=True)))
+    _report(layout, stop_reason=SessionStopReason.LEG_TIME_EXHAUSTED.value)
+    taken_up: list[SessionStopReason] = []
+
+    async def run_leg(persisted: PersistedRun, *_: object) -> int:
+        taken_up.append(persisted.ended)
+        return 0
+
+    def no_reach(branches: Path) -> None:
+        raise cli.EnvironmentIncomplete("the specialists' account cannot reach the session")
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "require_specialist_reach", no_reach)
+    monkeypatch.setattr(cli, "_run_leg", run_leg)
+
+    assert cli.main(["run", "--resume", str(layout.root)]) == 0
+
+    assert taken_up == [SessionStopReason.LEG_TIME_EXHAUSTED]
+
+
+def test_the_conc_sweep_of_a_session_that_ended_in_a_leg_is_given_the_time_the_leg_has_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    ends: list[object] = []
+
+    class Ran:
+        """A session that ran its course."""
+
+        def __init__(self, *_: object) -> None:
+            return None
+
+        async def run(self) -> SessionOutcome:
+            return SessionOutcome(SessionStopReason.TIME_EXHAUSTED, None, None, "")
+
+    async def sweep_closed(
+        layout: SessionLayout, settings: object, peers: object, services: object, end: object
+    ) -> None:
+        ends.append(end)
+
+    def announce(layout: SessionLayout, workload: object) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "Session", Ran)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    settings = replace(_settings(), conc_sweep=True, stop_after_map=True, max_hours=12.0)
+    handlers = list(logging.getLogger().handlers)
+    try:
+        asyncio.run(cli._run_session(settings, None, None, announce))  # type: ignore[arg-type]
+        monkeypatch.setenv("HYPERLOOM_LEG_UNTIL", "1700003600")
+        asyncio.run(cli._run_session(settings, None, None, announce))  # type: ignore[arg-type]
+    finally:
+        logging.getLogger().handlers[:] = handlers
+
+    assert ends == [None, 1_700_003_600.0 - 120.0], "one CLOSE grace before the leg's end, and no bound without one"
+
+
+def test_no_conc_sweep_follows_a_session_its_leg_handed_over() -> None:
+    asked = replace(_settings(), conc_sweep=True)
+
+    def after(reason: SessionStopReason) -> bool:
+        return cli._sweeps_after(asked, SessionOutcome(reason, None, None, ""))
+
+    assert after(SessionStopReason.TIME_EXHAUSTED)
+    assert not after(SessionStopReason.LEG_TIME_EXHAUSTED) and not after(SessionStopReason.SIGNAL)
+    unasked = replace(asked, conc_sweep=False)
+    assert not cli._sweeps_after(unasked, SessionOutcome(SessionStopReason.TIME_EXHAUSTED, None, None, ""))
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
