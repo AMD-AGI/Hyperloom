@@ -83,6 +83,7 @@ from hyperloom.sandbox.card_occupancy import (
 from hyperloom.sandbox.gated_pool import GatedPool
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import CARD_RELEASE_WAIT_SEC, LocalSandboxProvider, ProcessUsers, RunnerPlan
+from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.rooted import open_rooted
 from hyperloom.sandbox.socket import SandboxDenied
 from hyperloom.sandbox.templates import LocalTemplate
@@ -109,6 +110,7 @@ from hyperloom.toolbox.leased_toolbox import (
 from hyperloom.toolbox.node_cards import HOME, NodeCards
 from hyperloom.toolbox.node_leases import NodeLeases
 from hyperloom.toolbox.queue import QueuePolicy
+from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.native_builds import (
     BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
@@ -896,8 +898,9 @@ def build_local_toolbox(
     )
     toolbox.backend, toolbox.provider, toolbox.trace_root = backend, provider, directory
     _attach_local_leases(toolbox, leases, session)
-    toolbox.sandboxes = directory / _SANDBOXES
-    toolbox.blobs = spec.blobs
+    toolbox.sandboxes, toolbox.blobs = directory / _SANDBOXES, spec.blobs
+    # What the session's baseline is measured on, recorded when the first root test is accepted.
+    toolbox.measured_on = MeasuredOn(directory, node_name(), spec.image_digest, len(cards))
     if base_bins:
         toolbox.base_probe_env = {**base_bins, ROCR_VISIBLE_DEVICES_ENV: ",".join(map(str, cards[:1]))}
     return toolbox

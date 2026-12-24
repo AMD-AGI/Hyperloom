@@ -286,14 +286,14 @@ class RealToolbox:
 
     async def _record_measured_on(self) -> None:
         """Record what the session's baseline is measured on, once, before its first test is accepted. A record that
-        cannot be written is said at WARNING and the test goes on: a resume then finds no record and refuses."""
+        cannot be written is said at WARNING and the test goes on."""
 
         if self.measured_on is None:
             return
         try:
             await asyncio.to_thread(self.measured_on.record)
         except (OSError, ValueError, RuntimeError) as exc:
-            logger.warning("what the baseline is measured on cannot be recorded, so a resume will refuse: %s", exc)
+            logger.warning("what the baseline is measured on cannot be recorded: %s", exc)
 
     def _latest_retry_start(self, request: TestRequest) -> float | None:
         """When an infrastructure retry of ``request`` must start at the latest: a typical test of its kind before its
