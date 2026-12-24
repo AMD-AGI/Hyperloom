@@ -39,7 +39,7 @@ from hyperloom.specialist.agent_watch import marked_pids
 from hyperloom.scheduling.branches import SPECIALIST_CALL_SECONDS
 from hyperloom.specialist.node_processes import CALL_SECONDS
 from hyperloom.specialist.remote_sandbox import NODE_KILL_TRIES, RemoteAgentSandbox
-from hyperloom.toolbox.node_check import NodeRequest
+from hyperloom.toolbox.node_check import OTHER_NAME, NodeRequest
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.tests.test_skeleton import SETTINGS, _stage
@@ -134,7 +134,8 @@ async def test_a_node_with_a_problem_is_left_out_and_the_record_says_why(local: 
 
     joined = _join(_environ(tmp_path, _node("node-b", 4, 5), _node("node-c", 0)), tmp_path, box, proofs)
 
-    assert joined is not None and joined.places.nodes() == ("node-c",) and set(joined.lines) == {"node-c"}
+    assert joined is not None and joined.places.nodes() == ("node-c",)
+    assert set(joined.lines) == {"node-b", "node-c"}, "what an earlier leg left on the first can still be ended"
     record = json.loads((tmp_path / "session-0" / "toolbox" / NODES_DIR / NODES_RECORD).read_text())
     assert record["nodes"] == [
         {"name": "node-b", "cards": [4, 5], "problems": ["its card 4 is held by process 77", "its image is another"]},
@@ -148,7 +149,34 @@ async def test_a_leg_whose_other_nodes_all_fail_runs_every_branch_at_home(local:
 
     joined = _join(_environ(tmp_path, _node("node-b", 4)), tmp_path, box, _Proofs(node_b=["it was not reached"]))
 
-    assert joined is None and box.node_leases is None
+    assert joined is not None and joined.places.nodes() == () and box.node_leases is None
+    assert [await joined.places.node_for_agent() for _ in range(3)] == [HOME] * 3
+
+
+async def test_what_an_earlier_leg_left_is_ended_on_a_node_that_takes_no_branch_and_any_other_end_says_why_not(
+    local: Make, tmp_path: Path
+) -> None:
+    """A node that runs another image now, one that is not reached, one whose line enters another machine, and one
+    the leg was not given: only of the first is it known that nothing is left."""
+    lines = {"node-b": NODE_LINE, "node-c": NO_NODE, "node-d": NODE_LINE}
+    given = [{**_node(name, 0), "launch": list(line)} for name, line in lines.items()]
+    proofs = _Proofs(node_b=["its image is another"], node_c=["it was not reached"], node_d=[f"{OTHER_NAME} node-z"])
+    _, remote = await _branch_on_node(tmp_path)
+    session = LegSession(tmp_path / "session-0", tmp_path / "session-0" / "toolbox", WORKLOAD, DIGEST)
+    box = await local(cards=2)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(NODES_ENV, _environ(tmp_path, *given)[NODES_ENV])
+        patch.setattr(other_nodes, "sweep_then_prove", proofs)
+        _, places = agents_on_nodes(session, box, SimpleNamespace(), lambda branch: tmp_path / branch)
+
+    await places.end_on_node("a1", "node-b")
+
+    assert marked_pids(str(remote.root)) == []
+    with pytest.raises(NodeUnreached, match="no route to host"):
+        await places.end_on_node("a1", "node-c")
+    for absent in ("node-d", "node-z"):
+        with pytest.raises(NodeUnreached, match=f"given no line that enters {absent}"):
+            await places.end_on_node("a1", absent)
 
 
 async def test_a_file_that_cannot_be_read_as_the_legs_nodes_refuses_the_session(local: Make, tmp_path: Path) -> None:
@@ -270,10 +298,13 @@ async def test_a_branch_on_a_node_this_leg_was_not_given_is_not_known_to_have_en
     cards, remote = await _branch_on_node(tmp_path)
 
     def no_handle(node: str) -> LaunchLineSandbox:
-        raise SandboxGone(f"{node} is no node this session was given")
+        raise SandboxGone(f"this session was given no line that enters {node}")
 
     places = NodePlaces(cards, no_handle, lambda branch: tmp_path / branch / "session" / "sandbox")
-    with pytest.raises(NodeUnreached, match="a1 ran there is not known to have ended: node-z is no node"):
+    with pytest.raises(
+        NodeUnreached,
+        match="a1 ran there is not known to have ended: this session was given no line that enters node-z",
+    ):
         await places.end_on_node("a1", "node-z")
 
     assert cards.nodes() == ("node-b",)

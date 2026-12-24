@@ -68,6 +68,7 @@ from hyperloom_common.gpu_card import GpuCard, read_cards
 
 __all__ = [
     "CLOCK_BOUND_SEC",
+    "OTHER_NAME",
     "PROVE_SECONDS",
     "NodeRequest",
     "facts",
@@ -84,6 +85,8 @@ PROVE_SECONDS = 180.0
 #: node stamps its clock or after it, so it never accuses a node wrongly and may pass one that is off by this and
 #: the time its question took.
 CLOCK_BOUND_SEC = 30.0
+#: How the problem of a node opens that answers to another name than it was given under.
+OTHER_NAME = "it answers to the name"
 _ENCODING = "utf-8"
 #: The bits of a directory's mode that give its group or everyone else anything.
 _OTHERS = stat.S_IRWXG | stat.S_IRWXO
@@ -259,7 +262,7 @@ def problems(request: NodeRequest, answer: Mapping[str, Any], *, uid: int, image
 
     found: list[str] = []
     if answer["node"] != request.node:
-        found.append(f"it answers to the name {answer['node']}")
+        found.append(f"{OTHER_NAME} {answer['node']}")
     if answer["uid"] != uid:
         found.append(f"its commands run as account {answer['uid']}, the session as {uid}")
     image = answer["image"]

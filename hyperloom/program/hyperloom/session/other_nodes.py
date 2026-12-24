@@ -29,6 +29,7 @@ import shutil
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from hyperloom.common.path_segment import fs_safe_id
@@ -47,7 +48,7 @@ from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from hyperloom_common.gpu_card import session_card
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.node_cards import NodeCards
-from hyperloom.toolbox.node_check import NodeRequest, private_to, prove_node
+from hyperloom.toolbox.node_check import OTHER_NAME, NodeRequest, private_to, prove_node
 from hyperloom.toolbox.toolbox import RealToolbox
 
 __all__ = [
@@ -85,9 +86,11 @@ NODE_PROGRAMS = (("the session's python3", "python3"), ("the agent's CLI", "clau
 
 @dataclass(frozen=True)
 class OtherNodes:
-    """The nodes of this leg an agent's branch may be placed on: ``places`` answers where the next one can start,
-    ``lines`` holds the line that enters each node's container, and ``client_env`` the names of the variables that
-    line's own client keeps, for the nodes whose file names some."""
+    """The other nodes this leg was given. ``places`` holds those an agent's branch may be placed on and answers where
+    the next one can start. ``lines`` holds the line that enters each one's container, a node no branch is placed on
+    too, since an earlier leg may have left a branch there, and ``client_env`` the names of the variables that line's
+    own client keeps, for the nodes whose file names some. A node that answers to another name has no line: what its
+    line enters is not the node a branch was placed on."""
 
     places: NodeCards
     lines: Mapping[str, tuple[str, ...]]
@@ -123,7 +126,7 @@ class NodePlaces:
             await end_marked(self.handle(node), self.root_of(branch), grace=END_GRACE_SECONDS)
         except (NodeUnreached, SandboxGone) as error:
             why = f"what {branch} ran there is not known to have ended: {error}"
-            self._leave_out(node, why)
+            _leave_out(self.cards, node, why)
             if isinstance(error, NodeUnreached):
                 raise
             raise NodeUnreached(why) from error
@@ -133,15 +136,16 @@ class NodePlaces:
         the node's sandbox: no further branch is placed on the node in this leg, as on one whose launch line kept
         failing. What runs there keeps its cards, and the node is proved again when the next leg starts."""
 
-        self._leave_out(node, why)
+        _leave_out(self.cards, node, why)
 
-    def _leave_out(self, node: str, why: str) -> None:
-        """Leave ``node`` out of the account for ``why``; a node the account does not hold is only said in the log."""
 
-        try:
-            self.cards.leave_out(node, why)
-        except ValueError:
-            logger.warning("%s is no node of this leg's account: %s", node, why)
+def _leave_out(cards: NodeCards, node: str, why: str) -> None:
+    """Leave ``node`` out of the account ``cards`` for ``why``; a node it does not hold is only said in the log."""
+
+    try:
+        cards.leave_out(node, why)
+    except ValueError:
+        logger.warning("%s takes no branch in this leg: %s", node, why)
 
 
 @dataclass(frozen=True)
@@ -160,7 +164,7 @@ class LegSession:
 def join_other_nodes(session: LegSession, toolbox: RealToolbox) -> OtherNodes | None:
     """The other nodes this process's environment gives this leg of ``session``, each proved against the session's
     image and what its workload declares (:func:`sweep_then_prove`), and the ones that passed joined to ``toolbox``;
-    ``None`` for a leg that is given none, or none that passed, whose branches all run at home as before. Blocks while
+    ``None`` for a leg that is given none. Where none passed, every branch runs at home as in such a leg. Blocks while
     the nodes answer, all at once.
 
     Raises:
@@ -189,15 +193,17 @@ def join_other_nodes(session: LegSession, toolbox: RealToolbox) -> OtherNodes | 
     joined = [node for node in nodes if not found[node.name]]
     if not joined:
         logger.warning("none of the session's other nodes can take a branch: every branch runs on %s", home)
-        return None
-    places = toolbox.attach_nodes({node.name: node.cards for node in joined}, session.workload.tp)
-    logger.info(
-        "an agent's branch may be placed on %s; every test stays on %s",
-        ", ".join(f"{node.name} (cards {','.join(map(str, node.cards))})" for node in joined),
-        home,
-    )
-    kept = {node.name: node.client_env for node in joined if node.client_env}
-    return OtherNodes(places, {node.name: node.launch for node in joined}, kept)
+        places = NodeCards({}, session.workload.tp, lambda _cards: True)
+    else:
+        places = toolbox.attach_nodes({node.name: node.cards for node in joined}, session.workload.tp)
+        logger.info(
+            "an agent's branch may be placed on %s; every test stays on %s",
+            ", ".join(f"{node.name} (cards {','.join(map(str, node.cards))})" for node in joined),
+            home,
+        )
+    entered = [node for node in nodes if not any(said.startswith(OTHER_NAME) for said in found[node.name])]
+    kept = {node.name: node.client_env for node in entered if node.client_env}
+    return OtherNodes(places, {node.name: node.launch for node in entered}, kept)
 
 
 def agents_on_nodes(
@@ -210,7 +216,8 @@ def agents_on_nodes(
     others = join_other_nodes(session, toolbox)
     if others is None:
         return home, None
-    agents = NodeAgentSandboxes(home, others.lines, on_gone=others.places.leave_out, client_env=others.client_env)
+    on_gone = partial(_leave_out, others.places)
+    agents = NodeAgentSandboxes(home, others.lines, on_gone=on_gone, client_env=others.client_env)
     return agents, NodePlaces(others.places, agents.handle, lambda b: branch_dir(b) / SESSION_DIR / SANDBOX_DIR)
 
 
