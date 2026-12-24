@@ -30,16 +30,19 @@ WHY = "time_exhausted"
 
 class _Phases:
     """Phases that only note that they ran. The one named ``ends`` ends the session, ``fails`` ends with an exit
-    code that is not 0, and ``raises`` raises; EXPLORE, when it does none of these, leaves why it ended."""
+    code that is not 0, ``raises`` raises, and ``hands_over`` hands itself over each time it is entered; EXPLORE,
+    when it does none of these, leaves why it ended."""
 
-    def __init__(self, ends: str = FINAL, fails: str = "", raises: str = "") -> None:
+    def __init__(self, ends: str = FINAL, fails: str = "", raises: str = "", hands_over: str = "") -> None:
         self.ran: list[str] = []
-        self._ends, self._fails, self._raises = ends, fails, raises
+        self._ends, self._fails, self._raises, self._hands_over = ends, fails, raises, hands_over
 
     async def _enter(self, name: str, out: Path) -> int:
         self.ran.append(name)
         if name == self._raises:
             raise RuntimeError(f"{name} was cut")
+        if name == self._hands_over:
+            return steps.HANDED_OVER
         if name == self._ends:
             session_flow.leave_ending(out, WHY, "what went wrong")
         elif name == EXPLORE:
@@ -212,6 +215,36 @@ async def test_a_flow_killed_at_any_change_of_its_record_goes_on_and_runs_no_pha
         assert second.ran == [name for name in uncut.ran if name not in over], change
         assert steps.latest_state(flow)[1]["phases"] == ended, change
     assert change > len(uncut.ran), "kills were tried"
+
+
+async def test_a_phase_hands_itself_over_as_often_as_the_session_has_legs(tmp_path: Path) -> None:
+    flow, phases = session_flow.open_flow(tmp_path), _Phases(hands_over=EXPLORE)
+    legs = steps.MAX_HANDOVERS + 1
+
+    for _ in range(legs):
+        assert await _passes(flow, phases) == steps.HANDED_OVER
+
+    assert phases.ran == [PRELUDE, MAP, *[EXPLORE] * legs], "each leg goes on with the phase it was in"
+    assert session_flow.standing(flow) == Standing(EXPLORE, None) and _ending(flow) is None
+    booked = [job["state"] for job in steps.latest_state(flow)[1]["jobs"]]
+    assert booked == ["ended", "ended"], "EXPLORE is booked neither ended nor failed: it is pending still"
+
+
+async def test_a_leg_killed_at_any_change_of_the_record_of_its_hand_over_leaves_the_next_leg_that_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for change in itertools.count(1):
+        flow, second = session_flow.open_flow(tmp_path / str(change)), _Phases()
+        try:
+            with monkeypatch.context() as patch:
+                _killed_at(change, patch)
+                assert await _passes(flow, _Phases(hands_over=EXPLORE)) == steps.HANDED_OVER
+            break  # the leg made fewer changes than that: every one was tried
+        except KeyboardInterrupt:
+            pass  # the kill: the next leg goes on from what it left
+        assert await _passes(flow, second) == 0, change
+        assert second.ran[-2:] == [EXPLORE, FINAL], change
+    assert change > len(session_flow.PHASES), "kills were tried"
 
 
 @pytest.mark.parametrize("ends", [MAP, EXPLORE])
