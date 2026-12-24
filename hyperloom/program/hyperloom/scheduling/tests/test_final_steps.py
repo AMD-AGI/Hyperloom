@@ -369,7 +369,7 @@ def test_a_window_counts_what_was_started_until_it_ends_and_the_longest_run_of_t
     assert window.starts("b", REGRESSION, StepTime(60.0, 20.0)), "a set of short cases fills the free slot"
     window.ended("a", SWEEP)
     assert window.starts("b", SWEEP, StepTime(40.0, 40.0))
-    assert window.left == {"b": [SWEEP]}
+    assert window.left == {"b": {SWEEP: StepTime(80.0, 80.0)}}
 
 
 async def test_the_cases_of_other_sessions_are_not_run_on_the_root_where_that_would_end_past_the_window(
@@ -394,3 +394,19 @@ async def test_a_verdict_an_earlier_leg_kept_is_read_in_a_window_too_short_to_ru
     choice = await _selector(bench).select(_candidates(bench), _window(bench, 2 * TEST_SECONDS))
 
     assert choice.chosen is not None and len(bench.regression.every_case) == asked_of_regression
+
+
+async def test_a_window_progressed_once_a_step_that_ran_tests_is_kept_and_not_for_one_without_an_answer(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    measuring, bench.regression.pooled = bench.tests, 9
+    for tests, progressed in ((LostSweepTests(bench.toolbox, bench.time.clock), False), (measuring, True)):
+        bench.tests, window = tests, _window(bench, 5 * TEST_SECONDS)
+
+        with pytest.raises(FinalUnfinished) as unfinished:
+            await _selector(bench).select(_candidates(bench), window)
+
+        assert unfinished.value.left == {"integration": (REGRESSION,)}, "the reproduction was kept before"
+        assert (window.progressed, window.running) == (progressed, False)

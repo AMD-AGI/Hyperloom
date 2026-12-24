@@ -11,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import math
 import os
+import re
 import signal
 from dataclasses import replace
 from pathlib import Path
@@ -254,20 +256,60 @@ async def test_a_final_only_that_leaves_steps_leaves_its_block_pending_and_the_n
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE"
 
 
-async def test_a_final_only_that_its_leg_cuts_leaves_final_to_the_next_leg(tmp_path: Path) -> None:
+def _without_headway(outcome: SessionOutcome) -> bool:
+    """Whether ``outcome`` is a leg that ended for its time and failed: no leg like it is to follow."""
+    said = (outcome.stop_reason, outcome.status, outcome.exit_code)
+    return outcome.final is None and said == (SessionStopReason.LEG_TIME_EXHAUSTED, SessionStatus.FAILED, 1)
+
+
+@pytest.mark.parametrize("command", ["final-only", "run --resume"])
+async def test_a_leg_of_final_alone_too_short_for_any_step_fails_and_says_how_long_a_leg_must_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """Every leg of that length would end as this one: handed over, the session would go from leg to leg for ever."""
+
+    archive = tmp_path / "rsi"
+    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+    stage = _stage(tmp_path)
+    assert _handed_over((await _leg(stage, SHORT_LEG))[1]), "FINAL had what EXPLORE left of this leg: it is handed over"
+
+    async def leg(seconds: float) -> SessionOutcome:
+        if command == "final-only":
+            return (await _final_only(stage, seconds))[1]
+        return (await _leg(stage, _resumed(stage, SETTINGS).time.now() + seconds, taken_up=True))[1]
+
+    short = await leg(SHORT)
+
+    assert _without_headway(short), "not 75"
+    said = re.search(
+        r"in this leg of (\d+) minutes: the sweep of .* takes (\d+), so a leg needs (\d+) minutes", short.error
+    )
+    assert said is not None, short.error
+    had, takes, needs = map(int, said.groups())
+    assert had == math.ceil(SHORT / 60) and needs > max(had, takes)
+    assert json.loads(stage.layout.report.read_text())["error"] == short.error
+    assert session_flow.standing(_flow(stage)) == (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
+    assert {step["reason"] for step in _knowledge(stage).values()} == {NOT_ENDED}, "a longer leg goes on with it"
+
+    longer = await leg(needs * 60.0)
+
+    assert _handed_over(longer) or longer.exit_code == 0
+    kept = {path.stem for path in (stage.layout.final / CHECKS_DIR).rglob("*.json")}
+    assert kept & {SWEEP, REPRODUCTION}, "a step that takes a test ended"
+
+
+async def test_a_final_only_that_its_leg_cuts_with_no_step_ended_fails_and_a_longer_leg_goes_on_with_it(
+    tmp_path: Path,
+) -> None:
     stage = _stage(tmp_path)
     stage.toolbox_type = _slow_final(stage)
     assert _handed_over((await _leg(stage, BUDGET.deadline + 600.0))[1])
-    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.toolbox_type = _slow_final(recovery)
-    hand_off = recovery.time.now() + 2 * GRACE
+    seconds = GRACE + 4 * ONE_TEST_SECONDS
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
-        again = await recovery.finish(persisted.ended)
+    recovery, again = await _final_only(stage, seconds, _slow_final)
 
-    assert _handed_over(again) and recovery.time.now() <= hand_off
+    assert _without_headway(again) and _final_tests(recovery), "its tests took longer than any of the session's"
+    assert "had not ended when that time was over: it needs a longer leg" in again.error
     assert session_flow.standing(_flow(stage)) == (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
 
     _, finished = await _leg(stage, None, taken_up=True)

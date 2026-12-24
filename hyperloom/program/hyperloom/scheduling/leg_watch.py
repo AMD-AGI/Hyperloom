@@ -16,6 +16,7 @@ import contextlib
 import math
 from collections.abc import Iterator
 
+from hyperloom.scheduling.final_steps import FinalWindow
 from hyperloom.scheduling.resumption import baseline_decided
 from hyperloom.session.clock import Clock
 from hyperloom.session.layout import SessionLayout
@@ -33,6 +34,7 @@ class LegWatch:
 
     def __init__(self, layout: SessionLayout, clock: Clock, hand_off: float) -> None:
         self.hand_off = hand_off
+        self._started = clock.now()
         self._layout = layout
         self._clock = clock
         self._cuts = asyncio.Event()
@@ -66,6 +68,35 @@ class LegWatch:
         reason still the leg's time."""
 
         return "" if await asyncio.to_thread(baseline_decided, self._layout) else NOTHING_TO_HAND_OVER
+
+    def without_headway(self, window: FinalWindow | None) -> str:
+        """The error of a leg that had nothing but FINAL to run, which had ``window`` (``None`` when the leg was over
+        before it), and kept no step of it; ``""`` when it kept one.
+
+        The next leg would have the same steps to run, and one as long as this would end as this one did, and so on
+        without end. So the session is not handed over: it ends failed, exit 1, its stop reason still the leg's time,
+        and says how long a leg must be. A ``run --resume`` in such a leg goes on with FINAL."""
+
+        if window is not None and window.progressed:
+            return ""
+        leg = self.hand_off - self._started
+        said = f"FINAL ended no step in this leg of {_minutes(leg)} minutes"
+        if window is None:
+            return f"{said}, which was over before it began: it needs a longer leg"
+        left = window.longest_left()
+        if left is not None and left[2] > 0:
+            name, takes, short = left
+            return (
+                f"{said}: {name} takes {_minutes(takes)}, so a leg needs {_minutes(leg + short)} minutes from the start"
+                " of its run: take the session up with run --resume in a leg that has them"
+            )
+        if left is not None and not window.running:
+            return f"{said} with an answer about its candidate: see why its tests failed before another leg runs them"
+        return f"{said}, and what it ran had not ended when that time was over: it needs a longer leg"
+
+
+def _minutes(seconds: float) -> int:
+    return math.ceil(seconds / 60)
 
 
 __all__ = ["NOTHING_TO_HAND_OVER", "LegWatch"]

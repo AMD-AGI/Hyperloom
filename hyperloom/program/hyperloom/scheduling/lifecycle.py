@@ -409,7 +409,7 @@ class Session(SessionPhases):
         self._write_leg_manifest(manifest)
         total = budget_seconds(self._settings.max_hours)
         budget = SessionBudget(self._clock.now() - total, total)
-        self._in_final = True
+        self._in_final = self._final_alone = True
         hard_stop = HardStop(budget, self._clock)
         ending = SessionOutcome(ended, None, None, "")
         work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended)
@@ -531,7 +531,7 @@ class Session(SessionPhases):
             # A later leg can take up what could be handed over: this leg's CLOSE then leaves the knowledge steps.
             self._stopped_in_leg = math.isfinite(self._leg.hand_off) and not await self._leg.nothing_to_hand_over()
         elif leg.done() and (self._in_final or not deadline.done()):
-            error = await self._leg.nothing_to_hand_over()
+            error = await self._leg.nothing_to_hand_over() or self._no_headway()
             ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
             hard_stop.bring_forward()
         else:

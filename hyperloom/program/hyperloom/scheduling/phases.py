@@ -85,6 +85,9 @@ class SessionPhases:
     _rooted: PreludeResult
     _opening: AgentBranches | None = None
     _explored: SessionStopReason
+    #: Whether this run of the session has nothing but FINAL to run, and how long FINAL has in the run's leg.
+    _final_alone: bool = False
+    _window: FinalWindow | None = None
     #: Whether the session waits for a person's review of its agent map before EXPLORE.
     _reviewing: bool
 
@@ -104,7 +107,7 @@ class SessionPhases:
         flow = session_flow.open_flow(self._layout.flow)
         standing = session_flow.standing(flow)
         explored = standing.explored if standing.next == session_flow.FINAL else None
-        self._in_final = explored is not None
+        self._in_final = self._final_alone = explored is not None
         taken = TakenUp(ended, explored)
         return self._resumed_phases(flow, budget, taken)
 
@@ -288,17 +291,19 @@ class SessionPhases:
     async def _final(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
         """FINAL over ``candidates``; the session ends for ``reason``. In a leg that is told when its time is over,
         FINAL starts no step that would end past one CLOSE grace before that time: with steps left it has chosen
-        nothing, and the session is handed over for the next leg's FINAL, which keeps the steps that ended."""
+        nothing, and the session is handed over for the next leg's FINAL, which keeps the steps that ended; unless
+        no step did, and none would in another such leg (:meth:`_no_headway`)."""
 
         self._in_final = True
         self._phase(session_flow.FINAL, candidates=encode(candidates.each))
+        self._window = await self._final_window()
         try:
-            final = await self._selector.select(candidates, await self._final_window())
+            final = await self._selector.select(candidates, self._window)
         except FinalUnfinished as unfinished:
             logger.info("%s", unfinished)
             detail = {"chosen": None, "left": encode(unfinished.left)}
             self._decisions.record(Decision(DecisionKind.FINAL, FINAL_LEFT, detail=detail))
-            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, "")
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
@@ -330,6 +335,12 @@ class SessionPhases:
         if not ran:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
         return ran[-1]
+
+    def _no_headway(self) -> str:
+        """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
+        kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`). ``""`` when it is."""
+
+        return self._leg.without_headway(self._window) if self._final_alone else ""
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the

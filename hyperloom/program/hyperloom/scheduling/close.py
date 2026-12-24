@@ -31,7 +31,7 @@ from hyperloom.scheduling.final import FinalChoice
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import live_processes
-from hyperloom.scheduling.stops import SessionStatus, SessionStopper, SessionStopReason, StopReport, session_status
+from hyperloom.scheduling.stops import SessionStopper, SessionStopReason, StopReport, session_status
 
 logger = logging.getLogger(__name__)
 
@@ -238,10 +238,9 @@ class Closer:
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
         chose = final is not None and final.chosen is not None
         status = session_status(stop_reason, chose, error, stop.clean)
-        goes_on = session_status(stop_reason, chose, error, clean=True) is SessionStatus.HANDED_OVER
         exports = None
         try:
-            export = self._exports.export(final, stop_reason, status, goes_on)
+            export = self._exports.export(final, stop_reason, status)
             exports = await self._clock.wait_for(export, hard_stop_at - self._clock.now())
         except EXPORT_FAILURES:
             logger.exception("the CLOSE exports did not finish")
