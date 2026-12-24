@@ -1053,20 +1053,18 @@ class BlackboardSnapshot:
         return _environment_changes(self.records)
 
     def value_of(self, commit_id: str, at: float | None = None) -> Mapping[str, float]:
-        """The recorded value of a commit: the root's latest baseline; for any other commit its value as it was last
-        measured again, else the value the judgement that made the commit recorded. With ``at``, the value a test
-        asked for at that time was judged against: a baseline or a measure whose tests were asked for later is not
-        in it."""
+        """The recorded value of a commit: the root's latest baseline; any other commit's latest measure, else the
+        value the judgement that made it recorded. With ``at``, the value a test asked for at that time was judged
+        against: a baseline or a measure whose tests were asked for later is not in it."""
 
         recorded = self._recorded(commit_id, at)
         return recorded.values if recorded is not None else {}
 
     def baseline_of(self, commit_id: str, at: float | None = None) -> BaselineRecord | None:
         """The baseline the recorded value of a commit is read against: the latest the rule gate had anchored when the
-        value's tests were asked for. A session carried on to another node measures its baseline again there before
-        it judges anything, so that is the baseline of the node the value was measured on. With ``at``, the baseline
+        value's tests were asked for, which is that of the node the value was measured on. With ``at``, the baseline
         of the value :meth:`value_of` answers for that time. The latest of all in a session with one baseline, for a
-        commit with no recorded value, and where the tests do not tell: the value is then read as it is recorded."""
+        commit with no recorded value, and where the tests do not tell."""
 
         recorded = self._recorded(commit_id, at)
         if recorded is None or len(self.baselines) < 2:
@@ -1075,7 +1073,7 @@ class BlackboardSnapshot:
         when = max((asked[request_id] for request_id in recorded.request_ids if request_id in asked), default=None)
         if when is None:
             return self.baseline
-        anchored = [row for row in self.baselines if all(asked.get(test, math.inf) <= when for test in row.request_ids)]
+        anchored = [row for row in self.baselines if self._asked_by(row.request_ids, when)]
         return anchored[-1] if anchored else self.baselines[0]
 
     def _recorded(self, commit_id: str, at: float | None) -> RecordedValue | None:
@@ -1097,8 +1095,6 @@ class BlackboardSnapshot:
         return RecordedValue(commit_id, made.judgement.recorded_value, made.judgement.request_ids)
 
     def _asked(self) -> dict[str, float]:
-        """When each test was asked for, by its request id."""
-
         return {record.request_id: record.requested_at for record in self.records}
 
     def _asked_by(self, request_ids: Iterable[str], at: float) -> bool:
