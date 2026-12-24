@@ -474,6 +474,63 @@ def test_a_token_in_a_document_is_a_credential_unless_it_reads_as_a_tokenizer_s_
     for value in (FAKE, [FAKE], ["</s>", FAKE], {"value": FAKE}, {"content": FAKE}, f"<s>{FAKE}"):
         assert held_on_node("SETTING", json.dumps({"serving": {key: value}})), value
     assert held_on_node("SETTING", '{"password": "<abc>"}'), "only a token is written so"
+    for value in (f"<Assertion><ID>{FAKE}</ID></Assertion>", f"<a {FAKE}>", f'["{FAKE}"]', f"[a [{FAKE}]]"):
+        assert held_on_node("SETTING", json.dumps({key: value})), "a document or a list in brackets is no mark"
+
+
+@pytest.mark.parametrize("key", ["auth", "passphrase", "signing_key", "basicAuth", "x-auth", "authorization_code"])
+def test_a_document_s_key_that_names_a_credential_as_a_variable_s_name_does_holds_it(key):
+    assert held_on_node("SETTING", json.dumps({"registry": {key: FAKE}}))
+    assert held_on_node("SETTING", json.dumps({key: {"user": "a team", "value": [FAKE]}}))
+
+
+#: What a model's directory says of it, in the forms its files write it, with the keys that read most like a credential's.
+MODEL_FILES = {
+    "config.json": {
+        "architectures": ["Qwen3ForCausalLM"],
+        "auto_map": {"AutoConfig": "configuration_x.XConfig", "AutoTokenizer": ["tokenization_x.XTokenizer", None]},
+        "bos_token_id": 151643,
+        "eos_token_id": [151645, 151643],
+        "decoder_start_token_id": None,
+        "image_token_index": 32000,
+        "head_dim": 128,
+        "key_dim": 64,
+        "num_key_value_heads": 8,
+        "attn_implementation": "eager",
+        "token_dropout": False,
+        "tokenizer_class": "Qwen2Tokenizer",
+        "torch_dtype": "bfloat16",
+        "quantization_config": {"quant_method": "fp8", "ignored_layers": ["lm_head"], "weight_block_size": [128, 128]},
+    },
+    "generation_config.json": {
+        "max_new_tokens": 512,
+        "suppress_tokens": [1, 2],
+        "forced_decoder_ids": [[1, 2]],
+        "watermarking_config": {"hashing_key": 15485863, "seeding_scheme": "lefthash"},
+        "cache_implementation": "static",
+        "stop_strings": ["Observation:"],
+    },
+    "tokenizer_config.json": {
+        "added_tokens_decoder": {"151643": {"content": "<|endoftext|>", "special": True}},
+        "additional_special_tokens": ["<|im_start|>", "<|im_end|>"],
+        "bos_token": {"__type": "AddedToken", "content": "<|begin_of_sentence|>", "lstrip": False},
+        "eos_token": "</s>",
+        "sep_token": "[SEP]",
+        "pad_token": "!",
+        "unk_token": None,
+        "chat_template": "{% for message in messages %}{{ message['content'] }}{% endfor %}",
+        "extra_special_tokens": {"image_token": "<|image_pad|>", "vision_bos_token": "<|vision_start|>"},
+        "model_input_names": ["input_ids", "token_type_ids"],
+        "special_tokens_map_file": "special_tokens_map.json",
+        "tokenizer_file": "tokenizer.json",
+    },
+    "a model's card": {"author": "a team", "co_authors": ["one", "another"], "authority": "a board", "key": "a name"},
+}
+
+
+@pytest.mark.parametrize("document", MODEL_FILES.values(), ids=MODEL_FILES)
+def test_what_a_model_s_files_say_crosses_as_it_is(document):
+    assert not held_on_node("SETTING", json.dumps(document))
 
 
 #: A line whose client hands its own environment on to what it starts on the node, as a scheduler's step does unless

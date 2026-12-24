@@ -30,9 +30,9 @@ all, named or not: a node that was handed it would answer with it in its own pla
 
 What no rule can tell for a credential does cross. Of a variable whose name says nothing: a value of no known form; a
 token before a host with no scheme, which reads as a login name does; a secret that a JSON document keeps under a key
-that does not name one, or as a number; and text of several words that may be a command, such as an option and its
-value. And whatever a command says in its own text, which is sent as it is, or it could not run. Give a command its
-credentials in variables named as such.
+that does not name one, as a number, or written as a tokenizer's special token; and text of several words that may be
+a command, such as an option and its value. And whatever a command says in its own text, which is sent as it is, or it
+could not run. Give a command its credentials in variables named as such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
 What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
@@ -127,15 +127,18 @@ _SETTING_RE = re.compile(r"[A-Za-z_][\w.-]*=\S*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
 _TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|(?:bearer|basic|token)\s+\S+\s*$|-----BEGIN )")
 _BASIC_RE = re.compile(r"(?i)\s*basic\s+(\S+)\s*")
-#: A special token as a tokenizer writes one, ``<|eot_id|>``, ``</s>``, ``[SEP]`` or a mark or two: no secret is one.
-_SPECIAL_TOKEN_RE = re.compile(r"(?s)<.+>|\[.+\]|.{0,3}")
+#: A special token as a tokenizer writes one, ``<|eot_id|>``, ``</s>``, ``[SEP]`` or a mark or two. No secret is one,
+#: nor is a document or a list in brackets, which has more than a name inside.
+_SPECIAL_TOKEN_RE = re.compile(r"(?s)<[^<>\s]+>|\[[\w|.-]+\]|.{0,3}")
+#: A word of a document's key that a variable's name holds only for what it is part of: ``author``.
+_AUTHOR_RE = re.compile(r"(?i)author(?!i[sz])")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
     """Whether a variable is one a node holds itself, whose value never crosses a launch line: ``name`` is a
     credential's, or ``value`` is one value and a credential or a document that says one: an address that signs in, as
     a proxy's or a gateway's may, a header with a credential's name, what a JSON document keeps under a key that names
-    a secret (:func:`~hyperloom_common.credential_names.is_secret_key`), a number apart, or a token or key of a known
+    a secret (:func:`_names_secret`), numbers and a tokenizer's special tokens apart, or a token or key of a known
     form (:func:`~hyperloom_common.secret_values.redact_secret_values`).
 
     A value that is other text, as a command is, is never held for what it says: the command would then not run."""
@@ -168,16 +171,36 @@ def _document(value: str) -> dict[str, object] | list[object] | None:
 
 
 def _keeps_secret(document: object) -> bool:
-    """Whether ``document`` keeps a text, a list or a document under a key that names a secret, at any depth."""
+    """Whether ``document`` keeps a text, or a list or a document that is not of numbers alone, under a key that names a
+    secret, at any depth."""
 
     if isinstance(document, list):
         return any(map(_keeps_secret, document))
     if not isinstance(document, dict):
         return False
-    named = (item for item in document.items() if item[1] and isinstance(item[1], (str, list, dict)))
-    return any(is_secret_key(key) and not _is_special_token(key, value) for key, value in named) or any(
-        map(_keeps_secret, document.values())
-    )
+    return any(
+        _keeps_text(value) and _names_secret(key) and not _is_special_token(key, value)
+        for key, value in document.items()
+    ) or any(map(_keeps_secret, document.values()))
+
+
+def _keeps_text(value: object) -> bool:
+    """Whether a text that is not empty is in ``value``, at any depth: a number or a switch is no secret."""
+
+    if isinstance(value, dict):
+        return any(map(_keeps_text, value.values()))
+    if isinstance(value, list):
+        return any(map(_keeps_text, value))
+    return isinstance(value, str) and bool(value)
+
+
+def _names_secret(key: str) -> bool:
+    """Whether a document's ``key`` names a secret: by the rule for such keys, or, as ``auth``, ``passphrase`` and
+    ``signing_key`` do, by the one for a variable's name, which also takes ``author`` for ``auth`` and a bare ``key``."""
+
+    if is_secret_key(key):
+        return True
+    return key.lower() != "key" and not _AUTHOR_RE.search(key) and is_credential_env_name(key)
 
 
 def _is_special_token(key: str, value: object) -> bool:
