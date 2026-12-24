@@ -2,22 +2,27 @@
 # SPDX-License-Identifier: MIT
 
 """A session's FINAL keeps the steps of its validation in the session's own directory, and ends its attempt when it
-has chosen; a FINAL a stop signal cut is finished from them by ``final-only``; which node a kept step must be of is read
-from what the session's toolbox knows."""
+has chosen; a FINAL a stop signal cut is finished from them, by ``final-only`` and by ``run --resume``; which node a kept
+step must be of is read from what the session's toolbox knows."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.scheduling.final import FinalSelector
 from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
-from hyperloom.scheduling.resumption import persisted_run
+from hyperloom.scheduling.resumption import persisted_run, resumable_run
+from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, LeasingToolbox
 from hyperloom.session.layout import SessionLayout
@@ -29,6 +34,7 @@ from hyperloom.tests.test_skeleton import (  # noqa: F401
     SETTINGS,
     Stage,
     _recovery,
+    _resumed,
     _stage,
     framework,
     no_branch_grace,
@@ -77,7 +83,26 @@ def _signalled_in_its_sweeps(stage: Stage) -> type[LeasingToolbox]:
     return SignalledToolbox
 
 
-async def test_final_only_runs_only_the_steps_a_final_cut_by_a_stop_signal_had_not_ended(tmp_path: Path) -> None:
+#: The session of a stage taken up again after its FINAL was cut: the stage of the run that did, and its outcome.
+TakenUp = tuple[Stage, SessionOutcome]
+
+
+async def _by_final_only(stage: Stage) -> TakenUp:
+    persisted = persisted_run(stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    return recovery, await recovery.finish(persisted.ended)
+
+
+async def _by_run_resume(stage: Stage) -> TakenUp:
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    return resumed, await resumed.resume(persisted.ended)
+
+
+@pytest.mark.parametrize("take_up", [_by_final_only, _by_run_resume], ids=["final-only", "run-resume"])
+async def test_a_final_cut_by_a_stop_signal_is_finished_by_the_steps_that_had_not_ended_alone(
+    tmp_path: Path, take_up: Callable[[Stage], Awaitable[TakenUp]]
+) -> None:
     stage = _stage(tmp_path)
     stage.scripts = SCRIPTS
     stage.settings = replace(SETTINGS, caps=RosterCaps(3, 2, 4))  # the four tests of two candidates run side by side
@@ -89,15 +114,14 @@ async def test_final_only_runs_only_the_steps_a_final_cut_by_a_stop_signal_had_n
     [attempt] = (stage.layout.final / CHECKS_DIR).iterdir()
     assert not (attempt / CHOSEN_FILE).exists(), "a FINAL that was cut chose nothing"
     kept = {(path.parent.name, path.stem) for path in attempt.glob("*/*.json")}
-    earlier, persisted = set(stage.toolbox.requests), persisted_run(stage.layout.root)
+    earlier = set(stage.toolbox.requests)
 
-    recovery = _recovery(stage, persisted.settings)
-    outcome = await recovery.finish(persisted.ended)
+    finishing, outcome = await take_up(stage)
 
     assert outcome.final is not None and outcome.final.chosen is not None
     commits = {check.candidate.commit for check in outcome.final.checks}
     assert len(commits) == 2 and kept == {(commit, step) for commit in commits for step in (REPRODUCTION, REGRESSION)}
-    asked = [test for rid, test in recovery.toolbox.requests.items() if rid not in earlier]
+    asked = [test for rid, test in finishing.toolbox.requests.items() if rid not in earlier]
     assert {(test.purpose, test.kind) for test in asked} == {(Purpose.FINAL, TestKind.SWEEP)}
     assert {test.parent_commit for test in asked} == commits and len(asked) == 2
     assert list((stage.layout.final / CHECKS_DIR).iterdir()) == [attempt], "the same validation was carried on"
