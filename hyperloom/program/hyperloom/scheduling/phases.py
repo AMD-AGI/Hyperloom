@@ -198,6 +198,8 @@ class SessionPhases:
         the session's next run goes on with it. A FINAL that ran has ended, also in a session that a hand-over had
         stopped in EXPLORE and that ends for that reason."""
 
+        if self._budget is not None:
+            self._leg.begins(self._budget.close_grace_seconds)
         outcome = await entry()
         if outcome is None:
             if name == session_flow.EXPLORE:
@@ -292,7 +294,7 @@ class SessionPhases:
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
         if reason in HANDED_OVER_REASONS:
-            return SessionOutcome(reason, None, None, "")
+            return SessionOutcome(reason, None, None, self._no_headway())
         self._explored = reason
         return None
 
@@ -379,9 +381,12 @@ class SessionPhases:
 
     def _no_headway(self) -> str:
         """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
-        kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`). ``""`` when it is."""
+        kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`), or no time to run
+        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`). ``""`` when it is."""
 
-        return self._leg.without_headway(self._window) if self._final_alone else ""
+        if self._final_alone or self._budget is None:
+            return self._leg.without_headway(self._window)
+        return self._leg.without_work(self._budget.close_grace_seconds)
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the

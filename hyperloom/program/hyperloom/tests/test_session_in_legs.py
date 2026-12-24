@@ -753,3 +753,27 @@ async def test_a_close_that_cannot_be_booked_in_the_flow_still_ends_with_its_rep
 
     assert outcome.exit_code == 0 and outcome.close is not None and stage.layout.report.is_file()
     assert "is not booked in the session's flow" in caplog.text and session_flow.closed(_flow(stage)) is None
+
+
+@pytest.mark.parametrize("seconds", [-600.0, 0.5 * GRACE, GRACE])
+async def test_a_leg_of_explore_with_no_time_for_anything_fails_and_says_how_long_a_leg_must_be(
+    tmp_path: Path, seconds: float
+) -> None:
+    """The next leg like it would do nothing either, with as much of the session's time left."""
+
+    stage = _stage(tmp_path)
+    assert _handed_over((await _leg(stage, START + 1000.0))[1])
+    rows = len(_phase_rows(stage))
+
+    resumed = _resumed(stage, SETTINGS)
+    resumed, short = await _leg(stage, resumed.time.now() + seconds, taken_up=True)
+
+    assert _without_headway(short) and not resumed.sessions.started, "not 75"
+    said = re.search("had no time to run anything: a leg needs more than ([0-9]+) minutes", short.error)
+    assert said is not None, short.error
+    assert json.loads(stage.layout.report.read_text())["error"] == short.error
+    assert FINAL not in _phase_rows(stage)[rows:] and session_flow.standing(_flow(stage)) == (EXPLORE, None)
+
+    start = _resumed(stage, SETTINGS).time.now()
+    _, longer = await _leg(stage, start + (int(said.group(1)) + 1) * 60.0, taken_up=True)
+    assert _handed_over(longer), "it explored"
