@@ -295,6 +295,8 @@ class AutonomousSession:
         self._manifest: AgentManifest | None = None
         self._process: AgentProcess | None = None
         self._sandbox: AgentSandbox | None = None
+        #: The lease of a sandbox whose install failed, until its stop is done and it is given back.
+        self._unreturned: BranchLease | None = None
         self._root, self._root_commit = LaunchConfig(), ""
         self._start_tables: dict[str, StartTable] = {}
         self._unread = self._skipped = ""
@@ -498,8 +500,8 @@ class AutonomousSession:
 
     async def _dropped(self) -> None:
         """Stop the sandbox the agent runs in, its holder and scratch with it, when there is one; a sandbox whose agent
-        could not be killed is noted. The agent has no sandbox after, unless the stop raised: the sandbox is kept then,
-        so a stop that is run again asks it again."""
+        could not be killed is noted. The agent has no sandbox after, and the lease of one whose install failed is
+        given back, unless the stop raised: both are kept then, so a stop that is run again asks it again."""
 
         sandbox = self._sandbox
         if sandbox is not None:
@@ -509,6 +511,9 @@ class AutonomousSession:
                 log.warning("the agent of %s could not be killed: %s", self._start.branch, error)
                 await self._note(f"the agent could not be killed: {error}")
         self._sandbox = None
+        lease, self._unreturned = self._unreturned, None
+        if lease is not None:
+            await self._setup.toolbox.release_branch_sandbox(lease.lease_id)
 
     async def _running(self) -> tuple[AgentManifest, AgentProcess, AgentSandbox]:
         """The agent preflight started, or, in a run after a crash, the agent resumed by the stored manifest, and the
@@ -559,15 +564,10 @@ class AutonomousSession:
             raise SessionCrashed(f"the agent's install in its new sandbox failed: {failed}") from failed
         finally:
             if not installed:
-                await asyncio.shield(self._given_back(lease))
+                self._unreturned = lease
+                await asyncio.shield(self._dropped())
         self._hold(lease)
         return sandbox
-
-    async def _given_back(self, lease: BranchLease) -> None:
-        """Stop the sandbox of ``lease``, whose install failed, then give the lease back."""
-
-        await self._dropped()
-        await self._setup.toolbox.release_branch_sandbox(lease.lease_id)
 
     async def _lease(self, cards: int) -> BranchLease:
         """Lease ``cards`` for the branch's sandbox, for as long as is left until the branch's deadline.
