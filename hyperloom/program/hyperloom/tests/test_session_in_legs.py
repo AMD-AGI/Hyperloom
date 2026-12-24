@@ -735,3 +735,21 @@ async def test_a_final_only_that_is_told_no_time_books_nothing_before_the_flow_s
 
     assert finished.final is not None and finished.final.chosen is not None
     assert steps.latest_state(_flow(stage)) == stood
+
+
+async def test_a_close_that_cannot_be_booked_in_the_flow_still_ends_with_its_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The report is written before the close is booked. A flow that cannot take the booking costs the booking: the
+    session reads as not closed, and everything after the report goes on."""
+
+    def full(*_: object, **__: object) -> None:
+        raise OSError("no space left on device")
+
+    stage = _stage(tmp_path)
+    monkeypatch.setattr(session_flow, "leave_closed", full)
+
+    outcome = await stage.run()
+
+    assert outcome.exit_code == 0 and outcome.close is not None and stage.layout.report.is_file()
+    assert "is not booked in the session's flow" in caplog.text and session_flow.closed(_flow(stage)) is None

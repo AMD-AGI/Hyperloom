@@ -289,7 +289,10 @@ class Closer:
         atomic_write_json(self._layout.report, document, options=SHARED)
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
         chose = report.final is not None and report.final.chosen is not None
-        session_flow.leave_closed(self._layout.flow, report.stop_reason.value, chose)
+        try:
+            session_flow.leave_closed(self._layout.flow, report.stop_reason.value, chose)
+        except (OSError, ValueError, KeyError) as exc:  # raised, it would replace the cancel of a CLOSE cut short
+            logger.warning("the close is not booked in the session's flow: a later run takes it up (%s)", exc)
 
 
 __all__ = [
