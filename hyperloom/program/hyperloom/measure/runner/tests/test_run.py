@@ -30,7 +30,7 @@ from hyperloom.measure import signing
 from hyperloom.measure.bundle import BundleExpectation, verify_bundle
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.manifest import ResultManifest
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR
 from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner import run as runner

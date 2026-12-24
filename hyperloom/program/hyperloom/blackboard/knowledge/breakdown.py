@@ -62,7 +62,7 @@ from hyperloom.common.model_paths import model_name
 from hyperloom.contracts.measurement import BuildPayment, SandboxFacts
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.launch.frozen_base import base_launch_metadata
-from hyperloom.measure.pins import IMAGE_REF_VAR
+from hyperloom.common.image_names import IMAGE_REF_VAR
 from hyperloom.contracts.blackboard.records import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,

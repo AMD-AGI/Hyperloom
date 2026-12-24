@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import Purpose
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.launch.frozen_base import freeze_base
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH

@@ -36,15 +36,8 @@ from pathlib import Path
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.measure.pins import (
-    IMAGE_DIGEST_VAR,
-    IMAGE_REF_VAR,
-    ActiveImage,
-    ImagePinError,
-    ImageSource,
-    PinnedImage,
-    pin_session_image,
-)
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.measure.pins import ActiveImage, ImagePinError, ImageSource, PinnedImage, pin_session_image
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, UserTree, UserTreeError, load_snapshot
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.peers import PeersUnavailable

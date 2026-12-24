@@ -34,7 +34,8 @@ from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.compile import LocalBlobStore
-from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, PinnedImage
+from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.stack_identity import StackProbeError, stack_identity
 from hyperloom.enablement.driver import Combo, Driver, Ending
 from hyperloom.enablement.grading import Records
