@@ -102,6 +102,7 @@ from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
+from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -219,6 +220,7 @@ class Session(SessionPhases):
             self._clock,
             desk,
             peers.reserved,
+            peers.places or HomeOnly(),
         )
         self._toolbox = peers.toolbox
         self._dossier_pass = peers.dossier_pass

@@ -30,14 +30,13 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.sandbox.gpu_pool import GpuPool
 
-__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards"]
+__all__ = ["PLACE_HOLD_SEC", "NodeCards"]
 
 logger = logging.getLogger(__name__)
 
-#: The home node, as a branch's place names it.
-HOME = ""
 #: How long an answer is counted against its node while no lease has been taken for it: a branch's start limit.
 PLACE_HOLD_SEC = 300.0
 
@@ -127,6 +126,12 @@ class NodeCards:
                 return
             self._left_out[node] = why
         logger.warning("no branch is placed on %s from now on: %s", node, why)
+
+    def nodes(self) -> tuple[str, ...]:
+        """The nodes a branch may still be placed on, in the order they were given."""
+
+        with self._guard:
+            return tuple(node for node in self._pools if node not in self._left_out)
 
     def free(self, node: str) -> tuple[int, ...]:
         """The cards of ``node`` no branch holds.

@@ -342,7 +342,7 @@ def test_a_lease_read_back_after_a_crash_finds_its_node_s_sandbox_and_one_of_a_n
     )
 
     assert again.sandbox.sandbox_id == "node:node-b" and again.node_cards == (3,)
-    with pytest.raises(SandboxGone, match="node-c is no node this session was given"):
+    with pytest.raises(SandboxGone, match="given no line that enters node-c"):
         sandboxes.sandbox("a1", place, tmp_path / "src", NodeBranchLease("l2", "a1", (0,), tmp_path, {}, 8, "node-c"))
 
 
@@ -440,7 +440,7 @@ def test_the_branches_of_a_node_share_one_handle_which_says_when_the_node_is_gon
     handle.on_gone("node-b", "no call reached it")
 
     assert handle is sandboxes.handle("node-b") and told == ["node-b"]
-    with pytest.raises(SandboxGone, match="node-z is no node this session was given"):
+    with pytest.raises(SandboxGone, match="given no line that enters node-z"):
         sandboxes.handle("node-z")
 
 

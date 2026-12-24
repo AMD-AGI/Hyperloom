@@ -198,7 +198,7 @@ class NodeAgentSandboxes:
         """
 
         if node not in self.lines:
-            raise SandboxGone(f"{node} is no node this session was given")
+            raise SandboxGone(f"this session was given no line that enters {node}")
         if node not in self._handles:
             kept = self.client_env.get(node, ())
             self._handles[node] = LaunchLineSandbox(node, self.lines[node], on_gone=self.on_gone, client_env=kept)

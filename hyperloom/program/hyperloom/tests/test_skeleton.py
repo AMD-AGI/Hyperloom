@@ -2080,7 +2080,7 @@ async def test_final_only_validates_the_branches_a_session_that_never_reached_fi
     report = json.loads(stage.layout.report.read_text())
     assert report["final"]["chosen"]["commit"] == head
     assert report["stop_reason"] == SessionStopReason.TIME_EXHAUSTED.value
-    assert report["agent_isolation"] == ISOLATION.to_dict(), "the recovery reports how the session's agents ran"
+    assert report["agent_isolation"] == ISOLATION.to_document(), "the recovery reports how the session's agents ran"
     [final] = [row for row in _decisions(stage) if row["kind"] == "final"]
     assert float(str(final["at"])) > SessionBudget.from_hours(SETTINGS.max_hours, START).deadline
     # The session that opened the integration branch recorded its STOP; a second one is a conflicting write.

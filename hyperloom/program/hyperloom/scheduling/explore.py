@@ -56,7 +56,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
-from hyperloom.contracts.lifecycle import SpecialistLifecycle, SpecialistStatus
+from hyperloom.contracts.lifecycle import HOME, SpecialistLifecycle, SpecialistStatus
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, ConflictingWrite
 from hyperloom.contracts.blackboard.vocab import GAVE_UP_AFTER_CRASHES
 from hyperloom.contracts.blackboard.records import BranchProgress, BlackboardSnapshot, OpShares, priced_usd
@@ -369,16 +369,21 @@ class Explorer:
 
     async def _start_admitted(self, deadline: float) -> bool:
         """Land the admitted forks and start the forks and repairs the fork desk admitted; true when a fork did not land
-        or a branch failed to start, freeing its slot."""
+        or a branch failed to start, freeing its slot. A place is found for each before it leaves the desk: an agent's
+        branch that no node has room for stays there, admitted, and is asked for again at the next tick."""
 
         freed = False
         for admitted in self._desk.waiting():
+            entry = self._roster.entry(admitted.branch)
+            node = HOME if entry.stop is not None else await self._branches.place(entry.origin)
+            if node is None:
+                continue
             self._desk.release(admitted.branch)
             failure = await self._land(admitted.branch, deadline)
             if failure:
                 await self._branches.void_admitted(admitted.branch, failure)
             else:
-                await self._branches.start_admitted(admitted, deadline)
+                await self._branches.start_admitted(admitted, deadline, node)
             stop = self._roster.entry(admitted.branch).stop
             freed = freed or (stop is not None and stop.cause is StopCause.START_FAILED)
         return freed
@@ -500,7 +505,8 @@ class Explorer:
     async def _stop_given_up(self) -> bool:
         """Stop every live branch whose specialist gave up and has no candidate waiting for its confirm: nothing of
         it is left to measure but that confirm, which the rule gate judges without the specialist. True when one
-        stopped."""
+        stopped. An agent the runtime could not start in its branch's sandbox is said to the session's places first,
+        so the node it was placed on takes no further branch."""
 
         states = await self._specialist_states()
         given_up = [(branch, state) for branch, state in states.items() if state.gave_up]
@@ -510,6 +516,8 @@ class Explorer:
         stopped = False
         for branch, state in given_up:
             if held.get(branch) is not HoldReason.PENDING_CONFIRM:
+                if state.failed_in_sandbox:
+                    self._branches.agent_unstarted(branch, state.unready)
                 await self._stop(branch, gave_up_reason(state), StopCause.GAVE_UP)
                 stopped = True
         return stopped

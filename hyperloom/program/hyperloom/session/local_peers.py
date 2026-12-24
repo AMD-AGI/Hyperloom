@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.model_sessions import ModelSessions
     from hyperloom.specialist.tools import WorktreeFor
     from hyperloom.toolbox.mcp_tools import SpecialistToolOptions
+    from hyperloom.session.other_nodes import LegSession
     from hyperloom.toolbox.option_reviews import OptionReviews
     from hyperloom.toolbox.toolbox import RealToolbox
     from hyperloom.toolbox.acceptance import AcceptanceSetup
@@ -468,6 +469,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     from hyperloom.mcp.server import McpServer
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom.measure.points import CANONICAL_FILE
+    from hyperloom.session.other_nodes import agents_on_nodes
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom.specialist.tools import register_worktree_tools
 
@@ -493,7 +495,9 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(setup, lambda branch: built.worktrees(branch))
-    isolation = launch_isolation()
+    agents, places = agents_on_nodes(leg_session(host, setup), toolbox, sandboxes.agents, layout.branch_dir)
+    sandboxes = replace(sandboxes, agents=agents)
+    isolation = launch_isolation(places.cards.nodes() if places else ())
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)
@@ -525,7 +529,20 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         isolation,
         built.dossier_pass,
         leases,
+        places,
     )
+
+
+def leg_session(host: MeasurementHost, setup: PeerSetup) -> LegSession:
+    """What this leg's other nodes are held to; what the gate's client reads counts only where the session has agents."""
+
+    from hyperloom.measure.points import CANONICAL_FILE
+    from hyperloom.session.other_nodes import LegSession, bench_reads
+
+    layout, workload = setup.layout, setup.workload
+    rendered = layout.toolbox / CANONICAL_DIR / CANONICAL_FILE
+    reads = partial(bench_reads, rendered, layout.toolbox, attempt_timeout_sec(workload)) if setup.agents else tuple
+    return LegSession(layout.root, layout.toolbox, workload, host.image.digest, reads)
 
 
 def _option_reviews(base: BaseLaunch, toolbox: RealToolbox, directory: Path) -> OptionReviews | None:

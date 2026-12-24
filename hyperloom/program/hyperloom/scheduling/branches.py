@@ -25,7 +25,10 @@ fork and repair voided that way, stopped before it started, or whose start faile
 records its candidate as only recorded unless it already landed the fork; the blackboard gets the ``STOP`` lineage of a
 branch that started, the integration branch included, which only the end of the session stops. A specialist counts
 as possibly running from the moment its start is asked for until the runtime confirms its stop; only a start the
-runtime itself failed leaves nothing to stop. A call to a specialist gets
+runtime itself failed leaves nothing to stop. What a branch placed on another node has there is ended through the
+session's places as well (:meth:`~hyperloom.scheduling.placement.Places.end_on_node`), beside the kill of what this
+host's registry holds for it: an end the node did not confirm is a failed step of the stop, and the session stop
+asks for it once more. A call to a specialist gets
 :data:`SPECIALIST_CALL_SECONDS`; a stop or a new K that overruns them, or fails, is recorded as a failed step, the rest
 of the stop still runs, and the session stop asks once more for every stop that was not confirmed. The commits a
 specialist already made stay in the blackboard, so the integrator may still merge them. The roster entry is stopped
@@ -35,6 +38,14 @@ exploration ends, past which the toolbox refuses a test whose native builds woul
 failure on one branch never ends the session: a branch that does not open, its specialist's start included, within
 :data:`SPECIALIST_START_SECONDS` or by the deadline its caller gives, whichever comes first, is withdrawn like a
 stopped one.
+
+A branch runs on a node (:mod:`~hyperloom.scheduling.placement`): the session's own, unless the session was given
+more and the branch is an agent's, whose agent serves on cards of its own. The node is found before the branch is
+issued, and goes to its roster entry and to its task. An agent's branch that no node has room for is not started to
+wait inside its start: it enters the roster admitted, holds its slot on the fork desk, and is started by the explore
+loop once a node has room, its time to start counted from there. A mapping branch is asked no place and runs on the
+session's own node: its pass leases cards there whatever a place would say, and holds none for the branch's life.
+Each of its shares is placed as it opens.
 """
 
 from __future__ import annotations
@@ -46,14 +57,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from hyperloom.contracts.fork import RepairRequest
-from hyperloom.contracts.lifecycle import BranchTask, SpecialistLifecycle
+from hyperloom.contracts.lifecycle import HOME, BranchTask, SpecialistLifecycle
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
-from hyperloom.contracts.blackboard.vocab import LineageKind
+from hyperloom.contracts.blackboard.vocab import BranchDriver, LineageKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind
-from hyperloom.scheduling.forks import DECISION_KINDS, AdmittedBranch
+from hyperloom.scheduling.forks import DECISION_KINDS, AdmittedBranch, NamedAgent
 from hyperloom.scheduling.settle import failure_text, settled
 from hyperloom.scheduling.roster import (
     BranchEntry,
@@ -120,8 +131,20 @@ class Launch:
     map_for: tuple[str, ...] = ()
 
 
+def _admitted_launch(admitted: AdmittedBranch) -> Launch:
+    """What an admitted branch starts on: a share's agent and plan, the agent the user named for a branch that waited
+    for a node, else the repair a repair was admitted for (none, for a fork)."""
+
+    if admitted.share is not None:
+        return Launch(agent=admitted.share.agent, plan=admitted.share.plan)
+    if admitted.named is not None:
+        return Launch(focus=UNFOCUSED, agent=admitted.named.agent, plan=admitted.named.plan)
+    return Launch(repair=admitted.repair)
+
+
 class BranchControl:
-    """Every change to a branch goes through here; ``briefs`` keep the focus of each branch it opens in a batch."""
+    """Every change to a branch goes through here; ``briefs`` keep the focus of each branch it opens in a batch, and
+    the context's places say where an agent's branch can run (:mod:`~hyperloom.scheduling.placement`)."""
 
     def __init__(
         self,
@@ -131,6 +154,7 @@ class BranchControl:
         repo: ExperimentRepo,
         briefs: SessionBriefs,
     ) -> None:
+        self._places = context.places
         self._roster = context.roster
         self._blackboard = context.blackboard
         self._lifecycle = lifecycle
@@ -202,7 +226,7 @@ class BranchControl:
     ) -> tuple[BranchEntry, ...]:
         """Open one :attr:`BranchOrigin.AGENT` branch at ``start_commit`` that maps the directions the component agents
         ``map_for`` split, with the first one's dossier pass; each share then opens as a branch the fork desk admits, into
-        the slots the mapping branch holds for them meanwhile."""
+        the slots the mapping branch holds for them meanwhile. It runs on the session's own node (:meth:`_open_named`)."""
 
         launch = Launch(focus=UNFOCUSED, agent=map_for[0], map_for=map_for)
         opened = await self._open_named(BranchOrigin.AGENT, (launch,), start_commit, deadline)
@@ -214,29 +238,58 @@ class BranchControl:
     async def _open_named(
         self, origin: BranchOrigin, launches: tuple[Launch, ...], start_commit: str, deadline: float
     ) -> tuple[BranchEntry, ...]:
+        """Open one branch of ``origin`` for each of ``launches``, each on the node found for it before it is issued;
+        the roster entries issued before the roster first refuses one. An agent's branch that no node has room for is
+        among them admitted: it waits on the fork desk, holding its slot, and no start clock runs for it until the
+        explore loop finds it a place (:meth:`start_admitted`). A mapping branch is asked no place: its pass leases
+        cards of the session's own node, so it is issued there at once. The roster is asked before the place: an
+        answer may be held against its node for a while, and a branch the roster refuses needs none."""
+
         start = BatchStart(origin, start_commit, deadline)
         opened = []
         for launch in launches:
-            entry = self._issue(start)
+            if self._roster.open_refusal():
+                break
+            node = HOME if launch.map_for else await self.place(origin)
+            if node is None:
+                waiting = self._desk.wait_for_node(start_commit, NamedAgent(launch.agent, launch.plan))
+                if waiting is None:
+                    break
+                opened.append(self._roster.entry(waiting.branch))
+                continue
+            entry = self._issue(start, node)
             if entry is None:
                 break
             opened.append(await self._open(entry, start_commit, deadline, launch))
         return tuple(opened)
 
-    def _issue(self, start: BatchStart) -> BranchEntry | None:
-        """A new branch on the roster as ``start`` says, or ``None`` when the roster refuses one; a refused branch
-        takes no id. Every branch opens at the highest K the caps allow, and the judge lowers a specialist's from there.
-        An agent tests one keep at a time whatever its K; its K gives that test the queue turns a specialist's get."""
+    async def place(self, origin: BranchOrigin) -> str | None:
+        """The node a branch of ``origin`` can start on now, asked before the branch is issued or started: the
+        session's own for a branch whose specialist holds no card, which is never placed elsewhere, and for an agent's
+        branch what the session's places answer, ``None`` when no node has room for it. Nothing is held by asking."""
+
+        if origin.driver is not BranchDriver.AUTONOMOUS:
+            return HOME
+        return await self._places.node_for_agent()
+
+    def _issue(self, start: BatchStart, node: str = HOME) -> BranchEntry | None:
+        """A new branch on the roster as ``start`` says, to run on ``node``, or ``None`` when the roster refuses one; a
+        refused branch takes no id. Every branch opens at the highest K the caps allow, and the judge lowers a
+        specialist's from there. An agent tests one keep at a time whatever its K; its K gives that test the queue
+        turns a specialist's get."""
 
         if self._roster.open_refusal():
             return None
         branch = self._roster.next_branch_id()
         k = self._roster.caps.max_k_per_branch
-        return self._roster.open(branch, origin=start.origin, start_commit=start.start_commit, k=k)
+        entry = self._roster.open(branch, origin=start.origin, start_commit=start.start_commit, k=k)
+        return self._roster.placed(branch, node) if node else entry
 
-    async def start_admitted(self, admitted: AdmittedBranch, deadline: float) -> None:
-        """Open a repair, a share, or a fork the rule gate has landed, that the fork desk admitted, and start its
-        specialist, or a share's agent, by ``deadline`` (clock seconds); a branch stopped meanwhile stays stopped."""
+    async def start_admitted(self, admitted: AdmittedBranch, deadline: float, node: str = HOME) -> None:
+        """Open a repair, a share, a fork the rule gate has landed, or the branch of a named agent that waited for a
+        node, that the fork desk admitted, and start its specialist, or its agent on ``node``, by ``deadline`` (clock
+        seconds); a branch stopped meanwhile stays stopped. Its time to start counts from here, not from when it was
+        admitted."""
 
         entry = self._roster.entry(admitted.branch)
         if entry.stop is not None:
@@ -245,10 +298,8 @@ class BranchControl:
         if isinstance(start_commit, BaseException):
             await self._fail_start(entry, failure_text(start_commit))
             return
-        started = self._roster.started(entry.branch, start_commit)
-        share = admitted.share
-        launch = Launch(repair=admitted.repair) if share is None else Launch(agent=share.agent, plan=share.plan)
-        await self._open(started, start_commit, deadline, launch)
+        started = self._roster.started(entry.branch, start_commit, node)
+        await self._open(started, start_commit, deadline, _admitted_launch(admitted))
 
     async def void_admitted(self, branch: str, reason: str) -> None:
         """Void a fork the rule gate did not land, for ``reason``: it is stopped as not started, freeing its slot, and
@@ -280,6 +331,8 @@ class BranchControl:
             detail["direction"] = launch.direction
         if launch.map_for:
             detail["map_for"] = list(launch.map_for)
+        if entry.node:
+            detail["node"] = entry.node
         kind = DECISION_KINDS.get(entry.origin, DecisionKind.OPEN)
         self._decisions.record(Decision(kind, f"{entry.origin.value} branch started", entry.branch, detail))
         return entry
@@ -345,6 +398,8 @@ class BranchControl:
             steps.append(await self._stop_specialist(branch, finish_tests=stop.cause.lets_tests_finish))
         withdrawn = await settled(self._withdraw(branch, stop))
         steps.append(await settled(self._processes.kill_branch(branch)))
+        if entry.node:
+            steps.append(await self._end_on_node(branch, entry.node))
         released = await settled(self._blackboard.release_branch(branch))
         if entry.start_commit:
             event = LineageEvent(LineageKind.STOP, branch, reason=stop.summary)
@@ -393,8 +448,42 @@ class BranchControl:
         """Ask again, concurrently, for every specialist stop the runtime has not confirmed, and for the end of the
         judging a stop left on a branch's tests; returns the branches the runtime still did not confirm it for."""
 
-        await asyncio.gather(*map(self._stop_specialist, sorted(self._specialists | self._finishing)))
+        await asyncio.gather(*map(self._stop_specialist, self.unconfirmed_specialists()))
+        return self.unconfirmed_specialists()
+
+    def unconfirmed_specialists(self) -> tuple[str, ...]:
+        """The branches whose specialist, or whose judging, the runtime has not confirmed the stop of."""
+
         return tuple(sorted(self._specialists | self._finishing))
+
+    async def end_unconfirmed_on_nodes(self) -> tuple[tuple[str, str], ...]:
+        """Ask again, concurrently, for the end of what each branch has on another node whose end there was not
+        confirmed, in this run of the session or an earlier one; returns the branches it is still not confirmed for,
+        each with its node."""
+
+        await asyncio.gather(*(self._end_on_node(branch, node) for branch, node in self._roster.left_on_nodes()))
+        return self._roster.left_on_nodes()
+
+    def agent_unstarted(self, branch: str, why: str) -> None:
+        """Tell the session's places that the agent of ``branch`` could not be started in its sandbox, for ``why``,
+        when the branch was placed on another node than the session's: that node then takes no further branch
+        (:meth:`~hyperloom.scheduling.placement.Places.could_not_start`). A branch at home tells them nothing: the
+        session's own node is never left out."""
+
+        node = self._roster.entry(branch).node
+        if node:
+            self._places.could_not_start(node, f"the agent of {branch} could not be started there: {why}")
+
+    async def _end_on_node(self, branch: str, node: str) -> None | BaseException:
+        """End what ``branch`` has on ``node``, another node than the session's, through the session's places,
+        within :data:`SPECIALIST_CALL_SECONDS`: asked by the scheduler itself, whatever became of the stop of the
+        branch's specialist. A branch whose end there is not confirmed stays to be asked again."""
+
+        ending = self._places.end_on_node(branch, node)
+        ended = await settled(self._clock.wait_for(ending, SPECIALIST_CALL_SECONDS))
+        if not isinstance(ended, BaseException):
+            self._roster.ended_there(branch)
+        return ended
 
     async def _stop_specialist(self, branch: str, *, finish_tests: bool = False) -> None | BaseException:
         stopping = self._lifecycle.stop(branch, finish_tests=finish_tests)
@@ -459,6 +548,7 @@ class BranchControl:
             plan=launch.plan,
             map_for=launch.map_for,
             k=entry.k,
+            node=entry.node,
         )
         started = await settled(self._lifecycle.start(entry.branch, start_commit, task))
         if isinstance(started, BaseException):

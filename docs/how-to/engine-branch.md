@@ -110,3 +110,7 @@ Give `--autonomous-agent engine` once for each branch, and make room with `--max
 engine branch holds `--tp` cards for its whole life, taken from the cards the session measures on, and the session
 still needs `--tp` free cards for its own tests. On eight cards at TP 4 that is one engine branch; at TP 1 it is up
 to seven, within `--max-branches`. Sessions that share a machine each need their own `--agent-port`.
+
+More cards come with more nodes: a session given other nodes (`HYPERLOOM_NODES`) places an engine branch on one of
+them first, on that node's cards, while the tests the session runs itself stay at home; see
+[A session on several nodes](run-multibranch.md#a-session-on-several-nodes).
