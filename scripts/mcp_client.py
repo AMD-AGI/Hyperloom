@@ -39,12 +39,30 @@ class Server:
         return entry
 
 
-def monitor() -> Server:
+def _target_args(directory: Path) -> tuple[str, ...]:
+    root = directory.absolute()
+    launcher = root / "kernelforge" / "knowledge" / "pr_knowledge" / "mcp_server.py"
+    message = "Expected a regular KernelForge PR Monitor module in the --target directory"
+    try:
+        _check_path(launcher)
+    except (FileNotFoundError, NotADirectoryError):
+        raise ValueError(message) from None
+    if not launcher.is_file():
+        raise ValueError(message)
+    # -I ignores PYTHONPATH. Keep both paths out of the code and run the exact
+    # file so a stale entry cannot silently select another installed monitor.
+    bootstrap = (
+        "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+    )
+    return ("-c", bootstrap, str(root), str(launcher))
+
+
+def monitor(target: Path | None = None) -> Server:
     # Keep the name and tools in sync with PR Monitor's SERVER_NAME and TOOL_NAMES.
     # Importing KernelForge here would require POSIX APIs even for previews on Windows.
     return Server(
         "kernelforge-pr-monitor",
-        ("-m", "kernelforge.knowledge.pr_knowledge.mcp_server"),
+        ("-m", "kernelforge.knowledge.pr_knowledge.mcp_server") if target is None else _target_args(target),
         frozenset({"pr_find_references", "pr_get_reference", "pr_get_file_patch", "pr_check_inclusion"}),
         env_keys=("KB_STORE_URL",),
     )
@@ -216,11 +234,14 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--pr-monitor", action="store_true", help="Use the installed KernelForge PR Monitor")
     group.add_argument("--windows-adapter", type=Path, metavar="DIR", help="Trusted local adapter containing start.py")
+    parser.add_argument("--target", type=Path, metavar="DIR", help="Trusted pip --target directory for PR Monitor")
     parser.add_argument("--check", choices=_CLIENTS, help="Compare a user-level client entry without changing it")
     parser.add_argument("--verify", action="store_true", help="Run the selected server and verify its MCP catalog")
     args = parser.parse_args(argv)
+    if args.target is not None and not args.pr_monitor:
+        parser.error("--target requires --pr-monitor")
     try:
-        server = monitor() if args.pr_monitor else windows_adapter(args.windows_adapter)
+        server = monitor(args.target) if args.pr_monitor else windows_adapter(args.windows_adapter)
         if args.check:
             check_entry(server, Path.home() / f".{args.check}" / "mcp.json")
         if args.verify:

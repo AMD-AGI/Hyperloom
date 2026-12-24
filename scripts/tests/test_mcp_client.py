@@ -6,6 +6,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import mcp_client as mcp
 _WINDOWS = "hyperloom-windows"
 _ADAPTER = "--windows-adapter"
 _MONITOR = "--pr-monitor"
+_TARGET = "--target"
 _KB_URL = "KB_STORE_URL"
 _CHECK = "--check"
 _VERIFY = "--verify"
@@ -77,6 +79,47 @@ def test_monitor_preserves_only_the_selected_endpoint(tmp_path, monkeypatch, cap
 def test_verify_installed_pr_monitor(capsys):
     assert mcp.main([_MONITOR, _VERIFY]) == 0
     assert json.loads(capsys.readouterr().out)["catalog_verified"] is True
+
+
+def test_target_preview_uses_the_same_package_from_another_directory(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "wheel's \u76ee\u5f55"
+    module = home / "kernelforge" / "knowledge" / "pr_knowledge"
+    module.mkdir(parents=True)
+    for package in (module, module.parent, module.parent.parent):
+        (package / "__init__.py").touch()
+    server = module / "mcp_server.py"
+    server.write_text(
+        "import sys\n"
+        "def main():\n"
+        "    assert sys.flags.isolated\n"
+        "    print('selected target')\n"
+        "if __name__ == '__main__': main()\n",
+        encoding=_ENCODING,
+    )
+    monkeypatch.chdir(home)
+    assert mcp.main([_MONITOR, _TARGET, "."]) == 0
+    entry = json.loads(capsys.readouterr().out)[_SERVERS]["kernelforge-pr-monitor"]
+    command = [entry["command"], *entry["args"]]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, timeout=10, check=True)
+    assert result.stdout.strip() == b"selected target"
+    server.unlink()
+    stale = subprocess.run(command, cwd=tmp_path, input=b"", capture_output=True, timeout=10)
+    assert stale.returncode != 0
+    assert mcp.main([_MONITOR, _TARGET, ".", _VERIFY]) == 1
+    assert "target" in capsys.readouterr().err.lower()
+
+
+def test_target_rejects_an_unrelated_directory(tmp_path, capsys):
+    assert mcp.main([_MONITOR, _TARGET, str(tmp_path)]) == 1
+    out, err = capsys.readouterr()
+    assert not out and "target" in err.lower()
+
+
+def test_target_is_only_for_pr_monitor(adapter, capsys):
+    with pytest.raises(SystemExit) as exc:
+        mcp.main([_ADAPTER, str(adapter), _TARGET, str(adapter)])
+    assert exc.value.code == 2
+    assert "--target requires --pr-monitor" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("client", _CLIENTS)

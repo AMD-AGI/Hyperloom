@@ -15,8 +15,8 @@ as the same user as the client. The client must be able to run the absolute path
 
 ### KernelForge PR Monitor on Linux
 
-Activate a virtual environment with Hyperloom installed. The child interpreter uses
-isolated mode, so a checkout on `PYTHONPATH` alone is insufficient.
+Use the Python interpreter you installed Hyperloom with. The child interpreter
+uses isolated mode, so a checkout on `PYTHONPATH` alone is insufficient.
 
 If you use your own knowledge base, export `KB_STORE_URL` in the shell that prints
 the entry and in any shell that runs `--check`. The helper does not read `.env`.
@@ -28,12 +28,24 @@ An unset or blank URL leaves the client's environment in control. If the client
 also lacks a URL, PR Monitor in local mode uses the
 [default knowledge base endpoint](../reference/environment-variables/env-vars-knowledge-base.md).
 
-From the repository root, run
+For a standard virtual environment install, run these commands from the repository root.
 
 ```bash
 python scripts/mcp_client.py --pr-monitor
 python scripts/mcp_client.py --pr-monitor --verify
 ```
+
+For a `pip install --target .` install, run these commands from the installation
+directory. Replace `/path/to/Hyperloom` with your source checkout.
+
+```bash
+python /path/to/Hyperloom/scripts/mcp_client.py --pr-monitor --target .
+python /path/to/Hyperloom/scripts/mcp_client.py --pr-monitor --target . --verify
+```
+
+Only select a trusted local directory without symlinks. The generated command
+uses absolute paths so the client can start elsewhere. Repeat `--target` with
+the same directory for `--check` and `--verify`. Regenerate the entry if you move it.
 
 The first command prints the configuration. The second starts the installed
 `kernelforge-pr-monitor` server and checks for `pr_find_references`, `pr_get_reference`,
@@ -82,7 +94,8 @@ py -3.12 -I -B -X utf8 scripts/mcp_client.py --windows-adapter $adapter --check 
 ```
 
 On Linux use `python scripts/mcp_client.py --pr-monitor --check codebuddy --verify`
-or substitute `workbuddy`. A successful check reports the server, the client checked and
+or substitute `workbuddy`. For a target installation, append `--target /path/to/install`.
+A successful check reports the server, the client checked and
 `"catalog_verified": true`.
 
 - `--check` alone reads the settings without launching a server. It compares the command,
