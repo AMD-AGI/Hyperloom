@@ -41,6 +41,18 @@ def test_session_dir_is_named_by_model_utc_time_and_random_suffix(tmp_path: Path
     assert layout.session_id == layout.root.name
 
 
+def test_a_session_created_through_a_link_or_a_relative_path_is_held_by_its_real_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    monkeypatch.chdir(tmp_path)
+
+    for named in (tmp_path / "link", Path("real")):
+        assert create_session(named, "model", _CLOCK).root.parent == real / "model"
+
+
 def test_a_session_on_a_cache_snapshot_is_filed_under_the_repo_name_not_the_commit(tmp_path: Path) -> None:
     workload = Workload(
         model="/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",

@@ -13,13 +13,14 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.records import CardHold
 from hyperloom.contracts.blackboard.vocab import LeaseEndReason, LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge, MeasurementCapacity, RequestRejected
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.toolbox.node_cards import HOME, NodeCards
+from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_leases import NodeBranchLease, NodeLeases
 from hyperloom.toolbox.tests import test_branch_leases
 from hyperloom.toolbox.tests.test_branch_leases import Make
