@@ -81,6 +81,7 @@ from hyperloom.contracts.blackboard.records import (
     MergeAttempt,
     BlackboardSnapshot,
     OpShares,
+    OwnMerge,
     QuarantineEvent,
     RecordedValue,
     RegressionCase,
@@ -992,6 +993,9 @@ class LocalBlackboard(
     async def committed(self) -> tuple[CommittedCommit, ...]:
         state = self._state()
         return views.committed(state, views.lineage_view(state))
+
+    async def own_merges(self, commit_id: str) -> tuple[OwnMerge, ...]:
+        return views.own_merges(self._state(), commit_id)
 
     async def recorded_value(self, commit_id: str) -> RecordedValue:
         state = self._state()

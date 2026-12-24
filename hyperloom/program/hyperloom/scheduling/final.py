@@ -40,6 +40,10 @@ dataset, on a server per point, which the executor scales the attempt timeout by
 (``MB-reports/conc_sweep_summary.json``) is rewritten after every test, and carried each time as ``conc_sweep_summary``
 in ``MB-reports/session_breakdown.json``; a later run measures only the points not yet measured. These tests are
 session measurements with no accuracy and no checks.
+
+A run's tests are started in the sweep's order, as many at once as the session allows. A test that fails in the sweep
+itself is logged by its name and its points are recorded as failed, with the error, and the others run. A stop cuts
+the tests that run and starts no other. The report is what a later run carries on from.
 """
 
 from __future__ import annotations
@@ -754,6 +758,15 @@ def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[s
     return rows
 
 
+def _failed_points(arm: str, concs: Sequence[int], error: str) -> list[dict[str, Any]]:
+    """One report row per concurrency of a test that ended without a result: failed, with ``error``."""
+    return [{"arm": arm, "conc": conc, "status": "failed", "error": error} for conc in concs]
+
+
+def _test_name(arm: str, concs: Sequence[int]) -> str:
+    return f"{arm}-c{'-'.join(map(str, concs))}"
+
+
 @dataclass
 class ConcSweep:
     """One sweep's inputs and the points its arms have measured so far, by arm and concurrency."""
@@ -795,8 +808,7 @@ class ConcSweep:
         points = sum(len(concs) for _, _, concs in tests)
         self.estimated_sec = self.per_point_sec * points / max(1, min(self.parallel, len(tests)))
         self._log_plan()
-        slots = asyncio.Semaphore(self.parallel)
-        arms = asyncio.gather(*(self._test(arm, commit, concs, slots) for arm, commit, concs in tests))
+        arms = asyncio.ensure_future(self._run_tests(tests))
         stopped = asyncio.ensure_future(stop)
         await asyncio.wait({arms, stopped}, return_when=asyncio.FIRST_COMPLETED)
         if stopped.done():
@@ -805,6 +817,7 @@ class ConcSweep:
             await arms
         else:
             stopped.cancel()
+            arms.result()
         payload = self.payload(final=True)
         write_report(payload, self.layout.reports)
         shape = self.workload.inferencex
@@ -840,29 +853,45 @@ class ConcSweep:
             ]
         return [(arm, commit, (conc,)) for conc in order for arm, commit in arms if conc in self.pending(arm)]
 
-    async def _test(self, arm: str, commit: str, concs: tuple[int, ...], slots: asyncio.Semaphore) -> None:
-        async with slots:
-            if self.cancel_reason:
-                return
-            concs = tuple(ladder(concs, self.workload.conc))
-            fit = self._points_that_fit(len(concs))
-            if fit < len(concs):
-                self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
-                logger.warning(
-                    "conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:]
-                )
-                concs = concs[:fit]
-            if not concs:
-                return
-            request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
-            try:
-                result = await self.tests.result(request)
-            except TestWithdrawn:
-                return
-            except RequestRejected as exc:
-                self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
-                return
-            self._record(points_of(arm, concs, result))
+    async def _run_tests(self, tests: Sequence[tuple[str, str, tuple[int, ...]]]) -> None:
+        """Run ``tests`` in their order, ``parallel`` at a time. A test that could not be run or recorded, as when
+        the report cannot be written, is logged by its name, and each of its points that has no row is recorded as
+        failed with the error, so the report says why it was not measured. The others run."""
+        slots = asyncio.Semaphore(max(1, self.parallel))
+
+        async def one(arm: str, commit: str, concs: tuple[int, ...]) -> None:
+            async with slots:
+                try:
+                    await self._test(arm, commit, concs)
+                except Exception as exc:  # this one test: its points say how it ended, and the others run
+                    logger.exception("conc_sweep: the test %s could not be run or recorded", _test_name(arm, concs))
+                    left = [conc for conc in concs if conc not in self.measured[arm]]
+                    rows = _failed_points(arm, left, f"{type(exc).__name__}: {exc}")
+                    self.measured[arm].update({row["conc"]: row for row in rows})
+
+        await asyncio.gather(*(one(*test) for test in tests))
+
+    async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> None:
+        """Measure ``arm`` at ``concs`` and record each point. A test that a stop of the sweep cut, or came before,
+        records nothing: its points are still to run."""
+        if self.cancel_reason:
+            return
+        concs = tuple(ladder(concs, self.workload.conc))
+        fit = self._points_that_fit(len(concs))
+        if fit < len(concs):
+            self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
+            logger.warning("conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:])
+            concs = concs[:fit]
+        if not concs:
+            return
+        request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
+        try:
+            rows = points_of(arm, concs, await self.tests.result(request))
+        except TestWithdrawn:
+            return
+        except RequestRejected as exc:
+            rows = _failed_points(arm, concs, str(exc))
+        self._record(rows)
 
     def _points_that_fit(self, wanted: int) -> int:
         """How many of ``wanted`` points, each priced at the session's longest root test, end before the deadline."""
