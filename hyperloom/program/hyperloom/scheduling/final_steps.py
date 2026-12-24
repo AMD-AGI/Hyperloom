@@ -110,9 +110,10 @@ class FinalWindow:
 
     def starts(self, label: str, step: str, takes: StepTime) -> bool:
         """Whether ``step`` of the candidate ``label``, which ``takes`` that long, may start now; it then counts as
-        started until it has :meth:`ended`. One that would end past the window may not, and is noted as left."""
+        started until it has :meth:`ended`. One that would end past the window may not, and is noted as left; one with no
+        test to run always may."""
 
-        if self.now() + self._seconds((*self._started.values(), takes)) <= self.until:
+        if not takes.tests or self.now() + self._seconds((*self._started.values(), takes)) <= self.until:
             self._started[label, step] = takes
             return True
         logger.info("FINAL: the %s of %s would end past the hand-off: not started", step, label)

@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 NOT_SWEPT = "not run: the session went on with another round"
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: The reason of the decision of a FINAL that chose nothing because its leg had no time for a step.
-FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: the next leg carries it on"
+FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: a later leg carries it on"
 
 
 async def _not_swept(out: Path) -> int:

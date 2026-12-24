@@ -410,3 +410,15 @@ async def test_a_window_progressed_once_a_step_that_ran_tests_is_kept_and_not_fo
 
         assert unfinished.value.left == {"integration": (REGRESSION,)}, "the reproduction was kept before"
         assert (window.progressed, window.running) == (progressed, False)
+
+
+def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None:
+    """A session without a regression case, or an AgentX one without a sweep, has such steps: they are kept in the leg
+    that began FINAL, and only what runs tests is left."""
+
+    clock = [0.0]
+    window = FinalWindow(100.0, lambda: clock[0], 100.0)
+    assert window.starts("a", REPRODUCTION, StepTime(100.0, 100.0))
+    clock[0] = 0.5
+
+    assert window.starts("a", REGRESSION, StepTime(0.0, 0.0)) and not window.left
