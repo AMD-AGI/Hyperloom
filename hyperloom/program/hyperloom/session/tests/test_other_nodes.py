@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,11 +43,13 @@ from hyperloom.tests.test_skeleton import _stage
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.tests import test_branch_leases
 from hyperloom.toolbox.tests.test_branch_leases import Make
+from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 
 #: The real local toolbox of ``test_branch_leases``, which these tests take as a fixture.
 local = test_branch_leases.local
 DIGEST = "sha256:" + "a" * 64
 DECLARED = DeclaredHardware(DeclaredPowerSettings(power_cap_w=600.0))
+CARD = GpuCard("AMD Instinct MI300X", "74a1", "gfx942", 304, 196608, 5300.0, 2100)
 WORKLOAD = SimpleNamespace(framework="vllm", tp=1, declared=DECLARED, model="org/model")
 
 
@@ -112,13 +114,14 @@ async def test_each_node_is_asked_once_for_its_own_cards_against_the_session_s_i
     box = await local(cards=2)
     proofs = _Proofs()
 
-    _join(_environ(tmp_path, _node("node-b", 4, 5)), tmp_path, box, proofs)
+    card = {SESSION_CARD_ENV: json.dumps(asdict(CARD))}
+    _join({**_environ(tmp_path, _node("node-b", 4, 5)), **card}, tmp_path, box, proofs)
 
     launch, request, digest = proofs.asked["node-b"]
     session = tmp_path / "session-0"
     assert (launch, digest) == (("ssh", "node-b", "enter"), DIGEST)
     assert (request.node, request.cards, request.framework) == ("node-b", (4, 5), "vllm")
-    assert (request.directory, request.declared) == (str(session), DECLARED)
+    assert (request.directory, request.declared, request.kind) == (str(session), DECLARED, CARD)
     assert request.probe == str(session / "toolbox" / NODES_DIR / "node-b.probe")
 
 

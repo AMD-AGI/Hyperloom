@@ -41,6 +41,7 @@ from hyperloom.session.settings import Workload
 from hyperloom.specialist.gate_client import read_gate_client
 from hyperloom.specialist.remote_sandbox import end_marked, end_under, forwarded_env
 from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
+from hyperloom_common.gpu_card import session_card
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_check import NodeRequest, private_to, prove_node
@@ -268,7 +269,13 @@ def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], needs: B
     def proved(node: GivenNode) -> list[str]:
         probe = proofs / f"{fs_safe_id(node.name)}.probe"
         request = NodeRequest(
-            node.name, node.cards, workload.framework, str(session.directory), str(probe), workload.declared
+            node.name,
+            node.cards,
+            workload.framework,
+            str(session.directory),
+            str(probe),
+            workload.declared,
+            session_card(os.environ),
         )
         request = replace(request, reads=needs.reads, credentials=needs.credentials, runs=needs.runs)
         sandbox = LaunchLineSandbox(node.name, node.launch, client_env=node.client_env)

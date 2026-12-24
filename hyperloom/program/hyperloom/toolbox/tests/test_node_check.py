@@ -9,12 +9,14 @@ import json
 import os
 import sys
 import time
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from hyperloom_common.checkout import import_roots
+from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.declared_hardware import DeclaredHardware
@@ -39,6 +41,7 @@ from hyperloom.toolbox.node_check import (
 
 DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
+CARD = GpuCard("AMD Instinct MI300X", "74a1", "gfx942", 304, 196608, 5300.0, 2100)
 LINE = ("env", "-i", f"PATH={os.environ['PATH']}")
 
 
@@ -64,6 +67,7 @@ def _answer(**kw) -> dict:
         "directory": {"private": True},
         "probe": {"text": "p"},
         "cards": {"holders": []},
+        "kinds": {"cards": {}},
         "settings": {"problems": []},
         "reads": {},
         "runs": {},
@@ -81,6 +85,7 @@ def test_a_request_crosses_to_the_node_as_json_with_what_the_session_declares(tm
     declared = DeclaredHardware(DeclaredPowerSettings(power_cap_w=600.0, perf_level="auto"), "SPX", True)
     asked = {"reads": (("the model", "/models/m"),), "credentials": ("HF_TOKEN",)}
     asked["runs"] = (("the session's python3", "/venv/bin/python3"),)
+    asked["kind"] = CARD
     request = _request(tmp_path, declared=declared, **asked)
 
     assert NodeRequest.from_json(request.to_json()) == request
@@ -142,8 +147,9 @@ def test_a_directory_is_private_when_it_or_one_above_it_is_its_accounts_alone(tm
     assert not private_to(Path("/"), os.getuid()) and not private_to(tmp_path / "absent", os.getuid())
 
 
-def _readers(monkeypatch, *, image=DIGEST, reading=CardReading(), check=SettingsCheck()) -> dict:
-    """Stand in for what reads the image, the cards' holders and their settings; what each was asked is returned."""
+def _readers(monkeypatch, *, image=DIGEST, reading=CardReading(), check=SettingsCheck(), machine=(CARD,) * 4) -> dict:
+    """Stand in for what reads the image, the machine's cards, their holders and their settings; what each was asked is
+    returned."""
     asked: dict = {}
 
     def pin(framework, environ):
@@ -161,6 +167,7 @@ def _readers(monkeypatch, *, image=DIGEST, reading=CardReading(), check=Settings
         return check
 
     monkeypatch.setattr("hyperloom.toolbox.node_check.pin_session_image", pin)
+    monkeypatch.setattr("hyperloom.toolbox.node_check.read_cards", lambda: list(machine))
     monkeypatch.setattr("hyperloom.sandbox.card_occupancy.read_settled_holders", holders)
     monkeypatch.setattr("hyperloom.measure.runner.hardware.check_settings", settings)
     monkeypatch.setenv("NODE_NAME", "node-b")
@@ -181,6 +188,7 @@ def test_the_facts_are_read_of_this_machine_for_the_cards_and_the_directory_aske
         "directory": {"private": True},
         "probe": {"text": "p"},
         "cards": {"holders": []},
+        "kinds": {"cards": {"2": asdict(CARD), "3": asdict(CARD)}},
         "settings": {"problems": []},
         "reads": {},
         "runs": {},
@@ -209,6 +217,25 @@ def test_a_reading_that_fails_says_why_and_hides_no_other(tmp_path, monkeypatch)
     assert read["cards"] == {"holders": [{"card": 3, "pid": 77, "command": "vllm serve"}]}
     assert read["settings"] == {"problems": ["GPU 2 power cap reads 750, declared 600"]}
     assert facts(_request(tmp_path, directory=str(tmp_path / "absent")))["directory"] == {"unread": "no directory"}
+
+
+def test_a_card_of_another_kind_than_the_session_s_is_said_and_so_are_cards_nothing_describes(tmp_path, monkeypatch):
+    """Power settings that agree say nothing of the card: a node of another generation passed for one of the session's."""
+    other = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
+    request = _request(tmp_path, kind=CARD)
+    _readers(monkeypatch, machine=(CARD, CARD, CARD, other))
+    now = time.time()
+
+    assert needs(request, facts(request), now, now + 60) == [
+        f"its card 3 is {other.describe()}, the session's {CARD.describe()}"
+    ]
+    _readers(monkeypatch, machine=(CARD, CARD, CARD))
+    assert needs(request, facts(request), now, now + 60) == [
+        "its cards cannot be described: the machine has 3 and no card 3"
+    ]
+    assert needs(replace(request, kind=None), facts(request), now, now + 60) == [], (
+        "a session that read no card asks none"
+    )
 
 
 def test_a_place_the_node_s_account_cannot_look_at_is_said_and_hides_no_other_reading(tmp_path, monkeypatch):
