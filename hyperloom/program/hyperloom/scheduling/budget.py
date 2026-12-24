@@ -119,18 +119,20 @@ class HardStop:
 
     A stop signal or an unhandled error brings it forward to the CLOSE grace from that moment, once, so the unwinding
     of the phases and CLOSE share that one grace. FINAL does not stop at it: once FINAL ends, the hard stop is no
-    sooner than one CLOSE grace from then.
+    sooner than one CLOSE grace from then. Whatever moves it, it is never later than ``leg_end``, when the leg the
+    session runs in is over.
     """
 
-    def __init__(self, budget: SessionBudget, clock: Clock) -> None:
+    def __init__(self, budget: SessionBudget, clock: Clock, leg_end: float = math.inf) -> None:
         self._grace = budget.close_grace_seconds
         self._clock = clock
         self._at = budget.hard_stop_at
         self._brought_forward = False
+        self._leg_end = leg_end
 
     @property
     def at(self) -> float:
-        return self._at
+        return min(self._at, self._leg_end)
 
     def bring_forward(self) -> float:
         """Move the hard stop to the CLOSE grace from now, unless it is sooner or was moved already; return it."""
@@ -138,7 +140,7 @@ class HardStop:
         if not self._brought_forward:
             self._at = min(self._at, self._clock.now() + self._grace)
             self._brought_forward = True
-        return self._at
+        return self.at
 
     def follow_final(self) -> float:
         """Move the hard stop to the CLOSE grace from now, as FINAL ends, unless it is later or was brought forward;
@@ -146,7 +148,7 @@ class HardStop:
 
         if not self._brought_forward:
             self._at = max(self._at, self._clock.now() + self._grace)
-        return self._at
+        return self.at
 
     def extend(self, seconds: float) -> float:
         """Move the hard stop ``seconds`` later, as the deadline moves past a person's review, unless it was brought
@@ -154,7 +156,7 @@ class HardStop:
 
         if not self._brought_forward:
             self._at += max(seconds, 0.0)
-        return self._at
+        return self.at
 
 
 __all__ = [

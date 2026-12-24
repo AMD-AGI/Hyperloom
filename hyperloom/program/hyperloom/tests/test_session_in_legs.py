@@ -777,3 +777,27 @@ async def test_a_leg_of_explore_with_no_time_for_anything_fails_and_says_how_lon
     start = _resumed(stage, SETTINGS).time.now()
     _, longer = await _leg(stage, start + (int(said.group(1)) + 1) * 60.0, taken_up=True)
     assert _handed_over(longer), "it explored"
+
+
+async def test_a_session_whose_stop_takes_all_the_time_it_has_is_over_when_its_leg_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branches stop slowly at the end of EXPLORE, and CLOSE would use every second it is given."""
+
+    stage, hand_off = _stage(tmp_path), START + 1000.0
+    end_exploration, given = SessionStopper.end_exploration, []
+
+    async def slowly(self: SessionStopper, *args: Any) -> None:
+        await end_exploration(self, *args)
+        await stage.time.sleep(42.0)
+
+    async def all_of_it(_: object, __: object, hard_stop_at: float) -> StopReport:
+        given.append(hard_stop_at)
+        return StopReport((), None)
+
+    monkeypatch.setattr(SessionStopper, "end_exploration", slowly)
+    monkeypatch.setattr(SessionStopper, "stop_everything", all_of_it)
+
+    await _leg(stage, hand_off)
+
+    assert given == [hand_off]
