@@ -11,8 +11,8 @@ to run none; ``split`` what to do with the pass's outcome, which reviews the map
 asks the fork desk for one share branch per component agent. The run then finishes, and the branch's slot goes to a
 share. The other branches do not wait for any of this.
 
-A run that crashes is restarted as any branch's and runs the pass again; a stop kills the pass and gives its cards
-back.
+A run that crashes is restarted as any branch's, and runs the pass again unless it had ended; a stop kills the pass
+and gives its cards back.
 """
 
 from __future__ import annotations
@@ -28,8 +28,9 @@ from hyperloom.specialist.runtime import SessionFinished, SessionStart
 @dataclass(frozen=True)
 class MapCalls:
     """The scheduler's side of a mapping branch: ``start(source, start_commit, deadline)``, the dossier pass of the
-    agent ``source`` to run by ``deadline``, ``None`` to run none; ``split(branch, start_commit, map_for, outcome)``,
-    which hands the map out to the agents ``map_for`` (``outcome`` ``None`` when no pass ran) and says how."""
+    agent ``source`` to run by ``deadline``, ``None`` to run none, as while the map of an earlier pass is still to hand
+    out; ``split(branch, start_commit, map_for, outcome)``, which hands the map out to the agents ``map_for``
+    (``outcome`` ``None`` when no pass ran) and says how."""
 
     start: Callable[[str, str, float], Awaitable[DossierStart | None]]
     split: Callable[[str, str, tuple[str, ...], DossierOutcome | None], Awaitable[str]]

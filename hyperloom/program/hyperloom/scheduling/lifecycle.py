@@ -66,6 +66,7 @@ from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
     DOSSIER_ENDED,
+    DOSSIER_KEPT,
     DOSSIER_SKIPPED,
     DOSSIER_STARTED,
     GENERATED_FOR,
@@ -109,6 +110,7 @@ from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmP
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
+from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -142,6 +144,7 @@ from hyperloom.scheduling.review import (
     ReviewAwaited,
     Reviewed,
     ReviewRejected,
+    renew,
     request,
     standing,
     wait,
@@ -221,6 +224,7 @@ class Session(SessionPhases):
         self._desk = desk
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
+        self._pass_cut = False
         self._explore_end = math.inf
         peers = peer_factory(self._peer_setup(desk))
         context = SchedulerContext(
@@ -647,10 +651,16 @@ class Session(SessionPhases):
 
     async def _map_start(self, source: str, start_commit: str, deadline: float) -> DossierStart | None:
         """The dossier pass a mapping branch runs on the agent ``source`` at ``start_commit``, by ``deadline`` or
-        sooner by ``--agent-dossier-minutes``, with the root's shares as its profile; ``None`` with no minutes for it."""
+        sooner by ``--agent-dossier-minutes``, with the root's shares as its profile; ``None`` with no minutes for it,
+        and while the pass an earlier run ended stands with its map still to hand out (:mod:`.made_map`)."""
 
         from hyperloom.specialist.dossier_pass import DossierStart
 
+        kept = self._passes.kept(0)
+        if kept is not None:
+            detail = {"pass": kept.reason, "map": str(kept.map or ""), "dossier": str(kept.dossier or "")}
+            self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_KEPT, INTEGRATION_BRANCH, detail))
+            return None
         minutes = self._settings.agent_dossier_minutes
         shares = None if self._prelude is None else await self._mapped_shares(self._prelude)
         if minutes <= 0:
@@ -660,6 +670,7 @@ class Session(SessionPhases):
             return None
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         ends = self._clock.now() + minutes * MINUTE
+        self._pass_cut = bool(deadline) and deadline < ends
         detail = {"source": source, "start_commit": start_commit, "minutes": minutes, "profile": given[1]}
         self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_STARTED, INTEGRATION_BRANCH, detail))
         return DossierStart(source, start_commit, min(ends, deadline) if deadline else ends, *given)
@@ -678,20 +689,21 @@ class Session(SessionPhases):
         one generated from the root's shares, reviewed by a person when the session's review is on, while the other
         branches go on; split into one share each; and asked of the fork desk as share branches cut at ``start_commit``.
         A rejected map opens none, and neither does a split too late for the shares to run one iteration of a component
-        agent (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log."""
+        agent (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log.
 
-        if outcome is not None:
-            ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
-            self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_ENDED, branch, ended))
+        How a pass ended is the session's from that moment (:meth:`_pass_made`), and the record says that its map was
+        handed out once the shares are asked."""
+
+        made = self._pass_made(branch, outcome)
         if late := await self._too_late(branch, map_for, "before the review"):
             return late
         shares = None if self._prelude is None else await self._mapped_shares(self._prelude)
-        map_file = "" if outcome is None or outcome.map is None else str(outcome.map)
+        map_file = "" if made is None or made.map is None else str(made.map)
         if self._settings.review_gate:
             made_by = MADE_BY_PASS if map_file else MADE_BY_SHARES
             adapted = await self._component_agents()
             map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
-            dossier = None if outcome is None else outcome.dossier
+            dossier = None if made is None else made.dossier
             try:
                 await self._review(Path(map_file) if map_file else None, dossier, made_by, branch=branch)
             except ReviewRejected as exc:
@@ -706,8 +718,29 @@ class Session(SessionPhases):
         for agent, plan in zip(map_for, plans):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
+        self._passes.note_split()
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
+
+    def _pass_made(self, branch: str, outcome: DossierOutcome | None) -> DossierOutcome | PassEnded | None:
+        """What the mapping branch ``branch`` hands out: the ``outcome`` of the pass it ran, recorded as the session's
+        (:mod:`.made_map`), or, when it ran none, what the pass of an earlier run left. A pass that EXPLORE's end cut
+        below its allowance and that set no map made nothing to keep: it leaves no record, and the run that takes
+        the session up runs it again."""
+
+        if outcome is None:
+            return self._passes.kept(0)
+        ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
+        self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_ENDED, branch, ended))
+        if outcome.map is not None or not self._pass_cut:
+            self._passes.note_pass(0, outcome)
+        return outcome
+
+    @property
+    def _passes(self) -> PassRecord:
+        """The session's record of how its last dossier pass ended."""
+
+        return PassRecord(self._layout.agent_plans / WARM_DIR, self._layout.root)
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -792,17 +825,20 @@ class Session(SessionPhases):
     def _ask_review(self, shown: Reviewed, branch: str, began: float) -> None:
         """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
         the same map and dossier is not asked for again while it stands
-        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
-        mapping ``branch`` is always asked for. In a leg that is told its time the session does not wait before
+        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads, before EXPLORE and
+        for a mapping ``branch`` that hands out the map an earlier run made. A mapping branch's review that is still
+        pending is asked for anew, since its page carries the clock of the run that asked
+        (:func:`~hyperloom.scheduling.review.renew`). In a leg that is told its time the session does not wait before
         EXPLORE: with no decision yet, it raises :class:`~hyperloom.scheduling.review.ReviewAwaited`, and the session
         is handed over."""
 
         directory = self._layout.review
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
         page = str(directory / REVIEW_PAGE)
-        state = None if branch else standing(directory, shown)
-        if state is None:
-            state = request(directory, self._layout.root, shown, began)
+        state = standing(directory, shown)
+        if state is None or branch and state.get("status") == PENDING:
+            renewed = renew(directory, self._layout.root, shown, began) if branch else None
+            state = renewed or request(directory, self._layout.root, shown, began)
             asked = {"page": page, "map": state["map"], "dossier": state["dossier"]}
             self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
         if state.get("status") != PENDING:

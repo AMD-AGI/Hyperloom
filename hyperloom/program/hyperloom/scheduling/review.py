@@ -19,14 +19,17 @@ does not count against ``--max-hours`` (EXPLORE ends that much later), and a rej
 ``review_rejected``. The map a mapping branch makes, the dossier pass's or one generated from the root's shares, is
 reviewed in EXPLORE, where only that branch waits: the other branches go on, the clock runs, and a rejection opens no
 share branch. That page has a clock: when EXPLORE ends, and by when a decision still leaves each share the time a
-component agent needs for one iteration; ``show`` says how long is left.
+component agent needs for one iteration; ``show`` says how long is left. A run that ends while that branch waits leaves
+the request: the mapping branch of the run that takes the session up hands the same map out (:mod:`.made_map`) and reads
+the decision taken meanwhile (:func:`standing`), and a request still pending then gets a page and a clock of that run
+(:func:`renew`).
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
 
-In any run that takes a session up, a decision on a map ``--agent-directions`` gives stands (:func:`standing`) while the
-map and the dossier are what the session read when it first took that decision, or, while no run has read it, what they
-were when the person decided; a file changed since is asked about again.
+In any run that takes a session up, a decision stands (:func:`standing`) while the map and the dossier are what the
+session read when it first took that decision, or, while no run has read it, what they were when the person decided; a
+file changed since is asked about again.
 
 A session that runs in legs does not pause: a leg does not wait for a person. In a leg that is told its time, the
 session asks for the review before EXPLORE and is handed over at once, holding nothing (:class:`ReviewAwaited`); its
@@ -187,8 +190,7 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
     state = {
         "status": PENDING,
         "requested_at_iso": _iso(now),
-        "explore_end_iso": None if shown.explore_end is None else _iso(shown.explore_end),
-        "open_by_iso": None if shown.open_by is None else _iso(shown.open_by),
+        **_times(shown),
         "decided_at_iso": None,
         "by": None,
         "note": "",
@@ -202,6 +204,39 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
     }
     _save(directory, state)
     return state
+
+
+def renew(directory: Path, session: Path, shown: Reviewed, now: float) -> dict[str, Any] | None:
+    """Ask anew for the pending review an earlier run asked for what ``shown`` names, with a page and a clock of this
+    run; the state written, or ``None`` when no such review is pending. When it was first asked and what the files
+    were then stay, so a file a person edited since is still named as changed. A decision the person takes meanwhile
+    is kept: the state is read again once the page is written, and only the clock of a pending one is set."""
+
+    state = load(directory)
+    if state is None or not _shows(state, shown) or state.get("status") != PENDING:
+        return None
+    write_shared_text(directory / REVIEW_PAGE, _page(session, shown, now))
+    state = load(directory) or state
+    if state.get("status") == PENDING:
+        state.update(_times(shown))
+        _save(directory, state)
+    return state
+
+
+def _times(shown: Reviewed) -> dict[str, str | None]:
+    """The clock of a review as ``review.json`` keeps it."""
+
+    return {
+        "explore_end_iso": None if shown.explore_end is None else _iso(shown.explore_end),
+        "open_by_iso": None if shown.open_by is None else _iso(shown.open_by),
+    }
+
+
+def _shows(state: Mapping[str, Any], shown: Reviewed) -> bool:
+    """Whether ``state`` is the review of the map and the dossier ``shown`` names, whatever became of the files."""
+
+    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
+    return all(state.get(key) == value for key, value in asked.items())
 
 
 def load(directory: Path) -> dict[str, Any] | None:
@@ -223,8 +258,7 @@ def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
     is then asked for again."""
 
     state = load(directory)
-    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
-    if state is None or any(state.get(key) != value for key, value in asked.items()):
+    if state is None or not _shows(state, shown):
         return None
     if state.get("status") == PENDING:
         held = state.get(REQUESTED_DIGESTS)
@@ -439,6 +473,7 @@ __all__ = [
     "directions",
     "load",
     "main",
+    "renew",
     "request",
     "show",
     "wait",
