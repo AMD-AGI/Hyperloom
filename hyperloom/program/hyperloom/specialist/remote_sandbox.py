@@ -550,14 +550,19 @@ def end_under(sandbox: Sandbox, directory: Path, grace: float = 10.0) -> int:
     there, which no process of this leg started and none of its stops reaches. Blocks.
 
     Raises:
-        SandboxUnavailable, SandboxGone: When the node was not reached.
+        SandboxUnavailable, SandboxGone: When the node was not reached, or did not say how many it ended.
     """
 
     arguments = f"{shlex.quote(f'{MARKER}={directory}/')} {math.ceil(grace)}"
     command = f"bash -c {shlex.quote(_END_UNDER_SCRIPT)} end-under {arguments}"
     done = sandbox.run(command, settings=RunSettings(timeout_sec=grace + NODE_KILL_SECONDS))
     counted = done.stdout.strip()
-    return int(counted) if counted.isdigit() else 0
+    if done.exit_code != 0 or not counted.isdigit():
+        said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
+        raise SandboxUnavailable(
+            f"what an earlier leg left on {sandbox.sandbox_id} could not be ended: {said[0][:300]}"
+        )
+    return int(counted)
 
 
 def _code_in(path: Path) -> int | None:

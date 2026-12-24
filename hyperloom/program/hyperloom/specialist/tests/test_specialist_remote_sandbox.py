@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.sandbox.socket import SandboxGone
+from hyperloom.sandbox.socket import SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held_on_node
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
@@ -536,6 +536,15 @@ async def test_what_an_earlier_leg_left_below_the_session_s_directory_is_ended_a
     assert marked_pids(str(one.root)) == [] and marked_pids(str(other.root)) == []
     assert marked_pids(str(elsewhere.root)) != []
     await elsewhere.stop()
+
+
+def test_a_node_that_could_not_look_for_what_an_earlier_leg_left_is_not_one_that_has_nothing_left(tmp_path):
+    """Its cards would be given to a branch while an earlier leg's agent may still serve on them."""
+    bash = shutil.which("bash")
+    without_tools = LaunchLineSandbox("node-b", (bash, "-c", f"exec env -i PATH={tmp_path} {bash} -s", "line"))
+
+    with pytest.raises(SandboxUnavailable, match="on node:node-b could not be ended: .*not found"):
+        end_under(without_tools, tmp_path, grace=1.0)
 
 
 async def test_on_a_node_python3_in_a_branch_s_command_is_the_session_s_interpreter_before_the_container_s_own(
