@@ -24,6 +24,27 @@ it.
 
 ### Added
 
+- **A session can give a branch to the engine.** **Breaking** where an adapter package for the engine is installed
+  beside Hyperloom: uninstall it; and for an unattended session given an Arbor checkout as `--autonomous-agent PATH`:
+  it now waits for a person to review the map, so pass `--no-review-gate` (see [Upgrade](reference/upgrade.md)).
+  `hyperloom run --autonomous-agent engine` opens a branch that the
+  engine ([Arbor](https://arxiv.org/abs/2606.12563), an optimizer with a loop of its own) runs inside the cards and
+  the time the session gives it; every change it keeps is measured again by the session before it counts, committed
+  on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
+  engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the folder `hyperloom/campaign` of a clone, when there is
+  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. An installed wheel
+  carries no engine, and a session asked for the engine where none is
+  found, or by an installation that declares no adapter for it, is refused as a usage error, and so is a
+  `run --resume` of such a session there. Hyperloom
+  now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
+  adapter was shipped, and an engine's checkout given as `--autonomous-agent PATH` was onboarded by a model, as any
+  agent with no adapter is. The
+  adapter writes the engine's config from the session's own settings; hands a credential the base launch lends as
+  its digest, never its value; tells the engine the session's rules (the variables a change may not set, that the
+  prefix cache's switch is not a keep's to change, the form a server flag must have, where the dossier the session
+  carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
+  See [Run a session with an engine branch](how-to/engine-branch.md).
+
 - **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the
   blocks of one flow, and `MB-flow/` in the session's directory records which phase the session is in and how each
   one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
@@ -149,6 +170,18 @@ it.
   `examples/program/`, and the help that named one of them names its new place. The import names and the commands
   are unchanged, and so is a wheel install, but for a workspace that has a `pyproject.toml` or is directly inside a
   folder that has one. See [Upgrade](reference/upgrade.md).
+
+- **A dossier pass that set its map and then ended, or was stopped at its deadline, gives its map.** Before, a
+  pass that ended between setting its map and its agent's next step was read as having made no map, and the map
+  it had written was not used. The session's record says which it was. The
+  dossier the session carries into a share's checkout now has the name the engine looks its dossier up by, and the
+  engine's agent is told where it is and to read it before its first change: before, a share's agent could miss
+  the copy it was given.
+
+- **No third-party agent's keep carries `HF_TOKEN` or an evaluation setting of the engine's into a recipe.** A keep of
+  an agent given with `--autonomous-agent`, GEAK's among them, is imported without `HF_TOKEN`, whose value is written
+  down nowhere, and without `GSM8K_MIN` and `GSM8K_LIMIT`, which the branch log names as left out. Before, an agent
+  that reported one of them in its accepted environment had it imported as part of its change.
 
 ### Removed
 

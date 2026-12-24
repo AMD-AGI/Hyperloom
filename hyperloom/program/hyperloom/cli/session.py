@@ -150,6 +150,7 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.cli.agent_options import refuse_missing_engine
 from hyperloom.cli.options import (
     CONC_SWEEP_COMMAND,
     ENABLEMENT_COMMAND,
@@ -593,6 +594,7 @@ def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             refuse_options_beside_resume(args)
             persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
+            refuse_missing_engine(settings.agents)
         else:
             settings = settings_from(args)
         require_session_environment(settings, os.environ)

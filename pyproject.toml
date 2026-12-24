@@ -159,6 +159,11 @@ hyperloom = "hyperloom.cli.main:main"
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
 
+# The adapters of the agents a session runs as a component of a branch
+# (``hyperloom.specialist.component_agent``), by name.
+[project.entry-points."hyperloom_multibranch.component_agents"]
+arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
+
 [tool.setuptools]
 # setuptools defaults this to true for pyproject-based config, which makes
 # build_py sweep every file living under a package directory -- including

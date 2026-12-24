@@ -51,6 +51,8 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   and no console script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
   help and usage, the prefix of its messages and the `component` tag of its judge and patch resolver LLM calls all
   say `hyperloom`. Each command hands its command line over as given.
+- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine, an optimizer with a loop
+  of its own, which is a checkout of its own; see [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 
@@ -297,7 +299,8 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
-- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
+- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
+  the engine's checkout; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
   `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
@@ -316,10 +319,10 @@ value but `on`, `off` or empty is refused when the toolbox is built.
   on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
   `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
   (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
-  A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
-  beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
-  none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
-  no agent to act on.
+  A component agent is a source whose checkout an adapter recognises. An adapter is declared under the entry-point
+  group `hyperloom_multibranch.component_agents`, by Hyperloom or by a package installed beside it; Hyperloom
+  declares one, for the engine (see [Run a session with an engine branch](engine-branch.md)). A source no adapter
+  recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Running without a Recipe KB](../reference/integrate-kb.md#running-without-a-recipe-kb)); `run --resume`
   and `final-only` take it too, each leg its own, and `conc-sweep` accepts it, reading no Recipe KB either way.
