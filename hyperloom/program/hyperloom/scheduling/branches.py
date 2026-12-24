@@ -448,7 +448,12 @@ class BranchControl:
         """Ask again, concurrently, for every specialist stop the runtime has not confirmed, and for the end of the
         judging a stop left on a branch's tests; returns the branches the runtime still did not confirm it for."""
 
-        await asyncio.gather(*map(self._stop_specialist, sorted(self._specialists | self._finishing)))
+        await asyncio.gather(*map(self._stop_specialist, self.unconfirmed_specialists()))
+        return self.unconfirmed_specialists()
+
+    def unconfirmed_specialists(self) -> tuple[str, ...]:
+        """The branches whose specialist, or whose judging, the runtime has not confirmed the stop of."""
+
         return tuple(sorted(self._specialists | self._finishing))
 
     async def end_unconfirmed_on_nodes(self) -> tuple[tuple[str, str], ...]:

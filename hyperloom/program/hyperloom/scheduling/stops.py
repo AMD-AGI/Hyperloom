@@ -234,7 +234,8 @@ class SessionStopper:
 
         Branches stop concurrently, each withdrawing its tests, and a failed branch stop is reported, not raised, so
         every other branch is still stopped. That gets the time before ``hard_stop_at`` (clock seconds) the toolbox
-        close does not; the release runs afterwards whatever became of it.
+        close does not; the release runs afterwards whatever became of it. A stop cut there names what is not
+        confirmed by then as one that ran to its end does.
         """
 
         self._roster.close()
@@ -243,7 +244,7 @@ class SessionStopper:
         try:
             halted = await self._clock.wait_for(self._halt(reason), left - closing)
         except asyncio.TimeoutError:
-            halted = StopReport((), None, (STOP_OVERRAN,))
+            halted = StopReport((), None, (STOP_OVERRAN, *self._unconfirmed()))
         released = await self.release(closing)
         report = replace(halted, leftovers=await self._processes.leftovers(), failures=(*halted.failures, *released))
         self._decisions.record(
@@ -293,17 +294,25 @@ class SessionStopper:
         if isinstance(withdrawn, BaseException):
             failures.append(withdrawn)
         failures += await self._stop_open(reason, frozenset(BranchKind))
-        unconfirmed = await self._branches.stop_unconfirmed_specialists()
-        unended = await self._branches.end_unconfirmed_on_nodes()
+        await self._branches.stop_unconfirmed_specialists()
+        await self._branches.end_unconfirmed_on_nodes()
         status = await settled(self._toolbox.queue_state())
         if isinstance(status, BaseException):
             logger.error("the toolbox did not report its queue after the stop", exc_info=status)
         for failure in failures:
             logger.error("a step of the session stop failed", exc_info=failure)
         queue = None if isinstance(status, BaseException) else status
-        unstopped = tuple(f"the specialist of {branch} did not confirm its stop" for branch in unconfirmed)
-        left = tuple(f"what {branch} has on {node} was not confirmed ended" for branch, node in unended)
-        return StopReport((), queue, (*map(failure_text, failures), *unstopped, *left))
+        return StopReport((), queue, (*map(failure_text, failures), *self._unconfirmed()))
+
+    def _unconfirmed(self) -> tuple[str, ...]:
+        """The specialists whose stop, and the branches whose end on another node, is not confirmed now."""
+
+        unstopped = self._branches.unconfirmed_specialists()
+        left = self._roster.left_on_nodes()
+        return (
+            *(f"the specialist of {branch} did not confirm its stop" for branch in unstopped),
+            *(f"what {branch} has on {node} was not confirmed ended" for branch, node in left),
+        )
 
     async def _stop_open(self, reason: SessionStopReason, kinds: frozenset[BranchKind]) -> list[BaseException]:
         stop = BranchStop(StopCause.SESSION_END, reason.value, self._clock.now())

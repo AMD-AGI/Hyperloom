@@ -375,6 +375,24 @@ async def test_a_stop_that_overruns_the_hard_stop_is_cut_and_every_process_kille
     assert session.roster.closed
 
 
+async def test_a_stop_cut_at_the_hard_stop_names_the_specialists_and_the_nodes_that_did_not_confirm_their_end(
+    tmp_path: Path,
+) -> None:
+    """``b02`` was stopped to finish its tests, and the end of its judging was not asked for in time either."""
+    session = await Stage(tmp_path, hanging=frozenset({"b01", "b04"}), places=GivenPlaces("node-b")).opened()
+    await session.branches.open_agent_branches(("/agents/component",), session.root, HARD_STOP)
+
+    report = await session.stopper.stop_everything(SessionStopReason.TIME_EXHAUSTED, NOW + SHORT_GRACE)
+
+    assert report.failures == (
+        STOP_OVERRAN,
+        "the specialist of b01 did not confirm its stop",
+        "the specialist of b02 did not confirm its stop",
+        "the specialist of b04 did not confirm its stop",
+        "what b04 has on node-b was not confirmed ended",
+    )
+
+
 async def test_a_failing_toolbox_is_reported_and_every_branch_still_stopped(tmp_path: Path) -> None:
     session = await Stage(tmp_path).opened()
     session.toolbox.down = True
