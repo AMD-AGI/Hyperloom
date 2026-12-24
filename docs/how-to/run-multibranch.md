@@ -1033,7 +1033,9 @@ esac
   that ends it.
 - **Legs of FINAL alone on different nodes:** a reproduction or a sweep is a node's, so a leg on another node measures
   again what the leg before had ended, and that alone is no step forward: such a leg exits 1 too, and the `error` says
-  how many minutes a leg needs to hold all of FINAL's tests. Give the legs that time, or keep them on one node.
+  how many minutes a leg needs to hold all of FINAL's tests. Give the legs that time, or keep them on one node. A
+  container has a hostname of its own, so legs in new containers on one machine count as legs on different nodes
+  unless each is given the same `NODE_NAME`.
 - **`final-only` in a leg** starts no step it cannot end either. With steps left it exits 75, and the next leg's
   `run --resume` ends that FINAL, also where the session had not reached FINAL when it was stopped: it runs no EXPLORE.
 

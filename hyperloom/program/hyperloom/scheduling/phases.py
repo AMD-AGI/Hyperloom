@@ -454,7 +454,8 @@ class SessionPhases:
             return unmeasured
         if self._final_alone:
             stuck = self._leg.without_headway(self._window)
-            return f"{stuck}, {KEEPS_BASELINE}" if stuck and self._leg.measured_again else stuck
+            said = self._window is not None and self._window.again  # that error names the way to keep the node
+            return f"{stuck}, {KEEPS_BASELINE}" if stuck and self._leg.measured_again and not said else stuck
         if self._leg.measured_again and self._window is None:
             longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
             return self._leg.without_anything_new(await self._held(), longest, grace)

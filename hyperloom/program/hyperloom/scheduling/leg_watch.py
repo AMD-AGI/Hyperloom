@@ -26,8 +26,10 @@ NOTHING_TO_HAND_OVER = (
     "the leg's time was over before PRELUDE recorded the baseline, so there is nothing to hand over: "
     "start a new session in a leg that has the time for it"
 )
+#: What makes a container the node an earlier one was.
+SAME_NODE = "containers of one machine are one node when given the same NODE_NAME"
 #: What spares the next leg the baseline's tests, for the error of a leg that measured them again.
-KEEPS_BASELINE = "or on the baseline's node: containers of one machine are one node when given the same NODE_NAME"
+KEEPS_BASELINE = f"or on the baseline's node: {SAME_NODE}"
 #: What a run that takes the session up goes on from: the number of its tests that ended, and what else is kept.
 Held = tuple[int, object]
 
@@ -180,7 +182,7 @@ class LegWatch:
                 f"{said} that no leg had ended before: it measured again what a leg on another node had, and a leg on"
                 f" a node of its own must hold all of FINAL's tests. Those known now take {_minutes(takes)}, so a leg"
                 f" needs {needs}: take the session up with run --resume in a leg that has them, or on the same node as"
-                " the leg before"
+                f" the leg before: {SAME_NODE}"
             )
         left = window.longest_left()
         if left is not None and left[2] > 0:

@@ -317,7 +317,7 @@ async def test_legs_of_final_alone_on_two_nodes_in_turn_do_not_go_on_for_ever(
 
     assert _without_headway(second), "not 75"
     said = re.search(r"measured again what a leg on another node had.* so a leg needs (\d+) minutes", second.error)
-    assert said is not None, second.error
+    assert said is not None and "NODE_NAME" in second.error, second.error
 
     ended = await leg("node-c", int(said[1]) * 60.0)
 

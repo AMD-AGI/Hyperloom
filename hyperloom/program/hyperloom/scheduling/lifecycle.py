@@ -110,7 +110,7 @@ from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmP
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
-from hyperloom.scheduling.made_map import WARM_DIR, WIND_UP_SECONDS, PassEnded, PassRecord
+from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
 from hyperloom.scheduling.node_baseline import NodeBaseline
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
@@ -232,7 +232,7 @@ class Session(SessionPhases):
         self._desk = desk
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
-        self._pass_cut_from = math.inf
+        self._pass_cut = False
         self._explore_end = math.inf
         peers = peer_factory(self._peer_setup(desk))
         context = SchedulerContext(
@@ -699,7 +699,7 @@ class Session(SessionPhases):
             return None
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         ends = self._clock.now() + minutes * MINUTE
-        self._pass_cut_from = deadline - WIND_UP_SECONDS if deadline and deadline < ends else math.inf
+        self._pass_cut = bool(deadline) and deadline < ends
         detail = {"source": source, "start_commit": start_commit, "minutes": minutes, "profile": given[1]}
         self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_STARTED, INTEGRATION_BRANCH, detail))
         return DossierStart(source, start_commit, min(ends, deadline) if deadline else ends, *given)
@@ -733,6 +733,8 @@ class Session(SessionPhases):
             adapted = await self._component_agents()
             map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
             dossier = None if made is None else made.dossier
+            if outcome is not None:
+                self._passes.note_pass(outcome)
             try:
                 await self._review(Path(map_file) if map_file else None, dossier, made_by, branch=branch)
             except ReviewRejected as exc:
@@ -755,13 +757,13 @@ class Session(SessionPhases):
         """What the mapping branch ``branch`` hands out: the ``outcome`` of the pass it ran, recorded as the session's
         (:mod:`.made_map`), or, when it ran none, what the pass of an earlier run left. A pass that EXPLORE's end cut
         below its allowance and that set no map made nothing to keep: it leaves no record, and the run that takes
-        the session up runs it again."""
+        the session up runs it again, unless a review of the map in its place is asked for (:meth:`_map_split`)."""
 
         if outcome is None:
             return self._passes.kept()
         ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
         self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_ENDED, branch, ended))
-        if outcome.map is not None or self._clock.now() < self._pass_cut_from:
+        if outcome.map is not None or not self._pass_cut:
             self._passes.note_pass(outcome)
         return outcome
 
