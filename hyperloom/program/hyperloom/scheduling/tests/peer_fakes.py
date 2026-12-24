@@ -352,6 +352,7 @@ class RecordedSessions:
     ``started`` keeps the start commit of every branch a run started on, ``briefs`` the brief its first run started
     on, ``repairs`` the repair a repair branch's first run started on, ``directions`` the direction of each of a
     branch's runs in order, ``agents`` the agent an agent's branch runs and ``plans`` its share of the directions,
+    ``nodes`` the node its task names (``""`` for the session's own),
     ``k`` its last K and ``quota_at_start`` the K the toolbox's policy gave it as its first
     run started; ``running`` holds the branches whose last run was not stopped, and ``stopped`` every stop a run was
     asked for. A run of a branch in ``hanging`` never returns from its stop, a failure double. Every scripted session
@@ -396,9 +397,17 @@ class RecordedSessions:
         self.running: set[str] = set()
         self.stopped: list[str] = []
         self.mapping: dict[str, tuple[str, ...]] = {}
+        self.nodes: dict[str, str] = {}
+
+    def map_with(self, maps: MapCalls) -> None:
+        """Give the mapping branches their calls once the sessions are built, for calls that need what is built
+        after them."""
+
+        self._maps = maps
 
     def __call__(self, start: SessionStart) -> RecordedSession | MapSession:
         branch = start.branch
+        self.nodes.setdefault(branch, start.task.node)
         if start.task.map_for:
             assert self._maps is not None, f"{branch} is a mapping branch in a session with no maps"
             self.started.setdefault(branch, start.start_commit)
@@ -423,6 +432,33 @@ class RecordedSessions:
         script = tuple(self._scripts.get(branch, ()))
         setup = ScriptedSetup(script, self._toolbox, self._repo, self._blackboard, self._poll_seconds, self._sleep)
         return RecordedSession(self, branch, ScriptedSession(start, setup), self._steps.get(branch))
+
+
+class GivenPlaces:
+    """The places of a session in the tests (:class:`~hyperloom.scheduling.placement.Places`): each ask is answered
+    with the next of ``answers``, and every ask past them with the last; ``asked`` counts the asks. ``None`` is a
+    session with no room for an agent's branch on any node. ``ended`` keeps each branch whose end on a node was
+    asked, with the node; a node in ``unreached`` does not confirm it. ``unstarted`` keeps each node an agent was
+    said not to start on, with why. A test double, not a placeholder."""
+
+    def __init__(self, *answers: str | None) -> None:
+        self._answers = answers
+        self.asked = 0
+        self.ended: list[tuple[str, str]] = []
+        self.unreached: set[str] = set()
+        self.unstarted: list[tuple[str, str]] = []
+
+    async def node_for_agent(self) -> str | None:
+        self.asked += 1
+        return self._answers[min(self.asked, len(self._answers)) - 1]
+
+    async def end_on_node(self, branch: str, node: str) -> None:
+        self.ended.append((branch, node))
+        if node in self.unreached:
+            raise RuntimeError(f"{node} was not reached")
+
+    def could_not_start(self, node: str, why: str) -> None:
+        self.unstarted.append((node, why))
 
 
 async def _no_pass(_start: DossierStart) -> DossierOutcome:

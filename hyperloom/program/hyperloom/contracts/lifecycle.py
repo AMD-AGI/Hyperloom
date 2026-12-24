@@ -41,6 +41,10 @@ class SpecialistStatus:
     failed_in_sandbox: bool = False
 
 
+#: The node the session itself runs on, as a branch's node names it.
+HOME = ""
+
+
 @dataclass(frozen=True)
 class BranchTask:
     """What a branch's specialist is started on; see :class:`SpecialistLifecycle`."""
@@ -57,9 +61,9 @@ class BranchTask:
     map_for: tuple[str, ...] = ()
     #: How many tests the branch may have running at once from its start, until ``set_k`` says otherwise.
     k: int = 1
-    #: The node an autonomous branch's agent runs on, by the name the session's nodes are given under; ``""`` is the
-    #: node the session itself runs on, and what every other branch has.
-    node: str = ""
+    #: The node an autonomous branch's agent runs on, by the name the session's nodes are given under; :data:`HOME`
+    #: for every other branch.
+    node: str = HOME
 
 
 class SpecialistLifecycle(Protocol):
@@ -92,4 +96,4 @@ class SpecialistLifecycle(Protocol):
         stopped)."""
 
 
-__all__ = ["BranchTask", "SpecialistLifecycle", "SpecialistStatus"]
+__all__ = ["HOME", "BranchTask", "SpecialistLifecycle", "SpecialistStatus"]

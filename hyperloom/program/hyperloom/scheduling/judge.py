@@ -76,7 +76,7 @@ _KEY_STOP_SESSION = "stop_session"
 _KEY_BRANCH = "branch"
 #: What the runtime knows of a specialist but the judge's prompt does not name: why an agent's run ended of itself,
 #: and whether one that gave up crashed out, are the scheduler's stop reason, since the scheduler stops that branch;
-#: whether what kept one from starting failed in its sandbox says something of the machine, not of the branch.
+#: whether what kept one from starting failed in its sandbox is what the scheduler tells the session's places.
 _NOT_JUDGED = frozenset({"finished", "crashed_out", "failed_in_sandbox"})
 _KEY_REASON = "reason"
 #: Decimals the GPU hours in the judge's view are rounded to.
@@ -388,6 +388,8 @@ def _branch_row(entry: BranchEntry, progress: BranchProgress | None, view: Judge
         row["own_change_from"] = change.followed
     if entry.kind is BranchKind.SPECIALIST:
         row["focus"] = view.focus.get(entry.branch, "")
+    if entry.node:
+        row["node"] = entry.node
     if entry.branch == INTEGRATION_BRANCH:
         row["profile_running"] = view.profile_running
     behind = view.behind_integration_pct.get(entry.branch)

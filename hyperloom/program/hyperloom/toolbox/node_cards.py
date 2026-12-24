@@ -30,14 +30,13 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
+from hyperloom.contracts.lifecycle import HOME
 from hyperloom.sandbox.gpu_pool import GpuPool
 
-__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards"]
+__all__ = ["PLACE_HOLD_SEC", "NodeCards"]
 
 logger = logging.getLogger(__name__)
 
-#: The home node, as a branch's place names it.
-HOME = ""
 #: How long an answer is counted against its node while no lease has been taken for it: a branch's start limit.
 PLACE_HOLD_SEC = 300.0
 
