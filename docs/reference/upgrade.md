@@ -581,9 +581,16 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 A session that uses none of these runs as before.
 
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for) and
+  `HYPERLOOM_NODES` (a file of a session's other nodes).
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the session starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
-  steps, made when FINAL has one to keep: a new session's directory has no empty one) and
+  steps, made when FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/nodes/nodes.json` (a session's other nodes and their proofs) and
   `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it). A session an earlier
   version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).

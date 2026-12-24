@@ -45,6 +45,20 @@ it.
   carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
   See [Run a session with an engine branch](how-to/engine-branch.md).
 
+- **A session can place its agents' branches on other nodes: `HYPERLOOM_NODES`.** The variable names a JSON file
+  of the other nodes a session is given, each with its name, its cards and the words that run a command in the
+  session's container there. The branch of an `--autonomous-agent` is then placed on another node first, on that
+  node's cards; a specialist's branch and every test the session runs itself stay on the node the session runs on.
+  Each node is proved once when the session starts (its name, the account, the image, the session's directory, free
+  cards of the session's kind that read as it declares, the credentials by name, the model and what the gate's client
+  reads, the session's `python3` and the agent's CLI, its clock), and a node with a problem is left out, with the
+  problem in the log and in `MB-toolbox/nodes/nodes.json`. A credential whose variable's name or value gives it away
+  is not sent to a node: the node's container must hold it. An agent on another node runs unconfined in that
+  container, which the session's isolation record says. A branch's stop ends what it has on its node, and one the node
+  did not confirm is named in the report. A session given other nodes must be in a directory no other account can
+  reach, and is refused otherwise (exit 1).
+  See [A session on several nodes](how-to/run-multibranch.md#a-session-on-several-nodes).
+
 - **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the
   blocks of one flow, and `MB-flow/` in the session's directory records which phase the session is in and how each
   one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner

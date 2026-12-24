@@ -48,10 +48,8 @@ from hyperloom.toolbox.node_check import NodeRequest, private_to, prove_node
 from hyperloom.toolbox.toolbox import RealToolbox
 
 __all__ = [
-    "END_GRACE_SECONDS",
     "NODES_DIR",
     "NODES_RECORD",
-    "NODE_PROGRAMS",
     "BranchNeeds",
     "LegSession",
     "NodePlaces",
@@ -61,6 +59,7 @@ __all__ = [
     "bench_reads",
     "branch_needs",
     "join_other_nodes",
+    "sweep_then_prove",
 ]
 
 logger = logging.getLogger(__name__)
