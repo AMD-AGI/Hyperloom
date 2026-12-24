@@ -57,7 +57,7 @@ which the judge reads of each running branch.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from hyperloom_common.unified_diff import touched_paths
@@ -254,10 +254,29 @@ class Candidates:
         regression set did not run clean is not tested again and again on a head that does not move.
         """
 
-        own = [merge for merge in await self._blackboard.own_merges(candidate) if merge.integration_head == head]
+        own = await self._own_merges(head, candidate)
         if not own or own[-1].outcome is not MergeOutcome.PENDING or str(own[-1].request_id) in self._started:
             return False
         return not await self._answered_the_change(candidate, own[-1])
+
+    async def not_answered_on(self, head: str, commits: Sequence[CommittedCommit]) -> list[CommittedCommit]:
+        """Those of ``commits``, all offered on ``head``, for which no merge test there was judged not stackable. One
+        offered still after such a verdict was in the bundle it is about: that says nothing about the commit alone, and
+        an earlier run left the test of its own it was then owed with no answer."""
+
+        return [
+            commit
+            for commit in commits
+            if all(
+                merge.outcome is not MergeOutcome.NOT_STACKABLE
+                for merge in await self._own_merges(head, commit.commit_id)
+            )
+        ]
+
+    async def _own_merges(self, head: str, candidate: str) -> list[MergeState]:
+        """The merge attempts made on ``head`` for ``candidate`` itself, the latest last."""
+
+        return [merge for merge in await self._blackboard.own_merges(candidate) if merge.integration_head == head]
 
     async def _answered_the_change(self, candidate: str, last: MergeState) -> bool:
         """Whether ``last`` settled something about ``candidate``'s own change rather than about the head it met.

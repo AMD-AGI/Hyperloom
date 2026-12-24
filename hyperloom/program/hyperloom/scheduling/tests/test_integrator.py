@@ -2076,23 +2076,27 @@ async def test_a_bundle_that_does_not_improve_falls_back_to_one_merge_test_per_m
     assert [row["detail"]["members"] for row in bench.logged()] == [[c1, d1], [], []]
 
 
-async def test_a_member_whose_own_test_is_cut_after_its_bundle_did_not_improve_is_tested_once_more_alone(
+async def test_the_members_of_a_bundle_that_did_not_improve_are_not_bundled_again_when_their_own_tests_are_cut(
     tmp_path: Path,
 ) -> None:
-    """The bundle's verdict on the head answers nothing about ``c1`` alone, which its own test was to answer."""
+    """The bundle's verdict on the head answers nothing about ``c1`` or ``d1`` alone, which their own tests were to
+    answer; a second test of the same bundle there would differ from the first by noise alone."""
 
     curves = {**BUNDLED, frozenset({"c1", "d1"}): {MAIN_POINT: 1005.0}}
     bench = await _bench(tmp_path, curves, tags=("c1",), bundles=True)
-    await _committed_off_root(bench, "s2", "d1", 2.0)
-    [bundle] = await bench.integrator.integrate_next(1, TICK_SECONDS, ())
-    assert bundle.outcome is MergeOutcome.NOT_STACKABLE
-    assert await _cut(bench, 1) == [bench.commits["c1"]]
+    c1, d1 = bench.commits["c1"], await _committed_off_root(bench, "s2", "d1", 2.0)
+    [bundle] = await bench.integrator.integrate_next(2, TICK_SECONDS, ())
+    assert (bundle.members, bundle.outcome) == ((c1, d1), MergeOutcome.NOT_STACKABLE)
+    assert await _cut(bench, 2) == [c1, d1]
 
     bench.integrator = bench.next_run()
-    alone = await _one(bench)
+    alone = await bench.integrator.integrate_next(2, TICK_SECONDS, ())
 
-    assert alone is not None and (alone.candidate, alone.members) == (bench.commits["c1"], ())
-    assert (alone.onto, alone.outcome) == (bench.root, MergeOutcome.MERGED)
+    assert [(report.candidate, report.members, report.onto) for report in alone] == [
+        (c1, (), bench.root),
+        (d1, (), bench.root),
+    ]
+    assert alone[0].outcome is MergeOutcome.MERGED and alone[1].reason == SUPERSEDED
 
 
 async def test_a_member_that_does_not_combine_is_left_out_of_the_bundle_and_takes_the_single_path(

@@ -54,7 +54,8 @@ were offered and take one slot: one merge test of the bundle, judged, checked an
 bundle that may be merged lands as one integration commit whose source commits are every member's. A member that does
 not combine with the head and the members before it is left out, and a bundle that does not merge sends its members
 back: each of them is then owed a merge test of its own, on whatever head is current once a slot is free, so a bundle
-never merges what single tests would not and never stands in for a member's own answer. A foundation fix is never bundled, since it merges without the gain a bundle
+never merges what single tests would not and never stands in for a member's own answer. A run that carries the
+session on tests such a member alone too, where an earlier run left its own test with no answer. A foundation fix is never bundled, since it merges without the gain a bundle
 is judged on.
 
 When EXPLORE ends, :meth:`Integrator.finish_round` ends the rounds: no merge test starts any more, and the round under
@@ -703,7 +704,7 @@ class Integrator:
             for commit in await self._candidates.offered_on(head)
             if commit.commit_id not in {*started, *owed} and not self._single_path.holds(commit.commit_id)
         ]
-        bundled = self._bundleable(offered)
+        bundled = await self._candidates.not_answered_on(head, self._bundleable(offered))
         if len(bundled) < BUNDLE_MIN_MEMBERS:
             bundled = []
         starts.extend(self._single(_pending(commit, head)) for commit in offered if commit not in bundled)
