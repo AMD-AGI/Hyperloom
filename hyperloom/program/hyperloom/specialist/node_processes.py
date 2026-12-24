@@ -57,7 +57,7 @@ def kill_on(sandbox: Sandbox, mark: str, grace: float) -> Marked:
     """End what :func:`list_on` finds: SIGTERM, SIGKILL after ``grace``, the launchers last. Blocks.
 
     Raises:
-        SandboxUnavailable, SandboxGone: When the node was not reached, or could not look.
+        SandboxUnavailable, SandboxGone: When the node was not reached, could not look, or its answer cannot be read.
     """
 
     return _asked(sandbox, (_KILL, mark, f"{grace:g}"), grace + CALL_SECONDS)
@@ -69,8 +69,11 @@ def _asked(sandbox: Sandbox, arguments: Sequence[str], timeout: float) -> Marked
     if done.exit_code != 0:
         said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
         raise SandboxUnavailable(f"{sandbox.sandbox_id} could not look for the processes: {said[0][:300]}")
-    answer = json.loads(done.stdout)
-    return Marked(tuple(answer["found"]), tuple(answer["left"]))
+    try:
+        answer = json.loads(done.stdout)
+        return Marked(tuple(answer["found"]), tuple(answer["left"]))
+    except (ValueError, KeyError, TypeError) as error:
+        raise SandboxUnavailable(f"the answer of {sandbox.sandbox_id} cannot be read: {error!r}") from error
 
 
 async def _end(value: str, variable: str, grace: float) -> None:

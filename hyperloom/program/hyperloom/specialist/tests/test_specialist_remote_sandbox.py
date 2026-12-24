@@ -508,6 +508,15 @@ async def test_a_stop_that_does_not_reach_the_node_is_no_stop_and_the_same_stop_
     assert marked_pids(str(remote.root)) == [] and not remote.alive()
 
 
+async def test_an_answer_of_a_node_that_cannot_be_read_confirms_no_stop(tmp_path):
+    """A line that writes a greeting of its own before what the command says."""
+    node, remote = _on_node(tmp_path)
+    node.launch = ("bash", "-c", 'echo welcome; exec "$@"', "line", *NODE_LINE)
+
+    with pytest.raises(NodeUnreached, match="the answer of node:node-b cannot be read"):
+        await remote.stop()
+
+
 async def test_ending_what_a_sandbox_ran_is_safe_to_ask_twice_and_of_a_root_no_sandbox_started_in(tmp_path):
     node, remote = _on_node(tmp_path)
     await remote.start("sleep 300", tmp_path, {})
