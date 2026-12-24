@@ -15,6 +15,8 @@ writes it into the lock it holds. The next leg is told the name of the leg befor
 - **A lock that names the leg before this one** is that leg's leftover. What starts the legs starts one only once
   the one before it has ended, so this leg takes the lock over (:func:`take_over`). Of two runs told the same name
   one does, and the other is refused by the lock of the first.
+- **A leg killed before the lock is its own** leaves the one that names the leg before it. The next leg is told the
+  killed leg's name and not that one, so it is refused, and a person deletes the lock.
 - **Any other lock is refused, as before:** one that names another leg, and one that names none (a run that is no
   leg). Someone has to say that run is gone, by deleting the lock.
 - **A leg that ends by itself leaves no lock,** a leg that hands the session over included. It removes the lock it
@@ -96,7 +98,8 @@ def take_over(lock: Path, environ: Mapping[str, str]) -> bool:
     The name also says when the leftover was written, so every run that read the same leftover asks for the same one,
     and a link gives it to one of them. A run that asks after another has it leaves the lock alone: by then it may
     be the other's own. A run killed between the link and the removal leaves the lock where it was, and no later run
-    takes it over: a person deletes it, as the refusal says."""
+    takes it over, not even one told the same name: to take it from a run that may only be slow would let that run
+    remove the next one's lock. A person deletes it, as the refusal says."""
     before, (name, written) = leg_before(environ), _read(lock)
     if not before or name != before:
         return False
