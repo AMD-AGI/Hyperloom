@@ -249,6 +249,13 @@ def load(directory: Path) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def asked_for(directory: Path, map_file: Path) -> bool:
+    """Whether the review in ``directory`` was asked for ``map_file``, which is still there."""
+
+    state = load(directory)
+    return state is not None and state.get("map") == str(map_file) and map_file.is_file()
+
+
 def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
     """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending, with
     the map and the dossier as they were when it was asked for, which its page shows; or decided, with them as the
@@ -468,6 +475,7 @@ __all__ = [
     "ReviewRejected",
     "Reviewed",
     "add_parser",
+    "asked_for",
     "decide",
     "digests",
     "directions",

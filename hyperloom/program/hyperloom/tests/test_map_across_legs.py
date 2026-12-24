@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
@@ -20,7 +21,7 @@ from typing import NamedTuple
 import pytest
 
 from hyperloom.scheduling import lifecycle, review
-from hyperloom.scheduling.agent_plans import DOSSIER_KEPT, DOSSIER_STARTED, SHARES_TOO_LATE
+from hyperloom.scheduling.agent_plans import DOSSIER_KEPT, DOSSIER_STARTED, GENERATED_MAP, SHARES_TOO_LATE
 from hyperloom.scheduling.resumption import resumable_run
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
 from hyperloom.scheduling.session_types import SessionHost
@@ -66,11 +67,26 @@ class Leg(NamedTuple):
     shares: tuple[str, ...]
 
 
-class Session:
-    """A session of two component agents and no given map, run a leg at a time on the stage."""
+def _write_map(map_file: Path, *directions: str) -> None:
+    map_file.parent.mkdir(parents=True, exist_ok=True)
+    map_file.write_text(json.dumps({"directions": [{"id": name} for name in directions]}))
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, review_on: bool) -> None:
+
+def _directions(map_file: Path) -> list[str]:
+    return [str(entry["id"]) for entry in review.directions(map_file)]
+
+
+class Session:
+    """A session of two component agents and no given map, run a leg at a time on the stage. ``split`` holds the
+    directions of each map the session split, as it read them."""
+
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, review_on: bool, pass_minutes: float = PASS_MINUTES
+    ) -> None:
+        self.split: list[list[str]] = []
+
         async def split(agents: tuple[str, ...], map_file: str, work_dir: Path, *_more: object) -> tuple[str, ...]:
+            self.split.append(_directions(Path(map_file)))
             return PLANS
 
         monkeypatch.setattr(lifecycle, "agent_plans", split)
@@ -83,7 +99,7 @@ class Session:
             review_gate=review_on,
             max_hours=24.0,
             agent_share_minutes=63.0,
-            agent_dossier_minutes=PASS_MINUTES,
+            agent_dossier_minutes=pass_minutes,
         )
         self.stage.judge = ScriptedCompletion([])
         self.review = self.stage.layout.review
@@ -251,3 +267,27 @@ async def test_a_map_on_record_that_is_no_longer_there_is_mapped_again(
     second = await session.leg(SHORT_LEG)
 
     assert second.passes == 1 and DOSSIER_KEPT not in second.mapped, "with its map gone the record says nothing"
+
+
+async def test_a_generated_map_a_person_edited_and_approved_between_two_legs_is_the_one_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def generated(checkout: Path, shares: object, source: str, work_dir: Path) -> Path:
+        _write_map(work_dir / GENERATED_MAP, "m-attn", "m-gemm")
+        return work_dir / GENERATED_MAP
+
+    monkeypatch.setattr(lifecycle, "generated_map", generated)
+    session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=0.0)
+    map_file = session.stage.layout.agent_plans / GENERATED_MAP
+
+    first = await session.leg(LONG_LEG)
+
+    assert (first.exit_code, first.passes, first.reviews) == (HANDED_OVER, 0, (REVIEW_REQUESTED,))
+    _write_map(map_file, "m-gemm")
+    assert review.decide(session.review, True, "reviewer", "attention is done", session.now) == []
+
+    second = await session.leg(LONG_LEG)
+
+    assert second.reviews == (REVIEW_APPROVED,) and len(second.shares) == 2
+    assert session.split == [["m-gemm"]] and _directions(map_file) == ["m-gemm"], "the map as the person left it"
+    assert review.load(session.review)["changed"] == [str(map_file)]

@@ -144,6 +144,7 @@ from hyperloom.scheduling.review import (
     ReviewAwaited,
     Reviewed,
     ReviewRejected,
+    asked_for,
     renew,
     request,
     standing,
@@ -781,8 +782,12 @@ class Session(SessionPhases):
 
     async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
         """The map the first component agent generates from the root's ``shares``, for a person to review before it is
-        split; ``""`` when there are none, or the agent cannot."""
+        split; ``""`` when there are none, or the agent cannot. A map a review was asked for is left as it is: the
+        person edits that file, and the decision is about it."""
 
+        generated = self._layout.agent_plans / GENERATED_MAP
+        if asked_for(self._layout.review, generated):
+            return str(generated)
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         try:
             return str(await generated_map(adapted[min(adapted)], *given, self._layout.agent_plans))
