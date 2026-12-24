@@ -198,6 +198,11 @@ class RegressionSet:
         failed = [f"{case.case_ref}: {outcome}" for case, outcome in zip(cases, outcomes) if outcome != NOT_REPRODUCED]
         return RegressionOutcome(not failed, "; ".join(failed), len(cases))
 
+    async def collect_cases(self) -> frozenset[str]:
+        await self._pooled()
+        _, cases = await self._every_case()
+        return frozenset(case.request_id for case in cases)
+
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         await self._pooled()
         root, cases = await self._every_case()

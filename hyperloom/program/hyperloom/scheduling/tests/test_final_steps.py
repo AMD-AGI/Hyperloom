@@ -4,7 +4,8 @@
 """FINAL keeps each step of a validation that ended.
 
 A FINAL that was cut is carried on from the steps that ended; one that chose is not, nor one over another state of
-the session; and a step recorded on another node, held to another value or ended without an answer runs again.
+the session; and a step recorded on another node, held to another value or other cases, or ended without an answer runs
+again.
 """
 
 from __future__ import annotations
@@ -209,6 +210,27 @@ async def test_a_reproduction_held_to_a_value_measured_again_since_runs_again(tm
 
     assert _asked_since(bench, before) == sorted([TestKind.SWEEP.value, TestKind.TEST.value])
     assert _records(bench)[REPRODUCTION]["held_to"] == 1010.0
+
+
+async def test_a_regression_verdict_is_read_back_only_while_the_session_holds_the_cases_it_covered(
+    tmp_path: Path,
+) -> None:
+    """The run that finishes the session adds a case of another session's, with no commit, and the candidate reproduces
+    it: the candidate is refused on all three cases, though it had passed on the two there were."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    commit = bench.commits["i1"]
+    bench.regression.held, bench.regression.cases = frozenset({"p1", "p2"}), {commit: 2}
+    await _cut_with_its_sweep_under_way(bench)
+    before = set(bench.final_tests())
+    joined = {"held": frozenset({"p1", "p2", "p3"}), "cases": {commit: 3}, "failures": {commit: "p3: reproduced"}}
+    bench.regression = replace(bench.regression, **joined)
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    [check] = choice.checks
+    assert (choice.chosen, check.regression_passed, check.regression_cases) == (None, False, 3)
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the reproduction is read back as before"
 
 
 async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) -> None:

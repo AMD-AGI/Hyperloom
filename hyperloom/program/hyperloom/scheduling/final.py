@@ -87,6 +87,7 @@ from hyperloom.scheduling.final_steps import (
     REPRODUCTION,
     SWEEP,
     FinalRecords,
+    HeldTo,
     Step,
     session_state,
 )
@@ -446,11 +447,10 @@ class FinalSelector:
             return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
 
     async def _check(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
-        every_case = partial(self._regression.check_every_case, candidate.commit)
         sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate)))
         reproduce = partial(self._reproduction, candidate)
-        repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce))
-        regression = asyncio.ensure_future(self._step(_REGRESSION, candidate, every_case))
+        repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, candidate.recorded_value))
+        regression = asyncio.ensure_future(self._regressed(candidate))
         await together(sweep, repro, regression)
         swept, reproduction, regressed = sweep.result(), repro.result(), regression.result()
         curve = {int(conc): value for conc, value in swept.curve.items()}  # a record read back names concs as text
@@ -470,13 +470,14 @@ class FinalSelector:
             note=swept.note,
         )
 
-    async def _step(self, step: Step[T], candidate: FinalCandidate, run: Callable[[], Awaitable[T]]) -> T:
-        """What ``step`` of ``candidate`` leaves: what it left in the validation this FINAL carries on, else what
-        ``run`` gives, kept for the FINAL that carries on this one. A reproduction is held to the candidate's recorded
-        value, so one judged before that value was measured again is run again."""
+    async def _step(
+        self, step: Step[T], candidate: FinalCandidate, run: Callable[[], Awaitable[T]], held_to: HeldTo = None
+    ) -> T:
+        """What ``step`` of ``candidate`` leaves, judged against ``held_to``: what it left in the validation this FINAL
+        carries on, else what ``run`` gives, kept for the FINAL that carries on this one. One that was judged against
+        anything else, as a recorded value that has been measured again since, is run again."""
 
         records = self._records
-        held_to = candidate.recorded_value if step is _REPRODUCTION else None
         if records is not None:
             kept = await asyncio.to_thread(records.read, step, candidate.commit, held_to)
             if kept is not None:
@@ -486,6 +487,14 @@ class FinalSelector:
         if records is not None:
             await asyncio.to_thread(records.write, step, candidate.commit, result, held_to)
         return result
+
+    async def _regressed(self, candidate: FinalCandidate) -> RegressionOutcome:
+        """Every case the session holds on ``candidate``, those of other sessions collected first: a verdict an earlier
+        run left counts only while it covers them all."""
+
+        cases = await self._regression.collect_cases()
+        every_case = partial(self._regression.check_every_case, candidate.commit)
+        return await self._step(_REGRESSION, candidate, every_case, cases)
 
     async def _sweep(self, candidate: FinalCandidate) -> _Swept:
         concs = self._workload.final_sweep_concs

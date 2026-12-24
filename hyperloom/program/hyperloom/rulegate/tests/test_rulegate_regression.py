@@ -595,6 +595,20 @@ async def test_the_pools_cases_run_on_the_root_once_and_a_case_on_the_root_alrea
     assert len(session.seeded()) == 1
 
 
+async def test_the_cases_collected_are_the_session_s_own_and_those_of_the_pool_that_run_clean_on_the_root(session):
+    clean, broken = _pooled(b"clean case", "past-1 c7"), _pooled(b"broken case", "past-2 c9")
+    session.answers[broken.case_id] = REPRODUCED
+
+    own = await session.regression.collect_cases()
+    collected = await session.pooled_set(clean, broken).collect_cases()
+    # The run that finishes a session builds its regression set again, and names the same cases.
+    again = await session.pooled_set(clean, broken).collect_cases()
+
+    [on_root] = await session.blackboard.regression_cases_for(ROOT)
+    assert own == {"p1", "p2"}
+    assert collected == again == own | {on_root.request_id}
+
+
 async def test_a_pooled_run_that_raises_leaves_the_pool_to_the_next_check(session):
     case = _pooled(b"clean case", "past-1 c7")
     asked = []

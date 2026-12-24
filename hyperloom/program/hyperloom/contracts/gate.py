@@ -102,6 +102,11 @@ class RegressionCheck(Protocol):
         self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
     ) -> RegressionOutcome: ...
 
+    async def collect_cases(self) -> frozenset[str]:
+        """Run the cases of other sessions on the root, which is done once, and register those that ran clean there.
+        Returns every case the session then holds, by the request id of its repro test: the ones
+        :meth:`check_every_case` runs."""
+
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         """Run every case the session registered on ``commit``, its fix in ``commit``'s ancestry or not, as FINAL
         holds a candidate to every defect the session found: a candidate that lacks a fix still carries its defect.

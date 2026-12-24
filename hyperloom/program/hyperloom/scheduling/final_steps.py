@@ -13,8 +13,7 @@ running the step again.
 (``checks/<state>-<n>``). A record is read only within the attempt that wrote it:
 
 - **over the same session.** ``state`` names every branch's head and how many commits it holds. A FINAL after more
-  EXPLORE has other candidates, and a regression set with the cases the new commits registered: it is another
-  attempt.
+  EXPLORE has other candidates: it is another attempt.
 - **before the choice.** An attempt ends when FINAL has chosen (:meth:`FinalRecords.end`), whatever it chose. A FINAL
   run again over a session whose FINAL chose nothing measures again, as it always did: that is what running it
   again is for.
@@ -27,6 +26,9 @@ Within an attempt a step's record is read when it still says what the step would
   and keeps every record.
 - **held to the same value.** A reproduction is judged against its commit's recorded value; where that value has
   been measured again since, the reproduction is too.
+- **over the same cases.** A regression verdict says nothing of a case it did not run. The FINAL that carries on can
+  hold one more with no commit made, a case of another session's that runs clean on the root; then every case runs
+  again.
 
 Only an answer about the candidate is kept. A sweep the infrastructure failed and a regression set that failed on cases
 without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on runs them again.
@@ -53,6 +55,8 @@ T = TypeVar("T")
 
 #: The steps of a candidate's validation, each a file ``<step>.json`` in the candidate's directory of the attempt.
 REPRODUCTION, SWEEP, REGRESSION = "reproduction", "sweep", "regression"
+#: What a step's result was judged against: a commit's recorded value, or the ids of the regression set's cases.
+HeldTo = float | frozenset[str] | None
 #: In the session's FINAL directory: the attempts.
 CHECKS_DIR = "checks"
 #: In an attempt's directory once FINAL has chosen: what it chose. Its steps' records are read no more.
@@ -73,8 +77,8 @@ class Step(Generic[T]):
 
 
 def session_state(progress: Sequence[BranchProgress]) -> str:
-    """A name for what the session holds: every branch's head and its count of commits. Two FINALs over the same
-    state have the same candidates and the same regression set."""
+    """A name for what the session has committed: every branch's head and its count of commits. The regression set is
+    no part of it: a case of another session's joins the set with no commit."""
 
     rows = sorted((row.branch, row.head_commit, row.commits) for row in progress)
     return hashlib.sha256(json.dumps(rows).encode(UTF8)).hexdigest()[:12]
@@ -109,9 +113,9 @@ class FinalRecords:
                 found.append((int(number), path))
         return found
 
-    def read(self, step: Step[T], commit: str, held_to: float | None = None) -> T | None:
+    def read(self, step: Step[T], commit: str, held_to: HeldTo = None) -> T | None:
         """The result ``step`` of ``commit`` left in this attempt; ``None`` when it left none, the record cannot be
-        read, it was measured on another node (for a step whose result is a node's) or held to another value than
+        read, it was measured on another node (for a step whose result is a node's) or held to anything but
         ``held_to``. Blocks."""
 
         path = self._path(commit, step.name)
@@ -120,20 +124,20 @@ class FinalRecords:
         try:
             record = json.loads(path.read_text(encoding=UTF8))
             here = step.any_node or self._node is None or record["node"] == self._node
-            if record["held_to"] != held_to or not here:
+            if record["held_to"] != encode(held_to) or not here:
                 return None
             return decode(step.kind, record["result"])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning("FINAL runs the %s of %s again: its record cannot be read (%s)", step.name, commit, exc)
             return None
 
-    def write(self, step: Step[T], commit: str, result: T, held_to: float | None = None) -> None:
+    def write(self, step: Step[T], commit: str, result: T, held_to: HeldTo = None) -> None:
         """Keep ``result`` as what ``step`` of ``commit`` left in this attempt, unless it is undecided. Blocks."""
 
         path = self._path(commit, step.name)
         if path is None or (step.undecided is not None and step.undecided(result)):
             return
-        record = {"commit": commit, "step": step.name, "node": self._node, "held_to": held_to}
+        record = {"commit": commit, "step": step.name, "node": self._node, "held_to": encode(held_to)}
         _write(path, {**record, "result": encode(result)})
 
     def end(self, chosen: str | None) -> None:
@@ -164,6 +168,7 @@ __all__ = [
     "REPRODUCTION",
     "SWEEP",
     "FinalRecords",
+    "HeldTo",
     "Step",
     "session_state",
 ]
