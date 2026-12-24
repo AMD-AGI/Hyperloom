@@ -20,6 +20,7 @@ _CLOCK = Clock(now=lambda: _NOW)
 
 _DIRS = (
     "MB-scheduling",
+    "MB-flow",
     "MB-prelude",
     "MB-blackboard",
     "MB-reference",
@@ -92,6 +93,7 @@ def test_layout_paths() -> None:
         layout.report_markdown: "MB-reports/MB-report.md",
         layout.scheduler_log: "MB-logs/MB-scheduler.log",
         layout.blackboard: "MB-blackboard",
+        layout.flow: "MB-flow",
         layout.repo: "MB-repo",
         layout.blobs: "MB-blobs",
         layout.toolbox: "MB-toolbox",
