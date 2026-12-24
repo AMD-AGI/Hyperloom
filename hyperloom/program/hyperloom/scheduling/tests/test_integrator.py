@@ -2118,6 +2118,23 @@ async def test_the_members_of_a_bundle_that_did_not_improve_are_not_bundled_agai
     assert alone[0].outcome is MergeOutcome.MERGED and alone[1].reason == SUPERSEDED
 
 
+async def test_a_commit_bundled_with_one_built_on_it_is_offered_again_as_well_when_the_bundle_s_test_is_cut(
+    tmp_path: Path,
+) -> None:
+    """The bundle's test was made for ``c1`` as much as for ``c2``, which is built on it. The two regress together, and
+    ``c1`` gains alone: a run that carried on with ``c2`` only would find ``c1`` not stackable with it."""
+
+    bench = await _bench(tmp_path, {**CURVES, frozenset({"c1", "c2"}): {MAIN_POINT: 950.0}}, bundles=True)
+    c1, c2 = bench.commits["c1"], bench.commits["c2"]
+    assert await _cut(bench, 1) == [c1]
+
+    bench.integrator = bench.next_run()
+    bundle, alone = await _one(bench), await _one(bench)
+
+    assert bundle is not None and (bundle.members, bundle.outcome) == ((c1, c2), MergeOutcome.NOT_STACKABLE)
+    assert alone is not None and (alone.candidate, alone.outcome) == (c1, MergeOutcome.MERGED)
+
+
 async def test_a_member_that_does_not_combine_is_left_out_of_the_bundle_and_takes_the_single_path(
     tmp_path: Path,
 ) -> None:

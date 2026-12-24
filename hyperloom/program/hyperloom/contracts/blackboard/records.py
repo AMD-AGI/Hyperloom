@@ -212,7 +212,10 @@ class MergeAttempt:
     """The integrator merging source commits onto the integration head; without a test it was skipped untested, as
     ``skipped_outcome`` says: it conflicted, or its change is already on the head. ``resolved_patches`` are the patches
     a model wrote for the merge in place of conflicting ones, so the recipe they reach can say where they came from; a
-    merge skipped untested carries none."""
+    merge skipped untested carries none.
+
+    ``made_for`` are the source commits the merge was made for, the one candidate or a bundle's members, and all of them
+    unless it is given. The others are commits never merged that one of those is built on, which the merge carries."""
 
     source_commits: tuple[str, ...]
     integration_head: str
@@ -220,6 +223,10 @@ class MergeAttempt:
     skipped_reason: str = ""
     skipped_outcome: MergeOutcome = MergeOutcome.CONFLICT_SKIPPED
     resolved_patches: tuple[ResolvedPatch, ...] = ()
+    made_for: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "made_for", self.made_for or self.source_commits)
 
 
 @dataclass(frozen=True)

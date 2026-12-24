@@ -239,16 +239,13 @@ def committed(state: BlackboardState, view: LineageView) -> tuple[CommittedCommi
     return tuple(sorted(found, key=lambda commit: (not commit.foundation_fix, -commit.gain_pct)))
 
 
-def own_merges(state: BlackboardState, view: LineageView, commit_id: str) -> tuple[MergeState, ...]:
-    """The merge attempts that carried ``commit_id`` and no commit built on it, the latest last. A merge carries every
-    commit its candidate is built on that is not on the head, so one that carries a commit built on ``commit_id`` was
-    made for that one."""
+def own_merges(state: BlackboardState, commit_id: str) -> tuple[MergeState, ...]:
+    """The merge attempts made for ``commit_id``, the latest last."""
 
-    built_on_it = {node.commit_id for node in view.commits if node.parent_commit == commit_id}
     return tuple(
         merge_state(state, attempt, at)
         for attempt, at in zip(state.merge_attempts, state.merge_attempted_at)
-        if commit_id in attempt.source_commits and built_on_it.isdisjoint(attempt.source_commits)
+        if commit_id in attempt.made_for
     )
 
 

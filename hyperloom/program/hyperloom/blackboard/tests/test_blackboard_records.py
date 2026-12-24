@@ -944,9 +944,9 @@ async def test_a_pending_merge_shows_as_pending(open_as: Open) -> None:
     assert c1.last_merge.outcome is MergeOutcome.PENDING
 
 
-async def test_a_merge_attempt_is_a_commits_own_unless_it_carried_a_commit_built_on_it(open_as: Open) -> None:
-    """``c2`` is built on ``c1``: a merge of ``c2`` alone, or of a bundle ``c2`` is in, carries ``c1`` and is none of
-    ``c1``'s own, though it is the latest one ``c1`` took part in."""
+async def test_a_merge_attempt_is_the_own_one_of_each_commit_it_was_made_for(open_as: Open) -> None:
+    """``c2`` is built on ``c1``, so every merge of ``c2`` carries ``c1`` too. It is ``c1``'s own only where it was made
+    for both, as a bundle of the two is."""
 
     await open_as(Role.SCHEDULER).record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
     gate, integrator = open_as(Role.GATE), open_as(Role.INTEGRATOR)
@@ -955,16 +955,17 @@ async def test_a_merge_attempt_is_a_commits_own_unless_it_carried_a_commit_built
         await gate.write_judgement(
             JudgementWrite(f"r-{commit}", judgement(3.0, (f"r-{commit}",)), Conclusion.COMMITTED, commit)
         )
-    merges = {"m1": ("c1",), "m2": ("c1", "c2"), "m3": ("c1", "d1"), "m4": ("c1", "c2", "d1")}
-    for request_id, carried in merges.items():
+    made_for = {"m1": ("c1",), "m2": ("c1", "c2"), "m3": ("c1", "d1"), "m4": ("c2",), "m5": ("c2", "d1")}
+    for request_id, commits in made_for.items():
         await _tested(open_as, request_id, branch=INTEGRATION_BRANCH)
-        await integrator.record_merge_attempt(MergeAttempt(carried, "c0", request_id=request_id))
+        carried = tuple(sorted({*commits, "c1"} if "c2" in commits else commits))
+        await integrator.record_merge_attempt(MergeAttempt(carried, "c0", request_id=request_id, made_for=commits))
 
     own = {commit: [merge.request_id for merge in await integrator.own_merges(commit)] for commit in ("c1", "c2", "d1")}
     latest = {commit.commit_id: commit.last_merge.request_id for commit in await integrator.committed()}
 
-    assert own == {"c1": ["m1", "m3"], "c2": ["m2", "m4"], "d1": ["m3", "m4"]}
-    assert latest == {"c1": "m4", "c2": "m4", "d1": "m4"}
+    assert own == {"c1": ["m1", "m2", "m3"], "c2": ["m2", "m4", "m5"], "d1": ["m3", "m5"]}
+    assert latest == {"c1": "m5", "c2": "m5", "d1": "m5"}
 
 
 async def test_queries_about_commits_the_blackboard_never_saw_raise_not_recorded(open_as: Open) -> None:

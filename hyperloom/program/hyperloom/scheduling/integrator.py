@@ -865,7 +865,9 @@ class Integrator:
         self._round[pending.candidate].request_id = request_id
         # Noted before the attempt is recorded: a look that reads the attempt must find it is this run's.
         self._candidates.record_started(request_id)
-        attempt = MergeAttempt(merge.carried, merge.onto, request_id, resolved_patches=merge.resolved_patches)
+        attempt = MergeAttempt(
+            merge.carried, merge.onto, request_id, resolved_patches=merge.resolved_patches, made_for=pending.sources
+        )
         await self._blackboard.record_merge_attempt(attempt)
         tested = replace(
             _found(pending, merge),
