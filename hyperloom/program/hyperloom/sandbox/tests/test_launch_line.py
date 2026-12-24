@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.proctree import running
 from hyperloom.sandbox import launch_line
 from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import (
@@ -102,6 +103,21 @@ def test_a_background_command_returns_at_once_and_keeps_running(tmp_path):
 def test_a_command_past_its_time_limit_is_unavailable():
     with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
         _node().run("sleep 5", settings=RunSettings(timeout_sec=0.2))
+
+
+def test_a_line_past_its_time_limit_is_ended_with_every_process_its_client_started(tmp_path):
+    """A line is often a script that starts the client, or a client that starts a proxy: each would keep its
+    connection to the node, and a node that does not answer is asked again and again."""
+    started = tmp_path / "started"
+    line = ("bash", "-c", f"sleep 300 & echo $! > {started}; wait", "line")
+
+    with pytest.raises(SandboxUnavailable, match="ran past 1 s"):
+        _node(line).run("true", settings=RunSettings(timeout_sec=1.0))
+
+    child, until = int(started.read_text()), time.monotonic() + 10
+    while running(child) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert not running(child)
 
 
 def test_a_call_that_names_no_time_limit_has_one_all_the_same(tmp_path, monkeypatch):

@@ -42,8 +42,8 @@ brings no such line did not reach the node, or lost it: it raises
 has reached the node for :data:`GONE_AFTER_SEC`. A node that is gone may come back, and what ran
 there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
 can be ended. Only :meth:`LaunchLineSandbox.kill` ends the handle for good. A command cut by
-its time limit is unavailable too; what it started on the node may run on, since the end of a line's client does not
-end what runs there.
+its time limit is unavailable too: the line's client is ended with every process of its group, and what the command
+started on the node may run on, since the end of a client does not end what runs there.
 
 The handle holds nothing of the node: several branches' sandboxes may share one container, so :meth:`kill` ends the
 handle and leaves the node's processes to whoever marked them.
@@ -65,6 +65,7 @@ from pathlib import Path
 
 from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES, valid_env_key
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.common.process_group import run_in_group
 from hyperloom.common.url_userinfo import url_signs_in
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.secret_values import redact_secret_values
@@ -272,16 +273,15 @@ class LaunchLineSandbox:
             # The launch line is the operator's own, given with the session's nodes; no shell reads it here. Its
             # client is given none of this process's credentials that can be told for one: a client that hands its
             # environment on would carry them over.
-            done = subprocess.run(
+            done = run_in_group(
                 [*self.launch, "bash", "-s"],
                 env=client_environment(os.environ, self.client_env),
-                input=script,
+                stdin_text=script,
                 capture_output=True,
                 text=True,
                 encoding=_ENCODING,
                 errors="replace",
                 timeout=limit,
-                check=False,
             )
         except subprocess.TimeoutExpired as error:
             raise self._unreached(f"a command ran past {limit:g} s") from error

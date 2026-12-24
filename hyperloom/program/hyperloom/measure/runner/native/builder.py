@@ -38,7 +38,7 @@ from hyperloom.contracts.recipe import ComponentPatches
 from hyperloom.measure.compile import BlobStore, PackageBase, apply_patch_stack
 from hyperloom.measure.jit.native.needs import EnvRoot
 from hyperloom.measure.runner.native.harvest import HarvestError, harvest, require_executables
-from hyperloom.measure.runner.native.process_group import run_in_group
+from hyperloom.common.process_group import run_in_group
 from hyperloom.measure.jit.native.key import BuildInputs, native_digest
 from hyperloom.measure.jit.native.record import EXECUTABLE, FAILED, READY
 from hyperloom.measure.runner.native.recipes import NativeRecipe
@@ -220,8 +220,8 @@ def _run_steps(
 
 def _keeping_errors(errors: list[str], tree_prefix: str) -> Callable[..., subprocess.CompletedProcess[str]]:
     """A ``subprocess.run`` in a session of its own (a timeout kills every process the compile started, see
-    :mod:`.process_group`) that also collects the compiler's distinct error lines from the whole output, paths made
-    relative to the tree."""
+    :mod:`~hyperloom.common.process_group`) that also collects the compiler's distinct error lines from the whole
+    output, paths made relative to the tree."""
 
     def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         done = run_in_group(argv, **kwargs)
