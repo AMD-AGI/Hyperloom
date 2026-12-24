@@ -911,11 +911,34 @@ async def test_an_end_the_node_did_not_confirm_is_a_failed_step_of_the_stop_and_
 
 
 class _HangingPlaces(GivenPlaces):
-    """Places whose end on a node never answers; a failure double, not a placeholder."""
+    """Places whose end on a node does not answer while it ``hangs``; a failure double, not a placeholder."""
+
+    hangs = True
 
     async def end_on_node(self, branch: str, node: str) -> None:
         self.ended.append((branch, node))
-        await asyncio.Event().wait()
+        if self.hangs:
+            await asyncio.Event().wait()
+
+
+async def test_the_end_on_a_node_is_asked_as_the_session_stops_when_the_stop_of_its_branch_was_cancelled(
+    tmp_path: Path,
+) -> None:
+    """The session's deadline cancels EXPLORE in the middle of a branch's stop, and no later stop takes it up."""
+    places = _HangingPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    stopping = asyncio.create_task(bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW)))
+    while not places.ended:
+        await asyncio.sleep(0.01)
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    places.hangs = False
+
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)] * 2
 
 
 async def test_an_end_on_a_node_that_never_answers_overruns_a_specialists_call_and_the_stop_goes_on(

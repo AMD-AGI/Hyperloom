@@ -387,6 +387,8 @@ class BranchControl:
         if entry.stop is not None:
             return ()
         self._roster.stop(branch, stop)
+        if entry.node:
+            self._unended[branch] = entry.node  # before any wait: a stop that is cancelled is asked for again there
         forks = await self._stop_admitted_forks(branch, stop)
         orphaned = f"parent {branch} stopped: {stop.reason}"
         steps = await self._settle_voided(self._desk.void_from(branch, orphaned), orphaned)
@@ -473,13 +475,11 @@ class BranchControl:
     async def _end_on_node(self, branch: str, node: str) -> None | BaseException:
         """End what ``branch`` has on ``node``, another node than the session's, through the session's places,
         within :data:`SPECIALIST_CALL_SECONDS`: asked by the scheduler itself, whatever became of the stop of the
-        branch's specialist. A branch whose end there was not confirmed is kept, to be asked again."""
+        branch's specialist. A branch whose end there is not confirmed stays to be asked again."""
 
         ending = self._places.end_on_node(branch, node)
         ended = await settled(self._clock.wait_for(ending, SPECIALIST_CALL_SECONDS))
-        if isinstance(ended, BaseException):
-            self._unended[branch] = node
-        else:
+        if not isinstance(ended, BaseException):
             self._unended.pop(branch, None)
         return ended
 
