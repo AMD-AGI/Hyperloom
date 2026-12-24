@@ -14,7 +14,6 @@ from hyperloom_common.amd_smi import NPM_STATES, AmdSmiError
 from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
 from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.cli import gpu_power_apply
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.session.peers import PeersUnavailable
 
@@ -144,6 +143,8 @@ def establish_declared_power(args: argparse.Namespace, declared: DeclaredPowerSe
     (:func:`~hyperloom.cli.gpu_power_apply.restore_applied_settings`); raises :class:`PeersUnavailable`
     saying why nothing was set. Without the option nothing is set, and a card a killed command left as it had set it
     is warned of."""
+
+    from hyperloom.cli import gpu_power_apply
 
     if not args.apply_gpu_power_settings:
         gpu_power_apply.warn_about_orphaned_cards()

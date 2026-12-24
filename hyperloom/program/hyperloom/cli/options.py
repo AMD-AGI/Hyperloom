@@ -27,7 +27,7 @@ from hyperloom.frameworks.framework_registry import names as framework_names
 from hyperloom.common.perf_metric import add_latency_budget_argument
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, SCRIPTABLE_CONC
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
 from hyperloom.cli import pin_options as cli_pin_options, power_options as cli_power_options
@@ -38,15 +38,8 @@ from hyperloom.inspector import cli as inspector_cli
 from hyperloom.cli.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
-from hyperloom.cli.run_defaults import (
-    SCRIPTABLE_CONC,
-    fill_run_defaults,
-    settle_topology,
-    workload_line,
-)
 from hyperloom.scheduling import review
 from hyperloom.scheduling.budget import DEFAULT_MAX_HOURS
-from hyperloom.session.local_peers import machine_parallel_tests
 from hyperloom.session.reference import ReferenceSource, reference_source
 from hyperloom.session.settings import (
     AGENT_PORT,
@@ -896,6 +889,8 @@ def _asked_workload(args: argparse.Namespace, own_errors: Callable[[argparse.Nam
     each came from (:func:`~hyperloom.cli.run_defaults.fill_run_defaults`); raises ValueError naming the
     invalid options, those ``own_errors`` finds among the command's other options included."""
 
+    from hyperloom.cli.run_defaults import fill_run_defaults, settle_topology, workload_line
+
     missing = [f"--{name.replace('_', '-')}" for name in RUN_REQUIRED if getattr(args, name) is None]
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
@@ -1115,6 +1110,8 @@ def _parallel_tests(args: argparse.Namespace) -> int:
 
 def _tests_fitting(args: argparse.Namespace) -> int:
     """How many tests of ``--tp`` run at once on this machine's cards; raises ValueError when one does not fit."""
+
+    from hyperloom.session.local_peers import machine_parallel_tests
 
     try:
         return machine_parallel_tests(args.tp)

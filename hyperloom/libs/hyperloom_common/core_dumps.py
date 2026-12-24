@@ -11,14 +11,14 @@ server. ROCr reads ``HSA_DISABLE_COREDUMP_ON_EXCEPTION`` once at runtime load, a
 
 from __future__ import annotations
 
-import resource
-
 NO_GPU_COREDUMP_ENV = {"HSA_DISABLE_COREDUMP_ON_EXCEPTION": "1"}
 
 
 def forbid_core_dumps(pid: int = 0) -> None:
     """Set the core file limit of ``pid`` (this process when 0) to 0, the hard limit too, so nothing it starts can raise
     it back."""
+    import resource
+
     resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))
 
 

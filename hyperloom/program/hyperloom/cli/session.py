@@ -570,7 +570,11 @@ _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    return execute(parser, parser.parse_args(argv))
+
+
+def execute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Run the parsed command, using the originating parser to report invalid settings."""
     if args.command in _OTHER_COMMANDS:
         return _OTHER_COMMANDS[args.command](args, parser)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
@@ -631,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "ReadySession",
+    "execute",
     "final_only",
     "main",
     "ready_session",

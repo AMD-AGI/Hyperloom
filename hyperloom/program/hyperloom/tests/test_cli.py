@@ -75,7 +75,7 @@ from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.cli import session as cli, options as cli_options, gpu_power_apply, run_defaults
-from hyperloom.inspector import cli as inspector_cli
+from hyperloom.inspector import server as inspector_server
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BaselineRecord
@@ -1137,7 +1137,7 @@ def test_inspect_serves_the_session_below_the_directory_given_with_no_environmen
     session.mkdir(parents=True)
     SessionLayout(session).manifest.write_text("{}")
     served: list[tuple[Path, object]] = []
-    monkeypatch.setattr(inspector_cli, "serve", lambda session_dir, options: served.append((session_dir, options)))
+    monkeypatch.setattr(inspector_server, "serve", lambda session_dir, options: served.append((session_dir, options)))
     for name in list(os.environ):
         monkeypatch.delenv(name)
 
@@ -3248,7 +3248,7 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     def no_defaults(*_: object) -> NoReturn:
         raise AssertionError("a resume takes every workload value from its manifest")
 
-    monkeypatch.setattr(cli_options, "fill_run_defaults", no_defaults)
+    monkeypatch.setattr(run_defaults, "fill_run_defaults", no_defaults)
 
     before = time.time()
     assert cli.main(["run", "--resume", str(layout.root), "-v"]) == 0

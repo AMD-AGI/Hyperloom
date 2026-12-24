@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unified ``hyperloom <command>`` entry point; forwards the remaining argv to each command's ``main``.
+"""Unified ``hyperloom <command>`` entry point.
 
 ``run``, ``final-only``, ``review``, ``inspect``, ``enablement`` and ``conc-sweep`` are the session command's
 (:mod:`hyperloom.cli.session`), run in this process.
@@ -13,10 +13,11 @@ import importlib
 import sys
 
 from hyperloom.common.python_module import put_interpreter_first_on_path
+from hyperloom.host_setup import parse_host_args
 
 _SESSION = "hyperloom.cli.session"
 
-# command -> (module whose ``main(argv)`` runs it, argv prefix, one-line help)
+# command -> (module running it, argv prefix, one-line help)
 COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "setup": ("hyperloom.host_setup.setup", (), "Install and configure Hyperloom on this host"),
     "check": ("hyperloom.host_setup.check", (), "Check host readiness for a model before optimizing"),
@@ -53,4 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     command = [*prefix, *args[1:]]
     if module == _SESSION:
         put_interpreter_first_on_path()
+        from hyperloom.cli.options import build_parser
+
+        # Help and syntax errors need only the parser, even on a host without the Linux session runtime.
+        parser = build_parser()
+        parsed = parse_host_args(parser, command)
+        return importlib.import_module(module).execute(parser, parsed)
     return importlib.import_module(module).main(command)

@@ -21,7 +21,14 @@ import logging
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
+from hyperloom.common.workload_defaults import (
+    DEFAULT_CONC,
+    DEFAULT_EP,
+    DEFAULT_ISL,
+    DEFAULT_OSL,
+    DEFAULT_TP,
+    SCRIPTABLE_CONC,
+)
 from hyperloom.launch.resolve import BaseLaunchUnresolved, resolve_server_base
 from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 from hyperloom_common import gpu_card
@@ -40,8 +47,6 @@ PASSED, DEFAULT, DETECTED = "passed", "default", "detected"
 WORKLOAD, FRAMEWORK = "workload", "framework"
 #: The workload options a value is resolved for, in the order the startup line lists them.
 RESOLVED = (WORKLOAD, FRAMEWORK, "tp", "ep", "conc", "isl", "osl", "precision", "gpu_type")
-#: The concurrency of a scriptable workload: its script makes one image at a time.
-SCRIPTABLE_CONC = 1
 #: The session's workload kind by the workload a base launch was resolved for.
 _RECORD_KINDS = {launch: kind for kind, launch in LAUNCH_WORKLOADS.items()}
 
