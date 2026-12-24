@@ -13,7 +13,7 @@ of the Inspector's page, and `build_backend/`, which builds that page into the p
 
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
-| [`campaign/`](campaign) | What searches for a better recipe: the engine, and what it needs beside its code | here. Nothing in this tree runs the engine yet |
+| [`campaign/`](campaign) | What searches for a better recipe: the engine, and what it needs beside its code | here. A session runs the engine with `--autonomous-agent engine` |
 | [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards | here |
 | [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | here: the bench, and the tracer, which no session starts yet |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and KernelForge | here |

@@ -4,7 +4,7 @@
 
 **Do not open a public GitHub issue.** Report privately via one of:
 
-- **GitHub Private Vulnerability Reporting:** [Report a vulnerability](https://github.com/AMD-AGI/ruppell/security/advisories/new)
+- **GitHub Private Vulnerability Reporting:** [Report a vulnerability](https://github.com/AMD-AGI/Hyperloom/security/advisories/new)
 - **AMD Product Security portal:** https://www.amd.com/en/resources/product-security.html
 
 Please include: description and impact, steps to reproduce, and affected versions or commits.
