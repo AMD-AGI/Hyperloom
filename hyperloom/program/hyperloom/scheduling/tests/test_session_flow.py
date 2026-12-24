@@ -374,3 +374,27 @@ async def test_on_shared_storage_a_session_s_flow_is_the_group_s_whatever_the_um
 
         assert steps.lock_file(flow).is_file()
         assert not_the_groups(shared / "MB-flow") == []
+
+
+@pytest.mark.parametrize("ended", [EXPLORE, FINAL])
+async def test_a_round_that_is_over_stands_at_its_sweep_whether_or_not_the_phases_after_its_end_are_booked(
+    tmp_path: Path, ended: str
+) -> None:
+    """The session's drive stops before the sweep. Where EXPLORE ended the session, FINAL has no job and is not booked
+    yet: the round is over all the same, and its sweep is what is left of it."""
+
+    flow, jobs = session_flow.open_flow(tmp_path, swept=True), _Phases(ended).jobs()
+    drive = driver.passes(flow, jobs, stop=functools.partial(session_flow.sweep_is_next, flow))
+
+    assert await jobs.drive(functools.partial(driver.more, drive)) == driver.EXIT_STOPPED
+
+    assert session_flow.standing(flow) == Standing(session_flow.SWEEP, None)
+
+    async def swept(out: Path) -> int:
+        session_flow.leave_swept(out, "succeeded")
+        return 0
+
+    sweep = Awaited({session_flow.SWEEP: swept})
+    assert await sweep.drive(functools.partial(driver.more, driver.passes(flow, sweep))) == 0
+    assert session_flow.standing(flow) == Standing(None, None)
+    assert steps.latest_state(flow)[1]["phases"]["sweep"] == {"rc": 0, "swept": "succeeded", "left": 0}

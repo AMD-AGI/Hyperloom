@@ -51,9 +51,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: What the sweep's block of a round says when its sweep was not run: the session went on with a round more.
+NOT_SWEPT = "not run: the session went on with another round"
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: The reason of the decision of a FINAL that chose nothing because its leg had no time for a step.
 FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: the next leg carries it on"
+
+
+async def _not_swept(out: Path) -> int:
+    """The sweep's block of a round whose sweep is not run, since the session goes on with a round more."""
+
+    session_flow.leave_swept(out, NOT_SWEPT)
+    return 0
 
 
 class AgentBranches(NamedTuple):
@@ -92,9 +101,10 @@ class SessionPhases:
     _reviewing: bool
 
     async def _phases(self, budget: SessionBudget) -> SessionOutcome:
-        """The phases of a session's first run, from PRELUDE on."""
+        """The phases of a session's first run, from PRELUDE on. The flow is told here whether the session is to be
+        swept once it closed, so that its record has the sweep's block."""
 
-        flow = session_flow.open_flow(self._layout.flow)
+        flow = session_flow.open_flow(self._layout.flow, swept=self._settings.conc_sweep)
         return await self._drive(flow, budget, self._enter_prelude)
 
     def _taken_up(self, budget: SessionBudget, ended: SessionStopReason) -> Awaitable[SessionOutcome]:
@@ -123,9 +133,14 @@ class SessionPhases:
 
     async def _round_to_run(self, flow: Flow) -> Flow:
         """``flow`` as a run that takes the session up drives it: as it stands while a round is in course, and with
-        a round more once the last one was over."""
+        a round more once the last one was over. A sweep that round left to run is booked as not run: the session goes
+        on, and the round it runs now ends with a sweep of its own."""
 
         standing = session_flow.standing(flow).next
+        if standing == session_flow.SWEEP:
+            jobs = Awaited({session_flow.SWEEP: _not_swept})
+            await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+            standing = None
         return session_flow.add_round(flow) if standing is None else flow
 
     async def _reopen(self, taken: TakenUp) -> None:
@@ -154,7 +169,7 @@ class SessionPhases:
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
         """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels
         the phase in flight as it always did, and a phase's error is the session's. The outcome is that of the phase
-        that ended the session."""
+        that ended the session. The drive ends before the sweep's block, which is run once the session closed."""
 
         ended: list[SessionOutcome] = []
         entries = {
@@ -165,10 +180,16 @@ class SessionPhases:
         }
         jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
         # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
-        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
-        if code not in (0, steps.HANDED_OVER) or not ended:
+        code = await jobs.drive(self._up_to_the_sweep(flow, jobs))
+        if code not in (0, steps.HANDED_OVER, driver.EXIT_STOPPED) or not ended:
             raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
         return ended[-1]
+
+    @staticmethod
+    def _up_to_the_sweep(flow: Flow, jobs: Awaited) -> Callable[[], int | None]:
+        """The passes of a drive of ``flow`` that ends before its round's sweep, where it has one."""
+
+        return partial(driver.more, driver.passes(flow, jobs, stop=partial(session_flow.sweep_is_next, flow)))
 
     async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:
         """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
@@ -351,7 +372,7 @@ class SessionPhases:
                 session_flow.FINAL: final,
             }
         )
-        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+        code = await jobs.drive(self._up_to_the_sweep(flow, jobs))
         if not ran:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
         return ran[-1]
@@ -382,6 +403,7 @@ class SessionPhases:
 
 __all__ = [
     "FINAL_LEFT",
+    "NOT_SWEPT",
     "NO_CARDS_LEFT",
     "AgentBranches",
     "SessionPhases",

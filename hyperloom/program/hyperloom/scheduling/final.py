@@ -685,6 +685,24 @@ def sweep_tests_at_once(settings: RunSettings) -> int:
     return min(settings.conc_sweep_parallel, settings.caps.max_parallel_tests)
 
 
+def points_left_for_time(report: Mapping[str, Any]) -> int:
+    """How many points of a sweep's ``report`` ended without a test of theirs having ended: those not started because
+    they would have ended past the sweep's deadline (:data:`SKIPPED_BUDGET`), and those whose test was taken back
+    before it ended, which leave no row. A later run with more time measures them. A point that was measured and
+    failed, or whose test the toolbox refused or failed in the sweep itself, is none of them: its test ended, and the
+    report says how.
+
+    It tells two sweeps apart that both end ``partial``: one that ran out of time, which a run that follows can go on
+    with, and one that is as done as it gets. A sweep that measured nothing (``skipped``) has none."""
+
+    arms = [BASELINE] if report[OPTIMIZED].get("commit") is None else [BASELINE, OPTIMIZED]
+    left = 0
+    for arm in arms:
+        rows = {point["conc"]: point["status"] for point in report[arm]["points"]}
+        left += sum(1 for conc in report.get("concs", ()) if rows.get(conc, SKIPPED_BUDGET) == SKIPPED_BUDGET)
+    return left
+
+
 def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     shape = workload.inferencex
     return {
@@ -767,9 +785,18 @@ def _test_name(arm: str, concs: Sequence[int]) -> str:
     return f"{arm}-c{'-'.join(map(str, concs))}"
 
 
+def _wall_clock() -> float:
+    """The wall clock, read when it is asked for: ``time.time`` is looked up at each call, not when a sweep is made."""
+
+    return time.time()
+
+
 @dataclass
 class ConcSweep:
-    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency."""
+    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency.
+
+    ``deadline_unix`` is when the sweep's last test must have ended, read against ``now``: the wall clock, or the clock
+    of the session the sweep runs in, when the deadline was taken from that clock."""
 
     plan: SweepPlan
     root: str
@@ -783,6 +810,7 @@ class ConcSweep:
     started_at: float = field(default_factory=time.time)
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {BASELINE: {}, OPTIMIZED: {}})
     cancel_reason: str = ""
+    now: Callable[[], float] = _wall_clock
 
     @property
     def arms(self) -> tuple[tuple[str, str], ...]:
@@ -897,7 +925,7 @@ class ConcSweep:
         """How many of ``wanted`` points, each priced at the session's longest root test, end before the deadline."""
         if self.deadline_unix is None or self.per_point_sec <= 0:
             return wanted
-        return max(0, min(wanted, int((self.deadline_unix - time.time()) // self.per_point_sec)))
+        return max(0, min(wanted, int((self.deadline_unix - self.now()) // self.per_point_sec)))
 
     def _record(self, rows: list[dict[str, Any]]) -> None:
         for row in rows:
@@ -937,7 +965,7 @@ class ConcSweep:
         )
         if self.deadline_unix is None:
             return
-        left = self.deadline_unix - time.time()
+        left = self.deadline_unix - self.now()
         logger.info("conc_sweep: the sweep must end within %.1fh", left / 3600.0)
         if self.estimated_sec > left:
             logger.warning(
@@ -1007,6 +1035,7 @@ __all__ = [
     "SweepPlan",
     "choose_candidates",
     "pick_final",
+    "points_left_for_time",
     "points_of",
     "session_candidates",
     "sweep_curve",

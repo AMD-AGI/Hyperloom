@@ -61,8 +61,8 @@ lands after it starts is what the next session takes. A session whose toolbox ha
 usable cards left than one test needs ends EXPLORE with ``no_measurement_cards`` and skips FINAL. Exit codes: 0 when
 the session ran its course, its wall-clock, GPU-hour or LLM budget spent included, 1 when it failed or was stopped,
 ``no_measurement_cards`` included, 2 on a usage error, 3 when another process holds the session a command was to run
-over, 75 when a leg handed the session over: it has not ended, and the next leg's ``run --resume`` goes on with it.
-Once the session directory is in place, and for a command over an existing session once it holds the session's
+over, 75 when a leg handed the session over or its sweep left points for the leg's time: the session, or its sweep,
+has not ended, and the next leg's ``run --resume`` goes on with it. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
 the line's keys to PATH as JSON. Every command but ``review`` and ``inspect`` first fills what
@@ -137,6 +137,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import shutil
 import sys
@@ -165,10 +166,10 @@ from hyperloom.cli.options import (
 )
 from hyperloom.cli.power_options import establish_declared_power
 from hyperloom.cli.gpu_power_apply import restore_applied_settings
-from hyperloom.scheduling.close import SessionBusy
+from hyperloom.scheduling.close import SessionBusy, reported_status
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.conc_sweep.report import SETTLED
-from hyperloom.scheduling.final import sweep_plan, write_skipped
+from hyperloom.scheduling.final import points_left_for_time, sweep_plan, write_skipped
 from hyperloom.inspector import cli as inspector_cli
 from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
@@ -188,6 +189,7 @@ from hyperloom.scheduling.resumption import (
     ResumeDeadline,
     held_lock,
     manifest_of_run,
+    only_sweep_left,
     persisted_run,
     resumable_run,
     resume_deadline,
@@ -210,9 +212,11 @@ from hyperloom.session.environment import (
 )
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
-from hyperloom.scheduling import leg_lock
+from hyperloom.scheduling import leg_lock, session_flow
 from hyperloom.scheduling.budget import leg_hand_off, leg_work_end
-from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.scheduling.stops import EXIT_HANDED_OVER, HANDED_OVER_REASONS, SessionStatus, SessionStopReason
+from hyperloom.workflow import driver, steps
+from hyperloom.workflow.awaited import Awaited
 from hyperloom.session.settings import (
     RunSettings,
     Workload,
@@ -222,6 +226,8 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 #: The stop reasons after which a session's conc sweep does not run.
 _NO_SWEEP_AFTER = (SessionStopReason.SIGNAL, *HANDED_OVER_REASONS)
+#: The status of a sweep's report when a stop signal cut the sweep.
+_SWEEP_CANCELLED = "cancelled"
 #: Another process holds the session: its lock file is taken, or a process the session recorded still runs here.
 EXIT_BUSY = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -318,12 +324,14 @@ async def _run_session(
     in_leg = bool(leg_lock.leg(os.environ))
     with _lock_file(layout.final_only_lock) if in_leg else contextlib.nullcontext(False) as held:
         outcome = await session.run()
-        if _sweeps_after(settings, outcome):
-            with contextlib.nullcontext(True) if held else _lock_file(layout.final_only_lock) as free:
-                if free:
-                    end = leg_work_end(hand_off, settings.max_hours)
-                    await sweep_closed(layout, settings, peer_factory, services, end)
-    return outcome.exit_code
+        if not _sweeps_after(settings, outcome):
+            return outcome.exit_code
+        with contextlib.nullcontext(True) if held else _lock_file(layout.final_only_lock) as free:
+            if not free:
+                return outcome.exit_code
+            sweep = partial(sweep_closed, layout, settings, peer_factory, services)
+            left = await _sweep_block(layout, sweep, leg_work_end(hand_off, settings.max_hours))
+    return _exit_after_sweep(outcome.exit_code, left, hand_off)
 
 
 def _with_sweep_options(settings: RunSettings, concs: tuple[int, ...] | None, parallel: int | None) -> RunSettings:
@@ -338,6 +346,55 @@ def _sweeps_after(settings: RunSettings, outcome: SessionOutcome) -> bool:
     nor handed over by its leg, which has no time left for a sweep and whose session has not ended."""
 
     return settings.conc_sweep and outcome.stop_reason not in _NO_SWEEP_AFTER
+
+
+#: A closed session's conc sweep, given the time by which its points must have ended (``None`` for no bound).
+SweepRun = Callable[["float | None"], Awaitable[dict[str, Any]]]
+
+
+async def _sweep_block(layout: SessionLayout, sweep: SweepRun, end: float | None) -> str:
+    """Run the conc sweep of the closed session in ``layout`` as the sweep's block of the session's flow, where the
+    flow stands at one; with no record in the flow where it does not (a session an earlier tree wrote, or one that a
+    ``final-only`` finished before its EXPLORE was over). What it left: ``""`` when no point is left for want of time,
+    so the block is booked; else the report's status, the block being pending again: the session's next run goes on
+    with the sweep alone, which carries on from its own report."""
+
+    if not await asyncio.to_thread(only_sweep_left, layout):
+        await sweep(end)
+        return ""
+    left: list[str] = []
+
+    async def swept(out: Path) -> int:
+        report = await sweep(end)
+        points, status = points_left_for_time(report), str(report["status"])
+        session_flow.leave_swept(out, status, points)
+        left.extend([status] if points else [])
+        return steps.HANDED_OVER if points else 0
+
+    flow = session_flow.open_flow(layout.flow)
+    jobs = Awaited({session_flow.SWEEP: swept})
+    await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+    return "".join(left)
+
+
+def _exit_after_sweep(own: int, left: str, hand_off: float) -> int:
+    """The exit code of a run once the session's conc sweep ran: the session's ``own`` (its outcome's; for a run of the
+    sweep alone the one its report gives, :func:`_reported_code`), unless the session ran its course and the sweep
+    left points for want of the leg's time, which is a hand-over (75): the session has ended, its sweep has not, and
+    the next leg goes on with it. A session that failed keeps its code whatever its sweep left: 75 would have the next
+    leg end the sweep, and a chain of legs would end with how the sweep went, a failed session read as one that ran its
+    course. A sweep a stop signal cut hands nothing over, though its block is pending too: the operator stopped it."""
+
+    if not own and left and left != _SWEEP_CANCELLED and math.isfinite(hand_off):
+        return EXIT_HANDED_OVER
+    return own
+
+
+def _reported_code(layout: SessionLayout) -> int:
+    """The exit code the closed session in ``layout`` ended with, read back from its report: 0 when it completed,
+    :data:`EXIT_FAILED` when it did not (:func:`~hyperloom.scheduling.close.reported_status`). Blocks."""
+
+    return 0 if reported_status(layout) is SessionStatus.COMPLETED else EXIT_FAILED
 
 
 async def sweep_closed(
@@ -397,9 +454,33 @@ def resume(
     until: ResumeDeadline,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
-    """:func:`final_only` running :meth:`Session.resume` up to the deadline ``until``."""
+    """:func:`final_only` running :meth:`Session.resume` up to the deadline ``until``. A session whose phases are over
+    and whose conc sweep is still to run is not resumed: its sweep is run alone (:func:`_sweep_leg`), unless the run was
+    given more time for the session to go on."""
 
+    if not until.extended_seconds and only_sweep_left(persisted.layout):
+        return _sweep_leg(persisted, ready, announce)
     return _over_session(persisted, ready, lambda session, ended: session.resume(ended, until), announce)
+
+
+def _sweep_leg(persisted: PersistedRun, ready: ReadySession, announce: SessionAnnouncer) -> int:
+    """The conc sweep alone, over a closed session whose sweep is still to run, under the session's lock file: it
+    carries on from its own report and starts no point that would end past the leg's time. The session's own exit
+    code, as its report gives it (:func:`_reported_code`): 0 for a session that ran its course once the sweep left no
+    point for want of time, and 75 when it did again; 1 for a session that failed, whatever the sweep left.
+    :data:`EXIT_BUSY` when another run holds the lock."""
+
+    layout, settings = persisted.layout, persisted.settings
+    with _lock_file(layout.final_only_lock) as held:
+        if not held:
+            return EXIT_BUSY
+        announce(layout, settings.workload)
+        own = _reported_code(layout)  # read before the sweep: a report that does not say it starts no test
+        hand_off = leg_hand_off(os.environ)
+        sweep = partial(sweep_closed, layout, settings, ready.peer_factory, ready.services)
+        with adopting_orphans():
+            left = asyncio.run(_sweep_block(layout, sweep, leg_work_end(hand_off, settings.max_hours)))
+    return _exit_after_sweep(own, left, hand_off)
 
 
 #: What a run over a session directory runs on the session it builds there, given how that session ended.
@@ -457,10 +538,11 @@ async def _run_leg(persisted: PersistedRun, ready: ReadySession, leg: SessionLeg
         host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
         session = Session(persisted.settings, ready.peer_factory, host, ready.services)
         outcome = await leg(session, persisted.ended)
-        if _sweeps_after(persisted.settings, outcome):
-            end = leg_work_end(hand_off, persisted.settings.max_hours)
-            await sweep_closed(layout, persisted.settings, ready.peer_factory, ready.services, end)
-        return outcome.exit_code
+        if not _sweeps_after(persisted.settings, outcome):
+            return outcome.exit_code
+        sweep = partial(sweep_closed, layout, persisted.settings, ready.peer_factory, ready.services)
+        left = await _sweep_block(layout, sweep, leg_work_end(hand_off, persisted.settings.max_hours))
+        return _exit_after_sweep(outcome.exit_code, left, hand_off)
     finally:
         logging.getLogger().removeHandler(handler)
         handler.close()

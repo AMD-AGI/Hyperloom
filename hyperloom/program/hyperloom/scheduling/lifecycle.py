@@ -107,6 +107,7 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
+from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.session.launch_isolation import LaunchIsolation
@@ -418,7 +419,8 @@ class Session(SessionPhases):
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
         """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
         on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
-        ends the sweep, and the toolbox is released however it ends."""
+        ends the sweep, and the toolbox is released however it ends. ``deadline_unix`` is read against the session's
+        clock."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
@@ -431,6 +433,7 @@ class Session(SessionPhases):
             sweep_tests_at_once(self._settings),
             longest,
             deadline_unix,
+            now=self._clock.now,
         )
         self._signals.install()
         try:
@@ -488,10 +491,15 @@ class Session(SessionPhases):
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
     ) -> SessionOutcome:
         """Run ``work``, then CLOSE whatever became of it; ``ending`` is how the session ends when ``work`` raises
-        instead of reporting an outcome of its own."""
+        instead of reporting an outcome of its own.
+
+        A close an earlier run booked in the session's flow is withdrawn first: this run goes on from it, and the
+        session is closed again once this run's CLOSE has written its report
+        (:func:`~hyperloom.scheduling.session_flow.withdraw_closed`)."""
 
         self._signals.install()
         try:
+            session_flow.withdraw_closed(self._layout.flow)
             ending = await self._until_stopped(work, budget, hard_stop)
         except BaseException as exc:
             ending = replace(ending, error=f"{type(exc).__name__}: {exc}")
