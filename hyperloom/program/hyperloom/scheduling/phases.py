@@ -36,7 +36,7 @@ from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, session_candidates
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
-from hyperloom.scheduling.review import ReviewRejected
+from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
@@ -211,7 +211,9 @@ class SessionPhases:
         return await self._mapped(self._rooted)
 
     async def _mapped(self, prelude: PreludeResult) -> SessionOutcome | None:
-        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session."""
+        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session; a
+        review no person has decided, in a leg that does not wait for one, hands the session over: the phase is
+        pending again, and the next leg reads the decision."""
 
         self._prelude = prelude
         try:
@@ -219,6 +221,9 @@ class SessionPhases:
         except ReviewRejected as exc:
             logger.info("the agent map was rejected at its review: %s", exc)
             return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
+        except ReviewAwaited as exc:
+            logger.warning("the session is handed over at its review: %s", exc)
+            return SessionOutcome(SessionStopReason.REVIEW_AWAITED, None, None, "")
         return None
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:

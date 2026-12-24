@@ -130,10 +130,12 @@ from hyperloom.scheduling.review import (
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
+    REVIEW_AWAITED,
     REVIEW_PAGE,
     REVIEW_REJECTED,
     REVIEW_REQUESTED,
     REVIEW_SKIPPED,
+    ReviewAwaited,
     Reviewed,
     ReviewRejected,
     request,
@@ -746,11 +748,13 @@ class Session(SessionPhases):
         EXPLORE the session pauses: each step is a ``PRELUDE`` decision, the deadline does not pass while it waits and
         moves by the time paused (:meth:`_extend`). For the mapping ``branch`` in EXPLORE, only that branch waits, each
         step a ``SHARE`` decision of it, and the deadline stays: its page shows the clock (:meth:`_share_time`). Raises
-        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection."""
+        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection, and
+        :class:`~hyperloom.scheduling.review.ReviewAwaited` before EXPLORE in a leg that is told its time, which
+        does not wait for a person (:meth:`_ask_review`)."""
 
         directory, began = self._layout.review, self._clock.now()
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
-        shown = Reviewed(map_file, dossier, made_by)
+        shown = Reviewed(map_file, dossier, made_by, in_leg=not branch and math.isfinite(self._leg.hand_off))
         if branch and math.isfinite(self._explore_end):
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
@@ -775,7 +779,9 @@ class Session(SessionPhases):
         """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
         the same map and dossier is not asked for again while it stands
         (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
-        mapping ``branch`` is always asked for."""
+        mapping ``branch`` is always asked for. In a leg that is told its time the session does not wait before
+        EXPLORE: with no decision yet, it raises :class:`~hyperloom.scheduling.review.ReviewAwaited`, and the session
+        is handed over."""
 
         directory = self._layout.review
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
@@ -787,6 +793,9 @@ class Session(SessionPhases):
             self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
         if state.get("status") != PENDING:
             return
+        if shown.in_leg:
+            self._decisions.record(Decision(kind, REVIEW_AWAITED, holder, {"page": page}))
+            raise ReviewAwaited(f"no person has decided on the agent map yet: read {page}")
         logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:

@@ -80,10 +80,14 @@ class SessionStopReason(str, Enum):
     #: The time of the leg the session ran in was used up before the session ended: EXPLORE ended for it, or another
     #: phase was cut. The session is handed over to its next leg (``run --resume``) and has not run its course.
     LEG_TIME_EXHAUSTED = "leg_time_exhausted"
+    #: The session reached the review of its agent map in a leg that is told its time, and no person had decided:
+    #: a leg does not wait for a person. The session is handed over, holding nothing, and its next leg
+    #: (``run --resume``) reads the decision. It has not run its course.
+    REVIEW_AWAITED = "review_awaited"
 
 
 #: Stop reasons of a session that has not ended: its leg handed it over, and its next leg takes it up.
-HANDED_OVER_REASONS = frozenset({SessionStopReason.LEG_TIME_EXHAUSTED})
+HANDED_OVER_REASONS = frozenset({SessionStopReason.LEG_TIME_EXHAUSTED, SessionStopReason.REVIEW_AWAITED})
 #: Stop reasons a session ends with when it ran its course, a budget spent as set included.
 COMPLETED_REASONS = frozenset(
     {
