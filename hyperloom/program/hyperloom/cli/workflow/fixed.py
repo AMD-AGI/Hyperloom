@@ -20,7 +20,7 @@ The spec is a JSON file:
   ``<kind> --config FILE --out DIR``, does the step's work, may leave a ``result.json`` in ``DIR``, and returns
   the step's exit code. The result is a JSON object: a file that is none adds nothing to what the step left, and
   the step is booked by its exit code. This planner has no job of its own: a spec that names none runs the tree's
-  own kinds (``hyperloom.workflow.kinds``).
+  own kinds (``hyperloom.cli.workflow.kinds``).
 - **The nodes** (``nodes``) are a list of names, one at least: a spec that gives none, or something else, is
   refused when it is loaded.
 - **A step** has a unique ``id``, a non-empty string that names one folder. Its ``kind`` is a word the job knows,
@@ -42,9 +42,8 @@ The spec is a JSON file:
   then launched again in the same run, up to the runner's limit.
 
 A step's command is ``bash`` and a script in the step's folder (``step.sh``): one simple command, which a launch
-line can put after anything. The script runs this module's own (``python -m hyperloom.workflow.fixed <job> <kind>
---config FILE --out DIR``), which holds ``needs`` and then calls the job. ``code_of`` is the flow's own exit code,
-for a command that ends with one.
+line can put after anything. The script runs ``python -m hyperloom.cli.workflow.fixed``, which skips a step
+whose dependency failed or calls its job. ``code_of`` gives the flow's exit code.
 """
 
 from __future__ import annotations
@@ -59,7 +58,9 @@ import sys
 from pathlib import Path
 from string import Formatter
 
-from hyperloom.workflow.steps import HANDED_OVER, block_of, launch_line, make_dirs, write, write_text
+import hyperloom
+from hyperloom.cli.workflow import NEEDS, RESULT, read_artifact
+from hyperloom.workflow.steps import HANDED_OVER, UTF8, block_of, launch_line, make_dirs, write
 from hyperloom_common.checkout import import_roots
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_common.shared_storage import child_umask, write_shared_bytes
@@ -67,17 +68,14 @@ from hyperloom_common.shared_storage import child_umask, write_shared_bytes
 ENDED, FAILED = "ended", "failed"
 #: The keys of a step's result that the run's state keeps, for a spec that lists none (``keep``).
 KEEP = ("status",)
-MODULE = "hyperloom.workflow.fixed"
-UTF8 = "utf-8"
-#: What a step's job may leave in the step's folder: its result, as a JSON file.
-RESULT = "result.json"
+MODULE = f"{__package__}.fixed"
 #: What a step's command runs, in the step's folder: the step as a shell script.
 SCRIPT = "step.sh"
 #: The script's mode on shared storage: whoever runs the step reads it, and the next account that launches the
 #: step replaces it whole. It is executed, so it is never the group's to write. Anywhere else the umask masks it.
 SCRIPT_MODE = 0o644
 #: The module that runs the steps of a spec that names none: the tree's own job kinds.
-DEFAULT_JOB = "hyperloom.workflow.kinds"
+DEFAULT_JOB = f"{__package__}.kinds"
 _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
@@ -196,7 +194,7 @@ def new_state(spec: dict) -> dict:
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
     block = spec["_flow"][k]
     name = block["id"]
-    job = {"id": f"s{k}-{name}", "kind": block["block"], "point": name, "name": name, "round": 1}
+    job: dict = {"id": f"s{k}-{name}", "kind": block["block"], "point": name, "name": name, "round": 1}
     if "needs" in block:
         # The driver books a timeout as 124 even if the job leaves a different code while stopping.
         booked = state["steps"][block["needs"]]
@@ -217,11 +215,10 @@ def note_file(spec: dict, job: dict) -> None:
     command runs (:data:`SCRIPT`). For a step that needs another, the config also names that one's folder
     (``_needs``), where the step finds how it ended."""
     out = job_dir(spec, job)
-    make_dirs(out)
     config = dict(spec["_flow"][block_of(job["id"])]["config"])
     if "needs" in job:
-        config["_needs"] = str(job_dir(spec, job["needs"]))
-    write_text(out / "config.json", json.dumps(config, indent=2) + "\n")
+        config[NEEDS] = str(job_dir(spec, job["needs"]))
+    write(out / "config.json", config)
     write_shared_bytes(out / SCRIPT, _script(spec, job).encode(UTF8), mode=SCRIPT_MODE)
 
 
@@ -233,7 +230,7 @@ def argv_of(spec: dict, job: dict) -> list[str]:
     return [spec["job"], job["kind"], *skip, *_for_job(out / "config.json", out)]
 
 
-def _for_job(config, out) -> list[str]:
+def _for_job(config: str | Path, out: str | Path) -> list[str]:
     """What a job is called with after its kind: the step's config, and the step's folder."""
     return ["--config", str(config), "--out", str(out)]
 
@@ -271,8 +268,8 @@ def _script(spec: dict, job: dict) -> str:
     group's: the launch line may start it on another machine, under an account's own umask."""
     out = job_dir(spec, job)
     q = shlex.quote(str(out))
-    roots = shlex.quote(":".join(str(root) for root in import_roots(Path(__file__).resolve().parents[1])))
-    words = " ".join(shlex.quote(word) for word in (sys.executable, "-m", MODULE, *argv_of(spec, job)))
+    roots = shlex.quote(":".join(str(root) for root in import_roots(Path(hyperloom.__file__).resolve().parent)))
+    words = shlex.join((sys.executable, "-m", MODULE, *argv_of(spec, job)))
     shared = child_umask(out)
     lines = [
         *([f"umask {shared:04o}"] if shared >= 0 else []),
@@ -283,19 +280,14 @@ def _script(spec: dict, job: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _result(out: Path) -> dict:
-    """A job may leave no JSON object; its exit code still counts."""
-    try:
-        return read_json_strict(out / RESULT, require_dict=True)
-    except (OSError, ValueError):
-        return {}
-
-
 def collect(spec: dict, job: dict) -> dict:
     out = job_dir(spec, job)
-    if not (out / "rc").is_file():
+    rc = out / "rc"
+    if not rc.is_file():
         return {}
-    return {**_result(out), "rc": int((out / "rc").read_text().strip() or 1)}
+    result = read_artifact(out / RESULT) or {}
+    result["rc"] = int(rc.read_text(encoding=UTF8).strip() or 1)
+    return result
 
 
 def book(spec: dict, state: dict, job: dict, got: dict) -> None:
@@ -303,8 +295,8 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
     code = got.get("rc", 1)
     job["state"] = ENDED if code == 0 else FAILED
     short = {key: got[key] for key in spec.get("keep", KEEP) if key in got}
-    job["result"] = {"rc": code, **short}
-    state["steps"][job["point"]] = {"rc": code, **short, "out": str(job_dir(spec, job))}
+    job["result"] = {**short, "rc": code}
+    state["steps"][job["point"]] = {**job["result"], "out": str(job_dir(spec, job))}
 
 
 def status(spec: dict, state: dict) -> dict:
@@ -340,7 +332,8 @@ def _skip(needs: Path, out: Path, code: int) -> int:
     why = f"the step it needs ({needs.name}) ended with {code}"
     if code == HANDED_OVER:
         code, why = 1, f"the step it needs ({needs.name}) has not ended: it handed itself over"
-    write(out / RESULT, {**_result(needs), "not_run": why})
+    result = read_artifact(needs / RESULT) or {}
+    write(out / RESULT, {**result, "not_run": why})
     print(f"not run: {why}", file=sys.stderr)
     return code
 
@@ -357,7 +350,7 @@ def main(argv=None) -> int:
     out = Path(a.out)
     make_dirs(out)
     if a.skip_with is not None:
-        needs = read_json_strict(Path(a.config))["_needs"]
+        needs = read_json_strict(Path(a.config))[NEEDS]
         return _skip(Path(needs), out, a.skip_with)
     try:
         job = importlib.import_module(a.job)

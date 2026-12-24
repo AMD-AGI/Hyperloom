@@ -52,7 +52,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
         (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
         (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
-        (["workflow", "status", "flow.json"], ("hyperloom.workflow.command", ["status", "flow.json"])),
+        (["workflow", "status", "flow.json"], ("hyperloom.cli.workflow.command", ["status", "flow.json"])),
     ],
 )
 def test_forwards_remaining_argv(calls: Calls, argv: list[str], expected: tuple[str, list[str]]) -> None:

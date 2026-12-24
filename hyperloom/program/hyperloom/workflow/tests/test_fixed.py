@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The planner of fixed steps (``hyperloom/workflow/fixed.py``), driven by the runner on one local node.
+"""The planner of fixed steps (``hyperloom/cli/workflow/fixed.py``), driven by the runner on one local node.
 
 The job is a toy (``toy_job.py``), so these tests hold the planner alone to what it promises: the steps run in
 their order, each once, whatever the ones before them did; a step that needs a failed one does not run and ends
@@ -21,7 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.workflow import driver, fixed, steps
+from hyperloom.cli.workflow import fixed
+from hyperloom.workflow import driver, steps
 
 JOB = "hyperloom.workflow.tests.toy_job"
 POLL = 0.02
@@ -163,7 +164,7 @@ def test_a_step_s_script_puts_every_folder_of_the_tree_s_packages_ahead_of_the_s
 
     script = (fixed.job_dir(flow.spec, job) / fixed.SCRIPT).read_text()
     assert " PYTHONPATH=/tree/program:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in script
-    assert asked == [Path(fixed.__file__).resolve().parent.parent], "the folder of the package this module is in"
+    assert asked == [Path(__file__).resolve().parents[2]], "the root of the hyperloom package"
 
 
 def test_a_step_s_command_outlives_a_stop_and_leaves_the_code_its_job_ended_with(tmp_path):
@@ -347,9 +348,9 @@ def test_a_spec_that_names_no_job_runs_the_tree_s_own_kinds(tmp_path):
     path = tmp_path / "flow.json"
     path.write_text(json.dumps({"nodes": ["here"], "steps": [{"id": "a", "kind": "enablement", "config": {}}]}))
     spec = fixed.load_spec(path)
-    assert spec["job"] == fixed.DEFAULT_JOB == "hyperloom.workflow.kinds"
+    assert spec["job"] == fixed.DEFAULT_JOB == "hyperloom.cli.workflow.kinds"
     job = fixed.plan_block(spec, {}, 0)[0]
-    assert fixed.argv_of(spec, job)[:2] == ["hyperloom.workflow.kinds", "enablement"]
+    assert fixed.argv_of(spec, job)[:2] == [fixed.DEFAULT_JOB, "enablement"]
 
 
 def test_a_spec_that_says_again_has_a_step_that_hands_itself_over_launched_again_in_the_same_run(tmp_path):

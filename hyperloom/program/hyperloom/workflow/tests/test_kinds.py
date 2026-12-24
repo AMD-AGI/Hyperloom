@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom.agents.quantization import cli as quantization_cli
 from hyperloom.cli.options import LEG_OPTIONS, build_parser, refuse_options_beside_resume
+from hyperloom.cli.workflow import fixed, kinds
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.enablement import handover, rebuild
 from hyperloom.enablement.bringup import launch
@@ -21,8 +22,17 @@ from hyperloom.enablement.verdict import Origin, StopReason, Verdict
 from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.scheduling.conc_sweep import report as sweep_report
 from hyperloom.session import layout
-from hyperloom.workflow import driver, fixed, kinds, steps
+from hyperloom.workflow import driver, steps
 from hyperloom.workflow.tests.inline import inline
+
+
+@pytest.fixture
+def use_command(monkeypatch):
+    def install(command):
+        monkeypatch.setattr(kinds, "run_command", command)
+        return command
+
+    return install
 
 
 def _result(out: Path) -> dict:
@@ -36,7 +46,7 @@ class _Enablement:
         self.verdict, self.code, self.base, self.left = verdict, code, base, left
         self.argv: list[str] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.argv = list(argv)
         directory = Path(argv[argv.index("--out") + 1]) / launch.HANDOVER_DIR
         if self.verdict is not None:
@@ -49,17 +59,10 @@ class _Enablement:
         return self.code
 
 
-def test_the_names_are_the_command_s_own():
-    assert kinds.HANDOVER_DIR == launch.HANDOVER_DIR
-    assert kinds.BASE_LAUNCH_FILE == BASE_LAUNCH_FILE
-    assert kinds.VERDICT_FILE == handover.VERDICT_FILE
-    assert kinds.REBUILD_FILE == rebuild.REBUILD_FILE
-
-
-def test_an_enabled_combo_leaves_the_record_a_session_starts_from(tmp_path):
-    ran = _Enablement(Verdict(enabled=True, origin=Origin.NONE, rounds=0), 0)
+def test_an_enabled_combo_leaves_the_record_a_session_starts_from(tmp_path, use_command):
+    ran = use_command(_Enablement(Verdict(enabled=True, origin=Origin.NONE, rounds=0), 0))
     out = tmp_path / "job"
-    assert kinds.enablement({"argv": ["--model", "/models/m"]}, out, run=ran) == 0
+    assert kinds.enablement({"argv": ["--model", "/models/m"]}, out) == 0
     result = _result(out)
     given = out / "enablement"
     assert result["enabled"] is True and result["exit_code"] == 0 and result["status"] == kinds.ENABLED
@@ -72,20 +75,21 @@ def test_an_enabled_combo_leaves_the_record_a_session_starts_from(tmp_path):
     assert args.out == given and ran.argv[:3] == [sys.executable, "-m", "hyperloom"]
 
 
-def test_a_directory_of_its_own_is_named_in_the_config_and_never_in_argv(tmp_path):
-    ran = _Enablement(Verdict(enabled=True, origin=Origin.BOOT, rounds=2), 0)
+def test_a_directory_of_its_own_is_named_in_the_config_and_never_in_argv(tmp_path, use_command):
+    use_command(_Enablement(Verdict(enabled=True, origin=Origin.BOOT, rounds=2), 0))
     out, given = tmp_path / "job", tmp_path / "elsewhere"
-    assert kinds.enablement({"argv": ["--model", "/m"], "enablement_out": str(given)}, out, run=ran) == 0
+    assert kinds.enablement({"argv": ["--model", "/m"], "enablement_out": str(given)}, out) == 0
     assert _result(out)["reference_script"] == str(given / launch.HANDOVER_DIR / BASE_LAUNCH_FILE)
     for option in (["--out", str(given)], [f"--ou={given}"]):
         with pytest.raises(SystemExit, match="enablement_out"):
-            kinds.enablement({"argv": ["--model", "/m", *option]}, out, run=_Recorded(0))
+            kinds.enablement({"argv": ["--model", "/m", *option]}, out)
 
 
-def test_a_combo_left_not_enabled_fails_the_job_and_names_no_record(tmp_path):
+def test_a_combo_left_not_enabled_fails_the_job_and_names_no_record(tmp_path, use_command):
     verdict = Verdict(enabled=False, origin=Origin.BOOT, rounds=8, stop_reason=StopReason.ATTEMPTS_EXHAUSTED)
+    use_command(_Enablement(verdict, 1))
     out = tmp_path / "job"
-    assert kinds.enablement({"argv": ["--model", "/m"]}, out, run=_Enablement(verdict, 1)) == 1
+    assert kinds.enablement({"argv": ["--model", "/m"]}, out) == 1
     result = _result(out)
     assert result["enabled"] is False and result["reference_script"] is None
     assert result["verdict"]["stop_reason"] == StopReason.ATTEMPTS_EXHAUSTED.value
@@ -93,26 +97,29 @@ def test_a_combo_left_not_enabled_fails_the_job_and_names_no_record(tmp_path):
 
 
 @pytest.mark.parametrize("code", [2, 3])
-def test_a_refused_or_busy_enablement_keeps_its_exit_code(tmp_path, code):
+def test_a_refused_or_busy_enablement_keeps_its_exit_code(tmp_path, code, use_command):
+    use_command(_Enablement(None, code))
     out = tmp_path / "job"
-    assert kinds.enablement({"argv": ["--model", "/m"]}, out, run=_Enablement(None, code)) == code
+    assert kinds.enablement({"argv": ["--model", "/m"]}, out) == code
     result = _result(out)
     assert result["exit_code"] == code and result["verdict"] is None and result["handover"] is None
     assert result["status"] == {2: "refused", 3: "busy"}[code]
 
 
-def test_what_was_left_in_place_is_named_with_the_rebuild(tmp_path):
+def test_what_was_left_in_place_is_named_with_the_rebuild(tmp_path, use_command):
     verdict = Verdict(enabled=True, origin=Origin.BOOT, rounds=1, left_in_place=("environment_closure",))
+    use_command(_Enablement(verdict, 0, left=True))
     out = tmp_path / "job"
-    assert kinds.enablement({"argv": ["--model", "/m"]}, out, run=_Enablement(verdict, 0, left=True)) == 0
+    assert kinds.enablement({"argv": ["--model", "/m"]}, out) == 0
     result = _result(out)
     assert result["left_in_place"] == ["environment_closure"]
     assert result["rebuild"] == str(out / "enablement" / launch.HANDOVER_DIR / rebuild.REBUILD_FILE)
 
 
-def test_an_exit_of_0_with_no_enabled_verdict_fails_the_job(tmp_path, capsys):
+def test_an_exit_of_0_with_no_enabled_verdict_fails_the_job(tmp_path, capsys, use_command):
+    use_command(_Enablement(None, 0))
     out = tmp_path / "job"
-    assert kinds.enablement({"argv": ["--model", "/m"]}, out, run=_Enablement(None, 0)) == 1
+    assert kinds.enablement({"argv": ["--model", "/m"]}, out) == 1
     assert _result(out)["enabled"] is False and "no verdict" in capsys.readouterr().err
 
 
@@ -123,7 +130,7 @@ class _Quantize:
         self.status, self.code, self.model, self.before = status, code, model, before
         self.argv: list[str] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.argv = list(argv)
         summary = {
             "status": self.status,
@@ -145,11 +152,11 @@ def _config(tmp_path: Path, **more) -> dict:
     return {"prompt": "fp8 global scheme", "workspace": str(tmp_path / "workspace"), **more}
 
 
-def test_a_quantization_leaves_the_model_and_a_link_the_next_step_names(tmp_path):
+def test_a_quantization_leaves_the_model_and_a_link_the_next_step_names(tmp_path, use_command):
     model, out, link = _model(tmp_path), tmp_path / "job", tmp_path / "flow" / "model"
-    ran = _Quantize("success", 0, model=model)
+    ran = use_command(_Quantize("success", 0, model=model))
     config = _config(tmp_path, quark_root="/opt/quark", acceptable_eval_gap=0.05, model_link=str(link))
-    assert kinds.quantize(config, out, run=ran) == 0
+    assert kinds.quantize(config, out) == 0
     result = _result(out)
     assert result["status"] == "success" and result["partial"] is False
     assert result["quantized_model_dir"] == str(model) and result["model_link"] == str(link)
@@ -162,50 +169,51 @@ def test_a_quantization_leaves_the_model_and_a_link_the_next_step_names(tmp_path
     assert args.quark_root == "/opt/quark" and ran.argv[:3] == [sys.executable, "-m", "hyperloom"]
 
 
-def test_a_link_left_by_an_earlier_run_is_replaced(tmp_path):
+def test_a_link_left_by_an_earlier_run_is_replaced(tmp_path, use_command):
     model, link = _model(tmp_path), tmp_path / "model"
     older = tmp_path / "older"
     older.mkdir()
     link.symlink_to(older, target_is_directory=True)
-    assert (
-        kinds.quantize(
-            _config(tmp_path, model_link=str(link)), tmp_path / "job", run=_Quantize("success", 0, model=model)
-        )
-        == 0
-    )
+    use_command(_Quantize("success", 0, model=model))
+    assert kinds.quantize(_config(tmp_path, model_link=str(link)), tmp_path / "job") == 0
     assert link.resolve() == model.resolve()
 
 
-def test_a_partial_quantization_goes_on_unless_the_config_says_otherwise(tmp_path, capsys):
+def test_a_partial_quantization_goes_on_unless_the_config_says_otherwise(tmp_path, capsys, use_command):
     model = _model(tmp_path)
-    assert kinds.quantize(_config(tmp_path), tmp_path / "a", run=_Quantize("partial", 0, model=model)) == 0
+    use_command(_Quantize("partial", 0, model=model))
+    assert kinds.quantize(_config(tmp_path), tmp_path / "a") == 0
     assert _result(tmp_path / "a")["partial"] is True and "partial" in capsys.readouterr().err
     config = _config(tmp_path, allow_partial=False)
-    assert kinds.quantize(config, tmp_path / "b", run=_Quantize("partial", 0, model=model)) == 1
+    assert kinds.quantize(config, tmp_path / "b") == 1
     assert _result(tmp_path / "b")["quantized_model_dir"] == str(model)
 
 
-def test_a_failed_quantization_names_no_model_and_leaves_no_link(tmp_path):
+def test_a_failed_quantization_names_no_model_and_leaves_no_link(tmp_path, use_command):
     out, link = tmp_path / "job", tmp_path / "model"
-    assert kinds.quantize(_config(tmp_path, model_link=str(link)), out, run=_Quantize("failed", 1, model=None)) == 1
+    use_command(_Quantize("failed", 1, model=None))
+    assert kinds.quantize(_config(tmp_path, model_link=str(link)), out) == 1
     result = _result(out)
     assert result["status"] == "failed" and result["quantized_model_dir"] is None and result["model_link"] is None
     assert not link.exists()
 
 
-def test_the_answer_is_the_last_object_of_the_output_whatever_came_before(tmp_path):
+def test_the_answer_is_the_last_object_of_the_output_whatever_came_before(tmp_path, use_command):
     model, out = _model(tmp_path), tmp_path / "job"
     before = 'a line the command printed first\n{"not": "the summary"}\n'
-    assert kinds.quantize(_config(tmp_path), out, run=_Quantize("success", 0, model=model, before=before)) == 0
+    use_command(_Quantize("success", 0, model=model, before=before))
+    assert kinds.quantize(_config(tmp_path), out) == 0
     assert _result(out)["quantized_model_dir"] == str(model)
 
 
-def test_an_exit_of_0_that_names_no_model_fails_the_job(tmp_path, capsys):
+def test_an_exit_of_0_that_names_no_model_fails_the_job(tmp_path, capsys, use_command):
     out = tmp_path / "job"
     gone = tmp_path / "workspace" / "runs" / "r1" / "quantized"
-    assert kinds.quantize(_config(tmp_path), out, run=_Quantize("success", 0, model=None)) == 1
+    use_command(_Quantize("success", 0, model=None))
+    assert kinds.quantize(_config(tmp_path), out) == 1
     assert "named no model" in capsys.readouterr().err
-    assert kinds.quantize(_config(tmp_path), tmp_path / "other", run=_Quantize("success", 0, model=gone)) == 1
+    use_command(_Quantize("success", 0, model=gone))
+    assert kinds.quantize(_config(tmp_path), tmp_path / "other") == 1
 
 
 def test_a_quantization_s_config_names_its_request_and_its_workspace(tmp_path):
@@ -218,7 +226,7 @@ def test_a_quantization_s_config_names_its_request_and_its_workspace(tmp_path):
 def test_the_command_reads_a_config_and_runs_its_kind(tmp_path, monkeypatch):
     seen = {}
 
-    def ran(config, out, **_):
+    def ran(config, out):
         seen.update(config=config, out=out)
         return 0
 
@@ -239,10 +247,10 @@ class _Commands:
         self.by_name = by_name
         self.ran: list[str] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         name = argv[3]
         self.ran.append(name)
-        return self.by_name[name](argv, stdout=stdout, environ=environ)
+        return self.by_name[name](argv, stdout=stdout)
 
 
 def _flow(tmp_path: Path, model_link: Path) -> steps.Flow:
@@ -252,7 +260,7 @@ def _flow(tmp_path: Path, model_link: Path) -> steps.Flow:
         "workdir": "run",
         "nodes": ["here"],
         "launch": "{command}",
-        "job": "hyperloom.workflow.kinds",
+        "job": kinds.__name__,
         "keep": ["status", "reference_script", "model_link"],
         "steps": [
             {"id": "repair", "kind": "enablement", "config": {"argv": ["--model", "/m"]}},
@@ -264,13 +272,13 @@ def _flow(tmp_path: Path, model_link: Path) -> steps.Flow:
     return steps.load(path, fixed)
 
 
-def test_a_flow_of_fixed_steps_runs_both_jobs_and_keeps_what_the_next_step_reads(tmp_path, monkeypatch):
+def test_a_flow_of_fixed_steps_runs_both_jobs_and_keeps_what_the_next_step_reads(tmp_path, use_command):
     link = tmp_path / "model"
     commands = _Commands(
         enablement=_Enablement(Verdict(enabled=True, origin=Origin.NONE, rounds=0), 0),
         quantize=_Quantize("success", 0, model=_model(tmp_path)),
     )
-    monkeypatch.setattr(kinds, "run_command", commands)
+    use_command(commands)
     flow = _flow(tmp_path, link)
     assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
@@ -281,10 +289,10 @@ def test_a_flow_of_fixed_steps_runs_both_jobs_and_keeps_what_the_next_step_reads
     assert booked["quantize"]["model_link"] == str(link) and link.is_symlink()
 
 
-def test_in_a_flow_a_step_that_needs_a_failed_enablement_never_runs_its_command(tmp_path, monkeypatch):
+def test_in_a_flow_a_step_that_needs_a_failed_enablement_never_runs_its_command(tmp_path, use_command):
     verdict = Verdict(enabled=False, origin=Origin.BOOT, rounds=8, stop_reason=StopReason.ATTEMPTS_EXHAUSTED)
     commands = _Commands(enablement=_Enablement(verdict, 1), quantize=_Quantize("success", 0, model=_model(tmp_path)))
-    monkeypatch.setattr(kinds, "run_command", commands)
+    use_command(commands)
     flow = _flow(tmp_path, tmp_path / "model")
     assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
@@ -302,7 +310,7 @@ class _Session:
         self.root, self.code, self.starts = root, code, starts
         self.argv: list[list[str]] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.argv.append(list(argv))
         if not self.starts:
             return self.code
@@ -332,19 +340,14 @@ class _Recorded:
         self.code = code
         self.argv: list[str] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.argv = list(argv)
         return self.code
 
 
-def test_the_session_s_names_are_the_session_s_own():
-    assert kinds.REPORTS_DIR == layout.REPORTS_DIR and kinds.REPORT_FILE == layout.REPORT_FILE
-    assert kinds.SWEEP_SUMMARY_FILE == sweep_report.SUMMARY_FILE
-
-
-def test_a_session_step_runs_the_session_and_leaves_where_it_is_and_how_it_ended(tmp_path):
-    ran, out = _Session(tmp_path, 0), tmp_path / "job"
-    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 0
+def test_a_session_step_runs_the_session_and_leaves_where_it_is_and_how_it_ended(tmp_path, use_command):
+    ran, out = use_command(_Session(tmp_path, 0)), tmp_path / "job"
+    assert kinds.session({"argv": ["--model", "/m"]}, out) == 0
     result = _result(out)
     assert result["session_dir"] == str(tmp_path / "MB-session") and result["status"] == "deadline"
     assert result["final"] == {"commit": "abc"} and result["exit_code"] == 0
@@ -353,12 +356,12 @@ def test_a_session_step_runs_the_session_and_leaves_where_it_is_and_how_it_ended
     assert args.launch_info_file == out / kinds.LAUNCH_INFO and args.resume is None
 
 
-def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_second_one(tmp_path):
-    ran, out = _Session(tmp_path, 75), tmp_path / "job"
-    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 75
+def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_second_one(tmp_path, use_command):
+    ran, out = use_command(_Session(tmp_path, 75)), tmp_path / "job"
+    assert kinds.session({"argv": ["--model", "/m"]}, out) == 75
     assert _result(out)["status"] == "handed_over"
     ran.code = 0
-    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 0
+    assert kinds.session({"argv": ["--model", "/m"]}, out) == 0
     again = ran.argv[1][ran.argv[1].index("run") :]
     assert again[:3] == ["run", "--resume", str(tmp_path / "MB-session")] and "--model" not in again
     args = build_parser().parse_args(again)
@@ -366,35 +369,35 @@ def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_seco
     assert _result(out)["session_dir"] == str(tmp_path / "MB-session") and _result(out)["status"] == "deadline"
 
 
-def test_a_recorded_session_is_resumed_even_when_its_directory_is_not_visible(tmp_path):
+def test_a_recorded_session_is_resumed_even_when_its_directory_is_not_visible(tmp_path, use_command):
     recorded = tmp_path / "unavailable"
     (tmp_path / kinds.LAUNCH_INFO).write_text(json.dumps({"session_dir": str(recorded)}))
-    ran = _Recorded(1)
+    ran = use_command(_Recorded(1))
 
-    assert kinds.session({"argv": ["--model", "/m"]}, tmp_path, run=ran) == 1
+    assert kinds.session({"argv": ["--model", "/m"]}, tmp_path) == 1
     assert ran.argv[ran.argv.index("run") + 1 : -2] == ["--resume", str(recorded)]
     assert _result(tmp_path)["session_dir"] == str(recorded)
 
 
 @pytest.mark.parametrize("record", ["{", "{}"])
-def test_a_broken_launch_record_never_starts_another_session(tmp_path, record):
+def test_a_broken_launch_record_never_starts_another_session(tmp_path, record, use_command):
     (tmp_path / kinds.LAUNCH_INFO).write_text(record)
-    ran = _Recorded(0)
+    ran = use_command(_Recorded(0))
     with pytest.raises(SystemExit, match=kinds.LAUNCH_INFO):
-        kinds.session({"argv": ["--model", "/m"]}, tmp_path, run=ran)
+        kinds.session({"argv": ["--model", "/m"]}, tmp_path)
     assert not ran.argv
 
 
-def test_a_session_step_launched_again_gives_the_switches_that_hold_for_one_run_again(tmp_path):
+def test_a_session_step_launched_again_gives_the_switches_that_hold_for_one_run_again(tmp_path, use_command):
     """A session keeps none of them: a step that dropped ``--degraded-kb`` at its second launch ran the rest of its
     session with the Recipe KB of its environment."""
     switches = ["--degraded-kb", "--apply-gpu-power-settings", "-v"]
     config = {"argv": ["--model", "/m", *switches, "--tp", "2"]}
-    ran, out = _Session(tmp_path, 75), tmp_path / "job"
-    assert kinds.session(config, out, run=ran) == 75
+    ran, out = use_command(_Session(tmp_path, 75)), tmp_path / "job"
+    assert kinds.session(config, out) == 75
     ran.code = 0
 
-    assert kinds.session(config, out, run=ran) == 0
+    assert kinds.session(config, out) == 0
 
     again = ran.argv[1][ran.argv[1].index("run") :]
     assert again[:3] == ["run", "--resume", str(tmp_path / "MB-session")]
@@ -413,20 +416,22 @@ def test_the_switches_a_step_gives_again_are_the_command_s_own_for_one_run():
     assert set_by_them == set(LEG_OPTIONS) - {"launch_info_file"}
 
 
-def test_a_session_that_was_refused_leaves_no_directory(tmp_path):
+def test_a_session_that_was_refused_leaves_no_directory(tmp_path, use_command):
     out = tmp_path / "job"
-    assert kinds.session({"argv": ["--model", "/m"]}, out, run=_Session(tmp_path, 2, starts=False)) == 2
+    use_command(_Session(tmp_path, 2, starts=False))
+    assert kinds.session({"argv": ["--model", "/m"]}, out) == 2
     result = _result(out)
     assert result["session_dir"] is None and result["status"] == "no report" and result["final"] is None
 
 
 @pytest.mark.parametrize("argv", [["--resume", "/s"], ["--resu=/s"], ["--launch-info-file=/x"], ["--launch-i", "/x"]])
-def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, argv):
+def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, argv, use_command):
+    use_command(_Recorded(0))
     with pytest.raises(SystemExit, match="the step gives it"):
-        kinds.session({"argv": argv}, tmp_path / "job", run=_Recorded(0))
+        kinds.session({"argv": argv}, tmp_path / "job")
 
 
-def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path):
+def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path, use_command):
     """The command's parser takes a long name cut short, and a step gives a switch again only by its name: a config
     that said ``--degraded`` would run its first leg with no Recipe KB and every later one with the environment's.
     So the step refuses it before any session exists, and ``-v`` given more than once in one word with it."""
@@ -442,22 +447,22 @@ def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path):
             taken.append(word)
     assert {"--degraded", "--apply-gpu", "--verb"} <= set(taken)
 
-    ran = _Session(tmp_path, 0)
+    ran = use_command(_Session(tmp_path, 0))
     for word in (*taken, "-vv", "-vvv"):
         with pytest.raises(SystemExit, match=f"in full, not as {word}:"):
-            kinds.session({"argv": ["--model", "/m", word]}, tmp_path / "job", run=ran)
+            kinds.session({"argv": ["--model", "/m", word]}, tmp_path / "job")
     assert not ran.argv, "no command was run for a config the step refused"
     # A full name, another option, a negative number and the end of the options are none of them.
     full = ["--model", "/m", "-v", "--verbose", "--degraded-kb", "--apply-gpu-power-settings", "--tp", "-1", "--"]
-    assert kinds.session({"argv": full}, tmp_path / "full", run=ran) == 0
+    assert kinds.session({"argv": full}, tmp_path / "full") == 0
     assert ran.argv[0][ran.argv[0].index("run") + 1 : -2] == full
 
 
-def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp_path):
+def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp_path, use_command):
     session_dir = tmp_path / "MB-session"
     (session_dir / layout.REPORTS_DIR).mkdir(parents=True)
-    ran, out = _Recorded(0), tmp_path / "job"
-    assert kinds.sweep({"session_dir": str(session_dir), "concs": [16, 8]}, out, run=ran) == 0
+    ran, out = use_command(_Recorded(0)), tmp_path / "job"
+    assert kinds.sweep({"session_dir": str(session_dir), "concs": [16, 8]}, out) == 0
     words = ran.argv[ran.argv.index("conc-sweep") :]
     assert words == ["conc-sweep", str(session_dir), "--conc-sweep-concs", "16,8"]
     args = build_parser().parse_args(words)
@@ -468,13 +473,14 @@ def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp
     needed.mkdir()
     (needed / "result.json").write_text(json.dumps({"session_dir": str(session_dir)}), encoding="utf-8")
     (session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE).write_text("{}", encoding="utf-8")
-    assert kinds.sweep({"_needs": str(needed)}, tmp_path / "other", run=ran) == 0
+    assert kinds.sweep({"_needs": str(needed)}, tmp_path / "other") == 0
     result = _result(tmp_path / "other")
     assert result["session_dir"] == str(session_dir)
     assert result["summary"] == str(session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE)
     with pytest.raises(SystemExit, match="session"):
-        kinds.sweep({}, tmp_path / "none", run=ran)
-    assert kinds.sweep({"session_dir": str(session_dir)}, tmp_path / "failed", run=_Recorded(1)) == 1
+        kinds.sweep({}, tmp_path / "none")
+    use_command(_Recorded(1))
+    assert kinds.sweep({"session_dir": str(session_dir)}, tmp_path / "failed") == 1
     assert _result(tmp_path / "failed")["status"] == "not swept"
 
 
@@ -484,7 +490,7 @@ def _session_flow(tmp_path: Path) -> steps.Flow:
         "workdir": "run",
         "nodes": ["here"],
         "launch": "{command}",
-        "job": "hyperloom.workflow.kinds",
+        "job": kinds.__name__,
         "keep": ["status", "session_dir"],
         "steps": [
             {"id": "session", "kind": "session", "config": {"argv": ["--model", "/m"]}},
@@ -496,9 +502,9 @@ def _session_flow(tmp_path: Path) -> steps.Flow:
     return steps.load(path, fixed)
 
 
-def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, monkeypatch):
+def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, use_command):
     commands = _Commands(**{"run": _Session(tmp_path, 0), "conc-sweep": _Recorded(0)})
-    monkeypatch.setattr(kinds, "run_command", commands)
+    use_command(commands)
     flow = _session_flow(tmp_path)
     assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
@@ -507,9 +513,9 @@ def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, monk
     assert booked["sweep"]["session_dir"] == booked["session"]["session_dir"] == str(tmp_path / "MB-session")
 
 
-def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, monkeypatch):
+def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, use_command):
     commands = _Commands(**{"run": _Session(tmp_path, 1), "conc-sweep": _Recorded(0)})
-    monkeypatch.setattr(kinds, "run_command", commands)
+    use_command(commands)
     flow = _session_flow(tmp_path)
     assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
@@ -519,15 +525,15 @@ def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, monkeypatch):
 class _HandsOver(_Session):
     """A session that hands itself over at its first launch, and runs its course once it is carried on."""
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.code = 0 if self.argv else steps.HANDED_OVER
-        return super().__call__(argv, stdout=stdout, environ=environ)
+        return super().__call__(argv, stdout=stdout)
 
 
-def test_in_a_flow_a_session_that_handed_itself_over_is_carried_on_and_then_swept(tmp_path, monkeypatch):
+def test_in_a_flow_a_session_that_handed_itself_over_is_carried_on_and_then_swept(tmp_path, use_command):
     session = _HandsOver(tmp_path, 0)
     commands = _Commands(**{"run": session, "conc-sweep": _Recorded(0)})
-    monkeypatch.setattr(kinds, "run_command", commands)
+    use_command(commands)
     flow = _session_flow(tmp_path)
     # A run ends where the session hands itself over, with 75, and the step that needs it has not run.
     assert driver.run(flow, 0.02, spawn_fn=inline) == steps.HANDED_OVER and commands.ran == ["run"]

@@ -10,9 +10,20 @@ calls (a session, a sweep) needs the step in its own process, where its stand-in
 from __future__ import annotations
 
 import shlex
+import types
 from pathlib import Path
 
-from hyperloom.workflow import fixed, steps
+from hyperloom.cli.workflow import fixed
+from hyperloom.workflow import awaited, planner, steps
+
+
+def awaited_steps() -> types.ModuleType:
+    """The planner of fixed steps, whose jobs the caller awaits."""
+    module = types.ModuleType("fixed_steps_awaited")
+    for name in (*planner.REQUIRED, "ENDED", "FAILED"):
+        setattr(module, name, getattr(fixed, name))
+    module.command_of = lambda spec, state, job: awaited.command(job["kind"], fixed.job_dir(spec, job))
+    return module
 
 
 class _Ran:

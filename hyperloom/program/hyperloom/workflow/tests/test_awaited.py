@@ -14,21 +14,13 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
-import types
 from pathlib import Path
 
 import pytest
 
-from hyperloom.workflow import awaited, driver, fixed, planner, steps
-
-
-def _planner() -> types.ModuleType:
-    """The planner of fixed steps, whose jobs the caller awaits."""
-    module = types.ModuleType("fixed_steps_awaited")
-    for name in (*planner.REQUIRED, "ENDED", "FAILED"):
-        setattr(module, name, getattr(fixed, name))
-    module.command_of = lambda spec, state, job: awaited.command(job["kind"], fixed.job_dir(spec, job))
-    return module
+from hyperloom.cli.workflow import fixed
+from hyperloom.workflow import awaited, driver, steps
+from hyperloom.workflow.tests.inline import awaited_steps
 
 
 def _flow(tmp_path: Path, kinds: list[str], **over) -> steps.Flow:
@@ -42,7 +34,7 @@ def _flow(tmp_path: Path, kinds: list[str], **over) -> steps.Flow:
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "flow.json"
     path.write_text(json.dumps(spec))
-    return steps.load(path, _planner())
+    return steps.load(path, awaited_steps())
 
 
 async def _drive(flow: steps.Flow, jobs: awaited.Awaited) -> int:

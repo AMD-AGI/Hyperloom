@@ -47,7 +47,8 @@ import sys
 from collections.abc import Sequence
 from threading import TIMEOUT_MAX
 
-from hyperloom.workflow import fixed, steps
+from hyperloom.cli.workflow import fixed
+from hyperloom.workflow import steps
 
 _PLANNER = "--planner"
 
@@ -59,15 +60,11 @@ def _poll_seconds(word: str) -> float:
     return seconds
 
 
-def _planned(args: argparse.Namespace) -> steps.Flow:
-    return steps.load(args.flow, args.planner or fixed.MODULE)
-
-
 def _run(args: argparse.Namespace) -> int:
     """Drive the flow to its end, or to where it stops; the exit code is the flow's (the module's own page)."""
     from hyperloom.workflow import driver
 
-    flow = _planned(args)
+    flow = steps.load(args.flow, args.planner)
     code = driver.run(flow, args.poll)
     if code:  # the runner stopped on the way, and said why
         return code
@@ -81,21 +78,22 @@ def _passed_on(args: argparse.Namespace) -> int:
     """``status`` is the runner's own command, with the planner of fixed steps unless one is named."""
     from hyperloom.workflow import __main__ as runner
 
-    words = [args.command, args.flow, *args.rest]
-    return runner.main([*words, _PLANNER, args.planner or fixed.MODULE])
+    return runner.main([args.command, args.flow, *args.rest, _PLANNER, args.planner])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hyperloom workflow", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run the flow's steps in their order; start it again to carry it on.")
-    run.add_argument("--poll", type=_poll_seconds, default=steps.POLL_S, help="seconds between checks on a running step")
+    run.add_argument(
+        "--poll", type=_poll_seconds, default=steps.POLL_S, help="seconds between checks on a running step"
+    )
     run.set_defaults(handler=_run)
     said = "How far the flow is, and what runs now. The runner's own options follow the flow."
     commands.add_parser("status", help=said).set_defaults(handler=_passed_on)
     for one in commands.choices.values():
         one.add_argument("flow", help="the flow, a JSON file")
-        one.add_argument(_PLANNER, default=None, help="another planner than the one of fixed steps")
+        one.add_argument(_PLANNER, default=fixed.MODULE, help="another planner than the one of fixed steps")
     # What this command does not know goes to the runner's own command, in its order: the planner is taken out
     # wherever it stands, before the flow or after it.
     args, rest = parser.parse_known_args(argv)

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom workflow`` (``hyperloom/workflow/command.py``): a flow of fixed steps run from one command, whose
+"""``hyperloom workflow`` (``hyperloom/cli/workflow/command.py``): a flow of fixed steps run from one command, whose
 exit code is the flow's own; the planner a user need not name; and the runner's own ``status``.
 
 The steps' job is a toy (``toy_job.py``), so these tests hold the command alone; the jobs that are Hyperloom
@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.cli.workflow import command, fixed, kinds
 from hyperloom.scheduling import session_flow
 from hyperloom.workflow import __main__ as runner
-from hyperloom.workflow import command, driver, fixed, kinds, steps
+from hyperloom.workflow import driver, steps
 from hyperloom.workflow.tests.inline import inline
 
 JOB = "hyperloom.workflow.tests.toy_job"
@@ -130,18 +131,17 @@ def test_a_flow_that_names_no_job_runs_the_jobs_that_are_hyperloom_commands(tmp_
     assert fixed.DEFAULT_JOB == kinds.__name__
     ran: list[str] = []
 
-    def stand_in(config, out, **_):
+    def stand_in(config, out):
         ran.append(config["say"])
         return 0
 
+    monkeypatch.setattr(steps, "spawn", inline)
     monkeypatch.setitem(kinds.KINDS, "session", stand_in)
     spec = {"workdir": "run", "nodes": ["here"], "launch": "{command}"}
     spec["steps"] = [{"id": "one", "kind": "session", "config": {"say": "ran"}}]
     path = tmp_path / "flow.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
-    flow = command._planned(command.argparse.Namespace(flow=str(path), planner=None))
-    assert flow.planner is fixed and flow.spec["job"] == kinds.__name__
-    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
+    assert command.main(["run", str(path), "--poll", "0"]) == 0
     assert ran == ["ran"]
 
 

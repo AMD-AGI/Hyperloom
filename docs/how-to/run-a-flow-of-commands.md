@@ -43,14 +43,13 @@ session:
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
 | `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
 | `handover` | `"stop"` (the default) ends the run with 75 when a step hands itself over; `"again"` relaunches the step in the same run |
-| `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.workflow.kinds` when not named: the four kinds below |
+| `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.cli.workflow.kinds` when not named: the four kinds below |
 
 - **Step IDs and node names** are non-empty strings without `/`, a null character or surrounding whitespace.
   Use `"2"`, not `2`, for a numeric label. `needs` must match an earlier ID exactly.
-- **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that one
-  did not end with 0: it ends with that step's exit code, and its result says `not_run`. When the needed step
-  handed itself over and has not ended, the step ends with 1, not with that step's 75. A step that needs none
-  runs whatever the steps before it did.
+- **The order:** the steps run one after the other. A step that `needs` an earlier one waits for it to end.
+  If the earlier step failed, the dependent step skips its command, inherits the failure code recorded by
+  the runner and leaves `not_run` in its result. A step that needs none runs whatever the steps before it did.
 - **A flow can be written before any step has run:** a step finds what the one before it left at a path the flow
   file names, or in the folder of the step it needs.
 - **The flow above is a file of the repository,** with two more: `examples/workflow-defs/` of a checkout. Copy one
@@ -147,6 +146,7 @@ the step's command and `{node}` for the node's name; `launch_by_node` gives one 
   name.
 - **Elsewhere:** a line such as `"ssh {node} {command}"`, or a queue's client. The step's command is one simple
   command, `bash` and a script in the step's folder (`step.sh`), so the whole step runs where the line takes it.
+  Leave `{command}` unquoted. When the launch program is `ssh`, the planner quotes the path for both shells.
   The script runs the step by the Python that runs `hyperloom workflow run`, at that Python's path, so the place
   a line reaches needs `bash`, the same installation at the same path, and the flow's `workdir` and every path
   the configs name on storage both places see.
@@ -198,8 +198,8 @@ where `<n>` counts the steps from 0:
 | `config.json` | The step's config as it was handed over; for a step that `needs` another, also that step's folder (`_needs`) |
 | `step.sh` | What the step's command runs: the step's job, with its output to `job.log` and its exit code to `rc` |
 | `job.log` | What the step's command printed |
-| `rc` | The step's exit code, written when it ended |
-| `result.json` | What the step left |
+| `rc` | The exit code left by the job. Use `status` for the runner's decision: a timeout is 124 even if the job handled the stop and wrote a different code |
+| `result.json` | What the step left. A key named `rc` cannot override the recorded exit code, even when listed in `keep` |
 | `launch.json` | For a session step: the launch record of `hyperloom run`, which names the session's directory |
 
 ## Carry a flow on
@@ -217,7 +217,8 @@ every step's record:
   `echo 75 > <workdir>/run/s<n>-<id>/rc`. `run` then takes the step as one that handed itself over: it ends with
   75, and `hyperloom workflow run FLOW` once more launches the step again; a session step goes on with the session
   it began. Any other number books the step as ended with that exit code.
-- **A session step launched again continues its session** (`hyperloom run --resume`) and starts no second one.
+- **A session step launched again continues the session in `launch.json`** (`hyperloom run --resume`).
+  A missing session directory or an unreadable record fails the step instead of starting a second session.
   The session keeps its own settings; the step gives again the three switches of its `argv` that hold for one run
   of the command and that no session keeps: `--degraded-kb`, `--apply-gpu-power-settings` and `-v`. Write each in
   full: the command would take `--degraded`, but the step could not give it again, so it refuses a switch cut

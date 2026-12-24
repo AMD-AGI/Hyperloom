@@ -19,7 +19,10 @@ import pytest
 
 from hyperloom.agents.quantization import cli as quantization_cli
 from hyperloom.cli.options import RUN_REQUIRED, build_parser
-from hyperloom.workflow import command, fixed, kinds, steps
+from hyperloom.cli.workflow import NEEDS, RESULT, command, fixed, kinds
+from hyperloom.enablement.bringup.launch import HANDOVER_DIR
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
+from hyperloom.workflow import steps
 from hyperloom_common.checkout import checkout_of
 
 _TREE = checkout_of(Path(__file__).resolve().parents[2])
@@ -45,7 +48,7 @@ class _Noted:
     def __init__(self) -> None:
         self.argv: list[str] = []
 
-    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+    def __call__(self, argv, *, stdout=None) -> int:
         self.argv = list(argv)
         return 0
 
@@ -88,19 +91,20 @@ def test_a_file_is_a_flow_of_hyperloom_commands_that_the_command_loads(name):
 
 
 @pytest.mark.parametrize("name", FILES)
-def test_each_step_s_config_is_one_its_kind_takes_and_its_line_one_the_command_parses(name, tmp_path):
+def test_each_step_s_config_is_one_its_kind_takes_and_its_line_one_the_command_parses(name, tmp_path, monkeypatch):
     """A kind refuses a config when its step runs, hours into a flow. Here each step is handed to its kind, with a
     stand-in for the command, and the line the kind built to the command's own parser."""
     session_dir = tmp_path / "MB-session"
     for number, step in enumerate(_document(name)["steps"]):
         ran, config = _Noted(), dict(step["config"])
+        monkeypatch.setattr(kinds, "run_command", ran)
         if "needs" in step:  # as the planner hands it: the folder of the step it needs, with what that one left
             needed = tmp_path / f"needed-{number}"
             needed.mkdir()
-            (needed / fixed.RESULT).write_text(json.dumps({kinds.SESSION_DIR: str(session_dir)}), encoding=_UTF8)
-            config[kinds.NEEDS] = str(needed)
+            (needed / RESULT).write_text(json.dumps({kinds.SESSION_DIR: str(session_dir)}), encoding=_UTF8)
+            config[NEEDS] = str(needed)
         try:
-            kinds.KINDS[step["kind"]](config, tmp_path / f"s{number}", run=ran)
+            kinds.KINDS[step["kind"]](config, tmp_path / f"s{number}")
             args = _parsed(step["kind"], ran.argv)
         except SystemExit as refused:  # the kind's own words, or the parser's exit on a line it does not take
             pytest.fail(f"{name}, step {step['id']}: refused ({refused.code})")
@@ -120,7 +124,7 @@ def test_a_step_is_handed_what_the_step_it_needs_leaves(name):
         before = by_id[step["needs"]]
         handed = (before["kind"], step["kind"])
         if handed == ("enablement", "session"):
-            left = "/".join([before["config"]["enablement_out"], kinds.HANDOVER_DIR, kinds.BASE_LAUNCH_FILE])
+            left = "/".join([before["config"]["enablement_out"], HANDOVER_DIR, BASE_LAUNCH_FILE])
             assert _given(step, "--reference-script") == left
         elif handed == ("quantize", "session"):
             assert _given(step, "--model") == before["config"]["model_link"]

@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from hyperloom.workflow import fixed
+from hyperloom.cli.workflow import fixed
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, SHARED_FILE_MODE
 from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 

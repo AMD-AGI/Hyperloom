@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import json
 import stat
-import types
 from pathlib import Path
 
 import pytest
 
-from hyperloom.workflow import awaited, driver, fixed, planner, steps
+from hyperloom.cli.workflow import fixed
+from hyperloom.workflow import awaited, driver, steps
+from hyperloom.workflow.tests.inline import awaited_steps
 from hyperloom.workflow.tests.shared_record import (
     not_a_plain_create_s,
     not_the_groups,
@@ -29,15 +30,6 @@ from hyperloom.workflow.tests.shared_record import (
 
 JOB = "hyperloom.workflow.tests.toy_job"
 POLL = 0.02
-
-
-def _awaited_steps() -> types.ModuleType:
-    """The planner of fixed steps, whose jobs the caller awaits."""
-    module = types.ModuleType("fixed_steps_awaited")
-    for name in (*planner.REQUIRED, "ENDED", "FAILED"):
-        setattr(module, name, getattr(fixed, name))
-    module.command_of = lambda spec, state, job: awaited.command(job["kind"], fixed.job_dir(spec, job))
-    return module
 
 
 def _spec(directory: Path, listed: list[dict], **over) -> Path:
@@ -73,7 +65,7 @@ async def _await_each(flow: steps.Flow, fails: str = "") -> int:
 
 async def test_the_record_of_jobs_the_caller_awaits_is_the_group_s_with_its_lock_and_a_failed_job_s_error(tmp_path):
     with on_shared_storage(tmp_path) as shared:
-        flow = steps.load(_spec(shared, [_step("first"), _step("second")]), _awaited_steps())
+        flow = steps.load(_spec(shared, [_step("first"), _step("second")]), awaited_steps())
         with pytest.raises(RuntimeError, match="second was cut"):
             await _await_each(flow, fails="second")
 
@@ -103,7 +95,7 @@ async def test_outside_shared_storage_a_record_is_what_the_umask_leaves_it_as_a_
     """Nothing is opened to the group there, and nothing is closed either: a step that a launch line runs as
     another account reads its config as it could before."""
     with on_storage_of_its_own(tmp_path) as own:
-        flow = steps.load(_spec(own, [_step("first"), _step("second")]), _awaited_steps())
+        flow = steps.load(_spec(own, [_step("first"), _step("second")]), awaited_steps())
 
         assert await _await_each(flow) == 0
         assert steps.lock_file(flow).is_file()

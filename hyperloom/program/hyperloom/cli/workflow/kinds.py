@@ -4,14 +4,14 @@
 """The jobs of a flow that are Hyperloom commands: an enablement or a quantization before a session, the session,
 and its sweep.
 
-A flow of fixed steps names this module as its job (``"job": "hyperloom.workflow.kinds"``, ``fixed.py``), and a
+A flow of fixed steps names this module as its job (``"job": "hyperloom.cli.workflow.kinds"``, ``fixed.py``), and a
 step's ``kind`` is ``enablement``, ``quantize``, ``session`` or ``sweep``. Each is one Hyperloom command, run as
 that command and not imported, so a step is what a person would type:
 
-    python -m hyperloom.workflow.kinds enablement --config C --out DIR
-    python -m hyperloom.workflow.kinds quantize   --config C --out DIR
-    python -m hyperloom.workflow.kinds session    --config C --out DIR
-    python -m hyperloom.workflow.kinds sweep      --config C --out DIR
+    python -m hyperloom.cli.workflow.kinds enablement --config C --out DIR
+    python -m hyperloom.cli.workflow.kinds quantize   --config C --out DIR
+    python -m hyperloom.cli.workflow.kinds session    --config C --out DIR
+    python -m hyperloom.cli.workflow.kinds sweep      --config C --out DIR
 
 The job leaves ``result.json`` in its folder ``DIR`` and ends with the command's own exit code. The step that
 follows reads what it needs from a path the config named, or from the folder of the step it ``needs``, so a flow
@@ -79,23 +79,25 @@ It leaves ``session_dir``, ``status`` and the sweep's summary file when the sess
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from hyperloom.workflow.fixed import RESULT, UTF8
-from hyperloom_common.jsonio import read_json_strict
+from hyperloom.cli.options import LEG_OPTIONS
+from hyperloom.cli.workflow import NEEDS, RESULT, read_artifact
+from hyperloom.enablement.bringup.launch import HANDOVER_DIR
+from hyperloom.enablement.handover import VERDICT_FILE
+from hyperloom.enablement.rebuild import REBUILD_FILE
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
+from hyperloom.scheduling.conc_sweep.report import SUMMARY_FILE
+from hyperloom.session.layout import REPORT_FILE, REPORTS_DIR
+from hyperloom.workflow.steps import UTF8, make_dirs, write
+from hyperloom_common.jsonio import extract_last_json_with_key, read_json_strict
 
-#: What an enablement hands over, relative to its ``--out``: the folder, the base launch record, the verdict and the
-#: rebuild script. The command's own names; a test holds these to them.
-HANDOVER_DIR = "handover"
-BASE_LAUNCH_FILE = "base_launch.json"
-VERDICT_FILE = "verdict.json"
-REBUILD_FILE = "rebuild.sh"
 #: The statuses of a quantization that wrote a model.
 WROTE_A_MODEL = ("success", "partial")
 EXIT_FAILED = 1
@@ -103,26 +105,14 @@ EXIT_FAILED = 1
 ENABLED = "enabled"
 NOT_ENABLED = "not enabled"
 _WITHOUT_VERDICT = {2: "refused", 3: "busy"}
-#: Where a session keeps how it ended and what its sweep found, relative to its directory. The session's own
-#: names; a test holds these to them.
-REPORTS_DIR = "MB-reports"
-REPORT_FILE = "MB-report.json"
-SWEEP_SUMMARY_FILE = "conc_sweep_summary.json"
 #: In a session step's folder: the launch record `hyperloom run` writes, which names the session.
 LAUNCH_INFO = "launch.json"
-#: The switches of `hyperloom run` that hold for one run of the command and that a session does not keep: a step
-#: that carries its session on gives each again as its config gave it. The command's own names; a test holds them
-#: to its parser.
-PER_RUN_SWITCHES = ("--degraded-kb", "--apply-gpu-power-settings", "-v", "--verbose")
+# The step supplies the launch record itself. All other per-leg options are switches.
+PER_RUN_SWITCHES = ("-v", *(f"--{name.replace('_', '-')}" for name in LEG_OPTIONS if name != "launch_info_file"))
 #: The key of a session's directory, in a launch record, in a config and in a result.
 SESSION_DIR = "session_dir"
-#: The key of the folder of the step a step needs, as the planner of fixed steps hands it in a config.
-NEEDS = "_needs"
 EXIT_CODE = "exit_code"
 STATUS = "status"
-
-#: Runs a command and returns its exit code; with ``stdout`` given, the command's output goes to that file.
-Run = Callable[..., int]
 
 
 def _command(*words: str) -> list[str]:
@@ -130,37 +120,10 @@ def _command(*words: str) -> list[str]:
     return [sys.executable, "-m", "hyperloom", *words]
 
 
-def run_command(argv: Sequence[str], *, stdout: Path | None = None, environ: Mapping[str, str] | None = None) -> int:
+def run_command(argv: Sequence[str], *, stdout: Path | None = None) -> int:
     """Run ``argv`` to its end. Its errors go to this job's own, which the flow keeps as the job's log."""
-    env = None if environ is None else dict(environ)
-    if stdout is None:
-        return subprocess.run(list(argv), check=False, env=env).returncode
-    with stdout.open("wb") as kept:
-        return subprocess.run(list(argv), check=False, env=env, stdout=kept).returncode
-
-
-def _read(path: Path) -> dict[str, Any]:
-    document = json.loads(Path(path).read_text(encoding=UTF8))
-    if not isinstance(document, dict):
-        raise SystemExit(f"{path}: a job's config is a JSON object")
-    return document
-
-
-def _write(path: Path, document: dict[str, Any]) -> None:
-    """Whole or not at all: a job's files are read once the job has ended, and never half-written."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(document, indent=1) + "\n", encoding=UTF8)
-    os.replace(tmp, path)
-
-
-def _document(path: Path) -> dict[str, Any] | None:
-    """The JSON object in ``path``; ``None`` when it is not there or is not one."""
-    try:
-        document = json.loads(path.read_text(encoding=UTF8))
-    except (OSError, ValueError):
-        return None
-    return document if isinstance(document, dict) else None
+    with stdout.open("wb") if stdout is not None else nullcontext() as output:
+        return subprocess.run(argv, check=False, stdout=output).returncode
 
 
 def _why_not(code: int, verdict: dict[str, Any] | None) -> str:
@@ -177,21 +140,19 @@ def _gives(argv: list[str], option: str) -> bool:
     return any(len(name) > 2 and option.startswith(name) for name in names)
 
 
-def enablement(
-    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
-) -> int:
+def enablement(config: dict[str, Any], out: Path) -> int:
     """Run the config's enablement; leave its verdict and, when the combo is enabled, what a session starts from."""
     argv = [str(word) for word in config.get("argv") or []]
     if _gives(argv, "--out"):
         raise SystemExit("an enablement's config names its directory as `enablement_out`, not in `argv`")
     given = Path(config["enablement_out"]) if config.get("enablement_out") else out / "enablement"
-    code = (run or run_command)(_command("enablement", *argv, "--out", str(given)), environ=environ)
+    code = run_command(_command("enablement", *argv, "--out", str(given)))
     handover = given / HANDOVER_DIR
-    verdict = _document(handover / VERDICT_FILE)
+    verdict = read_artifact(handover / VERDICT_FILE)
     enabled = bool(verdict and verdict.get("enabled")) and code == 0
     base = handover / BASE_LAUNCH_FILE
     rebuild = handover / REBUILD_FILE
-    _write(
+    write(
         out / RESULT,
         {
             EXIT_CODE: code,
@@ -211,24 +172,6 @@ def enablement(
         print(f"the enablement exited 0 and left no verdict of an enabled combo in {handover}", file=sys.stderr)
         return EXIT_FAILED
     return code
-
-
-def _summary(text: str) -> dict[str, Any]:
-    """The JSON object a quantization answered with: the last one in its output that says how it ended, whatever
-    was printed before it; empty when there is none."""
-    decoder = json.JSONDecoder()
-    found: dict[str, Any] = {}
-    at = text.find("{")
-    while at != -1:
-        try:
-            document, end = decoder.raw_decode(text, at)
-        except ValueError:
-            at = text.find("{", at + 1)
-            continue
-        if isinstance(document, dict) and STATUS in document:
-            found = document
-        at = text.find("{", end)
-    return found
 
 
 def _link(link: Path, target: Path) -> None:
@@ -256,16 +199,14 @@ def _quantize_argv(config: dict[str, Any]) -> list[str]:
     return argv
 
 
-def quantize(
-    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
-) -> int:
+def quantize(config: dict[str, Any], out: Path) -> int:
     """Run the config's quantization; leave how it ended and where the model is."""
     argv = _quantize_argv(config)
     kept = out / "quantize.json"
-    out.mkdir(parents=True, exist_ok=True)
-    code = (run or run_command)(_command("quantize", *argv), stdout=kept, environ=environ)
+    make_dirs(out)
+    code = run_command(_command("quantize", *argv), stdout=kept)
     try:
-        summary = _summary(kept.read_text(encoding=UTF8, errors="replace"))
+        summary = extract_last_json_with_key(kept.read_text(encoding=UTF8, errors="replace"), STATUS) or {}
     except OSError:
         summary = {}
     status = summary.get(STATUS)
@@ -275,7 +216,7 @@ def quantize(
     link = Path(config["model_link"]) if wrote and config.get("model_link") else None
     if link is not None:
         _link(link, Path(model))
-    _write(
+    write(
         out / RESULT,
         {
             EXIT_CODE: code,
@@ -316,7 +257,7 @@ def _begun(out: Path) -> Path | None:
 
 def _ended(code: int, session_dir: Path | None) -> dict[str, Any]:
     """What a step over a session leaves: where the session is and how it ended, by the session's own report."""
-    report = (_document(session_dir / REPORTS_DIR / REPORT_FILE) if session_dir is not None else None) or {}
+    report = (read_artifact(session_dir / REPORTS_DIR / REPORT_FILE) if session_dir is not None else None) or {}
     return {
         EXIT_CODE: code,
         STATUS: str(report.get("stop_reason") or "no report"),
@@ -350,20 +291,17 @@ def _first_launch(given: list[str]) -> list[str]:
     return given
 
 
-def session(
-    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
-) -> int:
+def session(config: dict[str, Any], out: Path) -> int:
     """Run the config's session, or carry on the one an earlier launch of this step began, with the switches of the
     config that hold for one run (:data:`PER_RUN_SWITCHES`); leave where it is and how it ended."""
-    out.mkdir(parents=True, exist_ok=True)
     begun = _begun(out)
     given = [str(word) for word in config.get("argv") or []]
     if begun is not None:
         argv = ["--resume", str(begun), *(word for word in given if word in PER_RUN_SWITCHES)]
     else:
         argv = _first_launch(given)
-    code = (run or run_command)(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)), environ=environ)
-    _write(out / RESULT, _ended(code, begun or _begun(out)))
+    code = run_command(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)))
+    write(out / RESULT, _ended(code, begun or _begun(out)))
     return code
 
 
@@ -371,23 +309,21 @@ def _session_of(config: dict[str, Any]) -> Path:
     """The session a step reads: the one its config names, else the one the step it needs left."""
     named = config.get(SESSION_DIR)
     if not named and config.get(NEEDS):
-        named = (_document(Path(str(config[NEEDS])) / RESULT) or {}).get(SESSION_DIR)
+        named = (read_artifact(Path(str(config[NEEDS])) / RESULT) or {}).get(SESSION_DIR)
     if not named:
         raise SystemExit("a sweep's config names its session (`session_dir`), or the step needs the one that ran it")
     return Path(str(named))
 
 
-def sweep(
-    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
-) -> int:
+def sweep(config: dict[str, Any], out: Path) -> int:
     """Sweep the config's closed session over concurrencies; leave how the sweep ended and where its summary is."""
     session_dir = _session_of(config)
     argv = [str(session_dir)]
     if config.get("concs"):
         argv += ["--conc-sweep-concs", ",".join(str(int(conc)) for conc in config["concs"])]
-    code = (run or run_command)(_command("conc-sweep", *argv), environ=environ)
-    summary = session_dir / REPORTS_DIR / SWEEP_SUMMARY_FILE
-    _write(
+    code = run_command(_command("conc-sweep", *argv))
+    summary = session_dir / REPORTS_DIR / SUMMARY_FILE
+    write(
         out / RESULT,
         {
             EXIT_CODE: code,
@@ -399,7 +335,7 @@ def sweep(
     return code
 
 
-KINDS: dict[str, Callable[..., int]] = {
+KINDS: dict[str, Callable[[dict[str, Any], Path], int]] = {
     "enablement": enablement,
     "quantize": quantize,
     "session": session,
@@ -408,16 +344,18 @@ KINDS: dict[str, Callable[..., int]] = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m hyperloom.workflow.kinds", description=__doc__.split("\n\n")[0])
-    commands = parser.add_subparsers(dest="kind", required=True)
-    for kind in KINDS:
-        one = commands.add_parser(kind)
-        one.add_argument("--config", required=True, help="the job's config, a JSON file")
-        one.add_argument("--out", required=True, help="the job's folder")
+    parser = argparse.ArgumentParser(
+        prog="python -m hyperloom.cli.workflow.kinds", description=__doc__.split("\n\n")[0]
+    )
+    parser.add_argument("kind", choices=KINDS)
+    parser.add_argument("--config", type=Path, required=True, help="the job's config, a JSON file")
+    parser.add_argument("--out", type=Path, required=True, help="the job's folder")
     args = parser.parse_args(argv)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    return KINDS[args.kind](_read(Path(args.config)), out)
+    try:
+        config = read_json_strict(args.config, require_dict=True)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{args.config}: cannot read the job's config: {exc}") from exc
+    return KINDS[args.kind](config, args.out)
 
 
 if __name__ == "__main__":
