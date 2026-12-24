@@ -825,8 +825,7 @@ esac
   toolbox's queue, so a step starts only when it and every step started before it would have ended by then, on as many
   tests at once as the toolbox runs. With steps left FINAL has chosen nothing, records which are left, and the session
   is handed over; a step that overruns its price is cut at that moment. CLOSE runs inside the grace, and the process
-  exits 75. A time already past is not refused: a leg that has EXPLORE to run hands over at once, where the session has
-  its baseline (for a first leg, see below).
+  exits 75, and nothing of the session runs past the time the leg was told.
 - **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
   process no longer mean an ended session when the status is `handed_over`. Its search tree is not archived yet: each
@@ -857,9 +856,13 @@ esac
     not swept alone. Its resume goes on with a round of its own in the time the session has left, and the sweep is
     then that round's. A session a `final-only` left handed over with nothing chosen is not swept alone either: its
     resume explores again.
-  - **`--extend-hours`** on a session whose sweep is left goes on with the session instead, when FINAL chose nothing
-    (a session that chose is refused): the sweep that round left is not run, and the round it then runs ends with a
-    sweep of its own.
+  - **A session whose FINAL chose nothing** is swept too, its root alone. With that sweep left, a plain `run --resume`
+    runs the sweep and explores nothing. `--extend-hours` goes on with the session instead: the sweep that round left
+    is not run, and the round it then runs ends with a sweep of its own. A session started with `--max-hours 0` does
+    not take that option: let the sweep end first, with `run --resume` or `hyperloom conc-sweep DIR`, and the
+    `run --resume` after it explores again. With `--extend-hours` a session that chose is refused.
+  - **`hyperloom conc-sweep DIR`** over a session whose sweep is left runs that sweep: once it has settled, a
+    `run --resume` of a session that chose is refused.
 - **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
   before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
   `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
@@ -898,6 +901,10 @@ esac
   with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline to resume from; start a
   new session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has
   nothing to validate`.
+- **A leg must have more time than its start and CLOSE take.** In a leg told a time already past, or one no longer than
+  the CLOSE grace, no phase runs, and the next leg like it would run none either. It exits 1 and not 75, with
+  `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` says how many minutes a leg
+  needs. `run --resume` in a longer leg goes on with the session.
 - **A leg of FINAL alone must be long enough for one step of it.** A leg that has nothing but FINAL to run, a
   `final-only` or a resume of a session whose EXPLORE had ended, and in which no step that runs a test ended with an
   answer, does not hand over: the next leg of its length would end the same way. The command exits 1, with
