@@ -67,7 +67,7 @@ def report_document(
         "closed_at": closed_at,
         "stop_reason": report.stop_reason.value,
         "error": report.error,
-        "agent_isolation": None if agent_isolation is None else agent_isolation.to_dict(),
+        "agent_isolation": None if agent_isolation is None else agent_isolation.to_document(),
         "final": encode(report.final),
         "exports": None
         if exports is None
