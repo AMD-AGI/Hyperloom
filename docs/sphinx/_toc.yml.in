@@ -76,6 +76,8 @@ subtrees:
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
     title: Run a session on a framework built from its checkout
+  - file: how-to/mcp-clients.md
+    title: Connect WorkBuddy or CodeBuddy over MCP
 
 - caption: Reference
   entries:

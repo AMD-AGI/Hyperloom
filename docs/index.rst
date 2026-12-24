@@ -30,6 +30,7 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
     * :doc:`Quantize a model with AMD Quark </how-to/quantization-quark>`
     * :doc:`Review the agent map before the agent branches open </how-to/multibranch-review-gate>`
     * :doc:`Run a session on a framework built from its checkout </how-to/framework-from-checkout>`
+    * :doc:`Connect WorkBuddy or CodeBuddy over MCP </how-to/mcp-clients>`
 
   .. grid-item-card:: Reference
 
