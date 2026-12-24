@@ -27,7 +27,8 @@ for another merge to move the head, with a gain the session measured once and ne
 The run that finds it offers it once more on that head, unless what its test said is an answer about its own change.
 Once this run has started a merge test of it, it is offered once per head again. A commit the test only carried, since
 the one it was made for is built on it, does not come back for it: its own merge test may have answered on that head,
-and the test made again carries it again.
+and the test made again carries it again. Nor does one whose tests there the infrastructure ended more than
+:data:`MERGE_INFRA_RETRIES` times over the runs of the session, or each run would spend another on the same node.
 
 An answer the rule gate measured is released at most once: a candidate not stackable on
 :data:`NOT_STACKABLE_ANSWERS` integration heads is not offered again, whatever later merges change. A change that
@@ -251,13 +252,17 @@ class Candidates:
         answer about the candidate's own change (:meth:`_answered_the_change`): a test taken back before it ended, one
         that measured and whose merge was never concluded, or one the infrastructure ended. A merge skipped untested
         is none: a conflict is the same on the same head. A test this run started is none either, so a merge whose
-        regression set did not run clean is not tested again and again on a head that does not move.
+        regression set did not run clean is not tested again and again on a head that does not move. The runs of the
+        session share one limit of :data:`MERGE_INFRA_RETRIES` on a head.
         """
 
         own = await self._own_merges(head, candidate)
         if not own or own[-1].outcome is not MergeOutcome.PENDING or str(own[-1].request_id) in self._started:
             return False
-        return not await self._answered_the_change(candidate, own[-1])
+        if await self._answered_the_change(candidate, own[-1]):
+            return False
+        tests = [merge.request_id for merge in own if merge.request_id is not None]
+        return len([test for test in tests if await self._ended_by_infra(test)]) <= MERGE_INFRA_RETRIES
 
     async def not_answered_on(self, head: str, commits: Sequence[CommittedCommit]) -> list[CommittedCommit]:
         """Those of ``commits``, all offered on ``head``, for which no merge test there was judged not stackable. One
@@ -304,10 +309,13 @@ class Candidates:
         """Tally ``request_id``, a merge test that measured nothing, against each commit it ``carried`` if the
         infrastructure ended it."""
 
-        result = (await self._blackboard.record(request_id)).result
-        if result is not None and result.failure_class is FailureClass.INFRA:
+        if await self._ended_by_infra(request_id):
             for commit in carried:
                 self._infra_ended.setdefault(commit, set()).add(request_id)
+
+    async def _ended_by_infra(self, request_id: str) -> bool:
+        result = (await self._blackboard.record(request_id)).result
+        return result is not None and result.failure_class is FailureClass.INFRA
 
     async def _touched_between(self, before: str, after: str) -> frozenset[str]:
         old, new = await self._recipe(before), await self._recipe(after)

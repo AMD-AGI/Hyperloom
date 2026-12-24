@@ -975,6 +975,25 @@ async def test_a_merge_test_ended_by_the_infrastructure_is_retried_on_the_next_h
     assert len(tried) == MERGE_INFRA_RETRIES + 2
 
 
+async def test_a_merge_test_the_infrastructure_ends_in_every_run_is_retried_on_its_head_up_to_the_cap(
+    tmp_path: Path,
+) -> None:
+    """Each run finds the head where it was and the test of the run before with no answer; past the cap a test on a node
+    that fails every one of them is not asked for once more by every run that follows."""
+
+    bench = await _bench(tmp_path, tags=("c1",))
+    infra_ending = [Fate.INFRA] * (DEFAULT_MAX_INFRA_RETRIES + 1)
+    bench.toolbox.script(lambda test: test.purpose is Purpose.INTEGRATION, infra_ending)
+
+    tried = []
+    for _run in range(MERGE_INFRA_RETRIES + 3):
+        tried.append(await _one(bench))
+        bench.integrator = bench.next_run()
+
+    ended = [report.reason.startswith("the merge test failed") for report in tried if report is not None]
+    assert ended == [True] * (MERGE_INFRA_RETRIES + 1) and tried[-2:] == [None, None]
+
+
 #: ``parent`` and ``child``, one after the other on ``s1``, and ``across``, on a branch of its own, which sets the
 #: variable ``parent`` sets and nothing ``child`` sets.
 PARENT = RecipeDelta(config=ConfigDelta(server_args=f"{TAG_FLAG}parent", envs={"HL_PARENT": "1"}))
