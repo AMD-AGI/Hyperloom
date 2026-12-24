@@ -18,8 +18,8 @@ tests are judged against:
   test is, its confirming retest included: what the judgement records becomes the head's recorded value.
 
 It measures no other commit. A resume opens its branches on the integration head, so no test of the new leg has
-another parent; FINAL reads a candidate whose value another node recorded as it reads the root, for what its
-reproduction measures here.
+another parent; FINAL holds a candidate whose value another node recorded to that value times this node's baseline
+over the other's.
 
 The caller asks :func:`~hyperloom.toolbox.resume_guard.check_local_baseline` whether this is needed and runs it before
 anything is judged. Where the session keeps a record of what its baseline was measured on, the record follows the
@@ -33,7 +33,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from dataclasses import dataclass
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
@@ -53,15 +52,6 @@ BASELINE_MEASURED_AGAIN = "baseline measured again on this node"
 
 class NodeBaselineFailed(RuntimeError):
     """The baseline could not be measured on this node: the session judges nothing here."""
-
-
-@dataclass(frozen=True)
-class NodeBaselineResult:
-    """What was measured again: the root's ``baseline``, and the integration ``head``'s value, ``None`` where the head
-    is the root."""
-
-    baseline: BaselineRecord
-    head: RecordedValue | None = None
 
 
 class NodeBaseline:
@@ -84,8 +74,8 @@ class NodeBaseline:
         self._decisions = decisions
         self._measured_on = measured_on
 
-    async def measure(self, root: str) -> NodeBaselineResult:
-        """Measure ``root`` as a baseline, then the integration head where it is not ``root``; what was recorded.
+    async def measure(self, root: str) -> None:
+        """Measure ``root`` as a baseline, then the integration head where it is not ``root``.
 
         The root comes first: the head is judged with the root's values at hand, and they must be this node's.
 
@@ -106,14 +96,14 @@ class NodeBaseline:
             detail.update(head=head, head_request_ids=list(value.request_ids))
         self._decisions.record(Decision(DecisionKind.PRELUDE, BASELINE_MEASURED_AGAIN, INTEGRATION_BRANCH, detail))
         await self._record_here()
-        return NodeBaselineResult(baseline, value)
 
     async def rounds(self, root: str, at_once: int) -> int:
         """How many tests one after another :meth:`measure` of ``root`` takes where ``at_once`` run at a time: the
-        root's, then one of the integration head where that is not the root. A confirming retest is not in it."""
+        root's, then one of the integration head and the retest that may have to confirm it, where that is not the
+        root."""
 
         tests = math.ceil(await self._gate.baseline_test_count() / max(at_once, 1))
-        return tests + (await self._repo.head(INTEGRATION_BRANCH) != root)
+        return tests + (0 if await self._repo.head(INTEGRATION_BRANCH) == root else 2)
 
     async def _withdraw_record(self) -> None:
         """Before the first test: the record names no node. One that cannot be written would go on naming the node the
@@ -167,4 +157,4 @@ class NodeBaseline:
             await self._tests.withdraw(request_id)
 
 
-__all__ = ["BASELINE_MEASURED_AGAIN", "NodeBaseline", "NodeBaselineFailed", "NodeBaselineResult"]
+__all__ = ["BASELINE_MEASURED_AGAIN", "NodeBaseline", "NodeBaselineFailed"]

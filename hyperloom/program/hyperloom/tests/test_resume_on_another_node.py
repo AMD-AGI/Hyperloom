@@ -37,6 +37,7 @@ from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.rulegate import rules as rulegate_rules
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, GAIN_BELOW_THRESHOLD
 from hyperloom.scheduling import resumption
+from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, BEST_BRANCH_LABEL, CandidateCheck
 from hyperloom.scheduling.final_nodes import session_anchor
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
@@ -288,8 +289,9 @@ async def test_a_resume_on_another_node_measures_its_baseline_there_before_it_ex
     assert resumed.sessions.started, "EXPLORE opened branches"
 
 
-def _slow_on(stage: Stage, node: str) -> type[LeasingToolbox]:
-    """The stage's toolbox on ``node``, each of whose tests takes :data:`ONE_TEST_SECONDS` of the session's clock."""
+def _slow_on(stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS) -> type[LeasingToolbox]:
+    """The stage's toolbox on ``node``, each of whose tests takes :data:`ONE_TEST_SECONDS` of the session's clock, and
+    one of FINAL ``final_seconds``."""
 
     class SlowOnNode(_on(node)):  # type: ignore[misc]
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
@@ -297,7 +299,7 @@ def _slow_on(stage: Stage, node: str) -> type[LeasingToolbox]:
             measure = self.executor.run
 
             async def run(job: Any) -> Any:
-                await stage.time.sleep(ONE_TEST_SECONDS)
+                await stage.time.sleep(final_seconds if job.request.purpose is Purpose.FINAL else ONE_TEST_SECONDS)
                 return await measure(job)
 
             self.executor.run = run  # type: ignore[method-assign]
@@ -305,12 +307,16 @@ def _slow_on(stage: Stage, node: str) -> type[LeasingToolbox]:
     return SlowOnNode
 
 
-async def _leg_on(stage: Stage, node: str, seconds: float | None = None) -> tuple[Stage, Any]:
-    """Resume ``stage``'s session on ``node``, whose tests take their time, in a leg of ``seconds``."""
+async def _leg_on(
+    stage: Stage, node: str, seconds: float | None = None, final_seconds: float = ONE_TEST_SECONDS, tests: bool = False
+) -> tuple[Stage, Any]:
+    """Resume ``stage``'s session on ``node``, whose tests take their time, in a leg of ``seconds``; with ``tests``
+    the specialist of each of its branches asks for one."""
 
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
-    resumed.toolbox_type = _slow_on(resumed, node)
+    resumed.toolbox_type = _slow_on(resumed, node, final_seconds)
+    resumed.scripts = {f"b{number:02d}": (tagged("c1"),) for number in range(30)} if tests else {}
     with pytest.MonkeyPatch.context() as patch:
         if seconds is not None:
             host = functools.partial(SessionHost, hand_off=resumed.time.now() + seconds)
@@ -361,6 +367,48 @@ async def test_a_leg_on_another_node_too_short_for_the_baseline_starts_none_of_i
     back, _handed_over = await _leg_on(short, FIRST, 900.0)
 
     assert _baseline_tests(short, back) == [], "and its own node goes on with no measurement again"
+
+
+async def test_a_leg_that_ends_no_test_but_the_baseline_s_is_not_handed_over_and_a_longer_or_a_settled_one_is(
+    tmp_path: Path,
+) -> None:
+    """The next leg on a node of its own would spend its time on the baseline as this one did, and so on without end."""
+
+    stage = _stage(tmp_path)
+    stage.settings, stage.toolbox_type = replace(SETTINGS, max_hours=12.0), _on(FIRST)
+    stage.steps = _signalling(stage)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    seconds = 2.5 * ONE_TEST_SECONDS + SessionBudget.from_hours(12.0, START).close_grace_seconds
+
+    moved, outcome = await _leg_on(stage, OTHER, seconds)
+
+    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.LEG_TIME_EXHAUSTED, 1), "not 75 for ever"
+    said = re.search(r"no other test ended in it: .* needs more than (\d+) minutes: .* the same NODE_NAME", outcome.error)
+    assert said is not None, outcome.error
+    assert len(_baseline_tests(stage, moved)) == BASELINE_TESTS and _record(stage)["node"] == OTHER
+
+    settled, outcome = await _leg_on(moved, OTHER, seconds)  # no test ends in it either, and none was paid again
+
+    assert (outcome.error, outcome.exit_code) == ("", 75) and _baseline_tests(moved, settled) == []
+
+    longer, outcome = await _leg_on(settled, FIRST, (int(said[1]) + 5) * 60.0, tests=True)
+
+    assert (outcome.error, outcome.exit_code) == ("", 75), "it measured the baseline, and a test of EXPLORE ended"
+    assert len(_baseline_tests(settled, longer)) == BASELINE_TESTS
+
+
+async def test_a_leg_of_final_alone_that_the_baseline_leaves_no_step_says_what_keeps_the_baseline(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.toolbox_type = _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
+
+    moved, outcome = await _leg_on(stage, OTHER, 8 * ONE_TEST_SECONDS + grace, final_seconds=FINAL_TEST_SECONDS)
+
+    assert outcome.exit_code == 1 and len(_baseline_tests(stage, moved)) == BASELINE_TESTS
+    assert "FINAL ended no step" in outcome.error and "the same NODE_NAME" in outcome.error
 
 
 async def test_a_resume_in_another_image_is_refused_before_anything_is_written(

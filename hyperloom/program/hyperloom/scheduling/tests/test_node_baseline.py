@@ -107,14 +107,13 @@ async def test_a_merge_on_another_node_is_judged_on_the_difference_between_the_n
 async def test_the_root_and_the_head_measured_again_are_what_the_next_merge_is_judged_against(tmp_path: Path) -> None:
     bench, head, c2 = await _moved_after_a_merge(tmp_path)
 
-    measured = await _node_baseline(bench).measure(bench.root)
+    await _node_baseline(bench).measure(bench.root)
 
     observer = bench.handle(Role.OBSERVER)
     assert (await observer.baseline()).values[GRADED_OUTPUT] == pytest.approx(BASELINE_VALUE * NODE)
     assert (await observer.recorded_value(bench.root)).values[GRADED_OUTPUT] == pytest.approx(BASELINE_VALUE * NODE)
-    assert measured.baseline == await observer.baseline() and len(measured.baseline.request_ids) == BASELINE_TESTS
-    assert measured.head == await observer.recorded_value(head)
-    assert measured.head is not None and measured.head.values[GRADED_OUTPUT] == pytest.approx(C1 * NODE)
+    assert len((await observer.baseline()).request_ids) == BASELINE_TESTS
+    assert (await observer.recorded_value(head)).values[GRADED_OUTPUT] == pytest.approx(C1 * NODE)
     [again] = [test for test in bench.merge_tests().values() if test.parent_commit == head]
     assert (again.kind, again.branch_id, again.delta) == (TestKind.TEST, INTEGRATION_BRANCH, RecipeDelta())
     assert await bench.repo.head(INTEGRATION_BRANCH) == head, "the head is measured, not moved"
@@ -182,10 +181,12 @@ async def test_a_session_that_merged_nothing_measures_its_root_alone(tmp_path: P
     assert isinstance(bench.toolbox, OnAnotherNode)
     bench.toolbox.reads = NODE
 
-    measured = await _node_baseline(bench).measure(bench.root)
+    assert await _node_baseline(bench).rounds(bench.root, 2) == 2, "three root tests, two at once"
+    await _node_baseline(bench).measure(bench.root)
 
-    assert measured.head is None and not bench.merge_tests()
-    assert measured.baseline.values[GRADED_OUTPUT] == pytest.approx(BASELINE_VALUE * NODE)
+    assert not bench.merge_tests()
+    baseline = await bench.handle(Role.OBSERVER).baseline()
+    assert baseline.values[GRADED_OUTPUT] == pytest.approx(BASELINE_VALUE * NODE)
     [row] = [row for row in bench.logged() if row["reason"] == BASELINE_MEASURED_AGAIN]
     assert "head" not in row["detail"]
 
@@ -276,6 +277,43 @@ async def test_a_baseline_that_fails_on_the_head_leaves_a_record_that_names_no_n
     assert record.node is None and record.written == [None]
 
 
+async def test_a_head_that_reads_higher_here_is_retested_and_the_time_for_that_is_counted(tmp_path: Path) -> None:
+    bench, head, _c2 = await _moved_after_a_merge(tmp_path)
+    assert isinstance(bench.toolbox, OnAnotherNode)
+    bench.toolbox.reads = 1.03
+    before = set(bench.toolbox.requests)
+    node = _node_baseline(bench)
+
+    assert await node.rounds(bench.root, BASELINE_TESTS) == 1 + 2, "the root's at once, then the head's two in turn"
+    await node.measure(bench.root)
+
+    asked = [test for rid, test in bench.toolbox.requests.items() if rid not in before]
+    assert len([test for test in asked if test.parent_commit == head]) == 2
+    assert len([test for test in asked if test.parent_commit == bench.root]) == BASELINE_TESTS
+
+
+async def test_a_head_test_that_dropped_requests_is_no_value_and_the_head_keeps_its_own(tmp_path: Path) -> None:
+    """No merge lands on such a test, so none of the later ones may be held to it either."""
+
+    bench, head, _c2 = await _moved_after_a_merge(tmp_path)
+    measure = bench.toolbox.executor.run
+
+    async def dropping(job: Any) -> Any:
+        rates = cast(dict[str, float], bench.toolbox.config.error_rates)
+        rates[RecipeDelta().fingerprint()] = 4.0 if job.request.parent_commit == head else 0.0
+        return await measure(job)
+
+    bench.toolbox.executor.run = dropping  # type: ignore[method-assign]
+    record = Record()
+
+    with pytest.raises(NodeBaselineFailed, match="no value to hold later tests to: dropped_requests"):
+        await _recording(bench, record).measure(bench.root)
+
+    recorded = await bench.handle(Role.OBSERVER).recorded_value(head)
+    assert recorded.values[GRADED_OUTPUT] == pytest.approx(C1)
+    assert record.node is None, "the next resume measures again"
+
+
 async def test_a_record_that_cannot_be_withdrawn_measures_nothing(tmp_path: Path) -> None:
     bench, _head, _c2 = await _moved_after_a_merge(tmp_path)
     before = await bench.handle(Role.OBSERVER).baseline()
@@ -293,9 +331,10 @@ async def test_a_record_that_cannot_name_this_node_leaves_the_baseline_measured_
     bench, head, _c2 = await _moved_after_a_merge(tmp_path)
     record = Record(refused="replace")
 
-    measured = await _recording(bench, record).measure(bench.root)
+    await _recording(bench, record).measure(bench.root)
 
-    assert measured.head == await bench.handle(Role.OBSERVER).recorded_value(head)
+    recorded = await bench.handle(Role.OBSERVER).recorded_value(head)
+    assert recorded.values[GRADED_OUTPUT] == pytest.approx(C1 * NODE)
     assert record.node is None, "the next resume measures again"
     assert "the baseline is this node's and its record does not say so" in caplog.text
 

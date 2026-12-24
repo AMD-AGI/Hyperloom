@@ -105,7 +105,7 @@ HANDED_OVER_DECIDED = (
     "Decide before the session's next leg starts (`hyperloom run --resume`): approved, that leg reads the map and",
     "the dossier again and opens its branches on them; rejected, it ends the session (`review_rejected`). A leg that",
     "finds no decision hands the session over again. The time between legs does not count against --max-hours. A leg",
-    "on another node measures the baseline again first, which takes about as long as two of the session's tests.",
+    "on another node measures the baseline again first: the root's tests, and up to two of a merged head.",
 )
 RUNNING = (
     "A mapping branch made the component agents' map. **The session does not pause for this review:** its other",

@@ -120,9 +120,11 @@ it.
   (the root, or a record of another node)`. A `run --resume` on another node of the same kind measures the root and
   the integration head again before EXPLORE opens, or before a FINAL it enters alone: before, every new test was
   judged against the baseline another node had measured. In another image, on another count of cards or from another
-  base launch the resume is refused (exit 1) and the session is left as it was. The deadline does not cut these tests:
-  with no time left after them the session goes on to FINAL, and a leg told its time that is too short for them starts
-  none, exits 1 and says how long a leg must be. FINAL ranks heads recorded on different nodes by what each gained
+  base launch the resume is refused (exit 1), on the baseline's node too, and the session is left as it was. The
+  deadline does not cut these tests: with no time left after them the session goes on to FINAL, and a leg told its
+  time that is too short for them starts none, exits 1 and says how long a leg must be. So does a leg that measured
+  them and ended no other test, where legs on a node each would go on without end. FINAL ranks heads recorded on
+  different nodes by what each gained
   over its own node's baseline, and holds each candidate to its record carried to the node FINAL runs on: the value
   the judgement that made the commit recorded, times this node's baseline over the baseline that value was read
   against, within the tolerance a record always had. That holds a head recorded on another node, and the head a leg

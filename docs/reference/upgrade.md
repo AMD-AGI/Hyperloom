@@ -613,13 +613,15 @@ extension does not load, and packaging is pure Python.
   started.
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
-there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+there first. A resume in another image, on another count of cards or from another base launch is refused (exit 1),
+on the node that measured the baseline too, where such a resume ran before.
 A node is known by `NODE_NAME`, or by the hostname when that is not set, and a container has a hostname of its own: a
 resume in a new container on the same machine measures again too. To keep the baseline there, give the first run and
 the resume the same `NODE_NAME`, or the containers the same hostname.
 The session's deadline does not cut these tests, as it does not cut FINAL: where they leave EXPLORE no time, the
 resume goes on to FINAL. A leg that is told its time (`HYPERLOOM_LEG_UNTIL`) and has too little of it for them starts
-none of them and exits 1: its `error` says how many minutes a leg needs, and the session can still be resumed.
+none of them and exits 1: its `error` says how many minutes a leg needs, and the session can still be resumed. A
+leg that measured them and then ended no other test exits 1 in the same way, and not 75.
 What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
 reads each recorded value over the baseline of the leg that recorded it, never over another node's.
 A branch's lead over the integration head, and how far a branch lies behind it, are read after such a move from

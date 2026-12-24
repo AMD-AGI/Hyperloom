@@ -36,6 +36,7 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, session_candidates
 from hyperloom.scheduling.final_steps import FinalUnfinished, FinalWindow
+from hyperloom.scheduling.leg_watch import KEEPS_BASELINE, Held
 from hyperloom.scheduling.node_baseline import NodeBaselineFailed
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
@@ -109,9 +110,7 @@ class SessionPhases:
         flow = session_flow.open_flow(self._layout.flow, swept=self._settings.conc_sweep)
         return await self._drive(flow, budget, self._enter_prelude)
 
-    def _taken_up(
-        self, budget: SessionBudget, ended: SessionStopReason, here: bool = True
-    ) -> Awaitable[SessionOutcome]:
+    def _taken_up(self, budget: SessionBudget, ended: SessionStopReason, here: bool) -> Awaitable[SessionOutcome]:
         """The phases of a session taken up again, which ended for ``ended`` in an earlier run: they go on from
         where its flow stands, with a round of their own when the last one was over. ``here`` is whether the
         session's baseline was measured on the node this run is on.
@@ -201,7 +200,7 @@ class SessionPhases:
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
         takes = longest * await self._node_baseline.rounds(root, self._settings.caps.max_parallel_tests)
         if self._budget is not None and not self._leg.holds_baseline(takes, self._budget.close_grace_seconds):
-            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
         in_final, self._in_final = self._in_final, True
         logger.info("the baseline was measured on another node: measuring the root and the integration head here")
         try:
@@ -209,7 +208,7 @@ class SessionPhases:
         except NodeBaselineFailed as exc:
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
-        self._leg.baseline_measured()
+        self._leg.baseline_measured(await self._held())
         now = self._clock.now()
         self._in_final = in_final or self._budget is not None and self._budget.explore_end(now, longest) <= now
         return None
@@ -342,7 +341,7 @@ class SessionPhases:
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
         if reason in HANDED_OVER_REASONS:
-            return SessionOutcome(reason, None, None, self._no_headway())
+            return SessionOutcome(reason, None, None, await self._no_headway())
         self._explored = reason
         return None
 
@@ -375,7 +374,7 @@ class SessionPhases:
             logger.info("%s", unfinished)
             detail = {"chosen": None, "left": encode(unfinished.left)}
             self._decisions.record(Decision(DecisionKind.FINAL, FINAL_LEFT, detail=detail))
-            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
@@ -427,17 +426,33 @@ class SessionPhases:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
         return ran[-1]
 
-    def _no_headway(self) -> str:
+    async def _held(self) -> Held:
+        """What a run that takes the session up goes on from: how many of its tests ended, and the dossier pass whose
+        map is still to hand out."""
+
+        records = (await self._blackboard.snapshot()).records
+        return sum(record.measured for record in records), await asyncio.to_thread(self._passes.kept, 0)
+
+    async def _no_headway(self) -> str:
         """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
         kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`), or no time to run
         anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`), or not the time to measure the
-        baseline on its node (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_baseline`). ``""`` when it is."""
+        baseline on its node (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_baseline`), or measured it and,
+        its EXPLORE not over, ended nothing besides
+        (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_anything_new`). ``""`` when it is."""
 
-        if self._budget is not None and (unmeasured := self._leg.without_baseline(self._budget.close_grace_seconds)):
-            return unmeasured
-        if self._final_alone or self._budget is None:
+        if self._budget is None:
             return self._leg.without_headway(self._window)
-        return self._leg.without_work(self._budget.close_grace_seconds)
+        grace = self._budget.close_grace_seconds
+        if unmeasured := self._leg.without_baseline(grace):
+            return unmeasured
+        if self._final_alone:
+            stuck = self._leg.without_headway(self._window)
+            return f"{stuck}, {KEEPS_BASELINE}" if stuck and self._leg.measured_again else stuck
+        if self._leg.measured_again and self._window is None:
+            longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+            return self._leg.without_anything_new(await self._held(), longest, grace)
+        return self._leg.without_work(grace)
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the

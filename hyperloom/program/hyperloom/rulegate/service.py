@@ -16,7 +16,7 @@ from typing import Protocol
 from hyperloom.contracts.measurement import TestResult, Validity
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.gate import NotMeasured, ResultVerifier
-from hyperloom.contracts.judgement import Judgement, Verdict
+from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords, RecordSearch, SnapshotQuery
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue, TestRecord
@@ -80,6 +80,11 @@ class GateService:
                 f"{request_id} carries a change: it measures the change, not {first.request.parent_commit}"
             )
         judgement = await self.compare(request_id)
+        faults = [refusal for refusal in judgement.refused_by if refusal not in self._rule.speed_gates]
+        if judgement.accuracy is AccuracyVerdict.FAILED:
+            faults.append("its accuracy failed")
+        if faults:
+            raise NotMeasured(f"{request_id} is no value to hold later tests to: {', '.join(faults)}")
         value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
         await self._blackboard.write_remeasured(value)
         return value

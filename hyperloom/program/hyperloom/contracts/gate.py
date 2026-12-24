@@ -66,8 +66,10 @@ class SessionGate(Protocol):
         is a node's, and a test here judged against a value recorded elsewhere is judged on the difference between
         the two nodes. The root is measured again as a baseline (:meth:`establish_baseline`); this is for a commit a
         judgement made, whose value only that judgement recorded. The test is judged as any is, its confirming retest
-        included, and what the judgement records is what the commit is worth here, whatever its verdict. A test that
-        carries a change is refused (``ValueError``): it measures the change, not the commit."""
+        included, and what the judgement records is what the commit is worth here, slower than its record or not. A
+        judgement refused for anything but speed records nothing (:class:`NotMeasured`): no merge would have landed
+        on such a test. A test that carries a change is refused (``ValueError``): it measures the change, not the
+        commit."""
 
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are

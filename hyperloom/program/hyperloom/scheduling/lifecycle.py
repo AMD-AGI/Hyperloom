@@ -572,7 +572,7 @@ class Session(SessionPhases):
             # A later leg can take up what could be handed over: this leg's CLOSE then leaves the knowledge steps.
             self._stopped_in_leg = math.isfinite(self._leg.hand_off) and not await self._leg.nothing_to_hand_over()
         elif leg.done() and (self._in_final or not deadline.done()):
-            error = await self._leg.nothing_to_hand_over() or self._no_headway()
+            error = await self._leg.nothing_to_hand_over() or await self._no_headway()
             ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
             hard_stop.bring_forward()
         else:
@@ -947,9 +947,7 @@ class Session(SessionPhases):
         self._decisions.record(Decision(DecisionKind.PRELUDE, DOSSIER_ENDED, INTEGRATION_BRANCH, ended))
         return outcome
 
-    async def _final_phases(
-        self, candidates: FinalCandidates, ended: SessionStopReason, here: bool = True
-    ) -> SessionOutcome:
+    async def _final_phases(self, candidates: FinalCandidates, ended: SessionStopReason, here: bool) -> SessionOutcome:
         """FINAL alone over ``candidates``, inside the phases coroutine, so a failure still goes through CLOSE and
         leaves a report. The dead session's unfinished tests belong to branches that are over: they are withdrawn
         (:meth:`_take_up`), so the quota admits FINAL's validation alone.
