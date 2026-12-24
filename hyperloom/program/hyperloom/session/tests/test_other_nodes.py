@@ -36,7 +36,9 @@ from hyperloom.session.other_nodes import (
     sweep_then_prove,
 )
 from hyperloom.specialist.agent_watch import marked_pids
-from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox
+from hyperloom.scheduling.branches import SPECIALIST_CALL_SECONDS
+from hyperloom.specialist.node_processes import CALL_SECONDS
+from hyperloom.specialist.remote_sandbox import NODE_KILL_TRIES, RemoteAgentSandbox
 from hyperloom.toolbox.node_check import NodeRequest
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.peers import PeersUnavailable
@@ -257,6 +259,11 @@ async def test_a_node_where_a_branch_could_not_be_ended_is_left_out_and_the_sche
     assert marked_pids(str(remote.root)) != []
     await _places(tmp_path, cards).end_on_node("a1", "node-b")
     assert marked_pids(str(remote.root)) == []
+
+
+def test_the_scheduler_waits_long_enough_for_a_node_that_answers_no_call_to_be_left_out() -> None:
+    """Cut before that, the end would be asked of a node that is still in the account and takes the next branch."""
+    assert NODE_KILL_TRIES * (other_nodes.END_GRACE_SECONDS + CALL_SECONDS) < SPECIALIST_CALL_SECONDS
 
 
 async def test_a_branch_on_a_node_this_leg_was_not_given_is_not_known_to_have_ended(tmp_path: Path) -> None:

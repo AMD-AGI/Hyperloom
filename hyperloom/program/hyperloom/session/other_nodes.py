@@ -72,8 +72,10 @@ NODES_DIR = "nodes"
 #: The record of that proof: the home node, and each other node with its cards and what kept it out, if anything.
 NODES_RECORD = "nodes.json"
 
-#: How long what a branch has on a node is given to end before it is killed, when the scheduler ends it there.
-END_GRACE_SECONDS = 10.0
+#: How long what a branch has on a node is given to end before it is killed, when the scheduler ends it there: short
+#: enough that a node which answers no call is found out, and left out, within what the scheduler waits for a stop
+#: (:data:`~hyperloom.scheduling.branches.SPECIALIST_CALL_SECONDS`).
+END_GRACE_SECONDS = 5.0
 #: Paths a branch reads on its node as the session reads them at home, each after what it is.
 Reads = tuple[tuple[str, str], ...]
 #: The programs an agent's commands run by name, each after what it is: the interpreter an agent is installed and
