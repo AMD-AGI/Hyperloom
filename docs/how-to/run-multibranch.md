@@ -733,7 +733,8 @@ of its validation that had ended, which `MB-final/` holds.
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
   `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
   a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
-  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended.
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
+  session over (see [A session across several legs](#a-session-across-several-legs)).
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
@@ -764,8 +765,9 @@ of its validation that had ended, which `MB-final/` holds.
   `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
-  already chose in FINAL, failed in PRELUDE or recorded no baseline, was to stop once its map was made, or already
-  spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL,
+  already chose in FINAL (unless its concurrency sweep is still to run, which a resume then runs alone; see
+  [A session across several legs](#a-session-across-several-legs)), failed in PRELUDE or recorded no baseline, was to
+  stop once its map was made, or already spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL,
   unless its EXPLORE had ended and its FINAL was cut: that session is taken up at FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
@@ -776,6 +778,136 @@ of its validation that had ended, which `MB-final/` holds.
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
+
+## A session across several legs
+
+Where a machine is held for a few hours at a time, one session runs as a chain of legs, a scheduler job each: the
+first leg is `hyperloom run ...`, every later one `hyperloom run --resume SESSION_DIR`. A leg is told when it is over,
+hands the session over before that time, and says so with exit code 75.
+
+```bash
+export HYPERLOOM_LEG_UNTIL=$(( $(date +%s) + 3*3600 ))   # this job ends in 3 h 10 min; 10 min are the job's own
+export HYPERLOOM_LEG="$JOB_ID"                           # this leg's name
+export HYPERLOOM_LEG_BEFORE="$JOB_ID_BEFORE"             # the name of the leg before it; the first leg sets none
+hyperloom run --resume "$SESSION_DIR"
+case $? in
+  75) echo "handed over: submit the next leg" ;;
+  0)  echo "the session ended" ;;
+  *)  echo "stop the chain and read MB-reports/MB-report.json" ;;
+esac
+```
+
+- **`HYPERLOOM_LEG_UNTIL`** is the Unix seconds at which the leg is over: when the job ends, less what the job itself
+  needs after the session. It is read from the environment and is not an option of `run`. A value that is no time
+  (words, `inf`, `nan`, 0, a negative number) is a usage error, exit 2, before anything runs:
+  `HYPERLOOM_LEG_UNTIL='in an hour' is no time: give the Unix seconds at which the leg is over`. An empty value is
+  no leg. A session told no time runs as one without legs.
+- **`HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`** name the leg a process runs in and the leg before it. What starts
+  the legs chooses the names (a scheduler's job id is the natural one), and the first leg has no leg before it. A
+  name is letters, digits, dots, dashes and underscores, starting with a letter or a digit; anything else is a usage
+  error, exit 2: `HYPERLOOM_LEG='a leg' is no leg's name: letters, digits, dots, dashes and underscores`. A job the
+  scheduler starts again under its id is another leg: add its restart count to the name (`4711.1` after `4711`).
+- **The lock a killed leg leaves:** a run over a session holds the session's lock file `MB-final-only.lock` while it
+  works, and a named leg writes its name into it. With `HYPERLOOM_LEG` set, a session's first leg holds the lock too
+  while it runs, so a resume started on another node while the first leg still runs is refused. A leg that ends by
+  itself, a hand-over included, leaves no lock. A leg that was killed (the scheduler's kill, a lost node) leaves it,
+  and the next leg, told that leg's name in `HYPERLOOM_LEG_BEFORE`, takes the lock over; the old one is kept beside
+  it as `MB-final-only.lock.left-by-<name>.<time>`. Without the names, or with another name, the next leg is refused
+  as any run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it
+  over. A leg killed before it held a lock of its own leaves the one before it to a person, who deletes the file.
+- **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
+  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. An EXPLORE that
+  ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
+  ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
+  reads the integration head without that merge. FINAL starts no step of its validation that would end later than that
+  moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one
+  for each of its concurrencies, the regression set one for every run it has still to make. The steps share the
+  toolbox's queue, so a step starts only when it and every step started before it would have ended by then, on as many
+  tests at once as the toolbox runs. With steps left FINAL has chosen nothing, records which are left, and the session
+  is handed over; a step that overruns its price is cut at that moment. CLOSE runs inside the grace, and the process
+  exits 75. A time already past is not refused: a leg that has EXPLORE to run hands over at once, where the session has
+  its baseline (for a first leg, see below).
+- **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
+  `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
+  process no longer mean an ended session when the status is `handed_over`. Its search tree is not archived yet: each
+  knowledge step is `skipped` with the reason
+  `the session has not ended: its leg handed it over, and the leg that ends it archives`. No concurrency sweep follows
+  a hand-over; the sweep runs after the leg that ends the session.
+- **A leg a stop signal ends** (a scheduler that takes the job back, a person's Ctrl-C) ends as any session a signal
+  stopped: `stop_reason` `signal`, `outcome.status` `aborted`, exit 1. In a leg that is told its time, once PRELUDE
+  recorded the baseline, its CLOSE runs none of the knowledge steps and reports each `skipped` with the reason
+  `a signal stopped the session in a leg: the close that ends the session archives`: the leg that takes the session
+  up and ends it, or a `final-only`, archives what every leg found. Such a session that nobody takes up is never
+  archived; `final-only SESSION_DIR` ends it and archives.
+- **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
+  of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
+  than one CLOSE grace before that time. With points left for want of time the command exits 75 when the session
+  ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not.
+  - **The next leg** is the same `hyperloom run --resume DIR`: over a session that closed after FINAL and whose sweep
+    is left it is admitted though FINAL chose. It runs the sweep alone, which carries on from its own report, and exits
+    0 once no point is left for want of time and 75 when points are left again.
+  - **A leg that measures no point more** exits with the session's own code and logs a WARNING: a point takes longer
+    than such a leg has. Take the session up in a longer leg, or run `hyperloom conc-sweep DIR`.
+  - **A session that failed** exits with its own code, 1, though its sweep left points, and so does a resume that runs
+    its sweep alone: no leg carries it on for its sweep.
+  - **A sweep a stop signal cut** is left too, and the command exits with the session's own code, not 75.
+  - **A point that was measured and failed,** or that the toolbox refused, is not left: such a report, whose status
+    may be `partial` or `failed`, hands nothing over, and `hyperloom conc-sweep DIR` tries a failed point again.
+  - **A session that was killed inside CLOSE** did not close, whatever report an earlier run left beside it, and is
+    not swept alone. Its resume goes on with a round of its own in the time the session has left, and the sweep is
+    then that round's. A session a `final-only` left handed over with nothing chosen is not swept alone either: its
+    resume explores again.
+  - **`--extend-hours`** on a session whose sweep is left goes on with the session instead, when FINAL chose nothing
+    (a session that chose is refused): the sweep that round left is not run, and the round it then runs ends with a
+    sweep of its own.
+- **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
+  before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
+  `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
+  `review_awaited`, `outcome.status` `handed_over`, exit 75, with no branch opened in that leg and no card held. Read
+  the page (`hyperloom review --session DIR show`), decide (`approve` or `reject`, see
+  [Review the agent map](multibranch-review-gate.md)), then start the next leg. Approved, that leg opens the
+  agents' branches on the map as it now reads; rejected, it ends the session with `review_rejected` (exit 0). A leg
+  that finds the review still pending hands over again at once, so a chain starts no next leg while the reason is
+  `review_awaited` and `review.json` says `pending`. Neither the wait for the decision nor the time between legs
+  counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
+  that branch waits.
+- **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session
+  stood: EXPLORE again when the hand-over was in EXPLORE, with new branches from the integration head, FINAL alone when
+  EXPLORE had ended. That FINAL carries the same validation on from the steps that ended, on the same node; on another
+  node the tests are run again. The deadline moves by the time the session was down, as at any resume, so the wait
+  between two legs is not spent: `--extend-hours` is allowed and is only for giving the session more time than
+  `--max-hours` gave it. A session has as many legs as its time takes. The GPU hours EXPLORE has under
+  `--max-gpu-hours` keep no leg from taking the session up: where they are spent, FINAL alone needs none, and an
+  EXPLORE that goes on ends for them at its first look and FINAL runs. A session that was to stop once its map was made
+  (`--stop-after-map`) and was handed over before that is taken up too: the next leg makes the map and ends the
+  session, where a resume of such a session that ended any other way is refused.
+- **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
+  job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
+  holds for a chain to the end of its sweep. A leg that failed, or whose stop left a process or a test behind, exits
+  1: stop the chain.
+- **The first leg must be long enough for PRELUDE.** The next leg takes the session up from the baseline PRELUDE
+  recorded. A leg whose time is over before the baseline is recorded, a time already past included, hands nothing
+  over: the command exits 1 and not 75, with `stop_reason` `leg_time_exhausted`, `outcome.status` `failed`, and a
+  report whose `error` says that the leg's time was over before PRELUDE recorded the baseline. Start a new session
+  with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline to resume from; start a
+  new session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has
+  nothing to validate`.
+- **A leg of FINAL alone must be long enough for one step of it.** A leg that has nothing but FINAL to run, a
+  `final-only` or a resume of a session whose EXPLORE had ended, and in which no step that runs a test ended with an
+  answer, does not hand over: the next leg of its length would end the same way. The command exits 1, with
+  `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` names the longest step left
+  and how many minutes a leg needs for it, counted from the start of the command, or says that a test that ran outlasted
+  the leg. Nothing is lost: `run --resume` in a longer leg goes on with FINAL, and the session is archived by the leg
+  that ends it.
+- **`final-only` in a leg** starts no step it cannot end either. With steps left it exits 75, and the next leg's
+  `run --resume` ends that FINAL, also where the session had not reached FINAL when it was stopped: it runs no EXPLORE.
+
+### `final-only` on a handed-over session
+
+`final-only` runs FINAL and CLOSE as on any session stopped before FINAL, and so ends it. The report keeps
+`stop_reason` `leg_time_exhausted`. When FINAL chose a commit the exit code is 1 and `outcome.status` is `failed`, as
+for a session a signal stopped and a `final-only` finished: it did not run its course, and the commit is chosen and
+reported. When FINAL chose nothing the session stays handed over (exit 75), and a later `run --resume` explores again.
 
 ## Concurrency sweep after CLOSE
 
@@ -859,6 +991,7 @@ directory and adds a stdout line `Launch info file: PATH`.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
+| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it ran its course and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

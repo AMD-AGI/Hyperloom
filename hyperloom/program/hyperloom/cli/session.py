@@ -62,9 +62,9 @@ usable cards left than one test needs ends EXPLORE with ``no_measurement_cards``
 the session ran its course, its wall-clock, GPU-hour or LLM budget spent included, 1 when it failed or was stopped,
 ``no_measurement_cards`` included, 2 on a usage error, 3 when another process holds the session a command was to run
 over, 75 when a leg handed the session over or its sweep left points for the leg's time: the session, or its sweep,
-has not ended, and the next leg's ``run --resume`` goes on with it. Once the session directory is in place, and for a command over an existing session once it holds the session's
-lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
-(:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
+has not ended, and the next leg's ``run --resume`` goes on with it. Once the session directory is in place, and for a
+command over an existing session once it holds the session's lock, stdout carries the directory on one line and the
+``HYPERLOOM_LAUNCH`` line a launcher harvests (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
 the line's keys to PATH as JSON. Every command but ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one (:func:`~hyperloom.session.environment.load_operator_env`). The environment and the peers a
