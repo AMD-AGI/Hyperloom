@@ -1,2 +1,0 @@
-rocm-docs-core @ git+https://github.com/ROCm/rocm-docs-core.git@develop
-sphinxcontrib-mermaid==2.1.1
