@@ -11,14 +11,7 @@ from typing import Any
 from hyperloom.measure.loom_package import check_loom_package, read_loom_document
 from hyperloom.measure.user_tree import UserTreeError
 
-__all__ = ["HAL_GUIDANCE", "LOOM_GUIDANCE", "check_loom_worktree"]
-
-HAL_GUIDANCE = """
-For Loom, the trace tool ranks HAL dispatches over the whole server lifetime, including startup and any warmup.
-The percentages are shares of summed device durations, not wall time, a phase split or graded operator ceilings.
-Read the existing profile's digest with analysis_result even if the brief has no ceilings. Do not reprofile just
-to get a phase split. Verify a dispatch against the program that calls it and measure its change on a normal test.
-Never put device profiling flags in a recipe. A bandwidth estimate, when present, models undrafted decode only."""
+__all__ = ["LOOM_GUIDANCE", "check_loom_worktree"]
 
 LOOM_GUIDANCE = """
 Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.

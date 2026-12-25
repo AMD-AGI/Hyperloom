@@ -24,6 +24,13 @@ it.
 
 ### Added
 
+- **A llama.cpp session can profile.** A `profile` test of `--framework llamacpp` was refused with
+  `unsupported_kind`; it now runs `llama-server` under `rocprofv3`, and the `trace` tool ranks the kernels of the
+  measured window by summed device time, as it ranks a Loom server's dispatches. Such a profile leaves no op shares,
+  so only a specialist's request starts one. The host needs `rocprofv3`. A dispatch table the tool cannot read now
+  fails with `invalid_dispatch_profile` (it was `invalid_hal_profile`). See [Kernel execution
+  path](reference/kernel-execution-path.md).
+
 - **A session can give a branch to the engine.** **Breaking** where an adapter package for the engine is installed
   beside Hyperloom: uninstall it; and for an unattended session given an Arbor checkout as `--autonomous-agent PATH`:
   it now waits for a person to review the map, so pass `--no-review-gate` (see [Upgrade](reference/upgrade.md)).

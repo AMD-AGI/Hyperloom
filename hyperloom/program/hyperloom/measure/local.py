@@ -54,7 +54,12 @@ from hyperloom.common.outside_facts import (
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV, extra_args_env, hal_statistics_flag
+from hyperloom.frameworks.framework_registry import (
+    SESSION_FRAMEWORK_ENV,
+    extra_args_env,
+    hal_statistics_flag,
+    torch_profiled,
+)
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
@@ -62,6 +67,7 @@ from hyperloom.measure.failures import (
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.loom_profile import collect_hal_statistics
+from hyperloom.measure.framework.rocprofv3_profile import collect_kernel_dispatches
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.phases import (
@@ -248,9 +254,9 @@ def _validate_profile(call: TestCall) -> None:
     """A profile test is one profiled round of one point: no accuracy, no sweep, and the point must turn the profiler on.
 
     A point that does not would run a plain round and leave no trace, which the result would then be refused for. An
-    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. A point of a framework
-    whose server prints HAL statistics (Loom) is the exception: it turns that flag on in its launch arguments, and it
-    must set neither the torch profiler nor ``PROFILE=1``.
+    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. Two servers run under
+    no torch profiler. One that prints HAL statistics (Loom) turns that flag on in its launch arguments, and must set
+    neither the torch profiler nor ``PROFILE=1``. One wrapped in rocprofv3 (llama.cpp) turns that on in its YAML.
     """
     if call.prep != _GRID:
         raise TestCallRefused("a profile test profiles one point; it is not a sweep")
@@ -264,9 +270,12 @@ def _validate_profile(call: TestCall) -> None:
         if point.torch_profiler or client_profiling or not is_truthy(enabled, default=False):
             raise TestCallRefused(f"a HAL profile needs {flag}=true and no torch profiler")
         return
+    if point.rocprofv3_profiler:
+        return
     if not point.torch_profiler or not (client_profiling or point.agentx):
         raise TestCallRefused(
-            f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX)"
+            f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX), "
+            "nor rocprofv3"
         )
 
 
@@ -676,7 +685,7 @@ def _model_of(call: TestCall) -> str:
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
     """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE or hal_statistics_flag(_point(call.points[0]).framework):
+    if call.kind != _PROFILE or not torch_profiled(_point(call.points[0]).framework):
         return None
     prepared = second_tracer.prepare(call.points, os.environ)
     if isinstance(prepared, str):
@@ -737,7 +746,7 @@ def _ranks(call: TestCall) -> int:
 
 def _gather_traces(run: Run, point_path: str | Path) -> None:
     """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them; for
-    a Loom point, write the dispatch statistics its server log printed instead.
+    a server under no torch profiler, write the table of its dispatches instead.
 
     ``point_path`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
     """
@@ -746,6 +755,8 @@ def _gather_traces(run: Run, point_path: str | Path) -> None:
     point = _point(point_path)
     if hal_statistics_flag(point.framework):
         moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
+    elif point.rocprofv3_profiler:
+        moved = sum(collect_kernel_dispatches(Path(result.workspace), destination) for result in ok)
     else:
         moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
     if ok and not moved:
