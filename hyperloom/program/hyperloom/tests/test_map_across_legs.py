@@ -32,6 +32,7 @@ from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW
 from hyperloom.scheduling.session_types import SessionHost
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
+from hyperloom.specialist.warm_start import warm_start
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_skeleton import (
     MAPPED,
@@ -56,6 +57,8 @@ PASS_MINUTES, SHARE_MINUTES = 20.0, 20.0
 SHORT_LEG, LONG_LEG = 55.0, 80.0
 #: A leg whose EXPLORE ends before the pass's minutes do: the pass is given a little less than its allowance.
 CUT_LEG = 20.0
+#: A floor for the shares that such a leg has at its start, so its mapping branch opens, and not once the pass ran.
+CUT_SHARE_MINUTES = 10.0
 #: How long the stand-in pass takes to set its map; given less, it is stopped at its deadline with none.
 PASS_NEEDS = 19.5
 NO_MAP = "it set no map by its deadline and was stopped"
@@ -99,6 +102,7 @@ class Session:
 
         monkeypatch.setattr(lifecycle, "agent_plans", split)
         monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
+        monkeypatch.setattr(test_skeleton, "Peers", functools.partial(test_skeleton.Peers, warm_start=warm_start))
         self.files = _pass_wrote(tmp_path)
         self.stage = _stage(tmp_path)
         self.stage.settings = replace(
@@ -215,6 +219,7 @@ async def test_a_pass_the_leg_cut_before_it_set_a_map_is_run_again_by_the_next_l
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = Session(tmp_path, monkeypatch, review_on=False)
+    session.stage.settings = replace(session.stage.settings, agent_share_minutes=CUT_SHARE_MINUTES)
 
     first = await session.leg(CUT_LEG)
 
@@ -232,6 +237,7 @@ async def test_a_pass_the_leg_cut_after_it_set_its_map_is_kept_like_any_other(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = Session(tmp_path, monkeypatch, review_on=False)
+    session.stage.settings = replace(session.stage.settings, agent_share_minutes=CUT_SHARE_MINUTES)
 
     first = await session.leg(CUT_LEG, pass_needs=10.0)
 
@@ -380,7 +386,9 @@ async def test_a_pass_that_ends_at_once_for_want_of_time_is_run_again_by_a_leg_t
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The engine starts nothing it has no time to end, and says so long before the leg's end."""
+    # As the leg starts a share would have a few minutes more than the floor, and the pass's one minute is most of them.
     session = Session(tmp_path, monkeypatch, review_on=True, pass_minutes=LONG_LEG)
+    session.stage.settings = replace(session.stage.settings, agent_share_minutes=12.5)
 
     first = await session.leg(SHORT_LEG - SHARE_MINUTES, fails=True)
 

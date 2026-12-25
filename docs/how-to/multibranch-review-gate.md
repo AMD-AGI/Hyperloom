@@ -23,7 +23,10 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     moves by the pause. In a leg that is told its time (`HYPERLOOM_LEG_UNTIL`) the session does not pause: it asks
     for the review and hands itself over at once, with stop reason `review_awaited` and exit 75, and the next leg
     takes the decision up; see
-    [A session across several legs](run-multibranch.md#a-session-across-several-legs).
+    [A session across several legs](run-multibranch.md#a-session-across-several-legs). Give that next leg the time
+    the agents need: of EXPLORE in that leg, `--agent-share-minutes` (63 by default) and an agent's start-up, plus
+    two of the session's longest tests. With less, no agent's branch opens in that leg: the session says why, and
+    the leg after it asks again.
   - **A decision stands.** A session taken up again with `run --resume` does not ask again for its
     review once it was decided, while the map and the dossier are what they were when a run of it first read the
     decision, or, for a decision no run has read, when you decided; a file edited after that is asked about again.
@@ -38,8 +41,10 @@ waits until a person approves or rejects that map and its dossier, holding no GP
   - **A map the session made is still there in its next leg.** When a leg ends while its mapping branch waits for you,
     decide before the next leg: that leg hands the map out as you left it, with no second dossier pass and no second
     request. A review still pending then gets a new `REVIEW.md` with that leg's clock, and a file you edited since it
-    was first asked for is still named as changed. A mapping branch that opens after its map was handed out makes a
-    new map, with a review of its own unless the files are the ones you decided on.
+    was first asked for is still named as changed. Once the map was handed out, a session taken up again opens its
+    agents on what their branches left, or on their shares of that map, and asks for no review. When those shares
+    are gone, a mapping branch makes a new map, with a review of its own unless the files are the ones you decided
+    on.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps
   the map and ends, for a review offline. A second run then takes the reviewed map and dossier with
   `--agent-directions` and `--agent-dossier`, and passes `--no-review-gate`.

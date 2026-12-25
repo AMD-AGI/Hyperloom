@@ -35,6 +35,7 @@ from hyperloom.specialist.model_sessions import ModelSessions, model_sessions
 from hyperloom.specialist.prompts import RoleWorkload, role_prompt
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.specialist.runtime import SessionStart
+from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.toolbox.node_leases import NodeBranchLease
@@ -195,6 +196,69 @@ async def test_the_dossier_pass_runs_on_a_port_block_of_its_own_and_its_dossier_
     assert (spec.port, spec.dossier) == (31110, str(tmp_path / "docs" / "dossier" / "qwen3-8b"))
 
 
+def _worktree(tmp_path):
+    """What stands for a branch's worktree: its path, and the directory a framework's package is imported from."""
+    return SimpleNamespace(path=tmp_path / "worktree", source_dir=lambda _component: tmp_path / "worktree")
+
+
+async def test_a_branch_opened_on_a_warm_start_s_plan_is_given_the_dossier_that_goes_with_that_plan(
+    tmp_path, monkeypatch
+):
+    agents = replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
+    plans = (str(tmp_path / "warm" / "b01" / "share-1.json"), None, str(tmp_path / "warm" / "b03" / "share-1.json"))
+    left = WarmStart(plans, (tmp_path / "b01" / "dossier" / "qwen3-8b", None, None), ("b01", "b02", "b03"))
+    answers = [None, left]
+    asked: list[tuple] = []
+
+    def place(branch: str) -> BranchPlace:
+        return BranchPlace(_worktree(tmp_path), object(), tmp_path / branch / "session")
+
+    async def ask(lines, out):
+        asked.append((lines, out))
+        return answers.pop(0)
+
+    monkeypatch.setattr(agent_sessions, "warm_start", ask)
+    built = with_agents(
+        ModelSessions(lambda start: None, lambda branch: None), agents, branch_dir=Path, blackboard_for=lambda _: None
+    )
+    assert built.warm_start is not None
+    given = [[tmp_path / "b01" / "session"], [tmp_path / "b02" / "session"], [tmp_path / "b03" / "session"]]
+
+    assert await built.warm_start(given, tmp_path / "warm") is None  # nothing was ever mapped
+    assert await built.warm_start(given, tmp_path / "warm") == left
+    opened = (("a1", plans[0]), ("a3", plans[2]), ("a4", "/shares/share-1.json"), ("a5", ""))
+    dossiers = [
+        agents.session(
+            SessionStart(branch, "c0", 1, BranchTask(agent="/agents/component", plan=plan)), place(branch)
+        )._setup.spec.dossier
+        for branch, plan in opened
+    ]
+
+    assert asked == [(given, tmp_path / "warm")] * 2
+    # Its own branch's dossier with the first plan; the session's with a plan whose branch held none, and with any
+    # plan that is no warm start's.
+    assert dossiers == [str(tmp_path / "b01" / "dossier" / "qwen3-8b"), *["/reviewed/dossier/qwen3-8b"] * 3]
+    # Building a branch's run leaves no note of the branch it goes on from: the session keeps each agent's line itself.
+    assert not [branch for branch, _ in opened if list((tmp_path / branch).rglob("agent-line.json"))]
+
+
+def test_an_agent_that_opens_again_with_no_plan_starts_from_the_dossier_its_branch_wrote(tmp_path):
+    written = tmp_path / "b01" / "dossier" / "qwen3-8b"
+    place = BranchPlace(_worktree(tmp_path), object(), tmp_path / "a1" / "session")
+    without, given = _agent_sessions(), replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
+
+    for agents in (without, given):
+        agents.warmed(WarmStart(("",), (written,), ("b01",)))
+    specs = [
+        agents.session(SessionStart("a1", "c0", 1, BranchTask(agent="/agents/component")), place)._setup.spec
+        for agents in (without, given)
+    ]
+
+    # The session's own dossier stays where it has one; the branch opens with no plan either way.
+    assert [spec.dossier for spec in specs] == [str(written), "/reviewed/dossier/qwen3-8b"]
+    assert [spec.plan for spec in specs] == [None, None]
+
+
 def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earlier_run_s_pass_wrote(tmp_path):
     written: list[Path] = []
     maps = MapCalls(None, None, lambda: written[-1] if written else None)
@@ -208,6 +272,23 @@ def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earli
     assert dossier_of("a1") is None
     written.append(tmp_path / "docs" / "dossier" / "qwen3-8b")
     assert dossier_of("a2") == str(written[-1])
+
+
+@pytest.mark.parametrize("beside", ["/warm/b02/left.json", ""], ids=["goes on", "maps again"])
+def test_an_agent_opened_anew_at_a_take_up_is_given_the_dossier_the_session_s_pass_wrote(tmp_path, beside):
+    of_the_pass, own = tmp_path / "pass" / "qwen3-8b", tmp_path / "b02" / "dossier" / "qwen3-8b"
+    agents = replace(_agent_sessions(), maps=MapCalls(None, None, lambda: of_the_pass))
+    place = BranchPlace(_worktree(tmp_path), object(), tmp_path / "session")
+
+    # The first agent's share never started, so it opens on that share again, beside an agent with a branch behind it.
+    agents.warmed(WarmStart((None, beside), (None, own), ("", "b02")))
+
+    anew, other = (
+        agents.session(SessionStart(branch, "c0", 1, BranchTask(agent="/agents/component", plan=plan)), place)
+        for branch, plan in (("a1", "/shares/share-1.json"), ("a2", beside))
+    )
+    assert anew._setup.spec.dossier == str(of_the_pass)
+    assert other._setup.spec.dossier == str(own if beside else of_the_pass)
 
 
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):

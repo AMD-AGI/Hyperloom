@@ -819,7 +819,39 @@ of its validation that had ended, which `MB-final/` holds.
 
 - **What it continues:** the earlier run's unfinished tests are withdrawn and the branches it left open are stopped.
   The roster and the integration branch open again (a `reopen` lineage event), and EXPLORE opens new branches, new
-  ids and worktrees, on the integration head. Specialist and agent branches alike start fresh.
+  ids and worktrees, on the integration head. A specialist's branch starts fresh; a component agent's goes on
+  warm (below).
+- **Component agents go on warm:** each component agent goes on from its last branch in this round that left a map.
+  Its new branch opens from the integration head on the directions that branch had not closed, with that branch's
+  dossier; no mapping branch and no dossier pass run, and no person reviews again. The agent's own session is not
+  taken up: it is a new branch and a new agent, started warm. One PRELUDE row of `MB-scheduling/MB-decisions.jsonl`
+  records it, `the agents go on from what their last branches left`, with the branch each agent goes on from
+  (`branches`), the plan each opens on (`plans`) and the agents opened as at the session's start
+  (`opened_as_at_the_start`); which agent each branch is for is kept in `warm/openings.jsonl` under the session's
+  agent plans. The judge and the specialists see the new branch as the holder of its open directions.
+  - **An agent that was given its directions and closed them all** gets no new branch, and its slot is free for
+    another branch.
+  - **An agent whose last run was cut, or whose map cannot be read,** goes on with the plan it was given: the
+    directions it had closed are dealt to it again, and none is lost.
+  - **An agent that mapped its own directions and left none open** opens again with no plan and maps again,
+    starting from the dossier its branch wrote. A leg shorter than the time an agent needs to map never gets such
+    an agent to its first iteration: give a session with one self-mapping agent legs longer than that.
+  - **An agent whose branch never got as far as its checkout** is opened as at the session's start: on its share
+    of the directions the session was given, or, where a mapping branch made the map, on the share that branch's
+    split wrote for it, which `warm/openings.jsonl` keeps with the share's branch. Nobody reviews again and the
+    agent maps nothing, also when no branch of any agent left a map or a plan.
+  - **If you edit the map given with `--agent-directions` or its `--agent-dossier`,** the session asks for a new
+    review, then splits the map again for all agents, directions they had closed included (at once with
+    `--no-review-gate`). Only branches opened on this split count on later resumes.
+  - **When no agent has a branch or a share to go on with,** all of them are opened as at the session's start.
+    Where that start is a mapping branch and the dossier pass of an earlier run ended with its map still to hand
+    out, the branch runs no pass again: it hands that map out, and reads a review of it that was decided since
+    (`warm/pass.json` under the session's agent plans keeps how the pass ended).
+  - **A session whose last round was over,** as one whose FINAL chose nothing and that `--extend-hours` takes on, starts a
+    new round: its agents are opened as at the session's start, not warm. If the new round is interrupted,
+    only that round's branches and shares are used to resume it.
+  - **A direction a run closed in its last iteration** may be dealt again at the take-up; the notes every agent's
+    branch is given say what the session has merged.
 - **Claw session:** a session started with `CLAW_SESSION_ID` records it as the top-level `claw_session_id` of
   `MB-manifest.json` (`null` without it), so a collector of running sessions can tell whose a directory is before
   CLOSE writes `session_breakdown.json`. The id follows the leg that runs: a `run --resume` or a `final-only` given
@@ -1043,6 +1075,13 @@ esac
   there: each leg then measures the baseline again, and the `error` says so.
 - **`final-only` in a leg** starts no step it cannot end either. With steps left it exits 75, and the next leg's
   `run --resume` ends that FINAL, also where the session had not reached FINAL when it was stopped: it runs no EXPLORE.
+
+### An engine branch in every leg
+
+With an engine branch, every leg must be long enough for the engine's first iteration: at least
+`--agent-share-minutes` plus the session's baseline and three tests of the workload, or the engine's branch is not
+opened in that leg, and the session says why; see
+[Run a session with an engine branch](engine-branch.md#the-steps-of-such-a-session).
 
 ### `final-only` on a handed-over session
 

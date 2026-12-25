@@ -108,7 +108,7 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
-from hyperloom.scheduling import session_flow
+from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
 from hyperloom.scheduling.node_baseline import NodeBaseline
@@ -213,6 +213,8 @@ NO_MAP = "no map: the dossier pass set none and none could be generated from the
 class Session(SessionPhases):
     """Wires one session's scheduler, integrator and blackboard handles onto the peers ``peer_factory`` builds."""
 
+    _components: dict[int, Path] | None = None
+
     def __init__(
         self,
         settings: RunSettings,
@@ -247,7 +249,7 @@ class Session(SessionPhases):
             peers.places or HomeOnly(),
         )
         self._toolbox = peers.toolbox
-        self._dossier_pass = peers.dossier_pass
+        self._dossier_pass, self._warm = peers.dossier_pass, peers.warm_start
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = SessionTests(peers.toolbox, self._clock)
@@ -666,10 +668,7 @@ class Session(SessionPhases):
         if settings.agents and not settings.review_gate:
             self._decisions.record(Decision(DecisionKind.PRELUDE, REVIEW_SKIPPED, INTEGRATION_BRANCH, {}))
         if not settings.agents or settings.agent_directions:
-            if settings.agent_directions and settings.review_gate and await self._component_agents():
-                dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
-                await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
-            plans = await agent_plans(settings.agents, settings.agent_directions, work)
+            plans = await self._given_shares()
             await self._hand_map(settings.agent_directions, plans)
             return AgentBranches(settings.agents, plans)
         adapted = await self._component_agents()
@@ -746,9 +745,11 @@ class Session(SessionPhases):
         plans = await agent_plans(map_for, map_file, work, *given)
         await self._hand_map(map_file, plans)
         answers = []
-        for agent, plan in zip(map_for, plans):
+        for place, (agent, plan) in enumerate(zip(map_for, plans)):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
+            # whose share it is and its plan, for the run that takes the session up (agent_lines)
+            agent_lines.note_share(work / WARM_DIR, admission.branch, place, plan)
         self._passes.note_split()
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
@@ -772,6 +773,29 @@ class Session(SessionPhases):
         """The session's record of how its last dossier pass ended."""
 
         return PassRecord(self._layout.agent_plans / WARM_DIR, self._layout.root)
+
+    async def _given_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the user's map, split once a person reviewed it when the review is on. A decision an
+        earlier run read stands while the map is what it was then (:meth:`_ask_review`). ``""`` for each without a
+        map."""
+
+        settings = self._settings
+        if settings.agent_directions and settings.review_gate and await self._component_agents():
+            dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
+            await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
+        return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+
+    async def _first_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the session's directions as its first run split them, for an agent that a run
+        taking the session up opens as at the session's start: the directions the session was given are split
+        again, reviewed first when they were edited since their review (:meth:`_given_shares`); of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
+
+        settings = self._settings
+        if settings.agent_directions:
+            return await self._given_shares()
+        return await asyncio.to_thread(
+            agent_lines.first_shares, self._layout.agent_plans, settings.agents, await self._component_agents()
+        )
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -799,16 +823,17 @@ class Session(SessionPhases):
             f" {need:g} one iteration of a component agent needs (--agent-share-minutes)"
         )
 
-    async def _share_time(self) -> tuple[float, float]:
-        """How long a share branch opened now would run before its cutoff, as its agent reckons it by the session's
-        tests so far, and about when that falls under ``--agent-share-minutes``."""
+    async def _share_time(self, start_seconds: float = 0.0) -> tuple[float, float]:
+        """How long an agent's branch opened now would run before its cutoff, as its agent reckons it by the session's
+        tests so far, ``start_seconds`` after the branch opens, and about when that falls under
+        ``--agent-share-minutes``."""
 
         from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 
-        records = (await self._blackboard.snapshot()).records
-        runway = run_seconds(self._explore_end - self._clock.now(), records, CUTOFF_SECONDS)
+        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - start_seconds
+        runway = run_seconds(ends - self._clock.now(), records, CUTOFF_SECONDS)
         margin = collection_margin(records, CUTOFF_SECONDS)
-        return runway, self._explore_end - margin - self._settings.agent_share_minutes * MINUTE
+        return runway, ends - margin - self._settings.agent_share_minutes * MINUTE
 
     async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
         """The map the first component agent generates from the root's ``shares``, for a person to review before it is
@@ -924,14 +949,17 @@ class Session(SessionPhases):
         return read.shares
 
     async def _component_agents(self) -> dict[int, Path]:
-        """The component agents of the run, by index; none, recorded, when a source cannot be fetched."""
+        """Identify the run's component agents once for planning, admission and distribution."""
 
+        if self._components is not None:
+            return self._components
         try:
-            return await component_agents(self._settings.agents, self._layout.agent_plans)
+            self._components = await component_agents(self._settings.agents, self._layout.agent_plans)
         except (AttemptFailed, OSError) as exc:
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
+        return self._components
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,
