@@ -657,6 +657,7 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 A session that uses none of these runs as before. Two of them every session on this machine's cards now writes:
 `MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
 
+* **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the

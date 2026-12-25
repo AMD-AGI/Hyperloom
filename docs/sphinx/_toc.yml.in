@@ -72,6 +72,8 @@ subtrees:
     title: Optimize your own workload
   - file: how-to/quantization-quark.md
     title: Quantize a model with AMD Quark before a session
+  - file: how-to/run-a-flow-of-commands.md
+    title: Run several Hyperloom commands as one flow
   - file: how-to/engine-branch.md
     title: Run a session with an engine branch
   - file: how-to/multibranch-review-gate.md

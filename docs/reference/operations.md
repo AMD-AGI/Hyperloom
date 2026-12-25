@@ -200,7 +200,7 @@ under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-ins
 | Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
 | Sign of life                   | `$SESSION_DIR/MB-scheduling/MB-alive`, the driver's clock, written each minute while the session is driven, but not while it pauses for a review before EXPLORE | one line, rewritten |
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
-| Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `python -m hyperloom.workflow status "$SESSION_DIR/MB-flow/flow.json" --planner hyperloom.scheduling.session_flow` (`--json` for the state; a phase it counts as running has started and not ended, in a session that was killed too) | JSON, per phase |
+| Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `hyperloom workflow status --planner hyperloom.scheduling.session_flow "$SESSION_DIR/MB-flow/flow.json"` (`--json` for the state; a phase it counts as running has started and not ended, in a session that was killed too) | JSON, per phase |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
 | FINAL's steps that ended       | `$SESSION_DIR/MB-final/checks/<attempt>/<commit>/<step>.json`                    | JSON, snapshot  |
 | Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |

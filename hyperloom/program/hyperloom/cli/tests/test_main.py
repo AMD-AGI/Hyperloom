@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import types
@@ -50,6 +52,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
         (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
         (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
+        (["workflow", "status", "flow.json"], ("hyperloom.cli.workflow.command", ["status", "flow.json"])),
     ],
 )
 def test_forwards_remaining_argv(calls: Calls, argv: list[str], expected: tuple[str, list[str]]) -> None:
@@ -80,7 +83,20 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: Calls, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
-    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize".split())
+    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize workflow".split())
+
+
+@pytest.mark.parametrize("command", sorted(cli.COMMANDS))
+def test_every_command_names_a_module_of_the_tree_that_has_a_main(command: str) -> None:
+    """The table names a command's module by a string and imports it when the command is run, so a module that was
+    renamed or lost its ``main`` is found by the first user who runs the command, and by nothing before."""
+    module, _, _ = cli.COMMANDS[command]
+
+    spec = importlib.util.find_spec(module)
+
+    assert spec is not None and spec.origin is not None, f"{command}: no module {module}"
+    source = Path(spec.origin).read_text(encoding="utf-8")
+    assert re.search(r"^def main\(", source, re.MULTILINE), f"{command}: {module} has no main"
 
 
 SESSION = "hyperloom.cli.session"
@@ -141,7 +157,7 @@ def test_run_help_names_the_hyperloom_command(capsys: pytest.CaptureFixture[str]
 
 @pytest.mark.parametrize(
     ("command", "option"),
-    [("setup", "--check-only"), ("check", "model_path"), ("run", "--max-hours")],
+    [("setup", "--check-only"), ("check", "model_path"), ("run", "--max-hours"), ("workflow", "status")],
 )
 def test_command_help_without_linux_runtime(command: str, option: str) -> None:
     """A fresh Python process can read the CLI on a workstation without POSIX host APIs."""
