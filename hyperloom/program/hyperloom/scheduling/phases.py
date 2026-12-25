@@ -211,6 +211,7 @@ class SessionPhases:
         except NodeBaselineFailed as exc:
             if self._final_alone and isinstance(exc, HeadNotMeasured):
                 logger.warning("%s: FINAL holds the head to its first record", exc)
+                self._leg.baseline_tests_over()
                 return None
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")

@@ -99,11 +99,17 @@ class LegWatch:
         self._measuring = now + takes <= self.hand_off - grace_seconds
         return self._measuring
 
+    def baseline_tests_over(self) -> None:
+        """The baseline's tests are over on this node: what the leg does after them says how it ends."""
+
+        self._baseline, self._worked = None, True
+
     def baseline_measured(self, held: Held) -> None:
         """The baseline is this node's, and the session holds ``held``: the leg has a step forward to show once it
         holds something else (:meth:`without_anything_new`)."""
 
-        self._baseline, self._measured_again, self._worked = None, (self._clock.now(), held), True
+        self.baseline_tests_over()
+        self._measured_again = self._clock.now(), held
 
     @property
     def measured_again(self) -> bool:

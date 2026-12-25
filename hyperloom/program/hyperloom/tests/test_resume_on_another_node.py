@@ -291,11 +291,13 @@ async def test_a_resume_on_another_node_measures_its_baseline_there_before_it_ex
     assert resumed.sessions.started, "EXPLORE opened branches"
 
 
-def _slow_on(stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS) -> type[LeasingToolbox]:
+def _slow_on(
+    stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS, headless: bool = False
+) -> type[LeasingToolbox]:
     """The stage's toolbox on ``node``, each of whose tests takes :data:`ONE_TEST_SECONDS` of the session's clock, and
-    one of FINAL ``final_seconds``."""
+    one of FINAL ``final_seconds``; ``headless`` is :func:`_on`'s."""
 
-    class SlowOnNode(_on(node)):  # type: ignore[misc]
+    class SlowOnNode(_on(node, headless=headless)):  # type: ignore[misc]
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
             super().__init__(*args, log=log, **kwargs)
             measure = self.executor.run
@@ -310,14 +312,14 @@ def _slow_on(stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS) -
 
 
 async def _leg_on(
-    stage: Stage, node: str, seconds: float | None = None, final_seconds: float = ONE_TEST_SECONDS, tests: bool = False
+    stage: Stage, node: str, seconds: float | None = None, *, tests: bool = False, **slow: Any
 ) -> tuple[Stage, Any]:
     """Resume ``stage``'s session on ``node``, whose tests take their time, in a leg of ``seconds``; with ``tests``
-    the specialist of each of its branches asks for one."""
+    the specialist of each of its branches asks for one. ``slow`` is :func:`_slow_on`'s."""
 
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
-    resumed.toolbox_type = _slow_on(resumed, node, final_seconds)
+    resumed.toolbox_type = _slow_on(resumed, node, **slow)
     resumed.scripts = {f"b{number:02d}": (tagged("c1"),) for number in range(30)} if tests else {}
     with pytest.MonkeyPatch.context() as patch:
         if seconds is not None:
@@ -493,6 +495,25 @@ async def test_final_alone_on_another_node_goes_on_when_only_the_head_could_not_
     assert len(_baseline_tests(stage, leg)) == BASELINE_TESTS
     assert await stage.handle(Role.OBSERVER).recorded_value(head) == kept
     assert _record(stage)["node"] is None, "a later run measures the baseline again"
+
+
+async def test_a_leg_of_final_alone_whose_head_could_not_be_measured_ends_by_what_final_ended_in_it(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
+    seconds = 4.2 * ONE_TEST_SECONDS + grace
+
+    stuck, outcome = await _leg_on(stage, OTHER, seconds, final_seconds=FINAL_TEST_SECONDS, headless=True)
+
+    assert outcome.exit_code == 1 and len(_baseline_tests(stage, stuck)) == BASELINE_TESTS
+    assert "FINAL ended no step" in outcome.error and "the baseline's node" not in outcome.error, "no node has it"
+
+    _, outcome = await _leg_on(stuck, OTHER, seconds, headless=True)
+
+    assert (outcome.error, outcome.exit_code, outcome.final) == ("", 75, None), "a step of FINAL ended"
 
 
 async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_it_there_before_final(
