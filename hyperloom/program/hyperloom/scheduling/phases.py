@@ -328,6 +328,7 @@ class SessionPhases:
         if self._settings.stop_after_map:
             # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
             return await self._stop_after_map(self._rooted)
+        await asyncio.to_thread(agent_lines.begin_round, self._layout.agent_plans / agent_lines.WARM_DIR)
         return await self._mapped(self._rooted)
 
     async def _mapped(self, prelude: PreludeResult, taken_up: bool = False) -> SessionOutcome | None:
@@ -357,10 +358,14 @@ class SessionPhases:
         opening = await self._agent_branches(prelude)
         if self._settings.agents:
             directory = self._layout.agent_plans / agent_lines.WARM_DIR
-            await asyncio.to_thread(agent_lines.begin_map, directory, self._settings.agent_directions)
+            await asyncio.to_thread(agent_lines.begin_map, directory, await self._given_files())
         if opening.map_for:
             return opening
         return opening._replace(indexes=tuple(range(len(opening.agents))))  # every agent, in the session's order
+
+    async def _given_files(self) -> dict[str, str]:
+        settings = self._settings
+        return await asyncio.to_thread(agent_lines.given_files, settings.agent_directions, settings.agent_dossier)
 
     async def _in_time(self, opening: AgentBranches) -> AgentBranches:
         """``opening`` as EXPLORE opens it, now that its end is known. A component agent whose branch would have
@@ -399,7 +404,8 @@ class SessionPhases:
         opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
         for an agent that maps again); with no branch when its work is done; and as at the session's start when it
         has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
-        was reviewed when it was made. A changed user map starts a fresh split for all agents after review.
+        was reviewed when it was made. A map or dossier of the user's that changed is split afresh for all agents,
+        after its review.
         If a mapping branch handed out its shares but none started, each agent gets its recorded share.
         Return ``None`` when the session needs a fresh opening."""
 
@@ -407,8 +413,7 @@ class SessionPhases:
         if not adapted or self._warm is None:
             return None
         indexes, directory = tuple(sorted(adapted)), self._layout.agent_plans / agent_lines.WARM_DIR
-        given = self._settings.agent_directions
-        if given and not await asyncio.to_thread(agent_lines.same_map, directory, given):
+        if not await asyncio.to_thread(agent_lines.same_given, directory, await self._given_files()):
             return None
         named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
         lines = [[self._layout.branch_dir(branch) / SESSION_DIR for branch in line] for line in named]

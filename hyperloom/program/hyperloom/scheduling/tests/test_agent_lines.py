@@ -58,7 +58,30 @@ def test_a_failed_read_cannot_replace_the_opening_history(tmp_path: Path, monkey
     assert record.read_bytes() == original
 
 
-def test_a_new_map_starts_new_lines_and_shares_but_keeps_the_roster_offset(tmp_path: Path) -> None:
+def test_only_a_change_to_what_the_user_gave_starts_new_lines_within_a_round(tmp_path: Path) -> None:
+    given, dossier, warm = tmp_path / "map.json", tmp_path / "dossier", tmp_path / agent_lines.WARM_DIR
+    dossier.mkdir()
+    given.write_text("{}")
+    (dossier / "index.md").write_text("as reviewed")
+
+    def files() -> dict[str, str]:
+        return agent_lines.given_files(str(given), str(dossier))
+
+    agent_lines.begin_map(warm, files())
+    agent_lines.note_agents(warm, 0, BOTH)
+    entries = _agents("b01", "b02")
+    agent_lines.begin_map(warm, files())
+    assert agent_lines.same_given(warm, files())
+    assert agent_lines.lines(warm, entries, BOTH) == [["b01"], ["b02"]]
+
+    for edited in (dossier / "index.md", dossier / "added.md", given):
+        edited.write_text("edited")
+        assert not agent_lines.same_given(warm, files()), edited.name
+        agent_lines.begin_map(warm, files())
+        assert agent_lines.lines(warm, entries, BOTH) == [[], []]
+
+
+def test_a_new_round_starts_new_lines_and_shares_but_keeps_the_roster_offset(tmp_path: Path) -> None:
     warm = tmp_path / agent_lines.WARM_DIR
     agents = ("engine", "engine")
     share = tmp_path / "old.json"
@@ -70,7 +93,7 @@ def test_a_new_map_starts_new_lines_and_shares_but_keeps_the_roster_offset(tmp_p
     entries.extend(_entry(name, BranchOrigin.SHARE, 5) for name in ("b03", "b04"))
     assert agent_lines.handed_out(tmp_path, 2)
 
-    agent_lines.begin_map(warm, "")
+    agent_lines.begin_round(warm)
     assert not agent_lines.handed_out(tmp_path, 2)
     assert agent_lines.first_shares(tmp_path, agents, BOTH) == ("", "")
     assert agent_lines.lines(warm, entries, BOTH) == [[], []]

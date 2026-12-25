@@ -8,8 +8,9 @@ with (:mod:`hyperloom.specialist.warm_start`). The question names, for each agen
 through, the newest first. The roster does not say which agent a branch was opened for, so the session records it
 as it opens them, in a file of its own under its agent plans (:data:`OPENINGS`):
 
-- **a fresh map,** the boundary of the lines a later run may use. A new round and a change to the user's map
-  both start new lines. Earlier openings stay in the journal; the roster counts branches across all rounds.
+- **where the lines start,** the boundary of what a later run may use. A new round (:func:`begin_round`) and a change
+  to the map or the dossier the user gave (:func:`begin_map`) start new lines, and nothing else does. Earlier
+  openings stay in the journal; the roster counts branches across all rounds.
 - **the agents' branches,** which EXPLORE opens at its start, one for each agent in the order it is given them:
   the record says how many agents' branches the roster held before, and which of the session's agents each is
   for, by the agent's index (:func:`note_agents`). The branches the roster got after that, in its own order, are
@@ -28,7 +29,7 @@ the order of branches alone, so two agents never go on from one branch's work.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
@@ -40,36 +41,44 @@ from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
 OPENINGS = "openings.jsonl"
 _UTF8 = "utf-8"
 _BEFORE, _AGENTS, _BRANCH, _PLACE = "before", "agents", "branch", "place"
-_PLAN, _MAP = "plan", "map_digest"
+_PLAN, _GIVEN = "plan", "given"
 
 
-def _digest(given: str) -> str:
-    if not given:
-        return ""
-    path = Path(given)
-    return digests(path, None)[str(path)]
+def given_files(directions: str, dossier: str) -> dict[str, str]:
+    """What the user gave the agents, the map ``directions`` and the ``dossier`` with it, as a review compares them
+    (:func:`~hyperloom.scheduling.review.digests`); empty when no map was given."""
+
+    return digests(Path(directions), Path(dossier) if dossier else None) if directions else {}
 
 
-def begin_map(directory: Path, given: str) -> None:
-    """Start new lines before any branch of a fresh map opens, even when this leg cannot open one."""
+def begin_round(directory: Path) -> None:
+    """Start new lines for a round of the session; the first round has none before it."""
 
-    if given or (directory / OPENINGS).is_file():
-        _append(directory, {_MAP: _digest(given)})
+    if (directory / OPENINGS).is_file():
+        _append(directory, {_GIVEN: {}})
 
 
-def same_map(directory: Path, given: str) -> bool:
-    """Whether the user's map is the one the current lines started from."""
+def begin_map(directory: Path, given: Mapping[str, str]) -> None:
+    """Start new lines when the agents open on other files than the current lines did; the lines go on otherwise,
+    also when every agent opens as at the session's start."""
+
+    if not same_given(directory, given):
+        _append(directory, {_GIVEN: dict(given)})
+
+
+def same_given(directory: Path, given: Mapping[str, str]) -> bool:
+    """Whether the files the user gave (:func:`given_files`) are what the current lines started from."""
 
     current = _current(directory)
-    return bool(current) and current[0].get(_MAP) == _digest(given)
+    return (current[0].get(_GIVEN, {}) if current else {}) == given
 
 
 def _current(directory: Path) -> list[dict]:
-    """The latest map and only the openings made on it."""
+    """The latest start of the lines and the openings recorded since."""
 
     rows = _read(directory)
     for index in reversed(range(len(rows))):
-        if _MAP in rows[index]:
+        if _GIVEN in rows[index]:
             return rows[index:]
     return rows
 
@@ -209,10 +218,12 @@ __all__ = [
     "WARM_DIR",
     "agents_before",
     "begin_map",
+    "begin_round",
     "first_shares",
+    "given_files",
     "handed_out",
     "lines",
     "note_agents",
     "note_share",
-    "same_map",
+    "same_given",
 ]

@@ -62,7 +62,7 @@ def _held(stage: Stage) -> list[dict[str, object]]:
 def _openings(stage: Stage) -> list[dict[str, object]]:
     record = stage.layout.agent_plans / agent_lines.WARM_DIR / agent_lines.OPENINGS
     rows = [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
-    return [row for row in rows if "map_digest" not in row]
+    return [row for row in rows if "given" not in row]
 
 
 async def test_component_agents_with_less_time_than_one_iteration_needs_get_no_branch_and_the_judge_has_the_slots(

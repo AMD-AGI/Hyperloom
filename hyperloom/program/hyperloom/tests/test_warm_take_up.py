@@ -27,6 +27,7 @@ from hyperloom.session.peers import Peers
 from hyperloom.specialist.model_sessions import SESSION_DIR
 from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.tests import test_skeleton
+from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet
 from hyperloom.tests.test_session_in_legs import _handed_over, _leg
 from hyperloom.tests.test_skeleton import (
     SETTINGS,
@@ -287,9 +288,32 @@ async def test_shares_that_were_handed_out_and_left_nothing_are_opened_again_wit
     assert _warm_rows(stage) == [{"branches": ["", ""], "plans": [None, None], "opened_as_at_the_start": [0, 1]}]
 
 
-@pytest.mark.parametrize("edited", [True, False], ids=["edited", "as reviewed"])
-async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agent_is_opened_anew_on_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool
+async def test_a_second_round_that_was_cut_goes_on_from_its_own_branches_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warm, split_maps = Asked(WarmStart((LEFT, None), (None, None), ("b01", "b02"))), []
+    stage = _two_agents(tmp_path, monkeypatch, warm, split_maps)
+    stage.regression = FailingRegressionSet()
+    _, first = await _leg(stage, None)
+    assert first.final is not None and first.final.chosen is None, "the first round is over, with nothing chosen"
+
+    _, cut = await _leg(stage, _next_leg_end(stage), taken_up=True, extend_hours=1.0)
+
+    assert _handed_over(cut) and warm.calls == [], "a new round opens its agents as at the session's start"
+    assert split_maps == [GIVEN_MAP, GIVEN_MAP]
+    second = [branch for branch in _agent_branches(stage) if branch not in ("b01", "b02")]
+    assert len(second) == len(AGENTS)
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0 and split_maps == [GIVEN_MAP, GIVEN_MAP]
+    [(lines, _out)] = warm.calls
+    assert lines == [[_workspace(stage, branch)] for branch in second], "no branch of the first round is in a line"
+
+
+@pytest.mark.parametrize("edited", ["map", "dossier", ""], ids=["map edited", "dossier edited", "as reviewed"])
+async def test_a_given_map_or_dossier_edited_since_its_review_is_asked_about_before_an_agent_is_opened_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: str
 ) -> None:
     # Only the first agent has a plan to go on from when the session is taken up.
     left = tmp_path / "left.json"
@@ -298,7 +322,10 @@ async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agen
     stage, given = _two_agents(tmp_path, monkeypatch, warm, split_maps), tmp_path / "maps" / "d.json"
     given.parent.mkdir()
     given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}), encoding="utf-8")
-    stage.settings = replace(stage.settings, agent_directions=str(given), review_gate=True)
+    dossier = tmp_path / "dossier"
+    dossier.mkdir()
+    (dossier / "index.md").write_text("as reviewed", encoding="utf-8")
+    stage.settings = replace(stage.settings, agent_directions=str(given), agent_dossier=str(dossier), review_gate=True)
 
     async def split(agents: tuple[str, ...], path: str, work: Path) -> tuple[str, ...]:
         split_maps.append(path)
@@ -320,7 +347,10 @@ async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agen
     assert _review_steps(stage) == reviews and split_maps == [str(given)]
 
     if edited:
-        given.write_text(json.dumps({"directions": [{"id": "m-moe"}, {"id": "m-attn"}]}), encoding="utf-8")
+        if edited == "map":
+            given.write_text(json.dumps({"directions": [{"id": "m-moe"}, {"id": "m-attn"}]}), encoding="utf-8")
+        else:
+            (dossier / "index.md").write_text("edited", encoding="utf-8")
         _, asked = await _leg(stage, _next_leg_end(stage), taken_up=True)
 
         assert asked.stop_reason is SessionStopReason.REVIEW_AWAITED
@@ -338,8 +368,8 @@ async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agen
     )
     opened = [branch for branch in _agent_branches(resumed) if branch not in ("b01", "b02")]
     plans = [resumed.sessions.plans[branch] for branch in opened]
-    expected = ["m-moe", "m-attn"] if edited else ["m-attn", "m-gemm"]
+    expected = ["m-moe", "m-attn"] if edited == "map" else ["m-attn", "m-gemm"]
     assert [item["id"] for plan in plans for item in review.directions(Path(plan))] == expected
-    assert (str(left) in plans) is not edited
+    assert (str(left) in plans) is (not edited)
     snapshot = await resumed.handle(Role.OBSERVER).snapshot()
     assert {item.id: item.holder for item in snapshot.agent_map} == dict(zip(expected, opened, strict=True))

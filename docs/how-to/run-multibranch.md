@@ -836,8 +836,9 @@ of its validation that had ended, which `MB-final/` holds.
     of the directions the session was given, or, where a mapping branch made the map, on the share that branch's
     split wrote for it, which `warm/openings.jsonl` keeps with the share's branch. Nobody reviews again and the
     agent maps nothing, also when no branch of any agent left a map or a plan.
-  - **If you edit the map supplied with `--agent-directions`,** the session splits the new map for all agents
-    after approval (immediately with `--no-review-gate`). Only branches opened on this split count on later resumes.
+  - **If you edit the map given with `--agent-directions` or its `--agent-dossier`,** the session asks for a new
+    review, then splits the map again for all agents, directions they had closed included (at once with
+    `--no-review-gate`). Only branches opened on this split count on later resumes.
   - **When no agent has a branch or a share to go on with,** all of them are opened as at the session's start.
     Where that start is a mapping branch and the dossier pass of an earlier run ended with its map still to hand
     out, the branch runs no pass again: it hands that map out, and reads a review of it that was decided since

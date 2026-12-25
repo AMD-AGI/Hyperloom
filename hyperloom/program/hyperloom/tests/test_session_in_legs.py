@@ -84,10 +84,12 @@ SHORT = GRACE + 0.9 * ONE_TEST_SECONDS
 SHORT_LEG = BUDGET.explore_end(START, ONE_TEST_SECONDS) + SHORT
 
 
-async def _leg(stage: Stage, hand_off: float | None, taken_up: bool = False) -> tuple[Stage, SessionOutcome]:
+async def _leg(
+    stage: Stage, hand_off: float | None, taken_up: bool = False, **how: float
+) -> tuple[Stage, SessionOutcome]:
     """One leg of the session of ``stage``, whose time is over at ``hand_off`` (``None``: the leg is told no time):
-    the session's first run, or with ``taken_up`` a run that takes it up as ``run --resume`` does, on a stage of its
-    own. The stage the leg ran on, and how the leg ended."""
+    the session's first run, or with ``taken_up`` a run that takes it up as ``run --resume`` does with ``how``, on a
+    stage of its own. The stage the leg ran on, and how the leg ended."""
 
     with pytest.MonkeyPatch.context() as patch:
         if hand_off is not None:
@@ -96,7 +98,7 @@ async def _leg(stage: Stage, hand_off: float | None, taken_up: bool = False) -> 
             return stage, await stage.run()
         persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
         resumed = _resumed(stage, persisted.settings)
-        return resumed, await resumed.resume(persisted.ended)
+        return resumed, await resumed.resume(persisted.ended, **how)
 
 
 def _phase_rows(stage: Stage) -> list[str]:
