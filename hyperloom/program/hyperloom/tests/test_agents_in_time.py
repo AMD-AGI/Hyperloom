@@ -19,7 +19,16 @@ from hyperloom.scheduling.phases import AGENT_START_SECONDS, AGENTS_TOO_LATE, SH
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
 from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.tests.test_session_in_legs import _handed_over, _leg
-from hyperloom.tests.test_skeleton import SETTINGS, Stage, _decisions, _origins, _stage, _two_component_agents
+from hyperloom.tests.test_skeleton import (
+    SETTINGS,
+    Stage,
+    _decisions,
+    _origins,
+    _shares,
+    _stage,
+    _two_component_agents,
+    _two_component_agents_reviewed,
+)
 from hyperloom.tests.test_warm_take_up import (
     AGENTS,
     FIRST_LEG_END,
@@ -37,6 +46,9 @@ TOO_LONG = 600.0
 #: A floor that the first leg and a leg told no time have room for in a session of an hour, and a leg of
 #: ``LEG_SECONDS`` has not.
 SHORT_FLOOR = 3.0
+#: A floor the shares of a session of half an hour are over by less than an agent's start: its EXPLORE has a little more
+#: than 19 minutes, less than two of its tests, so an agent may run to its end.
+NEAR_FLOOR = 18.0
 
 
 def _held(stage: Stage) -> list[dict[str, object]]:
@@ -132,3 +144,15 @@ async def test_a_take_up_with_too_little_time_uses_no_warm_plan_and_the_next_one
     assert [asked for asked, _out in warm.calls] == [lines, lines], "the same lines, asked again"
     [opened] = [branch for branch in _agent_branches(resumed) if branch not in ("b01", "b02")]
     assert resumed.sessions.plans[opened] == LEFT
+
+
+async def test_the_shares_of_a_mapping_branch_open_until_the_floor_with_no_time_taken_off_for_a_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage, _map, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
+    stage.settings = replace(stage.settings, review_gate=False, agent_share_minutes=NEAR_FLOOR)
+
+    _, finished = await _leg(stage, None)
+
+    assert finished.exit_code == 0
+    assert _held(stage) == [] and len(_shares(stage)) == len(AGENTS)

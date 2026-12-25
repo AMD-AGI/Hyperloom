@@ -111,7 +111,7 @@ from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prom
 from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
-from hyperloom.scheduling.phases import AGENT_START_SECONDS, AgentBranches, NO_CARDS_LEFT, SessionPhases
+from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -785,14 +785,14 @@ class Session(SessionPhases):
             f" {need:g} one iteration of a component agent needs (--agent-share-minutes)"
         )
 
-    async def _share_time(self) -> tuple[float, float]:
+    async def _share_time(self, start_seconds: float = 0.0) -> tuple[float, float]:
         """How long an agent's branch opened now would run before its cutoff, as its agent reckons it by the session's
-        tests so far once it has started (:data:`AGENT_START_SECONDS`), and about when that falls under
+        tests so far, ``start_seconds`` after the branch opens, and about when that falls under
         ``--agent-share-minutes``."""
 
         from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 
-        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - AGENT_START_SECONDS
+        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - start_seconds
         runway = run_seconds(ends - self._clock.now(), records, CUTOFF_SECONDS)
         margin = collection_margin(records, CUTOFF_SECONDS)
         return runway, ends - margin - self._settings.agent_share_minutes * MINUTE

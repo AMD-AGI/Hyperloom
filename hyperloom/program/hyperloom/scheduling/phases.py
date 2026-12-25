@@ -64,7 +64,8 @@ WARM_START = "the agents go on from what their last branches left"
 #: ``--agent-share-minutes`` before its cutoff, so its agent would end before its first iteration.
 AGENTS_TOO_LATE = "too little time left for a component agent's branch"
 #: How long after its branch opens an agent first asks how much time it has: its sandbox and its own start come
-#: first. The time a branch opened now would have is reckoned from then.
+#: first. The time an agent's branch opened with EXPLORE would have is reckoned from then; a mapping branch's shares
+#: are held to the floor alone.
 AGENT_START_SECONDS = 180.0
 #: The option that sets the least time a component agent's branch must have.
 SHARE_OPTION = "--agent-share-minutes"
@@ -313,7 +314,7 @@ class SessionPhases:
 
         floor = self._settings.agent_share_minutes
         if floor > 0 and (opening.indexes or opening.map_for):
-            runway, _open_by = await self._share_time()
+            runway, _open_by = await self._share_time(0.0 if opening.map_for else AGENT_START_SECONDS)
             minutes = runway / _MINUTE
             component = await self._component_agents() if minutes < floor else {}
             held = [index for index in opening.indexes if index in component]
