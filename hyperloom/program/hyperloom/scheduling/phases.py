@@ -340,8 +340,10 @@ class SessionPhases:
         opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
         for an agent that maps again); with no branch when its work is done; and as at the session's start when it
         has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
-        was reviewed when it was made. ``None`` when the session runs no component agent, or no agent's line holds
-        a run with a map: every agent then opens as at the session's start."""
+        was reviewed when it was made. That holds too when no agent's line holds a run with a map or a plan, once a
+        mapping branch had handed the map out: each agent then opens on its share of it. ``None`` when the session
+        runs no component agent, or none has a run or a share to go on with: every agent then opens as at the
+        session's start."""
 
         adapted = await self._component_agents()
         if not adapted or self._warm is None:
@@ -350,16 +352,20 @@ class SessionPhases:
         named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
         lines = [[self._layout.branch_dir(branch) / SESSION_DIR for branch in line] for line in named]
         warm = await self._warm(lines, directory)
-        if warm is None:
+        if warm is not None:
+            left, branches = warm.plans, warm.branches
+        elif self._passes.kept() is None and agent_lines.handed_out(self._layout.agent_plans, len(indexes)):
+            left, branches = (None,) * len(indexes), ("",) * len(indexes)
+        else:
             return None
-        anew = [index for index, plan, after in zip(indexes, warm.plans, warm.branches) if plan is None and not after]
+        anew = [index for index, plan, after in zip(indexes, left, branches) if plan is None and not after]
         start = await self._first_shares() if anew else ()
-        plans = {index: plan for index, plan in zip(indexes, warm.plans) if plan is not None}
+        plans = {index: plan for index, plan in zip(indexes, left) if plan is not None}
         plans.update({index: start[index] for index in anew})
         agents = self._settings.agents
         plans.update(dict.fromkeys((index for index in range(len(agents)) if index not in adapted), ""))
         opened = sorted(plans)
-        detail = {"branches": list(warm.branches), "plans": list(warm.plans), "opened_as_at_the_start": anew}
+        detail = {"branches": list(branches), "plans": list(left), "opened_as_at_the_start": anew}
         self._decisions.record(Decision(DecisionKind.PRELUDE, WARM_START, INTEGRATION_BRANCH, detail))
         shares = tuple(plans[index] for index in opened)
         return AgentBranches(tuple(agents[index] for index in opened), shares, (), tuple(opened))

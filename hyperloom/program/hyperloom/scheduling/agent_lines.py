@@ -75,16 +75,34 @@ def first_shares(plans_dir: Path, agents: Sequence[str], component: Iterable[int
     whose last share was recorded with no plan (a later split that wrote none clears an earlier one's), and for
     a plan that is gone: such an agent maps for itself, as with no record."""
 
-    recorded: dict[int, str] = {}
-    for row in _read(plans_dir / WARM_DIR):
-        place, plan = row.get(_PLACE), row.get(_PLAN)
-        if isinstance(place, int):  # a share's row: the rows of the agents' own branches name no place
-            recorded[place] = plan if isinstance(plan, str) else ""
+    recorded = _recorded_shares(plans_dir)
     shares = [""] * len(agents)
     for place, agent in enumerate(sorted(component)):
         if recorded.get(place) and agent < len(shares) and (plans_dir / recorded[place]).is_file():
             shares[agent] = str((plans_dir / recorded[place]).absolute())  # absolute, as a split gives a plan
     return tuple(shares)
+
+
+def handed_out(plans_dir: Path, places: int) -> bool:
+    """Whether a mapping branch handed a map out to all of the session's ``places`` component agents, and what the
+    split wrote for each is still there: the plan of its place, or none for a map that was not split."""
+
+    recorded = _recorded_shares(plans_dir)
+    return places > 0 and all(
+        place in recorded and (not recorded[place] or (plans_dir / recorded[place]).is_file())
+        for place in range(places)
+    )
+
+
+def _recorded_shares(plans_dir: Path) -> dict[int, str]:
+    """The plan last recorded for each place of a share, ``""`` for one recorded with none."""
+
+    recorded: dict[int, str] = {}
+    for row in _read(plans_dir / WARM_DIR):
+        place, plan = row.get(_PLACE), row.get(_PLAN)
+        if isinstance(place, int):  # a share's row: the rows of the agents' own branches name no place
+            recorded[place] = plan if isinstance(plan, str) else ""
+    return recorded
 
 
 def _from(home: Path, plan: str) -> str:
@@ -152,4 +170,13 @@ def _append(directory: Path, row: dict) -> None:
     write_shared_text(directory / OPENINGS, "".join(json.dumps(each) + "\n" for each in rows))
 
 
-__all__ = ["OPENINGS", "WARM_DIR", "agents_before", "first_shares", "lines", "note_agents", "note_share"]
+__all__ = [
+    "OPENINGS",
+    "WARM_DIR",
+    "agents_before",
+    "first_shares",
+    "handed_out",
+    "lines",
+    "note_agents",
+    "note_share",
+]

@@ -8,6 +8,7 @@ agent opens as at the session's start."""
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from collections.abc import Sequence
 from dataclasses import replace
@@ -27,9 +28,11 @@ from hyperloom.tests.test_skeleton import (
     SETTINGS,
     START,
     Stage,
+    _decide,
     _decisions,
     _origins,
     _resumed,
+    _review_steps,
     _shares,
     _stage,
     _two_component_agents,
@@ -74,6 +77,16 @@ def _two_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: Asked, sp
     stage.settings = replace(SETTINGS, agents=AGENTS, agent_directions=GIVEN_MAP, review_gate=False)
     stage.judge = ScriptedCompletion([])
     return stage
+
+
+async def _written_shares(agents: tuple[str, ...], _map_file: str, work_dir: Path, *_more: object) -> tuple[str, ...]:
+    """A split that writes a plan for each agent."""
+
+    written = [work_dir / "shares" / f"share-{place + 1}.json" for place in range(len(agents))]
+    for share in written:
+        share.parent.mkdir(parents=True, exist_ok=True)
+        share.write_text("{}", encoding="utf-8")
+    return tuple(str(share) for share in written)
 
 
 def _next_leg_end(stage: Stage) -> float:
@@ -227,14 +240,7 @@ async def test_an_agent_whose_share_never_started_opens_on_the_share_the_split_w
     monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
     stage, _map, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
 
-    async def split(agents: tuple[str, ...], _map_file: str, work_dir: Path, *_more: object) -> tuple[str, ...]:
-        written = [work_dir / "shares" / f"share-{place + 1}.json" for place in range(len(agents))]
-        for share in written:
-            share.parent.mkdir(parents=True, exist_ok=True)
-            share.write_text("{}", encoding="utf-8")
-        return tuple(str(share) for share in written)
-
-    monkeypatch.setattr(lifecycle, "agent_plans", split)
+    monkeypatch.setattr(lifecycle, "agent_plans", _written_shares)
     stage.settings = replace(stage.settings, review_gate=False)
     assert _handed_over((await _leg(stage, FIRST_LEG_END))[1])
     shares = _shares(stage)
@@ -252,3 +258,26 @@ async def test_an_agent_whose_share_never_started_opens_on_the_share_the_split_w
     assert _origins(resumed) == {**_origins(stage)}, "the roster is the session's, read from its directory"
     assert len(_agent_branches(resumed)) == len(before) + len(AGENTS), "no mapping branch opened again"
     assert _warm_rows(stage) == [{"branches": ["", second], "plans": [None, LEFT], "opened_as_at_the_start": [0]}]
+
+
+async def test_shares_that_were_handed_out_and_left_nothing_are_opened_again_with_no_second_pass_or_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A person approved the map of a mapping branch, its shares opened, and no agent got as far as its checkout.
+    warm = Asked(None)
+    monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
+    stage, _map, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(lifecycle, "agent_plans", _written_shares)
+    (_, first), _decided = await asyncio.gather(_leg(stage, FIRST_LEG_END), _decide(stage, True))
+    assert _handed_over(first)
+    shares, before, reviews = _shares(stage), _agent_branches(stage), _review_steps(stage)
+    assert len(shares) == len(AGENTS)
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0 and len(warm.calls) == 1
+    assert resumed.sessions.mapping == {}, "no mapping branch opened, so no dossier pass ran"
+    assert _review_steps(stage) == reviews, "and nobody was asked again"
+    opened = [branch for branch in _agent_branches(resumed) if branch not in before]
+    assert sorted(resumed.sessions.plans[branch] for branch in opened) == sorted(shares.values())
+    assert _warm_rows(stage) == [{"branches": ["", ""], "plans": [None, None], "opened_as_at_the_start": [0, 1]}]

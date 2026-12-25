@@ -154,3 +154,25 @@ def test_a_plan_is_kept_by_its_path_from_the_agent_plans_however_the_session_s_f
     assert '"plan": "shares/share-1.json"' in record
     [given] = agent_lines.first_shares(plans, ("/agents/component",), (0,))
     assert Path(given).is_absolute() and Path(given) == share, "given as a split gives a plan: an absolute path"
+
+
+def test_a_map_is_handed_out_once_each_agent_s_share_is_recorded_and_while_its_plan_is_there(tmp_path: Path) -> None:
+    plans, directory = tmp_path / "plans", tmp_path / "plans" / agent_lines.WARM_DIR
+    shares = [plans / "shares" / f"share-{place + 1}.json" for place in range(2)]
+    shares[0].parent.mkdir(parents=True)
+    for share in shares:
+        share.write_text("{}", encoding="utf-8")
+    assert not agent_lines.handed_out(plans, 2) and not agent_lines.handed_out(plans, 0)
+
+    agent_lines.note_agents(directory, 0, [0, 1])
+    agent_lines.note_share(directory, "b02", 0, str(shares[0]))
+    assert not agent_lines.handed_out(plans, 2), "a run killed between two shares has not handed the map out"
+
+    agent_lines.note_share(directory, "b03", 1, str(shares[1]))
+    assert agent_lines.handed_out(plans, 2)
+
+    shares[1].unlink()
+    assert not agent_lines.handed_out(plans, 2), "a share that is gone cannot be opened again"
+
+    agent_lines.note_share(directory, "b05", 1)
+    assert agent_lines.handed_out(plans, 2), "a map that was not split gave its agent no plan"
