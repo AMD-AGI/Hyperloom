@@ -47,7 +47,8 @@ RETRACTION_ID = "retraction"
 
 class Rule(Protocol):
     """How the session's workload is judged; ``accuracy_round`` says whether its tests run the eval it reads, and
-    ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent.
+    ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent, ``root_gates``
+    those of them that read the candidate against the root's baseline and nothing of its parent's record.
 
     PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
     ``confirms_ahead`` says whether a test is short enough to submit its confirming retest before the judgement asks
@@ -57,6 +58,7 @@ class Rule(Protocol):
 
     accuracy_round: bool
     speed_gates: frozenset[str]
+    root_gates: frozenset[str]
     baseline_tests: int
     min_baselines: int
     confirms_ahead: bool
@@ -87,6 +89,7 @@ class InferenceXRule(Rule):
     power_budget: PowerBudget = PowerBudget()
     accuracy_round = True
     speed_gates = inferencex.SPEED_GATES
+    root_gates = inferencex.ROOT_GATES
     baseline_tests = inferencex.BASELINE_TESTS
     min_baselines = inferencex.MIN_BASELINES
     confirms_ahead = True
@@ -159,6 +162,7 @@ class AgentXRule(Rule):
     power_budget: PowerBudget = PowerBudget()
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
+    root_gates = agentx.ROOT_GATES
     baseline_tests = 1
     min_baselines = 1
     confirms_ahead = False

@@ -433,6 +433,22 @@ async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_n
     assert choice.chosen is not None and longer.progressed, "it ended the sweep too"
 
 
+@pytest.mark.parametrize("unsettled", [True, False])
+async def test_a_step_held_to_a_value_measured_again_here_is_progress_unless_the_next_leg_measures_it_again_too(
+    tmp_path: Path, unsettled: bool
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    window = replace(_window(bench, 1.5 * TEST_SECONDS), unsettled=unsettled)
+    measured_again = replace(_candidates(bench).integration, recorded_value=1041.0)
+
+    with pytest.raises(FinalUnfinished):
+        await _selector(bench).select(replace(_candidates(bench), integration=measured_again), window)
+
+    assert _records(bench)[REPRODUCTION]["held_to"] == 1041.0
+    assert (window.progressed, len(window.again)) == ((False, 1) if unsettled else (True, 0))
+
+
 async def test_the_time_a_leg_on_another_node_needs_counts_a_step_this_node_had_kept(tmp_path: Path) -> None:
     """The sweep is this node's and is read back; the reproduction another node's, and measured again."""
 

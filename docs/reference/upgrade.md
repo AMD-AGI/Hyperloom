@@ -475,6 +475,20 @@ A checkout of Hyperloom used without an install declares no adapter: there a mod
 After `--autonomous-agent` the word `engine` now stands for the engine. An agent of your own in a folder of that name in
 the working directory, which `--autonomous-agent engine` started before, is given as `--autonomous-agent ./engine`.
 
+### Required: a reader of the report's FINAL table reads the renamed column
+
+In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
+`waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
+candidate whose value was recorded on another node to none of those that compare its cold start with that value.
+A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
+two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+`node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
+value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
+against. Both are null unless the session's baseline was measured more than once. In such a session the column
+`vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
+not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
+unknown keys must accept both.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -599,6 +613,34 @@ extension does not load, and packaging is pure Python.
   when that merge is not kept. The next run now makes those single tests too, where the run ended before they
   started.
 
+A resume on another node than the one that measured the baseline measures the root and the integration head again
+there first. A resume in another image, on another count of cards or from another base launch is refused (exit 1),
+on the node that measured the baseline too, where such a resume ran before.
+A node is known by `NODE_NAME`, or by the hostname when that is not set, and a container has a hostname of its own: a
+resume in a new container on the same machine measures again too. To keep the baseline there, give the first run and
+the resume the same `NODE_NAME`, or the containers the same hostname.
+The session's deadline does not cut these tests, as it does not cut FINAL: where they leave EXPLORE no time, the
+resume goes on to FINAL. A leg that is told its time (`HYPERLOOM_LEG_UNTIL`) and has too little of it for them starts
+none of them and exits 1: its `error` says how many minutes a leg needs, and the session can still be resumed. A
+leg that measured them and then ended no other test exits 1 in the same way, and not 75.
+What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
+reads each recorded value over the baseline of the leg that recorded it, never over another node's.
+A branch's lead over the integration head, and how far a branch lies behind it, are read after such a move from
+the two as a pair: both as the session held them when the later of the two was made, carried to the latest
+baseline. So a branch an earlier leg recorded stands beside the head as that leg recorded it, and a branch of the
+later leg, one that has not committed yet included, reads against values of the later node; a head an earlier leg
+recorded does not lead a head measured again on the later node by what the two nodes differ by. That is how the
+stranded leads the judge is told and the integrator tests once more are read, what a specialist that asks for its
+branch to follow the head is told, and the stranded leads of the session breakdown. The frontier score reads a
+branch's head as the session holds it now, carried to the latest baseline.
+
+A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
+integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This
+includes the node the session started on, once a resume measured the baseline elsewhere. A baseline that cannot be
+measured there ends the command with no FINAL and exit 1, and the session can still be finished or resumed. On
+another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
+against the baseline as it is recorded, and a WARNING says so.
+
 ### Optional: give the specialists domain notes with `--reference`
 
 The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
@@ -612,7 +654,8 @@ benchmark per mode by hand. The session's `--compute-partition-mode` check is un
 
 ### Optional: new commands, options, variables and files
 
-A session that uses none of these runs as before.
+A session that uses none of these runs as before. Two of them every session on this machine's cards now writes:
+`MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
 
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
@@ -626,12 +669,14 @@ A session that uses none of these runs as before.
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
   steps, made when FINAL has one to keep: a new session's directory has no empty one),
   `MB-toolbox/nodes/nodes.json` (a session's other nodes and their proofs),
-  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it) and, under the agent
-  plans, `warm/pass.json` (how the dossier pass of a mapping branch ended). A session an earlier
-  version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
-  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
+  `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it; a session on this
+  machine's own cards writes it, and a resume and a `final-only` read it) and, under the agent plans, `warm/pass.json`
+  (how the dossier pass of a mapping branch ended). A session an earlier version wrote has none of them, and `run
+  --resume` and `final-only` refuse such a session as before; see [Required: finish in-flight sessions before
+  upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **In reports:** the session's flow record says how many points of the concurrency sweep were left for want of time,
-  which the sweep's report marks `skipped_budget`.
+  which the sweep's report marks `skipped_budget`; a point's row names the node its test ran on; and each FINAL
+  candidate in `MB-report.json` has `node` and `carried`.
 
 ---
 
