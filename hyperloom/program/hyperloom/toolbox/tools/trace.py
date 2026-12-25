@@ -14,9 +14,10 @@ The workload the graded wave is weighted by (``CONC``, ``ISL``, ``OSL`` of the p
 the session's baseline measured) comes from the request alone (``toolbox/analysis.py``): a toolbox serving many branches
 has no workload of its own. A digest that warns names the raw trace, for whoever can read it to look at directly.
 
-A Loom profile leaves no rank trace but ``profile/loom-hal.json``, the HAL dispatch statistics its server printed. For
-it the tool writes ``digest.md`` and ``dispatches.csv`` (:mod:`~.loom_hal`): dispatches ranked by summed device time over
-the server's whole lifetime, with no phases, op shares or rooflines. The result names them as ``digest_md_path`` and
+A server under no torch profiler leaves no rank trace but a table of dispatch times: ``profile/loom-hal.json``, the HAL
+statistics a Loom server printed, or ``profile/kernel-dispatches.json``, summed from llama.cpp's rocprofv3 kernel
+trace. For it the tool writes ``digest.md`` and ``dispatches.csv`` (:mod:`~.dispatch_digest`): dispatches ranked by
+summed device time, with no phases, op shares or rooflines. The result names them as ``digest_md_path`` and
 ``ops_csv_path`` and has no ``trace_digest_path``.
 """
 
@@ -44,7 +45,7 @@ from hyperloom.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Wo
 from hyperloom_common.gpu_card import session_card
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from hyperloom.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
-from hyperloom.toolbox.tools.loom_hal import hal_digest
+from hyperloom.toolbox.tools.dispatch_digest import dispatch_digest
 from hyperloom.toolbox.tools.op_shares import MODULE_SHARES_KEY, with_op_shares
 
 TRACE_TOOL = "trace"
@@ -129,7 +130,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     hints, workload = _workload(payload)
     card = session_card()
     out_dir = session_dir / "trace"
-    result = hal_digest(trace_input, out_dir, workload, card)
+    result = dispatch_digest(trace_input, out_dir, workload, card)
     if result is None:
         digest = analyse(trace_input, workload=workload, card=card)
         files = write_digest(digest, out_dir)

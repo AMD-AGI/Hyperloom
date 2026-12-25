@@ -4,8 +4,7 @@
 """What the model behind a branch's specialist is told: its role once, and at every launch where its branch stands.
 
 The role says how a long-running specialist works through the session's tools, the base launch every recipe changes,
-how its candidates are judged, what its profile and settings steps mean on a
-server built from its checkout or run under no profiler, how it
+how its candidates are judged, what its settings steps mean on a server built from its checkout, how it
 declares a correctness fix with its repro case, and which gains the toolbox refuses as fake (main's ``FAKE_GAINS``
 catalog, so a new row reaches the role); in a session that keeps launch configuration only it ends by saying so, and
 that this overrides what it says of source work before. The
@@ -14,8 +13,7 @@ latest plan; then the repair a repair branch was opened for, the direction the u
 branch and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
 on where the last one stopped, and what the integration head holds against the branch head. A
 session whose turn ended is woken by :func:`wake_message`, with what its inbox and the runtime's notices brought, or
-by :func:`nudge_message` when nothing came and it has nothing running, in the words of the evidence its server
-gives: a profile, or the step budget of a server that runs under none. A CLI restarted on its crashed conversation
+by :data:`NUDGE_MESSAGE` when nothing came and it has nothing running. A CLI restarted on its crashed conversation
 is told by :func:`resume_message` why it stopped, where its worktree stands and what arrived while it was down; one
 that goes on with an idle session's conversation is told by :func:`idle_resume_message` what changed since its last
 turn, the integration head included.
@@ -34,7 +32,7 @@ from typing import TYPE_CHECKING
 from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
-from hyperloom.frameworks.framework_registry import hal_statistics_flag
+from hyperloom.frameworks.framework_registry import profile_has_op_shares
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
@@ -62,7 +60,7 @@ from hyperloom.rulegate.power import (
 )
 from hyperloom.specialist.following import REROOT
 from hyperloom.specialist.judging import NOTICE
-from hyperloom.specialist.loom import HAL_GUIDANCE, LOOM_GUIDANCE
+from hyperloom.specialist.loom import LOOM_GUIDANCE
 from hyperloom.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
@@ -137,36 +135,15 @@ _WAIT_WAKE = """\
 Nothing new arrived for your branch, and this still runs: {running}. A result wakes you as it lands: act meanwhile if \
 you have something to do, or end your turn again to keep waiting."""
 
-_NUDGE = """\
+NUDGE_MESSAGE = """\
 Your turn ended with no test of yours running and nothing new for your branch. Nothing arrives on its own: a brief \
 comes only when the integration head moves, and no one hands your branch a new direction, so read blackboard_brief for \
-your head and act now. {act} If your \
+your head and act now. Settings run out; source work does not: take the operator the profile ranks highest in your \
+direction and write a patch, a fused or tuned kernel, or a port of a PR the image lacks, and test it. If your \
 direction is done on this head, choose another. If no candidate clears the bar, buy the \
-number first: {measure} Turns that end with nothing to test stop your branch."""
-
-
-@dataclass(frozen=True)
-class _NudgeEvidence:
-    """What a nudge sends an idle specialist to: the work to take up (``act``), and the number to buy when no
-    candidate clears the bar (``measure``)."""
-
-    act: str
-    measure: str
-
-
-_NUDGE_PROFILED = _NudgeEvidence(
-    act="Settings run out; source work does not: take the operator the profile ranks highest in your direction and "
-    "write a patch, a fused or tuned kernel, or a port of a PR the image lacks, and test it.",
-    measure="profile, log the dispatch path, or break down a flat result. Once a profile analysis failed, profile no "
-    "later head on the same execution path: read the code on the top operator's path, log its dispatch path or break "
-    "down a flat result instead.",
-)
-_NUDGE_UNPROFILED = _NudgeEvidence(
-    act="A sweep of values runs out; a code path no test of this session ran does not: take the largest line of your "
-    "step budget in your direction and test an option the launch leaves unset, a source patch, a tuned or merged "
-    "kernel, or a port of a pull request your worktree lacks.",
-    measure="a one-time timing log line on the path, or break down a flat result.",
-)
+number first: profile, log the dispatch path, or break down a flat result. Once a profile analysis failed, profile no \
+later head on the same execution path: read the code on the top operator's path, log its dispatch path or break \
+down a flat result instead. Turns that end with nothing to test stop your branch."""
 _RESUMED = """\
 Your CLI stopped ({reason}) and was restarted on the same conversation: go on from where you stopped.
 {worktree}
@@ -207,9 +184,7 @@ _LAUNCH = (
     _WAKE,
     _WAKE_ITEM,
     _MOVED,
-    _NUDGE,
-    *astuple(_NUDGE_PROFILED),
-    *astuple(_NUDGE_UNPROFILED),
+    NUDGE_MESSAGE,
     _RESUMED,
     _KEPT,
     _RESET,
@@ -345,9 +320,14 @@ _FIRST_IDEA_CHECKOUT = (
     "direction. On this server an option the launch does not set and a choice among the model files already there "
     "are code paths, not a settings sweep: any branch tests one its evidence points at."
 )
-_UNPROFILED = """
-This server runs under no profiler here: a profile test is refused, so submit none; wherever the steps above say \
-profile or name the operators a profile ranks, use the step budget from the timing lines and the source instead."""
+_DISPATCHES_ONLY = """
+For this server the trace tool ranks dispatches by summed device time; the digest's first line says which part of \
+the server's run they cover. The percentages are shares of summed device durations, not wall time, a phase split or \
+graded operator ceilings. Read the existing profile's digest with analysis_result even if the brief has no ceilings. \
+Do not reprofile just to get a phase split. Verify a dispatch against the program that calls it and measure its \
+change on a normal test. Never put device profiling flags in a recipe. A bandwidth estimate, when present, models \
+undrafted decode only."""
+
 _NO_GPU = (
     "Do not start servers or benchmarks yourself: the toolbox measures every test in a fresh sandbox. You have no GPU "
     "of your own: submit_test is how you measure."
@@ -540,14 +520,12 @@ class RoleServer:
     launch, which every recipe changes (none: not shown), ``components`` the framework components its worktrees hold
     (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
     ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
-    from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
-    profile steps read the step budget instead, ``pins`` the server flags the session holds fixed, which a role is told
+    from its checkout names, ``pins`` the server flags the session holds fixed, which a role is told
     so that it spends no test on a recipe that changes one. ``shared_card`` makes even long leases interruptible."""
 
     base: ServerBase | None = None
     components: Sequence[str] = ()
     test_outputs: Path | None = None
-    profiled: bool = True
     pins: ServerPins = ServerPins()
     shared_card: bool = False
 
@@ -577,7 +555,7 @@ def role_prompt(
     gpu_rule = _DEV_SANDBOX.format(term=term, work=work) if dev_leases > 0 else _NO_GPU
     checkouts = _laid_over(server.components, CHECKOUT_BASE)
     trees = _laid_over(server.components, TREE_BASE)
-    hal = any(map(hal_statistics_flag, trees))
+    dispatches_only = not all(map(profile_has_op_shares, server.components))
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
@@ -590,8 +568,7 @@ def role_prompt(
         _native(native or {}),
         _checkouts(checkouts, server.test_outputs),
         "".join(_TREE_PROMPTS.get(name, _TREE).format(component=name) for name in trees if workload.source_changes),
-        HAL_GUIDANCE if hal and server.profiled else "",
-        "" if server.profiled else _UNPROFILED,
+        _DISPATCHES_ONLY if dispatches_only else "",
         _references(references or {}),
         _base(server.base),
         _pins(server.pins),
@@ -900,12 +877,6 @@ def wait_wake_message(tests: Sequence[str], profiles: Sequence[str]) -> str:
     return _WAIT_WAKE.format(running="; ".join(running))
 
 
-def nudge_message(*, profiled: bool) -> str:
-    """The message to a specialist whose turn ended with nothing of its own running and nothing new arrived;
-    ``profiled`` says whether its server runs under a profiler, whose ranking the message then sends it to."""
-    return _NUDGE.format(**asdict(_NUDGE_PROFILED if profiled else _NUDGE_UNPROFILED))
-
-
 def prompt_versions() -> dict[str, str]:
     """``{prompt name: the first hex digits of the sha256 of its text}``, for the session's manifest fingerprint."""
     role = _ROLE.format(
@@ -919,11 +890,11 @@ def prompt_versions() -> dict[str, str]:
     agentx = (text for objective in AgentXObjective for text in astuple(_agentx_grading(objective)))
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_REVIEW)
-    checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
+    checkout = (*checkout, _FIRST_IDEA_CHECKOUT)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, *LONG_LEASE, *SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)
     settings += (*_HOLDS.values(), *agentx)
-    settings += (_TREE, *_TREE_PROMPTS.values(), HAL_GUIDANCE)
+    settings += (_TREE, *_TREE_PROMPTS.values(), _DISPATCHES_ONLY)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {
@@ -967,6 +938,7 @@ def _entry(record: BranchLogRecord, chars: int = ENTRY_CHARS) -> str:
 
 __all__ = [
     "ENTRY_CHARS",
+    "NUDGE_MESSAGE",
     "RECENT_ENTRIES",
     "SUMMARY_ENTRIES",
     "SUMMARY_ENTRY_CHARS",
@@ -980,7 +952,6 @@ __all__ = [
     "integration_section",
     "launch_prompt",
     "lease_wake_message",
-    "nudge_message",
     "prompt_versions",
     "resume_message",
     "role_prompt",

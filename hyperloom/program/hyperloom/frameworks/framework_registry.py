@@ -229,8 +229,9 @@ def hal_statistics_flag(framework: str | None) -> str | None:
 
 
 def profile_has_op_shares(framework: str | None) -> bool:
-    """Whether an analysed profile of ``framework`` leaves op shares; a HAL statistics table ranks dispatches only."""
-    return hal_statistics_flag(framework) is None
+    """Whether an analysed profile of ``framework`` leaves op shares; without the torch profiler it ranks dispatches
+    only."""
+    return torch_profiled(framework)
 
 
 def shipped_config_name(kind: str, framework: str) -> str:

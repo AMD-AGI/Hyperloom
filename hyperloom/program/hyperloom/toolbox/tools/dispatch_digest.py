@@ -1,7 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Digest native HAL aggregates without inventing a timeline or graded phase shares."""
+"""Digest a table of dispatch times without inventing a timeline or graded phase shares.
+
+A server that runs under no torch profiler leaves such a table: Loom prints one at shutdown, and the runner sums
+llama.cpp's rocprofv3 kernel trace into one.
+"""
 
 from __future__ import annotations
 
@@ -14,17 +18,35 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.measure.framework.loom_profile import HAL_TRACE
+from hyperloom.measure.framework.rocprofv3_profile import KERNEL_DISPATCHES
 from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_theoretical_peak_output_tok_per_sec
 from hyperloom.roofline.roofline_model_meta import ModelMeta
 from hyperloom.trace_analysis.hl_trace.digest import TraceInputError
 from hyperloom.trace_analysis.hl_trace.phase_mix import OWN_DEGRADED_KEY, Workload
 from hyperloom_common.gpu_card import GpuCard
 
-__all__ = ["hal_digest"]
+__all__ = ["dispatch_digest"]
 
-_SCOPE = "HAL times cover the whole server lifetime, not separate prefill and decode windows"
-_INVALID = "invalid_hal_profile"
+_INVALID = "invalid_dispatch_profile"
+_GZIP_SUFFIX = ".gz"
 _TOP = 20
+
+
+@dataclass(frozen=True)
+class _Profiler:
+    name: str
+    scope: str
+
+
+#: The profiler that left each table, by the table's file name.
+_PROFILERS = {
+    HAL_TRACE: _Profiler(
+        "Loom HAL", "HAL times cover the whole server lifetime, not separate prefill and decode windows"
+    ),
+    KERNEL_DISPATCHES: _Profiler(
+        "rocprofv3", "Kernel times cover the measured window, not separate prefill and decode windows"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -50,7 +72,7 @@ def _ranked(dispatches: dict[str, Any]) -> list[_Row]:
     rows = []
     for name, record in dispatches.items():
         if not isinstance(record, dict) or not name or not name.isprintable():
-            raise TraceInputError(_INVALID, "invalid HAL dispatch")
+            raise TraceInputError(_INVALID, "invalid dispatch")
         count, ms = record.get("count"), record.get("total_ms")
         if type(count) is not int or count < 1 or type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0:
             raise TraceInputError(_INVALID, "invalid dispatch count or duration")
@@ -86,21 +108,28 @@ def _memory_reference(geometry: object, workload: Workload | None, card: GpuCard
     )
 
 
-def hal_digest(source: Path, out: Path, workload: Workload | None, card: GpuCard | None) -> dict[str, Any] | None:
-    """Read only a HAL capture, returning None for other profilers. The bundle may have been compressed."""
-    path = source / HAL_TRACE if source.is_dir() else source
-    if path.name == HAL_TRACE and not path.is_file():
-        path = path.with_suffix(".json.gz")
-    if path.name not in (HAL_TRACE, HAL_TRACE + ".gz") or not path.is_file():
+def _table_file(source: Path) -> Path | None:
+    """The dispatch table at ``source``, a profile directory or a file. The bundle may have compressed it."""
+    names = [name + suffix for name in _PROFILERS for suffix in ("", _GZIP_SUFFIX)]
+    directory = source if source.is_dir() else source.parent
+    wanted = names if source.is_dir() else [name for name in names if source.name in (name, name + _GZIP_SUFFIX)]
+    return next((path for name in wanted if (path := directory / name).is_file()), None)
+
+
+def dispatch_digest(source: Path, out: Path, workload: Workload | None, card: GpuCard | None) -> dict[str, Any] | None:
+    """Digest the dispatch table at ``source``; ``None`` when a torch profiler left the profile."""
+    path = _table_file(source)
+    if path is None:
         return None
+    profiler = _PROFILERS[path.name.removesuffix(_GZIP_SUFFIX)]
     data = _read(path)
     rows = _ranked(data["dispatches"])
     total = sum(row.ms for row in rows)
     if not math.isfinite(total) or total <= 0:
-        raise TraceInputError(_INVALID, "no positive HAL dispatch time")
+        raise TraceInputError(_INVALID, "no positive dispatch time")
     out.mkdir(parents=True, exist_ok=True)
     table, markdown = out / "dispatches.csv", out / "digest.md"
-    lines = [f"Loom HAL: {total:.3f} ms summed dispatch time (not wall time). {_SCOPE}."]
+    lines = [f"{profiler.name}: {total:.3f} ms summed dispatch time (not wall time). {profiler.scope}."]
     if reference := _memory_reference(data.get("dense_geometry"), workload, card):
         lines.append(reference)
     with table.open("w", newline="", encoding="utf-8") as handle:
@@ -119,5 +148,5 @@ def hal_digest(source: Path, out: Path, workload: Workload | None, card: GpuCard
         "digest_md_path": str(markdown),
         "ops_csv_path": str(table),
         "dispatch_ms": total,
-        OWN_DEGRADED_KEY: _SCOPE,
+        OWN_DEGRADED_KEY: profiler.scope,
     }

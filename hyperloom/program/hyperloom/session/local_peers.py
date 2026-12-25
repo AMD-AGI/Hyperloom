@@ -47,13 +47,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_registry import (
-    hal_statistics_flag,
-    model_name_env,
-    names,
-    native_component,
-    torch_profiled,
-)
+from hyperloom.frameworks.framework_registry import model_name_env, names, native_component
 from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -875,7 +869,6 @@ def _specialist_role(wiring: SessionWiring) -> str:
             wiring.base,
             (framework,),
             setup.layout.toolbox,
-            torch_profiled(framework) or hal_statistics_flag(framework) is not None,
             wiring.measurement.pins,
             shared_card=limits.shared if limits else False,
         ),
@@ -915,7 +908,6 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             dev_leases=wiring.dev_leases,
             readable=specialist_readable(wiring.setup.references, workload, wiring.base, layout.root),
             lease_area=_lease_area(wiring),
-            profiled=torch_profiled(workload.framework) or hal_statistics_flag(workload.framework) is not None,
         )
         open_sessions = partial(
             model_sessions,

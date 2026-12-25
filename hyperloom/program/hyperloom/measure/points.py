@@ -79,10 +79,6 @@ class PointError(RecipeError):
     """A point cannot be generated the way the request describes it."""
 
 
-class ProfileUnsupported(PointError):
-    """The framework has no supported profile capture."""
-
-
 @dataclass(frozen=True)
 class QualityGate:
     """How a scriptable test's image-quality gate runs: against ``reference``, which the test ships as an attachment,
@@ -463,8 +459,6 @@ def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     """The canonical measurement rendered from the shipped profile configuration of its framework."""
 
     framework = _framework(canonical)
-    if not framework_registry.torch_profiled(framework):
-        raise ProfileUnsupported(f"framework {framework!r} runs under no torch profiler, so it has no profile")
     path = default_baseline_config().parent / framework_registry.shipped_config_name("profile", framework)
     return CanonicalMeasurement(path, canonical.surface, canonical.primary_concurrency, canonical.materialize)
 
@@ -588,7 +582,6 @@ __all__ = [
     "AcceptedMeasurement",
     "CanonicalMeasurement",
     "PointError",
-    "ProfileUnsupported",
     "QualityGate",
     "ServedLaunch",
     "accept_measurement",

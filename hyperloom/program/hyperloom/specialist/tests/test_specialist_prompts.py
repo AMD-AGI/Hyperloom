@@ -194,7 +194,7 @@ def test_the_wake_and_nudge_messages_say_what_arrived_or_that_nothing_did():
 
     woken = prompts.wake_message([item], [])
     assert "this arrived for your branch" in woken and "- judgement r7: r7 measured +2.1%: committed" in woken
-    nudge = prompts.nudge_message(profiled=True)
+    nudge = prompts.NUDGE_MESSAGE
     assert "nothing new for your branch" in nudge
     assert "Nothing arrives on its own" in nudge and "blackboard_brief" in nudge
     assert "decides when your branch stops" not in nudge
@@ -476,7 +476,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_POWER_BAR", lambda text: text + " One more rule.", "specialist_role"),
         ("_POWER_BLOCKED", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
-        ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
+        ("_DISPATCHES_ONLY", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
         ("_FIRST_IDEA_CHECKOUT", lambda text: text + " One more rule.", "specialist_role"),
         ("_WAIT_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
@@ -626,8 +626,6 @@ def test_the_role_tells_a_specialist_of_the_operator_s_checkout_the_component_it
 def test_a_loom_specialist_edits_the_package_not_the_installed_server():
     server = RoleServer(components=("loom",))
     prompt = role_prompt(WORKLOAD, server=server)
-    assert "HAL dispatches" in prompt and "a profile test is refused" not in prompt
-    assert "HAL dispatches" not in role_prompt(WORKLOAD)
     assert 'component "loom"' in prompt and "program/*.loom" in prompt and "model.json" in prompt
     assert "only Python takes effect" not in prompt
     assert "generator_choices" in prompt and "deployment.json" in prompt
@@ -637,13 +635,20 @@ def test_a_loom_specialist_edits_the_package_not_the_installed_server():
 
 
 def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):
-    server = RoleServer(components=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
+    server = RoleServer(components=("llamacpp",), test_outputs=_inventory(tmp_path).parent)
     role = role_prompt(WORKLOAD, server=server)
 
     assert _handed_over(role) == set()
     assert not any(knob in role for knob in kernel_knobs())
-    assert _handed_over(prompts.nudge_message(profiled=False)) == set()
+    assert _handed_over(prompts.NUDGE_MESSAGE) == set()
     assert _handed_over(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))) == set()
+
+
+@pytest.mark.parametrize(("component", "ranked"), [("loom", True), ("llamacpp", True), ("sglang", False)])
+def test_a_specialist_whose_profile_leaves_no_op_shares_is_told_it_ranks_dispatches(tmp_path, component, ranked):
+    server = RoleServer(components=(component,), test_outputs=_inventory(tmp_path).parent)
+
+    assert ("the trace tool ranks dispatches" in role_prompt(WORKLOAD, server=server)) is ranked
 
 
 #: The directory a test result's output_dir is relative to.

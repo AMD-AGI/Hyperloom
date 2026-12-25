@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A Loom profile goes from the shutdown log through the trace tool, without phase attribution."""
+"""A profile taken under no torch profiler goes through the trace tool as a dispatch table, without phase attribution."""
 
 import csv
 import gzip
@@ -12,6 +12,7 @@ import pytest
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.framework.loom_profile import HAL_TRACE, collect_hal_statistics
+from hyperloom.measure.framework.rocprofv3_profile import collect_kernel_dispatches
 from hyperloom.toolbox.tools.base import ToolRequest
 from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom_common.gpu_card import GpuCard
@@ -135,4 +136,56 @@ async def test_malformed_native_profile_is_not_a_torch_trace(tmp_path):
     assert _capture(tmp_path)
     (tmp_path / "profile" / HAL_TRACE).write_text('{"dispatches":{"bad":{"count":2,"total_ms":-1}}}')
     result = await trace_tool().run(_request(tmp_path), tmp_path / "analysis")
-    assert not result.ok and result.result["error_class"] == "invalid_hal_profile"
+    assert not result.ok and result.result["error_class"] == "invalid_dispatch_profile"
+
+
+_HEADER = "Kind,Kernel_Name,Start_Timestamp,End_Timestamp,Grid_Size_X\n"
+#: Two processes' traces: the load and the drain lie outside the window of 1 ms to 9 ms.
+_TRACES = {
+    "11_kernel_trace.csv": _HEADER
+    + 'KERNEL_DISPATCH,"mul_mat<float, 1>",1000000,4000000,64\n'
+    + "KERNEL_DISPATCH,load,10,900000,64\n"
+    + "KERNEL_DISPATCH,drain,8000000,9500000,64\n",
+    "host/12_kernel_trace.csv": _HEADER + 'KERNEL_DISPATCH,"mul_mat<float, 1>",5000000,5500000,64\n'
+    "KERNEL_DISPATCH,norm,6000000,6500000,64\n",
+}
+
+
+def _rocprof(root, traces, *, close=9_000_000):
+    layout = RunLayout(root / "run")
+    for name, text in traces.items():
+        path = layout.profile_rocprof_trace / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    window = {"window_open_boottime_ns": 1_000_000, "window_close_boottime_ns": close}
+    layout.profile_capture.write_text(json.dumps(window))
+    return collect_kernel_dispatches(layout.root, root / "profile")
+
+
+async def test_a_rocprofv3_trace_is_ranked_over_the_measured_window(tmp_path):
+    assert _rocprof(tmp_path, _TRACES)
+
+    result = await trace_tool().run(_request(tmp_path), tmp_path / "analysis")
+
+    assert result.ok and not result.op_shares and "measured window" in result.summary
+    assert result.result["digest"].startswith("rocprofv3: 4.000 ms summed dispatch time")
+    with Path(result.result["ops_csv_path"]).open() as stream:
+        rows = [(row["dispatch"], row["count"], float(row["dispatch_percent"])) for row in csv.DictReader(stream)]
+    assert rows == [("mul_mat<float, 1>", "2", 87.5), ("norm", "1", 12.5)]
+
+
+@pytest.mark.parametrize(
+    ("traces", "close"),
+    [
+        ({}, 9_000_000),
+        (_TRACES, None),
+        (_TRACES, 1_000_001),
+        ({"1_kernel_trace.csv": _TRACES["11_kernel_trace.csv"] + "KERNEL_DISPATCH,norm,60000"}, 9_000_000),
+    ],
+    ids=["no trace", "no window", "no kernel in the window", "cut off in a row"],
+)
+def test_a_rocprofv3_trace_that_cannot_be_ranked_is_not_captured(tmp_path, traces, close):
+    (tmp_path / "run" / "profile").mkdir(parents=True)
+
+    assert not _rocprof(tmp_path, traces, close=close)
+    assert not (tmp_path / "profile").exists()

@@ -1462,6 +1462,24 @@ def test_the_traces_of_a_profile_test_move_into_the_output_profile_directory(gri
     assert not RunLayout(Path(result.workspace)).profile_torch_trace.exists(), "the bundle must carry each trace once"
 
 
+def test_a_llamacpp_profile_keeps_only_the_table_of_the_kernels_in_its_window(grid, tmp_path):
+    point = tmp_path / "profile.yaml"
+    block = {"framework": "llamacpp", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "PROFILE": "1"}}
+    block["profiler"] = {"torch_profiler": {"enabled": False}, "rocprofv3": {"enabled": True}}
+    point.write_text(yaml.safe_dump({"benchmark": block}), encoding="utf-8")
+    grid.answers["test"] = result = grid.result("test")
+    layout = RunLayout(Path(result.workspace))
+    layout.profile_rocprof_trace.mkdir(parents=True)
+    layout.profile_capture.write_text('{"window_open_boottime_ns": 100, "window_close_boottime_ns": 200}')
+    trace = "Kernel_Name,Start_Timestamp,End_Timestamp\nload,10,90\nmatmul,110,150\n"
+    (layout.profile_rocprof_trace / "7_kernel_trace.csv").write_text(trace)
+
+    outcome = _run(_call(tmp_path, point, kind="profile"))
+
+    (kept,) = (tmp_path / "out" / "profile").iterdir()
+    assert outcome.returncode == 0 and list(json.loads(kept.read_text())["dispatches"]) == ["matmul"]
+
+
 def test_a_profile_test_that_left_no_trace_does_not_end_as_a_success(grid, tmp_path):
     outcome = _run(_call(tmp_path, _profile_point(tmp_path), kind="profile"))
 

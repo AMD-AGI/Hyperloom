@@ -69,13 +69,18 @@ with `hl_trace/` (the digest) beneath it.
 - **Raw-trace fallback.** Every output names the raw trace it read. When the
   digest warns, or lacks what a reader needs, the model reading it (a
   specialist or Forge) reads the raw trace itself.
-- **A Loom profile.** Loom runs under no torch profiler. Its profile test
-  turns on the server's HAL statistics, and the runner writes them to
-  `profile/loom-hal.json`. From that file the tool ranks HAL dispatches by
-  summed device time over the server's whole lifetime, startup and warmup
-  included. It reports no phases, op shares or rooflines. For a dense package
-  whose geometry it can read, with the workload and card bandwidth known, the
-  digest adds a bandwidth model of undrafted decode.
+- **A profile of a server under no torch profiler.** The runner writes a table
+  of the server's dispatches, and from it the tool ranks them by summed device
+  time. It reports no phases, op shares or rooflines.
+  - Loom: the profile test turns on the server's HAL statistics, written to
+    `profile/loom-hal.json`. They cover the server's whole lifetime, startup
+    and warmup included. For a dense package whose geometry the tool can read,
+    with the workload and card bandwidth known, the digest adds a bandwidth
+    model of undrafted decode.
+  - llama.cpp: the profile test runs `llama-server` under `rocprofv3`, and its
+    kernel trace is summed by kernel name into `profile/kernel-dispatches.json`.
+    Only kernels inside the measured window count. The raw trace stays in the
+    round's run directory.
 
 ## Installation
 
@@ -103,7 +108,7 @@ The tool's result names each file (`digest_md_path`, `ops_csv_path`,
 `trace_digest_path`) and carries the digest's text (`digest`), since a
 specialist's sandbox may not show the toolbox's files.
 
-For a Loom profile the directory holds `digest.md` and `dispatches.csv`
+For a Loom or llama.cpp profile the directory holds `digest.md` and `dispatches.csv`
 (dispatch, count, total milliseconds and share of summed dispatch time). The
 result names them as `digest_md_path` and `ops_csv_path`, has no
 `trace_digest_path`, and gives the summed time as `dispatch_ms`.

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.common.outside_facts.rule_pack import default_pack
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
@@ -28,7 +29,6 @@ from hyperloom.measure.points import (
     CANONICAL_FILE,
     MEASUREMENT_SEED,
     PointError,
-    ProfileUnsupported,
     QualityGate,
     accept_measurement,
     default_canonical,
@@ -366,14 +366,17 @@ def test_every_shipped_profile_configuration_replays_graphs_node_by_node_and_no_
     assert "DEBUG_CLR_GRAPH_PACKET_CAPTURE" not in baseline
 
 
-def test_a_framework_that_runs_no_torch_profiler_has_no_profile_point(tmp_path, model, blobs):
+def test_a_llamacpp_profile_point_turns_on_rocprofv3_at_the_canonical_workload(tmp_path, model, blobs):
     config = SHIPPED_CONFIGS_DIR / "baseline_llamacpp.yaml"
     canonical = default_canonical(
         tmp_path / "canonical", primary_concurrency=8, config_path=config, model_path=str(model), shape=WorkloadShape()
     )
 
-    with pytest.raises(ProfileUnsupported, match="llamacpp"):
-        generate_profile_point(environment(blobs, tmp_path), canonical, tmp_path / "profile")
+    (profile,) = generate_profile_point(environment(blobs, tmp_path), canonical, tmp_path / "profile")
+
+    point = read_benchmark_point(profile)
+    assert point.rocprofv3_profiler and not point.torch_profiler
+    assert (point.framework, str(point.envs["CONC"])) == ("llamacpp", "8")
 
 
 def test_a_normal_point_does_not_turn_the_profiler_on(canonical, blobs, tmp_path):
