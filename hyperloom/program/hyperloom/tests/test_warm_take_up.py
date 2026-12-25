@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.blackboard import Role
 from hyperloom.scheduling import agent_lines, lifecycle, review
 from hyperloom.scheduling.phases import WARM_START
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_AWAITED, REVIEW_REQUESTED
@@ -271,7 +272,7 @@ async def test_shares_that_were_handed_out_and_left_nothing_are_opened_again_wit
     monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
     stage, _map, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, [])
     monkeypatch.setattr(lifecycle, "agent_plans", _written_shares)
-    (_, first), _decided = await asyncio.gather(_leg(stage, FIRST_LEG_END), _decide(stage, True))
+    (_, first), _ = await asyncio.gather(_leg(stage, FIRST_LEG_END), _decide(stage, True))
     assert _handed_over(first)
     shares, before, reviews = _shares(stage), _agent_branches(stage), _review_steps(stage)
     assert len(shares) == len(AGENTS)
@@ -290,12 +291,23 @@ async def test_shares_that_were_handed_out_and_left_nothing_are_opened_again_wit
 async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agent_is_opened_anew_on_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool
 ) -> None:
-    # The first agent goes on from b01; the second has nothing to go on from, so the given map is split for it again.
-    warm, split_maps = Asked(WarmStart((LEFT, None), (None, None), ("b01", ""))), []
+    # Only the first agent has a plan to go on from when the session is taken up.
+    left = tmp_path / "left.json"
+    left.write_text(json.dumps({"directions": [{"id": "m-attn"}]}))
+    warm, split_maps = Asked(WarmStart((str(left), None), (None, None), ("b01", ""))), []
     stage, given = _two_agents(tmp_path, monkeypatch, warm, split_maps), tmp_path / "maps" / "d.json"
     given.parent.mkdir()
     given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}), encoding="utf-8")
     stage.settings = replace(stage.settings, agent_directions=str(given), review_gate=True)
+
+    async def split(agents: tuple[str, ...], path: str, work: Path) -> tuple[str, ...]:
+        split_maps.append(path)
+        plans = await _written_shares(agents, path, work)
+        for plan, direction in zip(plans, review.directions(Path(path)), strict=True):
+            Path(plan).write_text(json.dumps({"directions": [direction]}))
+        return plans
+
+    monkeypatch.setattr(lifecycle, "agent_plans", split)
 
     def approve() -> None:
         assert review.decide(stage.layout.review, True, "reviewer", "read it", stage.time.now()) == []
@@ -308,7 +320,7 @@ async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agen
     assert _review_steps(stage) == reviews and split_maps == [str(given)]
 
     if edited:
-        given.write_text(json.dumps({"directions": [{"id": "m-moe"}]}), encoding="utf-8")
+        given.write_text(json.dumps({"directions": [{"id": "m-moe"}, {"id": "m-attn"}]}), encoding="utf-8")
         _, asked = await _leg(stage, _next_leg_end(stage), taken_up=True)
 
         assert asked.stop_reason is SessionStopReason.REVIEW_AWAITED
@@ -325,4 +337,9 @@ async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agen
         "the decision that stands is read, and none is asked for"
     )
     opened = [branch for branch in _agent_branches(resumed) if branch not in ("b01", "b02")]
-    assert [resumed.sessions.plans[branch] for branch in opened] == [LEFT, FIRST_PLANS[1]]
+    plans = [resumed.sessions.plans[branch] for branch in opened]
+    expected = ["m-moe", "m-attn"] if edited else ["m-attn", "m-gemm"]
+    assert [item["id"] for plan in plans for item in review.directions(Path(plan))] == expected
+    assert (str(left) in plans) is not edited
+    snapshot = await resumed.handle(Role.OBSERVER).snapshot()
+    assert {item.id: item.holder for item in snapshot.agent_map} == dict(zip(expected, opened, strict=True))

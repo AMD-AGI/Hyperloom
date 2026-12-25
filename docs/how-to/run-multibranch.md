@@ -817,14 +817,14 @@ of its validation that had ended, which `MB-final/` holds.
   The roster and the integration branch open again (a `reopen` lineage event), and EXPLORE opens new branches, new
   ids and worktrees, on the integration head. A specialist's branch starts fresh; a component agent's goes on
   warm (below).
-- **Component agents go on warm:** each component agent goes on from the last branch of its own that left a map.
+- **Component agents go on warm:** each component agent goes on from its last branch in this round that left a map.
   Its new branch opens from the integration head on the directions that branch had not closed, with that branch's
   dossier; no mapping branch and no dossier pass run, and no person reviews again. The agent's own session is not
   taken up: it is a new branch and a new agent, started warm. One PRELUDE row of `MB-scheduling/MB-decisions.jsonl`
   records it, `the agents go on from what their last branches left`, with the branch each agent goes on from
   (`branches`), the plan each opens on (`plans`) and the agents opened as at the session's start
   (`opened_as_at_the_start`); which agent each branch is for is kept in `warm/openings.jsonl` under the session's
-  agent plans.
+  agent plans. The judge and the specialists see the new branch as the holder of its open directions.
   - **An agent that was given its directions and closed them all** gets no new branch, and its slot is free for
     another branch.
   - **An agent whose last run was cut, or whose map cannot be read,** goes on with the plan it was given: the
@@ -835,14 +835,16 @@ of its validation that had ended, which `MB-final/` holds.
   - **An agent whose branch never got as far as its checkout** is opened as at the session's start: on its share
     of the directions the session was given, or, where a mapping branch made the map, on the share that branch's
     split wrote for it, which `warm/openings.jsonl` keeps with the share's branch. Nobody reviews again and the
-    agent maps nothing, also when no branch of any agent left a map or a plan. A map of yours that was edited since
-    its review is asked about again before it is split for such an agent.
+    agent maps nothing, also when no branch of any agent left a map or a plan.
+  - **If you edit the map supplied with `--agent-directions`,** the session splits the new map for all agents
+    after approval (immediately with `--no-review-gate`). Only branches opened on this split count on later resumes.
   - **When no agent has a branch or a share to go on with,** all of them are opened as at the session's start.
     Where that start is a mapping branch and the dossier pass of an earlier run ended with its map still to hand
     out, the branch runs no pass again: it hands that map out, and reads a review of it that was decided since
     (`warm/pass.json` under the session's agent plans keeps how the pass ended).
   - **A session whose last round was over,** as one whose FINAL chose nothing and that `--extend-hours` takes on, starts a
-    new round: its agents are opened as at the session's start, not warm.
+    new round: its agents are opened as at the session's start, not warm. If the new round is interrupted,
+    only that round's branches and shares are used to resume it.
   - **A direction a run closed in its last iteration** may be dealt again at the take-up; the notes every agent's
     branch is given say what the session has merged.
 - **Claw session:** a session started with `CLAW_SESSION_ID` records it as the top-level `claw_session_id` of

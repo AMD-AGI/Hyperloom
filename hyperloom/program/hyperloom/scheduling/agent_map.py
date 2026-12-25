@@ -45,7 +45,6 @@ class SharedMap:
         """The map in ``map_file`` and the share of ``plans``, plan files, each direction is in, no holder yet; an empty
         map when the file cannot be read, and only directions with an id, the first of each."""
 
-        shares = {str(entry.get("id", "")): plan for plan in plans if plan for entry in directions(Path(plan))}
         listed: dict[str, MapDirection] = {}
         for entry in directions(map_file):
             found = MapDirection(
@@ -57,7 +56,16 @@ class SharedMap:
             )
             if found.id:
                 listed.setdefault(found.id, found)
-        return cls(tuple(listed.values()), {key: plan for key, plan in shares.items() if key in listed})
+        return cls.for_plans(tuple(listed.values()), plans)
+
+    @classmethod
+    def for_plans(cls, recorded: Sequence[MapDirection], plans: Sequence[str]) -> SharedMap:
+        """Bind the session's directions to the plans about to open. Each launch sets its own holder."""
+
+        listed = tuple(replace(item, holder="") if item.holder else item for item in recorded)
+        known = {item.id for item in listed}
+        shares = {str(entry.get("id", "")): plan for plan in plans if plan for entry in directions(Path(plan))}
+        return cls(listed, {key: plan for key, plan in shares.items() if key in known})
 
     def dealt(self, plan: str, branch: str) -> SharedMap:
         """The map with the directions of the share ``plan`` held by ``branch``, the branch it was dealt to."""

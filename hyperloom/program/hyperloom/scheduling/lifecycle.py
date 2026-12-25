@@ -213,6 +213,8 @@ NO_MAP = "no map: the dossier pass set none and none could be generated from the
 class Session(SessionPhases):
     """Wires one session's scheduler, integrator and blackboard handles onto the peers ``peer_factory`` builds."""
 
+    _components: dict[int, Path] | None = None
+
     def __init__(
         self,
         settings: RunSettings,
@@ -791,7 +793,9 @@ class Session(SessionPhases):
         settings = self._settings
         if settings.agent_directions:
             return await self._given_shares()
-        return agent_lines.first_shares(self._layout.agent_plans, settings.agents, await self._component_agents())
+        return await asyncio.to_thread(
+            agent_lines.first_shares, self._layout.agent_plans, settings.agents, await self._component_agents()
+        )
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -945,14 +949,17 @@ class Session(SessionPhases):
         return read.shares
 
     async def _component_agents(self) -> dict[int, Path]:
-        """The component agents of the run, by index; none, recorded, when a source cannot be fetched."""
+        """Identify the run's component agents once for planning, admission and distribution."""
 
+        if self._components is not None:
+            return self._components
         try:
-            return await component_agents(self._settings.agents, self._layout.agent_plans)
+            self._components = await component_agents(self._settings.agents, self._layout.agent_plans)
         except (AttemptFailed, OSError) as exc:
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
+        return self._components
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,

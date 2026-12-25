@@ -31,6 +31,7 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
 from hyperloom.scheduling import agent_lines, session_flow
+from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
@@ -354,6 +355,9 @@ class SessionPhases:
         them."""
 
         opening = await self._agent_branches(prelude)
+        if self._settings.agents:
+            directory = self._layout.agent_plans / agent_lines.WARM_DIR
+            await asyncio.to_thread(agent_lines.begin_map, directory, self._settings.agent_directions)
         if opening.map_for:
             return opening
         return opening._replace(indexes=tuple(range(len(opening.agents))))  # every agent, in the session's order
@@ -395,35 +399,46 @@ class SessionPhases:
         opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
         for an agent that maps again); with no branch when its work is done; and as at the session's start when it
         has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
-        was reviewed when it was made. A given map edited since is the exception, asked about before it is split for
-        an agent opened as at the start. That holds too when no agent's line holds a run with a map or a plan, once a
-        mapping branch had handed the map out: each agent then opens on its share of it. ``None`` when the session
-        runs no component agent, or none has a run or a share to go on with: every agent then opens as at the
-        session's start."""
+        was reviewed when it was made. A changed user map starts a fresh split for all agents after review.
+        If a mapping branch handed out its shares but none started, each agent gets its recorded share.
+        Return ``None`` when the session needs a fresh opening."""
 
         adapted = await self._component_agents()
         if not adapted or self._warm is None:
             return None
-        indexes, directory = sorted(adapted), self._layout.agent_plans / agent_lines.WARM_DIR
+        indexes, directory = tuple(sorted(adapted)), self._layout.agent_plans / agent_lines.WARM_DIR
+        given = self._settings.agent_directions
+        if given and not await asyncio.to_thread(agent_lines.same_map, directory, given):
+            return None
         named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
         lines = [[self._layout.branch_dir(branch) / SESSION_DIR for branch in line] for line in named]
         warm = await self._warm(lines, directory)
         if warm is not None:
-            left, branches = warm.plans, warm.branches
-        elif self._passes.kept() is None and agent_lines.handed_out(self._layout.agent_plans, len(indexes)):
-            left, branches = (None,) * len(indexes), ("",) * len(indexes)
-        else:
-            return None
+            return await self._open_from(indexes, warm.plans, warm.branches)
+        if await asyncio.to_thread(self._passes.kept) is None and await asyncio.to_thread(
+            agent_lines.handed_out, self._layout.agent_plans, len(indexes)
+        ):
+            return await self._open_from(indexes, (None,) * len(indexes), ("",) * len(indexes))
+        return None
+
+    async def _open_from(
+        self, indexes: tuple[int, ...], left: tuple[str | None, ...], branches: tuple[str, ...]
+    ) -> AgentBranches:
+        """Assign each component its remaining plan and bind the new plan paths to the blackboard directions."""
+
         anew = [index for index, plan, after in zip(indexes, left, branches) if plan is None and not after]
         start = await self._first_shares() if anew else ()
         plans = {index: plan for index, plan in zip(indexes, left) if plan is not None}
         plans.update({index: start[index] for index in anew})
         agents = self._settings.agents
-        plans.update(dict.fromkeys((index for index in range(len(agents)) if index not in adapted), ""))
+        plans.update(dict.fromkeys((index for index in range(len(agents)) if index not in indexes), ""))
         opened = sorted(plans)
         detail = {"branches": list(branches), "plans": list(left), "opened_as_at_the_start": anew}
         self._decisions.record(Decision(DecisionKind.PRELUDE, WARM_START, INTEGRATION_BRANCH, detail))
         shares = tuple(plans[index] for index in opened)
+        recorded = (await self._blackboard.snapshot()).agent_map
+        if recorded:
+            await self._branches.record_map(await asyncio.to_thread(SharedMap.for_plans, recorded, shares))
         return AgentBranches(tuple(agents[index] for index in opened), shares, (), tuple(opened))
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:

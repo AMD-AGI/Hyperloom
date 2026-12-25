@@ -61,7 +61,8 @@ def _held(stage: Stage) -> list[dict[str, object]]:
 
 def _openings(stage: Stage) -> list[dict[str, object]]:
     record = stage.layout.agent_plans / agent_lines.WARM_DIR / agent_lines.OPENINGS
-    return [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
+    rows = [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
+    return [row for row in rows if "map_digest" not in row]
 
 
 async def test_component_agents_with_less_time_than_one_iteration_needs_get_no_branch_and_the_judge_has_the_slots(
@@ -104,11 +105,19 @@ async def test_a_mapping_branch_whose_shares_would_have_too_little_time_is_not_o
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     passes: list[object] = []
+    lookups = 0
+
+    async def identify(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
+        nonlocal lookups
+        lookups += 1
+        if lookups > 1:
+            raise OSError("source temporarily unavailable")
+        return await _two_component_agents(agents, work_dir)
 
     async def mapping(start: object) -> None:
         passes.append(start)
 
-    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
+    monkeypatch.setattr(lifecycle, "component_agents", identify)
     stage = _stage(tmp_path)
     stage.settings = replace(SETTINGS, agents=AGENTS, review_gate=False, agent_share_minutes=TOO_LONG)
     stage.dossier_pass, stage.judge = mapping, ScriptedCompletion([])
@@ -118,6 +127,7 @@ async def test_a_mapping_branch_whose_shares_would_have_too_little_time_is_not_o
     assert finished.exit_code == 0
     assert _agent_branches(stage) == [] and passes == [], "no mapping branch, so no dossier pass on a card"
     assert [detail["agents"] for detail in _held(stage)] == [[0, 1]]
+    assert lookups == 1
 
 
 async def test_a_take_up_with_too_little_time_uses_no_warm_plan_and_the_next_one_asks_with_the_same_lines(

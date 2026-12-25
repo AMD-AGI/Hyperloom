@@ -43,6 +43,41 @@ def test_a_later_opening_puts_its_branches_before_the_older_ones_of_each_line(tm
     assert agent_lines.lines(tmp_path, entries, BOTH) == [["b01"], ["b03", "b02"]]
 
 
+def test_a_failed_read_cannot_replace_the_opening_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent_lines.note_agents(tmp_path, 0, BOTH)
+    record = tmp_path / agent_lines.OPENINGS
+    original = record.read_bytes()
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("temporary read failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", unreadable)
+        with pytest.raises(OSError, match="temporary read failure"):
+            agent_lines.note_agents(tmp_path, 2, [1])
+    assert record.read_bytes() == original
+
+
+def test_a_new_map_starts_new_lines_and_shares_but_keeps_the_roster_offset(tmp_path: Path) -> None:
+    warm = tmp_path / agent_lines.WARM_DIR
+    agents = ("engine", "engine")
+    share = tmp_path / "old.json"
+    share.write_text("{}")
+    agent_lines.note_agents(warm, 0, BOTH)
+    agent_lines.note_share(warm, "b03", 0, str(share))
+    agent_lines.note_share(warm, "b04", 1, str(share))
+    entries = _agents("b01", "b02")
+    entries.extend(_entry(name, BranchOrigin.SHARE, 5) for name in ("b03", "b04"))
+    assert agent_lines.handed_out(tmp_path, 2)
+
+    agent_lines.begin_map(warm, "")
+    assert not agent_lines.handed_out(tmp_path, 2)
+    assert agent_lines.first_shares(tmp_path, agents, BOTH) == ("", "")
+    assert agent_lines.lines(warm, entries, BOTH) == [[], []]
+    agent_lines.note_agents(warm, agent_lines.agents_before(entries), [1])
+    assert agent_lines.lines(warm, [*entries, *_agents("b05", at=10)], BOTH) == [[], ["b05"]]
+
+
 def test_an_opening_that_opened_fewer_branches_than_it_asked_takes_none_of_the_next_one(tmp_path: Path) -> None:
     agent_lines.note_agents(tmp_path, 0, [0, 1])  # the roster refused the second: one branch opened
     first = _agents("b01")

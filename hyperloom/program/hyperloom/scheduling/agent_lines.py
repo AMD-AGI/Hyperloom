@@ -8,6 +8,8 @@ with (:mod:`hyperloom.specialist.warm_start`). The question names, for each agen
 through, the newest first. The roster does not say which agent a branch was opened for, so the session records it
 as it opens them, in a file of its own under its agent plans (:data:`OPENINGS`):
 
+- **a fresh map,** the boundary of the lines a later run may use. A new round and a change to the user's map
+  both start new lines. Earlier openings stay in the journal; the roster counts branches across all rounds.
 - **the agents' branches,** which EXPLORE opens at its start, one for each agent in the order it is given them:
   the record says how many agents' branches the roster held before, and which of the session's agents each is
   for, by the agent's index (:func:`note_agents`). The branches the roster got after that, in its own order, are
@@ -31,13 +33,45 @@ from pathlib import Path
 
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
 from hyperloom.scheduling.made_map import WARM_DIR
+from hyperloom.scheduling.review import digests
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
 
 #: The record, in the session's :data:`WARM_DIR`, where a warm start writes its plans too: one JSON line an opening.
 OPENINGS = "openings.jsonl"
 _UTF8 = "utf-8"
 _BEFORE, _AGENTS, _BRANCH, _PLACE = "before", "agents", "branch", "place"
-_PLAN = "plan"
+_PLAN, _MAP = "plan", "map_digest"
+
+
+def _digest(given: str) -> str:
+    if not given:
+        return ""
+    path = Path(given)
+    return digests(path, None)[str(path)]
+
+
+def begin_map(directory: Path, given: str) -> None:
+    """Start new lines before any branch of a fresh map opens, even when this leg cannot open one."""
+
+    if given or (directory / OPENINGS).is_file():
+        _append(directory, {_MAP: _digest(given)})
+
+
+def same_map(directory: Path, given: str) -> bool:
+    """Whether the user's map is the one the current lines started from."""
+
+    current = _current(directory)
+    return bool(current) and current[0].get(_MAP) == _digest(given)
+
+
+def _current(directory: Path) -> list[dict]:
+    """The latest map and only the openings made on it."""
+
+    rows = _read(directory)
+    for index in reversed(range(len(rows))):
+        if _MAP in rows[index]:
+            return rows[index:]
+    return rows
 
 
 def agents_before(entries: Sequence[BranchEntry]) -> int:
@@ -98,7 +132,7 @@ def _recorded_shares(plans_dir: Path) -> dict[int, str]:
     """The plan last recorded for each place of a share, ``""`` for one recorded with none."""
 
     recorded: dict[int, str] = {}
-    for row in _read(plans_dir / WARM_DIR):
+    for row in _current(plans_dir / WARM_DIR):
         place, plan = row.get(_PLACE), row.get(_PLAN)
         if isinstance(place, int):  # a share's row: the rows of the agents' own branches name no place
             recorded[place] = plan if isinstance(plan, str) else ""
@@ -122,7 +156,7 @@ def lines(directory: Path, entries: Sequence[BranchEntry], component: Sequence[i
     their indexes among its agents, in order; a branch opened for any other agent is in no line, and an agent with
     no branch recorded has an empty line."""
 
-    rows = _read(directory)
+    rows = _current(directory)
     named = {entry.branch: entry for entry in entries}
     theirs = [entry for entry in entries if entry.origin is BranchOrigin.AGENT]
     batches = [row for row in rows if _BEFORE in row]
@@ -148,7 +182,7 @@ def _opened(entry: BranchEntry) -> float:
 def _read(directory: Path) -> list[dict]:
     try:
         text = (directory / OPENINGS).read_text(encoding=_UTF8)
-    except OSError:
+    except FileNotFoundError:
         return []
     rows = []
     for line in text.splitlines():
@@ -174,9 +208,11 @@ __all__ = [
     "OPENINGS",
     "WARM_DIR",
     "agents_before",
+    "begin_map",
     "first_shares",
     "handed_out",
     "lines",
     "note_agents",
     "note_share",
+    "same_map",
 ]
