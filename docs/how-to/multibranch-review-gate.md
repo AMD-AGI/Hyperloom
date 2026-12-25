@@ -20,7 +20,10 @@ waits until a person approves or rejects that map and its dossier, holding no GP
   - **A map the session makes** (the dossier pass's, or one generated from the root's profile) is made by a mapping
     branch in EXPLORE. Only that branch waits: the other branches go on, and the deadline stays.
   - A map you gave with `--agent-directions` is reviewed before EXPLORE. The session pauses, and its deadline
-    moves by the pause.
+    moves by the pause. In a leg that is told its time (`HYPERLOOM_LEG_UNTIL`) the session does not pause: it asks
+    for the review and hands itself over at once, with stop reason `review_awaited` and exit 75, and the next leg
+    takes the decision up; see
+    [A session across several legs](run-multibranch.md#a-session-across-several-legs).
   - **A decision on a map you gave stands.** A session taken up again with `run --resume` does not ask again for its
     review once it was decided, while the map and the dossier are what they were when a run of it first read the
     decision, or, for a decision no run has read, when you decided; a file edited after that is asked about again.
@@ -38,7 +41,9 @@ waits until a person approves or rejects that map and its dossier, holding no GP
 The session writes two files under its directory and records the decision `review requested`:
 
 - **`MB-review/REVIEW.md`:** the map file and its directions (id, status, title), the dossier directory and its parts,
-  and the commands to decide. A review in EXPLORE adds the clock (below).
+  and the commands to decide. A review in EXPLORE adds the clock (below). For a session run in legs the page says
+  so itself: that the session handed itself over with `review_awaited`, to decide before the next leg starts, and
+  that a leg finding no decision hands over again.
 - **`MB-review/review.json`:** `status` (`pending`, `approved` or `rejected`), who decided and when, the note, the
   map and dossier paths, and, after an approval, `changed`: the files you edited, by their sha256.
 

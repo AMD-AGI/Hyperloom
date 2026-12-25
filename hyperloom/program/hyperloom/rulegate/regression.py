@@ -203,6 +203,12 @@ class RegressionSet:
         _, cases = await self._every_case()
         return frozenset(case.request_id for case in cases)
 
+    async def collect_seconds(self, pooled_seconds: float) -> tuple[float, ...]:
+        if self._pool is None:
+            return ()
+        root = (await self._blackboard.baseline()).root_commit
+        return (pooled_seconds,) * len(await self._unpulled(root))
+
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         await self._pooled()
         root, cases = await self._every_case()

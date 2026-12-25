@@ -112,6 +112,7 @@ The following table describes the key lifecycle events for a Hyperloom session.
 | Session start   | API call / Job creation                            | `hyperloom run` creates `$SESSION_DIR`, prints the launch line and writes `MB-manifest.json`. |
 | Progress        | While the session runs                             | The scheduler appends to `MB-logs/MB-scheduler.log` and `MB-scheduling/MB-decisions.jsonl`. |
 | Session end     | `time_exhausted` / `gpu_hours_exhausted` / `llm_budget_exhausted` / `judge_stopped` / a stop signal | CLOSE writes `MB-reports/MB-report.json`, `MB-report.md` and `session_breakdown.json`; exit 0 when the session ran its course, 1 otherwise. |
+| Hand-over       | The leg's time is used up (`HYPERLOOM_LEG_UNTIL`, in a session that runs as a chain of jobs), or such a leg reaches the review of an agent map before EXPLORE | CLOSE writes the same reports with `stop_reason` `leg_time_exhausted`, or `review_awaited` for a review, and `outcome.status` `handed_over`; exit 75. The session has not ended: the next job runs `hyperloom run --resume "$SESSION_DIR"` ([A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)). |
 | Crash recovery  | Pod OOM / preemption                               | `hyperloom run --resume "$SESSION_DIR"` continues a session that stopped before FINAL; `hyperloom final-only "$SESSION_DIR"` finishes it ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
 ---
@@ -254,11 +255,13 @@ How to run it (in a pod too) and what it shows is in the [Inspector](../inspecto
 
 There is no automatic supervision or resume. Inspect the failure before
 relaunching. A resume is refused (exit 2, nothing changed) when the session
-already chose in FINAL, failed in PRELUDE or was written by another release;
+already chose in FINAL (unless its concurrency sweep is still to run), failed in
+PRELUDE or was written by another release;
 the refusals and what a resume continues are under
 [Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session).
 A session whose `MB-reports/MB-report.json` exists has closed: nothing is left
-to recover.
+to recover, unless its `stop_reason` is `leg_time_exhausted` or `review_awaited`
+with no FINAL, which the next leg takes up.
 
 ### Scenario B: PV lost or corrupted
 

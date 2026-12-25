@@ -759,7 +759,8 @@ class FakeRegressionCheck:
     the base commit, none by default; ``calls`` notes every ``(base_commit, candidate_delta, sources)`` it was asked
     about. Asked for every case, it answers the same of a commit, which still carries the root's defects ``carried``
     names, and notes the commit in ``every_case``; the runs it would still make on a commit take ``case_seconds``. The
-    cases it holds, by their ids, are ``held``."""
+    cases it holds, by their ids, are ``held``, and ``pooled`` more are to be run on the root when they are collected,
+    after which it is asked for none; ``collected`` counts the times they were."""
 
     failures: Mapping[str, str] = field(default_factory=dict)
     cases: Mapping[str, int] = field(default_factory=dict)
@@ -768,6 +769,8 @@ class FakeRegressionCheck:
     every_case: list[str] = field(default_factory=list)
     case_seconds: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     held: frozenset[str] = frozenset()
+    pooled: int = 0
+    collected: int = 0
 
     async def check(
         self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
@@ -782,10 +785,16 @@ class FakeRegressionCheck:
         return RegressionOutcome(reason is None, reason or "", self.cases.get(commit, 0), self.carried.get(commit, ()))
 
     async def collect_cases(self) -> frozenset[str]:
+        self.collected += 1
+        self.pooled = 0
         return self.held
 
+    async def collect_seconds(self, pooled_seconds: float) -> tuple[float, ...]:
+        return (pooled_seconds,) * self.pooled
+
     async def final_case_seconds(self, commits: tuple[str, ...], pooled_seconds: float) -> tuple[float, ...]:
-        return tuple(seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ()))
+        cases = [seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ())]
+        return (*cases, *(pooled_seconds,) * (self.pooled * (2 + len(set(commits)))))
 
 
 def judged(verdict: Verdict, gain_pct: float, request_id: str, value: float) -> Judgement:

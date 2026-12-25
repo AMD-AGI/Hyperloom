@@ -27,6 +27,10 @@ reviewed offline, then given to a second run (``--agent-directions``, ``--agent-
 In any run that takes a session up, a decision on a map ``--agent-directions`` gives stands (:func:`standing`) while the
 map and the dossier are what the session read when it first took that decision, or, while no run has read it, what they
 were when the person decided; a file changed since is asked about again.
+
+A session that runs in legs does not pause: a leg does not wait for a person. In a leg that is told its time, the
+session asks for the review before EXPLORE and is handed over at once, holding nothing (:class:`ReviewAwaited`); its
+next leg reads the decision (:func:`standing`).
 """
 
 from __future__ import annotations
@@ -58,6 +62,7 @@ REVIEW_REQUESTED = "review requested"
 REVIEW_APPROVED = "review approved"
 REVIEW_REJECTED = "review rejected"
 REVIEW_SKIPPED = "review skipped (--no-review-gate)"
+REVIEW_AWAITED = "review awaited: the session is handed over, and its next leg reads the decision"
 #: What made the map the review shows.
 MADE_BY_USER = "given by --agent-directions"
 #: The command a person decides with, its actions, and its exit code when there is nothing to show or to decide.
@@ -87,6 +92,17 @@ PAUSED_DECIDED = (
     "Approved, the session reads the map and the dossier again and opens its branches on them; rejected, it ends",
     "(`review_rejected`) and opens none. The pause does not count against --max-hours.",
 )
+#: The same, for a session that runs in legs: it does not wait for the person.
+HANDED_OVER = (
+    "The session runs in legs, and a leg does not wait for a person: once its component agents' map was made, before",
+    "it splits the map and before any agent branch opens, it handed itself over (`review_awaited`). It holds no cards",
+    "and no node.",
+)
+HANDED_OVER_DECIDED = (
+    "Decide before the session's next leg starts (`hyperloom run --resume`): approved, that leg reads the map and",
+    "the dossier again and opens its branches on them; rejected, it ends the session (`review_rejected`). A leg that",
+    "finds no decision hands the session over again. The time between legs does not count against --max-hours.",
+)
 RUNNING = (
     "A mapping branch made the component agents' map. **The session does not pause for this review:** its other",
     "branches go on, and EXPLORE ends when it would have.",
@@ -101,18 +117,25 @@ class ReviewRejected(Exception):
     """A person rejected the session's agent map; the message is who and why."""
 
 
+class ReviewAwaited(Exception):
+    """No person has decided on the session's agent map, and the leg the session runs in does not wait for one: the
+    session is handed over, and its next leg reads the decision. The message names the page to read."""
+
+
 @dataclass(frozen=True)
 class Reviewed:
     """What a review shows: the map file and the dossier (either may be ``None``), and what made the map. A review
     in EXPLORE, which does not pause the session, has a clock: when EXPLORE ends, and the time after which a decision
     leaves the shares too little to run (``open_by``, ``None`` when they open whatever the time); ``explore_end`` is
-    ``None`` for a review that pauses the session."""
+    ``None`` for a review that pauses the session. ``in_leg`` is whether the session runs in a leg that is told its
+    time, and so is handed over at the review instead of pausing."""
 
     map_file: Path | None
     dossier: Path | None
     made_by: str
     explore_end: float | None = None
     open_by: float | None = None
+    in_leg: bool = False
 
 
 def _iso(now: float) -> str:
@@ -315,16 +338,17 @@ def _page(session: Path, shown: Reviewed, now: float) -> str:
     parts = sorted(path.name for path in dossier.iterdir()) if dossier is not None and dossier.is_dir() else []
     mapped = f"`{map_file}` ({made_by})" if map_file is not None else "none was made: each component agent maps its own"
     paused = shown.explore_end is None
+    before, after = (HANDED_OVER, HANDED_OVER_DECIDED) if shown.in_leg else (PAUSED, PAUSED_DECIDED)
     lines = [
         f"# Review before the agent branches open: {session.name}",
         "",
-        *(PAUSED if paused else RUNNING),
+        *(before if paused else RUNNING),
         "Read the map and the dossier below, edit either where it lies if you wish, then:",
         "",
         f'    {_command(session, APPROVE)} --note "..."',
         f'    {_command(session, REJECT)} --note "..."',
         "",
-        *(PAUSED_DECIDED if paused else RUNNING_DECIDED),
+        *(after if paused else RUNNING_DECIDED),
         *([] if paused else _clock(session, shown, now)),
         "",
         f"- **Map:** {mapped}",
@@ -401,6 +425,7 @@ __all__ = [
     "POLL_SECONDS",
     "REJECTED",
     "REVIEW_APPROVED",
+    "REVIEW_AWAITED",
     "REVIEW_FILE",
     "REVIEW_PAGE",
     "REVIEW_REJECTED",

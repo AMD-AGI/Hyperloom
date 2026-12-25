@@ -17,7 +17,13 @@ before FINAL starts or an unhandled error skip straight to CLOSE, which always r
 stop if need be, and moves the hard stop to no sooner than one CLOSE grace from its end. The deadline plus the CLOSE
 grace bounds CLOSE itself; a stop signal brings that hard stop forward to the CLOSE grace from the signal, once, and the
 unwinding of the cancelled phases and CLOSE share it. An unhandled error brings it forward the same way when CLOSE
-starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
+starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A session told
+when its leg's time is over (:attr:`~hyperloom.scheduling.session_types.SessionHost.hand_off`) hands itself over one
+CLOSE grace before it: EXPLORE ends itself then, any other phase is cut, CLOSE has the grace, and the session, which
+has not ended, is taken up by its next leg (:mod:`.leg_watch`). A stop signal ends such a leg as it ends any session;
+once PRELUDE recorded the baseline, its CLOSE leaves the knowledge steps to the close that ends the session, as the
+CLOSE of a hand-over does. A run that only carries the signal an earlier run was stopped by (:meth:`Session.finish`)
+is no such leg: it ends the session. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
 A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
@@ -101,6 +107,8 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
+from hyperloom.scheduling import session_flow
+from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
@@ -127,10 +135,12 @@ from hyperloom.scheduling.review import (
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
+    REVIEW_AWAITED,
     REVIEW_PAGE,
     REVIEW_REJECTED,
     REVIEW_REQUESTED,
     REVIEW_SKIPPED,
+    ReviewAwaited,
     Reviewed,
     ReviewRejected,
     request,
@@ -143,6 +153,7 @@ from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import (
+    HANDED_OVER_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -204,6 +215,8 @@ class Session(SessionPhases):
         self._settings = settings
         self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
+        self._leg = LegWatch(host.layout, host.clock, host.hand_off)
+        self._stopped_in_leg = False
         self._open_records()
         desk = ForkDesk(self._roster, self._decisions, self._clock)
         self._desk = desk
@@ -364,7 +377,7 @@ class Session(SessionPhases):
         self._processes.record_scheduler()
         await asyncio.to_thread(copy_references, self._settings.references, self._layout.reference)
         self._write_manifest(budget, await asyncio.to_thread(code_version))
-        hard_stop = HardStop(budget, self._clock)
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._phases(budget), aborted, budget, hard_stop)
 
@@ -384,10 +397,10 @@ class Session(SessionPhases):
         is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
         isolated, as its manifest recorded.
 
-        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
-        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
-        that takes the session up afterwards explores again and does not run FINAL a second time over the same
-        candidates.
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over, and in a leg that is told
+        its time wherever it stands: the FINAL run here is that block's job, and one that ran to its end ends the
+        round there (:meth:`_final_of_a_finish`), so a run that takes the session up afterwards explores again and
+        does not run FINAL a second time over the same candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
@@ -399,8 +412,8 @@ class Session(SessionPhases):
         self._write_leg_manifest(manifest)
         total = budget_seconds(self._settings.max_hours)
         budget = SessionBudget(self._clock.now() - total, total)
-        self._in_final = True
-        hard_stop = HardStop(budget, self._clock)
+        self._in_final = self._final_alone = True
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         ending = SessionOutcome(ended, None, None, "")
         work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended)
         return await self._run_and_close(work, ending, budget, hard_stop)
@@ -408,7 +421,8 @@ class Session(SessionPhases):
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
         """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
         on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
-        ends the sweep, and the toolbox is released however it ends."""
+        ends the sweep, and the toolbox is released however it ends. ``deadline_unix`` is read against the session's
+        clock."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
@@ -421,6 +435,7 @@ class Session(SessionPhases):
             sweep_tests_at_once(self._settings),
             longest,
             deadline_unix,
+            now=self._clock.now,
         )
         self._signals.install()
         try:
@@ -443,7 +458,7 @@ class Session(SessionPhases):
 
         budget = self._resumed_budget(ended, deadline)
         self._processes.record_scheduler()
-        hard_stop = HardStop(budget, self._clock)
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
 
@@ -478,10 +493,15 @@ class Session(SessionPhases):
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
     ) -> SessionOutcome:
         """Run ``work``, then CLOSE whatever became of it; ``ending`` is how the session ends when ``work`` raises
-        instead of reporting an outcome of its own."""
+        instead of reporting an outcome of its own.
+
+        A close an earlier run booked in the session's flow is withdrawn first: this run goes on from it, and the
+        session is closed again once this run's CLOSE has written its report
+        (:func:`~hyperloom.scheduling.session_flow.withdraw_closed`)."""
 
         self._signals.install()
         try:
+            session_flow.withdraw_closed(self._layout.flow)
             ending = await self._until_stopped(work, budget, hard_stop)
         except BaseException as exc:
             ending = replace(ending, error=f"{type(exc).__name__}: {exc}")
@@ -500,14 +520,16 @@ class Session(SessionPhases):
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        leg = asyncio.ensure_future(self._leg.over(budget.close_grace_seconds))
         alive = asyncio.ensure_future(self._alive())
         try:
-            await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({phases, signal, deadline, leg}, return_when=asyncio.FIRST_COMPLETED)
             if self._in_final:
-                await asyncio.wait({phases, signal}, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({phases, signal, leg}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             signal.cancel()
             deadline.cancel()
+            leg.cancel()
             alive.cancel()
         if self._in_final:
             hard_stop.follow_final()
@@ -515,6 +537,12 @@ class Session(SessionPhases):
             return phases.result()
         if self._signals.received is not None:
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
+            hard_stop.bring_forward()
+            # A later leg can take up what could be handed over: this leg's CLOSE then leaves the knowledge steps.
+            self._stopped_in_leg = math.isfinite(self._leg.hand_off) and not await self._leg.nothing_to_hand_over()
+        elif leg.done() and (self._in_final or not deadline.done()):
+            error = await self._leg.nothing_to_hand_over() or self._no_headway()
+            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
             hard_stop.bring_forward()
         else:
             ending = SessionOutcome(
@@ -736,11 +764,13 @@ class Session(SessionPhases):
         EXPLORE the session pauses: each step is a ``PRELUDE`` decision, the deadline does not pass while it waits and
         moves by the time paused (:meth:`_extend`). For the mapping ``branch`` in EXPLORE, only that branch waits, each
         step a ``SHARE`` decision of it, and the deadline stays: its page shows the clock (:meth:`_share_time`). Raises
-        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection."""
+        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection, and
+        :class:`~hyperloom.scheduling.review.ReviewAwaited` before EXPLORE in a leg that is told its time, which
+        does not wait for a person (:meth:`_ask_review`)."""
 
         directory, began = self._layout.review, self._clock.now()
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
-        shown = Reviewed(map_file, dossier, made_by)
+        shown = Reviewed(map_file, dossier, made_by, in_leg=not branch and math.isfinite(self._leg.hand_off))
         if branch and math.isfinite(self._explore_end):
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
@@ -765,7 +795,9 @@ class Session(SessionPhases):
         """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
         the same map and dossier is not asked for again while it stands
         (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
-        mapping ``branch`` is always asked for."""
+        mapping ``branch`` is always asked for. In a leg that is told its time the session does not wait before
+        EXPLORE: with no decision yet, it raises :class:`~hyperloom.scheduling.review.ReviewAwaited`, and the session
+        is handed over."""
 
         directory = self._layout.review
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
@@ -777,6 +809,9 @@ class Session(SessionPhases):
             self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
         if state.get("status") != PENDING:
             return
+        if shown.in_leg:
+            self._decisions.record(Decision(kind, REVIEW_AWAITED, holder, {"page": page}))
+            raise ReviewAwaited(f"no person has decided on the agent map yet: read {page}")
         logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
@@ -904,6 +939,7 @@ class Session(SessionPhases):
             self._blobs,
             self._briefs.warm,
             _checkpoint_scope(self._settings),
+            self._stopped_in_leg,
         )
         closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, self._recipe_kb)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)
@@ -926,8 +962,8 @@ class Session(SessionPhases):
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
-        if ending.stop_reason is SessionStopReason.ABORTED:
-            hard_stop.bring_forward()
+        if ending.stop_reason in (SessionStopReason.ABORTED, *HANDED_OVER_REASONS):
+            hard_stop.bring_forward()  # a handed-over session closes inside the grace its leg has left
         close_by = hard_stop.at
         try:
             self._phase("close", stop_reason=ending.stop_reason.value, error=ending.error)

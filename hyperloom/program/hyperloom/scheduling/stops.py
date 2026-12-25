@@ -77,8 +77,17 @@ class SessionStopReason(str, Enum):
     #: the run finished, after a restart, and counts as one that ran its course. No command ends a session for it any
     #: longer; it stays so the reports and breakdowns that recorded it still read.
     FINISHED_AFTER_RESTART = "finished_after_restart"
+    #: The time of the leg the session ran in was used up before the session ended: EXPLORE ended for it, or another
+    #: phase was cut. The session is handed over to its next leg (``run --resume``) and has not run its course.
+    LEG_TIME_EXHAUSTED = "leg_time_exhausted"
+    #: The session reached the review of its agent map in a leg that is told its time, and no person had decided:
+    #: a leg does not wait for a person. The session is handed over, holding nothing, and its next leg
+    #: (``run --resume``) reads the decision. It has not run its course.
+    REVIEW_AWAITED = "review_awaited"
 
 
+#: Stop reasons of a session that has not ended: its leg handed it over, and its next leg takes it up.
+HANDED_OVER_REASONS = frozenset({SessionStopReason.LEG_TIME_EXHAUSTED, SessionStopReason.REVIEW_AWAITED})
 #: Stop reasons a session ends with when it ran its course, a budget spent as set included.
 COMPLETED_REASONS = frozenset(
     {
@@ -102,6 +111,12 @@ class SessionStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     ABORTED = "aborted"
+    #: The session has not ended: the leg it ran in handed it over, and the next leg takes it up (``run --resume``).
+    HANDED_OVER = "handed_over"
+
+
+#: The exit code of a session's process whose leg handed the session over: the session goes on in its next leg.
+EXIT_HANDED_OVER = 75
 
 
 def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bool) -> SessionStatus:
@@ -112,8 +127,15 @@ def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bo
     an error and the stop left nothing behind; or when a person rejected its agent map at its review and the stop left
     nothing behind. Any other ending was aborted when it stopped for one of :data:`ABORTED_REASONS`, and failed when it
     stopped for any other reason, :attr:`SessionStopReason.ABORTED` included.
+
+    A session its leg handed over (:data:`HANDED_OVER_REASONS`), which chose nothing, stopped without an error and
+    left nothing behind, has not ended: its process exits :data:`EXIT_HANDED_OVER`. With an error, or with something
+    left behind, it failed; and so did one that a ``final-only`` finished after the hand-over, which chose a commit
+    for a session that did not run its course.
     """
 
+    if reason in HANDED_OVER_REASONS and not (chose or error) and clean:
+        return SessionStatus.HANDED_OVER
     unoptimized = reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED)
     if not error and clean and (unoptimized or (chose and reason in COMPLETED_REASONS)):
         return SessionStatus.COMPLETED
@@ -324,6 +346,8 @@ class SessionStopper:
 __all__ = [
     "ABORTED_REASONS",
     "COMPLETED_REASONS",
+    "EXIT_HANDED_OVER",
+    "HANDED_OVER_REASONS",
     "STOP_OVERRAN",
     "STOP_SIGNALS",
     "TOOLBOX_CLOSE_OVERRAN",

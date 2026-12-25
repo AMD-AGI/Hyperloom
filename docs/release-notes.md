@@ -59,9 +59,9 @@ it.
   reach, and is refused otherwise (exit 1).
   See [A session on several nodes](how-to/run-multibranch.md#a-session-on-several-nodes).
 
-- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the
-  blocks of one flow, and `MB-flow/` in the session's directory records which phase the session is in and how each
-  one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
+- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE, FINAL and the
+  concurrency sweep run as the blocks of one flow, and `MB-flow/` in the session's directory records which phase the
+  session is in and how each one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
   hyperloom.scheduling.session_flow`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
   EXPLORE goes on with EXPLORE, as before. A session whose EXPLORE had ended and whose FINAL was cut enters at FINAL
   alone: before, a resume always went through EXPLORE again, and one whose deadline had passed ended at once with no
@@ -77,6 +77,32 @@ it.
   measured it, and a regression verdict only while the session holds the cases it covered, which a case registered by
   another session can join. A sweep that the infrastructure failed, or a regression set whose only failures are cases
   without a verdict, runs again.
+
+- **A session can run as a chain of scheduler jobs, and says so with exit code 75.** **Breaking** only for a
+  launcher or a reader of a session that sets the new variable. A leg told when it is over
+  (`HYPERLOOM_LEG_UNTIL`, Unix seconds, in the environment) hands the session over one CLOSE grace before that
+  time: EXPLORE ends with no merge waited for, FINAL starts no step that would end later, CLOSE runs, and the command
+  exits **75**. The report then has `stop_reason` `leg_time_exhausted` and no FINAL, and
+  `session_breakdown.json` has `outcome.status` `handed_over`: the session has not ended, and
+  `hyperloom run --resume` in the next job carries it on, as often as its time takes. A leg that failed, or whose
+  stop left something behind, exits 1 and never 75, and so does a leg too short for PRELUDE, for anything but
+  CLOSE, or for one step of FINAL where it has nothing else to run: its `error` says how long a leg must be. `HYPERLOOM_LEG` and
+  `HYPERLOOM_LEG_BEFORE` name a leg and the leg before it: a named leg holds the session's lock under its name, the
+  first leg too, and the next leg takes over the lock a killed leg left, where before a person had to delete it.
+  The search tree is archived by the leg that ends the session. Before, a session longer than a job was killed by the
+  scheduler's wall, with the test in flight lost and nothing to say the session should go on. A session told no time is
+  as it was. See [A session across several legs](how-to/run-multibranch.md#a-session-across-several-legs) and
+  [Upgrade](reference/upgrade.md#required-a-launcher-that-tells-a-session-its-jobs-end-handles-exit-code-75).
+
+- **The concurrency sweep is the last block of a session's flow and goes on across legs.** In a leg that is told
+  its time the sweep starts no point that would end later than one CLOSE grace before that time, and with points
+  left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session that
+  closed after FINAL and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
+  it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
+  sweep's report marks each point left for want of time, and the session's flow record says how many. `--extend-hours`
+  over a session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own. Without it, a session whose FINAL chose
+  nothing is swept alone too, where a resume explored again before.
 
 ### Changed
 
@@ -162,6 +188,10 @@ it.
   truncation probe on; `HYPERLOOM_EVAL_MAX_TOKENS`, `HYPERLOOM_EVAL_PROBE`, `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` and
   `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
+
+- **A leg does not wait at a review.** A session that reaches the review of a map given with `--agent-directions` in a
+  leg that is told its time asks for the review and hands itself over at once (`stop_reason` `review_awaited`, exit 75,
+  `outcome.status` `handed_over`); the next leg takes the decision up, and a leg that finds none hands over again.
 
 - **A review's decision on a given map stands.** **Breaking** for a launcher that decides the review at every
   resume: over a review that is already decided, `hyperloom review` exits 2.

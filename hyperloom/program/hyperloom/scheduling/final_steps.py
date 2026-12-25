@@ -30,6 +30,9 @@ Within an attempt a step's record is read when it still says what the step would
 
 Only an answer about the candidate is kept. A sweep the infrastructure failed and a regression set that failed on cases
 without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on runs them again.
+
+**A window** (:class:`FinalWindow`) is the time a FINAL has in the leg it runs in. A step that would end past it is
+not started: the next leg's FINAL carries the attempt on and runs it. A FINAL without one starts every step.
 """
 
 from __future__ import annotations
@@ -37,10 +40,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, NamedTuple, TypeVar
 
 from hyperloom.blackboard.codec import decode, encode
 from hyperloom.common.session_files import shared_options
@@ -72,6 +75,105 @@ class Step(Generic[T]):
     kind: type[T]
     any_node: bool = False
     undecided: Callable[[T], bool] | None = None
+
+
+class StepTime(NamedTuple):
+    """How long a step takes: ``tests``, the seconds of all its tests, and ``chain``, those of the longest run of them
+    that go one after the other however many tests run at once."""
+
+    tests: float
+    chain: float
+
+
+@dataclass
+class FinalWindow:
+    """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
+    clock, which ``now`` reads. ``test_seconds`` is how long one test of the workload at its primary conc takes,
+    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names the steps that were
+    not started, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
+    was kept: then the next FINAL has less to do. A step an earlier leg had measured on another node is in ``again``
+    instead, with how long it takes, and one this node had kept is in ``read_back``: a next leg on a node of its own
+    measures both once more.
+
+    The candidates' steps share the toolbox's queue, so a step is held to when every step started would have ended
+    with it, whatever order the queue takes their tests in."""
+
+    until: float
+    now: Callable[[], float]
+    test_seconds: float
+    tests_at_once: int = 1
+    left: dict[str, dict[str, StepTime]] = field(default_factory=dict)
+    progressed: bool = False
+    again: list[StepTime] = field(default_factory=list)
+    read_back: list[StepTime] = field(default_factory=list)
+    _started: dict[tuple[str, str], StepTime] = field(default_factory=dict)
+    _opened: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._opened = self.now()
+
+    def starts(self, label: str, step: str, takes: StepTime) -> bool:
+        """Whether ``step`` of the candidate ``label``, which ``takes`` that long, may start now; it then counts as
+        started until it has :meth:`ended`. One that would end past the window may not, and is noted as left; one with no
+        test to run always may."""
+
+        if not takes.tests or self.now() + self._seconds((*self._started.values(), takes)) <= self.until:
+            self._started[label, step] = takes
+            return True
+        logger.info("FINAL: the %s of %s would end past the hand-off: not started", step, label)
+        self.left.setdefault(label, {})[step] = takes
+        return False
+
+    def ended(self, label: str, step: str) -> None:
+        """``step`` of ``label`` has no test left in the queue."""
+
+        self._started.pop((label, step), None)
+
+    @property
+    def running(self) -> bool:
+        """Whether a step that was started has not ended."""
+
+        return bool(self._started)
+
+    def longest_left(self) -> tuple[str, float, float] | None:
+        """The step left that takes longest, by its name and its candidate's, how long it takes alone, and by how much
+        the window, from its start, is too short for that; ``None`` when none was left."""
+
+        alone = [
+            (self._seconds([takes]), f"the {step} of {label}")
+            for label, steps in self.left.items()
+            for step, takes in steps.items()
+        ]
+        if not alone:
+            return None
+        seconds, name = max(alone)
+        return name, seconds, self._opened + seconds - self.until
+
+    def on_another_node(self) -> tuple[float, float]:
+        """How long the steps measured again, those read back and those not ended take together, which a leg on another
+        node runs, and by how much the window, from its start, is too short for that."""
+
+        left = (takes for steps in self.left.values() for takes in steps.values())
+        seconds = self._seconds([*self.again, *self.read_back, *self._started.values(), *left])
+        return seconds, self._opened + seconds - self.until
+
+    def _seconds(self, steps: Sequence[StepTime]) -> float:
+        """The longest ``steps`` take together: the queue leaves no slot free while a test waits, so all slots are
+        busy but while the last chain runs out."""
+
+        slots = self.tests_at_once
+        tests, chain = sum(step.tests for step in steps), max(step.chain for step in steps)
+        return (tests + (slots - 1) * chain) / slots
+
+
+class FinalUnfinished(Exception):
+    """FINAL did not finish its validation: ``left`` names, by candidate, the steps that would have ended past its
+    window and were not started. What ended is kept, and the FINAL that carries on runs what is left."""
+
+    def __init__(self, left: Mapping[str, Iterable[str]]) -> None:
+        steps = "; ".join(f"{label}: {', '.join(names)}" for label, names in left.items())
+        super().__init__(f"FINAL is not finished: these steps would have ended past the hand-off ({steps})")
+        self.left = {label: tuple(names) for label, names in left.items()}
 
 
 def session_state(progress: Sequence[BranchProgress]) -> str:
@@ -127,14 +229,27 @@ class FinalRecords:
             logger.warning("FINAL runs the %s of %s again: its record cannot be read (%s)", step.name, commit, exc)
             return None
 
-    def write(self, step: Step[T], commit: str, result: T, held_to: HeldTo = None) -> None:
-        """Keep ``result`` as what ``step`` of ``commit`` left in this attempt, unless it is undecided. Blocks."""
+    def of_another_node(self, step: Step[Any], commit: str) -> bool:
+        """Whether this attempt has a result of ``step`` of ``commit`` that is another node's, which is no result here.
+        Blocks."""
+
+        path = self._path(commit, step.name)
+        if step.any_node or path is None or not path.is_file():
+            return False
+        try:
+            return json.loads(path.read_text(encoding=UTF8))["node"] != self._node
+        except (OSError, ValueError, KeyError, TypeError):
+            return False  # :meth:`read` said why
+
+    def write(self, step: Step[T], commit: str, result: T, held_to: HeldTo = None) -> bool:
+        """Keep ``result`` as what ``step`` of ``commit`` left in this attempt, unless it is undecided; whether it is
+        kept. Blocks."""
 
         path = self._path(commit, step.name)
         if path is None or (step.undecided is not None and step.undecided(result)):
-            return
+            return False
         record = {"commit": commit, "step": step.name, "node": self._node, "held_to": encode(held_to)}
-        _write(path, {**record, "result": encode(result)})
+        return _write(path, {**record, "result": encode(result)})
 
     def end(self, chosen: str | None) -> None:
         """FINAL has chosen ``chosen``, or nothing: the attempt is over, and a later FINAL begins another. Blocks."""
@@ -147,14 +262,17 @@ class FinalRecords:
         return None if self._attempt is None else self._attempt / commit / f"{step}.json"
 
 
-def _write(path: Path, document: Mapping[str, Any]) -> None:
+def _write(path: Path, document: Mapping[str, Any]) -> bool:
     """Write a record whole, as a file of the session's: a later leg, maybe another account of the group, reads it
-    and writes beside it. One that cannot be written is said at WARNING and left out: FINAL has the result."""
+    and writes beside it; whether it was written. One that cannot be is said at WARNING and left out: FINAL has the
+    result."""
 
     try:
         atomic_write_json(path, document, options=shared_options(document))
     except OSError as exc:
         logger.warning("FINAL goes on without the record %s: it cannot be written (%s)", path, exc)
+        return False
+    return True
 
 
 __all__ = [
@@ -164,7 +282,10 @@ __all__ = [
     "REPRODUCTION",
     "SWEEP",
     "FinalRecords",
+    "FinalUnfinished",
+    "FinalWindow",
     "HeldTo",
     "Step",
+    "StepTime",
     "session_state",
 ]
