@@ -36,7 +36,8 @@ component agents split the map of a dossier pass, one run of the first on a mapp
 others, for at most ``--agent-dossier-minutes`` (default 90), or, when it gives none or the minutes are 0, a map the
 adapter generates from the root's profile (its op shares, else its kernel shares); each share then opens as a branch of
 its own, when it still has ``--agent-share-minutes`` (default 63, 0 for always) to its cutoff, the least in which a
-component agent runs one iteration. A negative or non-finite value of either, as of any other limit, is a usage error.
+component agent runs one iteration. A component agent's own branch, and the mapping branch, open as EXPLORE starts only
+with that time too. A negative or non-finite value of either, as of any other limit, is a usage error.
 ``--agent-pack NAME`` names the pack those component agents run instead of the adapter's default; a name that is not
 one directory, or one given with no agent, is a usage error, and a pack the agent's checkout lacks is refused when the
 branch starts. The component agents are served the session's frozen base launch, resolved from the recipe sources or

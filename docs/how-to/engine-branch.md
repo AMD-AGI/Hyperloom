@@ -108,7 +108,7 @@ A session taken up again (`hyperloom run --resume`, or the next leg of a session
 engine go on warm: its new branch opens from the integration head on the directions its last branch had not
 closed, with that branch's dossier, and no map is made or reviewed again. An engine that closed every direction it
 was given gets no new branch. The engine's own session is not taken up: it is a new branch and a new engine. The
-other cases are under [Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
+other cases, a session that starts a new round among them, are under [Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
 
 **In a session run in legs, give every leg time for the engine.** The engine starts an iteration only when its
 estimate of it ends before the time the session gave it, and before it has measured one that estimate is an hour.

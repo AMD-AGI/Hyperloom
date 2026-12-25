@@ -840,6 +840,8 @@ of its validation that had ended, which `MB-final/` holds.
     Where that start is a mapping branch and the dossier pass of an earlier run ended with its map still to hand
     out, the branch runs no pass again: it hands that map out, and reads a review of it that was decided since
     (`warm/pass.json` under the session's agent plans keeps how the pass ended).
+  - **A session whose last round was over,** as one whose FINAL chose nothing and that `--extend-hours` takes on, starts a
+    new round: its agents are opened as at the session's start, not warm.
   - **A direction a run closed in its last iteration** may be dealt again at the take-up; the notes every agent's
     branch is given say what the session has merged.
 - **Claw session:** a session started with `CLAW_SESSION_ID` records it as the top-level `claw_session_id` of

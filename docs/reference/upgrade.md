@@ -591,7 +591,8 @@ extension does not load, and packaging is pure Python.
   them: until a run has read it, it stands for the files as they are, edited since or not.
 * **Component agents go on from what their last branches left,** with no second mapping when a branch of theirs
   left a map or a plan to go on from, or when their shares of the session's map were handed out; an agent that
-  closed all it was given gets no branch. Before, the agents were mapped again from the settings.
+  closed all it was given gets no branch. Before, the agents were mapped again from the settings, as they still are
+  in a session whose last round was over, which starts a new one.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.

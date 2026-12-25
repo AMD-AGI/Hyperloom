@@ -227,7 +227,7 @@ it.
   was cut is given them again; and one that mapped for itself and left none open maps again, from the dossier it
   wrote. When a branch of theirs left a map or a plan to go on from, or a mapping branch had handed the map out, no
   mapping branch and no dossier pass run, and nobody reviews again, unless a given map was edited since its review;
-  otherwise the agents open as at the session's start. Before, a resume opened the agents
+  otherwise, and in a session whose last round was over, the agents open as at the session's start. Before, a resume opened the agents
   from the settings: a mapping branch and a dossier pass again, or the given map split again whole, closed
   directions included. One PRELUDE decision, `the agents go on from what their last branches left`, names the
   branches and the plans, and `warm/openings.jsonl` under the session's agent plans records which agent each
