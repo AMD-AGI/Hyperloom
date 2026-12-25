@@ -5,7 +5,7 @@
 
 A FINAL that was cut is carried on from the steps that ended; one that chose is not, nor one over another state of
 the session; and a step recorded on another node, held to another value or other cases, or ended without an answer runs
-again.
+again. One that has a window starts no step that would end past it, and says which it left.
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
     SWEEP,
+    FinalUnfinished,
+    FinalWindow,
+    StepTime,
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
@@ -35,7 +38,10 @@ from hyperloom.session.requests import SessionTests
 
 #: The node FINAL began on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
+#: What a window prices one test at.
+TEST_SECONDS = 600.0
 CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
+TWO_CURVES = {**CURVES, frozenset({"c7"}): {MAIN_POINT: 1060.0, 128: 1060.0}}
 
 
 class HeldSweepTests(SessionTests):
@@ -280,3 +286,178 @@ async def test_records_that_cannot_be_written_do_not_end_final(
 
     assert choice.chosen is not None
     assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
+
+
+def _window(bench: Bench, seconds: float, tests_at_once: int = 1) -> FinalWindow:
+    return FinalWindow(bench.time.now() + seconds, bench.time.now, TEST_SECONDS, tests_at_once)
+
+
+async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_says_what_it_left(tmp_path: Path) -> None:
+    """The reproduction is one test and fits; the sweep is a test for each of its two concs and does not."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    before = set(bench.final_tests())
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 1.5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (SWEEP,)}
+    assert "integration: sweep" in str(unfinished.value)
+    assert _asked_since(bench, before) == [TestKind.TEST.value], "what fits ran"
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION} and not list(_final(bench).rglob(CHOSEN_FILE))
+    before = set(bench.final_tests())
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the next leg runs what was left"
+    assert choice.chosen is not None and choice.checks[0].reproduced
+
+
+async def test_a_window_that_holds_every_step_changes_nothing(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+
+    choice = await _selector(bench).select(_candidates(bench), _window(bench, 10 * TEST_SECONDS))
+
+    assert choice.chosen is not None and set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
+async def test_the_regression_set_is_priced_by_the_runs_it_has_still_to_make(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.case_seconds = {bench.commits["i1"]: (4 * TEST_SECONDS, 4 * TEST_SECONDS)}
+    asked_of_regression = len(bench.regression.every_case)
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (REGRESSION,)}
+    assert len(bench.regression.every_case) == asked_of_regression
+    assert set(_records(bench)) == {REPRODUCTION, SWEEP}
+
+
+async def test_a_step_waits_for_the_tests_of_the_steps_started_before_it_and_is_priced_with_them(
+    tmp_path: Path,
+) -> None:
+    """Either candidate's reproduction would end in the window were it alone. One test runs at a time, so the second
+    would run behind the first and end past it: it is left."""
+
+    bench = await Bench(tmp_path).build(TWO_CURVES)
+    before = set(bench.final_tests())
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(bench.candidates(), _window(bench, 1.5 * TEST_SECONDS))
+
+    assert _asked_since(bench, before) == [TestKind.TEST.value]
+    left = {label: set(names) for label, names in unfinished.value.left.items()}
+    assert sorted(map(len, left.values())) == [1, 2] and all(SWEEP in names for names in left.values())
+
+
+async def test_steps_whose_tests_run_at_once_are_all_started_in_the_window_of_one(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(TWO_CURVES)
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(bench.candidates(), _window(bench, 1.5 * TEST_SECONDS, tests_at_once=2))
+
+    assert unfinished.value.left == {"integration": (SWEEP,), "best_branch": (SWEEP,)}
+
+
+def test_a_window_counts_what_was_started_until_it_ends_and_the_longest_run_of_tests_that_wait_for_each_other() -> None:
+    window = FinalWindow(100.0, lambda: 0.0, 10.0, tests_at_once=2)
+
+    assert window.starts("a", SWEEP, StepTime(60.0, 60.0))
+    assert window.starts("a", REPRODUCTION, StepTime(10.0, 10.0)), "beside the sweep"
+    assert not window.starts("b", SWEEP, StepTime(80.0, 80.0)), "75 of tests for each slot, and 40 behind them"
+    assert window.starts("b", REGRESSION, StepTime(60.0, 20.0)), "a set of short cases fills the free slot"
+    window.ended("a", SWEEP)
+    assert window.starts("b", SWEEP, StepTime(40.0, 40.0))
+    assert window.left == {"b": {SWEEP: StepTime(80.0, 80.0)}}
+
+
+async def test_the_cases_of_other_sessions_are_not_run_on_the_root_where_that_would_end_past_the_window(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.pooled = 2  # each on the root, on the candidate and on the root again
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 5 * TEST_SECONDS))
+
+    assert unfinished.value.left == {"integration": (REGRESSION,)} and bench.regression.collected == 0
+    assert set(_records(bench)) == {REPRODUCTION, SWEEP}
+
+
+async def test_a_verdict_an_earlier_leg_kept_is_read_in_a_window_too_short_to_run_its_cases(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.regression.case_seconds = {bench.commits["i1"]: (4 * TEST_SECONDS,)}
+    await _cut_with_its_sweep_under_way(bench)
+    asked_of_regression = len(bench.regression.every_case)
+
+    choice = await _selector(bench).select(_candidates(bench), _window(bench, 2 * TEST_SECONDS))
+
+    assert choice.chosen is not None and len(bench.regression.every_case) == asked_of_regression
+
+
+async def test_a_window_progressed_once_a_step_that_ran_tests_is_kept_and_not_for_one_without_an_answer(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    measuring, bench.regression.pooled = bench.tests, 9
+    for tests, progressed in ((LostSweepTests(bench.toolbox, bench.time.clock), False), (measuring, True)):
+        bench.tests, window = tests, _window(bench, 5 * TEST_SECONDS)
+
+        with pytest.raises(FinalUnfinished) as unfinished:
+            await _selector(bench).select(_candidates(bench), window)
+
+        assert unfinished.value.left == {"integration": (REGRESSION,)}, "the reproduction was kept before"
+        assert (window.progressed, window.running) == (progressed, False)
+
+
+async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_no_leg_had_ended_is(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench, FIRST)
+    short = _window(bench, 1.5 * TEST_SECONDS)
+
+    with pytest.raises(FinalUnfinished):
+        await _selector(bench, OTHER).select(_candidates(bench), short)
+
+    assert _records(bench)[REPRODUCTION]["node"] == OTHER
+    assert (short.progressed, short.again) == (False, [StepTime(TEST_SECONDS, TEST_SECONDS)])
+    takes, too_short = short.on_another_node()
+    assert takes == 3 * TEST_SECONDS and too_short > 0, "the reproduction again, and the sweep's two tests"
+
+    longer = _window(bench, takes + 1.0)
+    choice = await _selector(bench, FIRST).select(_candidates(bench), longer)
+
+    assert choice.chosen is not None and longer.progressed, "it ended the sweep too"
+
+
+async def test_the_time_a_leg_on_another_node_needs_counts_a_step_this_node_had_kept(tmp_path: Path) -> None:
+    """The sweep is this node's and is read back; the reproduction another node's, and measured again."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    cut = _selector(bench, FIRST)
+    cut._records.end = _cut  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(_candidates(bench))
+    [reproduction] = _final(bench).rglob(f"{REPRODUCTION}.json")
+    reproduction.write_text(json.dumps({**json.loads(reproduction.read_text()), "node": OTHER}))
+    before, window = set(bench.final_tests()), _window(bench, 1.5 * TEST_SECONDS)
+
+    await _selector(bench, FIRST).select(_candidates(bench), window)
+
+    assert _asked_since(bench, before) == [TestKind.TEST.value] and not window.progressed
+    assert window.on_another_node()[0] == 3 * TEST_SECONDS, "the reproduction, and the sweep's two tests"
+
+
+def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None:
+    """A session without a regression case, or an AgentX one without a sweep, has such steps: they are kept in the leg
+    that began FINAL, and only what runs tests is left."""
+
+    clock = [0.0]
+    window = FinalWindow(100.0, lambda: clock[0], 100.0)
+    assert window.starts("a", REPRODUCTION, StepTime(100.0, 100.0))
+    clock[0] = 0.5
+
+    assert window.starts("a", REGRESSION, StepTime(0.0, 0.0)) and not window.left

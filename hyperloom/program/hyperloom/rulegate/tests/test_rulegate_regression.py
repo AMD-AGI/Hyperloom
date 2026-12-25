@@ -423,7 +423,9 @@ async def test_final_case_seconds_count_the_pool_s_unpulled_cases_on_the_root_th
     regression_set = session.pooled_set(held, fresh)
 
     before = await regression_set.final_case_seconds(("c1", "c2"), 600.0)
+    assert await regression_set.collect_seconds(600.0) == (600.0,), "its pull on the root"
     await regression_set.check_every_case("c1")
+    assert await regression_set.collect_seconds(600.0) == ()
     after = await regression_set.final_case_seconds(("c2",), 600.0)
 
     assert before.count(600.0) == 4, "only the fresh case: its pull on the root, then on c1, c2 and the root"

@@ -45,9 +45,23 @@ it.
   carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
   See [Run a session with an engine branch](how-to/engine-branch.md).
 
-- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE and FINAL run as the
-  blocks of one flow, and `MB-flow/` in the session's directory records which phase the session is in and how each
-  one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
+- **A session can place its agents' branches on other nodes: `HYPERLOOM_NODES`.** The variable names a JSON file
+  of the other nodes a session is given, each with its name, its cards and the words that run a command in the
+  session's container there. The branch of an `--autonomous-agent` is then placed on another node first, on that
+  node's cards; a specialist's branch and every test the session runs itself stay on the node the session runs on.
+  Each node is proved once when the session starts (its name, the account, the image, the session's directory, free
+  cards of the session's kind that read as it declares, the credentials by name, the model and what the gate's client
+  reads, the session's `python3` and the agent's CLI, its clock), and a node with a problem is left out, with the
+  problem in the log and in `MB-toolbox/nodes/nodes.json`. A credential whose variable's name or value gives it away
+  is not sent to a node: the node's container must hold it. An agent on another node runs unconfined in that
+  container, which the session's isolation record says. A branch's stop ends what it has on its node, and one the node
+  did not confirm is named in the report. A session given other nodes must be in a directory no other account can
+  reach, and is refused otherwise (exit 1).
+  See [A session on several nodes](how-to/run-multibranch.md#a-session-on-several-nodes).
+
+- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE, FINAL and the
+  concurrency sweep run as the blocks of one flow, and `MB-flow/` in the session's directory records which phase the
+  session is in and how each one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
   hyperloom.scheduling.session_flow`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
   EXPLORE goes on with EXPLORE, as before. A session whose EXPLORE had ended and whose FINAL was cut enters at FINAL
   alone: before, a resume always went through EXPLORE again, and one whose deadline had passed ended at once with no
@@ -63,6 +77,42 @@ it.
   measured it, and a regression verdict only while the session holds the cases it covered, which a case registered by
   another session can join. A sweep that the infrastructure failed, or a regression set whose only failures are cases
   without a verdict, runs again.
+
+- **A session can run as a chain of scheduler jobs, and says so with exit code 75.** **Breaking** only for a
+  launcher or a reader of a session that sets the new variable. A leg told when it is over
+  (`HYPERLOOM_LEG_UNTIL`, Unix seconds, in the environment) hands the session over one CLOSE grace before that
+  time: EXPLORE ends with no merge waited for, FINAL starts no step that would end later, CLOSE runs, and the command
+  exits **75**. The report then has `stop_reason` `leg_time_exhausted` and no FINAL, and
+  `session_breakdown.json` has `outcome.status` `handed_over`: the session has not ended, and
+  `hyperloom run --resume` in the next job carries it on, as often as its time takes. A leg that failed, or whose
+  stop left something behind, exits 1 and never 75, and so does a leg too short for PRELUDE, for anything but
+  CLOSE, or for one step of FINAL where it has nothing else to run: its `error` says how long a leg must be. `HYPERLOOM_LEG` and
+  `HYPERLOOM_LEG_BEFORE` name a leg and the leg before it: a named leg holds the session's lock under its name, the
+  first leg too, and the next leg takes over the lock a killed leg left, where before a person had to delete it.
+  The search tree is archived by the leg that ends the session. Before, a session longer than a job was killed by the
+  scheduler's wall, with the test in flight lost and nothing to say the session should go on. A session told no time is
+  as it was. See [A session across several legs](how-to/run-multibranch.md#a-session-across-several-legs) and
+  [Upgrade](reference/upgrade.md#required-a-launcher-that-tells-a-session-its-jobs-end-handles-exit-code-75).
+
+- **A map a mapping branch's dossier pass made outlives its leg.** The session records how the pass ended, in
+  `warm/pass.json` under its agent plans, before the map is reviewed or split. A mapping branch that opens in a later
+  run, a plain `hyperloom run --resume` included, while that map is still to hand out, runs no pass again and records
+  `agent map: the dossier pass of an earlier run is used`. So a leg that holds the pass and too little time for a
+  share after it leaves the map to the next leg, and a review of the map that a person decided between two legs is the
+  one the next leg reads. A review still pending gets a new page with that leg's clock. The map is split as the person
+  left it, one generated from the root's profile included, and a share that opens in a later leg is given the dossier
+  the pass wrote. Before, the next leg ran the pass and asked for the review again. See
+  [Review the agent map](how-to/multibranch-review-gate.md).
+
+- **The concurrency sweep is the last block of a session's flow and goes on across legs.** In a leg that is told
+  its time the sweep starts no point that would end later than one CLOSE grace before that time, and with points
+  left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session that
+  closed after FINAL and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
+  it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
+  sweep's report marks each point left for want of time, and the session's flow record says how many. `--extend-hours`
+  over a session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own. Without it, a session whose FINAL chose
+  nothing is swept alone too, where a resume explored again before.
 
 ### Changed
 
@@ -149,19 +199,40 @@ it.
   `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
 
-- **A review's decision on a given map stands.** **Breaking** for a launcher that decides the review at every
+- **A leg does not wait at a review.** A session that reaches the review of a map given with `--agent-directions` in a
+  leg that is told its time asks for the review and hands itself over at once (`stop_reason` `review_awaited`, exit 75,
+  `outcome.status` `handed_over`); the next leg takes the decision up, and a leg that finds none hands over again.
+
+- **A review's decision on a map stands.** **Breaking** for a launcher that decides the review at every
   resume: over a review that is already decided, `hyperloom review` exits 2.
   For every `run --resume`, a session given `--agent-directions` no
   longer asks again for a review that was decided, while the map and the dossier are what they were when a run of it
   first read the decision, or, for a decision no run has read, when the person decided: before, every resume of
   such a session paused for a person again. A rejection stands too, and the resume ends with `review_rejected`
-  again.
+  again. The same holds for a map the session made and has not handed out: the resume opens its shares on an approved
+  one and none on a rejected one.
 
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to
   `MB-scheduling/MB-alive`, and the time down is reckoned from the later of that and the last decision. Before, a
   killed session was also given back the time between its last decision and the kill, in which it ran. The clock is
   not written while the session pauses for a review before EXPLORE, and that pause is still given back.
+
+- **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed. A merge test the node failed, or whose regression set did not come back clean, has no answer
+  either; for a failure of the node a commit gets two more tests on one head, however often the session is resumed.
+  An AgentX session first tests the commits it has ready in one merge, and each of them alone when that merge is not
+  kept. The next run now makes those single tests too, where the run ended before they started.
+
+- **An error in one test of the concurrency sweep no longer ends the sweep.** Before, the first test that raised an
+  error in the sweep itself, as when the report could not be written, ended the sweep: the tests that had not ended
+  were lost, and `MB-reports/conc_sweep_summary.json` named neither them nor the error. Now the other tests run, and
+  each point the failed test did not measure reads `failed` with the error. A later `hyperloom conc-sweep` measures
+  those points again. Such a sweep ends by what its other tests measured, as a rule `partial`, and
+  `hyperloom conc-sweep` exits 0. Before, an error that came ahead of the first pair measured ended it `failed`,
+  exit 1; a sweep in which every test fails still ends so.
 
 - **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the

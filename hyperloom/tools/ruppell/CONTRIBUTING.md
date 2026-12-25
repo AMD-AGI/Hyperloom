@@ -4,7 +4,7 @@ Thanks for your interest in contributing.
 
 ## Reporting issues
 
-Use [GitHub Issues](https://github.com/AMD-AGI/ruppell/issues) to report bugs or request features. Include a clear description, the steps to
+Use [GitHub Issues](https://github.com/AMD-AGI/Hyperloom/issues) to report bugs or request features. Include a clear description, the steps to
 reproduce, and your environment: OS, GPU, ROCm version, Python and PyTorch versions, the serving framework if
 any, and the ruppell commit (`git rev-parse HEAD`, or the `.commit` file of a copied tree).
 

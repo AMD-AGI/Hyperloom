@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from hyperloom.blackboard.codec import encode
+from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
@@ -34,13 +35,14 @@ from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, session_candidates
+from hyperloom.scheduling.final_steps import FinalUnfinished, FinalWindow
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
-from hyperloom.scheduling.review import ReviewRejected
+from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
-from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.workflow import driver
+from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
 if TYPE_CHECKING:
@@ -49,7 +51,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: What the sweep's block of a round says when its sweep was not run: the session went on with a round more.
+NOT_SWEPT = "not run: the session went on with another round"
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
+#: The reason of the decision of a FINAL that chose nothing because its leg had no time for a step.
+FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: a later leg carries it on"
+
+
+async def _not_swept(out: Path) -> int:
+    """The sweep's block of a round whose sweep is not run, since the session goes on with a round more."""
+
+    session_flow.leave_swept(out, NOT_SWEPT)
+    return 0
 
 
 class AgentBranches(NamedTuple):
@@ -81,13 +94,17 @@ class SessionPhases:
     _rooted: PreludeResult
     _opening: AgentBranches | None = None
     _explored: SessionStopReason
+    #: Whether this run of the session has nothing but FINAL to run, and how long FINAL has in the run's leg.
+    _final_alone: bool = False
+    _window: FinalWindow | None = None
     #: Whether the session waits for a person's review of its agent map before EXPLORE.
     _reviewing: bool
 
     async def _phases(self, budget: SessionBudget) -> SessionOutcome:
-        """The phases of a session's first run, from PRELUDE on."""
+        """The phases of a session's first run, from PRELUDE on. The flow is told here whether the session is to be
+        swept once it closed, so that its record has the sweep's block."""
 
-        flow = session_flow.open_flow(self._layout.flow)
+        flow = session_flow.open_flow(self._layout.flow, swept=self._settings.conc_sweep)
         return await self._drive(flow, budget, self._enter_prelude)
 
     def _taken_up(self, budget: SessionBudget, ended: SessionStopReason) -> Awaitable[SessionOutcome]:
@@ -100,7 +117,7 @@ class SessionPhases:
         flow = session_flow.open_flow(self._layout.flow)
         standing = session_flow.standing(flow)
         explored = standing.explored if standing.next == session_flow.FINAL else None
-        self._in_final = explored is not None
+        self._in_final = self._final_alone = explored is not None
         taken = TakenUp(ended, explored)
         return self._resumed_phases(flow, budget, taken)
 
@@ -116,9 +133,14 @@ class SessionPhases:
 
     async def _round_to_run(self, flow: Flow) -> Flow:
         """``flow`` as a run that takes the session up drives it: as it stands while a round is in course, and with
-        a round more once the last one was over."""
+        a round more once the last one was over. A sweep that round left to run is booked as not run: the session goes
+        on, and the round it runs now ends with a sweep of its own."""
 
         standing = session_flow.standing(flow).next
+        if standing == session_flow.SWEEP:
+            jobs = Awaited({session_flow.SWEEP: _not_swept})
+            await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+            standing = None
         return session_flow.add_round(flow) if standing is None else flow
 
     async def _reopen(self, taken: TakenUp) -> None:
@@ -147,7 +169,7 @@ class SessionPhases:
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
         """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels
         the phase in flight as it always did, and a phase's error is the session's. The outcome is that of the phase
-        that ended the session."""
+        that ended the session. The drive ends before the sweep's block, which is run once the session closed."""
 
         ended: list[SessionOutcome] = []
         entries = {
@@ -158,21 +180,34 @@ class SessionPhases:
         }
         jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
         # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
-        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
-        if code != 0 or not ended:
+        code = await jobs.drive(self._up_to_the_sweep(flow, jobs))
+        if code not in (0, steps.HANDED_OVER, driver.EXIT_STOPPED) or not ended:
             raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
         return ended[-1]
 
+    @staticmethod
+    def _up_to_the_sweep(flow: Flow, jobs: Awaited) -> Callable[[], int | None]:
+        """The passes of a drive of ``flow`` that ends before its round's sweep, where it has one."""
+
+        return partial(driver.more, driver.passes(flow, jobs, stop=partial(session_flow.sweep_is_next, flow)))
+
     async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:
         """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
-        folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs."""
+        folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs. A phase
+        that the end of the leg's time ended has not ended: its job hands itself over, the drive ends there, and
+        the session's next run goes on with it. A FINAL that ran has ended, also in a session that a hand-over had
+        stopped in EXPLORE and that ends for that reason."""
 
+        if self._budget is not None:
+            self._leg.begins(self._budget.close_grace_seconds)
         outcome = await entry()
         if outcome is None:
             if name == session_flow.EXPLORE:
                 session_flow.leave_explored(out, self._explored.value)
             return 0
         ended.append(outcome)
+        if outcome.final is None and outcome.stop_reason in HANDED_OVER_REASONS:
+            return steps.HANDED_OVER
         session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
         return 0
 
@@ -207,7 +242,9 @@ class SessionPhases:
         return await self._mapped(self._rooted)
 
     async def _mapped(self, prelude: PreludeResult) -> SessionOutcome | None:
-        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session."""
+        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session; a
+        review no person has decided, in a leg that does not wait for one, hands the session over: the phase is
+        pending again, and the next leg reads the decision."""
 
         self._prelude = prelude
         try:
@@ -215,11 +252,15 @@ class SessionPhases:
         except ReviewRejected as exc:
             logger.info("the agent map was rejected at its review: %s", exc)
             return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
+        except ReviewAwaited as exc:
+            logger.warning("the session is handed over at its review: %s", exc)
+            return SessionOutcome(SessionStopReason.REVIEW_AWAITED, None, None, "")
         return None
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
-        """EXPLORE, up to the end the budget gives it. An EXPLORE that ran out of cards to measure on ends the session;
-        any other leaves why it ended for FINAL."""
+        """EXPLORE, up to the end the budget gives it, and no later than one CLOSE grace before the leg's time is
+        over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's time ended
+        hands the session over; any other leaves why it ended for FINAL."""
 
         if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
             rejected = await self._mapped(self._rooted)
@@ -228,12 +269,15 @@ class SessionPhases:
         prelude, opening = self._prelude, self._opening
         budget = self._budget or budget  # a review's pause moved the deadline
         now = self._clock.now()
-        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test)
-        self._phase(session_flow.EXPLORE, explore_end=explore_end)
+        own_end = budget.explore_end(now, prelude.longest_root_test)
+        hand_off = self._leg.hand_off - budget.close_grace_seconds
+        explore_end = self._explore_end = min(own_end, hand_off)
+        detail = {"hand_off": hand_off} if math.isfinite(hand_off) else {}
+        self._phase(session_flow.EXPLORE, explore_end=explore_end, **detail)
         window = ExploreWindow(
             prelude.root_commit,
             prelude.start_commit,
-            explore_end,
+            own_end,
             budget.deadline,
             prelude.longest_root_test,
             explore_gpu_seconds(self._settings.max_gpu_hours),
@@ -243,10 +287,14 @@ class SessionPhases:
             opening.plans,
             opening.map_for,
             source_changes=self._settings.source_changes,
+            hand_off=hand_off,
         )
-        reason = await self._explorer().run(window)
+        with self._leg.ends_itself():
+            reason = await self._explorer().run(window)
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
+        if reason in HANDED_OVER_REASONS:
+            return SessionOutcome(reason, None, None, self._no_headway())
         self._explored = reason
         return None
 
@@ -265,11 +313,21 @@ class SessionPhases:
         return prelude
 
     async def _final(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
-        """FINAL over ``candidates``; the session ends for ``reason``."""
+        """FINAL over ``candidates``; the session ends for ``reason``. In a leg that is told when its time is over,
+        FINAL starts no step that would end past one CLOSE grace before that time: with steps left it has chosen
+        nothing, and the session is handed over for the next leg's FINAL, which keeps the steps that ended; unless
+        no step did, and none would in another such leg (:meth:`_no_headway`)."""
 
         self._in_final = True
         self._phase(session_flow.FINAL, candidates=encode(candidates.each))
-        final = await self._selector.select(candidates)
+        self._window = await self._final_window()
+        try:
+            final = await self._selector.select(candidates, self._window)
+        except FinalUnfinished as unfinished:
+            logger.info("%s", unfinished)
+            detail = {"chosen": None, "left": encode(unfinished.left)}
+            self._decisions.record(Decision(DecisionKind.FINAL, FINAL_LEFT, detail=detail))
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
@@ -281,23 +339,65 @@ class SessionPhases:
         in the flow as it is in the report, with the report's reason, so a run that takes the session up afterwards
         runs a round of its own and explores again, where it would have entered at a FINAL that had already run. A
         job a kill or a stop left started and not ended is set aside first, as a run that takes the session up sets
-        it aside. Where the flow stands earlier, the session stopped before its EXPLORE was over: nothing is
-        booked, and a later run goes on with that EXPLORE."""
+        it aside. One that left steps for the next leg has not ended: its job hands itself over, and the next run
+        enters at it.
 
-        if not session_flow.final_is_next(self._layout.flow):
+        Where the flow stands earlier, the session stopped before its EXPLORE was over. A run that is told no leg's
+        time runs its FINAL to its end, and books nothing: a later run goes on with that EXPLORE. In a leg FINAL may
+        leave steps, and what follows is a run that takes the session up, which must go on with them. So the phases
+        before FINAL, in a round more once the last one was over, are booked as ended, with nothing run for them and
+        EXPLORE ended for ``reason``, and FINAL is its block's job."""
+
+        if math.isinf(self._leg.hand_off) and not session_flow.final_is_next(self._layout.flow):
             return await self._final(candidates, reason)
-        flow, ran = session_flow.open_flow(self._layout.flow), []
+        flow, ran = await self._round_to_run(session_flow.open_flow(self._layout.flow)), []
+
+        async def passed(_: Path) -> int:
+            return 0
+
+        async def explored(out: Path) -> int:
+            session_flow.leave_explored(out, reason.value)
+            return 0
 
         async def final(out: Path) -> int:
             ran.append(outcome := await self._final(candidates, reason))
+            if outcome.final is None:
+                return steps.HANDED_OVER
             session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
             return 0
 
-        jobs = Awaited({session_flow.FINAL: final})
-        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
+        jobs = Awaited(
+            {
+                session_flow.PRELUDE: passed,
+                session_flow.MAP: passed,
+                session_flow.EXPLORE: explored,
+                session_flow.FINAL: final,
+            }
+        )
+        code = await jobs.drive(self._up_to_the_sweep(flow, jobs))
         if not ran:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
         return ran[-1]
+
+    def _no_headway(self) -> str:
+        """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
+        kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`), or no time to run
+        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`). ``""`` when it is."""
+
+        if self._final_alone or self._budget is None:
+            return self._leg.without_headway(self._window)
+        return self._leg.without_work(self._budget.close_grace_seconds)
+
+    async def _final_window(self) -> FinalWindow | None:
+        """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
+        session's longest root test, beside as many others as the toolbox would start now. ``None``, no bound, for a
+        session that is told no such time."""
+
+        if math.isinf(self._leg.hand_off) or self._budget is None:
+            return None
+        longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        slots = max((await self._toolbox.queue_state()).idle_test_slots, 1)
+        return FinalWindow(self._leg.hand_off - self._budget.close_grace_seconds, self._clock.now, longest, slots)
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)
@@ -307,6 +407,8 @@ class SessionPhases:
 
 
 __all__ = [
+    "FINAL_LEFT",
+    "NOT_SWEPT",
     "NO_CARDS_LEFT",
     "AgentBranches",
     "SessionPhases",

@@ -19,14 +19,21 @@ does not count against ``--max-hours`` (EXPLORE ends that much later), and a rej
 ``review_rejected``. The map a mapping branch makes, the dossier pass's or one generated from the root's shares, is
 reviewed in EXPLORE, where only that branch waits: the other branches go on, the clock runs, and a rejection opens no
 share branch. That page has a clock: when EXPLORE ends, and by when a decision still leaves each share the time a
-component agent needs for one iteration; ``show`` says how long is left.
+component agent needs for one iteration; ``show`` says how long is left. A run that ends while that branch waits leaves
+the request: the mapping branch of the run that takes the session up hands the same map out (:mod:`.made_map`) and reads
+the decision taken meanwhile (:func:`standing`), and a request still pending then gets a page and a clock of that run
+(:func:`renew`).
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
 
-In any run that takes a session up, a decision on a map ``--agent-directions`` gives stands (:func:`standing`) while the
-map and the dossier are what the session read when it first took that decision, or, while no run has read it, what they
-were when the person decided; a file changed since is asked about again.
+In any run that takes a session up, a decision stands (:func:`standing`) while the map and the dossier are what the
+session read when it first took that decision, or, while no run has read it, what they were when the person decided; a
+file changed since is asked about again.
+
+A session that runs in legs does not pause: a leg does not wait for a person. In a leg that is told its time, the
+session asks for the review before EXPLORE and is handed over at once, holding nothing (:class:`ReviewAwaited`); its
+next leg reads the decision (:func:`standing`).
 """
 
 from __future__ import annotations
@@ -58,6 +65,7 @@ REVIEW_REQUESTED = "review requested"
 REVIEW_APPROVED = "review approved"
 REVIEW_REJECTED = "review rejected"
 REVIEW_SKIPPED = "review skipped (--no-review-gate)"
+REVIEW_AWAITED = "review awaited: the session is handed over, and its next leg reads the decision"
 #: What made the map the review shows.
 MADE_BY_USER = "given by --agent-directions"
 #: The command a person decides with, its actions, and its exit code when there is nothing to show or to decide.
@@ -87,6 +95,17 @@ PAUSED_DECIDED = (
     "Approved, the session reads the map and the dossier again and opens its branches on them; rejected, it ends",
     "(`review_rejected`) and opens none. The pause does not count against --max-hours.",
 )
+#: The same, for a session that runs in legs: it does not wait for the person.
+HANDED_OVER = (
+    "The session runs in legs, and a leg does not wait for a person: once its component agents' map was made, before",
+    "it splits the map and before any agent branch opens, it handed itself over (`review_awaited`). It holds no cards",
+    "and no node.",
+)
+HANDED_OVER_DECIDED = (
+    "Decide before the session's next leg starts (`hyperloom run --resume`): approved, that leg reads the map and",
+    "the dossier again and opens its branches on them; rejected, it ends the session (`review_rejected`). A leg that",
+    "finds no decision hands the session over again. The time between legs does not count against --max-hours.",
+)
 RUNNING = (
     "A mapping branch made the component agents' map. **The session does not pause for this review:** its other",
     "branches go on, and EXPLORE ends when it would have.",
@@ -95,10 +114,16 @@ RUNNING_DECIDED = (
     "Approved, the session reads the map and the dossier again and opens one share branch per component agent on them;",
     "rejected, it opens none and goes on.",
 )
+LATER = "A later decision is read by the run that takes the session up (`hyperloom run --resume`)."
 
 
 class ReviewRejected(Exception):
     """A person rejected the session's agent map; the message is who and why."""
+
+
+class ReviewAwaited(Exception):
+    """No person has decided on the session's agent map, and the leg the session runs in does not wait for one: the
+    session is handed over, and its next leg reads the decision. The message names the page to read."""
 
 
 @dataclass(frozen=True)
@@ -106,13 +131,15 @@ class Reviewed:
     """What a review shows: the map file and the dossier (either may be ``None``), and what made the map. A review
     in EXPLORE, which does not pause the session, has a clock: when EXPLORE ends, and the time after which a decision
     leaves the shares too little to run (``open_by``, ``None`` when they open whatever the time); ``explore_end`` is
-    ``None`` for a review that pauses the session."""
+    ``None`` for a review that pauses the session. ``in_leg`` is whether the session runs in a leg that is told its
+    time, and so is handed over at the review instead of pausing."""
 
     map_file: Path | None
     dossier: Path | None
     made_by: str
     explore_end: float | None = None
     open_by: float | None = None
+    in_leg: bool = False
 
 
 def _iso(now: float) -> str:
@@ -164,8 +191,7 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
     state = {
         "status": PENDING,
         "requested_at_iso": _iso(now),
-        "explore_end_iso": None if shown.explore_end is None else _iso(shown.explore_end),
-        "open_by_iso": None if shown.open_by is None else _iso(shown.open_by),
+        **_times(shown),
         "decided_at_iso": None,
         "by": None,
         "note": "",
@@ -181,6 +207,39 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
     return state
 
 
+def renew(directory: Path, session: Path, shown: Reviewed, now: float) -> dict[str, Any] | None:
+    """Ask anew for the pending review an earlier run asked for what ``shown`` names, with a page and a clock of this
+    run; the state written, or ``None`` when no such review is pending. When it was first asked and what the files
+    were then stay, so a file a person edited since is still named as changed. A decision the person takes meanwhile
+    is kept: the state is read again once the page is written, and only the clock of a pending one is set."""
+
+    state = load(directory)
+    if state is None or not _shows(state, shown) or state.get("status") != PENDING:
+        return None
+    write_shared_text(directory / REVIEW_PAGE, _page(session, shown, now))
+    state = load(directory) or state
+    if state.get("status") == PENDING:
+        state.update(_times(shown))
+        _save(directory, state)
+    return state
+
+
+def _times(shown: Reviewed) -> dict[str, str | None]:
+    """The clock of a review as ``review.json`` keeps it."""
+
+    return {
+        "explore_end_iso": None if shown.explore_end is None else _iso(shown.explore_end),
+        "open_by_iso": None if shown.open_by is None else _iso(shown.open_by),
+    }
+
+
+def _shows(state: Mapping[str, Any], shown: Reviewed) -> bool:
+    """Whether ``state`` is the review of the map and the dossier ``shown`` names, whatever became of the files."""
+
+    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
+    return all(state.get(key) == value for key, value in asked.items())
+
+
 def load(directory: Path) -> dict[str, Any] | None:
     """The review's state in ``directory``; ``None`` when there is none or it cannot be read."""
 
@@ -189,6 +248,13 @@ def load(directory: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return state if isinstance(state, dict) else None
+
+
+def asked_for(directory: Path, map_file: Path) -> bool:
+    """Whether the review in ``directory`` was asked for ``map_file``, which is still there."""
+
+    state = load(directory)
+    return state is not None and state.get("map") == str(map_file) and map_file.is_file()
 
 
 def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
@@ -200,8 +266,7 @@ def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
     is then asked for again."""
 
     state = load(directory)
-    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
-    if state is None or any(state.get(key) != value for key, value in asked.items()):
+    if state is None or not _shows(state, shown):
         return None
     if state.get("status") == PENDING:
         held = state.get(REQUESTED_DIGESTS)
@@ -295,7 +360,7 @@ def _time_left(state: Mapping[str, Any], now: float) -> str:
         return ""
     if now < open_by:
         return f"Now {_iso(now)}: {(open_by - now) / 60:.0f} min left to decide, until {_iso(open_by)}\n"
-    return f"Now {_iso(now)}: past {_iso(open_by)}; no share branch opens, whatever is decided\n"
+    return f"Now {_iso(now)}: past {_iso(open_by)}; no share branch opens in this run. {LATER}\n"
 
 
 def _login() -> str:
@@ -315,16 +380,17 @@ def _page(session: Path, shown: Reviewed, now: float) -> str:
     parts = sorted(path.name for path in dossier.iterdir()) if dossier is not None and dossier.is_dir() else []
     mapped = f"`{map_file}` ({made_by})" if map_file is not None else "none was made: each component agent maps its own"
     paused = shown.explore_end is None
+    before, after = (HANDED_OVER, HANDED_OVER_DECIDED) if shown.in_leg else (PAUSED, PAUSED_DECIDED)
     lines = [
         f"# Review before the agent branches open: {session.name}",
         "",
-        *(PAUSED if paused else RUNNING),
+        *(before if paused else RUNNING),
         "Read the map and the dossier below, edit either where it lies if you wish, then:",
         "",
         f'    {_command(session, APPROVE)} --note "..."',
         f'    {_command(session, REJECT)} --note "..."',
         "",
-        *(PAUSED_DECIDED if paused else RUNNING_DECIDED),
+        *(after if paused else RUNNING_DECIDED),
         *([] if paused else _clock(session, shown, now)),
         "",
         f"- **Map:** {mapped}",
@@ -345,7 +411,8 @@ def _clock(session: Path, shown: Reviewed, now: float) -> list[str]:
     if open_by is not None:
         by = [
             f"- **Decide by about:** {_iso(open_by)}, {(open_by - now) / 60:.0f} min after it was asked. After that",
-            "  the shares would start with less than one iteration of a component agent needs, and none would open.",
+            "  the shares would start with less than one iteration of a component agent needs, and none would open in",
+            f"  this run. {LATER}",
         ]
     return [
         "",
@@ -401,6 +468,7 @@ __all__ = [
     "POLL_SECONDS",
     "REJECTED",
     "REVIEW_APPROVED",
+    "REVIEW_AWAITED",
     "REVIEW_FILE",
     "REVIEW_PAGE",
     "REVIEW_REJECTED",
@@ -409,11 +477,13 @@ __all__ = [
     "ReviewRejected",
     "Reviewed",
     "add_parser",
+    "asked_for",
     "decide",
     "digests",
     "directions",
     "load",
     "main",
+    "renew",
     "request",
     "show",
     "wait",

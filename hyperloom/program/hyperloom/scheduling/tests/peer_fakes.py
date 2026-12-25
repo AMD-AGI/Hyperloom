@@ -352,6 +352,7 @@ class RecordedSessions:
     ``started`` keeps the start commit of every branch a run started on, ``briefs`` the brief its first run started
     on, ``repairs`` the repair a repair branch's first run started on, ``directions`` the direction of each of a
     branch's runs in order, ``agents`` the agent an agent's branch runs and ``plans`` its share of the directions,
+    ``nodes`` the node its task names (``""`` for the session's own),
     ``k`` its last K and ``quota_at_start`` the K the toolbox's policy gave it as its first
     run started; ``running`` holds the branches whose last run was not stopped, and ``stopped`` every stop a run was
     asked for. A run of a branch in ``hanging`` never returns from its stop, a failure double. Every scripted session
@@ -375,7 +376,7 @@ class RecordedSessions:
         run_pass: DossierPass | None = None,
     ) -> None:
         self._toolbox = toolbox
-        self._maps = maps
+        self.maps = maps
         self._run_pass = run_pass or _no_pass
         self._sleep = sleep
         self._poll_seconds = poll_seconds
@@ -396,16 +397,24 @@ class RecordedSessions:
         self.running: set[str] = set()
         self.stopped: list[str] = []
         self.mapping: dict[str, tuple[str, ...]] = {}
+        self.nodes: dict[str, str] = {}
+
+    def map_with(self, maps: MapCalls) -> None:
+        """Give the mapping branches their calls once the sessions are built, for calls that need what is built
+        after them."""
+
+        self.maps = maps
 
     def __call__(self, start: SessionStart) -> RecordedSession | MapSession:
         branch = start.branch
+        self.nodes.setdefault(branch, start.task.node)
         if start.task.map_for:
-            assert self._maps is not None, f"{branch} is a mapping branch in a session with no maps"
+            assert self.maps is not None, f"{branch} is a mapping branch in a session with no maps"
             self.started.setdefault(branch, start.start_commit)
             self.mapping.setdefault(branch, start.task.map_for)
             from hyperloom.specialist.map_session import MapSession
 
-            return MapSession(start, self._maps, self._run_pass)
+            return MapSession(start, self.maps, self._run_pass)
         if branch not in self.started:
             policies = self._toolbox.policies
             self.quota_at_start[branch] = policies[-1].branch_k.get(branch) if policies else None
@@ -423,6 +432,33 @@ class RecordedSessions:
         script = tuple(self._scripts.get(branch, ()))
         setup = ScriptedSetup(script, self._toolbox, self._repo, self._blackboard, self._poll_seconds, self._sleep)
         return RecordedSession(self, branch, ScriptedSession(start, setup), self._steps.get(branch))
+
+
+class GivenPlaces:
+    """The places of a session in the tests (:class:`~hyperloom.scheduling.placement.Places`): each ask is answered
+    with the next of ``answers``, and every ask past them with the last; ``asked`` counts the asks. ``None`` is a
+    session with no room for an agent's branch on any node. ``ended`` keeps each branch whose end on a node was
+    asked, with the node; a node in ``unreached`` does not confirm it. ``unstarted`` keeps each node an agent was
+    said not to start on, with why. A test double, not a placeholder."""
+
+    def __init__(self, *answers: str | None) -> None:
+        self._answers = answers
+        self.asked = 0
+        self.ended: list[tuple[str, str]] = []
+        self.unreached: set[str] = set()
+        self.unstarted: list[tuple[str, str]] = []
+
+    async def node_for_agent(self) -> str | None:
+        self.asked += 1
+        return self._answers[min(self.asked, len(self._answers)) - 1]
+
+    async def end_on_node(self, branch: str, node: str) -> None:
+        self.ended.append((branch, node))
+        if node in self.unreached:
+            raise RuntimeError(f"{node} was not reached")
+
+    def could_not_start(self, node: str, why: str) -> None:
+        self.unstarted.append((node, why))
 
 
 async def _no_pass(_start: DossierStart) -> DossierOutcome:
@@ -723,7 +759,8 @@ class FakeRegressionCheck:
     the base commit, none by default; ``calls`` notes every ``(base_commit, candidate_delta, sources)`` it was asked
     about. Asked for every case, it answers the same of a commit, which still carries the root's defects ``carried``
     names, and notes the commit in ``every_case``; the runs it would still make on a commit take ``case_seconds``. The
-    cases it holds, by their ids, are ``held``."""
+    cases it holds, by their ids, are ``held``, and ``pooled`` more are to be run on the root when they are collected,
+    after which it is asked for none; ``collected`` counts the times they were."""
 
     failures: Mapping[str, str] = field(default_factory=dict)
     cases: Mapping[str, int] = field(default_factory=dict)
@@ -732,6 +769,8 @@ class FakeRegressionCheck:
     every_case: list[str] = field(default_factory=list)
     case_seconds: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     held: frozenset[str] = frozenset()
+    pooled: int = 0
+    collected: int = 0
 
     async def check(
         self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
@@ -746,10 +785,16 @@ class FakeRegressionCheck:
         return RegressionOutcome(reason is None, reason or "", self.cases.get(commit, 0), self.carried.get(commit, ()))
 
     async def collect_cases(self) -> frozenset[str]:
+        self.collected += 1
+        self.pooled = 0
         return self.held
 
+    async def collect_seconds(self, pooled_seconds: float) -> tuple[float, ...]:
+        return (pooled_seconds,) * self.pooled
+
     async def final_case_seconds(self, commits: tuple[str, ...], pooled_seconds: float) -> tuple[float, ...]:
-        return tuple(seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ()))
+        cases = [seconds for commit in dict.fromkeys(commits) for seconds in self.case_seconds.get(commit, ())]
+        return (*cases, *(pooled_seconds,) * (self.pooled * (2 + len(set(commits)))))
 
 
 def judged(verdict: Verdict, gain_pct: float, request_id: str, value: float) -> Judgement:

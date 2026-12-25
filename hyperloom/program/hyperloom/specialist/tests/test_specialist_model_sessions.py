@@ -13,6 +13,7 @@ import pytest
 
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.measure.compile import PackageBase
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.common.isolation.bwrap import BwrapProbe, Scratch
 from hyperloom.contracts.toolbox import BranchLease
 from hyperloom.specialist import agent_sessions
@@ -23,10 +24,12 @@ from hyperloom.specialist.dossier_pass import DossierOutcome, DossierSetup, Doss
 from hyperloom.specialist.agent_sessions import (
     AgentSessions,
     LocalAgentSandboxes,
+    NodeAgentSandboxes,
     with_agents,
 )
 from hyperloom.specialist.autonomous_session import AutonomousSession
 from hyperloom.specialist.gate_client import read_gate_client
+from hyperloom.specialist.map_session import MapCalls
 from hyperloom.specialist.agent_session import AgentCommand, AgentSession, AgentSetup, BranchPlace
 from hyperloom.specialist.model_sessions import ModelSessions, model_sessions
 from hyperloom.specialist.prompts import RoleWorkload, role_prompt
@@ -35,6 +38,7 @@ from hyperloom.specialist.runtime import SessionStart
 from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
+from hyperloom.toolbox.node_leases import NodeBranchLease
 
 
 @dataclass
@@ -255,6 +259,21 @@ def test_an_agent_that_opens_again_with_no_plan_starts_from_the_dossier_its_bran
     assert [spec.plan for spec in specs] == [None, None]
 
 
+def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earlier_run_s_pass_wrote(tmp_path):
+    written: list[Path] = []
+    maps = MapCalls(None, None, lambda: written[-1] if written else None)
+    agents = replace(_agent_sessions(), maps=maps)
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
+    task = BranchTask(agent="/agents/component", plan="/shares/share-1.json")
+
+    def dossier_of(branch: str) -> str | None:
+        return agents.session(SessionStart(branch, "c0", 1, task), place)._setup.spec.dossier
+
+    assert dossier_of("a1") is None
+    written.append(tmp_path / "docs" / "dossier" / "qwen3-8b")
+    assert dossier_of("a2") == str(written[-1])
+
+
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):
     agents = replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
     place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
@@ -349,6 +368,64 @@ def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as
     assert [spec.port for spec in specs] == [31100, 31110]
 
 
+class _Home:
+    """The sandboxes of the home node, as far as a session with other nodes asks them."""
+
+    def __init__(self, config: Path) -> None:
+        self.config, self.made = config, []
+
+    def sandbox(self, branch, place, source, lease):
+        self.made.append((branch, lease.lease_id))
+        return "a sandbox at home"
+
+    def claude_config(self, place):
+        return self.config
+
+
+def test_a_branch_placed_on_another_node_runs_in_that_nodes_container_pinned_to_its_lease_s_cards(tmp_path):
+    home = _Home(tmp_path / "home-claude")
+    sandboxes = NodeAgentSandboxes(home, {"node-b": ("ssh", "node-b", "enter")})
+    one, other = (BranchPlace(SimpleNamespace(), object(), tmp_path / name / "session") for name in ("a1", "a2"))
+    lease = NodeBranchLease("lease-1", "a1", (4, 6), tmp_path / "lease", {}, 8, node="node-b")
+
+    first = sandboxes.sandbox("a1", one, tmp_path / "src", lease)
+    second = sandboxes.sandbox(
+        "a2", other, tmp_path / "src", NodeBranchLease("l2", "a2", (5,), tmp_path, {}, 8, "node-b")
+    )
+
+    assert (first.sandbox.node, first.sandbox.launch) == ("node-b", ("ssh", "node-b", "enter"))
+    assert first.sandbox is second.sandbox, "the branches of one node share its handle"
+    assert (first.root, first.cards, first.node_cards) == (one.workspace / "sandbox", 2, (4, 6))
+    assert first.python_path == (tmp_path / "src",) and first.tmp != second.tmp
+    assert sandboxes.claude_config(one) == one.workspace / "sandbox" / "home" / ".claude"
+    assert home.made == []
+
+
+def test_a_branch_at_home_in_a_session_with_other_nodes_runs_as_the_home_node_runs_it(tmp_path):
+    home = _Home(tmp_path / "home-claude")
+    sandboxes = NodeAgentSandboxes(home, {"node-b": ("enter",)})
+    place = BranchPlace(SimpleNamespace(), object(), tmp_path / "a1" / "session")
+
+    made = sandboxes.sandbox("a1", place, tmp_path / "src", BranchLease("lease-1", "a1", (0,), tmp_path, {}, 7))
+
+    assert made == "a sandbox at home" and home.made == [("a1", "lease-1")]
+    assert sandboxes.claude_config(place) == tmp_path / "home-claude"
+
+
+def test_a_lease_read_back_after_a_crash_finds_its_node_s_sandbox_and_one_of_a_node_not_given_is_gone(tmp_path):
+    """The handle is the node's name and its line, which the leg has again; nothing of it was this process's alone."""
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), {"node-b": ("enter",)})
+    place = BranchPlace(SimpleNamespace(), object(), tmp_path / "a1" / "session")
+
+    again = sandboxes.sandbox(
+        "a1", place, tmp_path / "src", NodeBranchLease("l1", "a1", (3,), tmp_path, {}, 8, "node-b")
+    )
+
+    assert again.sandbox.sandbox_id == "node:node-b" and again.node_cards == (3,)
+    with pytest.raises(SandboxGone, match="given no line that enters node-c"):
+        sandboxes.sandbox("a1", place, tmp_path / "src", NodeBranchLease("l2", "a1", (0,), tmp_path, {}, 8, "node-c"))
+
+
 def test_where_bubblewrap_sandboxes_an_agent_its_sandbox_writes_its_branch_s_trees_and_keeps_its_own_claude_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -433,3 +510,23 @@ def test_an_agent_whose_sandbox_falls_back_to_unconfined_has_its_spend_read_from
         finally:
             asyncio.run(sandbox.stop())
             claude.rmdir()
+
+
+def test_the_branches_of_a_node_share_one_handle_which_says_when_the_node_is_gone(tmp_path):
+    told: list[str] = []
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), {"node-b": ("enter",)}, on_gone=lambda node, why: told.append(node))
+
+    handle = sandboxes.handle("node-b")
+    handle.on_gone("node-b", "no call reached it")
+
+    assert handle is sandboxes.handle("node-b") and told == ["node-b"]
+    with pytest.raises(SandboxGone, match="given no line that enters node-z"):
+        sandboxes.handle("node-z")
+
+
+def test_a_node_s_handle_gives_its_line_s_client_the_variables_named_for_that_node_and_no_other(tmp_path):
+    lines = {"node-b": ("ssh", "node-b", "enter"), "node-c": ("ssh", "node-c", "enter")}
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), lines, client_env={"node-b": ("AWS_PROFILE",)})
+
+    assert sandboxes.handle("node-b").client_env == ("AWS_PROFILE",)
+    assert sandboxes.handle("node-c").client_env == ()
