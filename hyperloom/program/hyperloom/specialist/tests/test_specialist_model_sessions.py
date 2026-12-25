@@ -29,6 +29,7 @@ from hyperloom.specialist.agent_sessions import (
 )
 from hyperloom.specialist.autonomous_session import AutonomousSession
 from hyperloom.specialist.gate_client import read_gate_client
+from hyperloom.specialist.map_session import MapCalls
 from hyperloom.specialist.agent_session import AgentCommand, AgentSession, AgentSetup, BranchPlace
 from hyperloom.specialist.model_sessions import ModelSessions, model_sessions
 from hyperloom.specialist.prompts import RoleWorkload, role_prompt
@@ -192,6 +193,21 @@ async def test_the_dossier_pass_runs_on_a_port_block_of_its_own_and_its_dossier_
     [setup] = ran
     assert (setup.spec.port, setup.agent_dir) == (31100, tmp_path / "session" / "agent")
     assert (spec.port, spec.dossier) == (31110, str(tmp_path / "docs" / "dossier" / "qwen3-8b"))
+
+
+def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earlier_run_s_pass_wrote(tmp_path):
+    written: list[Path] = []
+    maps = MapCalls(None, None, lambda: written[-1] if written else None)
+    agents = replace(_agent_sessions(), maps=maps)
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
+    task = BranchTask(agent="/agents/component", plan="/shares/share-1.json")
+
+    def dossier_of(branch: str) -> str | None:
+        return agents.session(SessionStart(branch, "c0", 1, task), place)._setup.spec.dossier
+
+    assert dossier_of("a1") is None
+    written.append(tmp_path / "docs" / "dossier" / "qwen3-8b")
+    assert dossier_of("a2") == str(written[-1])
 
 
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):

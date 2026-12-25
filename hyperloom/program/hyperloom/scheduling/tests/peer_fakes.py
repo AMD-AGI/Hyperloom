@@ -376,7 +376,7 @@ class RecordedSessions:
         run_pass: DossierPass | None = None,
     ) -> None:
         self._toolbox = toolbox
-        self._maps = maps
+        self.maps = maps
         self._run_pass = run_pass or _no_pass
         self._sleep = sleep
         self._poll_seconds = poll_seconds
@@ -403,18 +403,18 @@ class RecordedSessions:
         """Give the mapping branches their calls once the sessions are built, for calls that need what is built
         after them."""
 
-        self._maps = maps
+        self.maps = maps
 
     def __call__(self, start: SessionStart) -> RecordedSession | MapSession:
         branch = start.branch
         self.nodes.setdefault(branch, start.task.node)
         if start.task.map_for:
-            assert self._maps is not None, f"{branch} is a mapping branch in a session with no maps"
+            assert self.maps is not None, f"{branch} is a mapping branch in a session with no maps"
             self.started.setdefault(branch, start.start_commit)
             self.mapping.setdefault(branch, start.task.map_for)
             from hyperloom.specialist.map_session import MapSession
 
-            return MapSession(start, self._maps, self._run_pass)
+            return MapSession(start, self.maps, self._run_pass)
         if branch not in self.started:
             policies = self._toolbox.policies
             self.quota_at_start[branch] = policies[-1].branch_k.get(branch) if policies else None

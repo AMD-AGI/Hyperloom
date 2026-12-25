@@ -413,7 +413,7 @@ async def test_a_mapping_branch_is_asked_no_place_and_runs_on_the_sessions_own_n
 ) -> None:
     places = GivenPlaces(answer)
     bench = await Bench(tmp_path, places=places).rooted()
-    bench.sessions.map_with(MapCalls(_no_pass, _no_split))
+    bench.sessions.map_with(MapCalls(_no_pass, _no_split, lambda: None))
 
     opened = await bench.control.open_map_branch(("/agents/component", "/agents/other"), bench.root, OPEN_BY)
     await _runs_started()

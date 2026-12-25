@@ -976,6 +976,12 @@ esac
   `review_awaited` and `review.json` says `pending`. Neither the wait for the decision nor the time between legs
   counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
   that branch waits.
+- **A map made in an earlier leg:** where the dossier pass of an earlier run ended with its map still to hand out, the
+  mapping branch runs no pass again. It hands that map out, reads a review of it that was decided since, and records
+  `agent map: the dossier pass of an earlier run is used`. A leg that holds the pass and too little time for a share
+  after it so leaves the map to the next leg. A share that opens in any later leg is given the dossier the pass
+  wrote. `warm/pass.json` under the session's agent plans keeps how the pass ended. A pass that the end of its leg
+  cut short before it set a map is not kept, and the next leg runs it again.
 - **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session
   stood: EXPLORE again when the hand-over was in EXPLORE, with new branches from the integration head, FINAL alone when
   EXPLORE had ended. That FINAL carries the same validation on from the steps that ended, on the same node; on another
