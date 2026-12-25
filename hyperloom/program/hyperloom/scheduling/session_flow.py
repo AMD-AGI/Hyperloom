@@ -15,6 +15,14 @@ nothing about a session. This module is the flow's planner.
   after it in its round get no job, and the round is over.
 - **A phase that a stop or an error cut has not ended.** The record says it started, and the session's next run
   goes on with it (:func:`standing`): the runner launches it again.
+- **A session that is to be swept** has one block more at the end of each round: its conc sweep (:data:`SWEEP`).
+  It is no phase: the session's own drive ends before it (:func:`sweep_is_next`), the session closes, and the command
+  that ran the session runs the sweep over the closed session, as that block's job. A sweep that left points for want
+  of time hands itself over, so the block stays pending and the next run goes on with it alone.
+- **A close is booked too**, once CLOSE has written its report (:func:`leave_closed`): how the session ended, whether
+  FINAL chose, and where the flow stood then. A run that goes on from a close withdraws it before it does anything
+  else (:func:`withdraw_closed`), and its own CLOSE books the next. So a run that is killed inside CLOSE leaves no
+  close of where the flow stands (:func:`closed`), whatever report an earlier run left beside it.
 - **A session taken up again after its last round was over** runs the map, EXPLORE and FINAL again, as a round of
   their own (:func:`add_round`). So the record holds the session's whole course, however many runs it took.
 
@@ -38,21 +46,27 @@ PRELUDE, MAP, EXPLORE, FINAL = "prelude", "map", "explore", "final"
 PHASES = (PRELUDE, MAP, EXPLORE, FINAL)
 #: The phases of each round after the first: PRELUDE is the session's, once.
 LATER = (MAP, EXPLORE, FINAL)
+#: The block after a round's phases in a session that is to be swept: its conc sweep, run once the session closed.
+#: Also the spec's key that says the session is to be swept.
+SWEEP = "sweep"
 #: The flow's spec, in the folder of its record.
 SPEC_FILE = "flow.json"
 #: The one node of a session's flow: the session's own process.
 NODE = "session"
 #: What a phase leaves in its folder: that it ended the session, or why EXPLORE ended.
 RESULT = "result.json"
+#: What CLOSE leaves in the folder of the flow's record once it has written its report (:func:`leave_closed`).
+CLOSED = "closed.json"
 ENDED, FAILED = "ended", "failed"
 #: A phase runs in the session's own process, and no launch line can start one. The runner reads this from its planner
 #: by this name.
 AWAITED = True
 #: The bound of each kind of job, which the runner reads from its planner by this name. A session bounds its phases
-#: itself, by its deadline: the runner stops none of them.
-JOB_HOURS = dict.fromkeys(PHASES, math.inf)
-#: The keys of a phase's result that the flow's state keeps.
-_KEPT = ("ending", "error", "explored")
+#: itself, by its deadline, and a sweep its points: the runner stops none of them.
+JOB_HOURS = dict.fromkeys((*PHASES, SWEEP), math.inf)
+#: The keys of a block's result that the flow's state keeps: of a phase, and of the sweep (how its report ended, and
+#: how many points it left for want of time).
+_KEPT = ("ending", "error", "explored", "swept", "left")
 _UTF8 = "utf-8"
 
 
@@ -64,13 +78,24 @@ class Standing(NamedTuple):
     explored: str | None
 
 
-def open_flow(directory: Path) -> steps.Flow:
+class Closed(NamedTuple):
+    """A close of the session as CLOSE booked it in the flow: how many of the flow's blocks were booked when it wrote
+    its report, which says where the flow stood then; the stop reason the report gives (its value); and whether FINAL
+    chose."""
+
+    booked: int
+    ended: str
+    chose: bool
+
+
+def open_flow(directory: Path, swept: bool = False) -> steps.Flow:
     """The flow of the session whose record is, or is to be, in ``directory``. Its spec is written there once, with
-    one round."""
+    one round; ``swept`` says then whether the session is to be swept once it closed, which a later run reads from
+    the spec."""
     spec = directory / SPEC_FILE
     if not spec.is_file():
         steps.make_dirs(directory)
-        steps.write(spec, {"rounds": 1, "nodes": [NODE], "handover": "stop"})
+        steps.write(spec, {"rounds": 1, "nodes": [NODE], "handover": "stop", **({SWEEP: True} if swept else {})})
     return steps.load(spec, sys.modules[__name__])
 
 
@@ -84,14 +109,21 @@ def add_round(flow: steps.Flow) -> steps.Flow:
 def standing(flow: steps.Flow) -> Standing:
     """Where ``flow`` stands (:class:`Standing`), read from its record. A phase that ended and is not booked yet has
     ended (:func:`_ended`). The blocks behind the phase that ended a round have no job, and are nothing to go on with
-    also while they are not booked: the flow stands in the round after it, when it has one."""
+    also while they are not booked: the flow stands at the round's sweep, when that is still to run, else in the round
+    after it, when it has one."""
     booked, state = _ended(flow)
     blocks = flow.blocks
-    block = next((block for block in blocks[booked:] if not _over(state, blocks, block["round"])), None)
-    if block is None:
-        return Standing(None, None)
+    left = (block for block in blocks[booked:] if block["block"] == SWEEP or not _over(state, blocks, block["round"]))
+    block = next(left, None)
+    if block is None or block["block"] == SWEEP:
+        return Standing(None if block is None else SWEEP, None)
     explore = state["phases"].get(_block_id(EXPLORE, block["round"])) or {}
     return Standing(block["block"], explore.get("explored"))
+
+
+def sweep_is_next(flow: steps.Flow) -> bool:
+    """Whether the block ``flow`` goes on with is a sweep: the session's own drive ends there."""
+    return standing(flow).next == SWEEP
 
 
 def _ended(flow: steps.Flow) -> tuple[int, dict]:
@@ -129,6 +161,45 @@ def leave_explored(out: Path, reason: str) -> None:
     steps.write_text(out / RESULT, json.dumps({"explored": reason}) + "\n")
 
 
+def leave_swept(out: Path, status: str, left: int = 0) -> None:
+    """Leave in the sweep's folder how a run of the sweep ended (its report's status, or why it did not run), and
+    how many points it ``left`` for want of time."""
+    steps.write_text(out / RESULT, json.dumps({"swept": status, "left": left}) + "\n")
+
+
+def leave_closed(directory: Path, ended: str, chose: bool) -> None:
+    """Book in the flow whose record is in ``directory`` that the session closed as the flow stands now: CLOSE has
+    written its report, of a session that ended for ``ended`` (a stop reason's value) and whose FINAL chose, or did
+    not. Each close replaces the one before it. Where no flow is recorded there, nothing is booked."""
+    if (directory / SPEC_FILE).is_file():
+        booked = steps.latest_state(open_flow(directory))[0]
+        steps.write(directory / CLOSED, {"booked": booked, "ended": ended, "chose": chose})
+
+
+def withdraw_closed(directory: Path) -> None:
+    """Withdraw the close booked in the flow whose record is in ``directory``: a run of the session goes on from it,
+    so the session is not closed again until that run's own CLOSE has booked the next.
+
+    Not every run that goes on books a block before its CLOSE: a ``final-only`` over a round that ended with nothing
+    chosen runs FINAL again, and the flow stands where it stood. The count of blocks a close holds would not tell
+    that run's kill inside CLOSE from the close before it; the withdrawal does."""
+    (directory / CLOSED).unlink(missing_ok=True)
+
+
+def closed(flow: steps.Flow) -> Closed | None:
+    """The close booked in ``flow``, when it is the close of where the flow stands now (:func:`leave_closed`).
+
+    ``None`` where no close is booked: none was yet, or a run went on from it (:func:`withdraw_closed`) and wrote no
+    report of its own. ``None`` too where the record cannot be read, and where a block was booked after it. The
+    session is then not closed as it stands. Reads only."""
+    try:
+        record = steps.read(flow.workdir / CLOSED)
+        close = Closed(int(record["booked"]), str(record["ended"]), bool(record["chose"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return close if close.booked == steps.latest_state(flow)[0] else None
+
+
 def _block_id(name: str, number: int) -> str:
     return name if number == 1 else f"{name}-{number}"
 
@@ -153,22 +224,24 @@ def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding=_UTF8))
     spec["_workdir"] = str(path.parent.resolve())
+    after = (SWEEP,) if spec.get(SWEEP) else ()
     spec["_flow"] = [
         {"id": _block_id(name, number), "block": name, "round": number}
         for number in range(1, int(spec["rounds"]) + 1)
-        for name in (PHASES if number == 1 else LATER)
+        for name in (*(PHASES if number == 1 else LATER), *after)
     ]
     return spec
 
 
 def new_state(spec: dict) -> dict:
-    return {"step": 0, "jobs": [], "log": [], "candidate": None, "phases": {}}
+    return {"step": 0, "jobs": [], "log": [], "phases": {}}
 
 
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
-    """The one job of block ``k``. A phase gets none once a phase before it ended the session."""
+    """The one job of block ``k``. A phase gets none once a phase before it ended the session; the sweep's turn comes
+    only when its round is over, so it always has its job."""
     block = spec["_flow"][k]
-    if _over(state, spec["_flow"], block["round"]):
+    if block["block"] != SWEEP and _over(state, spec["_flow"], block["round"]):
         return []
     return [
         {
@@ -233,7 +306,7 @@ def status(spec: dict, state: dict) -> dict:
 def render(st: dict, title: str = "") -> str:
     lines = [title] if title else []
     for name, how in st["phases"].items():
-        told = None if how is None else how.get("ending") or how.get("explored")
+        told = None if how is None else how.get("ending") or how.get("explored") or how.get("swept")
         said = "not ended" if how is None else told or f"exit {how['rc']}"
         lines.append(f"  {name}: {said}")
     ending = st["ending"]
@@ -243,17 +316,26 @@ def render(st: dict, title: str = "") -> str:
 
 __all__ = [
     "AWAITED",
+    "CLOSED",
     "EXPLORE",
     "FINAL",
     "JOB_HOURS",
     "MAP",
     "PHASES",
     "PRELUDE",
+    "SPEC_FILE",
+    "SWEEP",
+    "Closed",
     "Standing",
     "add_round",
+    "closed",
     "final_is_next",
+    "leave_closed",
     "leave_ending",
     "leave_explored",
+    "leave_swept",
     "open_flow",
     "standing",
+    "sweep_is_next",
+    "withdraw_closed",
 ]

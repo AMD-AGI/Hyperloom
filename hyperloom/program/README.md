@@ -5,7 +5,7 @@ What runs a session.
 A session takes a workload, measures a baseline, opens branches that each try to make it faster, tests what they
 bring, merges what holds, and ends by validating one commit. The program is the code that does that: the
 commands, the session and its phases, the branches and their specialists, the toolbox that leases the cards and
-runs the tests, and the record of every result.
+runs the tests, the record of every result, and the flow that carries a session across jobs.
 
 | Here | What it is |
 | --- | --- |

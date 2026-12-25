@@ -102,7 +102,7 @@ from hyperloom.scheduling.resumption import (
     persisted_run,
 )
 from hyperloom.session.image import record_stack
-from hyperloom.scheduling.session_types import SessionOutcome
+from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest
@@ -2681,6 +2681,109 @@ def test_a_final_only_holds_the_session_against_a_second_run_and_releases_it(
     assert not layout.final_only_lock.exists()
 
 
+def test_a_leg_takes_over_the_lock_the_leg_before_it_left_and_holds_the_session_under_its_own_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    layout.final_only_lock.write_text("4242\njob-1041\n", encoding="utf-8")
+    monkeypatch.setenv("HYPERLOOM_LEG", "job-1042")
+    monkeypatch.setenv("HYPERLOOM_LEG_BEFORE", "job-1041")
+    persisted = persisted_run(layout.root)  # not refused: the lock is the one the leg before this left
+
+    async def while_it_runs(run: PersistedRun, ready: cli.ReadySession, leg: object) -> int:
+        assert layout.final_only_lock.read_text(encoding="utf-8") == f"{os.getpid()}\njob-1042\n"
+        return 0
+
+    monkeypatch.setattr(cli, "_run_leg", while_it_runs)
+
+    assert cli.resume(persisted, cli.ReadySession(None, None), ResumeDeadline(3600.0)) == 0  # type: ignore[arg-type]
+
+    assert not layout.final_only_lock.exists(), "a leg that ends by itself leaves no lock"
+    [aside] = layout.root.glob("MB-final-only.lock.left-by-job-1041*")
+    assert aside.read_text(encoding="utf-8") == "4242\njob-1041\n", "the lock it took over is kept, by its leg's name"
+
+
+def test_a_leg_that_was_thought_to_have_ended_leaves_the_lock_of_the_leg_that_took_its_own_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "MB-final-only.lock"
+    monkeypatch.setenv("HYPERLOOM_LEG", "job-1041")
+
+    with cli._lock_file(lock) as held:
+        assert held
+        monkeypatch.setenv("HYPERLOOM_LEG", "job-1042")
+        monkeypatch.setenv("HYPERLOOM_LEG_BEFORE", "job-1041")
+        next_leg = cli._lock_file(lock)
+        assert next_leg.__enter__()
+
+    assert lock.read_text(encoding="utf-8") == f"{os.getpid()}\njob-1042\n", "the next leg still holds the session"
+    next_leg.__exit__(None, None, None)
+    assert not lock.exists()
+
+
+def test_a_session_s_first_leg_holds_its_lock_while_it_runs_and_a_session_not_run_in_legs_holds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    seen: list[str | None] = []
+
+    class Ran:
+        """A session that only notes what the session's lock says while it runs."""
+
+        def __init__(self, settings: object, peer_factory: object, host: SessionHost, services: object) -> None:
+            self._lock = host.layout.final_only_lock
+
+        async def run(self) -> SessionOutcome:
+            seen.append(self._lock.read_text(encoding="utf-8") if self._lock.exists() else None)
+            return SessionOutcome(SessionStopReason.SIGNAL, None, None, "")
+
+    def announce(layout: SessionLayout, workload: object) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "Session", Ran)
+    settings = replace(_settings(), stop_after_map=True)  # it starts no specialist, so it has none to reach
+    handlers = list(logging.getLogger().handlers)
+    try:
+        assert asyncio.run(cli._run_session(settings, None, None, announce)) == 1  # type: ignore[arg-type]
+        monkeypatch.setenv("HYPERLOOM_LEG", "job-1041")
+        assert asyncio.run(cli._run_session(settings, None, None, announce)) == 1  # type: ignore[arg-type]
+    finally:
+        logging.getLogger().handlers[:] = handlers
+
+    assert seen == [None, f"{os.getpid()}\njob-1041\n"]
+    assert not list(tmp_path.rglob("MB-final-only.lock*")), "a leg that ends by itself leaves no lock"
+
+
+@pytest.mark.parametrize("command", ["run", "enablement"])
+@pytest.mark.parametrize(
+    ("variable", "given", "said"),
+    [
+        ("HYPERLOOM_LEG_UNTIL", "in an hour", "is no time"),
+        ("HYPERLOOM_LEG", "a leg", "is no leg's name"),
+        ("HYPERLOOM_LEG_BEFORE", "../up", "is no leg's name"),
+    ],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_what_the_environment_says_of_a_leg_and_cannot_be_read_is_a_usage_error_before_anything_runs(
+    agent_cli: list[RunSettings],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    variable: str,
+    given: str,
+    said: str,
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
+    monkeypatch.setenv(variable, given)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main([command, *WORKLOAD_ARGS])
+
+    assert exc.value.code == cli.EXIT_USAGE and agent_cli == [] and not (tmp_path / "data").exists()
+    assert f"{variable}={given!r} {said}" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("command", [["final-only"], ["run", "--resume"]], ids=["final-only", "run --resume"])
 @pytest.mark.usefixtures("ready_environment")
 def test_a_session_that_still_runs_is_busy_not_a_usage_error_and_changes_nothing(
@@ -2830,6 +2933,83 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert held == [True]
     assert _launch_line(out) == _launch_info(layout)
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_run_resume_takes_up_a_stop_after_map_session_a_leg_handed_over_and_asks_no_specialist_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its map is not made yet, so the next leg makes it. Such a session starts no specialist, so its first leg asked
+    for no reach of theirs, and the leg that takes it up asks for none either."""
+
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _manifest(layout, settings=encode(replace(_settings(), stop_after_map=True)))
+    _report(layout, stop_reason=SessionStopReason.LEG_TIME_EXHAUSTED.value)
+    taken_up: list[SessionStopReason] = []
+
+    async def run_leg(persisted: PersistedRun, *_: object) -> int:
+        taken_up.append(persisted.ended)
+        return 0
+
+    def no_reach(branches: Path) -> None:
+        raise cli.EnvironmentIncomplete("the specialists' account cannot reach the session")
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "require_specialist_reach", no_reach)
+    monkeypatch.setattr(cli, "_run_leg", run_leg)
+
+    assert cli.main(["run", "--resume", str(layout.root)]) == 0
+
+    assert taken_up == [SessionStopReason.LEG_TIME_EXHAUSTED]
+
+
+def test_the_conc_sweep_of_a_session_that_ended_in_a_leg_is_given_the_time_the_leg_has_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    ends: list[object] = []
+
+    class Ran:
+        """A session that ran its course."""
+
+        def __init__(self, *_: object) -> None:
+            return None
+
+        async def run(self) -> SessionOutcome:
+            return SessionOutcome(SessionStopReason.TIME_EXHAUSTED, None, None, "")
+
+    async def sweep_closed(
+        layout: SessionLayout, settings: object, peers: object, services: object, end: object
+    ) -> None:
+        ends.append(end)
+
+    def announce(layout: SessionLayout, workload: object) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "Session", Ran)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    settings = replace(_settings(), conc_sweep=True, stop_after_map=True, max_hours=12.0)
+    handlers = list(logging.getLogger().handlers)
+    try:
+        asyncio.run(cli._run_session(settings, None, None, announce))  # type: ignore[arg-type]
+        monkeypatch.setenv("HYPERLOOM_LEG_UNTIL", "1700003600")
+        asyncio.run(cli._run_session(settings, None, None, announce))  # type: ignore[arg-type]
+    finally:
+        logging.getLogger().handlers[:] = handlers
+
+    assert ends == [None, 1_700_003_600.0 - 120.0], "one CLOSE grace before the leg's end, and no bound without one"
+
+
+def test_no_conc_sweep_follows_a_session_its_leg_handed_over() -> None:
+    asked = replace(_settings(), conc_sweep=True)
+
+    def after(reason: SessionStopReason) -> bool:
+        return cli._sweeps_after(asked, SessionOutcome(reason, None, None, ""))
+
+    assert after(SessionStopReason.TIME_EXHAUSTED)
+    assert not after(SessionStopReason.LEG_TIME_EXHAUSTED) and not after(SessionStopReason.SIGNAL)
+    unasked = replace(asked, conc_sweep=False)
+    assert not cli._sweeps_after(unasked, SessionOutcome(SessionStopReason.TIME_EXHAUSTED, None, None, ""))
 
 
 @pytest.mark.usefixtures("ready_environment")

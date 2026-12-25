@@ -225,9 +225,9 @@ every step's record:
   `run` that it is gone. That `run` waits for it until the step's bound (`measure.job_hours`, 26 hours for a kind
   not named, counted from the step's launch) and then books it with 124.
 - **To carry on sooner, write the step's `rc` yourself,** once its processes are gone:
-  `echo 75 > <workdir>/run/s<n>-<id>/rc`. `run` then takes the step as one that handed itself over: it ends with
-  75, and `hyperloom workflow run FLOW` once more launches the step again; a session step goes on with the session
-  it began. Any other number books the step as ended with that exit code.
+  `echo 75 > <workdir>/run/s<n>-<id>/rc`. The next `run` takes the step as one that handed itself over, launches
+  it again and goes on with the flow; a session step goes on with the session it began. Any other number books the
+  step as ended with that exit code.
 - **A session step launched again continues the session in `launch.json`** (`hyperloom run --resume`).
   A missing session directory or an unreadable record fails the step instead of starting a second session.
   The session keeps its own settings; the step gives again the three switches of its `argv` that hold for one run

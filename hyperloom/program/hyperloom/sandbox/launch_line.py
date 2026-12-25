@@ -30,9 +30,9 @@ all, named or not: a node that was handed it would answer with it in its own pla
 
 What no rule can tell for a credential does cross. Of a variable whose name says nothing: a value of no known form; a
 token before a host with no scheme, which reads as a login name does; a secret that a JSON document keeps under a key
-alone; and text of several words that may be a command, such as an option and its value. And whatever a command says
-in its own text, which is sent as it is, or it could not run. Give a command its credentials in variables named as
-such.
+that does not name one, as a number, or written as a tokenizer's special token; and text of several words that may be
+a command, such as an option and its value. And whatever a command says in its own text, which is sent as it is, or it
+could not run. Give a command its credentials in variables named as such.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error.
 What follows that line is no part of the answer: a client may add words of its own, as a scheduler's step does when a
@@ -42,8 +42,8 @@ brings no such line did not reach the node, or lost it: it raises
 has reached the node for :data:`GONE_AFTER_SEC`. A node that is gone may come back, and what ran
 there with it: every later call still asks, and one that reaches the node is answered as before, so what was left there
 can be ended. Only :meth:`LaunchLineSandbox.kill` ends the handle for good. A command cut by
-its time limit is unavailable too; what it started on the node may run on, since the end of a line's client does not
-end what runs there.
+its time limit is unavailable too: the line's client is ended with every process of its group, and what the command
+started on the node may run on, since the end of a client does not end what runs there.
 
 The handle holds nothing of the node: several branches' sandboxes may share one container, so :meth:`kill` ends the
 handle and leaves the node's processes to whoever marked them.
@@ -65,8 +65,9 @@ from pathlib import Path
 
 from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES, valid_env_key
 from hyperloom.common.image_names import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.common.process_group import run_in_group
 from hyperloom.common.url_userinfo import url_signs_in
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.credential_names import is_credential_env_name, is_secret_key
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.sandbox.socket import (
     NODE_NAME_ENV,
@@ -126,13 +127,19 @@ _SETTING_RE = re.compile(r"[A-Za-z_][\w.-]*=\S*")
 #: How a token given with its scheme, and a private key, open: one value though of several words.
 _TOKEN_OR_KEY_RE = re.compile(r"(?i)\s*(?:authorization:|(?:bearer|basic|token)\s+\S+\s*$|-----BEGIN )")
 _BASIC_RE = re.compile(r"(?i)\s*basic\s+(\S+)\s*")
+#: A special token as a tokenizer writes one, ``<|eot_id|>``, ``</s>``, ``[SEP]`` or a mark or two. No secret is one,
+#: nor is a document or a list in brackets, which has more than a name inside.
+_SPECIAL_TOKEN_RE = re.compile(r"(?s)<[^<>\s]+>|\[[\w|.-]+\]|.{0,3}")
+#: A word of a document's key that a variable's name holds only for what it is part of: ``author``.
+_AUTHOR_RE = re.compile(r"(?i)author(?!i[sz])")
 
 
 def held_on_node(name: str, value: str = "") -> bool:
     """Whether a variable is one a node holds itself, whose value never crosses a launch line: ``name`` is a
     credential's, or ``value`` is one value and a credential or a document that says one: an address that signs in, as
-    a proxy's or a gateway's may, a header with a credential's name, or a token or key of a known form
-    (:func:`~hyperloom_common.secret_values.redact_secret_values`).
+    a proxy's or a gateway's may, a header with a credential's name, what a JSON document keeps under a key that names
+    a secret (:func:`_names_secret`), numbers and a tokenizer's special tokens apart, or a token or key of a known
+    form (:func:`~hyperloom_common.secret_values.redact_secret_values`).
 
     A value that is other text, as a command is, is never held for what it says: the command would then not run."""
 
@@ -150,14 +157,62 @@ def _is_one_value(value: str) -> bool:
         return True
     if all("://" in word or _SETTING_RE.fullmatch(word) for word in words):
         return True
-    return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _is_document(value)
+    return all(map(_HEADER_RE.fullmatch, value.strip().splitlines())) or _document(value) is not None
 
 
-def _is_document(value: str) -> bool:
+def _document(value: str) -> dict[str, object] | list[object] | None:
+    """The JSON object or list ``value`` is, ``None`` for any other text."""
+
     try:
-        return isinstance(json.loads(value), (dict, list))
+        document = json.loads(value)
     except ValueError:
+        return None
+    return document if isinstance(document, (dict, list)) else None
+
+
+def _keeps_secret(document: object) -> bool:
+    """Whether ``document`` keeps a text, or a list or a document that is not of numbers alone, under a key that names a
+    secret, at any depth."""
+
+    if isinstance(document, list):
+        return any(map(_keeps_secret, document))
+    if not isinstance(document, dict):
         return False
+    return any(
+        _keeps_text(value) and _names_secret(key) and not _is_special_token(key, value)
+        for key, value in document.items()
+    ) or any(map(_keeps_secret, document.values()))
+
+
+def _keeps_text(value: object) -> bool:
+    """Whether a text that is not empty is in ``value``, at any depth: a number or a switch is no secret."""
+
+    if isinstance(value, dict):
+        return any(map(_keeps_text, value.values()))
+    if isinstance(value, list):
+        return any(map(_keeps_text, value))
+    return isinstance(value, str) and bool(value)
+
+
+def _names_secret(key: str) -> bool:
+    """Whether a document's ``key`` names a secret: by the rule for such keys, or, as ``auth``, ``passphrase`` and
+    ``signing_key`` do, by the one for a variable's name, which also takes ``author`` for ``auth`` and a bare ``key``."""
+
+    if is_secret_key(key):
+        return True
+    return key.lower() != "key" and not _AUTHOR_RE.search(key) and is_credential_env_name(key)
+
+
+def _is_special_token(key: str, value: object) -> bool:
+    """Whether ``value``, kept under ``key``, is a tokenizer's special token or a list of them. A model's configuration
+    names them as credentials are named (``stop_token``, ``image_token``), so the value says which it is."""
+
+    if isinstance(value, dict):
+        value = value.get("content")  # how a tokenizer's configuration writes a token with its settings
+    texts = value if isinstance(value, list) else [value]
+    return key.lower().endswith("token") and all(
+        isinstance(text, str) and _SPECIAL_TOKEN_RE.fullmatch(text) for text in texts
+    )
 
 
 def _is_basic(value: str) -> bool:
@@ -189,6 +244,8 @@ def _says_credential(text: str) -> bool:
     if len(words) == 1 and words[0].startswith("/") and "://" not in text:
         return False
     if _is_basic(text) or any(map(url_signs_in, _addresses(text))) or any(map(_LOGIN_RE.search, words)):
+        return True
+    if _keeps_secret(_document(text)):
         return True
     headers = filter(None, map(_HEADER_RE.fullmatch, text.splitlines()))
     return any(is_credential_env_name(header[1]) for header in headers) or redact_secret_values(text) != text
@@ -272,16 +329,15 @@ class LaunchLineSandbox:
             # The launch line is the operator's own, given with the session's nodes; no shell reads it here. Its
             # client is given none of this process's credentials that can be told for one: a client that hands its
             # environment on would carry them over.
-            done = subprocess.run(
+            done = run_in_group(
                 [*self.launch, "bash", "-s"],
                 env=client_environment(os.environ, self.client_env),
-                input=script,
+                stdin_text=script,
                 capture_output=True,
                 text=True,
                 encoding=_ENCODING,
                 errors="replace",
                 timeout=limit,
-                check=False,
             )
         except subprocess.TimeoutExpired as error:
             raise self._unreached(f"a command ran past {limit:g} s") from error

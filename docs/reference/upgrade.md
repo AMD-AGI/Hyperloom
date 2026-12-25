@@ -396,6 +396,32 @@ in it, and build the page again (`npm run build` in `frontend/inspector`): it is
 Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
 checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
 
+### Required: a launcher that tells a session its job's end handles exit code 75
+
+Nothing changes for a session that is told no time. A launcher that runs a session as a chain of scheduler jobs
+sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three new things (see
+[A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)):
+
+* **Exit code 75** from `hyperloom run`, `hyperloom run --resume` and `hyperloom final-only`: the work is not over,
+  and `hyperloom run --resume SESSION_DIR` in the next job carries it on. A launcher that treats every non-zero
+  code as a failure would end the chain there. 0 still means the session ended in that job, its sweep included,
+  and 1 that it failed or left something behind.
+* **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
+  **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
+  `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
+  with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
+  PRELUDE recorded the baseline, one with no time to run anything, and a leg of FINAL alone that was too short for a
+  step of it, hand nothing over: they exit 1 with `leg_time_exhausted`, an `error` that says so and the status `failed`. With `review_awaited` a person
+  decides the review before the next job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is
+  added: a consumer that takes the three values for all of them meets the fourth only where a launcher sets
+  `HYPERLOOM_LEG_UNTIL`.
+* **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
+  concurrency sweep was over exits 75 with its report as FINAL left it. The same resume runs the sweep alone.
+  A session that failed exits 1 there, with the points left, and the resume that runs its sweep alone exits 1 too.
+
+Name the legs too (`HYPERLOOM_LEG`, and from the second job on `HYPERLOOM_LEG_BEFORE`): the next leg then takes
+over the lock a killed leg left, where an unnamed one is refused with exit 3 until the lock file is deleted.
+
 ### Required: a workspace directly inside another project keeps its own `.env`
 
 This concerns a `pip install --target` workspace whose parent directory has a `pyproject.toml`, used without `REPO_ROOT`.
@@ -461,7 +487,8 @@ patch resolver's calls only. Blackboards that hold `critic` usage records still 
 
 Besides the steps and files named in the entries above:
 
-* **`MB-flow/`:** every session's directory now has this folder, the record of the session as a flow of its phases.
+* **`MB-flow/`:** every session's directory now has this folder, the record of the session as a flow of its phases and,
+  in a session that is to be swept, of its concurrency sweep; its `closed.json` says how the session last closed.
   A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
@@ -549,6 +576,12 @@ extension does not load, and packaging is pure Python.
   such a session, and still works. A resume that enters at FINAL explores nothing: hours given to it with
   `--extend-hours` are not used, and a WARNING says so. FINAL then reads back the steps of its validation that had
   ended, from `MB-final/`, and runs the rest; under `final-only` too.
+* **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs
+  the sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
+  sweep is over, by a `conc-sweep` run by hand too, still gets.
+* **Over a session whose FINAL chose nothing and whose sweep was cut, it runs the sweep alone.** Before, it explored
+  again. Give `--extend-hours` to go on with the session. One started with `--max-hours 0` does not take that option:
+  the `run --resume` after the sweep has ended explores again.
 * **It does not ask again for a decided review of a map given with `--agent-directions`,** while the map and the
   dossier are unchanged. A launcher that approved the same review at every resume must stop doing so, or take
   exit 2 from `hyperloom review`: with no review pending, it answers `the review is already approved`. To have a
@@ -582,12 +615,22 @@ A session that uses none of these runs as before.
 
 * **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for).
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
+  `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
+  names of that leg and of the leg before it), and `HYPERLOOM_NODES` (a file of a session's other nodes).
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the session starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-scheduling/MB-alive` (the driver's sign of life), `MB-final/` (FINAL's
-  steps, made when FINAL has one to keep: a new session's directory has no empty one) and
+  steps, made when FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/nodes/nodes.json` (a session's other nodes and their proofs) and
   `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it). A session an earlier
   version wrote has none of them, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
+* **In reports:** the session's flow record says how many points of the concurrency sweep were left for want of time,
+  which the sweep's report marks `skipped_budget`.
 
 ---
 

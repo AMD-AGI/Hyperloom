@@ -35,6 +35,8 @@ EXIT_AWAITED = 3
 EXIT_HELD = 4
 #: The driver was given a number of passes, and has made them; jobs still run.
 EXIT_PASSES = 5
+#: The caller asked the driver to stop, and it did, between two blocks.
+EXIT_STOPPED = 7
 
 
 class HandedOver(Exception):
@@ -114,10 +116,11 @@ def _jobs(flow: Flow, k: int, handles: dict, spawn_fn, spent):
     return 0
 
 
-def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None):
+def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     """The drive itself, as a generator, for a caller that holds the workdir (``driving``). It yields each time a
     pass over a block left jobs running: the caller waits there, in its own way, and asks for the next pass. Its
-    value is the driver's exit code (``run``)."""
+    value is the driver's exit code (``run``), or 7 when ``stop()`` said to stop, which is asked before each block, so
+    that a job that runs is waited for and booked."""
     why = changed(flow)
     if why:
         print(f"{why}: put it back as it was, or start a new workdir", file=sys.stderr)
@@ -134,6 +137,8 @@ def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None):
         return max_loops is not None and next(made) >= max_loops
 
     for k in range(booked, len(flow.blocks)):
+        if stop is not None and stop():
+            return EXIT_STOPPED
         code = steps.plan(flow, k, steps.plan_file(flow, k)) or (yield from _jobs(flow, k, handles, spawn_fn, spent))
         code = code or steps.book(flow, k, steps.state_after(flow, k))
         if code:
@@ -199,6 +204,7 @@ __all__ = [
     "EXIT_AWAITED",
     "EXIT_HELD",
     "EXIT_PASSES",
+    "EXIT_STOPPED",
     "HandedOver",
     "changed",
     "driving",

@@ -24,7 +24,9 @@ class SpecialistStatus:
     deadline), the other way such a specialist is not restarted; empty when it did not. ``exhausted`` is the summary of
     the last exhausted record of a specialist that gave up finding nothing to test, empty without one. ``crashed_out``
     says it gave up because its sessions crashed or lost their heartbeat past the restart limits, not because they
-    found nothing to test; a give-up of the latter kind may follow earlier crashes.
+    found nothing to test; a give-up of the latter kind may follow earlier crashes. ``failed_in_sandbox`` says what
+    ``unready`` names is a command the runtime ran in the branch's sandbox, its specialist's install or its launch,
+    and not something that failed before any ran there.
     """
 
     running: bool
@@ -36,6 +38,11 @@ class SpecialistStatus:
     finished: str = ""
     exhausted: str = ""
     crashed_out: bool = False
+    failed_in_sandbox: bool = False
+
+
+#: The node the session itself runs on, as a branch's node names it.
+HOME = ""
 
 
 @dataclass(frozen=True)
@@ -54,6 +61,9 @@ class BranchTask:
     map_for: tuple[str, ...] = ()
     #: How many tests the branch may have running at once from its start, until ``set_k`` says otherwise.
     k: int = 1
+    #: The node an autonomous branch's agent runs on, by the name the session's nodes are given under; :data:`HOME`
+    #: for every other branch.
+    node: str = HOME
 
 
 class SpecialistLifecycle(Protocol):
@@ -86,4 +96,4 @@ class SpecialistLifecycle(Protocol):
         stopped)."""
 
 
-__all__ = ["BranchTask", "SpecialistLifecycle", "SpecialistStatus"]
+__all__ = ["HOME", "BranchTask", "SpecialistLifecycle", "SpecialistStatus"]

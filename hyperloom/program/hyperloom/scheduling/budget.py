@@ -10,11 +10,16 @@ its reserve is the time it is expected to take, not a bound on it. CLOSE keeps n
 plus the CLOSE grace is the hard stop, and a FINAL that ends later leaves CLOSE one CLOSE grace from its end. A GPU-hour
 budget keeps FINAL its share (:data:`FINAL_SHARE`): EXPLORE ends once the tests' GPU time plus the card time any
 lease holds has used the rest of it.
+
+A session may run in legs, each a job of a scheduler that holds its node for a few hours. A leg is told when its
+time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`). One CLOSE grace before that time the session hands itself
+over: EXPLORE ends, or what else runs is cut, CLOSE has the grace, and the next leg takes the session up.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -27,11 +32,39 @@ EXPLORE_SHARE = 85
 FINAL_SHARE = 5
 CLOSE_GRACE_CAP_SECONDS = 120.0
 CLOSE_GRACE_FRACTION = 0.02
+#: The environment variable that tells a session's process when the leg it runs in is over, in Unix seconds: the
+#: time its scheduler's job ends, less whatever the job needs after the session.
+LEG_UNTIL_ENV = "HYPERLOOM_LEG_UNTIL"
+
+
+def leg_hand_off(environ: Mapping[str, str]) -> float:
+    """When the leg this process runs in is over, as ``environ`` says (:data:`LEG_UNTIL_ENV`), in clock seconds;
+    ``math.inf`` when it says nothing. Raises ValueError for a value that is no time."""
+
+    given = environ.get(LEG_UNTIL_ENV, "").strip()
+    if not given:
+        return math.inf
+    try:
+        at = float(given)
+    except ValueError:
+        at = math.nan
+    if not math.isfinite(at) or at <= 0:
+        raise ValueError(f"{LEG_UNTIL_ENV}={given!r} is no time: give the Unix seconds at which the leg is over")
+    return at
 
 
 def budget_seconds(max_hours: float) -> float:
     """``--max-hours`` in seconds; 0 means :data:`UNLIMITED_HOURS`."""
     return (max_hours or UNLIMITED_HOURS) * SECONDS_PER_HOUR
+
+
+def leg_work_end(hand_off: float, max_hours: float) -> float | None:
+    """When work that follows a closed session in its leg must have ended (its conc sweep): one CLOSE grace of a
+    session of ``max_hours`` before the leg's ``hand_off``. ``None`` for a leg that is told no time."""
+
+    if math.isinf(hand_off):
+        return None
+    return hand_off - SessionBudget.from_hours(max_hours, 0.0).close_grace_seconds
 
 
 def explore_gpu_seconds(max_gpu_hours: float) -> float:
@@ -86,18 +119,20 @@ class HardStop:
 
     A stop signal or an unhandled error brings it forward to the CLOSE grace from that moment, once, so the unwinding
     of the phases and CLOSE share that one grace. FINAL does not stop at it: once FINAL ends, the hard stop is no
-    sooner than one CLOSE grace from then.
+    sooner than one CLOSE grace from then. Whatever moves it, it is never later than ``leg_end``, when the leg the
+    session runs in is over.
     """
 
-    def __init__(self, budget: SessionBudget, clock: Clock) -> None:
+    def __init__(self, budget: SessionBudget, clock: Clock, leg_end: float = math.inf) -> None:
         self._grace = budget.close_grace_seconds
         self._clock = clock
         self._at = budget.hard_stop_at
         self._brought_forward = False
+        self._leg_end = leg_end
 
     @property
     def at(self) -> float:
-        return self._at
+        return min(self._at, self._leg_end)
 
     def bring_forward(self) -> float:
         """Move the hard stop to the CLOSE grace from now, unless it is sooner or was moved already; return it."""
@@ -105,7 +140,7 @@ class HardStop:
         if not self._brought_forward:
             self._at = min(self._at, self._clock.now() + self._grace)
             self._brought_forward = True
-        return self._at
+        return self.at
 
     def follow_final(self) -> float:
         """Move the hard stop to the CLOSE grace from now, as FINAL ends, unless it is later or was brought forward;
@@ -113,7 +148,7 @@ class HardStop:
 
         if not self._brought_forward:
             self._at = max(self._at, self._clock.now() + self._grace)
-        return self._at
+        return self.at
 
     def extend(self, seconds: float) -> float:
         """Move the hard stop ``seconds`` later, as the deadline moves past a person's review, unless it was brought
@@ -121,7 +156,7 @@ class HardStop:
 
         if not self._brought_forward:
             self._at += max(seconds, 0.0)
-        return self._at
+        return self.at
 
 
 __all__ = [
@@ -130,9 +165,12 @@ __all__ = [
     "DEFAULT_MAX_HOURS",
     "EXPLORE_SHARE",
     "FINAL_SHARE",
+    "LEG_UNTIL_ENV",
     "UNLIMITED_HOURS",
     "HardStop",
     "SessionBudget",
     "budget_seconds",
+    "leg_hand_off",
+    "leg_work_end",
     "explore_gpu_seconds",
 ]

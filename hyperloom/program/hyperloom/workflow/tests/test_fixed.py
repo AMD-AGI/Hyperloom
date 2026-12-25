@@ -498,7 +498,8 @@ def test_a_step_that_died_with_its_run_is_taken_as_running_until_a_75_written_in
     tmp_path,
 ):
     """What the how-to says of a step that left no ``rc``: nothing tells a later run that it is gone, and a 75
-    written by hand is taken as the step's own hand-over."""
+    written by hand is taken as a hand-over the killed run had not set aside, so the next run launches the step
+    again at once and goes on."""
     go = tmp_path / "go"
     spec = _spec(tmp_path, [{"id": "w", "kind": "wait", "config": {"until": str(go)}}, _say("b")])
     folder = tmp_path / "run" / "run" / "s0-w"
@@ -510,7 +511,6 @@ def test_a_step_that_died_with_its_run_is_taken_as_running_until_a_75_written_in
 
     (folder / "rc").write_text("75\n")
     go.write_text("")
-    assert _run(spec) == steps.HANDED_OVER and not _booked(spec)
     assert _run(spec) == 0
     assert _calls(tmp_path) == ["s0-w", "s0-w", "s1-b"] and _booked(spec)["w"] == {
         "rc": 0,

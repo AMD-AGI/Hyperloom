@@ -649,15 +649,21 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
 def cut(flow: Flow, k: int) -> None:
     """Before a driver's first pass over block ``k``: a job that ran in an earlier driver's own process (its launch
     record says ``awaited``) and left no ``rc`` was cut when that driver ended. It has not ended, so nothing is
-    booked: its launch record is set aside, its node goes back to the pool, and it is pending again."""
+    booked: its launch record is set aside, its node goes back to the pool, and it is pending again.
+
+    So is a job that handed itself over to this driver, in a flow whose drive ends at a hand-over, when the earlier
+    driver was killed before it had set that launch aside (:func:`handover`). The first pass would take the hand-over
+    for one made to it, and end this drive too."""
     if k >= len(flow.blocks) or not pinned(flow, k).is_file():
         return
     for job in plan_of(flow, k)["jobs"]:
         jdir = flow.planner.job_dir(flow.spec, job)
-        if done_file(flow, job["id"]).is_file() or not (jdir / STARTED).is_file() or (jdir / "rc").is_file():
+        if done_file(flow, job["id"]).is_file() or not (jdir / STARTED).is_file():
             continue
         rec = read(jdir / STARTED)
-        if not rec.get("awaited"):
+        if handed_over(jdir) and flow.spec.get("handover") == "stop":
+            handover(flow, job, rec)
+        if (jdir / "rc").is_file() or not (jdir / STARTED).is_file() or not rec.get("awaited"):
             continue
         had = tries(flow, job)
         count = int(had.get("cut", 0)) + 1
