@@ -45,6 +45,9 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     agents on what their branches left, or on their shares of that map, and asks for no review. When those shares
     are gone, a mapping branch makes a new map, with a review of its own unless the files are the ones you decided
     on.
+  - **The map of a further round** (`--max-rounds`) is made by a mapping branch in EXPLORE too, from the
+    integration head, and waits for its own decision the same way: a session of N map rounds may ask N times.
+    A rejected map ends its round, and the next round asks about a map of its own.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps
   the map and ends, for a review offline. A second run then takes the reviewed map and dossier with
   `--agent-directions` and `--agent-dossier`, and passes `--no-review-gate`.

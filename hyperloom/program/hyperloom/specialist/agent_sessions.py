@@ -254,6 +254,7 @@ class AgentSessions:
         if start.task.map_for:
             if self.maps is None:
                 raise ValueError(f"{branch} is a mapping branch, and the session has no maps to hand out")
+            self.dossier = None  # the one given or written before goes with another map
             return MapSession(start, self.maps, partial(self._mapped, branch, place))
         dossier = self._warm.get(start.task.plan) or self.dossier or self._earlier_dossier()
         spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=dossier)

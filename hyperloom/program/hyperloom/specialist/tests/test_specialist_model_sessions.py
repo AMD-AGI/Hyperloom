@@ -274,6 +274,38 @@ def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earli
     assert dossier_of("a2") == str(written[-1])
 
 
+async def test_the_shares_of_a_mapping_branch_are_given_the_dossier_that_goes_with_its_map_alone(tmp_path, monkeypatch):
+    """Not the one the user gave with another map, nor one of an earlier pass; a pass of an earlier run is asked of the
+    session's record, as when its map was reviewed between two runs."""
+    recorded: list[Path] = []
+    maps = MapCalls(None, None, lambda: recorded[-1] if recorded else None)
+    agents = replace(_agent_sessions(), maps=maps, dossier="/given/dossier/qwen3-8b")
+    place = BranchPlace(_worktree(tmp_path), object(), tmp_path / "session")
+    wrote = tmp_path / "dossier"
+
+    async def run(_start: DossierStart, _setup: DossierSetup) -> DossierOutcome:
+        return DossierOutcome(tmp_path / "m.json", wrote, MAPPED)
+
+    monkeypatch.setattr(agent_sessions, "run_dossier_pass", run)
+
+    def share(branch: str) -> str | None:
+        task = BranchTask(agent="/agents/component", plan="/shares/share-1.json")
+        return agents.session(SessionStart(branch, "c0", 1, task), place)._setup.spec.dossier
+
+    def mapping(branch: str) -> None:
+        agents.session(SessionStart(branch, "c0", 1, BranchTask(map_for=("/agents/component",))), place)
+
+    assert share("a1") == "/given/dossier/qwen3-8b"
+    mapping("m1")
+    await agents._mapped("m1", place, DossierStart("/agents/component", "c0", 1.0))
+    assert share("a2") == str(wrote)
+    mapping("m2")
+    assert share("a3") is None, "its pass wrote none, or it ran none"
+    recorded.append(tmp_path / "kept")
+    mapping("m3")
+    assert share("a4") == str(recorded[-1])
+
+
 @pytest.mark.parametrize("beside", ["/warm/b02/left.json", ""], ids=["goes on", "maps again"])
 def test_an_agent_opened_anew_at_a_take_up_is_given_the_dossier_the_session_s_pass_wrote(tmp_path, beside):
     of_the_pass, own = tmp_path / "pass" / "qwen3-8b", tmp_path / "b02" / "dossier" / "qwen3-8b"
