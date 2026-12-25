@@ -126,10 +126,12 @@ class NotedStopper:
 
 
 class EmptyBlackboard:
-    """A blackboard that holds no progress, no baseline and no commit."""
+    """A blackboard that holds no progress, no baseline and no commit, and one test, which took five seconds."""
 
     async def snapshot(self) -> SimpleNamespace:
-        return SimpleNamespace(progress=(), baseline=None, committed=())
+        ended = SimpleNamespace(attempts=[SimpleNamespace(started_at=0.0, finished_at=5.0)])
+        records = (SimpleNamespace(result=ended, in_flight=False),)
+        return SimpleNamespace(progress=(), baseline=None, committed=(), records=records)
 
 
 class UnjudgedExplorer(Explorer):

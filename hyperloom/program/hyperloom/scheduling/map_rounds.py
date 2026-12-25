@@ -13,8 +13,8 @@ branches where it opened, all by the code that opens the first round's. So the m
 when the session reviews its maps, and a split that comes too late for the shares to run opens none. Every round is
 inside the one EXPLORE: the specialists' branches and the integrator run across it.
 
-:class:`RoundKeeper` is the explore loop's part of it, asked every tick. While a further round is still to come it
-keeps the slots of the agents' branches for that round (:meth:`~hyperloom.scheduling.roster.Roster.hold_round`): a
+:class:`RoundKeeper` is the explore loop's part of it, asked every tick. While a further round is still to come it has
+the roster keep the agents' slots for that round (:meth:`~hyperloom.scheduling.roster.Roster.hold_round`): a
 slot an agent's branch leaves as it ends is free to no branch of the judge's, and to no fork or repair, which queue
 behind it as behind a taken one. Once no agent's branch is left, none is held for and no share waits for a slot, it
 opens the next round's mapping branch. A further round opens only while as much of EXPLORE is left as one needs
@@ -30,7 +30,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.blackboard.vocab import BranchDriver
 from hyperloom.scheduling.branches import BranchControl
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind
@@ -54,12 +53,13 @@ class MapRounds:
     dossier_seconds: float = 0.0
     share_seconds: float = SHARE_MINUTES * 60.0
 
-    def needs_seconds(self, test_seconds: float) -> float:
-        """The least of EXPLORE a further round opens into: its dossier pass, one iteration of an agent, and one test
-        of the workload (``test_seconds``), which a keep of that iteration takes to be judged. A round opened into
-        less would hold its cards and land nothing."""
+    def needs_seconds(self, margin: float) -> float:
+        """The least of EXPLORE a further round opens into: its dossier pass, one iteration of an agent, and ``margin``,
+        how long before EXPLORE's end an agent stops for its keep to be judged. That is what a share must have left to
+        open, after a pass that takes all its time: a round opened into less could open none. A share with no least time
+        opens whatever is left, and then the pass is all a round needs."""
 
-        return self.dossier_seconds + self.share_seconds + test_seconds
+        return self.dossier_seconds + (self.share_seconds + margin if self.share_seconds else 0.0)
 
 
 class RoundKeeper:
@@ -70,6 +70,7 @@ class RoundKeeper:
         self._desk = context.desk
         self._decisions = context.decisions
         self._clock = context.clock
+        self._blackboard = context.blackboard
         self._branches = branches
         self._late = False
 
@@ -79,37 +80,43 @@ class RoundKeeper:
 
         self._roster.hold_round(0)
 
-    async def tick(self, rounds: MapRounds, explore_end: float, test_seconds: float) -> bool:
-        """Keep the next round's slots, or open that round once the agents' branches of the one before have all ended;
-        whether a round opened. ``explore_end`` is when EXPLORE ends now, ``test_seconds`` one test of the workload."""
+    async def tick(self, rounds: MapRounds, explore_end: float) -> bool:
+        """Keep the next round's slots, or open that round once the agents' branches of the one before have all ended,
+        and no share of it waits in the desk's queue; whether a round opened. ``explore_end`` is when EXPLORE ends
+        now."""
 
-        if not rounds.agents or 1 + self._roster.rounds.opened >= rounds.rounds:
+        slots = self._slots(rounds)
+        if not slots:
             self._roster.hold_round(0)
             return False
-        left = explore_end - self._clock.now()
-        if left < rounds.needs_seconds(test_seconds):
-            self._too_late(rounds, left, test_seconds)
+        left, needs = explore_end - self._clock.now(), rounds.needs_seconds(await self._margin())
+        if left < needs:
+            self._too_late(rounds, left, needs)
             return False
-        taken = self._agents_slots()
-        self._roster.hold_round(len(rounds.agents) - taken)
-        if taken or self._roster.open_refusal(BranchOrigin.AGENT):
+        self._roster.hold_round(slots)
+        waits = any(pending.origin is BranchOrigin.SHARE for pending in self._desk.pending())
+        if waits or self._roster.agents_slots() or self._roster.open_refusal(BranchOrigin.AGENT):
             return False
         return await self._open(rounds, explore_end)
 
-    def _agents_slots(self) -> int:
-        """The slots the agents' branches of the round under way take or will take: each agent's branch that is
-        admitted or running, each slot a mapping branch holds for a share it has still to ask for, and each share that
-        waits in the desk's queue for a slot."""
+    def _slots(self, rounds: MapRounds) -> int:
+        """How many slots the next round's branches take; none without a round to come."""
 
-        live = sum(1 for entry in self._roster.entries() if entry.counts_toward_cap and _agents(entry.origin))
-        queued = sum(1 for pending in self._desk.pending() if _agents(pending.origin))
-        return live + self._roster.held_for_shares() + queued
+        return len(rounds.agents) if 1 + self._roster.rounds.opened < rounds.rounds else 0
+
+    async def _margin(self) -> float:
+        """How long before EXPLORE's end a share's agent stops, as the share itself reckons it. The tests in flight now
+        are left out: they are over by the time a pass has ended."""
+
+        from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin
+
+        records = (await self._blackboard.snapshot()).records
+        return collection_margin([record for record in records if not record.in_flight], CUTOFF_SECONDS)
 
     async def _open(self, rounds: MapRounds, explore_end: float) -> bool:
         """Open the next round's mapping branch from the integration head. The round counts before its branch starts,
-        since the branch reads the record of its own round as soon as it runs (:mod:`.made_map`), and its slots stay
-        kept until the branch holds them. A branch whose start failed is a round spent, as a first round's would be;
-        one the roster refused is not."""
+        since the branch reads the record of its own round as soon as it runs (:mod:`.made_map`). A branch whose start
+        failed is a round spent, as a first round's would be; one the roster refused is not."""
 
         head = await self._branches.integration_head()
         number = 1 + self._roster.count_round(1)
@@ -117,12 +124,12 @@ class RoundKeeper:
         if not opened:
             self._roster.count_round(-1)
             return False
-        self._roster.hold_round(0)
+        self._roster.hold_round(self._slots(rounds))
         detail = {"round": number, "of": rounds.rounds, "start_commit": head, "agents": list(rounds.agents)}
         self._decisions.record(Decision(DecisionKind.SHARE, ROUND_OPENED, opened[0].branch, detail))
         return True
 
-    def _too_late(self, rounds: MapRounds, left: float, test_seconds: float) -> None:
+    def _too_late(self, rounds: MapRounds, left: float, needs: float) -> None:
         """Give the kept slots back, as no further round opens in what is left of EXPLORE, and say so once."""
 
         self._roster.hold_round(0)
@@ -133,15 +140,9 @@ class RoundKeeper:
             "round": 2 + self._roster.rounds.opened,
             "of": rounds.rounds,
             "explore_left_seconds": round(left),
-            "needs_seconds": round(rounds.needs_seconds(test_seconds)),
+            "needs_seconds": round(needs),
         }
         self._decisions.record(Decision(DecisionKind.SHARE, ROUND_TOO_LATE, INTEGRATION_BRANCH, detail))
-
-
-def _agents(origin: BranchOrigin) -> bool:
-    """Whether a branch of ``origin`` is an agent's: a named agent's, a mapping branch or a share."""
-
-    return origin.driver is BranchDriver.AUTONOMOUS
 
 
 __all__ = ["ROUND_OPENED", "ROUND_TOO_LATE", "MapRounds", "RoundKeeper"]

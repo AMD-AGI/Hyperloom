@@ -210,6 +210,28 @@ def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earli
     assert dossier_of("a2") == str(written[-1])
 
 
+async def test_a_mapping_branch_whose_pass_wrote_no_dossier_leaves_none_of_an_earlier_pass(tmp_path, monkeypatch):
+    """The shares of its map are given what goes with that map, as in a run that takes the session up."""
+    agents = replace(_agent_sessions(), maps=MapCalls(None, None, lambda: None))
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
+    outcomes = [
+        DossierOutcome(tmp_path / "m.json", tmp_path / "dossier", MAPPED),
+        DossierOutcome(None, None, "no cards"),
+    ]
+
+    async def run(_start: DossierStart, _setup: DossierSetup) -> DossierOutcome:
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(agent_sessions, "run_dossier_pass", run)
+    given = []
+    for mapping, share in (("m1", "a1"), ("m2", "a2")):
+        await agents._mapped(mapping, place, DossierStart("/agents/component", "c0", 1.0))
+        task = BranchTask(agent="/agents/component", plan="/shares/share-1.json")
+        given.append(agents.session(SessionStart(share, "c0", 1, task), place)._setup.spec.dossier)
+
+    assert given == [str(tmp_path / "dossier"), None]
+
+
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):
     agents = replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
     place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")

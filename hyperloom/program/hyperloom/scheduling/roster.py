@@ -145,8 +145,9 @@ def specialist_open(entries: Iterable[BranchEntry]) -> bool:
 
 @dataclass(frozen=True)
 class RoundSlots:
-    """A session's further map rounds as its roster keeps them: ``held``, the slots kept free for the next round's
-    branches, which only an agent's branch may take, and ``opened``, how many further rounds were opened."""
+    """A session's further map rounds as its roster keeps them: ``held``, the slots the next round's branches take,
+    none without one to come: what the agents' branches do not take of them now is free to no other branch; and
+    ``opened``, how many further rounds were opened."""
 
     held: int = 0
     opened: int = 0
@@ -156,7 +157,7 @@ def _agents(origin: BranchOrigin | None) -> bool:
     """Whether a branch of ``origin`` is an agent's, which may take a slot kept for the next map round; ``None``
     stands for a branch that may not."""
 
-    return origin is not None and origin.driver is BranchDriver.AUTONOMOUS
+    return origin is not None and not origin.steered_by_judge
 
 
 class RosterFull(RuntimeError):
@@ -204,7 +205,17 @@ class Roster:
         if self._closed:
             return 0
         taken = sum(1 for entry in self._entries.values() if entry.counts_toward_cap) + sum(self._held.values())
-        return max(self.caps.max_branches - taken - (0 if _agents(origin) else self._rounds.held), 0)
+        return max(self.caps.max_branches - taken - (0 if _agents(origin) else self._kept_for_round()), 0)
+
+    def agents_slots(self) -> int:
+        """The slots the agents' branches take now: each that is admitted or running, and each a mapping branch holds
+        for a share (:meth:`hold`)."""
+
+        live = sum(1 for entry in self._entries.values() if entry.counts_toward_cap and _agents(entry.origin))
+        return live + sum(self._held.values())
+
+    def _kept_for_round(self) -> int:
+        return max(self._rounds.held - self.agents_slots(), 0)
 
     def hold(self, branch: str, slots: int) -> None:
         """Keep ``slots`` free for the share branches the mapping branch ``branch`` will ask for, beside its own slot,
@@ -226,19 +237,14 @@ class Roster:
                 del self._held[branch]
             self._persist()
 
-    def held_for_shares(self) -> int:
-        """The slots the mapping branches hold for the shares they will ask for (:meth:`hold`)."""
-
-        return sum(self._held.values())
-
     @property
     def rounds(self) -> RoundSlots:
         return self._rounds
 
     def hold_round(self, slots: int) -> None:
-        """Keep ``slots`` free for the branches of the session's next map round: no branch a specialist drives is
-        opened or admitted into them, so that the judge does not fill, with a branch of its own, a slot an agent's
-        branch left for the round to come. None gives them back."""
+        """Keep ``slots`` for the agents' branches of the session and of its next map round: a slot one of them leaves
+        is kept from that moment, and no branch a specialist drives is opened or admitted into it. None gives them
+        back."""
 
         if max(slots, 0) != self._rounds.held:
             self._rounds = replace(self._rounds, held=max(slots, 0))
@@ -260,7 +266,7 @@ class Roster:
             return "the session is stopping"
         if self.free_slots(origin):
             return ""
-        kept = " or kept for the next map round" if self._rounds.held and not _agents(origin) else ""
+        kept = " or kept for the next map round" if self._kept_for_round() and not _agents(origin) else ""
         return f"all {self.caps.max_branches} branch slots are taken{kept}"
 
     def next_branch_id(self) -> str:

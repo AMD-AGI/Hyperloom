@@ -237,6 +237,11 @@ def test_a_slot_kept_for_the_next_map_round_is_free_to_an_agents_branch_and_to_n
     roster.open(roster.next_branch_id(), origin=BranchOrigin.AGENT, start_commit=ROOT, k=1)
     assert roster.open_refusal(BranchOrigin.AGENT) == "all 3 branch slots are taken", "none is kept from it"
 
+    roster.stop(share, _judge_stop())
+
+    assert (roster.free_slots(), roster.free_slots(BranchOrigin.SHARE)) == (0, 1), "kept from the moment it is left"
+    roster.open(roster.next_branch_id(), origin=BranchOrigin.SHARE, start_commit="", k=1)
+
     roster.hold_round(0)
 
     assert roster.free_slots() == 0 and roster.open_refusal() == "all 3 branch slots are taken"
@@ -269,7 +274,7 @@ def test_the_roster_of_a_session_of_one_map_round_says_nothing_of_rounds(tmp_pat
     roster.hold_round(0)
     roster.hold_round(-1)
 
-    assert roster.rounds == RoundSlots() and roster.held_for_shares() == 0
+    assert roster.rounds == RoundSlots() and roster.agents_slots() == 0
     assert "map_rounds" not in json.loads((tmp_path / "MB-roster.json").read_text())
     assert _roster(tmp_path).rounds == RoundSlots()
 
@@ -280,8 +285,8 @@ def test_the_slots_a_mapping_branch_holds_for_its_shares_are_counted_apart_from_
     roster.open(mapping, origin=BranchOrigin.AGENT, start_commit=ROOT, k=1)
     roster.hold(mapping, 2)
 
-    assert roster.held_for_shares() == 2 and roster.rounds.held == 0
+    assert roster.agents_slots() == 3 and roster.rounds.held == 0
     roster.unhold(mapping)
-    assert roster.held_for_shares() == 1
+    assert roster.agents_slots() == 2
     roster.stop(mapping, _judge_stop())
-    assert roster.held_for_shares() == 0
+    assert roster.agents_slots() == 0

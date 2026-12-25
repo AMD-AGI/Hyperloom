@@ -393,7 +393,7 @@ class Explorer:
             await self._branches.push_quota()
             overrun = await self._branches.stop_overrun_repairs()
             given_up = await self._stop_given_up()
-            await self._rounds.tick(window.rounds, window.explore_end, window.test_seconds)
+            await self._rounds.tick(window.rounds, window.explore_end)
             self._desk.fill_free_slots()
             freed = await self._start_admitted(window.explore_end) or overrun or given_up
             if await self._events.detect() or freed:

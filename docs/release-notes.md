@@ -48,8 +48,8 @@ it.
 - **Component agents can map more than once: `--max-rounds N`.** One map round is one map, split into a share for
   each agent. With `--max-rounds N` (default 1, which is a session as before) a further round opens once every
   agent's branch of the round before has ended: a mapping branch maps again from the integration head, and its
-  shares open as the first round's did, while EXPLORE has time left for a dossier pass, a share and one test of
-  the workload. With the review on, each round's map waits for a person. A count below 1, or above 1 with no
+  shares open as the first round's did, while EXPLORE has time left for a dossier pass, a share and the
+  tests that judge what it keeps. With the review on, each round's map waits for a person. A count below 1, or above 1 with no
   `--autonomous-agent`, is a usage error.
 
 - **A session can place its agents' branches on other nodes: `HYPERLOOM_NODES`.** The variable names a JSON file

@@ -24,8 +24,8 @@ def add_map_rounds_option(run: argparse.ArgumentParser) -> None:
         help=(
             "Map rounds the session's component agents get, at least one; with one (the default) a session reads as"
             " it does without the option. A further round maps again from the integration head once every agent's"
-            " branch of the round before has ended, while EXPLORE has time left for a dossier pass, a share and one"
-            " test of the workload. With the review on, each round's map waits for a person: an unattended run of"
+            " branch of the round before has ended, while EXPLORE has time left for a dossier pass, a share and the"
+            " tests that judge what it keeps. With the review on, each round's map waits for a person: an unattended run of"
             " several rounds takes --no-review-gate."
         ),
     )

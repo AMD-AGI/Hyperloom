@@ -11,12 +11,13 @@ import asyncio
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.vocab import StopCause
-from hyperloom.contracts.fork import ShareRequest
+from hyperloom.contracts.fork import AdmissionStatus, ForkRequest, ShareRequest
 from hyperloom.scheduling.branches import BatchStart
 from hyperloom.scheduling.explore import Explorer, ExploreWindow
 from hyperloom.scheduling.forks import ForkDesk
@@ -34,15 +35,16 @@ from hyperloom.scheduling.tests.test_branches import (
     _runs_started,
 )
 from hyperloom.scheduling.tests.test_explore_places import _explorer
+from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 from hyperloom.specialist.dossier_pass import DossierOutcome, DossierStart
 from hyperloom.specialist.map_session import MapCalls
 
 AGENTS = ("/agents/component", "/agents/other")
 TEST_SECONDS = 300.0
-#: A dossier pass of ten minutes and an hour for a share: with one test, a further round needs 75 minutes.
+#: A dossier pass of ten minutes and an hour for a share, to which the margin before EXPLORE's end is added.
 TWO_ROUNDS = MapRounds(rounds=2, agents=AGENTS, dossier_seconds=600.0, share_seconds=3600.0)
 THREE_ROUNDS = MapRounds(rounds=3, agents=AGENTS, dossier_seconds=600.0, share_seconds=3600.0)
-NEEDS = 600.0 + 3600.0 + TEST_SECONDS
+NEEDS = 600.0 + 3600.0 + CUTOFF_SECONDS
 END = NOW + 4 * 3600.0
 
 
@@ -98,7 +100,7 @@ async def _tick(explorer: Explorer, rounds: MapRounds, explore_end: float = END)
     round opened."""
 
     await explorer._stop_given_up()
-    opened = await explorer._rounds.tick(rounds, explore_end, TEST_SECONDS)
+    opened = await explorer._rounds.tick(rounds, explore_end)
     explorer._desk.fill_free_slots()
     await explorer._start_admitted(OPEN_BY)
     await _runs_started()
@@ -143,17 +145,19 @@ async def test_the_slot_an_agents_branch_left_is_kept_for_the_next_round_while_a
     await _first_round(bench)
 
     assert await _tick(explorer, TWO_ROUNDS) is False
-    assert bench.roster.rounds == RoundSlots(), "every agent's branch runs: nothing to keep"
+    assert bench.roster.open_refusal() == "all 3 branch slots are taken", "every agent's branch runs: nothing to keep"
 
     await _agent_ended(bench, "b01")
+    fork = await bench.desk.admit(ForkRequest("b03", bench.root, "a fix"))
+    assert fork.status is AdmissionStatus.PENDING, "the slot is kept from the moment it is left, before any tick"
     opened = await _tick(explorer, TWO_ROUNDS)
 
     assert opened is False and _mapping(bench) == [], "b02 still runs"
-    assert bench.roster.rounds == RoundSlots(held=1)
+    assert bench.roster.rounds == RoundSlots(held=2)
     assert (bench.roster.free_slots(), bench.roster.free_slots(BranchOrigin.SHARE)) == (0, 1)
     refill = BatchStart(BranchOrigin.REFILL, bench.root, OPEN_BY)
     assert await bench.control.open_branches(1, refill) == (), "the judge's branch finds no slot"
-    assert bench.roster.next_branch_id() == "b04", "and took no branch id"
+    assert bench.roster.next_branch_id() == "b05", "and took no branch id"
 
 
 async def test_the_next_round_opens_from_the_integration_head_once_every_agents_branch_has_ended(
@@ -206,7 +210,7 @@ async def test_while_a_rounds_mapping_branch_maps_its_shares_slots_are_held_once
     assert await _tick(explorer, THREE_ROUNDS) is False
 
     assert _mapping(bench) == ["b01"] and bench.roster.entry("b01").stop is None, "the map is not made yet"
-    assert bench.roster.rounds == RoundSlots(held=0, opened=1) and bench.roster.held_for_shares() == 1
+    assert bench.roster.rounds == RoundSlots(held=2, opened=1) and bench.roster.agents_slots() == 2
     assert bench.roster.free_slots() == 1, "three slots: the mapping branch's, its second share's, and one more"
 
     mapped.set()
@@ -231,7 +235,7 @@ async def test_a_share_that_waits_for_a_slot_keeps_the_next_round_from_opening_a
 
     assert await _tick(explorer, one_agent) is False, "the mapping branch ended; the share that waits is the round"
 
-    assert _mapping(bench) == ["b03"] and bench.roster.rounds == RoundSlots(held=0, opened=1)
+    assert _mapping(bench) == ["b03"] and bench.roster.rounds == RoundSlots(held=1, opened=1)
     assert bench.roster.entry("b04").status is BranchStatus.RUNNING
 
     await _agent_ended(bench, "b04")
@@ -249,7 +253,7 @@ async def test_no_further_round_opens_into_less_of_explore_than_one_needs_and_th
     explorer = _explorer(bench, tmp_path)
     await _first_round(bench)
     await _agent_ended(bench, "b01")
-    assert await _tick(explorer, TWO_ROUNDS) is False and bench.roster.rounds == RoundSlots(held=1)
+    assert await _tick(explorer, TWO_ROUNDS) is False and bench.roster.rounds == RoundSlots(held=2)
     await _agent_ended(bench, "b02")
 
     late = NOW + NEEDS - 1.0
@@ -267,9 +271,24 @@ async def test_a_further_round_opens_into_exactly_what_one_needs(tmp_path: Path)
     bench = await _mapping_bench(tmp_path)
     explorer = _explorer(bench, tmp_path)
 
-    assert TWO_ROUNDS.needs_seconds(TEST_SECONDS) == NEEDS
+    assert TWO_ROUNDS.needs_seconds(CUTOFF_SECONDS) == NEEDS
     assert await _tick(explorer, TWO_ROUNDS, NOW + NEEDS) is True
     assert _mapping(bench) == ["b01"]
+
+
+@pytest.mark.parametrize("minutes", [5.0, 25.0])
+def test_a_round_that_opens_leaves_its_shares_the_time_they_need_after_a_pass_that_took_all_of_its(
+    minutes: float,
+) -> None:
+    ended = SimpleNamespace(attempts=[SimpleNamespace(started_at=0.0, finished_at=minutes * 60.0)])
+    records = [SimpleNamespace(result=ended, in_flight=False)]
+    left = TWO_ROUNDS.needs_seconds(collection_margin(records, CUTOFF_SECONDS)) - TWO_ROUNDS.dossier_seconds
+
+    assert run_seconds(left, records, CUTOFF_SECONDS) == TWO_ROUNDS.share_seconds
+
+
+def test_a_share_with_no_least_time_leaves_a_round_its_pass_alone_to_have_time_for() -> None:
+    assert MapRounds(2, AGENTS, dossier_seconds=600.0, share_seconds=0.0).needs_seconds(1200.0) == 600.0
 
 
 async def test_a_round_whose_mapping_branch_did_not_start_is_a_round_spent(tmp_path: Path) -> None:
@@ -324,7 +343,7 @@ async def test_the_explore_loop_keeps_the_rounds_each_tick_after_its_stops_and_b
     assert roster.rounds == RoundSlots(held=0, opened=1)
     mapping = roster.entry("b02")
     assert (mapping.origin, mapping.start_commit) == (BranchOrigin.AGENT, HEAD)
-    assert roster.held_for_shares() == 1 and roster.free_slots() == 0
+    assert roster.agents_slots() == 2 and roster.free_slots() == 0
 
 
 async def test_the_explore_loop_of_a_session_of_one_map_round_opens_none(tmp_path: Path) -> None:
