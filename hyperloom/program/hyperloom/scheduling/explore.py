@@ -380,6 +380,7 @@ class Explorer:
             )
             if window.map_for:
                 await self._branches.open_map_branch(window.map_for, window.start_commit, window.explore_end)
+            await self._rounds.keep(window.rounds, window.explore_end)
 
     async def _steer(self, window: ExploreWindow, merging: asyncio.Future[None]) -> SessionStopReason:
         next_judge = self._clock.now() + JUDGE_INTERVAL_SECONDS

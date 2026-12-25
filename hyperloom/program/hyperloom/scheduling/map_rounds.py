@@ -76,7 +76,7 @@ class RoundKeeper:
 
     def begin(self) -> None:
         """EXPLORE starts, or starts again in a session taken up: the agents' branches open anew, so nothing is kept
-        until the first tick finds what they take."""
+        until they have (:meth:`keep`)."""
 
         self._roster.hold_round(0)
 
@@ -84,6 +84,17 @@ class RoundKeeper:
         """Keep the next round's slots, or open that round once the agents' branches of the one before have all ended,
         and no share of it waits in the desk's queue; whether a round opened. ``explore_end`` is when EXPLORE ends
         now."""
+
+        if not await self.keep(rounds, explore_end):
+            return False
+        waits = any(pending.origin is BranchOrigin.SHARE for pending in self._desk.pending())
+        if waits or self._roster.agents_slots() or self._roster.open_refusal(BranchOrigin.AGENT):
+            return False
+        return await self._open(rounds, explore_end)
+
+    async def keep(self, rounds: MapRounds, explore_end: float) -> bool:
+        """Keep the next round's slots while one is to come and EXPLORE has the time for it; whether it has. Asked
+        before the opening batch too, which in a session taken up after its agents were done would take them all."""
 
         slots = self._slots(rounds)
         if not slots:
@@ -94,10 +105,7 @@ class RoundKeeper:
             self._too_late(rounds, left, needs)
             return False
         self._roster.hold_round(slots)
-        waits = any(pending.origin is BranchOrigin.SHARE for pending in self._desk.pending())
-        if waits or self._roster.agents_slots() or self._roster.open_refusal(BranchOrigin.AGENT):
-            return False
-        return await self._open(rounds, explore_end)
+        return True
 
     def _slots(self, rounds: MapRounds) -> int:
         """How many slots the next round's branches take; none without a round to come."""
