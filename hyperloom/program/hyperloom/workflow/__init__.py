@@ -10,6 +10,8 @@ stopped, or the next job of a scheduler, goes on from where the run was.
 The runner is here and knows nothing of what the work is: ``steps`` (what a run does, a step at a time),
 ``driver`` (the built-in driver that orders the steps), ``planner`` (how the runner finds the code that knows what
 the work is) and ``awaited`` (jobs the caller runs in its own process).
+
+The fixed-step planner for ``hyperloom workflow`` lives in :mod:`hyperloom.cli.workflow.fixed`.
 """
 
 from __future__ import annotations

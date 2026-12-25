@@ -32,10 +32,11 @@ These records take no lock. One driver at a time runs a flow, in one thread: the
 
 The job itself runs in a session of its own (``spawn``), so it outlives a killed driver too.
 
-**A launch line that ends with an error before its job left an ``rc``** started nothing: under the driver that
-ran the line the job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most
-(:func:`launch_failed`). A driver started later runs no launch line again: it looks for the job's ``rc`` until
-the job's bound, so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
+**A launch line that ends with an error before its job began** (it left no ``job.log``) started nothing: under
+the driver that ran the line the job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most
+(:func:`launch_failed`). A driver started later runs no launch line again, nor one whose job began: it looks for
+the job's ``rc`` until the job's bound, so a job that died with its launch line is booked only then, unless a
+person writes its ``rc``. A job stopped at its bound is booked once its processes are gone, whatever ``rc`` it left.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
@@ -685,6 +686,8 @@ def look(flow: Flow, job: dict, rec: dict, handle) -> Looked:
     left it (a job stopped at its bound is marked there) and the launch's handle, none for a job pending again."""
     spec, p = flow.spec, flow.planner
     jdir = p.job_dir(spec, job)
+    if rec.get("stopping"):  # its rc, if any, was written while it stopped: it holds its node until its group is gone
+        return past_bound(flow, job, rec, handle, _bound(flow, job))
     if (jdir / "rc").is_file():
         good_launch(flow, rec["node"])
         if handed_over(jdir):  # not ended: pending again, and its next launch carries it on
@@ -702,19 +705,31 @@ def look(flow: Flow, job: dict, rec: dict, handle) -> Looked:
     return _without_rc(flow, job, Launch(rec, handle, code))
 
 
+def _bound(flow: Flow, job: dict) -> float:
+    """A job's bound, in hours: the spec's for its kind, else its planner's, else :data:`DEFAULT_JOB_HOURS`."""
+    hours = {**flow.constant("JOB_HOURS"), **((flow.spec.get("measure") or {}).get("job_hours") or {})}
+    return hours.get(job["kind"], DEFAULT_JOB_HOURS)
+
+
 def _without_rc(flow: Flow, job: dict, launch: Launch) -> Looked:
     """The rest of a look, for a job that has left no ``rc``: its launch failed, or was lost, or the job is past
     its bound; else it runs."""
-    spec = flow.spec
     rec, handle, code = launch
-    jdir = flow.planner.job_dir(spec, job)
+    jdir = flow.planner.job_dir(flow.spec, job)
     age = time.time() - rec["started_s"]
-    hours = {**flow.constant("JOB_HOURS"), **((spec.get("measure") or {}).get("job_hours") or {})}
-    bound = hours.get(job["kind"], DEFAULT_JOB_HOURS)
-    if rec.get("stopping"):  # it was stopped at its bound, and its processes had not ended at the last look
-        return past_bound(flow, job, rec, handle, bound)
+    bound = _bound(flow, job)
     if code not in (None, 0):
-        return Looked(launch_failed(flow, job, rec, code), rec, None)
+        if not (jdir / JOB_LOG).exists():
+            return Looked(launch_failed(flow, job, rec, code), rec, None)
+        if "line_ended" not in rec:  # the job began, and may still run where its line took it: said once
+            rec = {**rec, "line_ended": code}
+            write(jdir / STARTED, rec)
+            event(
+                flow,
+                block_of(job["id"]),
+                f"{job['id']}: its launch line ended with {code} after the job began; the job is waited for until "
+                f"its rc is there, {bound} h from its launch at most: write its rc to go on sooner",
+            )
     # A job this look ends itself has no result of its own: `book` then counts nothing of it, and the planner
     # learns nothing from it.
     if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / JOB_LOG).exists():

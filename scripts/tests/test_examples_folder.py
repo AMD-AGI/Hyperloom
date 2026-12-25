@@ -14,7 +14,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: knowledge pages name the two vector-add folders.
 KERNELFORGE = {"flydsl2asm-vector-add", "triton2asm-vector-add", "triton-softmax-forge-loop"}
 #: The top of ``examples/``: the quickstart page, one folder a kind, and KernelForge's three.
-TOP = {"README.md", "agentx", "program", "skills"} | KERNELFORGE
+TOP = {"README.md", "agentx", "program", "skills", "workflow-defs"} | KERNELFORGE
 
 
 def _tracked_below(folder: str) -> set[str]:

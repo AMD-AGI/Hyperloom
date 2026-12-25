@@ -1,0 +1,9 @@
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "repair", "kind": "enablement",
+    "config": {"argv": ["--model", "/models/m"], "enablement_out": "/data/repair"}},
+   {"id": "session", "kind": "session", "needs": "repair",
+    "config": {"argv": ["--model", "/models/m", "--reference-script", "/data/repair/handover/base_launch.json"]}},
+   {"id": "sweep", "kind": "sweep", "needs": "session", "config": {"concs": [16, 64]}}]}

@@ -45,6 +45,15 @@ it.
   carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
   See [Run a session with an engine branch](how-to/engine-branch.md).
 
+- **`hyperloom workflow` runs several Hyperloom commands as one flow.** A JSON file lists steps, each one command
+  (an enablement, a quantization, a session, a sweep); `hyperloom workflow run FLOW` runs them in their order and
+  keeps a record of how each ended, a step that needs a failed one does not run, and `run` on a flow that was cut
+  carries it on. The flow file is checked whole before its first step starts: a kind, a config key or a value
+  the step could not run is refused with the step's ID. `run` exits 0 when every step did, else with the first
+  failed step's code; a step that hands itself over ends the run with 75, and the next `run` launches that step
+  again. See
+  [Run several Hyperloom commands as one flow](how-to/run-a-flow-of-commands.md).
+
 - **A session can place its agents' branches on other nodes: `HYPERLOOM_NODES`.** The variable names a JSON file
   of the other nodes a session is given, each with its name, its cards and the words that run a command in the
   session's container there. The branch of an `--autonomous-agent` is then placed on another node first, on that
@@ -61,8 +70,8 @@ it.
 
 - **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE, FINAL and the
   concurrency sweep run as the blocks of one flow, and `MB-flow/` in the session's directory records which phase the
-  session is in and how each one ended (`python -m hyperloom.workflow status SESSION_DIR/MB-flow/flow.json --planner
-  hyperloom.scheduling.session_flow`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
+  session is in and how each one ended (`hyperloom workflow status --planner hyperloom.scheduling.session_flow
+  SESSION_DIR/MB-flow/flow.json`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
   EXPLORE goes on with EXPLORE, as before. A session whose EXPLORE had ended and whose FINAL was cut enters at FINAL
   alone: before, a resume always went through EXPLORE again, and one whose deadline had passed ended at once with no
   FINAL. Hours given to such a resume with `--extend-hours` are not used, and a WARNING says so. A session an earlier
