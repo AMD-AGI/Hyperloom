@@ -308,7 +308,7 @@ class Session(SessionPhases):
             settings.agent_pack,
             settings.agent_launch,
             settings.agent_port,
-            settings.agent_dossier,
+            "" if self._roster.rounds.opened else settings.agent_dossier,  # it goes with the first round's map
             # The session's review stands in for each component agent's own; without one, nobody's does.
             REVIEW_HOST if settings.review_gate else REVIEW_OFF,
             maps,

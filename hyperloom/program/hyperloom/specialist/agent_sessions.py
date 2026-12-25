@@ -254,6 +254,7 @@ class AgentSessions:
         if start.task.map_for:
             if self.maps is None:
                 raise ValueError(f"{branch} is a mapping branch, and the session has no maps to hand out")
+            self.dossier = None  # the one given or written before goes with another map
             return MapSession(start, self.maps, partial(self._mapped, branch, place))
         dossier = self._warm.get(start.task.plan) or self.dossier or self._earlier_dossier()
         spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=dossier)
@@ -320,8 +321,7 @@ class AgentSessions:
 
     async def _mapped(self, branch: str, place: BranchPlace, start: DossierStart) -> DossierOutcome:
         """The dossier pass of the mapping branch ``branch`` in its ``place``, its lease charged to the branch; the
-        dossier it wrote is kept for the share branches, and none of an earlier pass when it wrote none: that one goes
-        with another map."""
+        dossier it wrote is kept for the share branches."""
 
         spec, sandbox = self._placed(branch, place), self._sandbox(branch, place)
         charge = LeaseCharge(LeaseKind.AUTONOMOUS, branch)
@@ -330,7 +330,8 @@ class AgentSessions:
             spec, self.repo, self.toolbox, sandbox, place.worktree, agent_dir, self.served, holder=branch, charge=charge
         )
         outcome = await run_dossier_pass(start, setup)
-        self.dossier = None if outcome.dossier is None else str(outcome.dossier)
+        if outcome.dossier is not None:
+            self.dossier = str(outcome.dossier)
         return outcome
 
     def _placed(self, holder: str, place: BranchPlace) -> AgentSpec:

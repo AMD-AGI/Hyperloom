@@ -207,20 +207,30 @@ async def test_a_session_taken_up_in_its_second_round_goes_on_from_the_branches_
 ) -> None:
     given = tmp_path / "directions.json"
     given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}))
+    dossier = str(tmp_path / "given-dossier")
     left = ("/warm/b05/left.json", "/warm/b06/left.json")
     warm = Asked(WarmStart(left, (None, None), ("b05", "b06")))
     monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
     stage = _session(tmp_path, monkeypatch, rounds=2)
-    stage.settings = replace(stage.settings, agent_directions=str(given))
+    stage.settings = replace(stage.settings, agent_directions=str(given), agent_dossier=dossier)
     stage.steps = {"b01": stage.steps["b02"], "b02": stage.steps["b02"], "b05": _signalling(stage)["b01"]}
+    given_to_agents: list[str] = []
+
+    def noting(stage: Stage) -> None:
+        made = stage.factory
+        stage.factory = lambda setup: (given_to_agents.append(setup.agent_dossier), made(setup))[1]  # type: ignore[method-assign,func-returns-value]
+
+    noting(stage)
     assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
 
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
     resumed.judge = ScriptedCompletion([])
+    noting(resumed)
     outcome = await resumed.resume(persisted.ended)
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
+    assert given_to_agents == [dossier, ""], "the user's dossier goes with the first round's map"
     [(lines, out)] = warm.calls
     assert lines == [[stage.layout.branch_dir(branch) / SESSION_DIR] for branch in ("b05", "b06")]
     assert out == round_dir(stage.layout.agent_plans, 1) / agent_lines.WARM_DIR
@@ -235,7 +245,7 @@ async def test_a_session_whose_first_round_is_done_as_it_is_taken_up_opens_the_s
     stage = _session(tmp_path, monkeypatch, rounds=2)
     # The first leg has no time for a pass of twenty minutes once the first round has ended.
     stage.settings = replace(stage.settings, agent_dossier_minutes=20.0, max_hours=2.0)
-    assert _handed_over((await _leg(stage, START + 1500.0))[1])
+    assert _handed_over((await _leg(stage, START + 1000.0))[1])
     assert len(_shares(stage)) == 2 and not [row for row in _decisions(stage) if row["reason"] == ROUND_OPENED]
 
     resumed, finished = await _leg(stage, None, taken_up=True)
