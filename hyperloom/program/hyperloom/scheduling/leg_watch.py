@@ -49,6 +49,8 @@ class LegWatch:
         self._measuring = False
         #: When this leg had measured the baseline again, and what the session held then; ``None`` in any other leg.
         self._measured_again: tuple[float, Held] | None = None
+        #: Whether the baseline's tests in this leg left the integration head without a value on this node.
+        self.unsettled = False
         self._layout = layout
         self._clock = clock
         self._cuts = asyncio.Event()
@@ -99,17 +101,17 @@ class LegWatch:
         self._measuring = now + takes <= self.hand_off - grace_seconds
         return self._measuring
 
-    def baseline_tests_over(self) -> None:
-        """The baseline's tests are over on this node: what the leg does after them says how it ends."""
+    def head_not_measured(self) -> None:
+        """The baseline's tests are over on this node and gave the integration head no value: what the leg does after
+        them says how it ends, and the next leg measures them again, on this node too."""
 
-        self._baseline, self._worked = None, True
+        self._baseline, self._worked, self.unsettled = None, True, True
 
     def baseline_measured(self, held: Held) -> None:
         """The baseline is this node's, and the session holds ``held``: the leg has a step forward to show once it
         holds something else (:meth:`without_anything_new`)."""
 
-        self.baseline_tests_over()
-        self._measured_again = self._clock.now(), held
+        self._baseline, self._worked, self._measured_again = None, True, (self._clock.now(), held)
 
     @property
     def measured_again(self) -> bool:
@@ -184,6 +186,13 @@ class LegWatch:
         if window.again:
             takes, short = window.on_another_node()
             needs = f"{_minutes(leg + short)} minutes from the start of its run" if short > 0 else "more time"
+            if window.unsettled:
+                return (
+                    f"{said} that no leg had ended before: the test of the integration head gave no value, so each leg"
+                    " measures the baseline again, and what is held to it, and must hold all of FINAL's tests. Those"
+                    f" known now take {_minutes(takes)}, so a leg needs {needs}: take the session up with run --resume"
+                    " in a leg that has them, or see why the test of the head fails"
+                )
             return (
                 f"{said} that no leg had ended before: it measured again what a leg on another node had, and a leg on"
                 f" a node of its own must hold all of FINAL's tests. Those known now take {_minutes(takes)}, so a leg"

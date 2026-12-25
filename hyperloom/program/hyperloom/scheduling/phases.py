@@ -211,7 +211,7 @@ class SessionPhases:
         except NodeBaselineFailed as exc:
             if self._final_alone and isinstance(exc, HeadNotMeasured):
                 logger.warning("%s: FINAL holds the head to its first record", exc)
-                self._leg.baseline_tests_over()
+                self._leg.head_not_measured()
                 return None
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
@@ -471,7 +471,8 @@ class SessionPhases:
             return None
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
         slots = max((await self._toolbox.queue_state()).idle_test_slots, 1)
-        return FinalWindow(self._leg.hand_off - self._budget.close_grace_seconds, self._clock.now, longest, slots)
+        until = self._leg.hand_off - self._budget.close_grace_seconds
+        return FinalWindow(until, self._clock.now, longest, slots, unsettled=self._leg.unsettled)
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

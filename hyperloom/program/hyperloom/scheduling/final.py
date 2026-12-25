@@ -546,7 +546,7 @@ class FinalSelector:
             takes = await self._takes(step, candidate, window.test_seconds)
             if not window.starts(candidate.label, step.name, takes):
                 return None
-        again = await asyncio.to_thread(self._records.of_another_node, step, candidate.commit)
+        again = await asyncio.to_thread(self._records.repeats, step, candidate.commit, window)
         try:
             result = await run()
         finally:

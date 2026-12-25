@@ -18,7 +18,7 @@ import signal
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -116,7 +116,7 @@ def _on(node: str, *, refusing: bool = False, headless: bool = False, cards: int
     """The stage's toolbox on ``node``, whose pool holds ``cards``: it knows where its tests run, as the toolbox of a
     session on this machine's cards does, so its first baseline test records it, and every result names ``node``, as
     that toolbox's do: the fake names the nodes of a fleet, which no test of such a session runs on. ``refusing``
-    refuses every baseline test, ``headless`` the test of the integration head beside them."""
+    refuses every baseline test, ``headless`` has the test of the integration head beside them drop requests."""
 
     class OnNode(LeasingToolbox):
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
@@ -124,11 +124,12 @@ def _on(node: str, *, refusing: bool = False, headless: bool = False, cards: int
             self.measured_on = MeasuredOn(log.parent, node, BASE_IMAGE_DIGEST, cards)
             if refusing:
                 self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.BASELINE else None)
-            if headless:
-                self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.INTEGRATION else None)
             measure = self.executor.run
 
             async def run(job: Any) -> Any:
+                if headless:
+                    dropped = 4.0 if job.request.purpose is Purpose.INTEGRATION else 0.0
+                    cast(dict[str, float], self.config.error_rates)[RecipeDelta().fingerprint()] = dropped
                 result = await measure(job)
                 named = None if result.sandbox is None else replace(result.sandbox, node_name=node)
                 return replace(result, sandbox=named)
@@ -312,14 +313,23 @@ def _slow_on(
 
 
 async def _leg_on(
-    stage: Stage, node: str, seconds: float | None = None, *, tests: bool = False, **slow: Any
+    stage: Stage,
+    node: str,
+    seconds: float | None = None,
+    *,
+    tests: bool = False,
+    reads: Curves | None = None,
+    **slow: Any,
 ) -> tuple[Stage, Any]:
     """Resume ``stage``'s session on ``node``, whose tests take their time, in a leg of ``seconds``; with ``tests``
-    the specialist of each of its branches asks for one. ``slow`` is :func:`_slow_on`'s."""
+    the specialist of each of its branches asks for one, and every test reads ``reads`` when it is given. ``slow`` is
+    :func:`_slow_on`'s."""
 
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
     resumed.toolbox_type = _slow_on(resumed, node, **slow)
+    if reads is not None:
+        resumed.measured = resumed.explored = reads
     resumed.scripts = {f"b{number:02d}": (tagged("c1"),) for number in range(30)} if tests else {}
     with pytest.MonkeyPatch.context() as patch:
         if seconds is not None:
@@ -514,6 +524,32 @@ async def test_a_leg_of_final_alone_whose_head_could_not_be_measured_ends_by_wha
     _, outcome = await _leg_on(stuck, OTHER, seconds, headless=True)
 
     assert (outcome.error, outcome.exit_code, outcome.final) == ("", 75, None), "a step of FINAL ended"
+
+
+async def test_legs_of_final_alone_on_one_node_whose_head_test_always_fails_do_not_go_on_for_ever(
+    tmp_path: Path,
+) -> None:
+    """Each measures the root again, which reads a little other, so a kept reproduction is run again in each."""
+
+    stage = _stage(tmp_path)
+    stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
+    seconds = 4.2 * ONE_TEST_SECONDS + grace
+
+    first, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
+    assert (outcome.error, outcome.exit_code) == ("", 75)
+
+    second, outcome = await _leg_on(first, OTHER, seconds, reads=_reading(CURVES, 1.001), headless=True)
+
+    assert outcome.exit_code == 1 and "another node" not in outcome.error
+    said = re.search(r"the integration head gave no value.* so a leg needs (\d+) minutes", outcome.error)
+    assert said is not None, outcome.error
+
+    needed = int(said[1]) * 60.0
+    _, outcome = await _leg_on(second, OTHER, needed, reads=_reading(CURVES, 1.002), headless=True)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0) and outcome.final is not None
 
 
 async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_it_there_before_final(
