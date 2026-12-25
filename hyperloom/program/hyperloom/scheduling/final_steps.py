@@ -93,7 +93,8 @@ class FinalWindow:
     not started, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
     was kept: then the next FINAL has less to do. A step an earlier leg had measured on another node is in ``again``
     instead, with how long it takes, and one this node had kept is in ``read_back``: a next leg on a node of its own
-    measures both once more.
+    measures both once more. ``unsettled`` is whether the next leg measures the baseline again on this node too, and
+    with it what is held to it: a step any leg had ended before is then in ``again``.
 
     The candidates' steps share the toolbox's queue, so a step is held to when every step started would have ended
     with it, whatever order the queue takes their tests in."""
@@ -104,6 +105,7 @@ class FinalWindow:
     tests_at_once: int = 1
     left: dict[str, dict[str, StepTime]] = field(default_factory=dict)
     progressed: bool = False
+    unsettled: bool = False
     again: list[StepTime] = field(default_factory=list)
     read_back: list[StepTime] = field(default_factory=list)
     _started: dict[tuple[str, str], StepTime] = field(default_factory=dict)
@@ -193,6 +195,11 @@ class FinalRecords:
         self._node = node
         self._attempt: Path | None = None
 
+    @property
+    def node(self) -> str | None:
+        """The node this FINAL is measured on; ``None`` where the session's toolbox does not say."""
+        return self._node
+
     def begin(self, state: str) -> None:
         """Take up the attempt an earlier FINAL began over ``state`` and did not end, or begin a new one. Blocks."""
 
@@ -229,15 +236,15 @@ class FinalRecords:
             logger.warning("FINAL runs the %s of %s again: its record cannot be read (%s)", step.name, commit, exc)
             return None
 
-    def of_another_node(self, step: Step[Any], commit: str) -> bool:
-        """Whether this attempt has a result of ``step`` of ``commit`` that is another node's, which is no result here.
-        Blocks."""
+    def repeats(self, step: Step[Any], commit: str, window: FinalWindow | None) -> bool:
+        """Whether a run of ``step`` of ``commit`` in ``window`` repeats one that the next leg may have to repeat too:
+        this attempt has a result of it, another node's, or any node's in an ``unsettled`` window. Blocks."""
 
         path = self._path(commit, step.name)
-        if step.any_node or path is None or not path.is_file():
+        if window is None or step.any_node or path is None or not path.is_file():
             return False
         try:
-            return json.loads(path.read_text(encoding=UTF8))["node"] != self._node
+            return window.unsettled or json.loads(path.read_text(encoding=UTF8))["node"] != self._node
         except (OSError, ValueError, KeyError, TypeError):
             return False  # :meth:`read` said why
 

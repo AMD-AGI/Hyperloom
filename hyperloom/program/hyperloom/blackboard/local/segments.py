@@ -63,6 +63,7 @@ class EntryKind(str, Enum):
     LEASE_START = "lease_start"
     LEASE_END = "lease_end"
     AGENT_MAP = "agent_map"
+    REMEASURED = "remeasured"
 
 
 def require_token(value: str, name: str) -> str:

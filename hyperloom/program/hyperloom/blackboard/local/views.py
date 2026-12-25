@@ -251,7 +251,8 @@ def own_merges(state: BlackboardState, commit_id: str) -> tuple[OwnMerge, ...]:
 
 
 def recorded_value(state: BlackboardState, view: LineageView, commit_id: str) -> RecordedValue:
-    """The root's baseline, or the value the judgement that made the commit recorded."""
+    """The root's latest baseline; for any other commit its value as it was last measured again, else the value the
+    judgement that made the commit recorded."""
 
     node = view.commit(commit_id)
     if node is None:
@@ -261,6 +262,8 @@ def recorded_value(state: BlackboardState, view: LineageView, commit_id: str) ->
         if baseline is None:
             raise NotRecorded(f"no baseline for the root commit {commit_id}")
         return RecordedValue(commit_id, baseline.values, baseline.request_ids)
+    if commit_id in state.remeasured:
+        return state.remeasured[commit_id][-1]
     judgement = state.commit_writes[commit_id].judgement
     return RecordedValue(commit_id, judgement.recorded_value, judgement.request_ids)
 
@@ -508,6 +511,7 @@ def snapshot(state: BlackboardState, claims: tuple[Claim, ...], taken_at: float)
         claims=claims,
         intents=dict(state.intents),
         baselines=tuple(state.baselines),
+        remeasured={commit: tuple(values) for commit, values in state.remeasured.items()},
         regressions=tuple(state.regressions),
         quarantined=quarantined(state),
         branch_logs={branch: tuple(records) for branch, records in state.branch_logs.items()},
