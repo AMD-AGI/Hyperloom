@@ -274,6 +274,23 @@ def test_an_agent_branch_of_a_run_that_ran_no_pass_is_given_the_dossier_an_earli
     assert dossier_of("a2") == str(written[-1])
 
 
+@pytest.mark.parametrize("beside", ["/warm/b02/left.json", ""], ids=["goes on", "maps again"])
+def test_an_agent_opened_anew_at_a_take_up_is_given_the_dossier_the_session_s_pass_wrote(tmp_path, beside):
+    of_the_pass, own = tmp_path / "pass" / "qwen3-8b", tmp_path / "b02" / "dossier" / "qwen3-8b"
+    agents = replace(_agent_sessions(), maps=MapCalls(None, None, lambda: of_the_pass))
+    place = BranchPlace(_worktree(tmp_path), object(), tmp_path / "session")
+
+    # The first agent's share never started, so it opens on that share again, beside an agent with a branch behind it.
+    agents.warmed(WarmStart((None, beside), (None, own), ("", "b02")))
+
+    anew, other = (
+        agents.session(SessionStart(branch, "c0", 1, BranchTask(agent="/agents/component", plan=plan)), place)
+        for branch, plan in (("a1", "/shares/share-1.json"), ("a2", beside))
+    )
+    assert anew._setup.spec.dossier == str(of_the_pass)
+    assert other._setup.spec.dossier == str(own if beside else of_the_pass)
+
+
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):
     agents = replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
     place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")

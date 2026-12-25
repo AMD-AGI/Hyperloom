@@ -309,12 +309,13 @@ class AgentSessions:
         (:func:`~.warm_start.warm_start`), for the branch that is opened on it: the dossier of the branch it goes on
         from in place of the session's, so an agent goes on with what its own branch knew; one whose branch held no
         dossier is given the session's. An agent that opens with no plan has no plan to keep its dossier by: the one
-        its branch wrote becomes the session's when the session has none, so mapping again starts from it."""
+        its branch wrote becomes the session's when the session has none, a pass of an earlier run's included, so
+        mapping again starts from it."""
 
         for plan, dossier in zip(start.plans, start.dossiers):
             if plan:
                 self._warm[plan] = None if dossier is None else str(dossier)
-            elif plan == NO_PLAN and dossier is not None and self.dossier is None:
+            elif plan == NO_PLAN and dossier is not None and not (self.dossier or self._earlier_dossier()):
                 self.dossier = str(dossier)
 
     async def _mapped(self, branch: str, place: BranchPlace, start: DossierStart) -> DossierOutcome:
