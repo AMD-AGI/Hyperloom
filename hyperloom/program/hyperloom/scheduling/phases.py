@@ -36,6 +36,8 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, session_candidates
 from hyperloom.scheduling.final_steps import FinalUnfinished, FinalWindow
+from hyperloom.scheduling.leg_watch import KEEPS_BASELINE, Held
+from hyperloom.scheduling.node_baseline import HeadNotMeasured, NodeBaselineFailed
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
 from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
@@ -79,11 +81,12 @@ Entry = Callable[[], Awaitable["SessionOutcome | None"]]
 
 
 class TakenUp(NamedTuple):
-    """How a session is taken up again: the reason its earlier run ended for, and why its EXPLORE had ended, when this
-    run enters at FINAL (else ``None``)."""
+    """How a session is taken up again: the reason its earlier run ended for; why its EXPLORE had ended, when this
+    run enters at FINAL (else ``None``); and whether its baseline was measured on the node this run is on."""
 
     ended: SessionStopReason
     explored: str | None
+    here: bool
 
 
 class SessionPhases:
@@ -107,9 +110,10 @@ class SessionPhases:
         flow = session_flow.open_flow(self._layout.flow, swept=self._settings.conc_sweep)
         return await self._drive(flow, budget, self._enter_prelude)
 
-    def _taken_up(self, budget: SessionBudget, ended: SessionStopReason) -> Awaitable[SessionOutcome]:
+    def _taken_up(self, budget: SessionBudget, ended: SessionStopReason, here: bool) -> Awaitable[SessionOutcome]:
         """The phases of a session taken up again, which ended for ``ended`` in an earlier run: they go on from
-        where its flow stands, with a round of their own when the last one was over.
+        where its flow stands, with a round of their own when the last one was over. ``here`` is whether the
+        session's baseline was measured on the node this run is on.
 
         Where it stands is read here, before the session's deadline is watched: a run that enters at FINAL is in
         FINAL from its start, and FINAL is not cut by the deadline."""
@@ -118,17 +122,20 @@ class SessionPhases:
         standing = session_flow.standing(flow)
         explored = standing.explored if standing.next == session_flow.FINAL else None
         self._in_final = self._final_alone = explored is not None
-        taken = TakenUp(ended, explored)
+        taken = TakenUp(ended, explored, here)
         return self._resumed_phases(flow, budget, taken)
 
     async def _resumed_phases(self, flow: Flow, budget: SessionBudget, taken: TakenUp) -> SessionOutcome:
         """Take the session up, then drive its flow on. The earlier run's unfinished tests are withdrawn. Before
         EXPLORE, that run's open branches are stopped and the roster and the integration branch open again; before
-        FINAL alone, the quota is FINAL's."""
+        FINAL alone, the quota is FINAL's. A baseline that another node measured is measured here first, and a run
+        that cannot measure it ends there, with the flow as it stood."""
 
         flow = await self._round_to_run(flow)
         await self._take_up(taken.ended)
-        await (self._reopen(taken) if taken.explored is None else self._before_final(taken))
+        failed = await (self._reopen(taken) if taken.explored is None else self._before_final(taken))
+        if failed is not None:
+            return failed
         return await self._drive(flow, budget, self._landed)
 
     async def _round_to_run(self, flow: Flow) -> Flow:
@@ -143,28 +150,75 @@ class SessionPhases:
             standing = None
         return session_flow.add_round(flow) if standing is None else flow
 
-    async def _reopen(self, taken: TakenUp) -> None:
-        await self._on_this_node(taken)
+    async def _reopen(self, taken: TakenUp) -> SessionOutcome | None:
+        failed = await self._on_this_node(taken)
+        if failed is not None:
+            return failed
         self._rooted = await self._prelude.landed()
         self._briefs.references = await asyncio.to_thread(self._reference_leads, self._rooted.profile)
         await self._record_versions()
+        return None
 
-    async def _on_this_node(self, taken: TakenUp) -> None:
-        """The earlier run's open branches are stopped, in every record of them, and the integration branch opens
-        again, with its quota."""
+    async def _on_this_node(self, taken: TakenUp) -> SessionOutcome | None:
+        """The earlier run's open branches are stopped, in every record of them; the integration branch opens
+        again, with its quota; and a baseline that another node measured is measured on this one, which takes
+        tests of the integration branch."""
 
         await self._stopper.end_exploration(taken.ended)
         if self._roster.reopen():
             reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {taken.ended.value}")
             await self._blackboard.record_lineage(reopen)
         await self._branches.push_quota()
+        return None if taken.here else await self._baseline_here()
 
-    async def _before_final(self, taken: TakenUp) -> None:
-        """FINAL alone, in a run that enters at it: the quota is FINAL's, and FINAL ends the session for the reason its
-        EXPLORE ended."""
+    async def _before_final(self, taken: TakenUp) -> SessionOutcome | None:
+        """FINAL alone, in a run that enters at it. FINAL reads a candidate's gain over the baseline, so a baseline
+        of another node is measured here first; then the quota is FINAL's, and FINAL ends the session for the reason
+        its EXPLORE ended."""
 
+        failed = None if taken.here else await self._on_this_node(taken)
+        if failed is not None:
+            return failed
         await self._toolbox.set_policy(final_quota(self._settings.caps))
         self._explored = SessionStopReason(str(taken.explored))
+        return None
+
+    async def _baseline_here(self) -> SessionOutcome | None:
+        """Measure the session's baseline again on this node, before anything of this leg is judged
+        (:class:`~hyperloom.scheduling.node_baseline.NodeBaseline`): the earlier leg measured it on another. ``None``
+        once it is this node's; how the leg ends when it could not be measured. Such a leg explored nothing and
+        chose nothing, and its stop reason keeps the session one that ended before FINAL, to be resumed again or
+        finished: its record of where the baseline is names no node, so the next resume measures it again, and so
+        does the ``final-only`` that finishes it.
+
+        FINAL needs this baseline as EXPLORE does, so the session's deadline does not cut its tests, as it does not
+        cut FINAL. Where they leave EXPLORE no time, the run goes on to FINAL, as a resume on the baseline's node with
+        no more time left does. A leg that is told its time starts none of them unless they end inside it: it ends
+        with an error, the baseline and its record as they were (:meth:`_no_headway`).
+
+        A run of FINAL alone goes on without the head's value: FINAL starts the head itself, and refuses it for the
+        same fault, so another candidate can still be chosen."""
+
+        root = (await self._blackboard.baseline()).root_commit
+        longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        takes = longest * await self._node_baseline.rounds(root, self._settings.caps.max_parallel_tests)
+        if self._budget is not None and not self._leg.holds_baseline(takes, self._budget.close_grace_seconds):
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
+        in_final, self._in_final = self._in_final, True
+        logger.info("the baseline was measured on another node: measuring the root and the integration head here")
+        try:
+            await self._node_baseline.measure(root)
+        except NodeBaselineFailed as exc:
+            if self._final_alone and isinstance(exc, HeadNotMeasured):
+                logger.warning("%s: FINAL holds the head to its first record", exc)
+                self._leg.head_not_measured()
+                return None
+            logger.error("the baseline could not be measured on this node: %s", exc)
+            return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
+        self._leg.baseline_measured(await self._held())
+        now = self._clock.now()
+        self._in_final = in_final or self._budget is not None and self._budget.explore_end(now, longest) <= now
+        return None
 
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
         """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels
@@ -295,7 +349,7 @@ class SessionPhases:
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
         if reason in HANDED_OVER_REASONS:
-            return SessionOutcome(reason, None, None, self._no_headway())
+            return SessionOutcome(reason, None, None, await self._no_headway())
         self._explored = reason
         return None
 
@@ -328,7 +382,7 @@ class SessionPhases:
             logger.info("%s", unfinished)
             detail = {"chosen": None, "left": encode(unfinished.left)}
             self._decisions.record(Decision(DecisionKind.FINAL, FINAL_LEFT, detail=detail))
-            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, self._no_headway())
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
@@ -380,14 +434,34 @@ class SessionPhases:
             raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
         return ran[-1]
 
-    def _no_headway(self) -> str:
+    async def _held(self) -> Held:
+        """What a run that takes the session up goes on from: how many of its tests ended, and the dossier pass whose
+        map is still to hand out."""
+
+        records = (await self._blackboard.snapshot()).records
+        return sum(record.measured for record in records), await asyncio.to_thread(self._passes.kept)
+
+    async def _no_headway(self) -> str:
         """Why the session is not handed over though its leg's time is over: the leg had nothing but FINAL to run and
         kept no step of it (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_headway`), or no time to run
-        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`). ``""`` when it is."""
+        anything (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_work`), or not the time to measure the
+        baseline on its node (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_baseline`), or measured it and,
+        its EXPLORE not over, ended nothing besides
+        (:meth:`~hyperloom.scheduling.leg_watch.LegWatch.without_anything_new`). ``""`` when it is."""
 
-        if self._final_alone or self._budget is None:
+        if self._budget is None:
             return self._leg.without_headway(self._window)
-        return self._leg.without_work(self._budget.close_grace_seconds)
+        grace = self._budget.close_grace_seconds
+        if unmeasured := self._leg.without_baseline(grace):
+            return unmeasured
+        if self._final_alone:
+            stuck = self._leg.without_headway(self._window)
+            said = self._window is not None and self._window.again  # that error names the way to keep the node
+            return f"{stuck}, {KEEPS_BASELINE}" if stuck and self._leg.measured_again and not said else stuck
+        if self._leg.measured_again and self._window is None:
+            longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+            return self._leg.without_anything_new(await self._held(), longest, grace)
+        return self._leg.without_work(grace)
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
@@ -398,7 +472,8 @@ class SessionPhases:
             return None
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
         slots = max((await self._toolbox.queue_state()).idle_test_slots, 1)
-        return FinalWindow(self._leg.hand_off - self._budget.close_grace_seconds, self._clock.now, longest, slots)
+        until = self._leg.hand_off - self._budget.close_grace_seconds
+        return FinalWindow(until, self._clock.now, longest, slots, unsettled=self._leg.unsettled)
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

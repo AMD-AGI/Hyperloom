@@ -602,7 +602,9 @@ hand-off time behaves as the sections above say.
   reads `failed`. Start a new session in a leg that has the time for PRELUDE.
   A leg with no time to run anything, or one that has only FINAL to run and is too
   short for a step of it, exits 1 in the
-  same way; its `error` says how many minutes a leg needs. That session is not lost:
+  same way, and so does a leg on another node than the baseline's that is too short to
+  measure the baseline there, or that measured it and ended no other test; its
+  `error` says how many minutes a leg needs. That session is not lost:
   resume it in a leg that long.
 - **The next leg** is the resume of
   [Resume or finish a stopped session](#resume-or-finish-a-stopped-session), with its

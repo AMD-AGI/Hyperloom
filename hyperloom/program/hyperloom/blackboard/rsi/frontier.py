@@ -64,6 +64,7 @@ from hyperloom.contracts.blackboard.vocab import (
     FrontierBasis,
     LineageKind,
 )
+from hyperloom.blackboard.carried import NOW, head_worth
 from hyperloom.blackboard.rsi.archive import (
     SearchTree,
     TreeBranch,
@@ -420,20 +421,24 @@ def score_branch(
 
 def _in_points(snapshot: BlackboardSnapshot, row: BranchProgress, metric: str, of_head: float | None) -> float | None:
     """``of_head``, a gain in percent of ``row``'s head, in points over the baseline, the score's unit; ``None``
-    without it or without the head's or the baseline's value."""
+    without it or without the head's or the baseline's value. The head is read as the session holds it now, worth
+    against that baseline, the session's latest (:func:`~hyperloom.blackboard.carried.head_worth`): a head the
+    latest node measured as it is, and one an earlier node recorded carried."""
 
     anchor = snapshot.baseline.values.get(metric) if snapshot.baseline is not None else None
-    head = row.head_value.get(metric)
+    head = head_worth(snapshot, row, metric, NOW)
     if of_head is None or not anchor or not head:
         return None
     return of_head * head / anchor
 
 
 def _over_head(snapshot: BlackboardSnapshot, row: BranchProgress, metric: str, values: Sequence[float]) -> float | None:
-    """The best of ``values`` over ``row``'s head, in points over the baseline, the score's unit."""
+    """The best of ``values`` over ``row``'s head, in points over the baseline, the score's unit. The head is read
+    as the session holds it now, worth against that baseline, the session's latest; ``values`` are read as they are
+    recorded, which is against it too for a candidate measured in the leg that reads it."""
 
     anchor = snapshot.baseline.values.get(metric) if snapshot.baseline is not None else None
-    head = row.head_value.get(metric)
+    head = head_worth(snapshot, row, metric, NOW)
     if not anchor or not head:
         return None
     return max(((value - head) / anchor * 100.0 for value in values), default=None)

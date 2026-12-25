@@ -646,8 +646,9 @@ times.
   breaks the budget is regressed. The specialists' role names the ceilings and the three refusals.
 - **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
   foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
-  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived for the
-  root.
+  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived, for the
+  root, and for a candidate whose value was recorded on another node than FINAL's those of them that compare its
+  cold start with that value.
 - **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
   report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
   ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
@@ -853,6 +854,15 @@ of its validation that had ended, which `MB-final/` holds.
   a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
   where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
   session over (see [A session across several legs](#a-session-across-several-legs)).
+- **Node:** on another node than the one that measured the baseline, a session on this machine's cards measures its
+  root and its integration head again before anything else, which takes GPU time. A node is known by `NODE_NAME`, or
+  by the hostname when that is not set. A container has a hostname of its own, so a resume in a new container on the
+  same machine counts as another node. To keep the baseline there, give the session's first run and its resume the
+  same `NODE_NAME`, or the containers the same hostname. On any node, the baseline's own included, a resume in another
+  image, on another count of cards or from another base launch is refused (exit 1) and leaves the session as it was. A
+  test of the integration head that dropped requests, or that the gate refuses for anything else but speed, is no
+  value to hold later tests to: that resume ends with exit 1 too, and the next one measures again. A run that has only
+  FINAL left goes on without that value: FINAL starts the head itself, and can choose another candidate.
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
@@ -895,7 +905,9 @@ of its validation that had ended, which `MB-final/` holds.
   [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
-tree that wrote it.
+tree that wrote it. On another node than the one that measured the session's latest baseline, a session on this
+machine's cards measures its root and its integration head again there before FINAL, as a resume there does before
+it explores.
 
 ## A session across several legs
 
@@ -988,9 +1000,9 @@ esac
   the page (`hyperloom review --session DIR show`), decide (`approve` or `reject`, see
   [Review the agent map](multibranch-review-gate.md)), then start the next leg. Approved, that leg opens the
   agents' branches on the map as it now reads; rejected, it ends the session with `review_rejected` (exit 0). A leg
-  that finds the review still pending hands over again at once, so a chain starts no next leg while the reason is
-  `review_awaited` and `review.json` says `pending`. Neither the wait for the decision nor the time between legs
-  counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
+  that finds the review still pending hands over again, on another node after it measured the baseline there and else
+  at once, so a chain starts no next leg while the reason is `review_awaited` and `review.json` says `pending`.
+  Neither the wait for the decision nor the time between legs counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
   that branch waits.
 - **A map made in an earlier leg:** where the dossier pass of an earlier run ended with its map still to hand out, the
   mapping branch runs no pass again. It hands that map out, reads a review of it that was decided since, and records
@@ -1023,6 +1035,11 @@ esac
   the CLOSE grace, no phase runs, and the next leg like it would run none either. It exits 1 and not 75, with
   `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` says how many minutes a leg
   needs. `run --resume` in a longer leg goes on with the session.
+- **A leg on another node needs time for more than the baseline.** Measuring the baseline there takes the root's tests
+  and, once a merge moved the integration head, a test of the head and the retest that may have to confirm it. A leg
+  too short for them starts none. One that measured them and ended no other test of EXPLORE exits 1 as well, and not
+  75: when every leg runs on a node of its own, the next one would do the same. The `error` says how many minutes a
+  leg needs. Legs in new containers on one machine keep the baseline with a fixed `NODE_NAME`.
 - **A leg of FINAL alone must be long enough for one step of it.** A leg that has nothing but FINAL to run, a
   `final-only` or a resume of a session whose EXPLORE had ended, and in which no step that runs a test ended with an
   answer, does not hand over: the next leg of its length would end the same way. The command exits 1, with
@@ -1034,7 +1051,8 @@ esac
   again what the leg before had ended, and that alone is no step forward: such a leg exits 1 too, and the `error` says
   how many minutes a leg needs to hold all of FINAL's tests. Give the legs that time, or keep them on one node. A
   container has a hostname of its own, so legs in new containers on one machine count as legs on different nodes
-  unless each is given the same `NODE_NAME`.
+  unless each is given the same `NODE_NAME`. The same holds on one node while the test of the integration head fails
+  there: each leg then measures the baseline again, and the `error` says so.
 - **`final-only` in a leg** starts no step it cannot end either. With steps left it exits 75, and the next leg's
   `run --resume` ends that FINAL, also where the session had not reached FINAL when it was stopped: it runs no EXPLORE.
 

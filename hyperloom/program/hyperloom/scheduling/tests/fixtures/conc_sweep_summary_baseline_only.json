@@ -39,6 +39,7 @@
         "status": "succeeded",
         "request_id": "t1",
         "error": null,
+        "node": null,
         "output_throughput": 400.0,
         "total_token_throughput": 800.0
       },
@@ -48,6 +49,7 @@
         "status": "succeeded",
         "request_id": "t1",
         "error": null,
+        "node": null,
         "output_throughput": 1600.0,
         "total_token_throughput": 3200.0
       },
@@ -57,6 +59,7 @@
         "status": "succeeded",
         "request_id": "t1",
         "error": null,
+        "node": null,
         "output_throughput": 3200.0,
         "total_token_throughput": 6400.0
       }
