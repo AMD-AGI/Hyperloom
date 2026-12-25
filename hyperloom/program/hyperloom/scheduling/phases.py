@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -30,7 +30,8 @@ from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
-from hyperloom.scheduling import session_flow
+from hyperloom.scheduling import agent_lines, session_flow
+from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
@@ -44,6 +45,7 @@ from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.specialist.model_sessions import SESSION_DIR
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
@@ -58,6 +60,24 @@ NOT_SWEPT = "not run: the session went on with another round"
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: The reason of the decision of a FINAL that chose nothing because its leg had no time for a step.
 FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: a later leg carries it on"
+#: The PRELUDE decision of a session taken up whose component agents go on from what their branches left: the
+#: branch each goes on from, the plan each opens on, and the agents opened as at the session's start.
+WARM_START = "the agents go on from what their last branches left"
+#: The SHARE decision of an EXPLORE that opens no branch for its component agents: each would have less than
+#: ``--agent-share-minutes`` before its cutoff, so its agent would end before its first iteration.
+AGENTS_TOO_LATE = "too little time left for a component agent's branch"
+#: How long after its branch opens an agent first asks how much time it has: its sandbox and its own start come
+#: first. The time an agent's branch opened with EXPLORE would have is reckoned from then; a mapping branch's shares
+#: are held to the floor alone.
+AGENT_START_SECONDS = 180.0
+#: The option that sets the least time a component agent's branch must have.
+SHARE_OPTION = "--agent-share-minutes"
+_TOO_LATE = (
+    "EXPLORE opens no branch for %d component agent(s): each would have %.0f min before its cutoff, under the %g"
+    " one iteration of a component agent needs (%s); the judge's branches have the slots, and the next run that"
+    " takes the session up asks again"
+)
+_MINUTE = 60.0
 
 
 async def _not_swept(out: Path) -> int:
@@ -68,12 +88,27 @@ async def _not_swept(out: Path) -> int:
 
 
 class AgentBranches(NamedTuple):
-    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the component agents a
-    mapping branch maps for (empty for none)."""
+    """The agents EXPLORE opens a branch for at once, each one's share of the directions, the component agents a
+    mapping branch maps for (empty for none), and which of the session's agents each of ``agents`` is, by its
+    index, when the session records it (:mod:`.agent_lines`; empty beside a mapping branch, whose shares are
+    recorded as they are admitted)."""
 
     agents: tuple[str, ...]
     plans: tuple[str, ...]
     map_for: tuple[str, ...] = ()
+    indexes: tuple[int, ...] = ()
+
+
+def _without(opening: AgentBranches, held: Sequence[int]) -> AgentBranches:
+    """``opening`` without its mapping branch and without the agents ``held``, named by their indexes among the
+    session's agents."""
+
+    if not opening.indexes:  # beside a mapping branch: the agents here are none of the component agents
+        return opening._replace(map_for=())
+    plans = opening.plans + ("",) * (len(opening.agents) - len(opening.plans))
+    kept = [place for place, index in enumerate(opening.indexes) if index not in held]
+    agents, shares = tuple(opening.agents[place] for place in kept), tuple(plans[place] for place in kept)
+    return AgentBranches(agents, shares, (), tuple(opening.indexes[place] for place in kept))
 
 
 #: A phase as its entry: the outcome the session ends with, or ``None`` when the phase after it is to run.
@@ -293,16 +328,19 @@ class SessionPhases:
         if self._settings.stop_after_map:
             # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
             return await self._stop_after_map(self._rooted)
+        await asyncio.to_thread(agent_lines.begin_round, self._round_plans / agent_lines.WARM_DIR)
         return await self._mapped(self._rooted)
 
-    async def _mapped(self, prelude: PreludeResult) -> SessionOutcome | None:
-        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session; a
-        review no person has decided, in a leg that does not wait for one, hands the session over: the phase is
-        pending again, and the next leg reads the decision."""
+    async def _mapped(self, prelude: PreludeResult, taken_up: bool = False) -> SessionOutcome | None:
+        """Settle which agents open a branch and on what. In a session ``taken_up`` whose map an earlier run made,
+        the component agents go on from what their branches left when they can (:meth:`_warm_opening`), else every
+        agent opens as at the session's start. A map a person rejected at its review ends the session; a review no
+        person has decided, in a leg that does not wait for one, hands the session over: the phase is pending
+        again, and the next leg reads the decision."""
 
         self._prelude = prelude
         try:
-            self._opening = await self._agent_branches(prelude)
+            self._opening = (await self._warm_opening() if taken_up else None) or await self._fresh_opening(prelude)
         except ReviewRejected as exc:
             logger.info("the agent map was rejected at its review: %s", exc)
             return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
@@ -311,13 +349,114 @@ class SessionPhases:
             return SessionOutcome(SessionStopReason.REVIEW_AWAITED, None, None, "")
         return None
 
+    async def _fresh_opening(self, prelude: PreludeResult) -> AgentBranches:
+        """The agents' branches as the session opens them at its start, each named by the agent it is for, for the
+        record EXPLORE keeps as it opens them (:meth:`_in_time`). With a mapping branch the component agents'
+        branches are its shares, which are recorded as they are admitted, and the agents opened here are none of
+        them."""
+
+        opening = await self._agent_branches(prelude)
+        if self._settings.agents:
+            directory = self._round_plans / agent_lines.WARM_DIR
+            await asyncio.to_thread(agent_lines.begin_map, directory, await self._given_files())
+        if opening.map_for:
+            return opening
+        return opening._replace(indexes=tuple(range(len(opening.agents))))  # every agent, in the session's order
+
+    async def _given_files(self) -> dict[str, str]:
+        """What the user gave the agents for the map round under way: nothing for a further one, which maps anew."""
+
+        settings = self._settings
+        if self._roster.rounds.opened:
+            return {}
+        return await asyncio.to_thread(agent_lines.given_files, settings.agent_directions, settings.agent_dossier)
+
+    async def _in_time(self, opening: AgentBranches) -> AgentBranches:
+        """``opening`` as EXPLORE opens it, now that its end is known. A component agent whose branch would have
+        less than ``--agent-share-minutes`` before its cutoff gets none in this run of EXPLORE, and no mapping
+        branch opens, whose shares would be refused for the same reason: the agent would end before its first
+        iteration and say only that its deadline came. One ``SHARE`` decision says so, the slots are the judge's,
+        and the next run that takes the session up asks again. The agents that do open are recorded, each by the
+        agent it is for, for that run (:mod:`.agent_lines`)."""
+
+        floor = self._settings.agent_share_minutes
+        if floor > 0 and (opening.indexes or opening.map_for):
+            runway, _open_by = await self._share_time(0.0 if opening.map_for else AGENT_START_SECONDS)
+            minutes = runway / _MINUTE
+            component = await self._component_agents() if minutes < floor else {}
+            held = [index for index in opening.indexes if index in component]
+            if held or (component and opening.map_for):
+                held_for = held or sorted(component)
+                detail = {"agents": held_for, "minutes": round(minutes, 1), "floor": floor, "option": SHARE_OPTION}
+                self._decisions.record(Decision(DecisionKind.SHARE, AGENTS_TOO_LATE, INTEGRATION_BRANCH, detail))
+                logger.warning(_TOO_LATE, len(held_for), minutes, floor, SHARE_OPTION)
+                opening = _without(opening, held)
+        await self._note_agents(opening.indexes)
+        return opening
+
+    async def _note_agents(self, opened: Iterable[int]) -> None:
+        """Record that EXPLORE is about to open a branch for each agent of ``opened``: indexes into the session's
+        agents, in their order."""
+
+        before = agent_lines.agents_before(self._roster.entries())
+        directory = self._round_plans / agent_lines.WARM_DIR
+        await asyncio.to_thread(agent_lines.note_agents, directory, before, list(opened))
+
+    async def _warm_opening(self) -> AgentBranches | None:
+        """The agents' branches of a session taken up, when its component agents go on from what their branches
+        left. The session asks its peers with each component agent's line, the branches its work went through, and
+        opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
+        for an agent that maps again); with no branch when its work is done; and as at the session's start when it
+        has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
+        was reviewed when it was made. A map or dossier of the user's that changed is split afresh for all agents,
+        after its review.
+        If a mapping branch handed out its shares but none started, each agent gets its recorded share.
+        Return ``None`` when the session needs a fresh opening."""
+
+        adapted = await self._component_agents()
+        if not adapted or self._warm is None:
+            return None
+        indexes, directory = tuple(sorted(adapted)), self._round_plans / agent_lines.WARM_DIR
+        if not await asyncio.to_thread(agent_lines.same_given, directory, await self._given_files()):
+            return None
+        named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
+        lines = [[self._layout.branch_dir(branch) / SESSION_DIR for branch in line] for line in named]
+        warm = await self._warm(lines, directory)
+        if warm is not None:
+            return await self._open_from(indexes, warm.plans, warm.branches)
+        if await asyncio.to_thread(self._passes.kept) is None and await asyncio.to_thread(
+            agent_lines.handed_out, self._round_plans, len(indexes)
+        ):
+            return await self._open_from(indexes, (None,) * len(indexes), ("",) * len(indexes))
+        return None
+
+    async def _open_from(
+        self, indexes: tuple[int, ...], left: tuple[str | None, ...], branches: tuple[str, ...]
+    ) -> AgentBranches:
+        """Assign each component its remaining plan and bind the new plan paths to the blackboard directions."""
+
+        anew = [index for index, plan, after in zip(indexes, left, branches) if plan is None and not after]
+        start = await self._first_shares() if anew else ()
+        plans = {index: plan for index, plan in zip(indexes, left) if plan is not None}
+        plans.update({index: start[index] for index in anew})
+        agents = self._settings.agents
+        plans.update(dict.fromkeys((index for index in range(len(agents)) if index not in indexes), ""))
+        opened = sorted(plans)
+        detail = {"branches": list(branches), "plans": list(left), "opened_as_at_the_start": anew}
+        self._decisions.record(Decision(DecisionKind.PRELUDE, WARM_START, INTEGRATION_BRANCH, detail))
+        shares = tuple(plans[index] for index in opened)
+        recorded = (await self._blackboard.snapshot()).agent_map
+        if recorded:
+            await self._branches.record_map(await asyncio.to_thread(SharedMap.for_plans, recorded, shares))
+        return AgentBranches(tuple(agents[index] for index in opened), shares, (), tuple(opened))
+
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
         """EXPLORE, up to the end the budget gives it, and no later than one CLOSE grace before the leg's time is
         over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's time ended
         hands the session over; any other leaves why it ended for FINAL."""
 
         if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
-            rejected = await self._mapped(self._rooted)
+            rejected = await self._mapped(self._rooted, taken_up=True)
             if rejected is not None:
                 return rejected
         prelude, opening = self._prelude, self._opening
@@ -326,6 +465,7 @@ class SessionPhases:
         own_end = budget.explore_end(now, prelude.longest_root_test)
         hand_off = self._leg.hand_off - budget.close_grace_seconds
         explore_end = self._explore_end = min(own_end, hand_off)
+        opening = await self._in_time(opening)
         detail = {"hand_off": hand_off} if math.isfinite(hand_off) else {}
         self._phase(session_flow.EXPLORE, explore_end=explore_end, **detail)
         window = ExploreWindow(
@@ -483,9 +623,13 @@ class SessionPhases:
 
 
 __all__ = [
+    "AGENTS_TOO_LATE",
+    "AGENT_START_SECONDS",
     "FINAL_LEFT",
     "NOT_SWEPT",
     "NO_CARDS_LEFT",
+    "SHARE_OPTION",
+    "WARM_START",
     "AgentBranches",
     "SessionPhases",
     "TakenUp",

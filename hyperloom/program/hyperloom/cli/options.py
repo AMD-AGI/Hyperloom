@@ -550,9 +550,10 @@ def _add_agent_minutes_options(run: argparse.ArgumentParser) -> None:
         default=SHARE_MINUTES,
         metavar="MINUTES",
         help=(
-            "The least time to their cutoff the share branches of a split map must still have, after the dossier pass"
-            " and the review, to open: one iteration of a component agent. Below it none opens, and the session says"
-            " why. It is also the least an agent branch whose lease finds no free cards must still have to run to"
+            "The least time to its cutoff a component agent's branch must have to open: one iteration of the agent. It"
+            " is asked as EXPLORE starts, of the agents' own branches, with three minutes counted for an agent's start,"
+            " and of a mapping branch for its shares; and of the share branches of a split map after the dossier pass"
+            " and the review. Below it none opens, and the session says why. It is also the least an agent branch whose lease finds no free cards must still have to run to"
             f" keep waiting for them; 0 always opens them and waits while any time is left (default {SHARE_MINUTES:g})."
         ),
     )

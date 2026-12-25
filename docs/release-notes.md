@@ -235,6 +235,15 @@ it.
   `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried, are no longer read. See
   [Upgrade](reference/upgrade.md#recommended-drop-the-variables-this-release-no-longer-reads).
 
+- **A component agent's branch opens only with the time one iteration needs.** When EXPLORE starts and a component
+  agent would have less than `--agent-share-minutes` (63 by default) before its cutoff, with three minutes counted
+  for its start, no component agent's branch opens in that run of EXPLORE; nor does a mapping branch whose shares
+  would have less than the option asks. One SHARE
+  decision, `too little time left for a component agent's branch`, and a WARNING give the minutes, the floor and
+  the option, the slots go to the session's other branches, and the next run that takes the session up asks again.
+  Before, such a branch opened, held its cards, and its agent ended at once with nothing run. With the option at 0
+  nothing is held.
+
 - **A leg does not wait at a review.** A session that reaches the review of a map given with `--agent-directions` in a
   leg that is told its time asks for the review and hands itself over at once (`stop_reason` `review_awaited`, exit 75,
   `outcome.status` `handed_over`); the next leg takes the decision up, and a leg that finds none hands over again.
@@ -247,6 +256,19 @@ it.
   such a session paused for a person again. A rejection stands too, and the resume ends with `review_rejected`
   again. The same holds for a map the session made and has not handed out: the resume opens its shares on an approved
   one and none on a rejected one.
+
+- **A session taken up again lets each component agent go on from what its last branch left.** Each agent's new
+  branch opens from the integration head on the directions its last branch had not closed, with that branch's
+  dossier; an agent that closed all it was given gets no branch; an agent whose run was given its directions and
+  was cut is given them again; and one that mapped for itself and left none open maps again, from the dossier it
+  wrote. When a branch of theirs left a map or a plan to go on from, or a mapping branch had handed the map out, no
+  mapping branch and no dossier pass run, and nobody reviews again. Editing the given map or its dossier starts a
+  fresh split for all agents, after review when enabled. Each new round also starts fresh and keeps its own branch history.
+  Before, a resume opened the agents
+  from the settings: a mapping branch and a dossier pass again, or the given map split again whole, closed
+  directions included. One PRELUDE decision, `the agents go on from what their last branches left`, names the
+  branches and the plans, and `warm/openings.jsonl` under the session's agent plans records which agent each
+  branch is for.
 
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to

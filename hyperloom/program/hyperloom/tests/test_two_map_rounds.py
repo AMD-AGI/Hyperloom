@@ -9,6 +9,7 @@ up in its second round goes on with that round."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -17,18 +18,24 @@ import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import OpShares
-from hyperloom.scheduling import lifecycle, review
-from hyperloom.scheduling.agent_plans import GENERATED_MAP
+from hyperloom.scheduling import agent_lines, lifecycle, review
+from hyperloom.scheduling.agent_plans import GENERATED_MAP, round_dir
 from hyperloom.scheduling.map_rounds import ROUND_OPENED
 from hyperloom.scheduling.resumption import resumable_run
 from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_REQUESTED
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
+from hyperloom.session.peers import Peers
 from hyperloom.specialist.component_agent import SplitFailed
+from hyperloom.specialist.model_sessions import SESSION_DIR
 from hyperloom.specialist.runtime import SessionFinished
+from hyperloom.specialist.warm_start import WarmStart
+from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_review_stands import _approve_once_pending
+from hyperloom.tests.test_session_in_legs import _handed_over, _leg
 from hyperloom.tests.test_skeleton import (
     SETTINGS,
+    START,
     DossierOutcome,
     DossierStart,
     Stage,
@@ -41,6 +48,7 @@ from hyperloom.tests.test_skeleton import (
     _stage,
     _two_component_agents,
 )
+from hyperloom.tests.test_warm_take_up import Asked
 
 AGENTS = ("/agents/component", "/agents/component")
 #: How long each agent of the first round runs before its run ends of itself, in virtual seconds.
@@ -192,6 +200,49 @@ async def test_a_further_round_runs_a_dossier_pass_of_its_own_though_the_first_o
     asked = review.load(stage.layout.review)
     assert asked is not None and asked["map"] == str(made[1].map) and len(_shares(stage)) == 2
     assert stage.sessions.maps is not None and stage.sessions.maps.dossier() == made[1].dossier
+
+
+async def test_a_session_taken_up_in_its_second_round_goes_on_from_the_branches_of_that_round_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = tmp_path / "directions.json"
+    given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}))
+    left = ("/warm/b05/left.json", "/warm/b06/left.json")
+    warm = Asked(WarmStart(left, (None, None), ("b05", "b06")))
+    monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
+    stage = _session(tmp_path, monkeypatch, rounds=2)
+    stage.settings = replace(stage.settings, agent_directions=str(given))
+    stage.steps = {"b01": stage.steps["b02"], "b02": stage.steps["b02"], "b05": _signalling(stage)["b01"]}
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.judge = ScriptedCompletion([])
+    outcome = await resumed.resume(persisted.ended)
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
+    [(lines, out)] = warm.calls
+    assert lines == [[stage.layout.branch_dir(branch) / SESSION_DIR] for branch in ("b05", "b06")]
+    assert out == round_dir(stage.layout.agent_plans, 1) / agent_lines.WARM_DIR
+    assert not resumed.sessions.mapping and set(left) <= set(resumed.sessions.plans.values())
+
+
+async def test_a_session_whose_first_round_is_done_as_it_is_taken_up_opens_the_second_and_not_the_first_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warm = Asked(WarmStart((None, None), (None, None), ("b02", "b03")))
+    monkeypatch.setattr(test_skeleton, "Peers", functools.partial(Peers, warm_start=warm))
+    stage = _session(tmp_path, monkeypatch, rounds=2)
+    # The first leg has no time for a pass of twenty minutes once the first round has ended.
+    stage.settings = replace(stage.settings, agent_dossier_minutes=20.0, max_hours=2.0)
+    assert _handed_over((await _leg(stage, START + 1500.0))[1])
+    assert len(_shares(stage)) == 2 and not [row for row in _decisions(stage) if row["reason"] == ROUND_OPENED]
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0
+    [opened] = [row for row in _decisions(stage) if row["reason"] == ROUND_OPENED]
+    assert list(resumed.sessions.mapping) == [opened["branch"]], "the second round's mapping branch and no other"
 
 
 async def test_a_session_taken_up_in_its_second_round_maps_for_that_round_and_not_from_the_map_it_was_given(

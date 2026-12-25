@@ -603,6 +603,10 @@ extension does not load, and packaging is pure Python.
   or, for a map the session made, opens no share branch.
   A decision given on a machine that does not read the map and the dossier at the session's paths cannot be held to
   them: until a run has read it, it stands for the files as they are, edited since or not.
+* **Component agents go on from what their last branches left,** with no second mapping when a branch of theirs
+  left a map or a plan to go on from, or when their shares of the session's map were handed out; an agent that
+  closed all it was given gets no branch. Before, the agents were mapped again from the settings, as they still are
+  in a session whose last round was over, which starts a new one.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.
@@ -641,6 +645,16 @@ measured there ends the command with no FINAL and exit 1, and the session can st
 another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
 against the baseline as it is recorded, and a WARNING says so.
 
+### Recommended: give a session with component agents the time one iteration needs
+
+A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before
+its cutoff, with three minutes counted for its start. In a shorter run of EXPLORE no component agent's branch
+opens, and the session says why (a SHARE decision, `too little time left for a component agent's branch`, and a
+WARNING). A mapping branch does not open either where its shares would have less than that option asks. Before,
+the branch opened and the agent ended at once with nothing run, so the outcome of such a session
+is the same and its record is plainer. Give the session, or each leg of it, that time plus its baseline and three
+tests of the workload, or set `--agent-share-minutes 0` to open the branches whatever the time.
+
 ### Optional: give the specialists domain notes with `--reference`
 
 The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
@@ -672,7 +686,8 @@ A session that uses none of these runs as before. Two of them every session on t
   `MB-toolbox/nodes/nodes.json` (a session's other nodes and their proofs),
   `MB-toolbox/baseline-environment.json` (what the baseline was measured on, the node among it; a session on this
   machine's own cards writes it, and a resume and a `final-only` read it) and, under the agent plans, `warm/pass.json`
-  (how the dossier pass of a mapping branch ended). A session an earlier version wrote has none of them, and `run
+  (how the dossier pass of a mapping branch ended) and `warm/openings.jsonl` (which agent each branch is for).
+  A session an earlier version wrote has none of them, and `run
   --resume` and `final-only` refuse such a session as before; see [Required: finish in-flight sessions before
   upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **In reports:** the session's flow record says how many points of the concurrency sweep were left for want of time,
