@@ -30,12 +30,10 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
+from hyperloom.scheduling.made_map import WARM_DIR
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
 
-#: Where a session keeps what its warm starts need, under its agent plans: this record, and the plans a warm start
-#: writes.
-WARM_DIR = "warm"
-#: The record, in that directory: one JSON line an opening.
+#: The record, in the session's :data:`WARM_DIR`, where a warm start writes its plans too: one JSON line an opening.
 OPENINGS = "openings.jsonl"
 _UTF8 = "utf-8"
 _BEFORE, _AGENTS, _BRANCH, _PLACE = "before", "agents", "branch", "place"

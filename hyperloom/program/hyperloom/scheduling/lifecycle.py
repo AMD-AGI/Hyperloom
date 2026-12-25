@@ -108,10 +108,10 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
-from hyperloom.scheduling import session_flow
+from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
-from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
+from hyperloom.scheduling.phases import AGENT_START_SECONDS, AgentBranches, NO_CARDS_LEFT, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -241,7 +241,7 @@ class Session(SessionPhases):
             peers.places or HomeOnly(),
         )
         self._toolbox = peers.toolbox
-        self._dossier_pass = peers.dossier_pass
+        self._dossier_pass, self._warm = peers.dossier_pass, peers.warm_start
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = SessionTests(peers.toolbox, self._clock)
@@ -720,9 +720,11 @@ class Session(SessionPhases):
         plans = await agent_plans(map_for, map_file, work, *given)
         await self._hand_map(map_file, plans)
         answers = []
-        for agent, plan in zip(map_for, plans):
+        for place, (agent, plan) in enumerate(zip(map_for, plans)):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
+            # whose share it is and its plan, for the run that takes the session up (agent_lines)
+            agent_lines.note_share(work / WARM_DIR, admission.branch, place, plan)
         self._passes.note_split()
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
@@ -746,6 +748,16 @@ class Session(SessionPhases):
         """The session's record of how its last dossier pass ended."""
 
         return PassRecord(self._layout.agent_plans / WARM_DIR, self._layout.root)
+
+    async def _first_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the session's directions as its first run split them, for an agent that a run
+        taking the session up opens as at the session's start: the directions the session was given are split
+        again; of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
+
+        settings = self._settings
+        if settings.agent_directions:
+            return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+        return agent_lines.first_shares(self._layout.agent_plans, settings.agents, await self._component_agents())
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -774,15 +786,16 @@ class Session(SessionPhases):
         )
 
     async def _share_time(self) -> tuple[float, float]:
-        """How long a share branch opened now would run before its cutoff, as its agent reckons it by the session's
-        tests so far, and about when that falls under ``--agent-share-minutes``."""
+        """How long an agent's branch opened now would run before its cutoff, as its agent reckons it by the session's
+        tests so far once it has started (:data:`AGENT_START_SECONDS`), and about when that falls under
+        ``--agent-share-minutes``."""
 
         from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 
-        records = (await self._blackboard.snapshot()).records
-        runway = run_seconds(self._explore_end - self._clock.now(), records, CUTOFF_SECONDS)
+        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - AGENT_START_SECONDS
+        runway = run_seconds(ends - self._clock.now(), records, CUTOFF_SECONDS)
         margin = collection_margin(records, CUTOFF_SECONDS)
-        return runway, self._explore_end - margin - self._settings.agent_share_minutes * MINUTE
+        return runway, ends - margin - self._settings.agent_share_minutes * MINUTE
 
     async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
         """The map the first component agent generates from the root's ``shares``, for a person to review before it is
