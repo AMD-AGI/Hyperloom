@@ -41,7 +41,7 @@ session:
 | `nodes` | The names of the places a step may run on, one at least: a flow file that names none is refused. One name is enough for a flow on one machine |
 | `launch` | The line that starts a step on a node. It must include `{command}` and may use `{node}`; see [Where a step runs](#where-a-step-runs) |
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
-| `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is sent SIGTERM and ends with 124 once its command has ended; the next step starts only then |
+| `measure.job_hours` | The time limit for each kind, a positive finite number of hours, as in `{"session": 30}`; 26 for a kind not named. A step past it is sent SIGTERM and ends with 124. On this machine that is once its command has ended, and the next step starts only then; a step a launch line started elsewhere is not reached: see [Where a step runs](#where-a-step-runs) |
 | `handover` | `"stop"` (the default) ends the run with 75 when a step hands itself over; `"again"` relaunches the step in the same run |
 | `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.cli.workflow.kinds` when not named: the four kinds below |
 
@@ -111,7 +111,11 @@ Runs `hyperloom run`.
 
 - **Leaves:** `session_dir`, `status` (the stop reason the session's report gives) and `final` (what FINAL chose).
 - **Exit codes:** the command's: 0 the session ran its course; 1 it failed or was stopped; 2 usage; 3 another
-  process holds it.
+  process holds it; 75 its leg's time (`HYPERLOOM_LEG_UNTIL`) was over and it handed itself over.
+- **A session across several jobs:** where each job of a scheduler runs `hyperloom workflow run FLOW` with its own
+  `HYPERLOOM_LEG_UNTIL`, the session step ends each job with 75 and the next job's `run` carries the session on.
+  Keep the flow's `handover` at `"stop"`, its default: with `"again"` the step is launched again at once, in a leg
+  whose time is already over, and it fails.
 - **`time_exhausted` is the ordinary end:** a session that ran its course under `--max-hours` leaves that stop
   reason as its `status`. A flow goes by the exit code, which is 0 for it.
 
@@ -156,8 +160,11 @@ the step's command and `{node}` for the node's name; `launch_by_node` gives one 
   Leave `{command}` unquoted. With `ssh` or `exec ssh` the planner quotes the script path for both shells.
   A line that ends with an error before the step's script began (no `job.log` in the step's folder) started
   nothing: the step is launched again, three times at most. Once the script began, a line that ends with an error
-  (a connection that dropped) leaves the step where it runs: `run` waits for its `rc` until its bound, as for a
-  step a cut `run` left running.
+  (a connection that dropped) leaves the step where it runs: `run` says so once in its log and waits for its `rc`
+  until its bound, as for a step a cut `run` left running.
+- **A step elsewhere is stopped where it runs.** At a step's time limit `run` sends SIGTERM to its launch line on
+  this machine. That ends the line, such as the `ssh` client, and not the step it started, which `run` then books
+  with 124 while it may still run there. Stop such a step on its node first, or the next step may start beside it.
   The script runs the step by the Python that runs `hyperloom workflow run`, at that Python's path, so the place
   a line reaches needs `bash`, the same installation at the same path, and the flow's `workdir` and every path
   the configs name on storage both places see.

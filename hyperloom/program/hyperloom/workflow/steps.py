@@ -718,8 +718,18 @@ def _without_rc(flow: Flow, job: dict, launch: Launch) -> Looked:
     jdir = flow.planner.job_dir(flow.spec, job)
     age = time.time() - rec["started_s"]
     bound = _bound(flow, job)
-    if code not in (None, 0) and not (jdir / JOB_LOG).exists():
-        return Looked(launch_failed(flow, job, rec, code), rec, None)
+    if code not in (None, 0):
+        if not (jdir / JOB_LOG).exists():
+            return Looked(launch_failed(flow, job, rec, code), rec, None)
+        if "line_ended" not in rec:  # the job began, and may still run where its line took it: said once
+            rec = {**rec, "line_ended": code}
+            write(jdir / STARTED, rec)
+            event(
+                flow,
+                block_of(job["id"]),
+                f"{job['id']}: its launch line ended with {code} after the job began; the job is waited for until "
+                f"its rc is there, {bound} h from its launch at most: write its rc to go on sooner",
+            )
     # A job this look ends itself has no result of its own: `book` then counts nothing of it, and the planner
     # learns nothing from it.
     if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / JOB_LOG).exists():

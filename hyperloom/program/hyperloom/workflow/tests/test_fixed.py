@@ -280,6 +280,8 @@ def test_a_launch_line_that_fails_after_its_step_began_launches_the_step_no_seco
     assert len((tmp_path / "ssh.args").read_text().splitlines()) == 2  # one launch of each step
     assert _booked(spec)["w"] == {"rc": 0, "status": "waited", "out": str(step)}
     assert not (step / steps.TRIES).exists() and not list(step.glob("launch-*.json"))
+    said = [line for line in steps.events(_flow(spec), 0) if "launch line ended with 255 after the job began" in line]
+    assert len(said) == 1 and "write its rc to go on sooner" in said[0]  # once, over the five looks that saw it
 
 
 @pytest.mark.parametrize(
