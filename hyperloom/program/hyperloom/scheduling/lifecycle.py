@@ -640,10 +640,7 @@ class Session(SessionPhases):
         if settings.agents and not settings.review_gate:
             self._decisions.record(Decision(DecisionKind.PRELUDE, REVIEW_SKIPPED, INTEGRATION_BRANCH, {}))
         if not settings.agents or settings.agent_directions:
-            if settings.agent_directions and settings.review_gate and await self._component_agents():
-                dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
-                await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
-            plans = await agent_plans(settings.agents, settings.agent_directions, work)
+            plans = await self._given_shares()
             await self._hand_map(settings.agent_directions, plans)
             return AgentBranches(settings.agents, plans)
         adapted = await self._component_agents()
@@ -749,14 +746,25 @@ class Session(SessionPhases):
 
         return PassRecord(self._layout.agent_plans / WARM_DIR, self._layout.root)
 
+    async def _given_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the user's map, split once a person reviewed it when the review is on. A decision an
+        earlier run read stands while the map is what it was then (:meth:`_ask_review`). ``""`` for each without a
+        map."""
+
+        settings = self._settings
+        if settings.agent_directions and settings.review_gate and await self._component_agents():
+            dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
+            await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
+        return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+
     async def _first_shares(self) -> tuple[str, ...]:
         """Each agent's share of the session's directions as its first run split them, for an agent that a run
         taking the session up opens as at the session's start: the directions the session was given are split
-        again; of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
+        again, reviewed first when they were edited since their review (:meth:`_given_shares`); of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
 
         settings = self._settings
         if settings.agent_directions:
-            return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+            return await self._given_shares()
         return agent_lines.first_shares(self._layout.agent_plans, settings.agents, await self._component_agents())
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:

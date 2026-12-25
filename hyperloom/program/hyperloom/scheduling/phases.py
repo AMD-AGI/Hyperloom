@@ -341,7 +341,8 @@ class SessionPhases:
         opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
         for an agent that maps again); with no branch when its work is done; and as at the session's start when it
         has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
-        was reviewed when it was made. That holds too when no agent's line holds a run with a map or a plan, once a
+        was reviewed when it was made. A given map edited since is the exception, asked about before it is split for
+        an agent opened as at the start. That holds too when no agent's line holds a run with a map or a plan, once a
         mapping branch had handed the map out: each agent then opens on its share of it. ``None`` when the session
         runs no component agent, or none has a run or a share to go on with: every agent then opens as at the
         session's start."""

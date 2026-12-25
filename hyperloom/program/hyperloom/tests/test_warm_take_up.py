@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from hyperloom.scheduling import agent_lines, lifecycle
+from hyperloom.scheduling import agent_lines, lifecycle, review
 from hyperloom.scheduling.phases import WARM_START
+from hyperloom.scheduling.review import REVIEW_APPROVED, REVIEW_AWAITED, REVIEW_REQUESTED
+from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import ScriptedCompletion
 from hyperloom.session.peers import Peers
 from hyperloom.specialist.model_sessions import SESSION_DIR
@@ -281,3 +284,45 @@ async def test_shares_that_were_handed_out_and_left_nothing_are_opened_again_wit
     opened = [branch for branch in _agent_branches(resumed) if branch not in before]
     assert sorted(resumed.sessions.plans[branch] for branch in opened) == sorted(shares.values())
     assert _warm_rows(stage) == [{"branches": ["", ""], "plans": [None, None], "opened_as_at_the_start": [0, 1]}]
+
+
+@pytest.mark.parametrize("edited", [True, False], ids=["edited", "as reviewed"])
+async def test_a_given_map_edited_since_its_review_is_asked_about_before_an_agent_is_opened_anew_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool
+) -> None:
+    # The first agent goes on from b01; the second has nothing to go on from, so the given map is split for it again.
+    warm, split_maps = Asked(WarmStart((LEFT, None), (None, None), ("b01", ""))), []
+    stage, given = _two_agents(tmp_path, monkeypatch, warm, split_maps), tmp_path / "maps" / "d.json"
+    given.parent.mkdir()
+    given.write_text(json.dumps({"directions": [{"id": "m-attn"}, {"id": "m-gemm"}]}), encoding="utf-8")
+    stage.settings = replace(stage.settings, agent_directions=str(given), review_gate=True)
+
+    def approve() -> None:
+        assert review.decide(stage.layout.review, True, "reviewer", "read it", stage.time.now()) == []
+
+    assert (await _leg(stage, FIRST_LEG_END))[1].stop_reason is SessionStopReason.REVIEW_AWAITED
+    approve()
+    assert _handed_over((await _leg(stage, _next_leg_end(stage), taken_up=True))[1])
+    assert _agent_branches(stage) == ["b01", "b02"] and warm.calls == []
+    reviews = [REVIEW_REQUESTED, REVIEW_AWAITED, REVIEW_APPROVED]
+    assert _review_steps(stage) == reviews and split_maps == [str(given)]
+
+    if edited:
+        given.write_text(json.dumps({"directions": [{"id": "m-moe"}]}), encoding="utf-8")
+        _, asked = await _leg(stage, _next_leg_end(stage), taken_up=True)
+
+        assert asked.stop_reason is SessionStopReason.REVIEW_AWAITED
+        assert _agent_branches(stage) == ["b01", "b02"], "no agent opens on a map nobody reviewed"
+        assert split_maps == [str(given)]
+        reviews += [REVIEW_REQUESTED, REVIEW_AWAITED]
+        assert _review_steps(stage) == reviews
+        approve()
+
+    resumed, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.exit_code == 0
+    assert _review_steps(stage) == [*reviews, REVIEW_APPROVED], (
+        "the decision that stands is read, and none is asked for"
+    )
+    opened = [branch for branch in _agent_branches(resumed) if branch not in ("b01", "b02")]
+    assert [resumed.sessions.plans[branch] for branch in opened] == [LEFT, FIRST_PLANS[1]]
