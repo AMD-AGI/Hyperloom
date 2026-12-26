@@ -51,6 +51,10 @@ class TestToFloat:
     def test_rejects_to_default_none(self, value):
         assert to_float(value) is None
 
+    def test_int_beyond_float_range_rejected(self):
+        assert to_float(10**309) is None
+        assert to_float(-(10**309), default=0.0) == 0.0
+
     def test_bool_rejected_even_though_int_subclass(self):
         assert to_float(True) is None
         assert to_float(False) is None

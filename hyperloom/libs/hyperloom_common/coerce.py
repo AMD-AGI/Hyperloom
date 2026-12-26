@@ -18,7 +18,7 @@ def to_float(value: Any, default: _T | None = None) -> float | _T | None:
         return default
     try:
         result = float(str(value).strip() if isinstance(value, str) else value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return result if math.isfinite(result) else default
 
