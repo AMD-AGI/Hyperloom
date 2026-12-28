@@ -86,9 +86,10 @@ def test_graded_axes_publish_the_display_figures():
         assert key in GRADED_AXIS_KEYS
 
 
-def test_an_integer_beyond_float_range_is_skipped_not_raised():
+@pytest.mark.parametrize("key", ["tpot_p50_ms", "request_error_rate", "graded_unserved_requests"])
+def test_an_integer_beyond_float_range_is_skipped_not_raised(key):
     """A JSON integer too large for a float drops that one axis and keeps the rest."""
-    assert graded_axes_of({"ttft_p50_ms": 13, "tpot_p50_ms": 10**309}) == {"ttft_p50_ms": 13.0}
+    assert graded_axes_of({"ttft_p50_ms": 13, key: 10**309}) == {"ttft_p50_ms": 13.0}
 
 
 def test_the_comparability_inputs_are_published_axes():
