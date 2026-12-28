@@ -40,9 +40,13 @@ class Lacking(Exception):
 
 
 def _python(argv: list[str], cwd: Path, site: Path) -> subprocess.CompletedProcess[str]:
-    """Run this interpreter in ``cwd``, importing from ``site``, with the engine's variable unset."""
+    """Run this interpreter in ``cwd``, importing from ``site`` first, with the engine's variable unset.
+
+    What the caller's ``PYTHONPATH`` names stays importable behind ``site``: an interpreter may get its packages
+    that way, and ``lacking`` asks this process, which has them.
+    """
     env = {name: value for name, value in os.environ.items() if name != _ENGINE_ROOT}
-    env["PYTHONPATH"] = str(site)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(site), os.environ.get("PYTHONPATH")]))
     return subprocess.run([sys.executable, *argv], cwd=cwd, env=env, capture_output=True, text=True, check=False)  # nosec B603
 
 

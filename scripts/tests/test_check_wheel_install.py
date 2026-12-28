@@ -76,6 +76,19 @@ def test_a_copy_that_finds_its_own_engine_and_starts_it_passes(
     assert check.engine_errors(_installed(tmp_path / "site", _FINDS), elsewhere) == []
 
 
+def test_the_engine_imports_what_the_caller_s_path_names_behind_the_installed_copy(
+    tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interpreter may get its packages through ``PYTHONPATH``. The check asks its own process for the wheel's
+    requirements, so the engine it starts finds them where that process does; a ``hyperloom`` that path names too
+    is not the copy that is asked."""
+    packages = _installed(tmp_path / "packages", _FINDS_NONE, None)
+    (packages / "a_requirement.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(packages))
+    site = _installed(tmp_path / "site", _FINDS, "import a_requirement\n" + _STARTS)
+    assert check.engine_errors(site, elsewhere) == []
+
+
 def test_a_copy_that_finds_no_engine_fails_with_the_lookup_s_own_words(tmp_path: Path, elsewhere: Path) -> None:
     [error] = check.engine_errors(_installed(tmp_path / "site", _FINDS_NONE), elsewhere)
     assert error == "the installed copy finds no engine: LookupError: the engine is not found: nowhere"
