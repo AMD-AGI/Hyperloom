@@ -103,23 +103,25 @@ class LegWatch:
         self._measuring = now + takes <= self.hand_off - grace_seconds
         return self._measuring
 
-    def head_not_measured(self) -> None:
+    def head_not_measured(self, takes: float) -> None:
         """The baseline's tests are over on this node and gave the integration head no value: what the leg does after
-        them says how it ends, and the next leg measures them again, on this node too."""
+        them says how it ends, and the next leg measures them again, on this node too, in at most ``takes``
+        seconds."""
 
-        self._baseline_over()
+        self._baseline_over(takes)
         self.unsettled = True
 
-    def baseline_measured(self, held: Held) -> None:
+    def baseline_measured(self, held: Held, takes: float) -> None:
         """The baseline is this node's, and the session holds ``held``: the leg has a step forward to show once it
-        holds something else (:meth:`without_anything_new`)."""
+        holds something else (:meth:`without_anything_new`). By what this node measured, another takes at most
+        ``takes`` seconds for it."""
 
-        self._baseline_over()
+        self._baseline_over(takes)
         self._measured_again = (self._clock.now(), held)
 
-    def _baseline_over(self) -> None:
+    def _baseline_over(self, takes: float) -> None:
         if self._baseline is not None:
-            began, takes = self._baseline
+            began, _expected = self._baseline
             self._spared = max(began + takes - self._clock.now(), 0.0)
         self._baseline, self._worked = None, True
 
@@ -214,8 +216,9 @@ class LegWatch:
         left = window.longest_left()
         if left is not None and left[2] > 0:
             name, takes, short = left
+            longer = short + self._spared
             return (
-                f"{said}: {name} takes {_minutes(takes)}, so a leg needs {_minutes(leg + short)} minutes from the start"
+                f"{said}: {name} takes {_minutes(takes)}, so a leg needs {_minutes(leg + longer)} minutes from the start"
                 " of its run: take the session up with run --resume in a leg that has them"
             )
         if left is not None and not window.running:

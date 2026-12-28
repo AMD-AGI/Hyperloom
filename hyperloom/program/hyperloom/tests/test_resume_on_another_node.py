@@ -293,11 +293,16 @@ async def test_a_resume_on_another_node_measures_its_baseline_there_before_it_ex
 
 
 def _slow_on(
-    stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS, headless: bool = False, cold: bool = False
+    stage: Stage,
+    node: str,
+    final_seconds: float = ONE_TEST_SECONDS,
+    headless: bool = False,
+    cold: bool = False,
+    warm_up_seconds: float = ONE_TEST_SECONDS,
 ) -> type[LeasingToolbox]:
     """The stage's toolbox on ``node``, each of whose tests takes :data:`ONE_TEST_SECONDS` of the session's clock, and
     one of FINAL ``final_seconds``; ``headless`` is :func:`_on`'s. On a ``cold`` one the first test finds the
-    compiled-code cache empty and every later one finds it filled."""
+    compiled-code cache empty, takes ``warm_up_seconds`` and fills it for every later one."""
 
     class SlowOnNode(_on(node, headless=headless)):  # type: ignore[misc]
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
@@ -305,9 +310,13 @@ def _slow_on(
             measure, states = self.executor.run, iter(("miss",) if cold else ())
 
             async def run(job: Any) -> Any:
-                await stage.time.sleep(final_seconds if job.request.purpose is Purpose.FINAL else ONE_TEST_SECONDS)
-                met = (JitCacheState("aiter_jit", next(states, "hit")),)
-                return replace(await measure(job), jit_cache=met)
+                state = next(states, "hit")
+                seconds = final_seconds if job.request.purpose is Purpose.FINAL else ONE_TEST_SECONDS
+                seconds = warm_up_seconds if state == "miss" else seconds
+                await stage.time.sleep(seconds)
+                result = await measure(job)
+                met = (JitCacheState("aiter_jit", state),)
+                return replace(result, finished_at=result.started_at + seconds, jit_cache=met)
 
             self.executor.run = run  # type: ignore[method-assign]
 
@@ -383,6 +392,20 @@ async def test_a_leg_on_another_node_too_short_for_the_baseline_starts_none_of_i
     back, _handed_over = await _leg_on(short, FIRST, 900.0)
 
     assert _baseline_tests(short, back) == [], "and its own node goes on with no measurement again"
+
+
+async def test_the_leg_asked_for_holds_the_warm_up_of_a_node_whose_compile_cache_is_empty(tmp_path: Path) -> None:
+    stage, cold = _stage(tmp_path), {"cold": True, "warm_up_seconds": 3 * ONE_TEST_SECONDS}
+    stage.settings, stage.toolbox_type = replace(SETTINGS, max_hours=12.0), _slow_on(stage, FIRST, **cold)
+    stage.steps = _signalling(stage)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    short, outcome = await _leg_on(stage, OTHER, 900.0)
+    said = re.search(r"a leg needs (\d+) minutes", outcome.error)
+    assert said is not None and _baseline_tests(stage, short) == [], outcome.error
+
+    longer, _outcome = await _leg_on(short, OTHER, (int(said[1]) + 5) * 60.0, **cold)
+
+    assert len(_baseline_tests(short, longer)) == BASELINE_TESTS + 1 and _record(stage)["node"] == OTHER
 
 
 async def test_a_leg_that_ends_no_test_but_the_baseline_s_is_not_handed_over_and_a_longer_or_a_settled_one_is(

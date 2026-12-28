@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from hyperloom.blackboard.codec import encode
-from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
+from hyperloom.blackboard.rsi.archive import baseline_seconds, longest_root_test_seconds
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
@@ -236,7 +236,7 @@ class SessionPhases:
 
         root = (await self._blackboard.baseline()).root_commit
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
-        takes = longest * await self._node_baseline.rounds(root)
+        takes = await self._baseline_takes(root)
         if self._budget is not None and not self._leg.holds_baseline(takes, self._budget.close_grace_seconds):
             return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
         in_final, self._in_final = self._in_final, True
@@ -246,14 +246,19 @@ class SessionPhases:
         except NodeBaselineFailed as exc:
             if self._final_alone and isinstance(exc, HeadNotMeasured):
                 logger.warning("%s: FINAL holds the head to its first record", exc)
-                self._leg.head_not_measured()
+                self._leg.head_not_measured(await self._baseline_takes(root))
                 return None
             logger.error("the baseline could not be measured on this node: %s", exc)
             return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
-        self._leg.baseline_measured(await self._held())
+        self._leg.baseline_measured(await self._held(), await self._baseline_takes(root))
         now = self._clock.now()
         self._in_final = in_final or self._budget is not None and self._budget.explore_end(now, longest) <= now
         return None
+
+    async def _baseline_takes(self, root: str) -> float:
+        """How long the baseline of ``root`` takes on another node at most, by the root tests measured so far."""
+
+        return baseline_seconds(await self._blackboard.snapshot(), await self._node_baseline.rounds(root))
 
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
         """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels

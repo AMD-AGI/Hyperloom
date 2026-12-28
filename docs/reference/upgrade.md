@@ -654,7 +654,9 @@ The root's tests run one after another, and PRELUDE counts against `--max-hours`
   The default `--max-hours` of 2 does not hold such a baseline.
 * An InferenceX session measures it three or four times. That takes longer where the cards ran several tests at once,
   and by one test where the compiled-code cache starts empty.
-* A leg on another node than the baseline's needs the time of four root tests (three for AgentX) before it starts any.
+* A leg on another node than the baseline's needs the time of four root tests (three for AgentX) before it starts
+  any, and of two more once a branch merged, for the integration head. The first counts as long as the longest root
+  test the session ran, one that filled the compiled-code cache included.
 
 ### Recommended: give a session with component agents the time one iteration needs
 

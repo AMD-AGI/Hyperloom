@@ -240,13 +240,24 @@ def longest_root_test_seconds(snapshot: BlackboardSnapshot) -> float | None:
 
     baseline = snapshot.baseline
     anchored = set(baseline.request_ids) if baseline is not None else set()
+    return _longest_seconds([record for record in snapshot.records if record.request_id in anchored])
+
+
+def baseline_seconds(snapshot: BlackboardSnapshot, tests: int) -> float:
+    """How long measuring the baseline again in ``tests`` tests one after another takes. The first may have the
+    compiled-code cache to fill: it counts as the longest root test of the session, which the baseline may have left
+    out, and each other one as the longest the baseline is anchored on. ``0.0`` where neither is known."""
+
+    longest = longest_root_test_seconds(snapshot) or 0.0
+    root_tests = [record for record in snapshot.records if record.request.purpose is Purpose.BASELINE]
+    return max(_longest_seconds(root_tests) or 0.0, longest) + (tests - 1) * longest
+
+
+def _longest_seconds(records: Sequence[TestRecord]) -> float | None:
     walls = [
         record.result.finished_at - record.result.started_at
-        for record in snapshot.records
-        if record.request_id in anchored
-        and record.result is not None
-        and record.result.started_at is not None
-        and record.result.finished_at is not None
+        for record in records
+        if record.result is not None and record.result.started_at is not None and record.result.finished_at is not None
     ]
     return max(walls, default=None)
 
@@ -633,6 +644,7 @@ __all__ = [
     "TreeDirection",
     "TreeProbation",
     "archive_session",
+    "baseline_seconds",
     "longest_root_test_seconds",
     "named_archive",
     "session_start",
