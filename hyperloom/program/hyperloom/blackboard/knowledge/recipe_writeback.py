@@ -11,8 +11,9 @@ registry knows. Patch and kernel files are read from the session's blob store by
 experiment repository holds recipes only), or copied out of a checkout when no store is given, and staged under the refs
 ``value`` names; each is checked against its pinned hash, so the KB stores exactly what was measured.
 
-InferenceX sessions compare ``optimized_throughput`` with the champion of their partition. An AgentX session graded on
-P50 interactivity compares its gain over its own baseline (objective ``agentx_keep``) and writes
+The gain is the one FINAL measured beside the root (:class:`BesideRoot`); a recipe whose gain FINAL could not measure so
+is not written (``root_not_measured``). InferenceX sessions compare ``optimized_throughput`` with the champion of their
+partition. An AgentX session graded on P50 interactivity compares its gain (objective ``agentx_keep``) and writes
 ``interactivity_gain_pct`` with both interactivities, and both total throughputs when the gate recorded them. One graded
 on total token throughput writes nothing (``objective_not_partitioned``): the KB partitions by workload, not objective.
 Its provenance says ``outputs_checked: false``: that gate reads speed and the request error rate, so a change to what
@@ -93,13 +94,23 @@ AGENTX_COLUMNS = {
 
 
 @dataclass(frozen=True)
+class BesideRoot:
+    """What FINAL measured of the commit it chose on the session's metric, and of the root beside it: ``None`` where
+    the root gave no value."""
+
+    value: float | None
+    root: float | None
+
+
+@dataclass(frozen=True)
 class FinalRecipe:
     """The commit CLOSE publishes, its recipe, and the session's blob store, which every patch and kernel file the
     recipe names is read from by its pinned sha256.
 
     ``metric`` is the recorded-value metric the session is graded on: output throughput for InferenceX, the
     objective's metric for AgentX (only a key of :data:`AGENTX_COLUMNS` is published). ``base_image_source`` says whether the recipe's base image was named
-    by the session's launcher or is the identity of the software stack it ran on.
+    by the session's launcher or is the identity of the software stack it ran on. ``beside`` is what FINAL measured,
+    ``None`` where the root was its one candidate: the recorded values are published then.
     """
 
     commit_id: str
@@ -107,6 +118,7 @@ class FinalRecipe:
     metric: str
     base_image_source: ImageSource
     blobs: BlobStore
+    beside: BesideRoot | None = None
 
 
 def serving_identity(profile: SessionProfile) -> RecipeIdentity:
@@ -137,10 +149,11 @@ def recipe_identity(profile: SessionProfile) -> tuple[str, RecipeScope]:
 
 
 def _metrics(snapshot: BlackboardSnapshot, final: FinalRecipe, scope: RecipeScope) -> dict[str, float]:
-    """The record's metrics, as the Recipe KB names them for the session's kind of workload: the commit's recorded
-    value and its gain over the baseline that value is read against
+    """The record's metrics, as the Recipe KB names them for the session's kind of workload. The gain is over the root
+    as FINAL measured it beside the commit, and an AgentX record holds the two values it compares. Every other value is
+    the commit's recorded one, or the baseline that one is read against
     (:meth:`~hyperloom.contracts.blackboard.records.BlackboardSnapshot.baseline_of`), the session's own where it has
-    one. In a session that measured its baseline again on another node the value and the baseline it is divided by
+    one; so is the gain where the root was FINAL's one candidate. In a session that measured its baseline again on another node the value and the baseline it is divided by
     are so one node's."""
 
     current = snapshot.value_of(final.commit_id)
@@ -149,11 +162,16 @@ def _metrics(snapshot: BlackboardSnapshot, final: FinalRecipe, scope: RecipeScop
     value, baseline = current.get(final.metric), anchor.get(final.metric)
     if value is None or not baseline:
         raise RecipeError(f"{final.commit_id} and the baseline need a recorded {final.metric} to publish")
-    gain = (value / baseline - 1.0) * 100.0
+    measured, root = value, baseline
+    if final.beside is not None:
+        measured, root = final.beside.value, final.beside.root
+    if not measured or not root:
+        raise RecipeError(f"FINAL measured no {final.metric} of {final.commit_id} beside the root to publish")
+    gain = (measured / root - 1.0) * 100.0
     if scope.identity_scheme != AGENTX:
         return {KB_METRIC: value, GAIN_METRIC: gain}
     columns = AGENTX_COLUMNS[final.metric]
-    metrics = {columns.gain: gain, columns.candidate: value, columns.baseline: baseline}
+    metrics = {columns.gain: gain, columns.candidate: measured, columns.baseline: root}
     total, baseline_total = current.get(TOTAL_TOKEN_THROUGHPUT), anchor.get(TOTAL_TOKEN_THROUGHPUT)
     if total and baseline_total:
         metrics.update({GRADED_TOTAL: total, "baseline_total_throughput": baseline_total})
@@ -284,6 +302,8 @@ def publish_final_recipe(
     agentx = scope.identity_scheme == AGENTX
     if agentx and final.metric not in AGENTX_COLUMNS:
         return RemoteWriteResult(SKIPPED, "objective_not_partitioned", canonical_id, profile.session_id)
+    if final.beside is not None and final.beside.root is None:
+        return RemoteWriteResult(SKIPPED, "root_not_measured", canonical_id, profile.session_id)
     knowledge = knowledge_document(snapshot, profile, final, scope, rule_pack=rule_pack)
     published = knowledge["value"][CONFIG_SECTION]["extra_envs"]
     envs = final.recipe.launch.envs
@@ -310,6 +330,7 @@ __all__ = [
     "AGENTX_OBJECTIVE_SCHEMA",
     "KB_METRIC",
     "OBJECTIVE_SCHEMA",
+    "BesideRoot",
     "FinalRecipe",
     "knowledge_document",
     "publish_final_recipe",

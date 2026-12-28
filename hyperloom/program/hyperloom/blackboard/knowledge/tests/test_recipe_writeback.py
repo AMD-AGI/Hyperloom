@@ -45,6 +45,7 @@ from hyperloom.blackboard.knowledge.recipe_writeback import (
     AGENTX_OBJECTIVE_SCHEMA,
     KB_METRIC,
     OBJECTIVE_SCHEMA,
+    BesideRoot,
     FinalRecipe,
     publish_final_recipe as _publish_final_recipe,
     recipe_identity,
@@ -425,6 +426,22 @@ def test_an_agentx_session_writes_its_interactivity_gain_as_the_main_flow_does(
     assert knowledge["what_worked"][0] == "merge of c1 on c0: +4.10%, merged as i1, outputs not checked"
     warm = knowledge_to_warm_recipe({"knowledge": knowledge, "session_id": "sess-1"})
     assert warm["validated_gain_pct"] == pytest.approx(10.0)
+
+
+def test_an_agentx_record_holds_the_gain_over_the_root_final_measured_beside_the_commit_and_that_pair(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    """Recorded at 11 over a baseline of 10 that was measured low: FINAL read 11.2 beside a root of 10.9."""
+
+    store = FakeRecipeStore()
+    agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
+    beside = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.2, 10.9))
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, beside)
+
+    assert outcome.status == "written" and store.knowledge is not None
+    assert store.promoted == ("sess-1", AGENTX_METRIC, pytest.approx((11.2 / 10.9 - 1) * 100))
+    assert [store.knowledge[key] for key in ("candidate_interactivity", "baseline_interactivity")] == [11.2, 10.9]
 
 
 def test_an_agentx_session_without_total_throughput_carries_interactivity_alone_and_meets_the_champion_on_it(

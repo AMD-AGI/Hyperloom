@@ -327,6 +327,39 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert len(step_lines(report.exports.knowledge_steps())) == len(knowledge)
 
 
+async def test_the_recipe_kb_gets_the_gain_final_measured_beside_the_root(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    """The session recorded the commit at 1041 over a baseline of 1000, 4.1 %; FINAL read 1060 beside a root of 1040."""
+
+    choice = dataclasses.replace(CHOICE, root=root_beside((1040.0, 1040.0), 1000.0, 2.0))
+    store = FakeRecipeStore()
+
+    closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
+        REASON, choice, "", HARD_STOP
+    )
+
+    assert closed.exports is not None and closed.exports.kb_write_back.status == "written"
+    assert store.knowledge is not None and store.promoted is not None and store.promoted[2] == 1041.0
+    assert store.knowledge["validated_e2e_gain"] == pytest.approx((1060 / 1040 - 1) * 100)
+
+
+async def test_a_gain_final_could_not_measure_beside_the_root_is_not_written_to_the_recipe_kb(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    choice = dataclasses.replace(CHOICE, root=root_beside((), 1000.0, 2.0, "cards lost"))
+    store = FakeRecipeStore()
+
+    closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
+        REASON, choice, "", HARD_STOP
+    )
+
+    assert closed.exports is not None
+    written = closed.exports.kb_write_back
+    assert (written.status, written.reason) == ("skipped", "root_not_measured")
+    assert (store.knowledge, store.promoted) == (None, None)
+
+
 async def test_a_later_close_rebuilds_the_breakdown_without_a_skipped_sweep(
     layout: SessionLayout,
     blackboard: LocalBlackboard,
