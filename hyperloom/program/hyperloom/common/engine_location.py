@@ -4,8 +4,8 @@
 """Where the engine is: the folder an engine branch of a session is started from.
 
 The engine is a directory that has every one of :data:`ENGINE_MARKERS`. It is the one ``$HYPERLOOM_ENGINE_ROOT``
-names, else the folder ``hyperloom/campaign`` of a clone of Hyperloom, when there is an engine in it. An installed
-wheel carries no engine: there the variable is the one way.
+names; else the folder ``hyperloom/campaign`` of a clone of Hyperloom, when there is an engine in it; else the folder
+of that path below the one the packages are installed in, where a wheel puts the engine it carries.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 from hyperloom_common.checkout import checkout_of
 
 ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
-#: The folder of a clone the engine is looked for in, from the clone's root.
+#: The folder the engine is looked for in: from a clone's root, and from the folder a wheel's packages are installed in.
 ENGINE_DIR = "hyperloom/campaign"
 #: What makes a directory the engine's, run as a component of a host: its entry point, that mode and the host's
 #: contract. The engine's adapter recognises a checkout by the same files (:func:`is_engine`).
@@ -31,7 +31,8 @@ class EngineNotFound(Exception):
 
 def engine_root() -> Path:
     """The engine's folder; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
-    variable unset, when this package is in no clone that holds the engine in its folder ``hyperloom/campaign``."""
+    variable unset, when the clone this package is in, or else the folder it is installed in, holds no engine in
+    its folder ``hyperloom/campaign``."""
     given = os.environ.get(ENV_ENGINE_ROOT, "").strip()
     if given:
         named = Path(given).expanduser()
@@ -40,13 +41,16 @@ def engine_root() -> Path:
                 f"${ENV_ENGINE_ROOT}={given} is not the engine's checkout, which has {', '.join(ENGINE_MARKERS)}"
             )
         return named.resolve()
-    # The clone is found from this package's own folder, wherever the clone keeps it; an installed copy is in none.
-    clone = checkout_of(Path(__file__).resolve().parents[1])
-    if clone is not None and is_engine(clone / ENGINE_DIR):
-        return clone / ENGINE_DIR
+    # The clone is found from this package's own folder, wherever the clone keeps it; an installed copy is in none,
+    # and a wheel puts the engine at the clone's path from the folder its packages are in.
+    package = Path(__file__).resolve().parents[1]
+    held = (checkout_of(package) or package.parent) / ENGINE_DIR
+    if is_engine(held):
+        return held
     raise EngineNotFound(
         f"the engine is not found: with ${ENV_ENGINE_ROOT} unset it is looked for in the folder {ENGINE_DIR}/ of a "
-        f"clone of Hyperloom, and an installed copy holds none; set ${ENV_ENGINE_ROOT} to a checkout of the engine"
+        f"clone of Hyperloom, or of the folder a wheel is installed in, and {held} holds none; set "
+        f"${ENV_ENGINE_ROOT} to a checkout of the engine"
     )
 
 

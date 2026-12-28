@@ -101,6 +101,29 @@ def test_declared_data_is_looked_for_in_the_folder_that_holds_the_package(tree: 
     ]
 
 
+def test_the_engine_is_in_the_wheel_as_the_checkout_has_it_less_its_tests_and_bytecode(tree: Path) -> None:
+    """The engine is files the build copies, which no declaration names: a wheel that lacks one of them, or holds
+    one the checkout does not, is told by the file. Its tests are what packages.find excludes, wherever they are."""
+    config = _config(["hyperloom/program"], {})
+    config["tool"]["setuptools"]["packages"]["find"]["exclude"] = ["*.tests", "*.tests.*"]
+    carried = ["arbor/__main__.py", "docs/hosts.md", ".claude/skills/dossier/SKILL.md"]
+    left_out = ["arbor/tests/test_loop.py", "arbor/tests/data/session.json", "arbor/__pycache__/loop.cpython-311.pyc"]
+    for name in (*carried, *left_out):
+        path = tree / check._ENGINE_DIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    whole = [check._ENGINE_DIR + name for name in carried]
+
+    assert check._check_engine_is_whole(config, [*whole, "hyperloom/cli/main.py", check._ENGINE_DIR]) == []
+    assert check._check_engine_is_whole(config, whole[:2]) == [
+        f"the wheel lacks 1 of the engine's files, e.g. ['{whole[2]}']"
+    ]
+    [extra] = check._check_engine_is_whole(config, [*whole, *(check._ENGINE_DIR + name for name in left_out[:2])])
+    assert extra.startswith(f"the wheel has 2 entries below {check._ENGINE_DIR} that are not the engine's")
+    [stale] = check._check_engine_is_whole(config, [*whole, check._ENGINE_DIR + "arbor/gone.py"])
+    assert "arbor/gone.py" in stale
+
+
 def test_a_package_in_none_of_the_folders_is_an_error_by_its_name(tree: Path) -> None:
     """A package that moved to a folder the build is not told of ships nothing, and setuptools says nothing: the
     declaration is then an error here, and not a glob that matches no file."""

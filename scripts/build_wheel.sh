@@ -118,13 +118,18 @@ fi
 # The wheel is the only place a mis-declared or re-attached file is visible, so
 # check the artifact rather than trusting the tree to have been clean.
 CHECKER="${REPO_ROOT}/scripts/check_wheel_contents.py"
+# The wheel carries the engine as files; installed into an empty folder, the copy must find it and start it.
+INSTALL_CHECKER="${REPO_ROOT}/scripts/check_wheel_install.py"
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would verify: ${PYTHON} ${CHECKER} <wheel>"
+  log "would verify: ${PYTHON} ${INSTALL_CHECKER} <wheel>"
 else
   "${PYTHON}" -c 'import sys, importlib; importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")' 2>/dev/null \
     || die "wheel verification needs tomllib (python>=3.11) or tomli; run: ${PYTHON} -m pip install tomli"
   log "verifying wheel contents"
   "${PYTHON}" "${CHECKER}" "${WHEEL}" || die "wheel contents check failed for ${WHEEL##*/}"
+  log "verifying that an installed copy finds its engine"
+  "${PYTHON}" "${INSTALL_CHECKER}" "${WHEEL}" || die "installed wheel check failed for ${WHEEL##*/}"
 fi
 
 # --- Publish (opt-in) ---

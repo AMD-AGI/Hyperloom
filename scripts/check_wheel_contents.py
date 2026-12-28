@@ -67,12 +67,17 @@ def _check_no_excluded_packages(cfg: dict, names: list[str]) -> list[str]:
     patterns = _excluded_package_patterns(cfg)
     if not patterns:
         return ["packages.find declares no exclude, so nothing keeps test trees out of the wheel"]
-    leaked = sorted(
-        name for name in names if any(fnmatchcase(".".join(Path(name).parent.parts), pattern) for pattern in patterns)
-    )
+    leaked = sorted(name for name in names if _in_excluded_package(name, patterns))
     if not leaked:
         return []
     return [f"{len(leaked)} entries from excluded packages shipped in the wheel, e.g. {leaked[:5]}"]
+
+
+def _in_excluded_package(name: str, patterns: list[str]) -> bool:
+    """Whether the directory of ``name`` (a wheel entry, or a file by its path from the checkout's root), as a
+    dotted package name, matches one of the exclude ``patterns``."""
+    package = ".".join(Path(name).parent.parts)
+    return any(fnmatchcase(package, pattern) for pattern in patterns)
 
 
 def shipped_by_glob(relative: Path, pattern: str) -> bool:
@@ -190,6 +195,35 @@ def _check_inspector_page_is_self_contained(zf: zipfile.ZipFile, names: list[str
     return errors
 
 
+#: The engine: the folder a session's engine branch is started from. It is no package, so no declaration above
+#: names it; the build copies it into the wheel at the path it has in the checkout (build_backend/engine_in_wheel.py).
+_ENGINE_DIR = "hyperloom/campaign/"
+_BYTECODE = (".pyc", ".pyo")
+
+
+def _check_engine_is_whole(cfg: dict, names: list[str]) -> list[str]:
+    """The wheel carries the engine as the checkout has it: every file of its folder that is neither in a package
+    packages.find excludes (its tests) nor Python's bytecode, and no other entry below that folder. An engine with
+    a file missing fails in a session, long after the build; one with a file too many ships what a stale build
+    tree held."""
+    patterns = _excluded_package_patterns(cfg)
+    expected = {
+        path.relative_to(_REPO_ROOT).as_posix()
+        for path in (_REPO_ROOT / _ENGINE_DIR).rglob("*")
+        if path.is_file() and not path.name.endswith(_BYTECODE)
+    }
+    expected = {name for name in expected if not _in_excluded_package(name, patterns)}
+    shipped = {name for name in names if name.startswith(_ENGINE_DIR) and not name.endswith("/")}
+    errors = []
+    if missing := sorted(expected - shipped):
+        errors.append(f"the wheel lacks {len(missing)} of the engine's files, e.g. {missing[:5]}")
+    if extra := sorted(shipped - expected):
+        errors.append(
+            f"the wheel has {len(extra)} entries below {_ENGINE_DIR} that are not the engine's, e.g. {extra[:5]}"
+        )
+    return errors
+
+
 def _check_license_metadata(zf: zipfile.ZipFile, names: list[str]) -> list[str]:
     metadata_name = next((n for n in names if n.endswith(".dist-info/METADATA")), None)
     if metadata_name is None:
@@ -214,6 +248,7 @@ def main() -> int:
             *_check_data_files_are_present(cfg, names),
             *_check_resource_trees_are_populated(names),
             *_check_inspector_page_is_self_contained(zf, names),
+            *_check_engine_is_whole(cfg, names),
             *_check_license_metadata(zf, names),
         ]
 
@@ -223,7 +258,7 @@ def main() -> int:
             print(f"  - {error}", file=sys.stderr)
         return 1
 
-    print(f"OK {args.wheel.name}: {len(names)} entries, no excluded packages, declared assets all present")
+    print(f"OK {args.wheel.name}: {len(names)} entries, no excluded packages, declared assets and the engine present")
     return 0
 
 

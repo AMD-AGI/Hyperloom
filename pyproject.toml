@@ -181,6 +181,13 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 # ship undeclared or be declared and missing.
 include-package-data = false
 
+# The one thing a wheel carries that is neither a package nor package data: the engine, hyperloom/campaign, which
+# is files a session copies and runs. This build_py copies it into the wheel at that path
+# (build_backend/engine_in_wheel.py), and MANIFEST.in names it for an sdist; scripts/check_wheel_contents.py
+# checks that the wheel has it whole.
+[tool.setuptools.cmdclass]
+build_py = "build_backend.engine_in_wheel.BuildPy"
+
 [tool.setuptools.packages.find]
 where = ["hyperloom/program", "hyperloom/libs", "hyperloom/tools/bench-config-mgr"]
 # Test trees are not part of the distribution: their fixture data is not

@@ -87,6 +87,11 @@ jobs:
       - name: Check wheel contents
         run: python scripts/check_wheel_contents.py "${{ steps.build.outputs.wheel }}"
 
+      - name: Check the installed wheel finds its engine
+        # The contents check reads the archive; this installs it into an empty folder and asks the copy, which is
+        # what `--autonomous-agent engine` does after a plain `pip install`.
+        run: python scripts/check_wheel_install.py "${{ steps.build.outputs.wheel }}"
+
       - name: Advisory notice on setuptools deprecations
         # Advisory only: setuptools adds deprecations over time and this job does
         # not pin an upper bound, so hard-failing here would break on upgrades.
