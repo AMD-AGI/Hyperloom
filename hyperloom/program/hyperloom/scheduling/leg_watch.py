@@ -171,7 +171,8 @@ class LegWatch:
 
     def without_headway(self, window: FinalWindow | None) -> str:
         """The error of a leg that had nothing but FINAL to run, which had ``window`` (``None`` when the leg was over
-        before it), and kept no step of it that no leg had kept before; ``""`` when it kept one.
+        before it), and kept nothing of it that no leg had kept before; ``""`` when it kept a step, or the first two
+        cold starts of a reproduction that needs a third.
 
         The next leg would have the same steps to run, and one as long as this would end as this one did, and so on
         without end. So the session is not handed over: it ends failed, exit 1, its stop reason still the leg's time,

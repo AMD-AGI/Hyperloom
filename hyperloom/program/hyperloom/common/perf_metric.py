@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom_common.coerce import optional_positive_float
+from hyperloom_common.coerce import optional_positive_float, to_float
 
 import argparse
 from math import isfinite
@@ -104,14 +104,14 @@ def parse_intvty_noise_pct() -> float:
 
 
 def _non_negative(value: Any) -> float | None:
-    """Coerce to a float of zero or more, else None.
+    """Coerce to a finite float of zero or more, else None.
 
     Zero is a measured error rate, not a missing one, so ``optional_positive_float`` would read a flawless run as unreported.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    coerced = float(value)
-    return coerced if coerced >= 0 else None
+    coerced = to_float(value)
+    return coerced if coerced is not None and coerced >= 0 else None
 
 
 _AGENTX_EVIDENCE = ("valid_measurement", "diagnostic_only", "workload_identity")

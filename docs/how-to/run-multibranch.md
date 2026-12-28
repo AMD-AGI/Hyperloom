@@ -989,9 +989,11 @@ esac
   ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
   reads the integration head without that merge. FINAL starts no step of its validation that would end later than that
   moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one
-  for each of its concurrencies, the regression set one for every run it has still to make. The steps share the
-  toolbox's queue, so a step starts only when it and every step started before it would have ended by then, on as many
-  tests at once as the toolbox runs. With steps left FINAL has chosen nothing, records which are left, and the session
+  for each of its concurrencies, the regression set one for every run it has still to make. An AgentX reproduction
+  that needs a third test checks the window again before starting it. If it does not fit, FINAL keeps the first two
+  and leaves the third: the next leg on the same node, against the same record, runs that test alone. The steps
+  share the toolbox's queue, so a step starts only when it and every step started before it would have ended by then,
+  on as many tests at once as the toolbox runs. With steps left FINAL has chosen nothing, records which are left, and the session
   is handed over; a step that overruns its price is cut at that moment. CLOSE runs inside the grace, and the process
   exits 75, and nothing of the session runs past the time the leg was told.
 - **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
@@ -1050,9 +1052,10 @@ esac
   cut short before it set a map is not kept, and the next leg runs it again.
 - **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session
   stood: EXPLORE again when the hand-over was in EXPLORE, with new branches from the integration head, FINAL alone when
-  EXPLORE had ended. That FINAL carries the same validation on from the steps that ended, on the same node; on another
-  node the tests are run again. The deadline moves by the time the session was down, as at any resume, so the wait
-  between two legs is not spent: `--extend-hours` is allowed and is only for giving the session more time than
+  EXPLORE had ended. That FINAL carries the same validation on from the steps that ended, on the same node, and runs
+  only the third test of an AgentX reproduction whose first two disagreed; on another node the tests are run again.
+  The deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
+  `--extend-hours` is allowed and is only for giving the session more time than
   `--max-hours` gave it. A session has as many legs as its time takes. The GPU hours EXPLORE has under
   `--max-gpu-hours` keep no leg from taking the session up: where they are spent, FINAL alone needs none, and an
   EXPLORE that goes on ends for them at its first look and FINAL runs. A session that was to stop once its map was made
@@ -1080,7 +1083,8 @@ esac
   leg needs. Legs in new containers on one machine keep the baseline with a fixed `NODE_NAME`.
 - **A leg of FINAL alone must be long enough for one step of it.** A leg that has nothing but FINAL to run, a
   `final-only` or a resume of a session whose EXPLORE had ended, and in which no step that runs a test ended with an
-  answer, does not hand over: the next leg of its length would end the same way. The command exits 1, with
+  answer and no reproduction was left with only its third test to run, does not hand over: the next leg of its
+  length would end the same way. The command exits 1, with
   `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` names the longest step left
   and how many minutes a leg needs for it, counted from the start of the command, or says that a test that ran outlasted
   the leg. Nothing is lost: `run --resume` in a longer leg goes on with FINAL, and the session is archived by the leg

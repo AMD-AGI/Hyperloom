@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What FINAL keeps of a validation it has begun: a record for each step that ended.
+"""What FINAL keeps of a validation it has begun: a record for each step that ended, and for a reproduction whose first
+two cold starts disagreed.
 
 FINAL validates a candidate in three steps (its reproduction, its sweep, every case of the regression set), and
 chooses once every step of every candidate has ended. A FINAL that is cut before it chooses, by a stop or by the end
 of the job it runs in, has measured for nothing unless what ended is kept. :class:`FinalRecords` keeps it: each step
 that ended leaves its result in the session's FINAL directory, and the FINAL that carries on reads it in place of
-running the step again.
+running the step again. A reproduction that needs a third cold start leaves the request id of its first one before
+the third is asked for (:data:`TIEBREAK`), and the FINAL that carries on runs the third alone.
 
 **An attempt** is one FINAL from its first step to its choice, in a directory of its own
 (``checks/<state>-<n>``). A record is read only within the attempt that wrote it:
@@ -21,15 +23,17 @@ running the step again.
 Within an attempt a step's record is read when it still says what the step would measure now:
 
 - **on this node.** FINAL ranks its candidates on one node's measurements, so a reproduction or a sweep recorded on
-  another node is run again here. A regression verdict is kept wherever it ran: a case reproduces or it does not.
+  another node is run again here, and so are the first two cold starts of a reproduction that needs a third. A
+  regression verdict is kept wherever it ran: a case reproduces or it does not.
 - **held to the same value.** A reproduction is judged against its commit's recorded value; where that value has
   been measured again since, the reproduction is too.
 - **over the same cases.** A regression verdict says nothing of a case it did not run. The FINAL that carries on can
   hold one more with no commit made, a case of another session's that runs clean on the root; then every case runs
   again.
 
-Only an answer about the candidate is kept. A sweep the infrastructure failed and a regression set that failed on cases
-without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on runs them again.
+Only an answer about the candidate is kept as a step's result. A sweep the infrastructure failed and a regression set
+that failed on cases without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on
+runs them again.
 
 **A window** (:class:`FinalWindow`) is the time a FINAL has in the leg it runs in. A step that would end past it is
 not started: the next leg's FINAL carries the attempt on and runs it. A FINAL without one starts every step.
@@ -48,6 +52,7 @@ from typing import Any, Generic, NamedTuple, TypeVar
 from hyperloom.blackboard.codec import decode, encode
 from hyperloom.common.session_files import shared_options
 from hyperloom.contracts.blackboard.records import BranchProgress
+from hyperloom.contracts.gate import TIEBREAK_TESTS
 from hyperloom_common.io import atomic_write_json
 
 logger = logging.getLogger(__name__)
@@ -77,6 +82,10 @@ class Step(Generic[T]):
     undecided: Callable[[T], bool] | None = None
 
 
+#: Kept beside the steps for a reproduction whose first two cold starts disagreed: the request id of the first.
+TIEBREAK = Step("reproduction-tiebreak", str)
+
+
 class StepTime(NamedTuple):
     """How long a step takes: ``tests``, the seconds of all its tests, and ``chain``, those of the longest run of them
     that go one after the other however many tests run at once."""
@@ -84,17 +93,24 @@ class StepTime(NamedTuple):
     tests: float
     chain: float
 
+    @classmethod
+    def in_turn(cls, tests: int, test_seconds: float) -> StepTime:
+        """The time of ``tests`` tests of ``test_seconds`` each that go one after the other."""
+
+        return cls(tests * test_seconds, tests * test_seconds)
+
 
 @dataclass
 class FinalWindow:
     """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
     clock, which ``now`` reads. ``test_seconds`` is how long one test of the workload at its primary conc takes,
-    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names the steps that were
-    not started, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
-    was kept: then the next FINAL has less to do. A step an earlier leg had measured on another node is in ``again``
-    instead, with how long it takes, and one this node had kept is in ``read_back``: a next leg on a node of its own
-    measures both once more. ``unsettled`` is whether the next leg measures the baseline again on this node too, and
-    with it what is held to it: a step any leg had ended before is then in ``again``.
+    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names steps with tests that
+    did not fit, by candidate, with how long what is left of each takes, and ``progressed`` is whether a step that ran
+    tests, or the first two cold starts of a reproduction that needs a third, ended and was kept: then the next FINAL
+    has less to do. What an earlier leg had measured on another node is in ``again`` instead, with how long it takes,
+    and what this node had kept is in ``read_back``: a next leg on a node of its own measures both once more.
+    ``unsettled`` is whether the next leg measures the baseline again on this node too, and with it what is held to
+    it: a step any leg had ended before is then in ``again``.
 
     The candidates' steps share the toolbox's queue, so a step is held to when every step started would have ended
     with it, whatever order the queue takes their tests in."""
@@ -130,6 +146,19 @@ class FinalWindow:
         """``step`` of ``label`` has no test left in the queue."""
 
         self._started.pop((label, step), None)
+
+    def starts_tiebreak(self, label: str, new: bool) -> bool:
+        """The first two cold starts of ``label`` ended and disagree: whether the third may start now. ``new`` is
+        whether they were kept and no earlier leg had them, which is progress; one that is left has only the third to
+        run on this node, and all of them on another."""
+
+        self.ended(label, REPRODUCTION)
+        self.progressed = self.progressed or new
+        if self.starts(label, REPRODUCTION, StepTime.in_turn(1, self.test_seconds)):
+            return True
+        if not new:
+            self.again.append(StepTime.in_turn(TIEBREAK_TESTS - 1, self.test_seconds))
+        return False
 
     @property
     def running(self) -> bool:
@@ -169,8 +198,9 @@ class FinalWindow:
 
 
 class FinalUnfinished(Exception):
-    """FINAL did not finish its validation: ``left`` names, by candidate, the steps that would have ended past its
-    window and were not started. What ended is kept, and the FINAL that carries on runs what is left."""
+    """FINAL could not fit every test in its window. ``left`` names the incomplete steps by candidate; completed
+    steps, and the first two cold starts of a reproduction that needs a third, are kept for the FINAL that carries on.
+    """
 
     def __init__(self, left: Mapping[str, Iterable[str]]) -> None:
         steps = "; ".join(f"{label}: {', '.join(names)}" for label, names in left.items())
@@ -258,6 +288,13 @@ class FinalRecords:
         record = {"commit": commit, "step": step.name, "node": self._node, "held_to": encode(held_to)}
         return _write(path, {**record, "result": encode(result)})
 
+    def keep_tiebreak(self, commit: str, first: str, held_to: HeldTo, window: FinalWindow | None) -> bool:
+        """Keep ``first``, the request id of the cold start of ``commit`` that its retest disagreed with; whether it is
+        kept and is none a leg before ``window`` had measured. Blocks."""
+
+        earlier = [self.repeats(step, commit, window) for step in (Step(REPRODUCTION, object), TIEBREAK)]
+        return self.write(TIEBREAK, commit, first, held_to) and not any(earlier)
+
     def end(self, chosen: str | None) -> None:
         """FINAL has chosen ``chosen``, or nothing: the attempt is over, and a later FINAL begins another. Blocks."""
 
@@ -288,6 +325,7 @@ __all__ = [
     "REGRESSION",
     "REPRODUCTION",
     "SWEEP",
+    "TIEBREAK",
     "FinalRecords",
     "FinalUnfinished",
     "FinalWindow",

@@ -190,6 +190,9 @@ head with the highest recorded value. Each is validated as a session measurement
 a cold-start reproduction at the workload's concurrency, held to the accuracy
 gate and compared with the commit's own record; for InferenceX, one sweep test
 over the concurrencies around it; and every case of the session's regression set.
+If the first two AgentX tests disagree on whether all applicable speed guards
+hold, FINAL runs a third and clears the speed refusals when two of the three keep
+every guard. Request completion, power and accuracy are not decided by the vote.
 The candidate that carries the fewest of the root's defects and measures best at
 the operating point is chosen, unless its sweep points fall more than 5% below the
 other's at the same concurrency. A FINAL that chooses nothing names each
@@ -234,7 +237,7 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |
-| `MB-final/` | Each step of FINAL's validation that ended with an answer, by candidate, and what FINAL chose. Made when FINAL has a step to keep; over a session whose FINAL was cut, a `final-only`, or a `run --resume` that goes straight to FINAL, reads the steps back. |
+| `MB-final/` | Each step of FINAL's validation that ended with an answer, by candidate, the first two cold starts of a reproduction that needs a third, and what FINAL chose. Made when FINAL has a step to keep; over a session whose FINAL was cut, a `final-only`, or a `run --resume` that goes straight to FINAL, reads the steps back. |
 | `MB-reports/MB-report.json`, `MB-report.md` | How the session ended (`stop_reason`), the commit FINAL chose, and the exports. |
 | `MB-reports/session_breakdown.json` | The session's tests, branches, lineage, spend and final choice, for dashboards and the RSI. |
 | `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv`, `conc_sweep_curve.png` | The [concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close), which runs unless `--no-enable-conc-sweep` is given: its summary (also carried into `session_breakdown.json`), every point measured and, with matplotlib installed, the curve. |

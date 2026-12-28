@@ -202,7 +202,7 @@ under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-ins
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
 | Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `hyperloom workflow status --planner hyperloom.scheduling.session_flow "$SESSION_DIR/MB-flow/flow.json"` (`--json` for the state; a phase it counts as running has started and not ended, in a session that was killed too) | JSON, per phase |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
-| FINAL's steps that ended       | `$SESSION_DIR/MB-final/checks/<attempt>/<commit>/<step>.json`                    | JSON, snapshot  |
+| FINAL's steps that ended       | `$SESSION_DIR/MB-final/checks/<attempt>/<commit>/<step>.json`; `reproduction-tiebreak.json` there names the first test of an AgentX reproduction that needs a third | JSON, snapshot  |
 | Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |
 | Session breakdown (final)      | `$SESSION_DIR/MB-reports/session_breakdown.json`                                 | JSON, snapshot  |
 | Test output, server logs       | `$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/`                        | text            |
