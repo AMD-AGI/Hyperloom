@@ -504,8 +504,8 @@ the session's baseline:
 * FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the lines above the table
   say what the root measured and carry the warning.
 
-FINAL takes one test of the root longer, and up to three where the baseline is off. In a session that runs in legs,
-each such test is a step of its own, which a leg that has no time for it leaves to the next.
+FINAL takes one test of the root longer, and up to three where the baseline is off or a test of the root fails. In a
+session that runs in legs, each such test is a step of its own, which a leg that has no time for it leaves to the next.
 
 ### Recommended: a declared correctness fix counts on its repro cases alone
 

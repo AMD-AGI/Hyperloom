@@ -62,7 +62,7 @@ from hyperloom.scheduling.final import (
     sweep_curve,
 )
 from hyperloom.scheduling.final_nodes import Anchor
-from hyperloom.scheduling.final_root import COLD_STARTS
+from hyperloom.scheduling.final_root import COLD_STARTS, RootStart
 from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.session.clock import Clock
@@ -353,7 +353,7 @@ class Bench:
 
         records = FinalRecords(self.tmp_path / FINAL_DIR, node)
         records.begin(STATE)
-        records.write(COLD_STARTS[0], self.root, BASELINE_VALUE, None)
+        records.write(COLD_STARTS[0], self.root, RootStart(BASELINE_VALUE), None)
 
     def fail(self, tag: str, fate: Fate, kind: TestKind | None = None) -> None:
         """Every FINAL test of ``tag``'s commit (of ``kind`` when given) ends in ``fate``."""
@@ -1156,3 +1156,26 @@ async def test_a_candidate_that_is_the_root_is_what_the_other_one_s_gain_is_over
     assert choice.root is not None and choice.root.value == of_root.curve[CONC] == pytest.approx(1020.0)
     assert (of_root.gain_pct, of_branch.gain_pct) == (pytest.approx(0.0), pytest.approx((1060 / 1020 - 1) * 100))
     assert [test.kind for test in bench.root_starts().values()].count(TestKind.TEST) == 1, "its reproduction alone"
+    assert "no two tests of the root agree" in choice.root.warning, "one test alone says the baseline is off"
+
+
+@pytest.mark.parametrize(
+    ("fault", "says"), [("extra_failed_requests", "refused by extra_failed_requests"), ("", "accuracy failed")]
+)
+async def test_a_candidate_that_is_the_root_and_that_the_gate_refuses_is_nothing_to_take_a_gain_over(
+    tmp_path: Path, fault: str, says: str
+) -> None:
+    curves: Curves = {}
+    bench = await Bench(tmp_path).build(curves)
+    curves[frozenset()] = {MAIN_POINT: BASELINE_VALUE * 0.8}
+    gate = bench.handle(Role.GATE)
+    if fault:
+        bench.gate = AgentXRefusingGate(gate, bench.toolbox, (fault,))
+    else:
+        bench.gate = RefusingAccuracyGate(gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox)
+    root = (await _root_candidates(bench)).integration
+
+    choice = await bench.selector().select(replace(bench.candidates(), integration=root))
+
+    assert choice.root is not None and choice.root.value is None and says in choice.root.warning
+    assert [check.gain_pct for check in choice.checks] == [None, None]

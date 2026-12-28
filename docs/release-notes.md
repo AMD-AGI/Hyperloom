@@ -159,8 +159,8 @@ it.
   as a gain. FINAL now cold-starts the root in the same queue as its candidates: once when that reads what the
   baseline does, within 2% or the session's bar where that is higher, otherwise until two starts agree, three at
   most. When the baseline is off that value by more, `MB-report.md` and the log carry a warning. The gain over the
-  baseline is still reported, beside it. FINAL takes one root test longer, and up to three where the baseline is off;
-  an AgentX test at the default trace window takes 75 to 90 minutes.
+  baseline is still reported, beside it. FINAL takes one root test longer, and up to three where the baseline is off or
+  a root test fails; an AgentX test at the default trace window takes 75 to 90 minutes.
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is

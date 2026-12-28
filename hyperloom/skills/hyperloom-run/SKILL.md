@@ -705,8 +705,9 @@ When the session ends, report:
 - the `workload:` line the first launch's health check printed, from that launch's
   `run_*.log` (a resume, `final-only` or sweep log has none);
 - `stop_reason`, `error` and whether the stop was clean;
-- the final selection from `MB-report.md`: the chosen commit and its gain over the
-  baseline, or why none was chosen;
+- the final selection from `MB-report.md`: the chosen commit and its gain (`gain %`), which
+  is over the root FINAL measured beside it, with the `Warning:` line above the table when
+  there is one, or why none was chosen;
 - unless the sweep was off, the `status` in `MB-reports/conc_sweep_summary.json`; for
   the points it did not reach, see [Concurrency sweep points left](#concurrency-sweep-points-left).
 

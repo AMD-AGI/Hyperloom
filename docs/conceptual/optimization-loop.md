@@ -198,6 +198,12 @@ the operating point is chosen, unless its sweep points fall more than 5% below t
 other's at the same concurrency. A FINAL that chooses nothing names each
 candidate's reason.
 
+FINAL cold-starts the root beside the candidates as well, and the gain it reports
+is over that value: the baseline was measured hours earlier. One start is enough
+when it reads what the baseline does; otherwise the root is started until two
+starts agree, three times at most. A baseline that is off that value is warned
+about in the report.
+
 ## CLOSE
 
 CLOSE stops everything (no fork is admitted, no test runs, no process the session

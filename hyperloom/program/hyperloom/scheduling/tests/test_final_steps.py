@@ -36,6 +36,7 @@ from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionChec
 from hyperloom.scheduling.tests.test_final import CONC, STATE, Bench, CrashedSweepTests, _row
 from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.requests import SessionTests
+from hyperloom.toolbox.tests.fake_model import Fate
 
 #: The node FINAL began on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
@@ -506,3 +507,26 @@ async def test_the_root_s_cold_start_is_a_step_that_is_left_for_want_of_time_and
 
     assert len(bench.root_starts()) == asked, "the one that ended is read back"
     assert choice.root is not None and choice.root.value == 1000.0
+
+
+async def test_a_root_that_never_measures_is_started_three_times_over_all_legs_and_final_chooses(
+    tmp_path: Path,
+) -> None:
+    """No leg holds three cold starts in a row: the ones that failed in an earlier leg count."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.commits["root"] = bench.root
+    bench.fail("root", Fate.MEASUREMENT)
+    choice, legs = None, 0
+    while choice is None and legs < 8:
+        legs, before = legs + 1, len(bench.root_starts())
+        window = FinalWindow(
+            2.5 * TEST_SECONDS, lambda before=before: (len(bench.root_starts()) - before) * TEST_SECONDS, TEST_SECONDS
+        )
+        try:
+            choice = await _selector(bench).select(_candidates(bench), window)
+        except FinalUnfinished:
+            assert window.progressed, "each leg leaves the next one less to do"
+
+    assert choice is not None and choice.chosen is not None and legs > 1 and len(bench.root_starts()) == 3
+    assert choice.root is not None and choice.root.value is None and "measurement_failed" in choice.root.warning

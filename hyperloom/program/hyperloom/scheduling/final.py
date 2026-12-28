@@ -112,7 +112,15 @@ from hyperloom.scheduling.conc_sweep.rows import (
 )
 from hyperloom.scheduling.explore import integration_row
 from hyperloom.scheduling.final_nodes import Anchor, session_anchor
-from hyperloom.scheduling.final_root import COLD_STARTS, ROOT_LABEL, RootBeside, drift_bar, root_beside, settled
+from hyperloom.scheduling.final_root import (
+    COLD_STARTS,
+    ROOT_LABEL,
+    RootBeside,
+    RootStart,
+    cold_started,
+    drift_bar,
+    root_beside,
+)
 from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
@@ -508,45 +516,34 @@ class FinalSelector:
         return choice
 
     async def _root_starts(self, candidates: FinalCandidates, window: FinalWindow | None) -> RootBeside | None:
-        """The root cold-started beside ``candidates``, until its starts say what it measures
-        (:func:`~hyperloom.scheduling.final_root.settled`); ``None`` where a candidate is the root, and when
-        ``window`` left a start of it."""
+        """The root cold-started beside ``candidates``; ``None`` where a candidate is the root, and when ``window``
+        left a start of it."""
 
         if any(candidate.root for candidate in candidates.each):
             return None
-        baseline, drift = candidates.baseline_value, drift_bar(candidates.bar_pct)
+        baseline = candidates.baseline_value
         root = FinalCandidate(ROOT_LABEL, INTEGRATION_BRANCH, candidates.root_commit, baseline, root=True)
-        values: list[float] = []
-        error = ""
-        for step in COLD_STARTS:
-            try:
-                value = await self._step(step, root, partial(self._root_start, root.commit), window)
-            except NotMeasured as exc:
-                error = str(exc)
-                continue
-            except (TestWithdrawn, RequestRejected) as exc:
-                error = str(exc)
-                break
-            if value is None:
-                return None
-            values.append(value)
-            if settled(values, baseline, drift):
-                break
-        return root_beside(values, baseline, drift, error)
+        run = partial(self._root_start, root.commit)
+        start = partial(self._step, candidate=root, run=run, window=window)
+        return await cold_started(start, baseline, drift_bar(candidates.bar_pct))
 
-    async def _root_start(self, root: str) -> float:
+    async def _root_start(self, root: str) -> RootStart:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, root)
-        return (await self._tests.judged(request, self._gate.reading))[self._metric]
+        try:
+            return RootStart((await self._tests.judged(request, self._gate.reading))[self._metric])
+        except NotMeasured as exc:
+            return RootStart(error=str(exc))
 
     def _root_among(self, checks: Sequence[CandidateCheck], candidates: FinalCandidates) -> RootBeside | None:
-        """The root by its own reproduction, for the candidate beside it; ``None`` where it is the only one."""
+        """The root by its own reproduction, where the gate let that stand, for the candidate beside it; ``None``
+        where it is the only one."""
 
         own = next((check for check in checks if check.candidate.root), None)
         if own is None or len(checks) < 2:
             return None
-        value = own.curve.get(self._workload.conc)
-        values = () if value is None else (value,)
-        return root_beside(values, candidates.baseline_value, drift_bar(candidates.bar_pct), own.error)
+        sound = own.reproduced and own.accuracy_passed
+        values, error = ((own.curve[self._workload.conc],), "") if sound else ((), own.refusal)
+        return root_beside(values, candidates.baseline_value, drift_bar(candidates.bar_pct), error)
 
     def _over_root(self, check: CandidateCheck, root: RootBeside) -> CandidateCheck:
         value = check.curve.get(self._workload.conc)

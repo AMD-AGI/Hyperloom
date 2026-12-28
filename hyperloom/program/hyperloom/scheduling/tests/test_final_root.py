@@ -49,6 +49,14 @@ def test_a_baseline_off_the_root_is_warned_about_with_which_way_the_gains_are_of
     assert says in root.warning and root.warning.endswith(so)
 
 
+@pytest.mark.parametrize("values", [(1050.0,), (900.0, 1100.0)])
+def test_a_value_no_two_tests_agree_on_says_so_and_why_there_was_no_other(values: tuple[float, ...]) -> None:
+    root = root_beside(values, 1000.0, DRIFT_PCT, "the cards were lost")
+
+    assert root.value is not None
+    assert root.warning.endswith(f"no two tests of the root agree on {root.value:.2f} (the cards were lost)")
+
+
 def test_a_root_that_was_not_measured_says_why() -> None:
     root = root_beside((), 1000.0, DRIFT_PCT, "the cards were lost")
 

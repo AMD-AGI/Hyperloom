@@ -776,10 +776,14 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
         (
             (1100.0, 1100.0),
             [
-                "Gains are over the root measured beside the candidates: 1100.00 (2 tests); the session's baseline is "
-                "1000.00 (-9.1%).",
-                "Warning: the session's baseline (1000.00) is 9.1% below the root as it was measured beside the "
-                "candidates (1100.00): every gain recorded over that baseline before FINAL is too high",
+                (
+                    "Gains are over the root measured beside the candidates: 1100.00 (2 tests); the session's baseline is "
+                    "1000.00 (-9.1%)."
+                ),
+                (
+                    "Warning: the session's baseline (1000.00) is 9.1% below the root as it was measured beside the "
+                    "candidates (1100.00): every gain recorded over that baseline before FINAL is too high"
+                ),
             ],
         ),
         (
