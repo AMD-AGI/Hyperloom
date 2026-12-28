@@ -29,6 +29,7 @@ from hyperloom.session.clock import Clock
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.exports import CloseExports, SessionExports, step_lines
 from hyperloom.scheduling.final import FinalChoice
+from hyperloom.scheduling.final_root import RootBeside
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import live_processes
@@ -156,20 +157,33 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
     chosen = final.chosen
     head = f"Chosen: {chosen.label} `{chosen.commit}` on {chosen.branch}" if chosen else "Chosen: none"
     header = (
-        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain over baseline % "
+        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain % | gain over baseline % "
         "| reproduced | vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
-    lines = [head, f"Reason: {final.reason}", "", header, "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = [head, f"Reason: {final.reason}", *_root_lines(final.root), "", header, "|---" * 13 + "|"]
     for check in final.checks:
         candidate = check.candidate
         degraded = ", ".join(str(conc) for conc in check.degraded_concs)
         value = check.curve.get(final.primary_conc)
         lines.append(
             f"| {candidate.label} | `{candidate.commit}` | {check.eligible} | {_value(value)} | {_pct(check.gain_pct)} "
-            f"| {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
+            f"| {_pct(check.baseline_gain_pct)} | {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
             f"| {', '.join(check.waived)} | {check.regression_cases} | {degraded} | {check.error} |"
         )
     return lines
+
+
+def _root_lines(root: RootBeside | None) -> list[str]:
+    """What the gains are over: the root as FINAL measured it beside the candidates, and the session's baseline."""
+
+    if root is None:
+        return ["Gains are over the session's baseline: the root is the one candidate."]
+    lines = [f"Warning: {root.warning}"] if root.warning else []
+    if root.value is None:
+        return lines
+    tests = f"{len(root.values)} test{'s' if len(root.values) > 1 else ''}"
+    said = f"Gains are over the root measured beside the candidates: {root.value:.2f} ({tests})"
+    return [f"{said}; the session's baseline is {root.baseline:.2f} ({_pct(root.baseline_off_pct)}%).", *lines]
 
 
 def _pct(value: float | None) -> str:

@@ -770,7 +770,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert breakdown["close"]["final"]["commit_id"] == head
     assert breakdown["close"]["selection"]["chosen"]["commit"] == head
     check = outcome.final.chosen_check
-    assert check is not None
+    assert check is not None and outcome.final.root is not None
     assert breakdown["outcome"] == {
         "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
         "status": "completed",
@@ -783,6 +783,8 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
             "output_throughput": check.curve[outcome.final.primary_conc],
             "perf": dict.fromkeys(GRADED_AXIS_KEYS),
             "gain_pct": check.gain_pct,
+            "root_value": outcome.final.root.value,
+            "baseline_gain_pct": check.baseline_gain_pct,
             "graded_on": GRADED_OUTPUT,
         },
     }
@@ -870,10 +872,12 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
         "output_throughput": None,
         "perf": {**dict.fromkeys(GRADED_AXIS_KEYS), GRADED_INTVTY_P50: check.curve[outcome.final.primary_conc]},
         "gain_pct": check.gain_pct,
+        "root_value": baseline.values[GRADED_INTVTY_P50],
+        "baseline_gain_pct": check.baseline_gain_pct,
         "graded_on": GRADED_INTVTY_P50,
     }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
-    assert sorted(request.parent_commit for request in final) == sorted((head, c2))
+    assert sorted(request.parent_commit for request in final) == sorted((head, c2, await stage.root()))
     assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
@@ -1126,7 +1130,8 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     ending = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
     unmeasured = {"output_throughput": None, "perf": dict.fromkeys(GRADED_AXIS_KEYS)}
     assert (ending["status"], ending["stage_reached"], ending["baseline"]) == ("failed", "prelude", unmeasured)
-    assert ending["final"] == {**unmeasured, "gain_pct": None, "graded_on": None}
+    ungained = dict.fromkeys(("gain_pct", "root_value", "baseline_gain_pct", "graded_on"))
+    assert ending["final"] == {**unmeasured, **ungained}
 
 
 async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_measures_the_root_through_the_toolbox(

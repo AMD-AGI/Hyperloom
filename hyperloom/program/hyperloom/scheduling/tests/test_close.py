@@ -74,6 +74,7 @@ from hyperloom.scheduling.exports import (
     step_lines,
 )
 from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
+from hyperloom.scheduling.final_root import root_beside
 from hyperloom.scheduling.integrator import (
     ADOPTING_LEAD,
     SUPERSEDED,
@@ -111,7 +112,13 @@ LONG_AGO = 1_700_000_000.0
 AGENT_ARGV = ("claude", "-p")
 #: FINAL's check of the integration head: it reproduced 1060 at the primary conc, 6% over the root's 1000.
 CHECK = CandidateCheck(
-    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0), {64: 1060.0}, True, True, True, gain_pct=6.0
+    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0),
+    {64: 1060.0},
+    True,
+    True,
+    True,
+    gain_pct=6.0,
+    baseline_gain_pct=9.0,
 )
 CHOICE = FinalChoice(CHECK.candidate, (CHECK,), "the higher value", METRIC, 64)
 LEFTOVER = ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope")
@@ -310,8 +317,8 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     )
     assert "Chosen: integration `i1`" in markdown
     header = (
-        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain over baseline % | reproduced | vs its record % "
-        "| refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
+        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain % | gain over baseline % | reproduced "
+        "| vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown
@@ -435,6 +442,7 @@ async def test_close_exports_a_completed_ending_with_the_gain_final_reproduced_f
     ending = (outcome["stop_reason"], outcome["status"], outcome["stage_reached"])
     assert ending == ("time_exhausted", "completed", "final")
     assert (outcome["final"]["gain_pct"], outcome["final"]["graded_on"]) == (6.0, METRIC)
+    assert (outcome["final"]["root_value"], outcome["final"]["baseline_gain_pct"]) == (None, 9.0)
     metadata = breakdown["metadata"]
     times = (metadata["session"]["created_at_utc"], metadata["session"]["ended_at_utc"])
     assert times == ("2027-01-15T08:00:00Z", "2027-01-15T08:30:00Z")
@@ -724,6 +732,7 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
             True,
             regression_cases=2,
             gain_pct=4.9,
+            baseline_gain_pct=8.0,
             reproduction_pct=-0.5,
             waived=("p90_regressed",),
         ),
@@ -734,6 +743,7 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
             False,
             True,
             gain_pct=-1.2,
+            baseline_gain_pct=1.7,
             reproduction_pct=-6.4,
             refused_by=("below_reproduction_tolerance", "extra_failed_requests"),
         ),
@@ -744,12 +754,55 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()
 
-    assert "| integration | `i1` | True | 1041.00 | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
+    assert "| integration | `i1` | True | 1041.00 | +4.9 | +8.0 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
     assert (
-        "| best branch | `c7` | False | 1030.00 | -1.2 | False | -6.4 | below_reproduction_tolerance, "
+        "| best branch | `c7` | False | 1030.00 | -1.2 | +1.7 | False | -6.4 | below_reproduction_tolerance, "
         "extra_failed_requests |  | 0 |  |  |" in lines
     )
-    assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+    assert "| other | `c8` | False |  |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+
+
+@pytest.mark.parametrize(
+    ("values", "says"),
+    [
+        (None, ["Gains are over the session's baseline: the root is the one candidate."]),
+        (
+            (1000.0,),
+            [
+                "Gains are over the root measured beside the candidates: 1000.00 (1 test); the session's baseline is "
+                "1000.00 (+0.0%)."
+            ],
+        ),
+        (
+            (1100.0, 1100.0),
+            [
+                "Gains are over the root measured beside the candidates: 1100.00 (2 tests); the session's baseline is "
+                "1000.00 (-9.1%).",
+                "Warning: the session's baseline (1000.00) is 9.1% below the root as it was measured beside the "
+                "candidates (1100.00): every gain recorded over that baseline before FINAL is too high",
+            ],
+        ),
+        (
+            (),
+            [
+                "Warning: the root was not measured beside the candidates (cards lost), so no gain over it is reported: "
+                "the one over the session's baseline is not checked"
+            ],
+        ),
+    ],
+    ids=["the-root-alone", "agrees", "off", "not-measured"],
+)
+def test_the_report_says_what_its_gains_are_over_and_warns_when_the_baseline_is_off(
+    values: tuple[float, ...] | None, says: list[str]
+) -> None:
+    root = None if values is None else root_beside(values, 1000.0, 2.0, "cards lost")
+    final = dataclasses.replace(CHOICE, root=root)
+    report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
+
+    lines = report_markdown(report, "s", ISOLATION).splitlines()
+
+    at = lines.index(f"Reason: {final.reason}") + 1
+    assert lines[at : lines.index("", at)] == says
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

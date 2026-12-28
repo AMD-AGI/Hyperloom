@@ -489,6 +489,24 @@ against. Both are null unless the session's baseline was measured more than once
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
 unknown keys must accept both.
 
+### Required: a reader of a session's final gain reads it over the root measured in FINAL
+
+FINAL measures the root again beside its candidates, and the gain it reports is over that value and no longer over
+the session's baseline:
+
+* `gain_pct` of `outcome.final` in `MB-reports/session_breakdown.json`, and of `final.checks[]` in `MB-report.json`,
+  is that gain. The gain over the baseline, which `gain_pct` was, is in the new `baseline_gain_pct` beside it. When
+  the root could not be measured in FINAL, `gain_pct` is null. When the root is FINAL's only candidate, it is over
+  the baseline, as before.
+* `outcome.final` gains `root_value`, what the root measured there, and `final` of `MB-report.json` gains `root`: the
+  baseline, each cold start of the root, their median, how far the baseline is off it, and the warning where that is
+  too far. A reader that refuses unknown keys must accept these.
+* FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the lines above the table
+  say what the root measured and carry the warning.
+
+FINAL takes one test of the root longer, and up to three where the baseline is off. In a session that runs in legs,
+each such test is a step of its own, which a leg that has no time for it leaves to the next.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's

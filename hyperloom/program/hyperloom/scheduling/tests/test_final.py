@@ -62,6 +62,7 @@ from hyperloom.scheduling.final import (
     sweep_curve,
 )
 from hyperloom.scheduling.final_nodes import Anchor
+from hyperloom.scheduling.final_root import COLD_STARTS
 from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.session.clock import Clock
@@ -253,6 +254,9 @@ class AgentXRefusingGate(GateService):
         recorded = {METRIC: BASELINE_VALUE * 0.98}
         return Judgement(Verdict.REGRESSED, -2.0, 1.0, (request_id,), recorded, AccuracyVerdict.PASSED, self.refused_by)
 
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        return {METRIC: BASELINE_VALUE}
+
     async def accuracy_passes(self, request_id: str) -> bool:
         return True
 
@@ -263,8 +267,13 @@ class InteractivityGate(GateService):
 
     async def compare(self, request_id: str) -> Judgement:
         judgement = await super().compare(request_id)
-        recorded = {**judgement.recorded_value, GRADED_INTVTY_P50: judgement.recorded_value[METRIC]}
-        return replace(judgement, recorded_value=recorded)
+        return replace(judgement, recorded_value=self._graded(judgement.recorded_value))
+
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        return self._graded(await super().reading(request_id))
+
+    def _graded(self, recorded: Mapping[str, float]) -> dict[str, float]:
+        return {**recorded, GRADED_INTVTY_P50: recorded[METRIC]}
 
 
 class Bench:
@@ -325,7 +334,7 @@ class Bench:
     def candidates(self, both: bool = True) -> FinalCandidates:
         integration = replace(INTEGRATION, commit=self.commits["i1"])
         return FinalCandidates(
-            integration, replace(BRANCH, commit=self.commits["c7"]) if both else None, BASELINE_VALUE, STATE
+            integration, replace(BRANCH, commit=self.commits["c7"]) if both else None, BASELINE_VALUE, STATE, self.root
         )
 
     async def baseline(self) -> BaselineRecord:
@@ -339,6 +348,13 @@ class Bench:
         checks = SessionChecks(self.tests, self.gate, self.regression)
         return FinalSelector(checks, workload, FinalRecords(self.tmp_path / FINAL_DIR, node))
 
+    def keep_root(self, node: str | None = None) -> None:
+        """The root's cold start ended in an earlier leg on ``node``: what the window holds is the candidates'."""
+
+        records = FinalRecords(self.tmp_path / FINAL_DIR, node)
+        records.begin(STATE)
+        records.write(COLD_STARTS[0], self.root, BASELINE_VALUE, None)
+
     def fail(self, tag: str, fate: Fate, kind: TestKind | None = None) -> None:
         """Every FINAL test of ``tag``'s commit (of ``kind`` when given) ends in ``fate``."""
 
@@ -351,7 +367,15 @@ class Bench:
         self.toolbox.script(matches, [fate] * 4)
 
     def final_tests(self) -> dict[str, TestRequest]:
-        return {rid: test for rid, test in self.toolbox.requests.items() if test.purpose is Purpose.FINAL}
+        """FINAL's tests of the commits the session made; :meth:`root_starts` has those of the root."""
+
+        return {rid: test for rid, test in self._asked() if test.parent_commit != self.root}
+
+    def root_starts(self) -> dict[str, TestRequest]:
+        return {rid: test for rid, test in self._asked() if test.parent_commit == self.root}
+
+    def _asked(self) -> list[tuple[str, TestRequest]]:
+        return [(rid, test) for rid, test in self.toolbox.requests.items() if test.purpose is Purpose.FINAL]
 
 
 async def test_each_candidate_is_swept_and_reproduced_with_accuracy_as_a_session_measurement(
@@ -675,10 +699,12 @@ AGENTX_RECORD = {
 @dataclass(frozen=True)
 class ColdStartRule(AgentXRule):
     """The AgentX rule on cold starts that gain 3% on P50 interactivity and differ from the record by what ``starts``
-    gives, one entry per test in the order the gate reads them; the comparison is the real one. The bench's toolbox
+    gives, one entry per test in the order the gate reads them; a test of ``root`` reads what the bench's
+    baseline does and is none of them; the comparison is the real one. The bench's toolbox
     accepts every test of an InferenceX campaign with its eval round, which ``accuracy_round`` says here too."""
 
     accuracy_round = True
+    root: str = ""
     starts: tuple[dict[str, float], ...] = ()
     seen: list[str] = field(default_factory=list)
 
@@ -691,9 +717,19 @@ class ColdStartRule(AgentXRule):
         return await super().retest(first, record, AGENTX_RECORD, {})
 
     def _reading(self, record: TestRecord) -> dict[str, float]:
+        if record.request.parent_commit == self.root:
+            return {**AGENTX_RECORD, GRADED_INTVTY_P50: BASELINE_VALUE}
         if record.request_id not in self.seen:
             self.seen.append(record.request_id)
         return {**AGENTX_RECORD, GRADED_INTVTY_P50: 103.0, **self.starts[self.seen.index(record.request_id)]}
+
+
+def _cold_starts(bench: Bench, *starts: dict[str, float]) -> ColdStartRule:
+    """The bench's gate on the AgentX rule, whose cold starts read ``starts``."""
+
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, root=bench.root, starts=starts)
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    return rule
 
 
 P90_LOW, P90_HELD = {GRADED_INTVTY: 90.0}, {GRADED_INTVTY: 97.0}
@@ -731,8 +767,7 @@ async def test_a_guard_one_of_two_cold_starts_broke_is_settled_by_a_third(
     tmp_path: Path, starts: tuple[dict[str, float], ...], reproduced: bool, refused_by: tuple[str, ...]
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=starts)
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    rule = _cold_starts(bench, *starts)
 
     choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False))
 
@@ -749,8 +784,7 @@ async def test_a_guard_one_of_two_cold_starts_broke_is_settled_by_a_third(
 
 async def test_a_final_begun_again_reads_the_third_cold_start_it_asked_for(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_HELD)
     guards = frozenset({"p90_regressed"})
     request = integration_test_request(TestKind.TEST, Purpose.FINAL, bench.commits["i1"])
     first = await bench.tests.submit(request)
@@ -761,14 +795,6 @@ async def test_a_final_begun_again_reads_the_third_cold_start_it_asked_for(tmp_p
     assert judgement.request_ids == tuple(rule.seen) and len(rule.seen) == 3
     assert judgement.recorded_value[GRADED_INTVTY] == pytest.approx((90.0 + 97.0 + 97.0) / 3)
     assert judgement.gain_pct == pytest.approx(3.0)
-
-
-def _cold_starts(bench: Bench, *starts: dict[str, float]) -> ColdStartRule:
-    """The bench's gate on the AgentX rule, whose cold starts read ``starts``."""
-
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=starts)
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
-    return rule
 
 
 def _leg_of(rule: ColdStartRule, tests: float) -> FinalWindow:
@@ -787,6 +813,7 @@ async def test_a_leg_too_short_for_the_third_cold_start_leaves_that_test_alone_t
     candidates, agentx = bench.candidates(both=False), replace(WORKLOAD, inferencex=None)
     left = {"integration": (REPRODUCTION,)}
 
+    bench.keep_root()
     first = _leg_of(rule, 2.5)
     with pytest.raises(FinalUnfinished) as unfinished:
         await bench.selector(agentx).select(candidates, first)
@@ -798,7 +825,7 @@ async def test_a_leg_too_short_for_the_third_cold_start_leaves_that_test_alone_t
     with pytest.raises(FinalUnfinished) as unfinished:
         await bench.selector(agentx).select(candidates, shorter)
     assert unfinished.value.left == left and len(rule.seen) == 2 and not shorter.progressed
-    assert shorter.on_another_node()[0] == 300.0, "a leg on another node runs all three"
+    assert shorter.on_another_node()[0] == 400.0, "a leg on another node runs all three, and the root"
 
     last = _leg_of(rule, 1.0)
     choice = await bench.selector(agentx).select(candidates, last)
@@ -815,13 +842,15 @@ async def test_two_candidates_that_both_need_a_third_cold_start_end_in_legs_of_o
         """The first cold start of each commit breaks the P90 guard, and every later one keeps it."""
 
         def _reading(self, record: TestRecord) -> dict[str, float]:
+            if record.request.parent_commit == self.root:
+                return {**AGENTX_RECORD, GRADED_INTVTY_P50: BASELINE_VALUE}
             first = record.request.retest_of is None
             if record.request_id not in self.seen:
                 self.seen.append(record.request_id)
                 lows[record.request.parent_commit] += first
             return {**AGENTX_RECORD, GRADED_INTVTY_P50: 103.0, **(P90_LOW if first else P90_HELD)}
 
-    rule = LowFirst(AgentXObjective.P50_INTERACTIVITY)
+    rule = LowFirst(AgentXObjective.P50_INTERACTIVITY, root=bench.root)
     bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
     selector = bench.selector(replace(WORKLOAD, inferencex=None))
     seconds = 100.0
@@ -830,6 +859,7 @@ async def test_two_candidates_that_both_need_a_third_cold_start_end_in_legs_of_o
         before = len(rule.seen)
         return FinalWindow(START + 4.5 * seconds, lambda: START + (len(rule.seen) - before) * seconds, seconds)
 
+    bench.keep_root()
     window = leg()
     with pytest.raises(FinalUnfinished):
         await selector.select(bench.candidates(), window)
@@ -853,6 +883,7 @@ async def test_legs_on_two_nodes_in_turn_that_each_defer_the_third_cold_start_do
     clock = Clock(now=lambda: START + (len(rule.seen) - begun[0]) * priced)
 
     async def leg(node: str, tests: float) -> str:
+        bench.keep_root(node)
         begun[0] = len(rule.seen)
         until = START + tests * priced
         watch, window = LegWatch(SessionLayout(tmp_path), clock, until + grace), FinalWindow(until, clock.now, priced)
@@ -864,9 +895,9 @@ async def test_legs_on_two_nodes_in_turn_that_each_defer_the_third_cold_start_do
     said = await leg("node-b", 2.5)
 
     assert "measured again what a leg on another node had" in said
-    assert f"so a leg needs {round((3 * priced + grace) / 60)} minutes" in said
+    assert f"so a leg needs {round((4 * priced + grace) / 60)} minutes" in said
     begun[0] = len(rule.seen)
-    window = FinalWindow(START + 3 * priced, clock.now, priced)
+    window = FinalWindow(START + 4 * priced, clock.now, priced)
     choice = await bench.selector(agentx, "node-c").select(candidates, window)
     assert choice.chosen == candidates.integration, "a leg of that length ends FINAL on any node"
 
@@ -884,6 +915,7 @@ async def test_a_final_carried_on_asks_again_for_a_third_cold_start_that_did_not
     bench.toolbox.script(third, [Fate.MEASUREMENT])
     selector, candidates = bench.selector(replace(WORKLOAD, inferencex=None)), bench.candidates(both=False)
     bench.regression.pooled = 9
+    bench.keep_root()
     window = FinalWindow(START + 100.0, lambda: START, 100.0)
     with pytest.raises(FinalUnfinished) as unfinished:
         await selector.select(candidates, window)
@@ -898,8 +930,7 @@ async def test_a_final_carried_on_asks_again_for_a_third_cold_start_that_did_not
 
 async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path, monkeypatch) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_HELD)
 
     def result(request_id: str, state: str) -> TestResult:
         return TestResult(request_id, Validity.SUCCEEDED, jit_cache=(JitCacheState("aiter_jit", state),))
@@ -924,8 +955,7 @@ async def test_a_final_cut_in_its_third_cold_start_withdraws_it_and_the_next_run
     tmp_path: Path, monkeypatch
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_HELD)
     original = bench.toolbox.submit_test
     pending = asyncio.Event()
     third_id = ""
@@ -1029,7 +1059,7 @@ async def test_a_cancelled_final_takes_its_tests_back(tmp_path: Path) -> None:
     with pytest.raises(asyncio.CancelledError):
         await selecting
 
-    assert bench.toolbox.withdrawn.keys() == bench.final_tests().keys()
+    assert bench.toolbox.withdrawn.keys() == bench.final_tests().keys() | bench.root_starts().keys()
 
 
 async def test_a_withdrawn_test_cancels_the_candidates_other_measurements(tmp_path: Path) -> None:
@@ -1041,7 +1071,88 @@ async def test_a_withdrawn_test_cancels_the_candidates_other_measurements(tmp_pa
     [sweep] = [rid for rid, request in bench.final_tests().items() if request.kind is TestKind.SWEEP]
 
     await bench.toolbox.cancel(sweep)
+    while len(bench.toolbox.withdrawn) < 2:
+        await asyncio.sleep(0)
+    bench.toolbox.executor.gate.set()  # the root's cold start is none of the candidate's
     choice = await selecting
 
     assert "withdrawn" in choice.checks[0].error
     assert bench.toolbox.withdrawn.keys() == bench.final_tests().keys()
+
+
+#: What the root of :func:`_opened_low` reads by the time of FINAL.
+ROOT_BESIDE = 1080.0
+
+
+async def _opened_low(tmp_path: Path) -> Bench:
+    """A bench whose integration head cold-starts at 1100, and whose root, recorded at 1000 as the session opened,
+    reads 1080 by the time of FINAL."""
+
+    curves: Curves = {frozenset({"i1"}): {MAIN_POINT: 1100.0}}
+    bench = await Bench(tmp_path).build(curves)
+    curves[frozenset()] = {MAIN_POINT: ROOT_BESIDE}
+    return bench
+
+
+def _recorded_at(candidates: FinalCandidates, value: float) -> FinalCandidates:
+    return replace(candidates, integration=replace(candidates.integration, recorded_value=value))
+
+
+async def test_a_baseline_measured_low_as_the_session_opened_does_not_raise_the_gain_and_is_warned_about(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    bench = await _opened_low(tmp_path)
+
+    choice = await bench.selector().select(_recorded_at(bench.candidates(both=False), 1100.0))
+
+    [check] = choice.checks
+    assert choice.chosen == check.candidate and choice.root is not None
+    assert check.gain_pct == pytest.approx((1100.0 / ROOT_BESIDE - 1.0) * 100.0), "over the root beside it, not 10 %"
+    assert check.baseline_gain_pct == pytest.approx(10.0)
+    assert choice.root.value == pytest.approx(ROOT_BESIDE) and choice.root.baseline == BASELINE_VALUE
+    assert choice.root.baseline_off_pct == pytest.approx((BASELINE_VALUE / ROOT_BESIDE - 1.0) * 100.0)
+    assert len(bench.root_starts()) == 2, (
+        "the first is off the baseline, and the second says it is the baseline that is"
+    )
+    assert "7.4% below the root" in choice.root.warning and choice.root.warning in caplog.text
+    assert {(test.kind, test.accuracy) for test in bench.root_starts().values()} == {(TestKind.TEST, True)}
+
+
+async def test_a_root_that_reads_its_baseline_beside_the_candidates_is_started_once_and_warns_of_nothing(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+
+    choice = await bench.selector().select(bench.candidates())
+
+    assert len(bench.root_starts()) == 1 and choice.root is not None
+    assert (choice.root.value, choice.root.warning) == (pytest.approx(BASELINE_VALUE), "")
+    assert [check.gain_pct for check in choice.checks] == [pytest.approx(4.0), pytest.approx(6.0)]
+
+
+async def test_a_root_that_cannot_be_measured_leaves_the_gain_unsaid_and_the_choice_as_it_is(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    bench.commits["root"] = bench.root
+    bench.fail("root", Fate.MEASUREMENT)
+
+    choice = await bench.selector().select(bench.candidates(both=False))
+
+    [check] = choice.checks
+    assert choice.chosen == check.candidate and choice.root is not None and choice.root.value is None
+    assert (check.gain_pct, check.baseline_gain_pct) == (None, pytest.approx(4.0))
+    assert "was not measured beside the candidates" in choice.root.warning
+    assert "measurement_failed" in choice.root.warning and len(bench.root_starts()) == 3
+
+
+async def test_a_candidate_that_is_the_root_is_what_the_other_one_s_gain_is_over(tmp_path: Path) -> None:
+    curves: Curves = {frozenset({"c7"}): {MAIN_POINT: 1060.0}}
+    bench = await Bench(tmp_path).build(curves)
+    curves[frozenset()] = {MAIN_POINT: 1020.0}
+    root = (await _root_candidates(bench)).integration
+
+    choice = await bench.selector().select(replace(bench.candidates(), integration=root))
+
+    of_root, of_branch = choice.checks
+    assert choice.root is not None and choice.root.value == of_root.curve[CONC] == pytest.approx(1020.0)
+    assert (of_root.gain_pct, of_branch.gain_pct) == (pytest.approx(0.0), pytest.approx((1060 / 1020 - 1) * 100))
+    assert [test.kind for test in bench.root_starts().values()].count(TestKind.TEST) == 1, "its reproduction alone"

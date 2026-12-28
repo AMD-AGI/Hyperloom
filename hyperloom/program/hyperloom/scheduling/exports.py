@@ -262,7 +262,13 @@ class SessionExports:
         ending = SessionEnding(stop_reason.value, status.value, stage_reached(rows), stopped_at(rows))
         if final is None or (check := final.chosen_check) is None:
             return ending
-        return replace(ending, final_value=check.curve.get(final.primary_conc), final_gain_pct=check.gain_pct)
+        return replace(
+            ending,
+            final_value=check.curve.get(final.primary_conc),
+            final_gain_pct=check.gain_pct,
+            final_root_value=None if final.root is None else final.root.value,
+            final_baseline_gain_pct=check.baseline_gain_pct,
+        )
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
         """The chosen commit's recipe, whose files the write-back reads from the blob store."""
