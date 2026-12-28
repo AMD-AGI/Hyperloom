@@ -132,12 +132,15 @@ class FinalWindow:
         self._started.pop((label, step), None)
 
     def continues(self, label: str, step: str, remaining: StepTime, on_resume: StepTime) -> bool:
-        """Admit more tests for a step whose initial tests ended. If deferred, price the entire step for the next leg."""
+        """Admit more tests for a step whose initial tests ended. If deferred, price the entire step for the next leg,
+        at the pace of this window when its tests ran longer than priced: a leg that holds only the price would defer
+        the step again."""
 
         self.ended(label, step)
         if self.starts(label, step, remaining):
             return True
-        self.left[label][step] = on_resume
+        pace = max(1.0, (self.now() - self._opened) / (on_resume.tests - remaining.tests))
+        self.left[label][step] = StepTime(on_resume.tests * pace, on_resume.chain * pace)
         return False
 
     @property

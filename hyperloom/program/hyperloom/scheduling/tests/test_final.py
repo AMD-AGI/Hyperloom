@@ -63,7 +63,9 @@ from hyperloom.scheduling.final import (
 )
 from hyperloom.scheduling.final_nodes import Anchor
 from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
-from hyperloom.session.layout import FINAL_DIR
+from hyperloom.scheduling.leg_watch import LegWatch
+from hyperloom.session.clock import Clock
+from hyperloom.session.layout import FINAL_DIR, SessionLayout
 from hyperloom.session.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom.scheduling.tests.peer_fakes import (
@@ -800,6 +802,29 @@ async def test_a_final_leg_defers_the_third_cold_start_if_it_cannot_finish(tmp_p
     assert (await selector.select(candidates, resumed)).chosen == candidates.integration
     assert (3 * seconds, 3 * seconds) in resumed.read_back
     assert len(rule.seen) == 3
+
+
+@pytest.mark.parametrize("took", [80.0, 100.0, 110.0], ids=["faster", "as-priced", "slower"])
+async def test_a_leg_that_deferred_the_third_cold_start_says_how_long_a_leg_holds_it(
+    tmp_path: Path, took: float
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    priced, grace = 6000.0, 600.0
+    took *= priced / 100.0
+
+    clock = Clock(now=lambda: START + min(len(rule.seen), 2) * took)
+    until = START + 2 * took + 0.95 * priced
+    watch = LegWatch(SessionLayout(tmp_path), clock, until + grace)
+    window = FinalWindow(until, clock.now, priced)
+    with pytest.raises(FinalUnfinished):
+        await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False), window)
+
+    minutes = round((3 * max(took, priced) + grace) / 60)
+    said = watch.without_headway(window)
+    assert f"a leg needs {minutes} minutes from the start of its run" in said
+    assert "tests failed" not in said
 
 
 async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path, monkeypatch) -> None:
