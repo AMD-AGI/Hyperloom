@@ -328,7 +328,7 @@ class SessionPhases:
         if self._settings.stop_after_map:
             # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
             return await self._stop_after_map(self._rooted)
-        await asyncio.to_thread(agent_lines.begin_round, self._layout.agent_plans / agent_lines.WARM_DIR)
+        await asyncio.to_thread(agent_lines.begin_round, self._round_plans / agent_lines.WARM_DIR)
         return await self._mapped(self._rooted)
 
     async def _mapped(self, prelude: PreludeResult, taken_up: bool = False) -> SessionOutcome | None:
@@ -357,14 +357,18 @@ class SessionPhases:
 
         opening = await self._agent_branches(prelude)
         if self._settings.agents:
-            directory = self._layout.agent_plans / agent_lines.WARM_DIR
+            directory = self._round_plans / agent_lines.WARM_DIR
             await asyncio.to_thread(agent_lines.begin_map, directory, await self._given_files())
         if opening.map_for:
             return opening
         return opening._replace(indexes=tuple(range(len(opening.agents))))  # every agent, in the session's order
 
     async def _given_files(self) -> dict[str, str]:
+        """What the user gave the agents for the map round under way: nothing for a further one, which maps anew."""
+
         settings = self._settings
+        if self._roster.rounds.opened:
+            return {}
         return await asyncio.to_thread(agent_lines.given_files, settings.agent_directions, settings.agent_dossier)
 
     async def _in_time(self, opening: AgentBranches) -> AgentBranches:
@@ -395,7 +399,7 @@ class SessionPhases:
         agents, in their order."""
 
         before = agent_lines.agents_before(self._roster.entries())
-        directory = self._layout.agent_plans / agent_lines.WARM_DIR
+        directory = self._round_plans / agent_lines.WARM_DIR
         await asyncio.to_thread(agent_lines.note_agents, directory, before, list(opened))
 
     async def _warm_opening(self) -> AgentBranches | None:
@@ -412,7 +416,7 @@ class SessionPhases:
         adapted = await self._component_agents()
         if not adapted or self._warm is None:
             return None
-        indexes, directory = tuple(sorted(adapted)), self._layout.agent_plans / agent_lines.WARM_DIR
+        indexes, directory = tuple(sorted(adapted)), self._round_plans / agent_lines.WARM_DIR
         if not await asyncio.to_thread(agent_lines.same_given, directory, await self._given_files()):
             return None
         named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
@@ -421,7 +425,7 @@ class SessionPhases:
         if warm is not None:
             return await self._open_from(indexes, warm.plans, warm.branches)
         if await asyncio.to_thread(self._passes.kept) is None and await asyncio.to_thread(
-            agent_lines.handed_out, self._layout.agent_plans, len(indexes)
+            agent_lines.handed_out, self._round_plans, len(indexes)
         ):
             return await self._open_from(indexes, (None,) * len(indexes), ("",) * len(indexes))
         return None
@@ -477,6 +481,7 @@ class SessionPhases:
             opening.plans,
             opening.map_for,
             source_changes=self._settings.source_changes,
+            rounds=await self._map_rounds(),
             hand_off=hand_off,
         )
         with self._leg.ends_itself():

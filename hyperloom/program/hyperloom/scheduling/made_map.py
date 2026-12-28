@@ -16,7 +16,8 @@ A mapping branch that opens later, in a run that takes the session up, asks the 
 pass and hands out what that one left: the pass's map, or one generated from the root's shares when the pass made
 none. A leg that holds a share and not the pass before it then opens the shares at once, and a review of that map
 which a person decided between two legs is the one the session reads (:func:`hyperloom.scheduling.review.standing`).
-A mapping branch restarted after its pass had ended does the same.
+A mapping branch restarted after its pass had ended does the same. A further map round (:mod:`.map_rounds`) keeps a
+record of its own, in the directory of its round.
 
 The record names the map and the dossier by their paths from the session's directory where they lie inside it, so it holds for a session read
 at another path. A record whose map or dossier is no longer there says nothing: the pass then runs again, as it does

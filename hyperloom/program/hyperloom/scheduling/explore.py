@@ -10,8 +10,9 @@ root, which the window names apart.
 
 The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it hands the toolbox the quota again, which takes a stopped branch
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
-whose specialist gave up, once no candidate of theirs waits for its confirm, moves the forks and repairs queued on the
-fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
+whose specialist gave up, once no candidate of theirs waits for its confirm, in a session of several map rounds keeps
+the next round's slots or opens that round (:mod:`~hyperloom.scheduling.map_rounds`), moves the forks and repairs
+queued on the fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
 every :data:`JUDGE_INTERVAL_SECONDS` asks the judge and applies what it decided. A slot the judge's stops free
 goes to the queued requests first and only then to the branches the judge opens. The judge is asked at once, not at its
 next interval, when the scheduler itself frees a slot: a repair branch stopped at its time limit, a branch whose
@@ -97,6 +98,7 @@ from hyperloom.scheduling.judge import (
     hold_decision,
     queued_intents,
 )
+from hyperloom.scheduling.map_rounds import MapRounds, RoundKeeper
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, specialist_open
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, Workload
@@ -159,7 +161,9 @@ class ExploreWindow:
     ``root_commit`` is the session's measurement anchor and nothing moves it. ``start_commit`` is where EXPLORE opens:
     the root, or the Recipe KB champion PRELUDE replayed onto it. ``test_seconds`` is how long one test of the
     workload takes, the longest root test of the baseline. ``source_changes`` is the
-    session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``). ``hand_off`` is
+    session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``). ``rounds`` is
+    how many map rounds the session's component agents run and what a further one takes
+    (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more. ``hand_off`` is
     the clock time EXPLORE must end at in the leg the session runs in, for the session to be handed over to its next leg
     (``math.inf`` in a session that is told none): EXPLORE ends no later (:func:`in_leg`), and when that is the
     bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`); whatever it ended for, no
@@ -178,13 +182,14 @@ class ExploreWindow:
     agent_plans: tuple[str, ...] = ()
     map_for: tuple[str, ...] = ()
     source_changes: bool = True
+    rounds: MapRounds = MapRounds()
     hand_off: float = math.inf
 
 
 def in_leg(window: ExploreWindow) -> ExploreWindow:
     """``window`` as the leg the session runs in has it: EXPLORE ends no later than the leg's hand-off, so every
     reader of ``explore_end`` reads the end in this leg: the time the branches must have started by and their agents
-    stop at, and the time left the judge is shown. As it is with no hand-off time."""
+    stop at, the time left the judge is shown, and what a further map round has. As it is with no hand-off time."""
 
     return window if window.hand_off >= window.explore_end else replace(window, explore_end=window.hand_off)
 
@@ -265,6 +270,7 @@ class Explorer:
         self._stopper = stopper
         self._roster = context.roster
         self._branches = branches
+        self._rounds = RoundKeeper(context, branches)
         self._desk = context.desk
         self._reserved = context.reserved
         self._judge = steering.judge
@@ -366,6 +372,7 @@ class Explorer:
         return clock_end(window) if self._clock.now() >= window.explore_end else None
 
     async def _open_named(self, window: ExploreWindow) -> None:
+        self._rounds.begin()
         if self._clock.now() < window.explore_end:
             await self._branches.open_user_branches(window.user_directions, window.start_commit, window.explore_end)
             await self._branches.open_agent_branches(
@@ -373,6 +380,7 @@ class Explorer:
             )
             if window.map_for:
                 await self._branches.open_map_branch(window.map_for, window.start_commit, window.explore_end)
+            await self._rounds.keep(window.rounds, window.explore_end)
 
     async def _steer(self, window: ExploreWindow, merging: asyncio.Future[None]) -> SessionStopReason:
         next_judge = self._clock.now() + JUDGE_INTERVAL_SECONDS
@@ -386,6 +394,7 @@ class Explorer:
             await self._branches.push_quota()
             overrun = await self._branches.stop_overrun_repairs()
             given_up = await self._stop_given_up()
+            await self._rounds.tick(window.rounds, window.explore_end)
             self._desk.fill_free_slots()
             freed = await self._start_admitted(window.explore_end) or overrun or given_up
             if await self._events.detect() or freed:

@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
-from hyperloom.cli.agent_options import ENGINE_WORD, refuse_missing_engine
+from hyperloom.cli.agent_options import ENGINE_WORD, add_map_rounds_option, map_round_errors, refuse_missing_engine
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import (
     confined_by_rocr_mask,
@@ -524,6 +524,7 @@ def _add_agent_options(run: argparse.ArgumentParser) -> None:
     _add_agent_minutes_options(run)
     _add_agent_start_options(run)
     _add_agent_review_options(run)
+    add_map_rounds_option(run)
 
 
 def _add_agent_minutes_options(run: argparse.ArgumentParser) -> None:
@@ -970,6 +971,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         *_sandbox_errors(args),
         *_limit_errors(args),
         *cli_power_options.run_errors(args),
+        *map_round_errors(args),
     ]
 
 
@@ -1018,6 +1020,7 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
         conc_sweep_parallel=args.conc_sweep_parallel,
         pin_server_args=args.pin_server_args or (),
         source_changes=args.source_changes,
+        map_rounds=args.map_rounds,
     )
 
 

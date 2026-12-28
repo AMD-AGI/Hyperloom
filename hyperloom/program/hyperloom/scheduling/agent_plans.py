@@ -44,6 +44,8 @@ from hyperloom.specialist.component_agent import SplitFailed, adapter_for, agent
 logger = logging.getLogger(__name__)
 
 SOURCES_DIR = "sources"
+#: The start of the name of a further map round's directory in there.
+ROUND_DIR = "round-"
 SHARES_DIR = "shares"
 #: The map generated from the root's op shares, beside the profile it was generated from.
 GENERATED_MAP = "generated-directions.json"
@@ -72,12 +74,20 @@ MADE_BY_PASS = "dossier pass"
 MADE_BY_SHARES = "generated from the root's shares"
 
 
+def round_dir(plans: Path, further: int) -> Path:
+    """Where the latest map round keeps its generated map and its shares, once ``further`` rounds opened after the first:
+    a directory of its own in the session's ``plans``, and ``plans`` itself while none did."""
+
+    return plans / f"{ROUND_DIR}{1 + further}" if further else plans
+
+
 async def component_agents(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
     """The component agents among ``agents``: each one's index and its checkout, each distinct source fetched once under
     ``work_dir``; raise :class:`~hyperloom.specialist.agent_onboarding.AttemptFailed` or ``OSError`` when a
-    source cannot be fetched."""
+    source cannot be fetched. A further round's directory has the sources of the one it lies in."""
 
-    checkouts = await _checkouts(agents, work_dir / SOURCES_DIR)
+    kept_in = work_dir.parent if work_dir.name.startswith(ROUND_DIR) else work_dir
+    checkouts = await _checkouts(agents, kept_in / SOURCES_DIR)
     return {index: path for index, agent in enumerate(agents) if (path := checkouts[agent]) is not None}
 
 
@@ -91,7 +101,8 @@ async def agent_plans(
     """Each of ``agents``' share of the directions in ``map_file``, or, without one, of a map generated from
     ``root_shares`` (which came from ``shares_source``) for two or more component agents, in order: the absolute path
     of a component agent's share, ``""`` for any other agent, and every one ``""`` when there is no map or it cannot be
-    split. ``work_dir`` keeps the fetched sources, a generated map and the shares."""
+    split. ``work_dir`` keeps the fetched sources, a generated map and the shares; a further round's
+    (:func:`round_dir`) keeps the last two."""
 
     none = ("",) * len(agents)
     generating = not map_file and root_shares is not None and len(agents) >= GENERATED_FOR

@@ -70,6 +70,11 @@ judge call fills the slots left under `--max-branches` with an opening batch.
 They all start from the root, or from the Recipe KB champion when its replay beat
 the baseline. Gains are still measured from the root.
 
+Component agents work the directions of one map, a share each, and a session
+given `--max-rounds N` maps for them again, from the integration head, once the
+branches of the round before have ended; see
+[Options of `run`](../how-to/run-multibranch.md#options-of-run).
+
 ### What a specialist does
 
 A specialist reads its branch's brief, the profile, the warm-start leads and what

@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Run a Hyperloom session with a branch the engine runs: how to ask for it with --autonomous-agent engine, where the engine is found, what the session does and what the engine does, and how many engine branches fit."
-        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, dossier, HYPERLOOM_ENGINE_ROOT"
+        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, map rounds, dossier, HYPERLOOM_ENGINE_ROOT"
 ---
 # Run a session with an engine branch
 
@@ -97,7 +97,10 @@ engine works it, also with one engine branch; an unattended session takes `--no-
    the engine can end well before EXPLORE does; the session waits for its last keep to settle. The branch's slot is
    then free, and the session may open a branch for a specialist in it: one session can hold the engine's branch
    and specialists' branches, and merge the keeps of each.
-7. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
+7. **Further map rounds,** with `--max-rounds N`: once every engine branch of a round has ended, the engine maps
+   again from the integration head as it stands then, and new shares open, while EXPLORE has time for it. That
+   head may not yet hold the round's last keeps (see [Options of `run`](run-multibranch.md#options-of-run)).
+8. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
    branch head alike, whoever's keeps they hold.
 
 A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that

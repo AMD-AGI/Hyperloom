@@ -8,12 +8,13 @@ round-robin, and whose generate makes one direction per op of the profile at 2 %
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from hyperloom.contracts.blackboard.records import OpShares
-from hyperloom.scheduling.agent_plans import GENERATED_MAP, agent_plans, component_agents
+from hyperloom.scheduling.agent_plans import GENERATED_MAP, agent_plans, component_agents, round_dir
 from hyperloom.specialist.agent_onboarding import PROFILE_FILE
 from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 from hyperloom.tests.agent_rig import CHECKOUT_FILES, MAP, _committed, _write, install_stand_in
@@ -52,6 +53,18 @@ async def test_each_component_agent_gets_its_own_share_in_order_and_another_agen
     assert [_ids(plans[0]), _ids(plans[2])] == [["m-attn", "m-allreduce"], ["m-moe"]]
     assert Path(plans[0]).is_absolute() and Path(plans[2]).is_absolute()
     assert len(list((tmp_path / "work" / "sources").iterdir())) == 2
+
+
+async def test_a_further_round_s_split_uses_the_sources_the_session_fetched(tmp_path: Path) -> None:
+    adapted, _other = _agents(tmp_path)
+    await agent_plans((adapted, adapted), _map(tmp_path), tmp_path / "work")
+    shutil.rmtree(adapted)
+    again = round_dir(tmp_path / "work", 1)
+
+    plans = await agent_plans((adapted, adapted), _map(tmp_path), again)
+
+    assert [Path(plan).is_relative_to(again) for plan in plans] == [True, True]
+    assert not (again / "sources").exists() and round_dir(tmp_path / "work", 0) == tmp_path / "work"
 
 
 async def test_no_branch_gets_a_share_without_a_map_a_component_agent_enough_directions_or_a_source(
