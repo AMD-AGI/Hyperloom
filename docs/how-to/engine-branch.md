@@ -117,10 +117,11 @@ other cases, a session that starts a new round among them, are under [Resuming a
 estimate of it ends before the time the session gave it, and before it has measured one that estimate is an hour.
 The time the session gives it is the leg's end less the session's own start, less the import of a last keep. So
 give a leg at least the time of one iteration of the engine, which is `--agent-share-minutes` (63 by default: the
-engine's hour and its margin), plus the session's baseline and three tests of the workload: about 100 minutes on a
-workload whose test takes nine. The hour is asked once for each kind of iteration: an engine that makes its own
-map is asked it for the map's turn and again for the first iteration that works the map, whatever the map's turn
-took, so a leg that should see the map's work begin needs the map's time on top. An engine given a plan is asked
+engine's hour and its margin), plus the session's baseline, whose three or four root tests run one after another, and
+three tests of the workload: about 120 to 130 minutes on a workload whose test takes nine. The hour is asked once for
+each kind of iteration: an engine that makes its own map is asked it for the map's turn and again for the first
+iteration that works the map, whatever the map's turn took, so a leg that should see the map's work begin needs the
+map's time on top. An engine given a plan is asked
 once. In a leg too short for it the engine's branch is not opened, and a mapping branch is not either. The session
 says why, in its log and as a decision (`too little time left for a component agent's branch`, with the minutes
 the agent would have had, the floor and the option's name); the slots go to the session's other branches, and the

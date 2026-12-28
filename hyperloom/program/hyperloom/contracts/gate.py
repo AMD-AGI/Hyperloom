@@ -62,7 +62,7 @@ class SessionGate(Protocol):
     async def baseline_settled(self, request_ids: Sequence[str]) -> bool:
         """Whether the root tests ``request_ids``, measured one after another, are all the baseline takes, once the last
         of them ended: they are enough and agree, or no further one could make them enough. The root is measured once
-        more while they are not."""
+        more while they are not. Raises :class:`NotMeasured` once one of them is a test no baseline can hold."""
 
     async def establish_baseline(self, root_commit: str, request_ids: Sequence[str]) -> BaselineRecord:
         """Write the session's baseline and bar from the root tests that measured, without one that only warmed the

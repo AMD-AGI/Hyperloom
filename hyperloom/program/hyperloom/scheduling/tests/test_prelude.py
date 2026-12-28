@@ -49,6 +49,7 @@ from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, FLOOR_PCT
 from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.rules import AgentXRule, Rule
 from hyperloom.rulegate.service import GateService
 from hyperloom.scheduling import prelude as prelude_module
@@ -1132,3 +1133,16 @@ async def test_an_agentx_root_test_that_read_low_is_found_out_by_the_ones_after_
     baseline = await _blackboard(layout).baseline()
     assert baseline.values[GRADED_INTVTY_P50] == pytest.approx(50.0)
     assert (len(root_tests.started), root_tests.at_once) == (3, 1)
+
+
+async def test_an_agentx_root_test_over_the_power_budget_fails_prelude_before_another_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout, rule=AgentXRule(AgentXObjective.P50_INTERACTIVITY, PowerBudget(total_w=4000.0)))
+    root_tests = _RootTests().under(monkeypatch, peers)
+
+    with pytest.raises(PreludeFailed, match="the baseline anchors nothing: .* is power_unmeasured"):
+        await _run(_prelude(layout, peers), AGENTX)
+
+    assert len(root_tests.started) == 1 and not _established(layout)

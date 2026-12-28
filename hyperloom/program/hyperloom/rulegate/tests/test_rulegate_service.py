@@ -271,6 +271,31 @@ async def test_agentx_root_tests_further_apart_than_the_bar_take_a_third_and_rea
     await session.toolbox.close()
 
 
+@pytest.mark.parametrize(
+    ("budget", "unreported", "why"),
+    [(PowerBudget(total_w=4000.0), "", "power_unmeasured"), (PowerBudget(), TPOT_P50_MS, "does not report")],
+    ids=["power", "metric"],
+)
+async def test_an_agentx_root_test_no_baseline_can_hold_ends_the_root_tests(tmp_path, budget, unreported, why):
+    session = _Session(tmp_path / "blackboard", agentx=True)
+    held = AgentXRule(AgentXObjective.P50_INTERACTIVITY, budget)
+    session.gate = GateService(session.blackboard, session.toolbox, held, session.verifier)
+    first = (await session.root_tests())[:1]
+
+    def without(_request_id, result):
+        rounds = [
+            dataclasses.replace(r, metrics={key: value for key, value in r.metrics.items() if key != unreported})
+            for r in result.rounds
+        ]
+        return dataclasses.replace(result, rounds=tuple(rounds))
+
+    _rereads(session, without)
+
+    with pytest.raises(NotMeasured, match=why):
+        await session.gate.baseline_settled(first)
+    await session.toolbox.close()
+
+
 @pytest.mark.parametrize("cold", ["miss", "verify_failed"])
 async def test_a_root_test_that_warmed_the_compile_cache_up_is_replaced_by_one_more(tmp_path, cold):
     session = _Session(tmp_path / "blackboard")

@@ -139,7 +139,7 @@ async def write_agentx_baseline(
     """The baseline read from the root tests ``baselines``, two or more: the median of each metric all of them report,
     its bar on ``objective``. One that breaks ``budget`` fails PRELUDE (:class:`BaselinePowerError`), and so does one
     without a metric every comparison reads."""
-    readings = [_agentx_root_reading(record, root_commit, objective, budget) for record in baselines]
+    readings = [agentx_root_reading(_root_result(record, root_commit), objective, budget) for record in baselines]
     objectives = [reading[objective.metric] for reading in readings]
     logger.info("the root's %d baselines read %s on %s", len(readings), objectives, objective.metric)
     shared = sorted(set(readings[0]).intersection(*readings[1:]))
@@ -154,15 +154,15 @@ async def write_agentx_baseline(
     return record
 
 
-def _agentx_root_reading(
-    record: TestRecord, root_commit: str, objective: AgentXObjective, budget: PowerBudget
-) -> Mapping[str, float]:
-    reading = agentx_reading(_root_result(record, root_commit), objective.metric)
-    _require_within_budget(budget, record.request_id, PowerReading.of(reading))
+def agentx_root_reading(result: TestResult, objective: AgentXObjective, budget: PowerBudget) -> Mapping[str, float]:
+    """What the root test's ``result`` reads. Raises :class:`BaselinePowerError` when it breaks ``budget`` and
+    :class:`UnreadableResult` without a metric every comparison reads: no baseline holds such a test."""
+    reading = agentx_reading(result, objective.metric)
+    _require_within_budget(budget, result.request_id, PowerReading.of(reading))
     required = (objective.metric, *(guard.metric for guard in objective.guards), *_AGENTX_COMPARABILITY)
     missing = [key for key in required if key not in reading]
     if missing:
-        raise UnreadableResult(f"the AgentX baseline {record.request_id} does not report {', '.join(missing)}")
+        raise UnreadableResult(f"the AgentX baseline {result.request_id} does not report {', '.join(missing)}")
     return reading
 
 
@@ -177,6 +177,7 @@ def _root_result(record: TestRecord, root_commit: str) -> TestResult:
 __all__ = [
     "BaselineOverBudget",
     "BaselinePowerError",
+    "agentx_root_reading",
     "read_inferencex_baseline",
     "require_baseline_latency",
     "write_agentx_baseline",

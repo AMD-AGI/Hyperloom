@@ -343,8 +343,8 @@ async def _leg_on(
 async def test_a_resume_on_another_node_with_less_time_than_the_baseline_takes_measures_it_and_goes_to_final(
     tmp_path: Path,
 ) -> None:
-    """800 s of the session are left where the baseline's three tests take 1200 s, two at once: the resume runs FINAL
-    over it and chooses, as the same resume on the baseline's node does."""
+    """800 s of the session are left where the baseline's three tests take 1800 s, one after another: the resume runs
+    FINAL over it and chooses, as the same resume on the baseline's node does."""
 
     for node in (FIRST, OTHER):
         stage = _stage(tmp_path / node)

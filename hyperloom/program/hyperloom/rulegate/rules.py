@@ -23,6 +23,7 @@ from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.rulegate import agentx, inferencex
 from hyperloom.rulegate.accuracy import agentx_accuracy_ok, inferencex_accuracy_ok
 from hyperloom.rulegate.baseline import (
+    agentx_root_reading,
     read_inferencex_baseline,
     require_baseline_latency,
     write_agentx_baseline,
@@ -190,7 +191,8 @@ class AgentXRule(Rule):
         return measured
 
     def root_tests_needed(self, asked: int, measured: Sequence[TestRecord]) -> int:
-        values = [self._reading(record)[self.objective.metric] for record in measured]
+        readings = [agentx_root_reading(_result(record), self.objective, self.power_budget) for record in measured]
+        values = [reading[self.objective.metric] for reading in readings]
         alike = len(values) == asked and agree(values, self.objective.bar_pct)
         return self.baseline_tests if alike else self.most_baseline_tests
 
