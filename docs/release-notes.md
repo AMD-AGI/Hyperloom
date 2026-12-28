@@ -165,7 +165,8 @@ it.
 - **The Recipe KB is given the gain FINAL measured beside the root.** CLOSE wrote the gain over PRELUDE's baseline, so
   one that was measured too low raised the gain of the record, and an AgentX champion is chosen by its gain. An
   AgentX record's `candidate_interactivity` and `baseline_interactivity` are FINAL's pair as well. When FINAL could
-  not measure the root, nothing is written (`root_not_measured`). A record an earlier session wrote keeps its gain.
+  not measure the root (`root_not_measured`), or no second measurement reads what it did (`root_not_confirmed`),
+  nothing is written. A record an earlier session wrote keeps its gain.
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is

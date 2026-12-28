@@ -278,7 +278,7 @@ class SessionExports:
             return None
         chosen, beside = check.candidate, None
         if final.root is not None:
-            beside = BesideRoot(check.curve.get(final.primary_conc), final.root.value)
+            beside = BesideRoot(check.curve.get(final.primary_conc), final.root.value, final.root.confirmed)
         recipe = await self._repo.read_recipe(chosen.commit)
         source = await asyncio.to_thread(image_source, self._layout)
         return FinalRecipe(chosen.commit, recipe, self._metric, source, self._blobs, beside)

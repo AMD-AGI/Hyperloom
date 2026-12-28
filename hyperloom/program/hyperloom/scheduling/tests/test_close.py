@@ -344,10 +344,18 @@ async def test_the_recipe_kb_gets_the_gain_final_measured_beside_the_root(
     assert store.knowledge["validated_e2e_gain"] == pytest.approx((1060 / 1040 - 1) * 100)
 
 
-async def test_a_gain_final_could_not_measure_beside_the_root_is_not_written_to_the_recipe_kb(
-    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+@pytest.mark.parametrize(
+    ("starts", "reason"),
+    [((), "root_not_measured"), ((950.0,), "root_not_confirmed"), ((900.0, 1100.0, 950.0), "root_not_confirmed")],
+)
+async def test_a_gain_over_a_root_final_could_not_measure_or_confirm_is_not_written_to_the_recipe_kb(
+    layout: SessionLayout,
+    blackboard: LocalBlackboard,
+    final: FinalRecipe,
+    starts: tuple[float, ...],
+    reason: str,
 ) -> None:
-    choice = dataclasses.replace(CHOICE, root=root_beside((), 1000.0, 2.0, "cards lost"))
+    choice = dataclasses.replace(CHOICE, root=root_beside(starts, 1000.0, 2.0, "cards lost"))
     store = FakeRecipeStore()
 
     closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
@@ -356,7 +364,7 @@ async def test_a_gain_final_could_not_measure_beside_the_root_is_not_written_to_
 
     assert closed.exports is not None
     written = closed.exports.kb_write_back
-    assert (written.status, written.reason) == ("skipped", "root_not_measured")
+    assert (written.status, written.reason) == ("skipped", reason)
     assert (store.knowledge, store.promoted) == (None, None)
 
 

@@ -12,7 +12,8 @@ experiment repository holds recipes only), or copied out of a checkout when no s
 ``value`` names; each is checked against its pinned hash, so the KB stores exactly what was measured.
 
 The gain is the one FINAL measured beside the root (:class:`BesideRoot`); a recipe whose gain FINAL could not measure so
-is not written (``root_not_measured``). InferenceX sessions compare ``optimized_throughput`` with the champion of their
+is not written (``root_not_measured``), and neither is one over a root value that no second measurement confirmed
+(``root_not_confirmed``). InferenceX sessions compare ``optimized_throughput`` with the champion of their
 partition. An AgentX session graded on P50 interactivity compares its gain (objective ``agentx_keep``) and writes
 ``interactivity_gain_pct`` with both interactivities, and both total throughputs when the gate recorded them. One graded
 on total token throughput writes nothing (``objective_not_partitioned``): the KB partitions by workload, not objective.
@@ -96,10 +97,11 @@ AGENTX_COLUMNS = {
 @dataclass(frozen=True)
 class BesideRoot:
     """What FINAL measured of the commit it chose on the session's metric, and of the root beside it: ``None`` where
-    the root gave no value."""
+    the root gave no value. ``confirmed`` is whether a second measurement of the root reads the same."""
 
     value: float | None
     root: float | None
+    confirmed: bool = True
 
 
 @dataclass(frozen=True)
@@ -302,8 +304,9 @@ def publish_final_recipe(
     agentx = scope.identity_scheme == AGENTX
     if agentx and final.metric not in AGENTX_COLUMNS:
         return RemoteWriteResult(SKIPPED, "objective_not_partitioned", canonical_id, profile.session_id)
-    if final.beside is not None and final.beside.root is None:
-        return RemoteWriteResult(SKIPPED, "root_not_measured", canonical_id, profile.session_id)
+    if final.beside is not None and (final.beside.root is None or not final.beside.confirmed):
+        reason = "root_not_measured" if final.beside.root is None else "root_not_confirmed"
+        return RemoteWriteResult(SKIPPED, reason, canonical_id, profile.session_id)
     knowledge = knowledge_document(snapshot, profile, final, scope, rule_pack=rule_pack)
     published = knowledge["value"][CONFIG_SECTION]["extra_envs"]
     envs = final.recipe.launch.envs

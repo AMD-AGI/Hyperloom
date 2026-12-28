@@ -504,8 +504,10 @@ the session's baseline:
 * FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the lines above the table
   say what the root measured and carry the warning.
 * The gain CLOSE writes to the Recipe KB is that gain, and an AgentX record's `candidate_interactivity` and
-  `baseline_interactivity` are the two values it compares. When the root could not be measured, the write-back is
-  skipped: `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry `root_not_measured`.
+  `baseline_interactivity` are the two values it compares. The write-back is skipped when the root could not be
+  measured (`root_not_measured`), and when its value agrees with neither the baseline nor another test of it
+  (`root_not_confirmed`): `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry the reason.
+  `confirmed` of `final.root` in `MB-report.json` says whether it does.
 
 FINAL takes one test of the root longer, and up to three where the baseline is off or a test of the root fails. In a
 session that runs in legs, each such test is a step of its own, which a leg that has no time for it leaves to the next.

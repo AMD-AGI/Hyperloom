@@ -48,14 +48,16 @@ COLD_STARTS = tuple(Step(f"cold-start-{number}", RootStart) for number in range(
 @dataclass(frozen=True)
 class RootBeside:
     """The root as FINAL measured it: ``value``, the median of its cold starts ``values``, ``None`` when none measured;
-    the session's ``baseline`` and how far, in percent, that lies from ``value`` (``baseline_off_pct``); and what a
-    reader of the gains must know, in ``warning``, empty when the two agree."""
+    the session's ``baseline`` and how far, in percent, that lies from ``value`` (``baseline_off_pct``); what a reader
+    of the gains must know, in ``warning``, empty when the two agree; and whether a second measurement of the root,
+    the baseline or another cold start, reads the same (``confirmed``, :func:`settled`)."""
 
     baseline: float
     values: tuple[float, ...] = ()
     value: float | None = None
     baseline_off_pct: float | None = None
     warning: str = ""
+    confirmed: bool = False
 
 
 def drift_bar(bar_pct: float) -> float:
@@ -91,9 +93,10 @@ def root_beside(values: Sequence[float], baseline: float, drift_pct: float, erro
             f" was measured beside the candidates ({value:.2f}): every gain recorded over that baseline before FINAL is"
             f" too {'high' if lower else 'low'}"
         )
-    if not settled(values, baseline, drift_pct):
+    confirmed = settled(values, baseline, drift_pct)
+    if not confirmed:
         warnings.append(f"no two tests of the root agree on {value:.2f}{f' ({error})' if error else ''}")
-    return RootBeside(baseline, tuple(values), value, off, "; ".join(warnings))
+    return RootBeside(baseline, tuple(values), value, off, "; ".join(warnings), confirmed)
 
 
 async def cold_started(
