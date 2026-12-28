@@ -39,8 +39,11 @@ _COMMAND = textwrap.dedent(
         time.sleep(0.1)
     time.sleep(float(os.environ.get("FAKE_COMMAND_SLEEP", "0")))
     duration, end = time.perf_counter() - began, time.time()
+    if os.environ.get("FAKE_COMMAND_RESULT") == "directory":
+        os.mkdir(os.environ["SUITE_RESULT_FILE"])
     if os.environ.get("FAKE_COMMAND_RESULT", "1") == "1":
-        result = {"output_throughput": 640.25, "completed": 80, "num_prompts": 80, "duration": duration,
+        result = {"output_throughput": float(os.environ.get("FAKE_COMMAND_THROUGHPUT", "640.25")),
+                  "completed": 80, "num_prompts": 80, "duration": duration,
                   "benchmark_start_time_unix": start, "benchmark_end_time_unix": end}
         with open(os.environ["SUITE_RESULT_FILE"], "w") as fh:
             json.dump(result, fh)
@@ -191,6 +194,7 @@ def test_a_client_command_runs_inside_a_profile_rounds_window(rig, client):
     [
         ({"FAKE_COMMAND_EXIT": "3"}, FailedStep.CLIENT_FAILED),
         ({"FAKE_COMMAND_RESULT": "0"}, FailedStep.CLIENT_OUTPUT_MISSING),
+        ({"FAKE_COMMAND_RESULT": "directory"}, FailedStep.CLIENT_OUTPUT_MISSING),
     ],
 )
 def test_a_client_command_that_fails_or_writes_no_result_fails_the_round(rig, client, monkeypatch, env, step):
@@ -204,8 +208,9 @@ def test_a_client_command_that_fails_or_writes_no_result_fails_the_round(rig, cl
     assert (report.run_status, report.failed_step) == (RunStatus.FAILED, step), report.failure_detail
 
 
-def test_a_failed_client_commands_error_ends_in_the_last_line_it_wrote_to_stderr(rig, client, monkeypatch):
-    env = {"FAKE_COMMAND_EXIT": "2", "FAKE_COMMAND_RESULT": "0", "FAKE_COMMAND_REASON": "refused: unsupported model"}
+@pytest.mark.parametrize("wrote", [{"FAKE_COMMAND_RESULT": "0"}, {"FAKE_COMMAND_THROUGHPUT": "nan"}])
+def test_a_failed_client_commands_error_ends_in_the_last_line_it_wrote_to_stderr(rig, client, monkeypatch, wrote):
+    env = {"FAKE_COMMAND_EXIT": "2", "FAKE_COMMAND_REASON": "refused: unsupported model", **wrote}
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     config = _command_round(rig, client)
@@ -216,6 +221,21 @@ def test_a_failed_client_commands_error_ends_in_the_last_line_it_wrote_to_stderr
     stderr = RunLayout(Path(config.paths.run_dir)).client_stderr
     assert report.failed_step is FailedStep.CLIENT_FAILED
     assert report.failure_detail.endswith(f"exited with code 2; see {stderr}: refused: unsupported model")
+
+
+@pytest.mark.parametrize("first_line", ["", "#!/no/such/interpreter\n"])
+def test_a_client_command_the_kernel_cannot_start_fails_the_round_with_a_report(rig, client, first_line):
+    Path(client.program).write_text(f"{first_line}exit 0\n")
+    config = _command_round(rig, client)
+
+    result = run.run_round(config)
+
+    report = result.report
+    assert (report.run_status, report.failed_step) == (RunStatus.FAILED, FailedStep.CLIENT_FAILED), (
+        report.failure_detail
+    )
+    assert "could not be started" in report.failure_detail and client.program in report.failure_detail
+    assert result.layout.report.is_file()
 
 
 @pytest.mark.parametrize("change", ["missing", "not_executable"])

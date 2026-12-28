@@ -325,7 +325,10 @@ def _run_pass(
     layout = RunLayout(Path(config.paths.run_dir))
     env = {**inherited_env(config.server), **own_env}
     fixed_round.clock.mark(phase)
-    child = spawn(argv, env, layout.client_stdout, layout.client_stderr)
+    try:
+        child = spawn(argv, env, layout.client_stdout, layout.client_stderr)
+    except OSError as exc:
+        return None, Stop(FailedStep.CLIENT_FAILED, f"{_WHAT} could not be started: {exc}")
     ended = wait_child(child, fixed_round.gate, OutputActivity(fixed_round.server, layout.client_stdout).check)
     returncode = None if isinstance(ended, Stop) else ended.returncode
     return returncode, exit_stop(ended, _WHAT, layout.client_stderr)
@@ -345,8 +348,8 @@ def client_refusal(workload: FixedWorkload) -> Stop | None:
     """Why ``workload``'s client command cannot run, if it cannot; the round asks before its server starts."""
     if workload.client is None:
         return None
-    program = Path(workload.client.program)
-    if not program.is_file() or not os.access(program, os.X_OK):
+    program = workload.client.program
+    if not os.path.isfile(program) or not os.access(program, os.X_OK):
         return Stop(FailedStep.CONFIG_INVALID, f"the client command {program} is not an executable file")
     return None
 
@@ -446,7 +449,7 @@ def run_fixed(fixed_round: FixedRound) -> FixedOutcome:
     try:
         metrics = fixed_metrics(result)
     except ReportError as exc:
-        return FixedOutcome(invocation, returncode, None, Stop(FailedStep.CLIENT_OUTPUT_MISSING, str(exc)))
+        return FixedOutcome(invocation, returncode, None, stop or Stop(FailedStep.CLIENT_OUTPUT_MISSING, str(exc)))
     return FixedOutcome(invocation, returncode, metrics, stop, timed_run(result))
 
 

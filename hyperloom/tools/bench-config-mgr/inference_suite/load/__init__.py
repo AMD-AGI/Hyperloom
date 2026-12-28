@@ -39,8 +39,8 @@ def read_result(path: Path, what: str) -> Mapping[str, object] | Stop:
         document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Stop(FailedStep.CLIENT_OUTPUT_MISSING, f"{what} wrote no {path}")
-    except ValueError as exc:
-        return Stop(FailedStep.CLIENT_OUTPUT_MISSING, f"{what} wrote {path} that is not JSON: {exc}")
+    except (OSError, ValueError) as exc:
+        return Stop(FailedStep.CLIENT_OUTPUT_MISSING, f"{what} wrote {path} that cannot be read as JSON: {exc}")
     if not isinstance(document, Mapping):
         return Stop(FailedStep.CLIENT_OUTPUT_MISSING, f"{what} wrote {path} holding {type(document).__name__}")
     return document
