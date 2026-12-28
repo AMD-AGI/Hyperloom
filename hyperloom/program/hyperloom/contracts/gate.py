@@ -4,8 +4,9 @@
 """The rule gate as the scheduler calls it, for the tests the scheduler submits itself.
 
 PRELUDE establishes the baseline from its root tests, the integrator compares a merge test, FINAL checks a candidate.
-The gate judges them as it judges a specialist's candidate, the confirming retest included, and settles nothing: what
-a judgement leads to is the caller's.
+The gate judges them as it judges a specialist's candidate, the confirming retest included, and for FINAL settles two
+tests that disagree on a speed gate with a third (:meth:`SessionGate.compare_by_majority`). What a judgement leads to
+is the caller's.
 
 :class:`ResultVerifier` is the other direction: what the gate asks of the toolbox before a decision rests on a result.
 :class:`RegressionCheck` is the regression set the integrator runs before a merge and FINAL on every candidate.
@@ -13,7 +14,7 @@ a judgement leads to is the caller's.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -22,7 +23,10 @@ from hyperloom.contracts.judgement import Judgement
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
 
 
+#: How many tests settle a speed gate that the first two disagree on.
 TIEBREAK_TESTS = 3
+#: Asked with the first test's request id before the third is submitted: whether it may be.
+StartTiebreak = Callable[[str], Awaitable[bool]]
 
 
 class NotMeasured(Exception):
@@ -63,14 +67,18 @@ class SessionGate(Protocol):
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
     async def compare_by_majority(
-        self, request_id: str, guards: frozenset[str], *, start_tiebreak: Callable[[], bool] | None = None
+        self, request_id: str, guards: frozenset[str], *, start_tiebreak: StartTiebreak | None = None
     ) -> Judgement | None:
         """:meth:`compare`, with a refusal of ``guards`` that only one of its two tests showed settled by a third.
 
         ``guards`` are speed gates of the rule. Two tests of three that broke none of them clear the judgement of
         them all; otherwise it keeps every one a test broke. Its values are then the means of the three. A refusal
         that is no speed gate, and a failed accuracy, are not outvoted: no third is asked for after one, and one the
-        third shows stands. Return ``None`` without settling the vote if ``start_tiebreak`` denies another test."""
+        third shows stands.
+
+        ``start_tiebreak`` is asked with ``request_id`` once the two disagree and before the third is submitted: when
+        it denies the test, the vote is not settled and this returns ``None``. A later call with the same
+        ``request_id`` reads the tests that measured back and runs only the one that is missing."""
 
     async def remeasure(self, request_id: str) -> RecordedValue:
         """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.

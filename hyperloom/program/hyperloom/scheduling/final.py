@@ -74,7 +74,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Valid
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom.contracts.gate import TIEBREAK_TESTS, NotMeasured, RegressionOutcome
+from hyperloom.contracts.gate import TIEBREAK_TESTS, NotMeasured, RegressionOutcome, StartTiebreak
 from hyperloom.contracts.judgement import AccuracyVerdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
 from hyperloom.contracts.blackboard.records import BranchProgress
@@ -103,6 +103,7 @@ from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
     SWEEP,
+    TIEBREAK,
     FinalRecords,
     FinalUnfinished,
     FinalWindow,
@@ -443,15 +444,14 @@ class _Swept:
 
 #: The steps of a candidate's validation, as FINAL keeps them (:mod:`~hyperloom.scheduling.final_steps`).
 _REPRODUCTION = Step(REPRODUCTION, _Reproduction)
-_TIEBREAK = Step("reproduction-tiebreak", bool)
 _SWEEP = Step(SWEEP, _Swept, undecided=attrgetter("undecided"))
 _REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=attrgetter("undecided"))
 
 
 class FinalSelector:
     """Validates the candidates through the toolbox, the rule gate and the regression set. ``records`` keeps each
-    step that ended with an answer, and a FINAL that carries on one an earlier run began and did not end reads those
-    steps in place of running them again."""
+    step that ended with an answer, and the first two cold starts of a reproduction that needs a third; a FINAL that
+    carries on one an earlier run began and did not end reads those in place of running them again."""
 
     def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords) -> None:
         self._tests = checks.tests
@@ -496,8 +496,8 @@ class FinalSelector:
         """``candidate``'s check, ``None`` when ``window`` left a step of it."""
 
         sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate), window))
-        reproduce = partial(self._reproduction, candidate, window)
         record = candidate.recorded_value if candidate.carried is None else candidate.carried
+        reproduce = partial(self._reproduction, candidate, window, record)
         repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, window, record))
         regression = asyncio.ensure_future(self._regressed(candidate, window))
         await together(sweep, repro, regression)
@@ -529,7 +529,7 @@ class FinalSelector:
         window: FinalWindow | None,
         held_to: HeldTo = None,
     ) -> T | None:
-        """Read or run ``step`` held to ``held_to``; ``None`` means it would end past ``window``."""
+        """Read or run ``step`` held to ``held_to``; ``None`` means what is left of it would end past ``window``."""
 
         kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
         if kept is not None:
@@ -538,8 +538,10 @@ class FinalSelector:
                 window.read_back.append(await self._takes(step, candidate, window.test_seconds, kept))
             return kept
         if window is not None:
-            takes = await self._takes(step, candidate, window.test_seconds, held_to=held_to)
+            takes = await self._takes(step, candidate, window.test_seconds)
             if not window.starts(candidate.label, step.name, takes):
+                if step is _REPRODUCTION and await self._undecided_start(candidate, held_to):
+                    window.read_back.append(StepTime.in_turn(TIEBREAK_TESTS - 1, window.test_seconds))
                 return None
         again = await asyncio.to_thread(self._records.repeats, step, candidate.commit, window)
         try:
@@ -548,8 +550,6 @@ class FinalSelector:
             if window is not None:
                 window.ended(candidate.label, step.name)
         if result is None:
-            if step is _REPRODUCTION:
-                await asyncio.to_thread(self._records.write, _TIEBREAK, candidate.commit, True, held_to)
             return None
         kept = await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
         if window is not None and kept and takes.tests:
@@ -560,26 +560,15 @@ class FinalSelector:
         return result
 
     async def _takes(
-        self,
-        step: Step[Any],
-        candidate: FinalCandidate,
-        test_seconds: float,
-        completed: object = None,
-        *,
-        held_to: HeldTo = None,
+        self, step: Step[Any], candidate: FinalCandidate, test_seconds: float, completed: object = None
     ) -> StepTime:
-        """Price the reproduction (including a known tiebreak), the serial sweep, or the remaining regression runs."""
+        """How long ``step`` takes to start: one cold start of the reproduction, the serial sweep, or the regression
+        runs still to make. A ``completed`` reproduction that needed a third cold start takes all of them again."""
         if step is _REPRODUCTION:
-            extra = (
-                completed.tiebroken
-                if isinstance(completed, _Reproduction)
-                else await asyncio.to_thread(self._records.read, _TIEBREAK, candidate.commit, held_to)
-            )
-            seconds = test_seconds * (TIEBREAK_TESTS if extra else 1)
-            return StepTime(seconds, seconds)
+            tiebroken = isinstance(completed, _Reproduction) and completed.tiebroken
+            return StepTime.in_turn(TIEBREAK_TESTS if tiebroken else 1, test_seconds)
         if step is _SWEEP:
-            tests = len(self._workload.final_sweep_concs)
-            return StepTime(tests * test_seconds, tests * test_seconds)
+            return StepTime.in_turn(len(self._workload.final_sweep_concs), test_seconds)
         cases = await self._regression.final_case_seconds((candidate.commit,), test_seconds)
         pooled = await self._regression.collect_seconds(test_seconds)
         chain = 2 * max(cases, default=0.0) + max(pooled, default=0.0)
@@ -614,19 +603,30 @@ class FinalSelector:
         note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
         return _Swept(note=note, undecided=swept.validity is Validity.MEASUREMENT_FAILED)
 
-    async def _reproduction(self, candidate: FinalCandidate, window: FinalWindow | None) -> _Reproduction | None:
-        request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
+    async def _reproduction(
+        self, candidate: FinalCandidate, window: FinalWindow | None, held_to: HeldTo
+    ) -> _Reproduction | None:
+        """``candidate``'s cold start, judged; the third alone when an earlier run kept two that disagreed."""
+
         elsewhere = not candidate.root and self._recorded_elsewhere(candidate)
-        start_tiebreak = None
-        if window is not None:
-            one = window.test_seconds
-            all_tests = TIEBREAK_TESTS * one
-            start_tiebreak = partial(
-                window.continues, candidate.label, REPRODUCTION, StepTime(one, one), StepTime(all_tests, all_tests)
-            )
-        return await self._tests.judged(
-            request, partial(self._judge_reproduction, candidate, elsewhere, start_tiebreak)
-        )
+        judge = partial(self._judge_reproduction, candidate, elsewhere)
+        first = await self._undecided_start(candidate, held_to)
+        if first is not None:
+            return await judge(None, first)
+        request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
+        start_tiebreak = partial(self._starts_tiebreak, candidate, window, held_to)
+        return await self._tests.judged(request, partial(judge, start_tiebreak))
+
+    async def _undecided_start(self, candidate: FinalCandidate, held_to: HeldTo) -> str | None:
+        """The first cold start of ``candidate`` an earlier run kept because its retest disagreed with it."""
+        return await asyncio.to_thread(self._records.read, TIEBREAK, candidate.commit, held_to)
+
+    async def _starts_tiebreak(
+        self, candidate: FinalCandidate, window: FinalWindow | None, held_to: HeldTo, first: str
+    ) -> bool:
+        """Keep ``first``, whose retest disagreed with it, and say whether a third cold start ends in ``window``."""
+        new = await asyncio.to_thread(self._records.keep_tiebreak, candidate.commit, first, held_to, window)
+        return window is None or window.starts_tiebreak(candidate.label, new)
 
     def _recorded_elsewhere(self, candidate: FinalCandidate) -> bool:
         """Whether ``candidate``'s recorded value was measured on another node than this FINAL runs on, where both
@@ -655,9 +655,9 @@ class FinalSelector:
         return held - GAIN_ONLY_REFUSALS
 
     async def _judge_reproduction(
-        self, candidate: FinalCandidate, elsewhere: bool, start_tiebreak: Callable[[], bool] | None, request_id: str
+        self, candidate: FinalCandidate, elsewhere: bool, start_tiebreak: StartTiebreak | None, request_id: str
     ) -> _Reproduction | None:
-        """Judge ``candidate``'s cold start.
+        """Judge ``candidate``'s cold start; ``None`` when ``start_tiebreak`` leaves the third to a later run.
 
         It is held to its record as that is carried to this node (:attr:`FinalCandidate.carried`): a cold start more
         than the tolerance below it does not reproduce the commit. In a session of one baseline, and where nothing

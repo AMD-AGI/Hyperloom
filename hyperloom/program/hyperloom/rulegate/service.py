@@ -10,7 +10,7 @@ it asked for before instead of paying for another.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from statistics import fmean
@@ -18,7 +18,7 @@ from typing import Protocol
 
 from hyperloom.contracts.measurement import TestResult, Validity
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.contracts.gate import NotMeasured, ResultVerifier
+from hyperloom.contracts.gate import NotMeasured, ResultVerifier, StartTiebreak
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords, RecordSearch, SnapshotQuery
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
@@ -77,7 +77,7 @@ class GateService:
         return await self._flagged(judgement, recorded)
 
     async def compare_by_majority(
-        self, request_id: str, guards: frozenset[str], *, start_tiebreak: Callable[[], bool] | None = None
+        self, request_id: str, guards: frozenset[str], *, start_tiebreak: StartTiebreak | None = None
     ) -> Judgement | None:
         judgement = await self.compare(request_id)
         refused_by = frozenset(judgement.refused_by)
@@ -91,9 +91,9 @@ class GateService:
             alone = [await self._rule.first(test, recorded.values, root) for test in tests]
         if all(guards.intersection(one.refused_by) for one in alone):
             return judgement
-        if start_tiebreak is not None and not start_tiebreak():
+        if start_tiebreak is not None and not await start_tiebreak(request_id):
             return None
-        third_id = await self._retest_of(tests[-1], skip_withdrawn=True)
+        third_id = await self._retest_of(tests[-1], skip_unmeasured=True)
         try:
             third = await self._measured(third_id)
         except asyncio.CancelledError:
@@ -153,14 +153,16 @@ class GateService:
     async def root_gates(self) -> frozenset[str]:
         return self._rule.root_gates
 
-    async def _retest_of(self, first: TestRecord, *, skip_withdrawn: bool = False) -> str:
+    async def _retest_of(self, first: TestRecord, *, skip_unmeasured: bool = False) -> str:
+        """The retest of ``first``: the latest one asked for, or a new one when there is none. ``skip_unmeasured``
+        passes over those that were withdrawn or ended without a measurement."""
         snapshot = await self._blackboard.snapshot()
         asked = [
             record
             for record in snapshot.records
             if record.request.retest_of == first.request_id
             and repeats(record, first, self._rule)
-            and (not skip_withdrawn or record.withdrawn_at is None)
+            and not (skip_unmeasured and _unmeasured(record))
         ]
         if asked:
             return max(asked, key=lambda record: record.requested_at).request_id
@@ -207,6 +209,11 @@ def _majority(judgement: Judgement, alone: Sequence[Judgement], guards: frozense
 
 def _succeeded(record: TestRecord) -> bool:
     return record.result is not None and record.result.validity is Validity.SUCCEEDED
+
+
+def _unmeasured(record: TestRecord) -> bool:
+    """Whether ``record`` is over and holds no measurement; one still waiting or running may yet measure."""
+    return record.withdrawn_at is not None or (record.result is not None and not _succeeded(record))
 
 
 __all__ = ["GateBlackboard", "GateService"]

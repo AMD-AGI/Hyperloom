@@ -763,68 +763,137 @@ async def test_a_final_begun_again_reads_the_third_cold_start_it_asked_for(tmp_p
     assert judgement.gain_pct == pytest.approx(3.0)
 
 
-async def test_a_final_leg_defers_the_third_cold_start_if_it_cannot_finish(tmp_path: Path) -> None:
+def _cold_starts(bench: Bench, *starts: dict[str, float]) -> ColdStartRule:
+    """The bench's gate on the AgentX rule, whose cold starts read ``starts``."""
+
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=starts)
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    return rule
+
+
+def _leg_of(rule: ColdStartRule, tests: float) -> FinalWindow:
+    """The window of a leg that holds ``tests`` cold starts, each as long as it is priced; a leg begins with those
+    earlier legs read behind it."""
+
+    before, seconds = len(rule.seen), 100.0
+    return FinalWindow(
+        START + tests * seconds, lambda: START + max(min(len(rule.seen), 2) - before, 0) * seconds, seconds
+    )
+
+
+async def test_a_leg_too_short_for_the_third_cold_start_leaves_that_test_alone_to_the_next(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_HELD)
+    candidates, agentx = bench.candidates(both=False), replace(WORKLOAD, inferencex=None)
+    left = {"integration": (REPRODUCTION,)}
+
+    first = _leg_of(rule, 2.5)
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await bench.selector(agentx).select(candidates, first)
+    assert unfinished.value.left == left and len(rule.seen) == 2
+    assert first.progressed, "the next leg has one test less to run than this one had"
+    assert first.left["integration"][REPRODUCTION] == (100.0, 100.0), "the third test alone"
+
+    shorter = _leg_of(rule, 0.5)
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await bench.selector(agentx).select(candidates, shorter)
+    assert unfinished.value.left == left and len(rule.seen) == 2 and not shorter.progressed
+    assert shorter.on_another_node()[0] == 300.0, "a leg on another node runs all three"
+
+    last = _leg_of(rule, 1.0)
+    choice = await bench.selector(agentx).select(candidates, last)
+
+    assert choice.chosen == candidates.integration and last.progressed
+    assert len(rule.seen) == 3 and len(bench.final_tests()) == 1, "neither test that had ended ran again"
+
+
+async def test_two_candidates_that_both_need_a_third_cold_start_end_in_legs_of_one_length(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    lows = {bench.commits["i1"]: 0, bench.commits["c7"]: 0}
+
+    class LowFirst(ColdStartRule):
+        """The first cold start of each commit breaks the P90 guard, and every later one keeps it."""
+
+        def _reading(self, record: TestRecord) -> dict[str, float]:
+            first = record.request.retest_of is None
+            if record.request_id not in self.seen:
+                self.seen.append(record.request_id)
+                lows[record.request.parent_commit] += first
+            return {**AGENTX_RECORD, GRADED_INTVTY_P50: 103.0, **(P90_LOW if first else P90_HELD)}
+
+    rule = LowFirst(AgentXObjective.P50_INTERACTIVITY)
     bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
     selector = bench.selector(replace(WORKLOAD, inferencex=None))
-    candidates = bench.candidates(both=False)
     seconds = 100.0
 
-    def clock() -> float:
-        return START + min(len(rule.seen), 2) * seconds
+    def leg() -> FinalWindow:
+        before = len(rule.seen)
+        return FinalWindow(START + 4.5 * seconds, lambda: START + (len(rule.seen) - before) * seconds, seconds)
 
-    short = FinalWindow(START + 2 * seconds, clock, seconds)
+    window = leg()
+    with pytest.raises(FinalUnfinished):
+        await selector.select(bench.candidates(), window)
+    assert window.progressed
 
-    with pytest.raises(FinalUnfinished) as unfinished:
-        await selector.select(candidates, short)
+    choice = await selector.select(bench.candidates(), leg())
 
-    assert unfinished.value.left == {"integration": (REPRODUCTION,)}
-    assert len(rule.seen) == 2
-    assert short.left["integration"][REPRODUCTION] == (3 * seconds, 3 * seconds)
-    rule.seen.clear()
-    selector = bench.selector(replace(WORKLOAD, inferencex=None))
-    retry = FinalWindow(START + 2 * seconds, clock, seconds)
-    with pytest.raises(FinalUnfinished) as unfinished:
-        await selector.select(candidates, retry)
-    assert unfinished.value.left == {"integration": (REPRODUCTION,)}
-    assert not rule.seen
+    assert choice.chosen is not None and all(check.reproduced for check in choice.checks)
+    assert set(lows.values()) == {1} and len(rule.seen) == 6, "three cold starts of each, over both legs"
 
+
+async def test_legs_on_two_nodes_in_turn_that_each_defer_the_third_cold_start_do_not_go_on_for_ever(
+    tmp_path: Path,
+) -> None:
+    """A cold start is a node's: the second leg measures the first two again, and has nothing the first had not."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_LOW, P90_HELD, P90_LOW, P90_HELD, P90_HELD)
+    candidates, agentx = bench.candidates(both=False), replace(WORKLOAD, inferencex=None)
+    priced, grace, begun = 6000.0, 600.0, [0]
+    clock = Clock(now=lambda: START + (len(rule.seen) - begun[0]) * priced)
+
+    async def leg(node: str, tests: float) -> str:
+        begun[0] = len(rule.seen)
+        until = START + tests * priced
+        watch, window = LegWatch(SessionLayout(tmp_path), clock, until + grace), FinalWindow(until, clock.now, priced)
+        with pytest.raises(FinalUnfinished):
+            await bench.selector(agentx, node).select(candidates, window)
+        return watch.without_headway(window)
+
+    assert await leg("node-a", 2.5) == "", "the two tests no leg had run are kept"
+    said = await leg("node-b", 2.5)
+
+    assert "measured again what a leg on another node had" in said
+    assert f"so a leg needs {round((3 * priced + grace) / 60)} minutes" in said
+    begun[0] = len(rule.seen)
+    window = FinalWindow(START + 3 * priced, clock.now, priced)
+    choice = await bench.selector(agentx, "node-c").select(candidates, window)
+    assert choice.chosen == candidates.integration, "a leg of that length ends FINAL on any node"
+
+
+async def test_a_final_carried_on_asks_again_for_a_third_cold_start_that_did_not_measure(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = _cold_starts(bench, P90_LOW, P90_HELD, P90_HELD)
+    lost: list[str] = []
+
+    def third(request: TestRequest) -> bool:
+        if request.purpose is Purpose.CONFIRM and len(rule.seen) == 2 and not lost:
+            lost.append(request.request_id or "")
+        return request.request_id in lost
+
+    bench.toolbox.script(third, [Fate.MEASUREMENT])
+    selector, candidates = bench.selector(replace(WORKLOAD, inferencex=None)), bench.candidates(both=False)
     bench.regression.pooled = 9
-    long = FinalWindow(START + 3 * seconds, clock, seconds)
+    window = FinalWindow(START + 100.0, lambda: START, 100.0)
     with pytest.raises(FinalUnfinished) as unfinished:
-        await selector.select(candidates, long)
-    assert unfinished.value.left == {"integration": (REGRESSION,)}
-    assert len(rule.seen) == 3
+        await selector.select(candidates, window)
+    assert unfinished.value.left == {"integration": (REGRESSION,)} and lost and len(rule.seen) == 2
 
     bench.regression.pooled = 0
-    resumed = FinalWindow(START + 3 * seconds, clock, seconds)
-    assert (await selector.select(candidates, resumed)).chosen == candidates.integration
-    assert (3 * seconds, 3 * seconds) in resumed.read_back
-    assert len(rule.seen) == 3
+    choice = await selector.select(candidates)
 
-
-@pytest.mark.parametrize("took", [80.0, 100.0, 110.0], ids=["faster", "as-priced", "slower"])
-async def test_a_leg_that_deferred_the_third_cold_start_says_how_long_a_leg_holds_it(
-    tmp_path: Path, took: float
-) -> None:
-    bench = await Bench(tmp_path).build(CURVES)
-    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
-    priced, grace = 6000.0, 600.0
-    took *= priced / 100.0
-
-    clock = Clock(now=lambda: START + min(len(rule.seen), 2) * took)
-    until = START + 2 * took + 0.95 * priced
-    watch = LegWatch(SessionLayout(tmp_path), clock, until + grace)
-    window = FinalWindow(until, clock.now, priced)
-    with pytest.raises(FinalUnfinished):
-        await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False), window)
-
-    minutes = round((3 * max(took, priced) + grace) / 60)
-    said = watch.without_headway(window)
-    assert f"a leg needs {minutes} minutes from the start of its run" in said
-    assert "tests failed" not in said
+    assert choice.chosen == candidates.integration
+    assert len(rule.seen) == 3 and lost[0] not in rule.seen and len(bench.final_tests()) == 1
 
 
 async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path, monkeypatch) -> None:
@@ -851,7 +920,9 @@ async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path,
     assert check.cache_states_differ == ()
 
 
-async def test_cancelling_final_with_a_third_cold_start_pending_withdraws_it(tmp_path: Path, monkeypatch) -> None:
+async def test_a_final_cut_in_its_third_cold_start_withdraws_it_and_the_next_runs_that_test_alone(
+    tmp_path: Path, monkeypatch
+) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
     bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
@@ -881,11 +952,10 @@ async def test_cancelling_final_with_a_third_cold_start_pending_withdraws_it(tmp
     assert third_id in bench.toolbox.withdrawn
     monkeypatch.setattr(bench.toolbox, "submit_test", original)
     bench.toolbox.executor.gate.set()
-    (first_id,) = bench.final_tests()
-    judgement = await bench.gate.compare_by_majority(first_id, frozenset({"p90_regressed"}))
-    assert judgement is not None
-    assert len(judgement.request_ids) == 3 and third_id not in judgement.request_ids
-    assert judgement.refused_by == ()
+    choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False))
+
+    assert choice.chosen is not None and len(bench.final_tests()) == 1, "the first two are read back"
+    assert len(rule.seen) == 3 and third_id not in rule.seen
 
 
 class ColdCacheGate(GateService):
