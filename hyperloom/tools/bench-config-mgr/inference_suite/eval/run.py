@@ -3,9 +3,9 @@
 
 """The eval process: ``python -I -c EVAL_ENTRY <source roots> <request.json>`` scores one task against a served model.
 
-It runs in the staged lm-eval environment, so at import it needs only the standard library; lm-eval is imported once it runs, and
-imports :mod:`inference_suite.eval.model` itself. The request holds every input, and nothing is read from
-the environment.
+It runs in the staged lm-eval environment, so at import it needs only the standard library and ``hyperloom_common``;
+lm-eval is imported once it runs, and imports :mod:`inference_suite.eval.model` itself. The request holds every input,
+and nothing is read from the environment.
 """
 
 from __future__ import annotations
@@ -16,14 +16,28 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
+from hyperloom_common.checkout import PACKAGES
+
 EVAL_REQUEST_SCHEMA = "inference-suite-eval-request/1"
 #: The eval process's program. Its first argument names the source roots, joined as an import path is: the suite's own
 #: first, in the tree the eval definition hashed the model class from, then the others the suite imports from. ``-I``
-#: drops PYTHONPATH, so nothing else can point it there.
-EVAL_ENTRY = (
-    "import os, sys; sys.path[:0] = sys.argv.pop(1).split(os.pathsep); "
-    "from inference_suite.eval.run import main; main()"
-)
+#: drops PYTHONPATH, so nothing else can point it there. Only the app's packages are looked for in the roots: a root can
+#: be the site-packages of the Python that serves, whose other packages are built for that Python.
+EVAL_ENTRY = f"""\
+import os, sys
+from importlib.machinery import PathFinder
+
+class AppFinder:
+    roots = sys.argv.pop(1).split(os.pathsep)
+
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        return PathFinder.find_spec(name, cls.roots) if name in {PACKAGES!r} else None
+
+sys.meta_path.insert(0, AppFinder)
+from inference_suite.eval.run import main
+main()
+"""
 #: The lm-eval model name the eval runs under, and the class lm-eval imports for it once asked.
 MODEL_NAME = "inference-suite-chat"
 MODEL_CLASS = "inference_suite.eval.model:SuiteChatCompletion"

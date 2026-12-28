@@ -402,18 +402,20 @@ def test_the_eval_process_imports_the_suite_from_its_directory_and_the_rest_from
 ):
     # The suite's own directory is the first the eval process is given.
     assert eval_definition._SOURCE_ROOTS[0] == Path(eval_run.__file__).resolve().parents[2]
-    # A stand-in suite whose eval imports a module beside it or of the other directory, as the suite imports the app.
+    # A stand-in suite whose eval imports another package of the app, which lies beside it or in the other directory,
+    # and a package of its environment, of which the suite's directory holds another build, as a site-packages does.
     suite, libs = tmp_path / "tools", tmp_path / others
     (suite / "inference_suite" / "eval").mkdir(parents=True)
     (suite / "inference_suite" / "__init__.py").write_text("", encoding="utf-8")
     (suite / "inference_suite" / "eval" / "__init__.py").write_text("", encoding="utf-8")
     (suite / "inference_suite" / "eval" / "run.py").write_text(
-        "import sys\nimport beside_the_suite\n\n\n"
-        "def main():\n    print(__file__, beside_the_suite.__file__, *sys.argv[1:], sep='\\n')\n",
+        "import sys\nimport hyperloom_common\nimport yaml\n\n\n"
+        "def main():\n    print(__file__, hyperloom_common.__file__, *sys.argv[1:], sep='\\n')\n",
         encoding="utf-8",
     )
-    libs.mkdir(exist_ok=True)
-    (libs / "beside_the_suite.py").write_text("", encoding="utf-8")
+    (suite / "yaml.py").write_text("raise ImportError('built for another Python')\n", encoding="utf-8")
+    (libs / "hyperloom_common").mkdir(parents=True)
+    (libs / "hyperloom_common" / "__init__.py").write_text("", encoding="utf-8")
     plan = _accepted(_eval_round(), staged, tmp_path)
     monkeypatch.setattr(eval_definition, "_SOURCE_ROOTS", tuple(dict.fromkeys((suite, libs))))
 
@@ -422,6 +424,6 @@ def test_the_eval_process_imports_the_suite_from_its_directory_and_the_rest_from
 
     assert done.stdout.splitlines() == [
         str(suite / "inference_suite" / "eval" / "run.py"),
-        str(libs / "beside_the_suite.py"),
+        str(libs / "hyperloom_common" / "__init__.py"),
         "request.json",
     ], done.stderr
