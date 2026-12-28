@@ -9,13 +9,16 @@ it asked for before instead of paying for another.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
+from statistics import fmean
 from typing import Protocol
 
 from hyperloom.contracts.measurement import TestResult, Validity
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.contracts.gate import NotMeasured, ResultVerifier
+from hyperloom.contracts.gate import NotMeasured, ResultVerifier, StartTiebreak
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords, RecordSearch, SnapshotQuery
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
@@ -73,6 +76,33 @@ class GateService:
                 judgement = await self._rule.retest(judgement, retest, parent, root)
         return await self._flagged(judgement, recorded)
 
+    async def compare_by_majority(
+        self, request_id: str, guards: frozenset[str], *, start_tiebreak: StartTiebreak | None = None
+    ) -> Judgement | None:
+        judgement = await self.compare(request_id)
+        refused_by = frozenset(judgement.refused_by)
+        settled = not refused_by & guards or not refused_by <= self._rule.speed_gates
+        if len(judgement.request_ids) < 2 or settled or judgement.accuracy is AccuracyVerdict.FAILED:
+            return judgement
+        tests = [await self._measured(asked) for asked in judgement.request_ids]
+        recorded = await self._blackboard.recorded_value(tests[0].request.parent_commit)
+        root = await root_values(self._blackboard, tests[0])
+        with _judgeable():
+            alone = [await self._rule.first(test, recorded.values, root) for test in tests]
+        if all(guards.intersection(one.refused_by) for one in alone):
+            return judgement
+        if start_tiebreak is not None and not await start_tiebreak(request_id):
+            return None
+        third_id = await self._retest_of(tests[-1], skip_unmeasured=True)
+        try:
+            third = await self._measured(third_id)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._toolbox.cancel(third_id))
+            raise
+        with _judgeable():
+            alone.append(await self._rule.first(third, recorded.values, root))
+        return await self._flagged(_majority(judgement, alone, guards), recorded)
+
     async def remeasure(self, request_id: str) -> RecordedValue:
         first = await self._measured(request_id)
         if first.request.delta != RecipeDelta():
@@ -123,12 +153,16 @@ class GateService:
     async def root_gates(self) -> frozenset[str]:
         return self._rule.root_gates
 
-    async def _retest_of(self, first: TestRecord) -> str:
+    async def _retest_of(self, first: TestRecord, *, skip_unmeasured: bool = False) -> str:
+        """The retest of ``first``: the latest one asked for, or a new one when there is none. ``skip_unmeasured``
+        passes over those that were withdrawn or ended without a measurement."""
         snapshot = await self._blackboard.snapshot()
         asked = [
             record
             for record in snapshot.records
-            if record.request.retest_of == first.request_id and repeats(record, first, self._rule)
+            if record.request.retest_of == first.request_id
+            and repeats(record, first, self._rule)
+            and not (skip_unmeasured and _unmeasured(record))
         ]
         if asked:
             return max(asked, key=lambda record: record.requested_at).request_id
@@ -155,8 +189,31 @@ def _judgeable() -> Iterator[None]:
         raise NotMeasured(str(error)) from error
 
 
+def _majority(judgement: Judgement, alone: Sequence[Judgement], guards: frozenset[str]) -> Judgement:
+    """``judgement`` over the tests judged ``alone``: their means, and what refused any of them, less ``guards`` when
+    most of them broke none."""
+    broke = sum(bool(guards.intersection(one.refused_by)) for one in alone)
+    cleared = guards if 2 * broke < len(alone) else frozenset()
+    seen = dict.fromkeys(reason for one in alone for reason in one.refused_by)
+    shared = set.intersection(*(set(one.recorded_value) for one in alone))
+    return replace(
+        judgement,
+        gain_pct=fmean(one.gain_pct for one in alone),
+        request_ids=tuple(request_id for one in alone for request_id in one.request_ids),
+        recorded_value={key: fmean(one.recorded_value[key] for one in alone) for key in sorted(shared)},
+        accuracy=AccuracyVerdict.measured(all(one.accuracy is AccuracyVerdict.PASSED for one in alone)),
+        refused_by=tuple(reason for reason in seen if reason not in cleared),
+        cache_states_differ=(),
+    )
+
+
 def _succeeded(record: TestRecord) -> bool:
     return record.result is not None and record.result.validity is Validity.SUCCEEDED
+
+
+def _unmeasured(record: TestRecord) -> bool:
+    """Whether ``record`` is over and holds no measurement; one still waiting or running may yet measure."""
+    return record.withdrawn_at is not None or (record.result is not None and not _succeeded(record))
 
 
 __all__ = ["GateBlackboard", "GateService"]
