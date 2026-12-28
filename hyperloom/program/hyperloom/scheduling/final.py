@@ -499,12 +499,13 @@ class FinalSelector:
 
         await asyncio.to_thread(self._records.begin, candidates.state)
         baseline = candidates.baseline_value
-        validated = asyncio.gather(*(self._validated(candidate, baseline, window) for candidate in candidates.each))
-        started, found = await asyncio.gather(self._root_starts(candidates, window), validated)
+        validated = [asyncio.ensure_future(self._validated(each, baseline, window)) for each in candidates.each]
+        started = asyncio.ensure_future(self._root_starts(candidates, window))
+        await together(started, *validated)
         if window is not None and window.left:
             raise FinalUnfinished(window.left)
-        checks = tuple(filter(None, found))
-        root = self._root_among(checks, candidates) if started is None else started
+        checks = tuple(filter(None, (check.result() for check in validated)))
+        root = started.result() or self._root_among(checks, candidates)
         if root is not None:
             if root.warning:
                 logger.warning("final: %s", root.warning)

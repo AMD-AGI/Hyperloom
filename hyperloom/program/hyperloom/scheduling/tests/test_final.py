@@ -35,6 +35,7 @@ from hyperloom.contracts.measurement import (
     TestResult,
     Validity,
 )
+from hyperloom.contracts.toolbox import CancelOutcome
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
@@ -1053,6 +1054,32 @@ async def test_a_cancelled_final_takes_its_tests_back(tmp_path: Path) -> None:
     bench.toolbox.executor.gate.clear()
     selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
     while len(bench.final_tests()) < 2:
+        await asyncio.sleep(0)
+
+    selecting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await selecting
+
+    assert bench.toolbox.withdrawn.keys() == bench.final_tests().keys() | bench.root_starts().keys()
+
+
+async def test_a_cancelled_final_ends_once_every_test_is_taken_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The root's test is taken back at once, and the candidate's some time later."""
+
+    bench = await Bench(tmp_path).build({})
+    bench.toolbox.executor.gate.clear()
+    cancel = bench.toolbox.cancel
+
+    async def slowly(request_id: str) -> CancelOutcome:
+        if request_id in bench.final_tests():
+            await asyncio.sleep(0.2)
+        return await cancel(request_id)
+
+    monkeypatch.setattr(bench.toolbox, "cancel", slowly)
+    selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
+    while len(bench.final_tests()) < 2 or not bench.root_starts():
         await asyncio.sleep(0)
 
     selecting.cancel()
