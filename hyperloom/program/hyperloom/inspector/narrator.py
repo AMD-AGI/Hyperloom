@@ -137,10 +137,6 @@ class NarratorStatus:
     model: str | None
     entries: tuple[NarratorEntry, ...]
 
-    @classmethod
-    def off(cls, reason: str) -> NarratorStatus:
-        return cls(False, reason, None, ())
-
 
 @dataclass(frozen=True)
 class _Call:
@@ -194,9 +190,7 @@ class Narrator:
             if latest is not None and latest.fingerprint == fingerprint and not force:
                 return NarratorReply(latest, reused=True)
             self._claim(narration=True)
-        user = self._digest(view, earlier)
-        if focus:
-            user += f"\n\n## The user's focus\nPay particular attention to: {focus}"
+        user = self._prompt(view, earlier, focus)
         return self._call(_Call(Operation.NARRATE, user, clock, focus, fingerprint=fingerprint))
 
     def ask(self, question: str, focus: str, item: explain.ItemRef | None) -> NarratorReply:
@@ -212,15 +206,12 @@ class Narrator:
         with self._lock:
             earlier = self._listed(clock)
             self._claim(narration=False)
-        user = self._digest(view, earlier)
-        if focus:
-            user += f"\n\n## The user's focus\n{focus}"
+        user = self._prompt(view, earlier, focus)
         if facts is not None:
             user += f"\n\n## The item to explain\n{facts.text}"
         user += f"\n\n## Question\n{question}"
-        if facts is None:
-            return self._call(_Call(Operation.ASK, user, clock, focus, question))
-        return self._call(_Call(Operation.EXPLAIN, user, clock, focus, question, item, facts.label))
+        operation, label = (Operation.ASK, "") if facts is None else (Operation.EXPLAIN, facts.label)
+        return self._call(_Call(operation, user, clock, focus, question, item, label))
 
     def _view(self) -> Mapping:
         """The watcher's view as of its last blackboard read, or :class:`NarratorBusy` in replay when no poll since the
@@ -231,8 +222,9 @@ class Narrator:
         return view
 
     @staticmethod
-    def _digest(view: Mapping, earlier: list[NarratorEntry]) -> str:
-        return digest.build(view, [encode(e) for e in earlier[-_EARLIER:]])
+    def _prompt(view: Mapping, earlier: list[NarratorEntry], focus: str) -> str:
+        text = digest.build(view, [encode(e) for e in earlier[-_EARLIER:]])
+        return text + (f"\n\n## The user's focus\nPay particular attention to: {focus}" if focus else "")
 
     def _claim(self, narration: bool) -> None:
         """Take the one call slot (the lock held), or raise :class:`NarratorBusy` saying why not."""

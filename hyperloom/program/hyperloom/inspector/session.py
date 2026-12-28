@@ -42,8 +42,10 @@ from hyperloom.contracts.blackboard.records import (
     priced_usd,
 )
 from hyperloom.contracts.blackboard.vocab import UsageSource
+from hyperloom.contracts.judgement import Judgement
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.measurement import FailureClass, Validity
+from hyperloom.rulegate.decision import Action, decide
 from hyperloom.scheduling.decisions import DecisionKind, stopped_at
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.manifest import SessionManifest, read_manifest
@@ -150,7 +152,8 @@ class TestEntry:
     """One test as the page lists it. ``started_at`` and ``finished_at`` are when its measurement ran, as its result
     says (``None`` before the result, or when the result does not say); nothing the session records tells when a test
     in flight left the queue. ``change`` is what it changes in the recipe, then what for: a list cuts the end.
-    ``verdict`` and ``gain_pct``, the gain over its parent, are the gate's (``None`` before it judged the test)."""
+    ``judgement`` is the gate's and ``action`` what its commit table asks for on it (``None`` before it judged the
+    test); what was done can differ, as ``conclusion`` says. ``retest_of`` is the test a retest repeats."""
 
     __test__ = False
 
@@ -172,8 +175,9 @@ class TestEntry:
     failure_class: str | None
     failure_reason: str | None
     health: TestHealth
-    verdict: str | None
-    gain_pct: float | None
+    retest_of: str | None
+    judgement: Judgement | None
+    action: Action | None
     conclusion: str | None
     commit_id: str | None
 
@@ -199,8 +203,9 @@ class TestEntry:
             failure_class=None if result is None or result.failure_class is None else result.failure_class.value,
             failure_reason=None if result is None else result.failure_reason,
             health=TestHealth.of(record),
-            verdict=None if judgement is None else judgement.verdict.value,
-            gain_pct=None if judgement is None else judgement.gain_pct,
+            retest_of=request.retest_of,
+            judgement=judgement,
+            action=None if judgement is None else decide(judgement),
             conclusion=None if record.conclusion is None else record.conclusion.value,
             commit_id=record.commit_id,
         )

@@ -12,9 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.blackboard.tests.factories import FakeClock, delta, intent, result
+from hyperloom.blackboard.tests.factories import START, FakeClock, delta, intent, judgement, request, result
 from hyperloom.blackboard.tests.sessions import METRIC, Writers
-from hyperloom.contracts.measurement import RoundValue
+from hyperloom.contracts.blackboard import Role
+from hyperloom.contracts.blackboard.records import JudgementWrite, MergeAttempt
+from hyperloom.contracts.blackboard.vocab import Conclusion
+from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
+from hyperloom.contracts.measurement import Purpose, RoundValue
 from hyperloom.inspector import digest, explain
 from hyperloom.inspector.digest import clock_of, decision_line
 from hyperloom.inspector.explain import ItemKind, ItemNotFound, ItemRef
@@ -177,6 +181,7 @@ def _decided(kind: str, branch: str, reason: str, **detail) -> dict:
 def _explained(session: Path, kind: ItemKind, item_id: str, decisions: list[dict] | None = None) -> str:
     watcher = _live(session)
     view = watcher.snapshot()
+    view["clock"]["now"] = START + 1030.0
     view["streams"]["decision"] = decisions or []
     return explain.facts(watcher, view, ItemRef(kind, item_id)).text
 
@@ -245,3 +250,84 @@ def test_the_digest_prints_a_small_baseline_and_counts_usage_rows(tmp_path, ran_
     text = digest.build(view)
 
     assert f"Baseline {METRIC} 0.043211\n" in text and "LLM specialist for s1: $1.25 over 1 usage rows" in text
+
+
+@pytest.fixture
+def judged(tmp_path, ran_session) -> tuple[Path, Callable[..., None]]:
+    """The scripted session, and a way to add to it a test on ``s1`` that ended at 10 and was judged at 400 seconds
+    after the clock's start, with its retest when *retest* names one."""
+    session = _in_flight(tmp_path, ran_session)
+    clock = FakeClock()
+    writers = Writers(SessionLayout(session).blackboard, clock)
+
+    def add(request_id: str, conclusion: Conclusion, commit_id: str | None = None, retest: str = "", **judged) -> None:
+        of = intent("s1", "c1", "sampler", request_id)
+        clock.now = START + 10.0
+        asyncio.run(writers.measure("s1", request_id, of, delta(f"--{request_id}")))
+        if retest:
+            again = request(request_id, of, delta(f"--{request_id}"))
+            again = dataclasses.replace(again, request_id=retest, purpose=Purpose.CONFIRM, retest_of=request_id)
+            asyncio.run(writers.as_role(Role.TOOLBOX).write_request(again))
+            asyncio.run(writers.as_role(Role.TOOLBOX).write_result(result(retest)))
+        clock.now = START + 400.0
+        verdict = judgement(6.1, (request_id, *([retest] if retest else [])))
+        write = JudgementWrite(request_id, dataclasses.replace(verdict, **judged), conclusion, commit_id)
+        asyncio.run(writers.as_role(Role.GATE).write_judgement(write))
+
+    return session, add
+
+
+def test_a_gain_confirmed_by_its_retest_and_the_retest_are_told_as_such(judged):
+    session, add = judged
+    add("g1", Conclusion.COMMITTED, "c7", retest="g2")
+
+    first, retest = _explained(session, ItemKind.TEST, "g1"), _explained(session, ItemKind.TEST, "g2")
+
+    assert "judged 10m ago after its retest, concluded committed as c7, improved at +6.10%" in first
+    assert "test g2 on s1 (test, confirm, a retest of g1): measured" in retest and "It repeats test g1 on s1" in retest
+    assert "g2" not in first
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "judged_as", "told"),
+    [
+        (
+            Conclusion.DIAGNOSIS_PENDING,
+            {"verdict": Verdict.BLOCKED, "accuracy": AccuracyVerdict.FAILED, "refused_by": ("dropped_requests",)},
+            "blocked at +6.10% over its parent, kept from improved by dropped_requests, the accuracy gate;",
+        ),
+        (
+            Conclusion.RECORDED_ONLY,
+            {"verdict": Verdict.NEEDS_CONFIRM, "refused_by": ("dropped_requests",)},
+            "needs_confirm at +6.10% over its parent, not landed because its branch was at another commit;",
+        ),
+        (
+            Conclusion.RECORDED_ONLY,
+            {"verdict": Verdict.IMPROVED},
+            "improved at +6.10% over its parent, not landed because its branch was at another commit;",
+        ),
+    ],
+)
+def test_a_gain_held_back_is_told_with_what_held_it(judged, conclusion, judged_as, told):
+    session, add = judged
+    add("g1", conclusion, **judged_as)
+
+    assert told in _explained(session, ItemKind.TEST, "g1")
+
+
+def test_a_commit_is_told_with_when_it_was_made_and_why_its_merge_was_refused(judged):
+    session, add = judged
+    add("g1", Conclusion.COMMITTED, "c7")
+    writers = Writers(SessionLayout(session).blackboard, FakeClock(START + 500.0))
+    merge = request("m7", intent("integration", "i1", "merge", "c7"), purpose=Purpose.INTEGRATION)
+    asyncio.run(writers.as_role(Role.TOOLBOX).write_request(merge))
+    asyncio.run(writers.as_role(Role.INTEGRATOR).record_merge_attempt(MergeAttempt(("c7",), "i1", request_id="m7")))
+    asyncio.run(writers.as_role(Role.TOOLBOX).write_result(result("m7")))
+    dropped = dataclasses.replace(judgement(2.8, ("m7",), verdict=Verdict.BLOCKED), refused_by=("dropped_requests",))
+    refused = JudgementWrite("m7", dropped, Conclusion.NOT_STACKABLE)
+    asyncio.run(writers.as_role(Role.INTEGRATOR).write_judgement(refused))
+
+    told = _explained(session, ItemKind.COMMIT, "c7")
+
+    assert "commit c7 on s1, made 10m ago: +6.10%" in told and "ended 16m ago, judged 10m ago" in told
+    assert "Its last merge's test: test m7 " in told and "kept from improved by dropped_requests" in told

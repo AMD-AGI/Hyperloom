@@ -199,7 +199,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(artifacts.diff(w.session_dir, q.get("a", ""), q.get("b", "")))
             if route == "/api/narrator":
                 n = self.server.narrator
-                return self._json(encode(n.status() if n is not None else NarratorStatus.off(NARRATOR_OFF)))
+                return self._json(
+                    encode(n.status() if n is not None else NarratorStatus(False, NARRATOR_OFF, None, ()))
+                )
             if route == "/api/conversation":
                 rec = w.conversation(q.get("call_id", ""))
                 return (
@@ -240,16 +242,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self) -> dict:
         """The request's JSON object; ``ValueError`` says what is wrong with it."""
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError as exc:
-            raise ValueError("bad Content-Length") from exc
+        length = int(self.headers.get("Content-Length") or 0)
         if length > _MAX_BODY:
             raise ValueError(f"body over {_MAX_BODY} bytes")
-        try:
-            body = json.loads(self.rfile.read(length) if length > 0 else b"{}")
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise ValueError("body is not JSON") from exc
+        body = json.loads(self.rfile.read(length) if length > 0 else b"{}")
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
         return body

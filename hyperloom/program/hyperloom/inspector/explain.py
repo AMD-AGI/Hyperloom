@@ -23,9 +23,10 @@ from hyperloom.inspector.digest import (
     branch_line,
     clip,
     clock_of,
-    commit_line,
+    commit_lines,
     compact,
     decision_line,
+    metric_of,
     short,
     test_line,
     ymd_hms,
@@ -70,11 +71,9 @@ class ItemRef:
         """The reference *obj* from a request body; ``ValueError`` says what is wrong with it."""
         if not isinstance(obj, dict) or set(obj) != {"kind", "id"}:
             raise ValueError('item must be a JSON object {"kind": ..., "id": ...}')
-        kind, item_id = obj["kind"], obj["id"]
-        if kind not in {k.value for k in ItemKind}:
-            raise ValueError(
-                f"unknown item kind {clip(str(kind), _QUOTED_INPUT)!r}; expected one of {[k.value for k in ItemKind]}"
-            )
+        kind, item_id, kinds = obj["kind"], obj["id"], [k.value for k in ItemKind]
+        if kind not in kinds:
+            raise ValueError(f"unknown item kind {clip(str(kind), _QUOTED_INPUT)!r}; expected one of {kinds}")
         if not isinstance(item_id, str) or not 0 < len(item_id) <= MAX_ID:
             raise ValueError(f"item.id must be a string of 1 to {MAX_ID} characters")
         if kind in (ItemKind.DECISION, ItemKind.JUDGE_CALL) and not item_id.isdigit():
@@ -113,10 +112,6 @@ def facts(watcher: Watcher, view: Mapping, ref: ItemRef) -> ItemFacts:
     if len(text) > MAX_CHARS:
         text = text[: MAX_CHARS - len(_TRUNCATED)] + _TRUNCATED
     return ItemFacts(redact_text(found.label), text)
-
-
-def _metric(view: Mapping) -> str:
-    return view["gain"]["metric"] if view["gain"] is not None else "the session's metric"
 
 
 def _one(rows: list, matches: Callable[[Mapping], bool], what: str) -> Mapping:
@@ -188,10 +183,10 @@ def _test(watcher: Watcher, view: Mapping, request_id: str) -> _Found:
         f"Test {request_id}: " + test_line(test, clock, _EXCHANGE),
         f"Parent commit {test['parent_commit']}; validity {test['validity']}, failure class {test['failure_class']}",
     ]
+    lines += ["It repeats " + test_line(t, clock) for t in view["tests"] if t["request_id"] == test["retest_of"]]
     rounds = [p for p in view["points"] if p["request_id"] == request_id]
-    lines += [_round(p, _metric(view), _ROUND if len(rounds) > 1 else MAX_CHARS) for p in rounds]
-    commits = view["summary"]["commits"] or []
-    lines += ["It made " + commit_line(c, _metric(view)) for c in commits if c["request_id"] == request_id]
+    lines += [_round(p, metric_of(view), _ROUND if len(rounds) > 1 else MAX_CHARS) for p in rounds]
+    lines += ["It made " + line for line in commit_lines(view, lambda c: c["request_id"] == request_id)]
     files = _files_naming(watcher, view, request_id)
     lines += _decisions_naming(view, request_id) + _listing(files, clock)
     return _Found(f"test {short(request_id)}", "\n".join(lines), _newest_log(files))
@@ -216,7 +211,7 @@ def _branch(watcher: Watcher, view: Mapping, name: str) -> _Found:
     tests = [t for t in view["tests"] if t["branch"] == name]
     lines += [f"Its tests ({len(tests)}, the last {min(len(tests), _NEARBY)}, newest first):"] if tests else []
     lines += ["  " + test_line(t, clock) for t in reversed(tests[-_NEARBY:])]
-    lines += [commit_line(c, _metric(view)) for c in view["summary"]["commits"] or [] if c["branch"] == name]
+    lines += commit_lines(view, lambda c: c["branch"] == name)
     lines += ["Its decisions:", *("  " + decision_line(d, clock) for d in decisions[-_NEARBY:])] if decisions else []
     lines += [
         f"LLM {u['source']}: ${u['cost_usd']:.2f}, {u['rows']} usage rows" for u in view["usage"] if u["branch"] == name
@@ -227,15 +222,16 @@ def _branch(watcher: Watcher, view: Mapping, name: str) -> _Found:
 
 def _commit(watcher: Watcher, view: Mapping, commit_id: str) -> _Found:
     commit = _one(view["summary"]["commits"] or [], lambda c: c["commit_id"] == commit_id, f"commit {commit_id!r}")
-    lines = [f"Commit {commit_id}: " + commit_line(commit, _metric(view))]
+    lines = [f"Commit {commit_id}: " + line for line in commit_lines(view, lambda c: c is commit)]
     lines.append(
         f"Merge attempts {commit['merge_attempts']}, not stackable {commit['not_stackable']}; fixes correctness "
         f"{commit['fixes_correctness']}, foundation fix {commit['foundation_fix']}"
     )
     if commit["last_merge"] is not None:
         lines.append("Last merge: " + clip(commit["last_merge"], _EXCHANGE))
-    clock = clock_of(view)
-    lines += ["Its test: " + test_line(t, clock) for t in view["tests"] if t["request_id"] == commit["request_id"]]
+    clock, merge = clock_of(view), commit["last_merge"] or {}
+    for what, wanted in (("Its test", commit["request_id"]), ("Its last merge's test", merge.get("request_id"))):
+        lines += [f"{what}: {test_line(t, clock)}" for t in view["tests"] if t["request_id"] == wanted]
     return _Found(f"commit {short(commit_id)}", "\n".join(lines + _decisions_naming(view, commit_id)))
 
 

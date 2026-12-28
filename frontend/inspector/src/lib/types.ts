@@ -134,6 +134,22 @@ export type TestState = "in_flight" | "measured" | "judged" | "withdrawn";
 export type TestHealth =
   "in_flight" | "unfinished" | "ok" | "withdrawn" | "candidate_failed" | "infra_failed" | "unclear";
 
+export interface Judgement {
+  verdict: "improved" | "flat" | "regressed" | "needs_confirm" | "blocked" | "inconclusive";
+  /** The gain over the test's parent, and the bar it had to pass, in percent. */
+  gain_pct: number;
+  threshold_pct: number;
+  /** The tests behind it: the first one, and its retest once there is one. */
+  request_ids: string[];
+  recorded_value: Record<string, number>;
+  accuracy: "passed" | "failed" | "not_measured";
+  /** The checks that kept it from `improved`. */
+  refused_by: string[];
+  fixes_correctness: boolean;
+  foundation_fix: boolean;
+  cache_states_differ: string[];
+}
+
 export interface Test {
   request_id: string;
   branch: string;
@@ -155,9 +171,11 @@ export interface Test {
   failure_class: string | null;
   failure_reason: string | null;
   health: TestHealth;
-  /** The gate's verdict and the gain over its parent in percent; null before the gate judged it. */
-  verdict: string | null;
-  gain_pct: number | null;
+  /** The test a retest repeats. */
+  retest_of: string | null;
+  /** The gate's judgement and what its commit table asks for on it; null before the gate judged the test. */
+  judgement: Judgement | null;
+  action: "retest" | "commit" | "request_fork" | "diagnose" | "record_only" | null;
   conclusion: string | null;
   commit_id: string | null;
 }

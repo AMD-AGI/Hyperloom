@@ -119,7 +119,7 @@ def test_the_digest_says_a_test_in_flight_may_be_queued_and_one_the_run_left_is_
     test = {"request_id": "r9", "branch": "b01", "kind": "test", "purpose": "explore", "state": "in_flight"}
     test |= {"health": "in_flight", "requested_at": 1000.0, "measured_at": None, "withdrawn_at": None}
     test |= {"conclusion": None, "commit_id": None, "failure_reason": None, "withdrawal_reason": ""}
-    test |= {"verdict": None, "gain_pct": None, "change": "add args --x, for attention / fuse"}
+    test |= {"judgement": None, "retest_of": None, "action": None, "change": "add args --x, for attention / fuse"}
 
     assert digest.test_line(test, 1600.0) == (
         "test r9 on b01 (test, explore): in_flight, queued or running (the session does not record which), "

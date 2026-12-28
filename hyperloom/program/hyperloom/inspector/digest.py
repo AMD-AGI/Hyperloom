@@ -13,10 +13,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from hyperloom.contracts.blackboard.vocab import Conclusion
+from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
 from hyperloom.inspector.redact import redact_text
+from hyperloom.rulegate.decision import Action
 
 MAX_CHARS = 24_000
 LINE = 240
@@ -30,6 +33,9 @@ _HEALTH = {
     _IN_FLIGHT: ", queued or running (the session does not record which)",
     _UNFINISHED: ", unfinished: the run ended before it was measured",
 }
+
+#: What the gate does next with a gain that lands only while its branch is at the commit it was measured on.
+_LANDS_ON_ITS_PARENT = (Action.RETEST.value, Action.COMMIT.value)
 
 
 def ymd_hms(t: float | None) -> str:
@@ -63,15 +69,30 @@ def clock_of(view: Mapping) -> float:
 def test_line(test: Mapping, clock: float, room: int = 160) -> str:
     """One test: where it ran, what it was for, how it went and when, then why and what it changed, each in *room*."""
     end = test["measured_at"] or test["withdrawn_at"]
-    line = f"test {short(test['request_id'])} on {test['branch']} ({test['kind']}, {test['purpose']}): {test['state']}"
+    line = f"test {short(test['request_id'])} on {test['branch']} ({test['kind']}, {test['purpose']}"
+    line += (f", a retest of {short(test['retest_of'])}" if test["retest_of"] else "") + f"): {test['state']}"
     line += _HEALTH.get(test["health"], f", {test['health']}")
     line += f", requested {ago(test['requested_at'], clock)}" + (f", ended {ago(end, clock)}" if end else "")
+    judgement = test["judgement"]
+    if judgement:
+        line += f", judged {ago(test['judged_at'], clock)}"
+        line += " after its retest" if len(judgement["request_ids"]) > 1 else ""
     if test["conclusion"]:
         line += f", concluded {test['conclusion']}" + (f" as {short(test['commit_id'])}" if test["commit_id"] else "")
-    if test["verdict"]:
-        line += f", {test['verdict']} at {test['gain_pct']:+.2f}% over its parent"
+    line += _verdict(test, judgement) if judgement else ""
     why = test["failure_reason"] or test["withdrawal_reason"]
     return line + (f": {clip(why, room)}" if why else "") + f"; its change: {clip(test['change'], room)}"
+
+
+def _verdict(test: Mapping, judgement: Mapping) -> str:
+    """The gate's verdict and gain, and what held the gain back or kept the test from ``improved``."""
+    line = f", {judgement['verdict']} at {judgement['gain_pct']:+.2f}% over its parent"
+    if test["conclusion"] == Conclusion.RECORDED_ONLY and test["action"] in _LANDS_ON_ITS_PARENT:
+        return line + ", not landed because its branch was at another commit"
+    refused = judgement["refused_by"] + ["the accuracy gate"] * (judgement["accuracy"] == AccuracyVerdict.FAILED)
+    if not refused or judgement["verdict"] == Verdict.IMPROVED:
+        return line
+    return line + f", kept from improved by {', '.join(refused)}"
 
 
 def branch_line(branch: Mapping, clock: float, room: int = 120) -> str:
@@ -88,9 +109,9 @@ def branch_line(branch: Mapping, clock: float, room: int = 120) -> str:
     return line
 
 
-def commit_line(commit: Mapping, metric: str) -> str:
-    line = f"commit {short(commit['commit_id'])} on {commit['branch']}: {commit['gain_pct']:+.2f}% {metric}"
-    line += f" over {short(commit['parent_commit'])} (test {short(commit['request_id'])})"
+def _commit_line(commit: Mapping, metric: str, made: str) -> str:
+    line = f"commit {short(commit['commit_id'])} on {commit['branch']}, made {made}: {commit['gain_pct']:+.2f}%"
+    line += f" {metric} over {short(commit['parent_commit'])} (test {short(commit['request_id'])})"
     if commit["merged_into"]:
         return line + f", merged into {short(commit['merged_into'])}"
     merge = commit["last_merge"]
@@ -121,10 +142,9 @@ def _run(view: Mapping) -> list[str]:
     if run["scheduler"] is not None:
         lines.append(f"Scheduler: {run['scheduler']['state']}")
     end = run["end"]
-    if end is not None and end["recorded"]:
-        lines.append(f"The run ended {ago(end['at'], clock['now'])}")
-    elif end is not None:
-        lines.append(f"The run ended at a time not recorded; its last activity was {ago(end['at'], clock['now'])}")
+    if end is not None:
+        ended = "The run ended" + ("" if end["recorded"] else " at a time not recorded; its last activity was")
+        lines.append(f"{ended} {ago(end['at'], clock['now'])}")
     if run["report"] is not None:
         lines.append(f"Report written {ago(run['report']['closed_at'], clock['now'])}")
     return lines
@@ -155,16 +175,20 @@ def _tests(view: Mapping) -> list[str]:
     lines = ["Tests: " + (", ".join(f"{key} {n}" for key, n in sorted(counts.items())) or "none")]
     lines += ["In flight: " + test_line(t, clock) for t in tests if t["health"] == _IN_FLIGHT]
     lines += ["Unfinished: " + test_line(t, clock) for t in tests if t["health"] == _UNFINISHED]
-    done = sorted(
-        (t for t in tests if t["state"] != _IN_FLIGHT), key=lambda t: t["measured_at"] or t["withdrawn_at"] or 0
-    )
+    done = [t for t in tests if t["state"] != _IN_FLIGHT]
+    done.sort(key=lambda t: t["measured_at"] or t["withdrawn_at"] or 0)
     return lines + ["Ended: " + test_line(t, clock) for t in done[-_FINISHED:]]
 
 
-def _commits(view: Mapping) -> list[str]:
-    commits, gain = view["summary"]["commits"], view["gain"]
-    metric = gain["metric"] if gain is not None else "the session's metric"
-    return [commit_line(c, metric) for c in commits or ()]
+def metric_of(view: Mapping) -> str:
+    return view["gain"]["metric"] if view["gain"] is not None else "the session's metric"
+
+
+def commit_lines(view: Mapping, keep: Callable[[Mapping], bool] = bool) -> list[str]:
+    """The commits *keep* holds for (all by default), each made when the gate judged its test."""
+    clock, judged = clock_of(view), {t["request_id"]: t["judged_at"] for t in view["tests"]}
+    commits = [c for c in view["summary"]["commits"] or () if keep(c)]
+    return [_commit_line(c, metric_of(view), ago(judged[c["request_id"]], clock)) for c in commits]
 
 
 def _decisions(view: Mapping) -> list[str]:
@@ -180,8 +204,7 @@ def _judge_and_spend(view: Mapping) -> list[str]:
         failed = sum(c["failed"] for c in calls)
         lines.append(f"Judge calls: {len(calls)}, {failed} failed, the last {ago(calls[-1]['at'], clock)}")
     for usage in view["usage"]:
-        who = usage["branch"] or "the scheduler"
-        tokens = usage["tokens"]
+        who, tokens = usage["branch"] or "the scheduler", usage["tokens"]
         lines.append(
             f"LLM {usage['source']} for {who}: ${usage['cost_usd']:.2f} over {usage['rows']} usage rows "
             f"({usage['unpriced_rows']} unpriced), {tokens['input']} input, {tokens['output']} output, "
@@ -193,10 +216,8 @@ def _judge_and_spend(view: Mapping) -> list[str]:
 def _earlier(entries: Sequence[Mapping], clock: float) -> list[str]:
     lines = []
     for entry in entries:
-        head = f"{'Narration' if entry['kind'] == 'narration' else 'Answer'} at {ymd_hms(entry['clock'])}"
-        head += f" ({ago(entry['clock'], clock)})" + (
-            f", Q: {clip(entry['question'], 300)}" if entry["question"] else ""
-        )
+        head = f"{entry['kind'].capitalize()} at {ymd_hms(entry['clock'])} ({ago(entry['clock'], clock)})"
+        head += f", Q: {clip(entry['question'], 300)}" if entry["question"] else ""
         lines += [head, clip(entry["text"], _EARLIER_TEXT)]
     return lines
 
@@ -209,7 +230,7 @@ def build(view: Mapping, earlier: Sequence[Mapping] = ()) -> str:
         ("State", _state(view)),
         ("Branches", [branch_line(b, clock_of(view)) for b in view["graph"]["branches"]]),
         ("Tests", _tests(view)),
-        ("Commits", _commits(view)),
+        ("Commits", commit_lines(view)),
         ("The scheduler's decisions", _decisions(view)),
         ("Judge and LLM spend", _judge_and_spend(view)),
         ("Earlier narration and questions", _earlier(earlier, clock_of(view))),
