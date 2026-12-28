@@ -19,9 +19,9 @@ from hyperloom.measure.manifest import RESULT_SCHEMA, encode_manifest
 from hyperloom.measure.runner.tools import INFERENCE_SUITE_DIR
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base, staging_key
 from inference_suite.contracts import BaseLaunch, NormalisedManifest, PackageIdentity, Workload
-from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, LM_EVAL_VERSION, LM_EVAL_WHEEL_SHA256
+from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, LM_EVAL_VERSION
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.client_env import BUILD_FILE, CLIENT_DIR, CLIENT_SITE_PACKAGES, STAGED_LOCK
+from inference_suite.client_env import BUILD_FILE, CLIENT_DIR, CLIENT_SITE_PACKAGES, LM_EVAL_CLIENT, STAGED_LOCK
 from inference_suite.staging import (
     GSM8K_TASK,
     INFERENCEX_REQUIRED,
@@ -140,9 +140,11 @@ def point_document(yaml_text: str) -> dict[str, Any]:
     return {"yaml": yaml_text, "sha256": hashlib.sha256(yaml_text.encode()).hexdigest()}
 
 
-#: What :func:`stage_into` stages below the staged InferenceX root, by relative path: the files a load runs, and a
-#: client environment whose build record, lock and one installed distribution give :data:`STAGING`.
+#: What :func:`stage_into` stages below the staged InferenceX root, by relative path: the files a load runs, and
+#: two client environments whose build record, lock and one installed distribution each give :data:`STAGING`.
 _HARNESS_SHA256 = "c" * 64
+_LM_EVAL_SHA256 = "e" * 64
+_BUILD = json.dumps({"version": "3.12.15", "sha256": "b" * 64, "bundled": ["pip"]}).encode()
 #: A public dataset loader of the staged client and the Hub repository its registry names for it.
 STAGED_TRACE_LOADER = "semianalysis_cc_traces_weka_062126"
 STAGED_TRACE_REPO = "semianalysisai/cc-traces-weka-062126"
@@ -153,10 +155,12 @@ _STAGED_FILES = {
         f"public_dataset_loader:\n  {STAGED_TRACE_LOADER}:\n    class: aiperf.dataset:Loader\n"
         f"    metadata:\n      hf_dataset_name: {STAGED_TRACE_REPO}\n"
     ).encode(),
-    BUILD_FILE: json.dumps({"version": "3.12.15", "sha256": "b" * 64, "bundled": ["pip"]}).encode(),
+    BUILD_FILE: _BUILD,
     STAGED_LOCK: f"agentx-harness==1.0.13 --hash=sha256:{_HARNESS_SHA256}\n".encode(),
     f"{CLIENT_DIR}/lib/python3.12/site-packages/agentx_harness-1.0.13.dist-info/RECORD": b"agentx_cli.py,,\n",
     f"{CLIENT_DIR}/lib/python3.12/site-packages/pip-26.2.2.dist-info/RECORD": b"pip/__init__.py,,\n",
+    LM_EVAL_CLIENT.build_file: _BUILD,
+    LM_EVAL_CLIENT.staged_lock: f"lm-eval=={LM_EVAL_VERSION} --hash=sha256:{_LM_EVAL_SHA256}\n".encode(),
 }
 STAGING_MANIFEST = StagingManifest(
     {
@@ -165,15 +169,14 @@ STAGING_MANIFEST = StagingManifest(
         )
     }
 ).to_bytes()
-#: The normalised manifest of that staging with lm-eval at its pin, which is how a sheet names it and how both sides
-#: compare theirs.
+#: The normalised manifest of that staging, which is how a sheet names it and how both sides compare theirs.
 STAGING = NormalisedManifest(
     INFERENCEX_CLIENT_COMMIT,
     "3.12.15",
     "b" * 64,
     (
         PackageIdentity("agentx-harness", "1.0.13", _HARNESS_SHA256),
-        PackageIdentity("lm-eval", LM_EVAL_VERSION, LM_EVAL_WHEEL_SHA256),
+        PackageIdentity("lm-eval", LM_EVAL_VERSION, _LM_EVAL_SHA256),
     ),
 )
 
@@ -188,15 +191,6 @@ def stage_into(runner_cache: Path) -> Path:
         staged.write_bytes(data)
     (tools / MANIFEST_FILE).write_bytes(STAGING_MANIFEST)
     return tools
-
-
-def lm_eval_at_its_pin(directory: Path) -> Path:
-    """A directory that, first on ``sys.path``, makes this interpreter report lm-eval at its pin, as a runner's does;
-    CI installs no lm-eval."""
-    info = directory / f"lm_eval-{LM_EVAL_VERSION}.dist-info"
-    info.mkdir(parents=True, exist_ok=True)
-    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: lm_eval\nVersion: {LM_EVAL_VERSION}\n")
-    return directory
 
 
 @functools.lru_cache(maxsize=None)

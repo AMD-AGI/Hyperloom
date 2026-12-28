@@ -44,7 +44,7 @@ _UTF8 = "utf-8"
 
 @dataclass(frozen=True)
 class StagedEval:
-    """What staging fixed for the eval: the task file it scores and the lm-eval version installed."""
+    """What staging fixed for the eval: the task file it scores and the lm-eval version staged."""
 
     task_yaml: Path
     lm_eval_version: str

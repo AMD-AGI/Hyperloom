@@ -97,19 +97,10 @@ forge-profiling = [
     "tqdm",
 ]
 # The measurement runner: it reads the YAML config and signs its result manifest.
-# ``hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`` is this list compiled with hashes, which staging
-# installs lm-eval from.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
-#
-# ``lm_eval[api]`` is the accuracy pass's client: 0.4.13 (``ddd6722``), the first release whose API model reports a
-# refused connection instead of masking it with ``UnboundLocalError`` (EleutherAI/lm-evaluation-harness#3293). It comes
-# from PyPI because GitHub does not keep an archive's checksum stable and a hash lock must not depend on one.
-# ``tenacity`` is what its ``api`` models import.
 runner = [
     "PyYAML>=6.0",
     "cryptography>=42",
-    "lm_eval[api]==0.4.13",
-    "tenacity",
 ]
 test = [
     "hyperloom-inference_optimizer[llm,forge]",
@@ -142,7 +133,7 @@ ci = [
     # Cross-job sharding for the coverage matrix (``--splits``/``--group``).
     "pytest-split>=0.8",
     "tomli>=2.0.1; python_version < '3.11'",
-    # The datasets cache tests load through the real library; the runner lock's pin.
+    # The datasets cache tests load through the real library; the pin of inference_suite's lm-eval.lock.
     "datasets==5.1.0",
 ]
 # Local dev tooling: pre-commit hooks, formatters, type checker.
@@ -271,12 +262,12 @@ kernelforge = [
 "kernelforge.roofline_ceiling" = [
     "resources/**/*",
 ]
-# The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
-# the runner's locks, which lm-eval installs from.
+# The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the locks of the
+# AgentX client and of lm-eval.
 inference_suite = [
     "install.sh",
     "agentx-client.lock",
-    "runner*.lock",
+    "lm-eval.lock",
 ]
 "inference_suite.recipe" = [
     "defaults/*.yaml",

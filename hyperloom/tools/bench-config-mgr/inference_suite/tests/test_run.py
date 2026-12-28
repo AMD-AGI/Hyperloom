@@ -64,14 +64,14 @@ from inference_suite.framework_probe import FrameworkInstall, FrameworkProbeErro
 from inference_suite.load import agentx as agentx_load
 from inference_suite.load.scriptable import scriptable_base
 from inference_suite.parser_check import FlagRefusal, RefusedFlag
-from inference_suite.pins import INFERENCEX_TOOL, PINNED_TOOLS
+from inference_suite.pins import INFERENCEX_TOOL, LM_EVAL_VERSION, PINNED_TOOLS
 from inference_suite.recipe.image_version import NO_RECIPE_IMAGE, recipe_image_facts
 from inference_suite.runtime import gpus as runtime_gpus
 from inference_suite.runtime import server as runtime_server
 from inference_suite.runtime import watch
 from inference_suite.runtime.phases import Phase
 from inference_suite.runtime.watch import Stop
-from inference_suite.staging import AGENTX_PYTHON, GSM8K_TASK, StagingReport
+from inference_suite.staging import AGENTX_PYTHON, GSM8K_TASK, LM_EVAL_PYTHON, StagingReport
 from inference_suite.tests.test_base_launch_contract import _base
 from inference_suite.tests.test_config_contract import _AGENTX, _MLPERF, _SHA, _config, _eval
 from inference_suite.tests.recorded import RECORDED
@@ -262,6 +262,11 @@ class _Rig:
         harness_python.parent.mkdir(parents=True)
         harness_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{harness}" "$@"\n')
         harness_python.chmod(0o755)
+        self.lm_eval_python = root / LM_EVAL_PYTHON
+        self.lm_eval_python.parent.mkdir(parents=True)
+        self.evaluated = tmp_path / "eval_python"
+        self.lm_eval_python.write_text(f'#!/bin/sh\necho "$0" >> "{self.evaluated}"\nexec "{sys.executable}" "$@"\n')
+        self.lm_eval_python.chmod(0o755)
         server_script = tmp_path / "fake_server.py"
         server_script.write_text(_SERVER)
         # The framework python: records the argv it serves and runs the fake server in place of its server module.
@@ -291,7 +296,6 @@ class _Rig:
         self.checked_unset: list[tuple[str, ...]] = []
         monkeypatch.setattr(run, "probe_install", self._probe)
         monkeypatch.setattr(parser_check, "check", self._check)
-        monkeypatch.setattr(run, "_lm_eval_version", lambda: "0.4.9")
         sources = RecorderSources(
             _AmdSmi(cards=8), SysfsNode(_sysfs(tmp_path / "sys", cards=8, serving=tuple(range(8))))
         )
@@ -392,6 +396,8 @@ def test_a_fixed_round_with_eval_reports_what_it_measured_and_leaves_its_run_dir
     ]
     assert report.eval is not None and report.eval.scores == {"exact_match,strict-match": 0.95}
     assert report.eval.definition_digest == launch.eval.definition_digest
+    assert report.eval.definition.lm_eval_version == LM_EVAL_VERSION
+    assert rig.evaluated.read_text().splitlines() == [launch.eval.argv[0]] == [str(rig.lm_eval_python)]
     assert report.eval.results_file == "eval/served/results_2026-11-06T00-00-00.json"
     assert report.server is not None and not report.server.reused and report.server.log_range is None
     assert not (layout.root / SERVER_PID).exists()

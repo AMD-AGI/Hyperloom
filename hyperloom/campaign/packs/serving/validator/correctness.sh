@@ -13,6 +13,7 @@
 #   GSM8K_BATCH   how many prompts lm_eval sends in one request (default 32). Set it to 1 for a server
 #                 that refuses a list of prompts in one request (vLLM's Rust frontend answers one with
 #                 HTTP 400, and every check then reads as a server that went away).
+#   LM_EVAL_PYTHON the interpreter that has lm_eval, run apart from this environment's PYTHONPATH (default: python3)
 # Always exits 0; the verdict is the JSON it writes.
 set -uo pipefail
 
@@ -23,6 +24,7 @@ LIMIT=${GSM8K_LIMIT:-400}
 BATCH=${GSM8K_BATCH:-32}
 case "$BATCH" in ''|*[!0-9]*|0) echo "[correctness] GSM8K_BATCH=$BATCH is not a count: using 32"; BATCH=32 ;; esac
 if [ -n "${GSM8K_MIN:-}" ]; then MIN=$GSM8K_MIN; FLOOR=model; else MIN=0.30; FLOOR=sanity; fi
+if [ -n "${LM_EVAL_PYTHON:-}" ]; then LM_EVAL=("$LM_EVAL_PYTHON" -I); else LM_EVAL=(python3); fi
 OUT_DIR=$(dirname "$CORRECTNESS_OUTPUT")/gsm8k
 mkdir -p "$OUT_DIR"
 [ "$FLOOR" = sanity ] && echo "[correctness] WARNING: GSM8K_MIN is not set: using the sanity floor 0.30, not the model's"
@@ -50,13 +52,13 @@ echo "[correctness] smoke: $(python3 -c 'import json,sys; print(repr(json.load(o
 # lm_eval's own gsm8k task names its dataset "gsm8k", an id huggingface_hub 1.x no longer resolves
 # (HfUriError): the task runs from a copy of it that names the same set openai/gsm8k.
 TASKS=gsm8k
-TASK=$(python3 -c 'import os, lm_eval; print(os.path.join(os.path.dirname(lm_eval.__file__), "tasks", "gsm8k", "gsm8k.yaml"))' 2>/dev/null)
+TASK=$("${LM_EVAL[@]}" -c 'import os, lm_eval; print(os.path.join(os.path.dirname(lm_eval.__file__), "tasks", "gsm8k", "gsm8k.yaml"))' 2>/dev/null)
 if [ -f "$TASK" ]; then
     sed 's|^dataset_path: gsm8k$|dataset_path: openai/gsm8k|' "$TASK" > "$OUT_DIR/gsm8k.yaml" && TASKS=$OUT_DIR/gsm8k.yaml
 fi
 echo "[correctness] GSM8K 5-shot, first $LIMIT questions, $BATCH a request, pass at >= $MIN"
-HF_HUB_OFFLINE=0 lm_eval --model local-completions \
-    --model_args "model=$WIRE,base_url=http://127.0.0.1:$PORT/v1/completions,tokenizer=$MODEL_PATH,num_concurrent=32,max_retries=3,tokenized_requests=False" \
+HF_HUB_OFFLINE=0 "${LM_EVAL[@]}" -m lm_eval --model local-completions \
+    --model_args "model=$WIRE,base_url=http://127.0.0.1:$PORT/v1/completions,tokenizer_backend=None,num_concurrent=32,max_retries=3,tokenized_requests=False" \
     --tasks "$TASKS" --num_fewshot 5 --limit "$LIMIT" --batch_size "$BATCH" --gen_kwargs "temperature=0" --seed 1234 \
     --output_path "$OUT_DIR" > "$OUT_DIR/lm_eval.log" 2>&1
 rc=$?

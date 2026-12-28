@@ -123,6 +123,7 @@ from hyperloom_common.checkout import checkout_of
 from inference_suite.contracts import AgentxResult, PromptDataset, Redacted, RunStatus
 from inference_suite.contracts.launch import unlaunchable_flags
 from inference_suite.contracts.report import AGENTX_COUNT_KEYS, AGENTX_LATENCY_KEYS, AGENTX_THROUGHPUT_KEYS
+from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
 
 
 @pytest.fixture(autouse=True)
@@ -760,6 +761,38 @@ def test_an_arbor_without_the_structured_objective_is_refused_naming_the_release
             run()
     else:
         assert run().config[OBJECTIVE_KEY]["metric"] == metric
+
+
+READS_LM_EVAL_PYTHON = '"${LM_EVAL_PYTHON:-python3}" -m lm_eval --model local-completions\n'
+RUNS_LM_EVAL = "HF_HUB_OFFLINE=0 lm_eval --model local-completions\n"
+
+
+@pytest.mark.parametrize(
+    ("check", "on_path", "given", "refused"),
+    [
+        (READS_LM_EVAL_PYTHON, False, True, False),
+        (RUNS_LM_EVAL, False, False, True),
+        (RUNS_LM_EVAL, True, False, False),
+        ("# no lm_eval here\nexit 0\n", False, False, False),
+    ],
+)
+def test_a_pack_s_check_is_given_the_staged_lm_eval_when_it_reads_it_and_refused_when_it_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: str, on_path: bool, given: bool, refused: bool
+) -> None:
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, "packs/serving/validator/correctness.sh": check})
+    monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "tools"))
+    monkeypatch.setattr(arbor_adapter.shutil, "which", lambda name: f"/usr/bin/{name}" if on_path else None)
+    spec = _spec(tmp_path)
+
+    config = arbor_config(spec, checkout, BRANCH_RUN)
+
+    staged = tmp_path / "tools" / "inferencex" / INFERENCEX_CLIENT_COMMIT / "lm-eval-python" / "bin" / "python3"
+    assert config["server_env"].get("LM_EVAL_PYTHON") == (str(staged) if given else None)
+    if refused:
+        with pytest.raises(AgentRefused, match="runs lm_eval from the PATH, where there is none"):
+            arbor_manifest(spec, AgentCheckout("arbor", "abc", checkout), BRANCH_RUN)
+    else:
+        arbor_manifest(spec, AgentCheckout("arbor", "abc", checkout), BRANCH_RUN)
 
 
 def test_arbor_runs_the_validator_scripts_its_pack_names(tmp_path: Path) -> None:

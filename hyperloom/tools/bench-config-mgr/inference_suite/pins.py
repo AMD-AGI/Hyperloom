@@ -6,7 +6,7 @@
 A pin moves only by a pull request that changes it here, never with the head of a tool's ``main``: two sessions
 that resolve their bases a day apart still measure them with the same client. Staging copies each tool at its pin
 and a round refuses to run a tool staged at any other commit. lm-eval is pinned by release, the form PyPI serves it in,
-and the AgentX client's interpreter by the URL and sha256 of its build.
+and the clients' interpreter by the URL and sha256 of its build.
 """
 
 from __future__ import annotations
@@ -31,18 +31,16 @@ INFERENCEX_CLIENT_COMMIT = "41cc713af82bc69204f572e03c2dd8f60485e6ac"
 INFERENCEX_TOOL = "inferencex"
 #: Where staging fetches InferenceX at its pin when it is given no checkout.
 INFERENCEX_REPO_URL = "https://github.com/SemiAnalysisAI/InferenceX.git"
-#: The lm-eval release the eval scores with, installed into the interpreter that runs rounds with the hashes the
-#: runner lock (``runner.lock`` beside this module, compiled from the ``runner`` extra) lists for it and its
-#: dependencies.
+#: The lm-eval release the eval scores with, the first whose API model reports a refused connection instead of masking it
+#: with ``UnboundLocalError`` (EleutherAI/lm-evaluation-harness#3293). ``lm-eval.lock`` beside this module pins it with
+#: its dependencies.
 LM_EVAL_VERSION = "0.4.13"
-#: The distribution lm-eval installs as, read back in the interpreter the eval process runs under.
+#: The distribution lm-eval installs as.
 LM_EVAL_DISTRIBUTION = "lm_eval"
-#: What staging installs: lm-eval with the ``api`` extra its chat-completions model imports.
+#: What that lock is resolved from: lm-eval with the ``api`` extra its chat-completions model imports.
 LM_EVAL_REQUIREMENT = f"{LM_EVAL_DISTRIBUTION}[api]=={LM_EVAL_VERSION}"
-#: The sha256 of the one wheel PyPI serves for that release; the ``runner*.lock`` beside this module list it.
-LM_EVAL_WHEEL_SHA256 = "5daaa1973bf874005f64f28d3834b875f6886f0d6475878e6a6c821994a5286a"
-#: The relocatable CPython the AgentX client runs under: a python-build-standalone ``install_only`` build for Linux
-#: x86_64, unpacked as is, so a staging can be built in one directory and renamed into another.
+#: The relocatable CPython the AgentX client and lm-eval run under: a python-build-standalone ``install_only`` build for
+#: Linux x86_64, unpacked as is, so a staging can be built in one directory and renamed into another.
 AGENTX_PYTHON_BUILD = PinnedArchive(
     url=(
         "https://releases.astral.sh/github/python-build-standalone/releases/download/20261021/"
@@ -63,7 +61,6 @@ __all__ = [
     "LM_EVAL_DISTRIBUTION",
     "LM_EVAL_REQUIREMENT",
     "LM_EVAL_VERSION",
-    "LM_EVAL_WHEEL_SHA256",
     "PINNED_TOOLS",
     "PinnedArchive",
 ]

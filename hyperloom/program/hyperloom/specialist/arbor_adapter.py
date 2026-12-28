@@ -52,6 +52,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Mapping
 from fnmatch import fnmatch
@@ -85,6 +86,7 @@ from hyperloom.measure.compile import (
     locate_installed_package,
 )
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS, SURFACE_ENV_KEYS
+from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.specialist.agent_manifest import AgentManifest
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.arbor_dossier import (
@@ -116,6 +118,7 @@ from hyperloom.specialist.component_agent import (
 )
 from hyperloom.specialist.worktree import SKIPPED
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
+from inference_suite import LM_EVAL_PYTHON, inferencex_root
 from inference_suite.argv import remove_server_args, tokenize_server_args_preserving_json
 from inference_suite.contracts import RunStatus
 from inference_suite.contracts.layout import REPORT_FILE
@@ -144,9 +147,13 @@ ACCURACY_FLOOR_ENV = "GSM8K_MIN"
 #: Arbor's policy under MB: a numerics change may cost what MB's rule allows, ``ACCURACY_THRESHOLD`` under the root,
 #: measured on Arbor's own eval against the root it scores itself.
 ACCURACY_POLICY = {"accuracy_tolerance": ACCURACY_THRESHOLD}
+#: The interpreter a pack's GSM8K check runs lm_eval under: the staged one, since the image's Python need not have it.
+LM_EVAL_PYTHON_ENV = "LM_EVAL_PYTHON"
+#: A check script's line that runs ``lm_eval`` from the ``PATH`` instead.
+_LM_EVAL_COMMAND = re.compile(r"^(?:\w+=\S*\s+)*lm_eval\s", re.MULTILINE)
 #: The pack's evaluation settings, which Arbor reads from its campaign config and never from what an iteration
 #: changed: no keep carries them into a recipe.
-EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT")
+EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT", LM_EVAL_PYTHON_ENV)
 #: How each of MB's rules starts among Arbor's ``directives``, which every agent reads in its program and the dossier
 #: copies into its table of rules (Arbor's docs/hosts.md, the config's ``directives``).
 HOST_RULE = "Host rule (MB)"
@@ -421,6 +428,7 @@ def arbor_manifest(spec: AgentSpec, checkout: AgentCheckout, run: ComponentRun) 
         *_launch_refusals(spec),
         *_objective_refusals(config, path),
         *_lent_refusals(config, path),
+        *_lm_eval_refusals(Path(config["correctness_script"])),
         *refusals(config, declared_keys(path)),
     ]
     if reasons:
@@ -565,6 +573,7 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
     if launch.entrypoint and launch.entrypoint != ENTRYPOINTS.get(spec.framework):
         component["entrypoint"] = list(launch.entrypoint)
     objective = _AGENTX_OBJECTIVES.get(spec.metric)
+    check = pack / validator_script(pack, "correctness", CORRECTNESS_SCRIPT)
     return {
         **({REVIEW_GATE_KEY: False} if gate == REVIEW_OFF else {}),
         **({OBJECTIVE_KEY: _arbor_objective(objective)} if objective else {}),
@@ -580,12 +589,13 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         "server_flags": server_flags(spec, launch.server_flags),
         "server_env": {
             ACCURACY_FLOOR_ENV: str(DEFAULT_ENABLEMENT_ACCURACY_FLOOR),
+            **_lm_eval_python(check),
             **launch.server_env,
             **spec.envs,
             **lent,  # last: no recipe's value stands in a lent credential's place
         },
         "bench_script": str(pack / validator_script(pack, "bench", BENCH_SCRIPT)),
-        "correctness_script": str(pack / validator_script(pack, "correctness", CORRECTNESS_SCRIPT)),
+        "correctness_script": str(check),
         "workspace_root": spec.workspace,
         "session_root": str(checkout / run.session_dir),
         "port": spec.port,
@@ -595,6 +605,24 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         "policy": dict(ACCURACY_POLICY),
         "component": component,
     }
+
+
+def _script_text(script: Path) -> str:
+    """``script``'s text; empty for one that does not read, which :func:`refusals` names."""
+
+    try:
+        return script.read_text(encoding=ENCODING)
+    except OSError:
+        return ""
+
+
+def _lm_eval_python(check: Path) -> dict[str, str]:
+    """The staged interpreter that has lm_eval, for a check script that reads :data:`LM_EVAL_PYTHON_ENV`. An Arbor whose
+    packs do not read it would take it for a variable of the server's launch."""
+
+    if LM_EVAL_PYTHON_ENV not in _script_text(check):
+        return {}
+    return {LM_EVAL_PYTHON_ENV: str(inferencex_root(staged_tool_cache()) / LM_EVAL_PYTHON)}
 
 
 def _bench_keys(spec: AgentSpec) -> dict[str, Any]:
@@ -909,6 +937,18 @@ def _objective_refusals(config: Mapping[str, Any], checkout: Path) -> list[str]:
     if config.get(OBJECTIVE_KEY) is None or OBJECTIVE_FORM in _objective_forms(checkout):
         return []
     return [f"the pinned Arbor has no structured {OBJECTIVE_KEY}: it needs Arbor {OBJECTIVE_SINCE} or later"]
+
+
+def _lm_eval_refusals(check: Path) -> list[str]:
+    """A check script that runs ``lm_eval`` from the ``PATH``, where there is none: every iteration it judges would be
+    booked as invalid."""
+
+    if not _LM_EVAL_COMMAND.search(_script_text(check)) or shutil.which("lm_eval"):
+        return []
+    return [
+        f"{check} runs lm_eval from the PATH, where there is none, and does not read {LM_EVAL_PYTHON_ENV}, the"
+        " interpreter MB stages it for; pin a later Arbor"
+    ]
 
 
 def _lent_refusals(config: Mapping[str, Any], checkout: Path) -> list[str]:

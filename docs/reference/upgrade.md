@@ -310,6 +310,24 @@ or its eval result. What a reader of `assessment` sees changes:
 * The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
 * An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
 
+### Required: lm-eval is staged into an environment of its own
+
+Staging installed lm-eval into the Python that ran it, over packages the serving framework needs. It is now in the tool
+cache, beside the AgentX harness.
+
+* Run `install.sh` again: a tool cache an earlier release staged has no lm-eval, so `python -m inference_suite.staging
+  check` and every round refuse it with `staging_missing`. The new environment takes about 1 GB.
+* An environment an earlier staging changed is not repaired. Start from a fresh container of the framework image, or
+  install the framework's own versions again.
+* `python -m inference_suite.staging stage` needs `--source`; without it, it only installed lm-eval.
+* The `runner` extra no longer brings `lm_eval` and `tenacity`, and `runner.lock` and `runner-cp314.lock` are deleted:
+  `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. Install lm-eval yourself where a
+  script of yours imports it.
+* The engine's `serving` and `serving-qwen` packs run their GSM8K check under the interpreter `LM_EVAL_PYTHON` names,
+  which a session sets to the staged one. A campaign started by hand that does not set it runs `python3`. A session
+  given an Arbor checkout whose pack runs `lm_eval` from the `PATH` is refused where there is none: use a later Arbor,
+  or install lm-eval on the `PATH`.
+
 ### Required: Python names removed or moved
 
 Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a

@@ -205,7 +205,7 @@ flag or one environment variable made KEEPs fail at the gate, or measured them o
     - the flags the host or Arbor owns are left out: host, port, model path, served name, and the record's
       `runner_owned.args`.
   - **the environment**, every variable but the GPU masks, the pack's eval settings (`GSM8K_MIN`, `GSM8K_LIMIT`,
-    `GSM8K_BATCH`) and
+    `GSM8K_BATCH`, `LM_EVAL_PYTHON`) and
     the record's `runner_owned.env`. The golden acceptance variables are base environment like any other.
 - **A difference refuses the start:** exit 2, with each difference in `component_refused.json`. A record that does not
   read, is not `hyperloom-base-launch/1`, or whose `digest` is not the one the host gave refuses too.

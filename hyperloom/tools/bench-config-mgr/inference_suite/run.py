@@ -18,7 +18,6 @@ returns, so the run_dir does not change after it; ``report.json`` is written las
 from __future__ import annotations
 
 import hashlib
-import importlib.metadata
 import json
 import logging
 import math
@@ -101,7 +100,7 @@ from inference_suite.profile.inject import (
     settle_traces,
     wrap_server_argv,
 )
-from inference_suite.pins import LM_EVAL_DISTRIBUTION
+from inference_suite.pins import LM_EVAL_VERSION
 from inference_suite.runtime.gpus import GpuAssignmentError, amd_smi_cards, gpu_assignment
 from inference_suite.runtime.phases import Phase, PhaseClock, PhaseListener
 from inference_suite.runtime.process import spawn
@@ -346,13 +345,6 @@ class _KvSampler:
             self._recorder.close(aborted=aborted)
 
 
-def _lm_eval_version() -> str | Stop:
-    try:
-        return importlib.metadata.version(LM_EVAL_DISTRIBUTION)
-    except importlib.metadata.PackageNotFoundError:
-        return Stop(FailedStep.STAGING_MISSING, f"{LM_EVAL_DISTRIBUTION} is not installed for {sys.executable}")
-
-
 class _Round:
     """One round's progress: the first step it failed at, and the report sections it has filled so far."""
 
@@ -454,7 +446,7 @@ class _Round:
         if isinstance(eval_plan, Stop):
             return eval_plan
         if eval_plan is not None:
-            launch = replace(launch, eval=eval_plan.invocation(sys.executable, self._eval_request))
+            launch = replace(launch, eval=eval_plan.invocation(self._eval_python, self._eval_request))
         if facts.profiler is None:
             return _Prepared(launch, server_env, client, eval_plan, None)
         make_trace_dirs(self.layout)
@@ -532,14 +524,15 @@ class _Round:
     def _eval_request(self) -> Path:
         return self.layout.eval_dir / EVAL_REQUEST_FILE
 
+    @property
+    def _eval_python(self) -> str:
+        return str(staging.inferencex_root(self.tool_cache) / staging.LM_EVAL_PYTHON)
+
     def _plan_eval(self, launch: Launch) -> EvalPlan | Stop | None:
         if not self.config.eval.enabled:
             return None
-        version = _lm_eval_version()
-        if isinstance(version, Stop):
-            return version
         task_yaml = staging.inferencex_root(self.tool_cache) / staging.GSM8K_TASK
-        plan = plan_eval(self.config, launch, StagedEval(task_yaml, version), self.layout)
+        plan = plan_eval(self.config, launch, StagedEval(task_yaml, LM_EVAL_VERSION), self.layout)
         if isinstance(plan, EvalRefusal):
             return Stop(plan.step, plan.detail)
         plan.write(self.layout, self._eval_request)
@@ -659,7 +652,7 @@ class _Round:
 
     def _run_eval(self, server: Server, plan: EvalPlan) -> EvalResult | Stop:
         layout = self.layout
-        invocation = plan.invocation(sys.executable, self._eval_request)
+        invocation = plan.invocation(self._eval_python, self._eval_request)
         self.clock.mark(Phase.EVAL)
         child = spawn(invocation.argv, inherited_env(self.config.server), layout.eval_stdout, layout.eval_stderr)
         budget = _EvalBudget(self.config.deadlines.eval_sec, time.monotonic())
