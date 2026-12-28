@@ -243,9 +243,10 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
-  change is kept on a 2% gain on that metric in one measurement over the root's baseline, the median of two root tests,
-  or of three when the two differ by more than that 2% or one of them did not measure, while P90 interactivity and the other axis hold
-  within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%): total token throughput under `p50_interactivity`
+  change is kept on a 2% gain on that metric in one measurement over its parent's recorded value (the root's is the
+  median of two root tests, or of three when the two differ by more than that 2% or one of them did not measure),
+  while P90 interactivity and the other axis hold within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%):
+  total token throughput under `p50_interactivity`
   (refusal `total_regressed`), P50 interactivity under `total_token_throughput` (`p50_regressed`); P90 refuses as
   `p90_regressed`. `p50_interactivity` also holds each user's P50 decode speed, `1000 / tpot_p50_ms` in tokens per
   second, in the same band (`decode_speed_regressed`): its objective counts the time to first token, so a faster

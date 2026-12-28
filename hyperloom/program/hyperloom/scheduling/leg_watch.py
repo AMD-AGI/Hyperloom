@@ -47,6 +47,8 @@ class LegWatch:
         self._baseline: tuple[float, float] | None = None
         #: Whether its first test was started, which leaves the baseline no node's until its last one ended.
         self._measuring = False
+        #: How much longer the baseline's tests can take on another node than they took on this one.
+        self._spared = 0.0
         #: When this leg had measured the baseline again, and what the session held then; ``None`` in any other leg.
         self._measured_again: tuple[float, Held] | None = None
         #: Whether the baseline's tests in this leg left the integration head without a value on this node.
@@ -105,13 +107,21 @@ class LegWatch:
         """The baseline's tests are over on this node and gave the integration head no value: what the leg does after
         them says how it ends, and the next leg measures them again, on this node too."""
 
-        self._baseline, self._worked, self.unsettled = None, True, True
+        self._baseline_over()
+        self.unsettled = True
 
     def baseline_measured(self, held: Held) -> None:
         """The baseline is this node's, and the session holds ``held``: the leg has a step forward to show once it
         holds something else (:meth:`without_anything_new`)."""
 
-        self._baseline, self._worked, self._measured_again = None, True, (self._clock.now(), held)
+        self._baseline_over()
+        self._measured_again = (self._clock.now(), held)
+
+    def _baseline_over(self) -> None:
+        if self._baseline is not None:
+            began, takes = self._baseline
+            self._spared = max(began + takes - self._clock.now(), 0.0)
+        self._baseline, self._worked = None, True
 
     @property
     def measured_again(self) -> bool:
@@ -146,7 +156,7 @@ class LegWatch:
         if self._measured_again is None or self._measured_again[1] != held:
             return ""
         leg = self.hand_off - self._started
-        needs = self._measured_again[0] - self._started + test_seconds + grace_seconds
+        needs = self._measured_again[0] - self._started + self._spared + test_seconds + grace_seconds
         return (
             f"this leg of {_minutes(leg)} minutes measured the baseline again on its node, and no other test ended in"
             f" it: a leg on another node than the baseline's needs more than {_minutes(max(leg, needs))} minutes: take"
@@ -186,7 +196,8 @@ class LegWatch:
             return f"{said}, which was over before it began: it needs a longer leg"
         if window.again:
             takes, short = window.on_another_node()
-            needs = f"{_minutes(leg + short)} minutes from the start of its run" if short > 0 else "more time"
+            longer = short + self._spared
+            needs = f"{_minutes(leg + longer)} minutes from the start of its run" if short > 0 else "more time"
             if window.unsettled:
                 return (
                     f"{said} that no leg had ended before: the test of the integration head gave no value, so each leg"

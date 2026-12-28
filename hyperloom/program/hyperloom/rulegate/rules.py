@@ -172,9 +172,9 @@ class AgentXRule(Rule):
     too; the error rate the run reports is its accuracy.
 
     The bar is fixed rather than drawn from the root's spread. The root is measured twice, and a third time when one of
-    the two did not measure or they lie further apart on the objective than the bar: every gain is read against their
-    median, which one slow test of three does not move. A test takes 75 to 90 minutes, too long to spend on a confirm
-    the judgement may not need.
+    the two did not measure or they lie further apart on the objective than the bar: the root's value is their median,
+    which one slow test of three does not move. A test takes 75 to 90 minutes, too long to spend on a confirm the
+    judgement may not need, or on another root test after one no baseline can hold.
     """
 
     objective: AgentXObjective

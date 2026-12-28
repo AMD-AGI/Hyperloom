@@ -651,8 +651,9 @@ The root's tests run one after another, and PRELUDE counts against `--max-hours`
 
 * An AgentX session measures the root two or three times where it measured it once. At the default trace window a test
   takes 75 to 90 minutes, so give the session, and the first leg of one that runs in legs, that much more for each.
-* An InferenceX session measures it three or four times, which takes longer only where the cards ran several tests at
-  once.
+  The default `--max-hours` of 2 does not hold such a baseline.
+* An InferenceX session measures it three or four times. That takes longer where the cards ran several tests at once,
+  and by one test where the compiled-code cache starts empty.
 * A leg on another node than the baseline's needs the time of four root tests (three for AgentX) before it starts any.
 
 ### Recommended: give a session with component agents the time one iteration needs
