@@ -127,34 +127,44 @@ def test_a_copy_that_finds_no_engine_is_wrong_whatever_this_interpreter_lacks(tm
 
 
 @pytest.mark.parametrize(
-    ("requirements", "code", "said"),
+    ("lookup", "requirement", "ends"),
     [
-        (["pytest"], 0, "OK made-1.0-py3-none-any.whl"),
+        (_FINDS, "pytest", (0, "OK made-1.0-py3-none-any.whl")),
         (
-            [_NOBODY_HAS],
-            3,
-            "NOT STARTED made-1.0-py3-none-any.whl: the copy finds the engine it carries. This interpreter lacks "
-            f"what the wheel requires ({_NOBODY_HAS})",
+            _FINDS,
+            _NOBODY_HAS,
+            (
+                3,
+                "NOT STARTED made-1.0-py3-none-any.whl: the copy finds the engine it carries. This interpreter "
+                f"lacks what the wheel requires ({_NOBODY_HAS})",
+            ),
         ),
+        (_FINDS_NONE, _NOBODY_HAS, (1, "FAIL made-1.0-py3-none-any.whl: 1 problem(s)")),
     ],
-    ids=["the interpreter has what the wheel requires", "it lacks a requirement"],
+    ids=[
+        "the interpreter has what the wheel requires",
+        "it lacks a requirement",
+        "the copy finds no engine, whatever the interpreter lacks",
+    ],
 )
-def test_the_check_ends_with_a_code_of_its_own_for_an_interpreter_that_lacks_a_requirement(
+def test_the_check_ends_with_a_code_of_its_own_for_each_answer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    requirements: list[str],
-    code: int,
-    said: str,
+    lookup: str,
+    requirement: str,
+    ends: tuple[int, str],
 ) -> None:
-    """The whole check on a wheel pip installs: a build goes on after code 3 and stops after code 1."""
+    """The whole check on a wheel pip installs. Its code decides what a build does next: it goes on after 3, where
+    the interpreter lacks a requirement, and stops after 1, where the wheel is wrong."""
     pytest.importorskip("pip")
     wheel = tmp_path / "made-1.0-py3-none-any.whl"
-    content = _installed(tmp_path / "content", _FINDS, _STARTS, *requirements)
+    content = _installed(tmp_path / "content", lookup, _STARTS, requirement)
     with zipfile.ZipFile(wheel, "w") as archive:
         for path in sorted(path for path in content.rglob("*") if path.is_file()):
             archive.write(path, path.relative_to(content).as_posix())
     monkeypatch.setattr(sys, "argv", ["check_wheel_install.py", str(wheel)])
+    code, said = ends
     assert check.main() == code
     out = capsys.readouterr()
     assert said in out.out + out.err
