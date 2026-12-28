@@ -9,9 +9,9 @@ So FINAL cold-starts the root in the same queue as its candidates, and the gain 
 
 One cold start that reads what the baseline does, within :func:`drift_bar`, settles it. Otherwise one of the two is off,
 and the root is started again: until two starts agree, or :data:`MOST_ROOT_TESTS` were made, and their median counts.
-A start that measured nothing counts as one of them, in whichever leg of the session it was made, and a value no two
-starts agree on is said to be one. A value that still differs from the baseline by more than that is said as a warning (:attr:`RootBeside.warning`): what
-the session recorded before FINAL was read against that baseline.
+A start that measured nothing counts as one of them, in whichever leg on this node it was made, and a value no two
+starts agree on is said to be one. A value that still differs from the baseline by more than that is said as a warning
+(:attr:`RootBeside.warning`): what the session recorded before FINAL was read against that baseline.
 """
 
 from __future__ import annotations
@@ -65,13 +65,11 @@ def drift_bar(bar_pct: float) -> float:
 
 
 def settled(values: Sequence[float], baseline: float, drift_pct: float) -> bool:
-    """Whether the cold starts ``values`` say what the root measures: one does when it reads what ``baseline`` does, two
-    when they read the same."""
+    """Whether the cold starts ``values`` say what the root measures: one does when it reads what ``baseline`` does, and
+    more when two of them read the same."""
 
-    if not values:
-        return False
-    first, last = values[0], baseline if len(values) == 1 else values[-1]
-    return len(values) > 2 or _apart_pct(first, last) <= drift_pct
+    ordered = sorted(values if len(values) > 1 else (*values, baseline))
+    return any(_apart_pct(low, high) <= drift_pct for low, high in zip(ordered, ordered[1:], strict=False))
 
 
 def root_beside(values: Sequence[float], baseline: float, drift_pct: float, error: str = "") -> RootBeside:

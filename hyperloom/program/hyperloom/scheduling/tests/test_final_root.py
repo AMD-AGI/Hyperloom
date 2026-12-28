@@ -19,7 +19,8 @@ from hyperloom.scheduling.final_root import DRIFT_PCT, drift_bar, root_beside, s
         ((1050.0,), False),
         ((1050.0, 1060.0), True),
         ((1050.0, 1000.0), False),
-        ((1050.0, 1000.0, 1100.0), True),
+        ((1050.0, 1000.0, 1055.0), True),
+        ((1050.0, 1000.0, 1100.0), False),
     ],
 )
 def test_one_start_that_reads_the_baseline_is_enough_and_so_are_two_that_agree(
@@ -55,6 +56,12 @@ def test_a_value_no_two_tests_agree_on_says_so_and_why_there_was_no_other(values
 
     assert root.value is not None
     assert root.warning.endswith(f"no two tests of the root agree on {root.value:.2f} (the cards were lost)")
+
+
+def test_three_tests_that_all_read_apart_say_so_beside_the_median() -> None:
+    root = root_beside((900.0, 1100.0, 1010.0), 1000.0, DRIFT_PCT)
+
+    assert (root.value, root.warning) == (1010.0, "no two tests of the root agree on 1010.00")
 
 
 def test_a_root_that_was_not_measured_says_why() -> None:
