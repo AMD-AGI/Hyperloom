@@ -91,8 +91,8 @@ writes is over the root FINAL measured beside the commit (over the baseline when
 the root was FINAL's only candidate), and an AgentX recipe meets the champion on
 that gain. A recipe is
 skipped when it does not beat the champion (`not_better_than_champion`), when FINAL could not measure the root
-beside it, or its gate refused the root (`root_not_measured`), when the root read
-neither what the baseline does nor the same twice (`root_not_confirmed`), when it names anything as unexpressed (`incomplete_recipe`), when it is
+beside it, or its gate refused the root (`root_not_measured`), when no two tests
+of the root agree, or its only one does not agree with the baseline (`root_not_confirmed`), when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit
 (`recipe_digest_mismatch`), when the record would not carry one of its launch
 envs as the recipe has it (`env_not_publishable: NAME, ...`: a name outside

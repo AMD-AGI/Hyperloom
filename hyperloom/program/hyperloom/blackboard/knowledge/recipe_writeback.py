@@ -12,7 +12,7 @@ experiment repository holds recipes only), or copied out of a checkout when no s
 ``value`` names; each is checked against its pinned hash, so the KB stores exactly what was measured.
 
 The gain is the one FINAL measured beside the root (:class:`BesideRoot`); a recipe whose gain FINAL could not measure so
-is not written (``root_not_measured``), and neither is one over a root value that no second measurement confirmed
+is not written (``root_not_measured``), and neither is one over a root value that is not confirmed
 (``root_not_confirmed``). InferenceX sessions compare ``optimized_throughput`` with the champion of their
 partition. An AgentX session graded on P50 interactivity compares its gain (objective ``agentx_keep``) and writes
 ``interactivity_gain_pct`` with both interactivities, and both total throughputs when the gate recorded them. One graded
@@ -97,7 +97,7 @@ AGENTX_COLUMNS = {
 @dataclass(frozen=True)
 class BesideRoot:
     """What FINAL measured of the commit it chose on the session's metric, and of the root beside it: ``None`` where
-    the root gave no value. ``confirmed`` is whether a second measurement of the root reads the same."""
+    the root gave no value. ``confirmed`` is whether two tests of the root agree, or its only one with the baseline."""
 
     value: float | None
     root: float | None

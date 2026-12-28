@@ -49,8 +49,8 @@ COLD_STARTS = tuple(Step(f"cold-start-{number}", RootStart) for number in range(
 class RootBeside:
     """The root as FINAL measured it: ``value``, the median of its cold starts ``values``, ``None`` when none measured;
     the session's ``baseline`` and how far, in percent, that lies from ``value`` (``baseline_off_pct``); what a reader
-    of the gains must know, in ``warning``, empty when the two agree; and whether a second measurement of the root,
-    the baseline or another cold start, reads the same (``confirmed``, :func:`settled`)."""
+    of the gains must know, in ``warning``, empty when the two agree; and whether two cold starts read the same,
+    or the only one what the baseline does (``confirmed``, :func:`settled`)."""
 
     baseline: float
     values: tuple[float, ...] = ()
