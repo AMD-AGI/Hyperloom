@@ -165,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(data, default=str).encode(_ENCODING), "application/json; charset=utf-8")
 
     def _error(self, status: int, message: str) -> None:
+        # A body left unread would be taken for the next request, past the checks that refused this one.
+        self.close_connection = True
         self._json({"error": message}, status)
 
     def _query(self) -> dict[str, str]:
@@ -252,7 +254,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _narrator_call(self, route: str) -> None:
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != _JSON:
-            self.close_connection = True
             return self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Content-Type must be {_JSON}")
         n = self.server.narrator
         try:
@@ -266,7 +267,6 @@ class Handler(BaseHTTPRequestHandler):
                 item = ItemRef.parse(body["item"]) if body.get("item") is not None else None
                 reply = n.ask(str(body.get("question") or ""), focus, item)
         except ValueError as exc:
-            self.close_connection = True
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except ItemNotFound as exc:
             return self._error(HTTPStatus.NOT_FOUND, str(exc))

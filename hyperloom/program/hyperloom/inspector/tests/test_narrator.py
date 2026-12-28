@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
+import socket
 import subprocess
 import threading
 import time
@@ -328,6 +330,23 @@ def served(ran_session, model):
 )
 def test_a_question_the_server_cannot_take_is_refused_with_its_reason(served, model, body, headers, status):
     assert _post(served, "/api/ask", body, headers)[0] == status
+    assert model.asked == []
+
+
+def test_a_request_hidden_in_the_body_of_a_refused_one_is_never_answered(served, model):
+    host = f"127.0.0.1:{served.server_address[1]}"
+    ask = json.dumps({"question": "why?"})
+    hidden = f"POST /api/ask HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n"
+    hidden += f"Content-Length: {len(ask)}\r\n\r\n{ask}"
+    form = f"POST /api/ask HTTP/1.1\r\nHost: {host}\r\nOrigin: http://evil.example\r\nContent-Type: text/plain\r\n"
+    received = b""
+    with socket.create_connection(served.server_address, timeout=3) as conn:
+        conn.sendall(f"{form}Content-Length: {len(hidden)}\r\n\r\n{hidden}".encode())
+        with contextlib.suppress(TimeoutError, ConnectionResetError):
+            while data := conn.recv(65536):
+                received += data
+
+    assert received.startswith(b"HTTP/1.1 403 ") and received.count(b"HTTP/1.1 ") == 1
     assert model.asked == []
 
 
