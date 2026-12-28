@@ -1054,7 +1054,7 @@ async def test_a_cancelled_final_takes_its_tests_back(tmp_path: Path) -> None:
     bench.toolbox.executor.gate.clear()
     selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
     while len(bench.final_tests()) < 2:
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
 
     selecting.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1080,7 +1080,7 @@ async def test_a_cancelled_final_ends_once_every_test_is_taken_back(
     monkeypatch.setattr(bench.toolbox, "cancel", slowly)
     selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
     while len(bench.final_tests()) < 2 or not bench.root_starts():
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
 
     selecting.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1094,12 +1094,12 @@ async def test_a_withdrawn_test_cancels_the_candidates_other_measurements(tmp_pa
     bench.toolbox.executor.gate.clear()
     selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
     while len(bench.final_tests()) < 2:
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
     [sweep] = [rid for rid, request in bench.final_tests().items() if request.kind is TestKind.SWEEP]
 
     await bench.toolbox.cancel(sweep)
     while len(bench.toolbox.withdrawn) < 2:
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
     bench.toolbox.executor.gate.set()  # the root's cold start is none of the candidate's
     choice = await selecting
 
