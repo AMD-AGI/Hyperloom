@@ -151,12 +151,15 @@ _TRACES = {
 }
 
 
-def _rocprof(root, traces, *, close=9_000_000):
+def _rocprof(root, traces, *, close=9_000_000, with_agent_info=True):
     layout = RunLayout(root / "run")
     for name, text in traces.items():
         path = layout.profile_rocprof_trace / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+        if with_agent_info and name.endswith("_kernel_trace.csv"):
+            agent = path.with_name(path.name.replace("_kernel_trace.csv", "_agent_info.csv"))
+            agent.write_text("Agent_Id\n0\n")
     window = {"window_open_boottime_ns": 1_000_000, "window_close_boottime_ns": close}
     layout.profile_capture.write_text(json.dumps(window))
     return collect_kernel_dispatches(layout.root, root / "profile")
@@ -164,6 +167,7 @@ def _rocprof(root, traces, *, close=9_000_000):
 
 async def test_a_rocprofv3_trace_is_ranked_over_the_measured_window(tmp_path):
     assert _rocprof(tmp_path, _TRACES)
+    assert not (tmp_path / "run" / "profile" / "rocprof_trace").exists()
 
     result = await trace_tool().run(_request(tmp_path), tmp_path / "analysis")
 
@@ -180,12 +184,28 @@ async def test_a_rocprofv3_trace_is_ranked_over_the_measured_window(tmp_path):
         ({}, 9_000_000),
         (_TRACES, None),
         (_TRACES, 1_000_001),
-        ({"1_kernel_trace.csv": _TRACES["11_kernel_trace.csv"] + "KERNEL_DISPATCH,norm,60000"}, 9_000_000),
     ],
-    ids=["no trace", "no window", "no kernel in the window", "cut off in a row"],
+    ids=["no trace", "no window", "no kernel in the window"],
 )
 def test_a_rocprofv3_trace_that_cannot_be_ranked_is_not_captured(tmp_path, traces, close):
     (tmp_path / "run" / "profile").mkdir(parents=True)
 
     assert not _rocprof(tmp_path, traces, close=close)
+    assert not (tmp_path / "profile").exists()
+
+
+@pytest.mark.parametrize(
+    ("traces", "with_agent_info"),
+    [
+        ({"1_kernel_trace.csv": _TRACES["11_kernel_trace.csv"] + "KERNEL_DISPATCH,norm,60000"}, True),
+        ({"1_kernel_trace.csv": _TRACES["11_kernel_trace.csv"]}, False),
+    ],
+    ids=["cut off in a row", "whole row ending without agent_info"],
+)
+def test_a_cut_rocprofv3_trace_raises_trace_cut_error(tmp_path, traces, with_agent_info):
+    from hyperloom.measure.framework.rocprofv3_profile import TraceCutError
+
+    (tmp_path / "run" / "profile").mkdir(parents=True)
+    with pytest.raises(TraceCutError):
+        _rocprof(tmp_path, traces, with_agent_info=with_agent_info)
     assert not (tmp_path / "profile").exists()

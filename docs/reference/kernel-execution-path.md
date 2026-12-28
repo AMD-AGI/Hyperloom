@@ -79,8 +79,8 @@ with `hl_trace/` (the digest) beneath it.
     model of undrafted decode.
   - llama.cpp: the profile test runs `llama-server` under `rocprofv3`, and its
     kernel trace is summed by kernel name into `profile/kernel-dispatches.json`.
-    Only kernels inside the measured window count. The raw trace stays in the
-    round's run directory.
+    Only kernels inside the measured window count. The raw trace is deleted once
+    the table is written.
 
 ## Installation
 

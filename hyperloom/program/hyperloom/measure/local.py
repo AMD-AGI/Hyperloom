@@ -62,12 +62,13 @@ from hyperloom.frameworks.framework_registry import (
 )
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
+    PROFILE_TRACE_CUT,
     Disposition,
     decides_test,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.loom_profile import collect_hal_statistics
-from hyperloom.measure.framework.rocprofv3_profile import collect_kernel_dispatches
+from hyperloom.measure.framework.rocprofv3_profile import TraceCutError, collect_kernel_dispatches
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.phases import (
@@ -756,7 +757,13 @@ def _gather_traces(run: Run, point_path: str | Path) -> None:
     if hal_statistics_flag(point.framework):
         moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
     elif point.rocprofv3_profiler:
-        moved = sum(collect_kernel_dispatches(Path(result.workspace), destination) for result in ok)
+        try:
+            moved = sum(collect_kernel_dispatches(Path(result.workspace), destination) for result in ok)
+        except TraceCutError as exc:
+            run.traceless = True
+            run.error_class = PROFILE_TRACE_CUT
+            run.notes.append(f"{PROFILE_TRACE_CUT}: {exc}")
+            return
     else:
         moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
     if ok and not moved:
