@@ -89,6 +89,14 @@ READY_MARKERS: tuple[str, ...] = (
     '{"event":"ready"',
 )
 
+#: The statuses ROCr reports for a wave that faulted. ROCr suspends the queue it ran on, so work on that queue never
+#: completes. A failed HSA call reports other statuses (``HSA_STATUS_ERROR_OUT_OF_RESOURCES``), which a server may survive.
+_GPU_FAULT = re.compile(
+    r"\bHSA_STATUS_ERROR_(?:MEMORY_FAULT|MEMORY_APERTURE_VIOLATION|EXCEPTION|ILLEGAL_INSTRUCTION)\b"
+)
+#: How much of the line that reports a GPU fault is kept.
+_GPU_FAULT_MAX_CHARS = 300
+
 #: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),
 #: and logs ``Load weight end`` before the barrier that waits for the other ranks, so one rank's end says nothing about
 #: the others. vLLM logs its ``Loading weights took`` once per node, from the first rank only and before the others are
@@ -225,6 +233,8 @@ class LogScan(NamedTuple):
     server_line: str | None = None
     #: The weight-load begin and end lines the server log gained, in order, as ``(rank, ended)``.
     weight_loads: tuple[tuple[str, bool], ...] = ()
+    #: The first line gained that reports a GPU fault, ``None`` when none does.
+    gpu_fault: str | None = None
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
         """What this pass has found once one log's increment is folded in."""
@@ -236,6 +246,7 @@ class LogScan(NamedTuple):
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
             weight_loads=self.weight_loads + scan.weight_loads,
+            gpu_fault=self.gpu_fault or scan.gpu_fault,
         )
 
 
@@ -253,6 +264,8 @@ class _IncrementScan(NamedTuple):
     last_line: str | None = None
     #: The weight-load begin and end lines among the increment's whole lines, in order, as ``(rank, ended)``.
     weight_loads: tuple[tuple[str, bool], ...] = ()
+    #: The first of the increment's whole lines that reports a GPU fault, ``None`` when none does.
+    gpu_fault: str | None = None
 
 
 #: Access lines for the endpoints monitors poll on their own tick. An HTTP front end whose engine died keeps answering
@@ -340,6 +353,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     active = not complete or bool(spoken)
     # Whole lines only: a line split across two reads is counted once, from the read that completes it.
     weight_loads = tuple(event for event in map(_weight_load_event, complete) if event is not None)
+    faults = (line.strip()[:_GPU_FAULT_MAX_CHARS] for line in complete if _GPU_FAULT.search(line))
     return _IncrementScan(
         size,
         saw_ready,
@@ -349,6 +363,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
         active=active,
         last_line=spoken[-1] if spoken else None,
         weight_loads=weight_loads,
+        gpu_fault=next(faults, None),
     )
 
 

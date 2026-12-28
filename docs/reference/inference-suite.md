@@ -634,11 +634,16 @@ A round that did not complete names one `failed_step`:
 | Stage | `failed_step` |
 |---|---|
 | Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
-| Server | `server_exited_before_ready`, `server_model_failed`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
+| Server | `server_exited_before_ready`, `server_model_failed`, `server_gpu_fault`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |
 | Profile | `profile_refused` |
 | Any | `round_timeout`, `deadline_exhausted`, `cancelled`, `teardown_incomplete` |
+
+`server_gpu_fault` is a server whose log reported a GPU fault while it booted (`HSA_STATUS_ERROR_MEMORY_FAULT`,
+`HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION`, `HSA_STATUS_ERROR_EXCEPTION` or
+`HSA_STATUS_ERROR_ILLEGAL_INSTRUCTION`) and that was neither ready nor gone 300 s later. The `failure_detail` quotes
+the line.
 
 Every metric key is fixed: a metric nobody measured is `null`, never `0`. An eval
 records its definition digest, and two scores compare only under one definition.

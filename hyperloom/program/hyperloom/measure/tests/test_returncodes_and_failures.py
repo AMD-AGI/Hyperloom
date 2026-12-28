@@ -646,6 +646,18 @@ def test_a_boot_timeout_step_yields_to_a_cause_its_log_names_as_its_return_code_
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, IMPORT_ERROR_REASON)
 
 
+def test_a_boot_stopped_for_a_gpu_fault_is_named_by_the_line_that_reports_it() -> None:
+    line = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
+    verdict = classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(
+            logs=(f"world_size=4 rank=3\n{line}\n",), step_failure=StepFailure(FailedStep.SERVER_GPU_FAULT)
+        ),
+    )
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"hip_runtime_error: {line}")
+    assert decides_test(verdict)
+
+
 def test_a_hub_refusal_still_beats_the_step() -> None:
     verdict = classify_test_failure(
         returncode=1,

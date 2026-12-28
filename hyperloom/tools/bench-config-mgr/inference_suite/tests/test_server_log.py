@@ -127,6 +127,17 @@ def test_marker_split_across_a_read_boundary_is_still_seen(tmp_path):
     assert second.saw_measured_begin is True
 
 
+def test_a_gpu_fault_split_across_two_reads_is_seen_once_and_whole(tmp_path):
+    log = tmp_path / "server.log"
+    log.write_text("loading\nWarning: Queue error - HSA_STATUS_ERROR_MEM", encoding="utf-8")
+    cursor = LogCursor()
+    assert cursor.advance(str(log)).gpu_fault is None
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write("ORY_FAULT\nloading\n")
+    assert cursor.advance(str(log)).gpu_fault == "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
+    assert cursor.advance(str(log)).gpu_fault is None
+
+
 def test_residual_is_held_per_path(tmp_path):
     """The resolved logs have different writers; splicing one's tail into
     another's next read would invent a line neither of them wrote."""

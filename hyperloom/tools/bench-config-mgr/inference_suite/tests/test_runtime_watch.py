@@ -207,6 +207,54 @@ def test_a_boot_without_a_cpu_reader_says_so(tmp_path):
     assert stop is not None and stop.detail == "30 the server log was silent for 30.0s and its CPU time was not watched"
 
 
+def _boot_after(tmp_path: Path, line: str, until: float, later: str = "") -> Stop | None:
+    """Watch a boot that logs ``line`` at 50 s and whose other ranks then keep using CPU, logging ``later`` at every
+    poll when it is given; the first stop."""
+    log = tmp_path / "server.log"
+    log.write_text("world_size=4 rank=0\n", encoding="utf-8")
+    server_watch = ServerWatch(log, 0, _LONG_BOOT, now=0.0, readers=BootReaders(_Cpu(*_busy(3.0, reads=800))))
+    for now in range(10, int(until) + 1, 10):
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(f"{line}\n" if now == 50 else later)
+        server_watch.advance(now)
+        stop = server_watch.before_ready(now, None)
+        if stop is not None:
+            return Stop(stop.step, f"{now} {stop.detail}")
+    return None
+
+
+_MEMORY_FAULT = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
+
+
+@pytest.mark.parametrize("later", ["", "still waiting for rank 3\n"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        _MEMORY_FAULT,
+        ":0:rocdevice.cpp :3020: 22 us:  Callback: Queue 0x7f2b aborting with error : "
+        "HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: The agent attempted to access memory beyond the largest legal address.",
+        "\tHSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception.",
+        "\tHSA_STATUS_ERROR_ILLEGAL_INSTRUCTION: The agent attempted to execute an illegal shader instruction.",
+    ],
+)
+def test_a_boot_that_logged_a_gpu_fault_is_stopped_once_its_grace_is_over(tmp_path, line, later):
+    stop = _boot_after(tmp_path, line, until=5000.0, later=later)
+    assert stop is not None and stop.detail == f"350 not ready 300.0s after a GPU fault: {line.strip()}"
+    assert stop.step is FailedStep.SERVER_GPU_FAULT
+
+
+def test_a_failed_hsa_call_is_no_gpu_fault(tmp_path):
+    line = "hsa_amd_memory_pool_allocate: HSA_STATUS_ERROR_OUT_OF_RESOURCES"
+    assert _boot_after(tmp_path, line, until=1000.0) is None
+
+
+def test_a_server_that_exits_within_the_grace_of_a_gpu_fault_is_reported_as_exited(tmp_path):
+    server_watch, _ = _watch(tmp_path, f"{_MEMORY_FAULT}\n")
+    server_watch.advance(0.0)
+    assert server_watch.before_ready(20.0, None) is None
+    assert server_watch.before_ready(20.0, 1).step is FailedStep.SERVER_EXITED_BEFORE_READY
+
+
 def test_log_growth_alone_restarts_the_silence_bound(tmp_path):
     server_watch, log = _watch(tmp_path, "loading\n")
     server_watch.advance(0.0)

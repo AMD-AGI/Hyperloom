@@ -426,6 +426,10 @@ it.
   runs a third test and clears the speed refusals if two of the three runs keep every applicable guard. A request
   completion, power or accuracy failure still prevents acceptance. A FINAL cut before the third test ended, or in a
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
+- **A server that hits a GPU fault while it boots no longer holds its cards until the boot timeout.** The rank that
+  faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, for example) never answered, the others waited for it with a busy CPU, and
+  the round ended about an hour later as `server_boot_timeout`. The round now ends 300 s after the fault, as
+  `server_gpu_fault`, and quotes the line that reports it.
 
 ## Hyperloom 1.3.0 release
 
