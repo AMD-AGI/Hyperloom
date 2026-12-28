@@ -87,8 +87,9 @@ CLOSE writes the recipe FINAL chose, and its patch and kernel files, back when i
 beats the scope's champion. `close.kb_write_back` in
 `MB-reports/session_breakdown.json` records the outcome: `written`, `skipped`
 with its reason, `failed`, or `disabled` under `--degraded-kb`. The gain it
-writes is over the root FINAL measured beside the commit, and an AgentX recipe
-meets the champion on that gain. A recipe is
+writes is over the root FINAL measured beside the commit (over the baseline when
+the root was FINAL's only candidate), and an AgentX recipe meets the champion on
+that gain. A recipe is
 skipped when it does not beat the champion (`not_better_than_champion`), when FINAL could not measure the root
 beside it (`root_not_measured`), when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit

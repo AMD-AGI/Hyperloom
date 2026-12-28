@@ -444,6 +444,20 @@ def test_an_agentx_record_holds_the_gain_over_the_root_final_measured_beside_the
     assert [store.knowledge[key] for key in ("candidate_interactivity", "baseline_interactivity")] == [11.2, 10.9]
 
 
+def test_an_agentx_recipe_meets_the_champion_on_the_gain_final_measured_beside_the_root(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    """10 % over the baseline, which was measured low, and 2.8 % over the root: a champion of 5 % stays."""
+
+    store = FakeRecipeStore(champion={"metric": AGENTX_METRIC, "session_id": "older", "value": 5.0})
+    agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
+    beside = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.2, 10.9))
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, beside)
+
+    assert (outcome.status, outcome.reason, store.promoted) == ("skipped", "not_better_than_champion", None)
+
+
 def test_an_agentx_session_without_total_throughput_carries_interactivity_alone_and_meets_the_champion_on_it(
     snapshot: BlackboardSnapshot, final: FinalRecipe
 ) -> None:
