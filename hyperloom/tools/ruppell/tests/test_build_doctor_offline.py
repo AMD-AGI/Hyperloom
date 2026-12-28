@@ -42,7 +42,7 @@ def check(cond, what):
     print(("ok   " if cond else "FAIL ") + what)
 
 
-def put(path, text="", mode=0o644):
+def put(path, text="", mode=0o600):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
@@ -67,7 +67,7 @@ def main():
         os.makedirs(rocm)
         if not os.path.exists("/opt/rocm/bin/hipcc"):  # a machine with a ROCm of its own finds that one
             check("HIP compiler" in (refused(build.find_rocm, env) or ""), "a ROCm with no HIP compiler is refused")
-        put(os.path.join(rocm, "bin", "hipcc"), "#!/bin/sh\n", 0o755)
+        put(os.path.join(rocm, "bin", "hipcc"), "#!/bin/sh\n", 0o700)
         check(
             "no profiler SDK headers" in (refused(build.find_rocm, env) or ""),
             "a ROCm without the profiler SDK's headers is refused",
@@ -92,7 +92,7 @@ def main():
         check("no g++" in (refused(build.find, nowhere) or ""), "no C++ compiler is refused first")
         check("want rocm" in (refused(build.find, nowhere, "metal") or ""), "another platform's name is refused")
         bin_dir = os.path.join(tmp, "bin")
-        put(os.path.join(bin_dir, "g++"), "#!/bin/sh\n", 0o755)
+        put(os.path.join(bin_dir, "g++"), "#!/bin/sh\n", 0o700)
         check(
             build.find({"ROCM_PATH": rocm, "PATH": bin_dir})["platform"] == "rocm", "with a compiler, the ROCm is found"
         )

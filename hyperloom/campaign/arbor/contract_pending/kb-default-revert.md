@@ -1,4 +1,4 @@
-intent: Undo kb-default-address (Arbor PR 134): a campaign shares with the global KB again only when both HYPERLOOM_GLOBAL_KB_* variables are set, and a config without kb is on.
+intent: Undo kb-default-address, which let "kb": true alone share: a campaign shares with the global KB again only when both HYPERLOOM_GLOBAL_KB_* variables are set, and a config without kb is on.
 author: named in the engine's own repository
 
 ## history

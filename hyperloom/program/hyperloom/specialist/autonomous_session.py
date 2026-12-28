@@ -77,6 +77,7 @@ from hyperloom.contracts.blackboard.interfaces import UnknownRequest
 from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, RequestRejected
+from hyperloom.toolbox.node_leases import lease_of, lease_record
 from hyperloom.specialist.agent_import import (
     AITER,
     ComponentStart,
@@ -105,6 +106,7 @@ from hyperloom.specialist.agent_onboarding import (
     AttemptFailed,
     OnboardingSetup,
     agent_env,
+    ended_in_cancel,
     install,
     make_ready,
     tail,
@@ -294,6 +296,8 @@ class AutonomousSession:
         self._manifest: AgentManifest | None = None
         self._process: AgentProcess | None = None
         self._sandbox: AgentSandbox | None = None
+        #: The lease of a sandbox whose install failed, until its stop is done and it is given back.
+        self._unreturned: BranchLease | None = None
         self._root, self._root_commit = LaunchConfig(), ""
         self._start_tables: dict[str, StartTable] = {}
         self._unread = self._skipped = ""
@@ -497,15 +501,20 @@ class AutonomousSession:
 
     async def _dropped(self) -> None:
         """Stop the sandbox the agent runs in, its holder and scratch with it, when there is one; a sandbox whose agent
-        could not be killed is noted. The agent has no sandbox after."""
+        could not be killed is noted. The agent has no sandbox after, and the lease of one whose install failed is
+        given back, unless the stop raised: both are kept then, so a stop that is run again asks it again."""
 
-        sandbox, self._sandbox = self._sandbox, None
+        sandbox = self._sandbox
         if sandbox is not None:
             try:
                 await sandbox.stop()
             except SandboxUnavailable as error:
                 log.warning("the agent of %s could not be killed: %s", self._start.branch, error)
                 await self._note(f"the agent could not be killed: {error}")
+        self._sandbox = None
+        lease, self._unreturned = self._unreturned, None
+        if lease is not None:
+            await self._setup.toolbox.release_branch_sandbox(lease.lease_id)
 
     async def _running(self) -> tuple[AgentManifest, AgentProcess, AgentSandbox]:
         """The agent preflight started, or, in a run after a crash, the agent resumed by the stored manifest, and the
@@ -545,26 +554,23 @@ class AutonomousSession:
 
         await self._note("the agent is installed in a new sandbox and resumed")
         lease = await self._lease(self._setup.spec.tp)
-        installed = False
         try:
             sandbox = self._sandbox = self._setup.sandbox(lease)
             await install(
                 manifest, self._setup.onboarding(sandbox), self._agent_dir / SOURCE_DIR, agent_env(self._agent_dir)
             )
-            installed = True
-        except AttemptFailed as failed:
-            raise SessionCrashed(f"the agent's install in its new sandbox failed: {failed}") from failed
-        finally:
-            if not installed:
-                await asyncio.shield(self._given_back(lease))
+        except asyncio.CancelledError:
+            self._unreturned = lease
+            await ended_in_cancel(asyncio.shield(self._dropped()))
+            raise
+        except BaseException as failed:
+            self._unreturned = lease
+            await asyncio.shield(self._dropped())
+            if isinstance(failed, AttemptFailed):
+                raise SessionCrashed(f"the agent's install in its new sandbox failed: {failed}") from failed
+            raise
         self._hold(lease)
         return sandbox
-
-    async def _given_back(self, lease: BranchLease) -> None:
-        """Stop the sandbox of ``lease``, whose install failed, then give the lease back."""
-
-        await self._dropped()
-        await self._setup.toolbox.release_branch_sandbox(lease.lease_id)
 
     async def _lease(self, cards: int) -> BranchLease:
         """Lease ``cards`` for the branch's sandbox, for as long as is left until the branch's deadline.
@@ -603,21 +609,16 @@ class AutonomousSession:
         return lease
 
     def _hold(self, lease: BranchLease) -> None:
-        """Keep ``lease`` for :meth:`release` and a later run."""
+        """Keep ``lease`` for :meth:`release` and a later run, with its node when its cards are another node's."""
 
-        document = {
-            "lease_id": lease.lease_id,
-            "branch_id": lease.branch_id,
-            "gpu_ids": list(lease.gpu_ids),
-            "root": str(lease.root),
-            "env": dict(lease.env),
-            "remaining_cards": lease.remaining_cards,
-        }
-        write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(document))
+        write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(lease_record(lease)))
 
     async def _lease_now(self, cards: int) -> BranchLease:
-        return await self._setup.toolbox.lease_branch_sandbox(
+        """The cards of the node the scheduler placed the branch on: the home node's, or another node's."""
+
+        return await self._setup.toolbox.lease_placed_sandbox(
             self._start.branch,
+            self._start.task.node,
             cards,
             charge=LeaseCharge(LeaseKind.AUTONOMOUS, self._start.branch),
             lifetime_sec=max(self._start.task.deadline - self._setup.clock(), 1.0),
@@ -632,8 +633,7 @@ class AutonomousSession:
         return left > 0 and run_seconds(left, records, CUTOFF_SECONDS) >= self._setup.least_run_seconds
 
     def _held(self) -> BranchLease:
-        document = json.loads((self._place.workspace / LEASE_FILE).read_text(encoding=ENCODING))
-        return BranchLease(**{**document, "gpu_ids": tuple(document["gpu_ids"]), "root": Path(document["root"])})
+        return lease_of(json.loads((self._place.workspace / LEASE_FILE).read_text(encoding=ENCODING)))
 
     async def _ended(self, manifest: AgentManifest, process: AgentProcess, watch: KeepWatch) -> None:
         """End the run of an agent that exited: for good when it refused its config, a crash when it failed, else once

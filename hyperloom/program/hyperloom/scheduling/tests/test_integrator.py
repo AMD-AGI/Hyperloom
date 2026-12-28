@@ -220,6 +220,8 @@ class Bench:
     integrator: Integrator
     decisions: Path
     regression: FakeRegressionCheck
+    #: The integrator of a run that carries the session on: a new one over the same repository, records and checks.
+    next_run: Callable[[], Integrator]
 
     def handle(self, role: Role) -> LocalBlackboard:
         return LocalBlackboard(self.root_dir, Writer(role, role.value), clock=self.clock)
@@ -326,12 +328,16 @@ async def _bench(
     records = MergeRecords(merger, DecisionLog(decisions, Clock(now=clock)))
     regression = FakeRegressionCheck()
     checks = SessionChecks(tests, gate, regression)
-    integrator = (BundlingIntegrator if bundles else Integrator)(records, repo, checks, resolver, Clock(clock, _poll))
-    integrator.options = options
+
+    def run() -> Integrator:
+        made = (BundlingIntegrator if bundles else Integrator)(records, repo, checks, resolver, Clock(clock, _poll))
+        made.options = options
+        return made
+
     texts = (CANDIDATE_TEXT, CONFLICTING_TEXT) if conflicting else (CANDIDATE_TEXT,)
     patches = tuple([await repo.store_patch(COMPONENT, text) for text in texts])
     deltas = {"c1": _change("c1", patches), "c2": _change("c2")}
-    made = Bench(blackboard, clock, repo, root, {}, deltas, toolbox, completion, integrator, decisions, regression)
+    made = Bench(blackboard, clock, repo, root, {}, deltas, toolbox, completion, run(), decisions, regression, run)
     await _commit_specialist_work(made, invalid, foundation, tags)
     return made
 
@@ -570,6 +576,68 @@ async def test_an_improving_merge_the_regression_set_fails_stays_pending_and_is_
     assert merged is not None and (merged.candidate, merged.outcome) == (c2, MergeOutcome.MERGED)
     assert retried is not None and (retried.candidate, retried.onto) == (bench.commits["c1"], merged.merged_commit)
     assert retried.outcome is MergeOutcome.MERGED
+
+
+async def test_a_merge_an_earlier_run_never_concluded_is_tested_once_more_on_its_head_by_the_run_that_carries_on(
+    tmp_path: Path,
+) -> None:
+    """A run ends with ``c1``'s merge measured and never landed, as a round cut at a run's end leaves one. The head
+    stands where it was, and ``c1`` is recorded as tried on it: without a second test there it would wait for another
+    merge to move the head."""
+
+    bench = await _bench(tmp_path, tags=("c1",))
+    bench.regression.failures = {bench.root: "case kv-overflow reproduced"}
+    left = await _one(bench)
+    assert left is not None and left.outcome is MergeOutcome.PENDING
+    assert await _one(bench) is None, "the run that tested it does not test it again on the same head"
+
+    bench.integrator = bench.next_run()
+    still = await _one(bench)
+
+    assert still is not None and (still.candidate, still.onto) == (bench.commits["c1"], bench.root)
+    assert still.outcome is MergeOutcome.PENDING and len(bench.merge_tests()) == 2
+    assert await _one(bench) is None, "and the run that carried on tests it there once"
+
+    bench.regression.failures = {}
+    bench.integrator = bench.next_run()
+    landed = await _one(bench)
+
+    assert landed is not None and (landed.candidate, landed.onto) == (bench.commits["c1"], bench.root)
+    assert landed.outcome is MergeOutcome.MERGED and len(bench.merge_tests()) == 3
+
+
+async def _cut(bench: Bench, k: int) -> list[str]:
+    """Run a round ``k`` merges wide until ``k`` more merge tests run, then end the run, which takes them back; the
+    candidates the tests were made for, in the order they were asked for."""
+
+    before = list(bench.merge_tests())
+    bench.toolbox.executor.gate.clear()
+    merging = asyncio.ensure_future(bench.integrator.integrate_next(k, TICK_SECONDS, ()))
+    await _until(lambda: len(bench.merge_tests()) == len(before) + k)
+    candidates = list(bench.integrator.unfinished())
+    await _cancel(merging)
+    await bench.integrator.abandon()
+    bench.toolbox.executor.gate.set()
+    return candidates
+
+
+async def test_a_commit_whose_own_merge_test_answered_on_the_head_stays_answered_when_the_test_of_one_built_on_it_is_cut(
+    tmp_path: Path,
+) -> None:
+    """``c1`` alone is not stackable on the root. The test of ``c2``, built on it, carries ``c1`` too, so ``c1``'s latest
+    merge attempt is the one the run's end took back; what its own test said there still holds."""
+
+    bench = await _bench(tmp_path, {**CURVES, frozenset({"c1"}): {MAIN_POINT: 1000.0}})
+    c1, c2 = bench.commits["c1"], bench.commits["c2"]
+    answered = await _one(bench)
+    assert answered is not None and (answered.candidate, answered.outcome) == (c1, MergeOutcome.NOT_STACKABLE)
+    assert await _cut(bench, 1) == [c2]
+
+    bench.integrator = bench.next_run()
+    carried_on = await _one(bench)
+
+    assert carried_on is not None and (carried_on.candidate, carried_on.onto) == (c2, bench.root)
+    assert carried_on.outcome is MergeOutcome.MERGED and await _merged_into(bench, c1) == carried_on.merged_commit
 
 
 @pytest.mark.parametrize(("value", "verdict"), [(1005.0, "flat"), (950.0, "regressed")], ids=["flat", "regressed"])
@@ -905,6 +973,25 @@ async def test_a_merge_test_ended_by_the_infrastructure_is_retried_on_the_next_h
     assert all(report.outcome is MergeOutcome.PENDING for report in tried)
     assert all(report.reason.startswith("the merge test failed") for report in tried)
     assert len(tried) == MERGE_INFRA_RETRIES + 2
+
+
+async def test_a_merge_test_the_infrastructure_ends_in_every_run_is_retried_on_its_head_up_to_the_cap(
+    tmp_path: Path,
+) -> None:
+    """Each run finds the head where it was and the test of the run before with no answer; past the cap a test on a node
+    that fails every one of them is not asked for once more by every run that follows."""
+
+    bench = await _bench(tmp_path, tags=("c1",))
+    infra_ending = [Fate.INFRA] * (DEFAULT_MAX_INFRA_RETRIES + 1)
+    bench.toolbox.script(lambda test: test.purpose is Purpose.INTEGRATION, infra_ending)
+
+    tried = []
+    for _run in range(MERGE_INFRA_RETRIES + 3):
+        tried.append(await _one(bench))
+        bench.integrator = bench.next_run()
+
+    ended = [report.reason.startswith("the merge test failed") for report in tried if report is not None]
+    assert ended == [True] * (MERGE_INFRA_RETRIES + 1) and tried[-2:] == [None, None]
 
 
 #: ``parent`` and ``child``, one after the other on ``s1``, and ``across``, on a branch of its own, which sets the
@@ -2006,6 +2093,71 @@ async def test_a_bundle_that_does_not_improve_falls_back_to_one_merge_test_per_m
     assert await _merged_into(bench, c1) == merged and await _merged_into(bench, d1) is None
     assert len(bench.merge_tests()) == 3
     assert [row["detail"]["members"] for row in bench.logged()] == [[c1, d1], [], []]
+
+
+async def test_the_members_of_a_bundle_that_did_not_improve_are_not_bundled_again_when_their_own_tests_are_cut(
+    tmp_path: Path,
+) -> None:
+    """The bundle's verdict on the head answers nothing about ``c1`` or ``d1`` alone, which their own tests were to
+    answer; a second test of the same bundle there would differ from the first by noise alone."""
+
+    curves = {**BUNDLED, frozenset({"c1", "d1"}): {MAIN_POINT: 1005.0}}
+    bench = await _bench(tmp_path, curves, tags=("c1",), bundles=True)
+    c1, d1 = bench.commits["c1"], await _committed_off_root(bench, "s2", "d1", 2.0)
+    [bundle] = await bench.integrator.integrate_next(2, TICK_SECONDS, ())
+    assert (bundle.members, bundle.outcome) == ((c1, d1), MergeOutcome.NOT_STACKABLE)
+    assert await _cut(bench, 2) == [c1, d1]
+
+    bench.integrator = bench.next_run()
+    alone = await bench.integrator.integrate_next(2, TICK_SECONDS, ())
+
+    assert [(report.candidate, report.members, report.onto) for report in alone] == [
+        (c1, (), bench.root),
+        (d1, (), bench.root),
+    ]
+    assert alone[0].outcome is MergeOutcome.MERGED and alone[1].reason == SUPERSEDED
+
+
+async def test_a_commit_bundled_with_one_built_on_it_is_offered_again_as_well_when_the_bundle_s_test_is_cut(
+    tmp_path: Path,
+) -> None:
+    """The bundle's test was made for ``c1`` as much as for ``c2``, which is built on it. The two regress together, and
+    ``c1`` gains alone: a run that carried on with ``c2`` only would find ``c1`` not stackable with it."""
+
+    bench = await _bench(tmp_path, {**CURVES, frozenset({"c1", "c2"}): {MAIN_POINT: 950.0}}, bundles=True)
+    c1, c2 = bench.commits["c1"], bench.commits["c2"]
+    assert await _cut(bench, 1) == [c1]
+
+    bench.integrator = bench.next_run()
+    bundle, alone = await _one(bench), await _one(bench)
+
+    assert bundle is not None and (bundle.members, bundle.outcome) == ((c1, c2), MergeOutcome.NOT_STACKABLE)
+    assert alone is not None and (alone.candidate, alone.outcome) == (c1, MergeOutcome.MERGED)
+
+
+async def test_the_members_of_a_bundle_that_did_not_improve_are_each_tested_alone_when_the_run_ends_before_their_own_tests(
+    tmp_path: Path,
+) -> None:
+    """One merge at a time, the run ends during ``c1``'s own test, with ``d1`` and ``e1`` still to come. Only that run
+    knew what it owed them. They are not bundled again on the head ``c1`` moved: that is the recipe the bundle tested."""
+
+    curves = {**BUNDLED, frozenset({"c1", "d1", "e1"}): {MAIN_POINT: 1005.0}}
+    bench = await _bench(tmp_path, curves, tags=("c1",), bundles=True)
+    c1 = bench.commits["c1"]
+    d1 = await _committed_off_root(bench, "s2", "d1", 2.0)
+    e1 = await _committed_off_root(bench, "s3", "e1", 1.0)
+    bundle = await _one(bench)
+    assert bundle is not None and (bundle.members, bundle.outcome) == ((c1, d1, e1), MergeOutcome.NOT_STACKABLE)
+    assert await _cut(bench, 1) == [c1]
+
+    bench.integrator = bench.next_run()
+    rounds = [await _one(bench) for _ in range(4)]
+
+    assert [(report.candidate, report.members, report.outcome) for report in rounds if report is not None] == [
+        (c1, (), MergeOutcome.MERGED),
+        (d1, (), MergeOutcome.MERGED),
+        (e1, (), MergeOutcome.NOT_STACKABLE),
+    ]
 
 
 async def test_a_member_that_does_not_combine_is_left_out_of_the_bundle_and_takes_the_single_path(

@@ -18,7 +18,7 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.fork import AdmissionStatus, RepairRequest
 from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
-from hyperloom.contracts.lifecycle import BranchTask
+from hyperloom.contracts.lifecycle import HOME, BranchTask
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import BranchDriver, LineageKind
@@ -31,15 +31,18 @@ from hyperloom.session.clock import Clock
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.session.layout import SessionLayout
 from hyperloom.scheduling.decisions import DecisionLog
-from hyperloom.scheduling.forks import AdmittedBranch, ForkDesk
+from hyperloom.scheduling.forks import WAITING_FOR_NODE, AdmittedBranch, ForkDesk, NamedAgent
+from hyperloom.scheduling.placement import HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
+from hyperloom.specialist.map_session import MapCalls
 from hyperloom.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
     SPECIALIST_POLL_SECONDS,
     DownToolbox,
+    GivenPlaces,
     RecordedReservations,
     RecordedSessions,
     RecordingToolbox,
@@ -117,8 +120,10 @@ class Bench:
         runtime: type[RefusingRuntime] = RefusingRuntime,
         clock: Clock = CLOCK,
         steps: Mapping[str, SessionStep] | None = None,
+        places: Places | None = None,
     ) -> None:
         self.clock = clock
+        self.places = places
         self.blackboard = LocalBlackboard(tmp_path / "nb", Writer(Role.SCHEDULER, "scheduler"), clock=clock.now)
         self.gate_blackboard = LocalBlackboard(tmp_path / "nb", Writer(Role.GATE, "rule-gate"), clock=clock.now)
         self.roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", clock)
@@ -151,6 +156,7 @@ class Bench:
             self.clock,
             self.desk,
             self.reserved,
+            self.places if self.places is not None else HomeOnly(),
         )
 
     def controlling(self, toolbox: RecordingToolbox, tmp_path: Path) -> BranchControl:
@@ -296,6 +302,149 @@ async def test_the_blackboard_records_an_agent_branch_as_autonomous_and_a_user_b
 
     drivers = {node.branch: node.driver for node in (await bench.blackboard.snapshot()).lineage.branches}
     assert (drivers["b01"], drivers["b02"]) == (BranchDriver.SPECIALIST, BranchDriver.AUTONOMOUS)
+
+
+AGENT = "https://github.com/acme/agent@v1"
+NODE_B = "node-b"
+
+
+def _roster_records(tmp_path: Path) -> dict[str, dict[str, object]]:
+    document = json.loads((tmp_path / "MB-roster.json").read_text())
+    return {record["branch"]: record for record in document["entries"]}
+
+
+def _decisions(tmp_path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in (tmp_path / "MB-decisions.jsonl").read_text().splitlines()]
+
+
+async def test_a_session_on_one_node_runs_every_branch_at_home_and_its_roster_names_no_node(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).rooted()
+
+    await bench.control.open_user_branches(("Fuse the MoE gate.",), bench.root, OPEN_BY)
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+    await _runs_started()
+
+    placed = [(entry.branch, entry.node, entry.status) for entry in bench.roster.entries()[1:]]
+    assert placed == [("b01", HOME, BranchStatus.RUNNING), ("b02", HOME, BranchStatus.RUNNING)]
+    assert bench.sessions.nodes == {"b01": HOME, "b02": HOME}
+    assert all("node" not in record for record in _roster_records(tmp_path).values())
+    assert all("node" not in row["detail"] for row in _decisions(tmp_path))
+    assert bench.desk.waiting() == ()
+
+
+async def test_an_agents_branch_runs_on_the_node_found_for_it_and_a_specialists_branch_is_never_placed(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+
+    await bench.control.open_user_branches(("Fuse the MoE gate.",), bench.root, OPEN_BY)
+    await bench.control.open_branches(1, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+    opened = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+    await _runs_started()
+
+    assert places.asked == 1, "only an agent's branch holds cards of its own"
+    assert [(entry.branch, entry.node, entry.status) for entry in opened] == [("b03", NODE_B, BranchStatus.RUNNING)]
+    assert bench.sessions.nodes == {"b01": HOME, "b02": HOME, "b03": NODE_B}
+    records = _roster_records(tmp_path)
+    assert records["b03"]["node"] == NODE_B
+    assert "node" not in records["b01"] and "node" not in records["b02"]
+    started = [row for row in _decisions(tmp_path) if row["reason"] == "agent branch started"]
+    assert [(row["branch"], row["detail"]["node"]) for row in started] == [("b03", NODE_B)]
+    assert Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK).entry("b03").node == NODE_B
+
+
+async def test_an_agents_branch_no_node_has_room_for_waits_admitted_on_the_desk_and_holds_its_slot(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+
+    opened = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY, ("/shares/share-1.json",))
+    await _runs_started()
+
+    waiting = [(entry.branch, entry.origin, entry.status, entry.k, entry.node) for entry in opened]
+    assert waiting == [("b01", BranchOrigin.AGENT, BranchStatus.ADMITTED, 2, HOME)]
+    assert bench.desk.waiting() == (AdmittedBranch("b01", bench.root, named=NamedAgent(AGENT, "/shares/share-1.json")),)
+    assert bench.roster.free_slots() == 2, "the waiting branch holds one of the three slots"
+    assert bench.sessions.started == {} and bench.sessions.nodes == {}, "nothing of it was started"
+    assert all("b01" not in policy.branch_k for policy in bench.toolbox.policies), "no quota while it waits"
+    assert [node.branch for node in (await bench.blackboard.snapshot()).lineage.branches] == [INTEGRATION_BRANCH]
+    logged = [(row["branch"], row["kind"], row["reason"]) for row in _decisions(tmp_path)]
+    assert logged == [("b01", "open", WAITING_FOR_NODE)]
+
+
+async def test_a_waiting_branch_starts_on_the_node_that_got_room_however_long_it_waited(tmp_path: Path) -> None:
+    times = [NOW]
+    clock = Clock(now=lambda: times[0])
+    bench = await Bench(tmp_path, clock=clock, places=GivenPlaces(None)).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY, ("/shares/share-1.json",))
+    (admitted,) = bench.desk.waiting()
+
+    times[0] = NOW + 4 * branches.SPECIALIST_START_SECONDS
+    bench.desk.release(admitted.branch)
+    await bench.control.start_admitted(admitted, OPEN_BY, NODE_B)
+    await _runs_started()
+
+    entry = bench.roster.entry("b01")
+    assert (entry.status, entry.node, entry.start_commit, entry.stop) == (
+        BranchStatus.RUNNING,
+        NODE_B,
+        bench.root,
+        None,
+    )
+    assert bench.sessions.agents == {"b01": AGENT} and bench.sessions.plans == {"b01": "/shares/share-1.json"}
+    assert bench.sessions.nodes == {"b01": NODE_B} and bench.sessions.deadlines == {"b01": OPEN_BY}
+    drivers = {node.branch: node.driver for node in (await bench.blackboard.snapshot()).lineage.branches}
+    assert drivers["b01"] is BranchDriver.AUTONOMOUS
+    assert _roster_records(tmp_path)["b01"]["node"] == NODE_B
+
+
+async def _no_pass(_source: str, _start_commit: str, _deadline: float) -> None:
+    return None
+
+
+async def _no_split(_branch: str, _start_commit: str, _map_for: tuple[str, ...], _outcome: object) -> str:
+    return "no share asked in this test"
+
+
+@pytest.mark.parametrize("answer", [NODE_B, None], ids=["another node has room", "no node has room"])
+async def test_a_mapping_branch_is_asked_no_place_and_runs_on_the_sessions_own_node(
+    tmp_path: Path, answer: str | None
+) -> None:
+    places = GivenPlaces(answer)
+    bench = await Bench(tmp_path, places=places).rooted()
+    bench.sessions.map_with(MapCalls(_no_pass, _no_split, lambda: None))
+
+    opened = await bench.control.open_map_branch(("/agents/component", "/agents/other"), bench.root, OPEN_BY)
+    await _runs_started()
+
+    assert places.asked == 0, "its pass leases cards of the session's own node, whatever a place says"
+    assert [(entry.branch, entry.status, entry.node) for entry in opened] == [("b01", BranchStatus.RUNNING, HOME)]
+    assert bench.sessions.mapping == {"b01": ("/agents/component", "/agents/other")}
+    assert bench.sessions.nodes == {"b01": HOME} and "node" not in _roster_records(tmp_path)["b01"]
+    assert bench.desk.waiting() == (), "it does not wait for a node"
+    assert bench.roster.free_slots() == 1, "its own slot and the one it holds for its second share are taken"
+
+
+async def test_a_waiting_branch_the_roster_has_no_slot_for_takes_no_branch_id(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+    await bench.control.open_branches(3, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+
+    opened = await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+
+    assert opened == () and bench.desk.waiting() == ()
+    assert bench.roster.next_branch_id() == "b04"
+
+
+async def test_a_branch_the_roster_refuses_is_asked_no_place(tmp_path: Path) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_branches(2, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+
+    opened = await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+
+    assert [(entry.branch, entry.node) for entry in opened] == [("b03", NODE_B)]
+    assert places.asked == 1, "the second agent's branch found the roster full: its node keeps no answer for it"
 
 
 async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_launch_and_a_judge_opened_one_on_none(
@@ -718,3 +867,121 @@ async def test_a_specialist_stop_that_fails_is_asked_again_until_the_runtime_con
     bench.runtime.refusing = frozenset()
     assert await bench.control.stop_unconfirmed_specialists() == ()
     assert bench.sessions.stopped == ["b01"] and bench.sessions.running == set()
+
+
+async def test_the_stop_of_a_branch_on_another_node_ends_what_it_has_there_through_the_sessions_places(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B, HOME)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+    await bench.control.open_branches(1, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+    assert [bench.roster.entry(branch).node for branch in ("b01", "b02", "b03")] == [NODE_B, HOME, HOME]
+
+    for branch in ("b01", "b02", "b03"):
+        assert await bench.control.stop_branch(branch, BranchStop(StopCause.JUDGE, "flat", NOW)) == ()
+
+    assert places.ended == [("b01", NODE_B)], "a branch at home has nothing on another node"
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)], "an end the node confirmed is not asked again"
+
+
+async def test_an_end_the_node_did_not_confirm_is_a_failed_step_of_the_stop_and_is_asked_again_as_the_session_stops(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B)
+    places.unreached = {NODE_B}
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    failures = await bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW))
+
+    assert [str(failure) for failure in failures] == [f"{NODE_B} was not reached"]
+    stop = bench.roster.entry("b01").stop
+    assert stop is not None and stop.cause is StopCause.JUDGE, "the branch is stopped all the same"
+    assert bench.sessions.stopped == ["b01"], "its specialist was stopped first"
+    [logged] = [row for row in _decisions(tmp_path) if row["kind"] == "stop"]
+    assert logged["detail"]["failures"] == [f"RuntimeError: {NODE_B} was not reached"]
+
+    assert await bench.control.end_unconfirmed_on_nodes() == (("b01", NODE_B),)
+    places.unreached = set()
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)] * 3, "at the stop, and once at each ask after it"
+    assert await bench.control.stop_unconfirmed_specialists() == (), "the specialist's stop was confirmed long since"
+
+
+async def test_a_later_run_asks_a_node_for_the_end_an_earlier_one_did_not_get_and_for_no_other(tmp_path: Path) -> None:
+    """The branch is stopped on the roster before its node is asked, so a killed run leaves it looking ended."""
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+    await bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW))
+    places.unreached = {NODE_B}
+    await bench.control.stop_branch("b02", BranchStop(StopCause.JUDGE, "flat", NOW))
+
+    roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK)
+
+    assert roster.entry("b02").stop is not None and roster.left_on_nodes() == (("b02", NODE_B),)
+    bench.roster = roster
+    later = bench.controlling(bench.toolbox, tmp_path)
+    assert await later.end_unconfirmed_on_nodes() == (("b02", NODE_B),)
+    places.unreached = set()
+    assert await later.end_unconfirmed_on_nodes() == ()
+    assert Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK).left_on_nodes() == ()
+
+
+class _HangingPlaces(GivenPlaces):
+    """Places whose end on a node does not answer while it ``hangs``; a failure double, not a placeholder."""
+
+    hangs = True
+
+    async def end_on_node(self, branch: str, node: str) -> None:
+        self.ended.append((branch, node))
+        if self.hangs:
+            await asyncio.Event().wait()
+
+
+async def test_the_end_on_a_node_is_asked_as_the_session_stops_when_the_stop_of_its_branch_was_cancelled(
+    tmp_path: Path,
+) -> None:
+    """The session's deadline cancels EXPLORE in the middle of a branch's stop, and no later stop takes it up."""
+    places = _HangingPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    stopping = asyncio.create_task(bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW)))
+    while not places.ended:
+        await asyncio.sleep(0.01)
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    places.hangs = False
+
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)] * 2
+
+
+async def test_an_end_on_a_node_that_never_answers_overruns_a_specialists_call_and_the_stop_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branches, "SPECIALIST_CALL_SECONDS", 0.2)
+    bench = await Bench(tmp_path, places=_HangingPlaces(NODE_B)).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    failures = await bench.control.stop_branch("b01", BranchStop(StopCause.SESSION_END, "signal", NOW))
+
+    assert [type(failure) for failure in failures] == [asyncio.TimeoutError]
+    assert bench.roster.entry("b01").stop is not None
+    [logged] = [row for row in _decisions(tmp_path) if row["kind"] == "stop"]
+    assert logged["detail"]["failures"] == ["TimeoutError: no result within 0.2 clock seconds"]
+    assert await bench.control.end_unconfirmed_on_nodes() == (("b01", NODE_B),)
+
+
+async def test_a_branch_placed_on_another_node_whose_start_failed_is_ended_there_too(tmp_path: Path) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, runtime=BrokenRuntime, places=places).rooted()
+
+    [entry] = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    assert entry.node == NODE_B and bench.roster.entry("b01").stop is not None
+    assert places.ended == [("b01", NODE_B)], "nothing started there, and the node is asked all the same"

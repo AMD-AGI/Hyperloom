@@ -9,6 +9,17 @@ archive, marking the replays of the champions PRELUDE prepared from another imag
 outcomes next to the chosen commit's recipe and how FINAL chose it. A later CLOSE of a session whose
 earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also records how the session ended and counts how the merges went and how each met a
 conflicting patch from the integrator's merge log, and the stop audit the knowledge steps write land in ``MB-reports/``.
+
+The CLOSE of a session its leg handed over runs none of the knowledge steps either, and reports each as
+:data:`NOT_ENDED`: the session goes on in its next leg, and the leg that ends it archives what the whole session
+found. The archive keeps what one session wrote once, so a first leg that archived would leave the rest unwritten. So
+does the CLOSE of a leg that ended for its time and failed, its stop having left something behind or its FINAL having
+ended no step: once a person has seen to it the session can be taken up all the same.
+
+The CLOSE of a leg a stop signal stopped, where a later leg can take the session up, runs none of them for the same
+reason, and reports each as :data:`STOPPED_IN_A_LEG`: in a chain of jobs a signal is one more way a leg ends, and the
+close that ends the session, a later leg's or a ``final-only``'s, archives what every leg found. Such a session that
+nobody takes up is never archived.
 """
 
 from __future__ import annotations
@@ -50,7 +61,7 @@ from hyperloom.session.layout import SessionLayout
 from hyperloom.session.image import image_source
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope, CheckpointTally, checkpoint_tally
 from hyperloom.session.manifest import read_manifest
-from hyperloom.scheduling.stops import SessionStatus, SessionStopReason
+from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStatus, SessionStopReason
 
 #: CLOSE's Recipe KB status when no Recipe KB is configured.
 KB_DISABLED = "disabled"
@@ -58,6 +69,10 @@ KB_FAILED = "failed"
 #: Why a CLOSE writes no knowledge step: an earlier CLOSE of the session archived its search tree, and the archive and
 #: the RSI pools keep what one session wrote once.
 ARCHIVED_BEFORE = "an earlier CLOSE of this session archived its search tree"
+#: Why the CLOSE of a session its leg handed over writes no knowledge step: the session has not ended.
+NOT_ENDED = "the session has not ended: its leg handed it over, and the leg that ends it archives"
+#: Why the CLOSE of a leg a stop signal stopped writes no knowledge step, where a later leg can take the session up.
+STOPPED_IN_A_LEG = "a signal stopped the session in a leg: the close that ends the session archives"
 #: The merge-log fields that name the patches a merge recovered a conflict with, by their key in
 #: ``close.merges.conflicts``.
 _RECOVERED_CONFLICTS = {"rebased": "rebased_patches", "replaced": "replaced_patches", "resolved": "resolved_patches"}
@@ -148,13 +163,16 @@ class CloseExports:
 class ExportSources:
     """What CLOSE exports from: the scheduler's blackboard handle, the repository and the blob store that hold the
     chosen commit's recipe and its files, PRELUDE's warm-start leads, none for a session that stopped before them, and
-    an AgentX session's checkpoint (``None`` in an InferenceX session)."""
+    an AgentX session's checkpoint (``None`` in an InferenceX session). ``stopped_in_leg`` says that a stop signal
+    stopped the leg this run is and that a later leg can take the session up: the CLOSE of such a leg writes no
+    knowledge step (:data:`STOPPED_IN_A_LEG`)."""
 
     blackboard: Blackboard
     repo: ExperimentRepo
     blobs: BlobStore
     warm_leads: tuple[WarmLead, ...]
     checkpoint: CheckpointScope | None = None
+    stopped_in_leg: bool = False
 
 
 class SessionExports:
@@ -179,6 +197,7 @@ class SessionExports:
         self._blobs = sources.blobs
         self._warm_leads = sources.warm_leads
         self._checkpoint = sources.checkpoint
+        self._stopped_in_leg = sources.stopped_in_leg
         self._metric = metric
         self._budget_seconds = budget_seconds
 
@@ -190,8 +209,10 @@ class SessionExports:
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
-        if await asyncio.to_thread(archived_before, snapshot):
-            skipped = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
+        left = stop_reason in HANDED_OVER_REASONS and chosen is None and snapshot.baseline is not None
+        skip = NOT_ENDED if left else await self._unwritten(snapshot)
+        if skip is not None:
+            skipped = CloseStep(STEP_SKIPPED, skip)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
         else:
             knowledge = await asyncio.to_thread(self._close_knowledge, snapshot)
@@ -222,6 +243,15 @@ class SessionExports:
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
         return CloseExports(kb_write_back, knowledge, breakdown, checkpoint)
+
+    async def _unwritten(self, snapshot: BlackboardSnapshot) -> str | None:
+        """Why this CLOSE of a session that was not left for a later leg writes no knowledge step, ``None`` for one that
+        writes them: an earlier CLOSE archived its tree, or a stop signal stopped the leg and a later leg can take the
+        session up."""
+
+        if await asyncio.to_thread(archived_before, snapshot):
+            return ARCHIVED_BEFORE
+        return STOPPED_IN_A_LEG if self._stopped_in_leg else None
 
     def _ending(
         self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
@@ -270,6 +300,8 @@ __all__ = [
     "KB_DISABLED",
     "KB_FAILED",
     "ARCHIVED_BEFORE",
+    "NOT_ENDED",
+    "STOPPED_IN_A_LEG",
     "CloseExports",
     "ExportSources",
     "SessionExports",

@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Run a Hyperloom session with a branch the engine runs: how to ask for it with --autonomous-agent engine, where the engine is found, what the session does and what the engine does, and how many engine branches fit."
-        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, dossier, HYPERLOOM_ENGINE_ROOT"
+        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, map rounds, dossier, HYPERLOOM_ENGINE_ROOT"
 ---
 # Run a session with an engine branch
 
@@ -97,12 +97,41 @@ engine works it, also with one engine branch; an unattended session takes `--no-
    the engine can end well before EXPLORE does; the session waits for its last keep to settle. The branch's slot is
    then free, and the session may open a branch for a specialist in it: one session can hold the engine's branch
    and specialists' branches, and merge the keeps of each.
-7. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
+7. **Further map rounds,** with `--max-rounds N`: once every engine branch of a round has ended, the engine maps
+   again from the integration head as it stands then, and new shares open, while EXPLORE has time for it. That
+   head may not yet hold the round's last keeps (see [Options of `run`](run-multibranch.md#options-of-run)).
+8. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
    branch head alike, whoever's keeps they hold.
 
 A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that
 should stop once the map is made, for a review offline, takes `--stop-after-map`. All of these are described under
 [Options of `run`](run-multibranch.md#options-of-run).
+
+A session taken up again (`hyperloom run --resume`, or the next leg of a session run as a chain of jobs) lets each
+engine go on warm: its new branch opens from the integration head on the directions its last branch had not
+closed, with that branch's dossier, and no map is made or reviewed again. An engine that closed every direction it
+was given gets no new branch. The engine's own session is not taken up: it is a new branch and a new engine. The
+other cases, a session that starts a new round among them, are under [Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
+
+**In a session run in legs, give every leg time for the engine.** The engine starts an iteration only when its
+estimate of it ends before the time the session gave it, and before it has measured one that estimate is an hour.
+The time the session gives it is the leg's end less the session's own start, less the import of a last keep. So
+give a leg at least the time of one iteration of the engine, which is `--agent-share-minutes` (63 by default: the
+engine's hour and its margin), plus the session's baseline and three tests of the workload: about 100 minutes on a
+workload whose test takes nine. The hour is asked once for each kind of iteration: an engine that makes its own
+map is asked it for the map's turn and again for the first iteration that works the map, whatever the map's turn
+took, so a leg that should see the map's work begin needs the map's time on top. An engine given a plan is asked
+once. In a leg too short for it the engine's branch is not opened, and a mapping branch is not either. The session
+says why, in its log and as a decision (`too little time left for a component agent's branch`, with the minutes
+the agent would have had, the floor and the option's name); the slots go to the session's other branches, and the
+next leg asks again. A dossier pass that had its time is run once, whichever leg it falls in: a leg that had the
+pass and too little time left for a share (`agent map: too little time left for the shares`) leaves the map to the
+next leg, whose mapping branch hands it out with no second pass (`agent map: the dossier pass of an earlier run is
+used`). A pass that the leg's end cut short before it set a map made nothing, and the next leg runs it again; one
+so cut that had set its map is kept. The floor is `--agent-share-minutes` before the agent's cutoff, with three
+minutes counted for the start of an engine whose branch opens with EXPLORE and none for a share; with the option
+at 0 nothing is held. It holds for every leg: an engine that goes on in a new leg is a new engine, and starts its
+count again.
 
 ## How many engine branches
 
@@ -110,3 +139,7 @@ Give `--autonomous-agent engine` once for each branch, and make room with `--max
 engine branch holds `--tp` cards for its whole life, taken from the cards the session measures on, and the session
 still needs `--tp` free cards for its own tests. On eight cards at TP 4 that is one engine branch; at TP 1 it is up
 to seven, within `--max-branches`. Sessions that share a machine each need their own `--agent-port`.
+
+More cards come with more nodes: a session given other nodes (`HYPERLOOM_NODES`) places an engine branch on one of
+them first, on that node's cards, while the tests the session runs itself stay at home; see
+[A session on several nodes](run-multibranch.md#a-session-on-several-nodes).

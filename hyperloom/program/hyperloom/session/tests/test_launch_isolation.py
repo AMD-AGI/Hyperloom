@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.tests._bwrap_host import usable_bwrap
+from hyperloom.blackboard.codec import decode, encode
 from hyperloom.common.isolation import bwrap, agent_isolation
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom.common.isolation.agent_isolation import (
@@ -173,7 +174,7 @@ def test_sandboxes_and_tests_on_this_hosts_cards_are_recorded_unconfined_naming_
 def test_the_record_reads_back_as_the_report_writes_it() -> None:
     isolation = LaunchIsolation(ACCOUNT, NONE, BWRAP, True, ("no bwrap",))
 
-    assert isolation.to_dict() == {
+    assert isolation.to_document() == {
         "specialists": ACCOUNT,
         "sandboxes": NONE,
         "tests": BWRAP,
@@ -181,6 +182,27 @@ def test_the_record_reads_back_as_the_report_writes_it() -> None:
         "reasons": ["no bwrap"],
     }
     assert isolation.line() == "agent isolation: specialists account, sandboxes none, tests bwrap: no bwrap"
+
+
+def test_agents_on_another_node_are_recorded_and_said_to_run_unconfined_whatever_isolates_them_here(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _runner_gives(monkeypatch, AccountIsolation(ACCOUNT_RUN_AS))
+    _choosers_give(monkeypatch, confined=True)
+
+    isolation = launch_isolation(("node-b", "node-c"))
+    with caplog.at_level(logging.INFO, logger=launch_isolation_module.__name__):
+        announce_launch_isolation(isolation)
+
+    assert isolation.sandboxes == BWRAP and encode(isolation)["nodes"] == ["node-b", "node-c"]
+    assert decode(LaunchIsolation, encode(isolation)) == isolation, "the manifest's record reads back"
+    assert isolation.line().endswith("tests bwrap, agents on node-b, node-c none")
+    [said] = _said(caplog)
+    assert said.levelno == logging.WARNING
+    assert said.getMessage().startswith(
+        "agents on node-b, node-c run unconfined in the node's container: they can read"
+    )
+    assert "nodes" not in encode(launch_isolation()), "a session on one node records no node"
 
 
 def _said(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:

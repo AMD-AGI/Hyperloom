@@ -41,6 +41,7 @@ SOURCE_DIR = "MB-source"
 RUNNER_SOURCE_DIR = "MB-runner-source"
 TOOLBOX_DIR = "MB-toolbox"
 INTEGRATION_DIR = "MB-integration"
+FINAL_DIR = "MB-final"
 REPORTS_DIR = "MB-reports"
 LOGS_DIR = "MB-logs"
 PIDS_FILE = "MB-pids.jsonl"
@@ -164,6 +165,10 @@ class SessionLayout:
         return self.root / INTEGRATION_DIR
 
     @property
+    def final(self) -> Path:
+        return self.root / FINAL_DIR
+
+    @property
     def reports(self) -> Path:
         """Holds ``MB-report.json`` and the blackboard's ``session_breakdown.json``."""
         return self.root / REPORTS_DIR
@@ -232,10 +237,14 @@ def create_session(workspace: Path, model_basename: str, clock: Clock) -> Sessio
 
     Below shared storage each is ``2775`` (:func:`~hyperloom_common.shared_storage.make_shared_dirs`), whatever the
     umask: a later leg over the session, and the sandboxes it lends, may be other accounts of the group, and they write
-    in it. Elsewhere the umask decides."""
+    in it. Elsewhere the umask decides.
+
+    The layout holds the directory's real path, as the one a later run takes up does
+    (:func:`~hyperloom.scheduling.resumption.persisted_run`): the session's processes are marked with it."""
     root = workspace / fs_safe_id(model_basename) / session_dir_name(clock.now())
     make_shared_dirs(root.parent)
     root.mkdir(SHARED_DIR_MODE)
+    root = root.resolve()
     share_new_directory(root)
     for name in SESSION_SUBDIRS:
         (root / name).mkdir(SHARED_DIR_MODE)

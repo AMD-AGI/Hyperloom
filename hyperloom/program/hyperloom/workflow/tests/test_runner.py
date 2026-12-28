@@ -321,6 +321,23 @@ def test_a_job_that_names_a_node_or_another_job_is_refused_before_its_block_is_p
     assert driver.run(flow, POLL) == 0, "a key with nothing in it names nothing"
 
 
+def test_a_driver_asked_to_stop_ends_before_the_next_block_and_a_driver_run_again_goes_on_with_it(tmp_path):
+    spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1"]}], sleep=0.05)
+    flow, first = _flow(spec), len(WORK[0]["points"])
+
+    steps.make_dirs(flow.workdir)
+    drive = driver.passes(flow, stop=lambda: steps.latest_state(flow)[0] == 1)
+    while (code := driver.more(drive)) is None:
+        time.sleep(POLL)
+    assert code == driver.EXIT_STOPPED
+
+    assert len(_launches(tmp_path)) == first and _state(spec)["step"] == 1, (
+        "the block that ran was waited for and booked"
+    )
+    assert not steps.pinned(flow, 1).is_file(), "the next one has not started"
+    assert _run(spec) == 0 and len(_launches(tmp_path)) == first + 1
+
+
 def test_a_killed_driver_is_carried_on_and_no_job_is_launched_twice(tmp_path):
     points = ["p1", "p2", "p3", "p4", "p5", "p6"]
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": points}], sleep=1.0)

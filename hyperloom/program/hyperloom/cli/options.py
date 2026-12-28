@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
-from hyperloom.cli.agent_options import ENGINE_WORD, refuse_missing_engine
+from hyperloom.cli.agent_options import ENGINE_WORD, add_map_rounds_option, map_round_errors, refuse_missing_engine
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import (
     confined_by_rocr_mask,
@@ -524,6 +524,7 @@ def _add_agent_options(run: argparse.ArgumentParser) -> None:
     _add_agent_minutes_options(run)
     _add_agent_start_options(run)
     _add_agent_review_options(run)
+    add_map_rounds_option(run)
 
 
 def _add_agent_minutes_options(run: argparse.ArgumentParser) -> None:
@@ -549,9 +550,10 @@ def _add_agent_minutes_options(run: argparse.ArgumentParser) -> None:
         default=SHARE_MINUTES,
         metavar="MINUTES",
         help=(
-            "The least time to their cutoff the share branches of a split map must still have, after the dossier pass"
-            " and the review, to open: one iteration of a component agent. Below it none opens, and the session says"
-            " why. It is also the least an agent branch whose lease finds no free cards must still have to run to"
+            "The least time to its cutoff a component agent's branch must have to open: one iteration of the agent. It"
+            " is asked as EXPLORE starts, of the agents' own branches, with three minutes counted for an agent's start,"
+            " and of a mapping branch for its shares; and of the share branches of a split map after the dossier pass"
+            " and the review. Below it none opens, and the session says why. It is also the least an agent branch whose lease finds no free cards must still have to run to"
             f" keep waiting for them; 0 always opens them and waits while any time is left (default {SHARE_MINUTES:g})."
         ),
     )
@@ -969,6 +971,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         *_sandbox_errors(args),
         *_limit_errors(args),
         *cli_power_options.run_errors(args),
+        *map_round_errors(args),
     ]
 
 
@@ -1017,6 +1020,7 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
         conc_sweep_parallel=args.conc_sweep_parallel,
         pin_server_args=args.pin_server_args or (),
         source_changes=args.source_changes,
+        map_rounds=args.map_rounds,
     )
 
 

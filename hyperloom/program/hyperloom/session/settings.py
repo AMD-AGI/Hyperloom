@@ -302,8 +302,8 @@ class RunSettings:
     for the adapter's default), ``agent_launch`` the file of the launch their recipe's adds
     to (``""`` for the session's frozen base), ``agent_dossier_minutes`` how long the dossier pass that maps
     two or more component agents' directions may run when no map is given (0: none, the map is generated from the root's
-    shares; :mod:`~hyperloom.specialist.dossier_pass`), ``agent_share_minutes`` the least time to their
-    cutoff the share branches of a split map must have to open, and the least an agent branch whose lease is refused
+    shares; :mod:`~hyperloom.specialist.dossier_pass`), ``agent_share_minutes`` the least time to its
+    cutoff a component agent's branch must have to open, a share branch of a split map included, and the least an agent branch whose lease is refused
     for want of cards must still have to run to keep waiting for them (0: they always open, and wait while any time is
     left), and ``agent_port`` the first port of the blocks
     their servers take, one block per agent branch, a mapping branch's included, and one for a pass before EXPLORE. ``stop_after_map`` ends the session
@@ -327,7 +327,9 @@ class RunSettings:
     ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
     launch gives them, or unset when it sets none (:mod:`~hyperloom.session.base`); the
     manifest keeps them, so a resumed session holds the same.
-    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact."""
+    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact.
+    ``map_rounds`` is how many map rounds the session's component agents get, at least one: with one a session
+    maps once, and a further round maps again from the integration head when the round before has ended."""
 
     workload: Workload
     max_hours: float
@@ -355,6 +357,7 @@ class RunSettings:
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
     pin_server_args: tuple[str, ...] = ()
     source_changes: bool = True
+    map_rounds: int = 1
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

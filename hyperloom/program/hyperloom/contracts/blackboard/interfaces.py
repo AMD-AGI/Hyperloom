@@ -45,6 +45,7 @@ from hyperloom.contracts.blackboard.records import (
     MergeAttempt,
     BlackboardSnapshot,
     OpShares,
+    OwnMerge,
     QuarantineEvent,
     RecordedValue,
     RegressionCase,
@@ -189,6 +190,15 @@ class GateRecords(Protocol):
 
     async def write_baseline(self, record: BaselineRecord) -> None: ...
 
+    async def write_remeasured(self, value: RecordedValue) -> None:
+        """Record ``value`` as what its commit is worth where the session's tests run now: the commit's recorded value
+        from here on, in place of the one the judgement that made it recorded.
+
+        A session carried on to another node measures there the commits its next tests are judged against. The root
+        is measured again as a baseline (:meth:`write_baseline`, whose latest record is the root's value), so the root
+        is refused here (``ValueError``); a commit the blackboard does not hold raises ``NotRecorded``.
+        """
+
     async def add_regression_case(self, case: RegressionCase) -> None: ...
 
 
@@ -298,9 +308,17 @@ class CommitQuery(Protocol):
     async def committed(self) -> tuple[CommittedCommit, ...]:
         """Specialist commits, foundation fixes first, then by their own gain."""
 
+    async def own_merges(self, commit_id: str) -> tuple[OwnMerge, ...]:
+        """The merge attempts made for ``commit_id`` itself, alone or in a bundle, the latest last; none of those that
+        carried it for a commit built on it."""
+
     async def recorded_value(self, commit_id: str) -> RecordedValue: ...
 
     async def baseline(self) -> BaselineRecord: ...
+
+    async def baselines(self) -> tuple[BaselineRecord, ...]:
+        """Every baseline the rule gate wrote, the oldest first: PRELUDE's, and each one a later leg measured again
+        on the node it ran on. The last is :meth:`baseline`."""
 
     async def regression_cases_for(self, commit_id: str) -> tuple[RegressionCase, ...]:
         """The reproduction cases of every fix ``commit_id`` builds on."""

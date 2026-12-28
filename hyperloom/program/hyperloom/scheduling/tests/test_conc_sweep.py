@@ -405,8 +405,10 @@ def test_the_raw_csv_has_a_row_per_point_with_the_columns_its_readers_pivot_on(t
     ]
 
 
-def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path, inferencex_base: None):
-    layout, tests = _layout(tmp_path), _Tests()
+def _stopped_after_its_first_test(layout: SessionLayout) -> _Tests:
+    """A sweep of ``layout``, one test at a time, stopped by a signal once its first test has landed in the report
+    and ended cancelled; the tests it was asked for."""
+    tests = _Tests()
     tests.held = True
 
     async def stop_after_first() -> int:
@@ -415,12 +417,24 @@ def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path
         return 15
 
     payload = asyncio.run(_sweep(layout, _settings(AGENTX, parallel=1), tests).run(stop_after_first()))
-
     assert (payload["status"], payload["cancel_reason"]) == ("cancelled", "signal 15")
+    return tests
+
+
+def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path, inferencex_base: None):
+    layout = _layout(tmp_path)
+
+    tests = _stopped_after_its_first_test(layout)
+
     assert tests.withdrawn == ["signal 15"]
     assert len(tests.requests) == 2, "a test still queued for a slot is not submitted once the stop came"
     measured = [p["conc"] for arm in ("baseline", "optimized") for p in _summary(layout)[arm]["points"]]
     assert measured == [WORKLOAD.conc]
+    # The report is what a later run carries on from: it measures what this one left, the cut test first.
+    later = _Tests()
+    asyncio.run(_sweep(layout, _settings(AGENTX, parallel=1), later).run(_never()))
+    asked = [(request.parent_commit, tuple(request.concurrency)) for request in later.requests]
+    assert asked[0] == ("c0ffee", (WORKLOAD.conc,)) and len(asked) == 5
 
 
 @pytest.mark.parametrize(
@@ -502,6 +516,77 @@ def test_the_sweep_runs_as_many_tests_at_once_as_asked_within_the_tests_allowed_
     assert [(r.parent_commit, r.concurrency) for r in tests.requests][:2] == [("root", (16,)), ("c0ffee", (16,))]
 
 
+def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_as_failed_with_the_error_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
+):
+    """The failed point has a row, so it is not one left for want of time, which a run that follows would go on
+    with: the test ended."""
+
+    class Broken(_Tests):
+        async def result(self, request: Any) -> TestResult:
+            if request.parent_commit == "root" and tuple(request.concurrency) == (4,):
+                raise LookupError("no such sandbox")
+            return await super().result(request)
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), Broken()).run(_never()))
+
+    rows = {(arm, row["conc"]): row for arm in (final.BASELINE, final.OPTIMIZED) for row in payload[arm]["points"]}
+    assert sorted(rows) == [(arm, conc) for arm in ("baseline", "optimized") for conc in (4, 16, 32)]
+    failed = {key: row["error"] for key, row in rows.items() if row["status"] != "succeeded"}
+    assert failed == {("baseline", 4): "LookupError: no such sandbox"} and payload["status"] != "succeeded"
+    assert "the test baseline-c4 could not be run or recorded" in caplog.text
+
+
+def test_a_test_the_report_cannot_be_written_for_is_logged_by_its_name_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    write, writes = final.write_report, []
+
+    def unwritable_once(payload: dict[str, Any], reports: Path) -> None:
+        writes.append(payload)
+        if len(writes) == 1:
+            raise OSError("no space left on device")
+        write(payload, reports)
+
+    monkeypatch.setattr(final, "write_report", unwritable_once)
+    tests = _Tests()
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), tests).run(_never()))
+
+    assert len(tests.requests) == 6 and payload["status"] == "succeeded"
+    assert "the test baseline-c16 could not be run or recorded" in caplog.text
+
+
+def test_a_point_its_test_left_without_a_row_is_failed_with_the_error_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    """Each point is priced at 600 s, and a deadline 1300 s out fits two of an arm's three. The report cannot be written
+    when the baseline's third is recorded as skipped, so the two that fit are never asked for, and the report says why."""
+    clock = [1000.0]
+    monkeypatch.setattr(final.time, "time", lambda: clock[0])
+    write, writes = final.write_report, []
+
+    def unwritable_once(payload: dict[str, Any], reports: Path) -> None:
+        writes.append(payload)
+        if len(writes) == 1:
+            raise OSError("no space left on device")
+        write(payload, reports)
+
+    monkeypatch.setattr(final, "write_report", unwritable_once)
+    tests = _Tests()
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(sweep_parallel=1), tests, 2300.0).run(_never()))
+
+    rows = {
+        arm: {p["conc"]: (p["status"], p.get("error")) for p in payload[arm]["points"]}
+        for arm in (final.BASELINE, final.OPTIMIZED)
+    }
+    unwritten = ("failed", "OSError: no space left on device")
+    assert rows["baseline"] == {4: unwritten, 16: unwritten, 32: (final.SKIPPED_BUDGET, None)}
+    assert rows["optimized"] == {4: ("succeeded", None), 16: ("succeeded", None), 32: (final.SKIPPED_BUDGET, None)}
+    assert [request.parent_commit for request in tests.requests] == ["c0ffee"]
+
+
 def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(
     tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
 ):
@@ -524,6 +609,40 @@ def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(
         ("optimized", 4),
         ("optimized", 32),
     ]
+
+
+def test_a_sweep_given_a_clock_reads_its_deadline_against_it_and_not_the_wall_clock(
+    tmp_path: Path, inferencex_base: None
+):
+    """A session's hand-off is a time on the session's own clock, which is not the wall clock's in every caller.
+    Each point is priced at 600 s; 1,900 s of that clock fit three, where the wall clock would fit none."""
+
+    clock = [1000.0]
+    tests = _Counting(clock)
+    sweep = _sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), tests, deadline_unix=2900.0)
+    sweep.now = lambda: clock[0]
+
+    payload = asyncio.run(sweep.run(_never()))
+
+    assert len(tests.requests) == 3 and final.points_left_for_time(payload) == 3
+
+
+def test_only_a_point_no_test_ended_for_is_left_for_time(tmp_path: Path, inferencex_base: None):
+    """A sweep that ran out of time and one whose points failed can both end without every point measured. What
+    tells them apart is whether a later run has anything it could still measure."""
+
+    failed = asyncio.run(_sweep(_layout(tmp_path / "failed"), _settings(), _Tests(frozenset({"c0ffee"}))).run(_never()))
+    assert failed["status"] == "failed" and final.points_left_for_time(failed) == 0, "its tests ended"
+
+    stopped = _layout(tmp_path / "stopped")
+    _stopped_after_its_first_test(stopped)
+    assert final.points_left_for_time(_summary(stopped)) == 5, "one point of six landed before the stop"
+
+    alone = asyncio.run(_sweep(_layout(tmp_path / "alone", ROOT), _settings(AGENTX), _Tests()).run(_never()))
+    assert alone["status"] == "succeeded" and final.points_left_for_time(alone) == 0, "a sweep of the root alone"
+
+    skipped = final.write_skipped(_layout(tmp_path / "skipped"), WORKLOAD, final.NO_SWEEP_POINTS)
+    assert final.points_left_for_time(skipped) == 0
 
 
 def _per_conc_base(monkeypatch: pytest.MonkeyPatch, by_conc: dict[int, str]) -> None:

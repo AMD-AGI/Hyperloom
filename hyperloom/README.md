@@ -13,8 +13,8 @@ of the Inspector's page, and `build_backend/`, which builds that page into the p
 
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
-| [`campaign/`](campaign) | What searches for a better recipe: the engine, and what it needs beside its code | here. Nothing in this tree runs the engine yet |
-| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards | here |
+| [`campaign/`](campaign) | What searches for a better recipe: the engine, and what it needs beside its code | here. A session runs the engine with `--autonomous-agent engine` |
+| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | here |
 | [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | here: the bench, and the tracer, which no session starts yet |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and KernelForge | here |
 | [`skills/`](skills/README.md) | What tells an agent how to use the rest | here: Hyperloom's own two; the engine's are with it, in [`campaign/.claude/skills/`](campaign/.claude/skills) |
@@ -26,6 +26,7 @@ Beside this directory, in `examples/`:
 | [`examples/agentx/`](../examples/agentx/README.md) | The data and the launch files the bench is used with: the recorded answers its tests read, and an example of an operator's launch file |
 | [`examples/program/`](../examples/program/README.md) | What a session of the program is started with: the demo skills the package installs, a workload of your own to copy, and a launch file for a component agent |
 | [`examples/skills/`](../examples/skills/hyperloom-workload-optimizer/SKILL.md) | The example skill a catalog reads from this repository |
+| [`examples/workflow-defs/`](../examples/workflow-defs/README.md) | Workflow definitions: flow files for `hyperloom workflow run` |
 
 ## What does not change
 

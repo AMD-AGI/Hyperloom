@@ -172,7 +172,7 @@ class Markers:
         t = time.time()
         while True:
             try:
-                fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 try:
                     if time.time() - os.path.getmtime(self.lock_path) > LOCK_STALE_S:

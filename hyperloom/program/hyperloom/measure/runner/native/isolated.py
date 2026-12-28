@@ -79,7 +79,7 @@ from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.store import SnapshotInvalid, read_bounded
 from hyperloom.measure.runner.native.builder import LaidTree, children_cpu_seconds
 from hyperloom.measure.runner.native.planning import NativePlanner, PlannedBuild
-from hyperloom.measure.runner.native.process_group import run_in_group
+from hyperloom.common.process_group import run_in_group
 from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
 

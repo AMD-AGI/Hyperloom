@@ -32,6 +32,7 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.compile import LocalBlobStore, PackageBase, kernel_rows_only
 from hyperloom.sandbox.socket import SandboxGone
+from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
@@ -870,7 +871,8 @@ async def test_a_new_sandbox_whose_install_failed_is_not_resumed_in_but_leased_a
 @dataclass
 class _LeaseSandbox:
     """The sandbox of one lease over ``of``'s local sandbox: its start raises :class:`SandboxGone` once its lease is
-    in ``of.gone``, and its stops are recorded by lease."""
+    in ``of.gone``, its stop :class:`NodeUnreached` while its lease is in ``of.unreached``, and its stops are recorded
+    by lease."""
 
     of: "_PerLease"
     lease_id: str
@@ -888,6 +890,8 @@ class _LeaseSandbox:
 
     async def stop(self) -> None:
         self.of.stopped.append(self.lease_id)
+        if self.lease_id in self.of.unreached:
+            raise NodeUnreached(f"what ran in the sandbox of {self.lease_id} is not known to have ended")
         await self.of.local.stop()
 
 
@@ -897,6 +901,7 @@ class _PerLease:
 
     local: LocalSandbox
     gone: set[str] = field(default_factory=set)
+    unreached: set[str] = field(default_factory=set)
     stopped: list[str] = field(default_factory=list)
 
     def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
@@ -946,6 +951,64 @@ async def test_a_new_sandbox_whose_install_failed_is_stopped_before_its_lease_is
     assert rig.toolbox.released == ["L1", "L2"]
     await failed.stop()
     assert sandboxes.stopped == ["L1", "L1", "L2"], "and the run's stop has no sandbox left to stop again"
+
+
+async def test_the_lease_of_a_failed_install_whose_sandbox_was_not_stopped_goes_back_once_a_later_stop_ends_it(
+    tmp_path: Path,
+) -> None:
+    """Its cards may still be held until the stop is confirmed; and no file names the lease, so a session that forgot
+    it would keep the cards to the session's end."""
+    count = tmp_path / "installs"
+    # The second install, the first in the new sandbox, fails.
+    command = f"n=$(cat {count} 2>/dev/null || echo 0); echo $((n + 1)) > {count}; test $n -ne 1"
+    rig, sandboxes = await _crashed_on_a_sandbox_that_ended(tmp_path, command)
+    sandboxes.unreached.add("L2")
+    failed = rig.restart()
+
+    with pytest.raises(NodeUnreached):
+        await asyncio.wait_for(failed.run(), 10)
+    with pytest.raises(NodeUnreached):
+        await failed.stop()
+    assert rig.toolbox.released == ["L1"], "no stop is confirmed yet"
+    sandboxes.unreached.clear()
+    await failed.stop()
+    await failed.stop()
+    await failed.release()
+
+    assert rig.toolbox.released == ["L1", "L2"] and sandboxes.stopped == ["L1", "L1", "L2", "L2", "L2"]
+    resumed = rig.restart()
+    running = asyncio.create_task(resumed.run())
+    await _until(lambda: sandboxes.local.started[-1:] == ["sleep 30"], "the agent resumed")
+    assert count.read_text().strip() == "3" and len(rig.toolbox.leases) == 3, "in a sandbox it was installed in"
+    await resumed.stop()
+    await asyncio.wait_for(running, 10)
+
+
+async def test_a_branch_stopped_while_its_agent_is_installed_again_ends_though_the_sandbox_cannot_be_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error of the sandbox's stop, in the cancel's place, would be a crash the specialist is restarted after."""
+    rig, sandboxes = await _crashed_on_a_sandbox_that_ended(tmp_path, "true installed")
+    sandboxes.unreached.add("L2")
+    installing = asyncio.Event()
+
+    async def install(*_args: object) -> CommandResult:
+        installing.set()
+        await asyncio.sleep(60)
+        return CommandResult(0, "")
+
+    monkeypatch.setattr(_LeaseSandbox, "run", install)
+    resumed = rig.restart()
+    running = asyncio.create_task(resumed.run())
+    await asyncio.wait_for(installing.wait(), 10)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(running), 10)
+    assert rig.toolbox.released == ["L1"], "no stop is confirmed yet"
+    sandboxes.unreached.clear()
+    await resumed.stop()
+
+    assert rig.toolbox.released == ["L1", "L2"]
 
 
 async def test_a_keep_file_with_no_counter_is_one_keep_at_each_change(tmp_path: Path) -> None:
@@ -1907,6 +1970,31 @@ async def test_a_stop_whose_kill_times_out_is_noted_and_the_lease_still_goes_bac
 
     assert any("the sandbox service timed out" in notice for notice in await rig.notices())
     assert rig.toolbox.released == ["L1"]
+
+
+async def test_a_stop_that_raised_is_asked_of_the_same_sandbox_by_the_stop_that_is_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop that raised confirmed nothing, so the session keeps its sandbox: forgotten, the next stop would pass
+    without asking, and the lease would go back while the agent may still run."""
+    rig = await _rig(tmp_path, Agent(keeps=(), tail=30.0))
+    stop = LocalSandbox.stop
+
+    async def unreached(self: LocalSandbox) -> None:
+        self.stops += 1
+        raise NodeUnreached("what ran there is not known to have ended")
+
+    await rig.session.preflight()
+    monkeypatch.setattr(LocalSandbox, "stop", unreached)
+    with pytest.raises(NodeUnreached, match="not known to have ended"):
+        await rig.session.stop()
+    assert rig.sandbox.stops == 1
+
+    monkeypatch.setattr(LocalSandbox, "stop", stop)
+    await rig.session.stop()
+    await rig.session.stop()
+
+    assert rig.sandbox.stops == 2, "the second stop asked the sandbox again, and the third had none left to ask"
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "private"])

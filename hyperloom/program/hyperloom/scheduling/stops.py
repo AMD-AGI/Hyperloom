@@ -77,8 +77,17 @@ class SessionStopReason(str, Enum):
     #: the run finished, after a restart, and counts as one that ran its course. No command ends a session for it any
     #: longer; it stays so the reports and breakdowns that recorded it still read.
     FINISHED_AFTER_RESTART = "finished_after_restart"
+    #: The time of the leg the session ran in was used up before the session ended: EXPLORE ended for it, or another
+    #: phase was cut. The session is handed over to its next leg (``run --resume``) and has not run its course.
+    LEG_TIME_EXHAUSTED = "leg_time_exhausted"
+    #: The session reached the review of its agent map in a leg that is told its time, and no person had decided:
+    #: a leg does not wait for a person. The session is handed over, holding nothing, and its next leg
+    #: (``run --resume``) reads the decision. It has not run its course.
+    REVIEW_AWAITED = "review_awaited"
 
 
+#: Stop reasons of a session that has not ended: its leg handed it over, and its next leg takes it up.
+HANDED_OVER_REASONS = frozenset({SessionStopReason.LEG_TIME_EXHAUSTED, SessionStopReason.REVIEW_AWAITED})
 #: Stop reasons a session ends with when it ran its course, a budget spent as set included.
 COMPLETED_REASONS = frozenset(
     {
@@ -102,6 +111,12 @@ class SessionStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     ABORTED = "aborted"
+    #: The session has not ended: the leg it ran in handed it over, and the next leg takes it up (``run --resume``).
+    HANDED_OVER = "handed_over"
+
+
+#: The exit code of a session's process whose leg handed the session over: the session goes on in its next leg.
+EXIT_HANDED_OVER = 75
 
 
 def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bool) -> SessionStatus:
@@ -112,8 +127,15 @@ def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bo
     an error and the stop left nothing behind; or when a person rejected its agent map at its review and the stop left
     nothing behind. Any other ending was aborted when it stopped for one of :data:`ABORTED_REASONS`, and failed when it
     stopped for any other reason, :attr:`SessionStopReason.ABORTED` included.
+
+    A session its leg handed over (:data:`HANDED_OVER_REASONS`), which chose nothing, stopped without an error and
+    left nothing behind, has not ended: its process exits :data:`EXIT_HANDED_OVER`. With an error, or with something
+    left behind, it failed; and so did one that a ``final-only`` finished after the hand-over, which chose a commit
+    for a session that did not run its course.
     """
 
+    if reason in HANDED_OVER_REASONS and not (chose or error) and clean:
+        return SessionStatus.HANDED_OVER
     unoptimized = reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED)
     if not error and clean and (unoptimized or (chose and reason in COMPLETED_REASONS)):
         return SessionStatus.COMPLETED
@@ -186,7 +208,8 @@ class StopReport:
 
     ``queue`` is what the toolbox held once every branch was stopped, ``None`` when it did not report it in time;
     ``failures`` are the branch stops that failed, branch stops that overran their time, specialists that never
-    confirmed their stop, and a toolbox close that raised or overran its own.
+    confirmed their stop, branches placed on another node whose end there was never confirmed, and a toolbox close
+    that raised or overran its own.
     """
 
     leftovers: tuple[ProcessRecord, ...]
@@ -233,7 +256,8 @@ class SessionStopper:
 
         Branches stop concurrently, each withdrawing its tests, and a failed branch stop is reported, not raised, so
         every other branch is still stopped. That gets the time before ``hard_stop_at`` (clock seconds) the toolbox
-        close does not; the release runs afterwards whatever became of it.
+        close does not; the release runs afterwards whatever became of it. A stop cut there names what is not
+        confirmed by then as one that ran to its end does.
         """
 
         self._roster.close()
@@ -242,7 +266,7 @@ class SessionStopper:
         try:
             halted = await self._clock.wait_for(self._halt(reason), left - closing)
         except asyncio.TimeoutError:
-            halted = StopReport((), None, (STOP_OVERRAN,))
+            halted = StopReport((), None, (STOP_OVERRAN, *self._unconfirmed()))
         released = await self.release(closing)
         report = replace(halted, leftovers=await self._processes.leftovers(), failures=(*halted.failures, *released))
         self._decisions.record(
@@ -283,7 +307,8 @@ class SessionStopper:
         Every test is withdrawn before any specialist is asked to stop: a specialist that hangs in its stop would
         otherwise hold its branch's withdrawal past the hard stop. Every specialist whose stop the runtime has not
         confirmed, at the end of EXPLORE or here, is asked once more, and one that still does not confirm it is a
-        failure of the session stop.
+        failure of the session stop. So is what a branch has on another node, when that node did not confirm its
+        end: it is asked for once more, and named when it is still not confirmed.
         """
 
         failures = await self._branches.void_queued(reason.value)
@@ -291,15 +316,25 @@ class SessionStopper:
         if isinstance(withdrawn, BaseException):
             failures.append(withdrawn)
         failures += await self._stop_open(reason, frozenset(BranchKind))
-        unconfirmed = await self._branches.stop_unconfirmed_specialists()
+        await self._branches.stop_unconfirmed_specialists()
+        await self._branches.end_unconfirmed_on_nodes()
         status = await settled(self._toolbox.queue_state())
         if isinstance(status, BaseException):
             logger.error("the toolbox did not report its queue after the stop", exc_info=status)
         for failure in failures:
             logger.error("a step of the session stop failed", exc_info=failure)
         queue = None if isinstance(status, BaseException) else status
-        unstopped = tuple(f"the specialist of {branch} did not confirm its stop" for branch in unconfirmed)
-        return StopReport((), queue, (*map(failure_text, failures), *unstopped))
+        return StopReport((), queue, (*map(failure_text, failures), *self._unconfirmed()))
+
+    def _unconfirmed(self) -> tuple[str, ...]:
+        """The specialists whose stop, and the branches whose end on another node, is not confirmed now."""
+
+        unstopped = self._branches.unconfirmed_specialists()
+        left = self._roster.left_on_nodes()
+        return (
+            *(f"the specialist of {branch} did not confirm its stop" for branch in unstopped),
+            *(f"what {branch} has on {node} was not confirmed ended" for branch, node in left),
+        )
 
     async def _stop_open(self, reason: SessionStopReason, kinds: frozenset[BranchKind]) -> list[BaseException]:
         stop = BranchStop(StopCause.SESSION_END, reason.value, self._clock.now())
@@ -311,6 +346,8 @@ class SessionStopper:
 __all__ = [
     "ABORTED_REASONS",
     "COMPLETED_REASONS",
+    "EXIT_HANDED_OVER",
+    "HANDED_OVER_REASONS",
     "STOP_OVERRAN",
     "STOP_SIGNALS",
     "TOOLBOX_CLOSE_OVERRAN",

@@ -1,0 +1,7 @@
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "session", "kind": "session",
+    "config": {"argv": ["--model", "/models/m"]}},
+   {"id": "sweep", "kind": "sweep", "needs": "session", "config": {"concs": [16, 64]}}]}

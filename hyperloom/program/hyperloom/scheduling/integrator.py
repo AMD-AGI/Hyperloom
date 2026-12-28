@@ -5,7 +5,8 @@
 
 Candidates are the blackboard's committed specialist commits, whatever became of the branch that made them: those a
 round superseded, then those no merge attempt took yet, then the others coming back, each in the order the blackboard
-gives them (foundation fixes first, then by their own gain). Each is tried once per integration head, until it is
+gives them (foundation fixes first, then by their own gain). Each is tried once per integration head, and once more
+on a head where an earlier run of the session left its merge test with no answer, until it is
 merged or found already on the head,
 except that one the rule gate measured as not stackable waits until a later merge changes something its own change
 names, and is not offered again once measured not stackable on
@@ -53,8 +54,9 @@ were offered and take one slot: one merge test of the bundle, judged, checked an
 bundle that may be merged lands as one integration commit whose source commits are every member's. A member that does
 not combine with the head and the members before it is left out, and a bundle that does not merge sends its members
 back: each of them is then owed a merge test of its own, on whatever head is current once a slot is free, so a bundle
-never merges what single tests would not and never stands in for a member's own answer. A foundation fix is never bundled, since it merges without the gain a bundle
-is judged on.
+never merges what single tests would not and never stands in for a member's own answer. The run that carries a session
+on owes that test to each member an earlier run ended with no answer about. A foundation fix is never bundled, since it
+merges without the gain a bundle is judged on.
 
 When EXPLORE ends, :meth:`Integrator.finish_round` ends the rounds: no merge test starts any more, and the round under
 way takes back each merge test the rule gate has not asked a confirm for. A merge waiting for its confirm goes on to
@@ -702,7 +704,9 @@ class Integrator:
             for commit in await self._candidates.offered_on(head)
             if commit.commit_id not in {*started, *owed} and not self._single_path.holds(commit.commit_id)
         ]
-        bundled = self._bundleable(offered)
+        bundled = [
+            commit for commit in self._bundleable(offered) if not await self._candidates.owed_alone(commit.commit_id)
+        ]
         if len(bundled) < BUNDLE_MIN_MEMBERS:
             bundled = []
         starts.extend(self._single(_pending(commit, head)) for commit in offered if commit not in bundled)
@@ -861,7 +865,11 @@ class Integrator:
 
     async def _judge(self, merge: RepoMerge, pending: MergeReport, request_id: str) -> _Tested:
         self._round[pending.candidate].request_id = request_id
-        attempt = MergeAttempt(merge.carried, merge.onto, request_id, resolved_patches=merge.resolved_patches)
+        # Noted before the attempt is recorded: a look that reads the attempt must find it is this run's.
+        self._candidates.record_started(request_id)
+        attempt = MergeAttempt(
+            merge.carried, merge.onto, request_id, resolved_patches=merge.resolved_patches, made_for=pending.sources
+        )
         await self._blackboard.record_merge_attempt(attempt)
         tested = replace(
             _found(pending, merge),

@@ -83,11 +83,14 @@ from hyperloom.sandbox.card_occupancy import (
 from hyperloom.sandbox.gated_pool import GatedPool
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import CARD_RELEASE_WAIT_SEC, LocalSandboxProvider, ProcessUsers, RunnerPlan
+from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.rooted import open_rooted
 from hyperloom.sandbox.socket import SandboxDenied
 from hyperloom.sandbox.templates import LocalTemplate
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
+from hyperloom.contracts.lifecycle import HOME
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom.toolbox.branch_leases import BranchLeases, CardDrain
 from hyperloom.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
@@ -105,7 +108,10 @@ from hyperloom.toolbox.leased_toolbox import (
     session_tools,
     started_backend,
 )
+from hyperloom.toolbox.node_cards import NodeCards
+from hyperloom.toolbox.node_leases import NodeLeases
 from hyperloom.toolbox.queue import QueuePolicy
+from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.native_builds import (
     BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
@@ -193,6 +199,8 @@ class LocalHostedToolbox(LeasedToolbox):
     provider: LocalSandboxProvider
     leases: BranchLeases
     sandboxes: Path
+    #: The leases on the cards of the session's other nodes, with the account of those cards; ``None`` on one node.
+    node_leases: NodeLeases | None = None
     _reported_cards: frozenset[int] = frozenset()
 
     def lease_shares(self) -> bool:
@@ -207,8 +215,36 @@ class LocalHostedToolbox(LeasedToolbox):
             and not self._queue.items()
         )
 
+    def attach_nodes(self, nodes: Mapping[str, Sequence[int]], cards_per_agent: int) -> NodeCards:
+        """Take ``nodes``, the cards of the session's other nodes by name, as cards an agent's branch may be leased:
+        the account that says where the next agent's branch can start, which is returned, and the leases on those
+        cards, recorded in the blackboard as this toolbox's own are. Every test stays on this machine's cards."""
+
+        account = NodeCards(nodes, cards_per_agent, self.leases.can_lease)
+        leases = NodeLeases(
+            account, self.trace_root / _BRANCH_SANDBOXES, lambda: self.leases.capacity().measurement_cards
+        )
+        leases.ledger = self._lease_ledger()
+        self.node_leases = leases
+        return account
+
+    async def lease_placed_sandbox(
+        self, branch_id: str, node: str, cards: int, *, charge: LeaseCharge, lifetime_sec: float | None = None
+    ) -> BranchLease:
+        """Take ``cards`` cards for the agent of ``branch_id``, which the scheduler placed on ``node``: of this
+        machine's pool for the home node, as :meth:`lease_branch_sandbox` takes them, or of another node of the
+        session, which leaves the cards tests run on as they were."""
+
+        if node != HOME and self.node_leases is not None:
+            return await self.node_leases.lease(branch_id, node, cards, charge=charge)
+        lease = await super().lease_placed_sandbox(branch_id, node, cards, charge=charge, lifetime_sec=lifetime_sec)
+        if self.node_leases is not None:
+            self.node_leases.account.taken_at_home(branch_id)
+        return lease
+
     async def release_branch_sandbox(self, lease_id: str) -> None:
-        self.leases.release(lease_id)
+        if self.node_leases is None or not self.node_leases.release(lease_id):
+            self.leases.release(lease_id)
 
     async def start(self) -> None:
         """Start, after taking back the leaks an earlier run of this host recorded in the blackboard."""
@@ -288,6 +324,8 @@ class LocalHostedToolbox(LeasedToolbox):
     async def close(self) -> None:
         await super().close()
         self.leases.close()
+        if self.node_leases is not None:
+            self.node_leases.close()
         await asyncio.to_thread(self.backend.close)
         await asyncio.to_thread(self.provider.close)
         await self._housekeeping()  # a sandbox that could not be reaped at shutdown has leaked its cards too
@@ -861,8 +899,9 @@ def build_local_toolbox(
     )
     toolbox.backend, toolbox.provider, toolbox.trace_root = backend, provider, directory
     _attach_local_leases(toolbox, leases, session)
-    toolbox.sandboxes = directory / _SANDBOXES
-    toolbox.blobs = spec.blobs
+    toolbox.sandboxes, toolbox.blobs = directory / _SANDBOXES, spec.blobs
+    # What the session's baseline is measured on, recorded when the first root test is accepted.
+    toolbox.measured_on = MeasuredOn(directory, node_name(), spec.image_digest, len(cards))
     if base_bins:
         toolbox.base_probe_env = {**base_bins, ROCR_VISIBLE_DEVICES_ENV: ",".join(map(str, cards[:1]))}
     return toolbox

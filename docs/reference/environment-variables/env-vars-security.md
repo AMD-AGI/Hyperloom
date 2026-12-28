@@ -48,7 +48,9 @@ the `python -m kernelforge.cli` commands a specialist runs in its leased sandbox
 started elsewhere run as the app and can read what it can:
 
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
-  runs only under `hyperloom quantize`.
+  runs only under `hyperloom quantize`;
+- the agent of a branch placed on another node of the session (`HYPERLOOM_NODES`), which runs unconfined in that node's
+  container.
 
 The one-shot Claude calls start no agent with tools.
 
@@ -219,7 +221,8 @@ A session records in its manifest and `MB-report.json` (`agent_isolation`) how t
 agents and tests start them (`hyperloom.session.launch_isolation`): its specialists as the agent runner's
 chooser gives them now (`account`, `bwrap`, else `none` with the reasons, or `refused` where they must be isolated and
 no tier can); its agent and dev sandboxes and its tests on this host as their choosers give them now (`bwrap`, else
-`none` with the reasons). A sandbox whose own paths bubblewrap cannot bind safely runs as before even where the record
+`none` with the reasons); and, in a session with other nodes only, the nodes whose agents run unconfined in the node's
+container (`nodes`). A sandbox whose own paths bubblewrap cannot bind safely runs as before even where the record
 says `bwrap`, which its own WARNING says. `MB-report.md` has the same as one line (`agent isolation: specialists <...>,
 sandboxes <...>, tests <...>: <reasons>`), and the session logs one WARNING at its start naming what runs unconfined.
 

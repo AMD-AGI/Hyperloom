@@ -39,7 +39,7 @@ class Scheduler:
         return "2 share branches asked"
 
     def calls(self) -> MapCalls:
-        return MapCalls(self.start, self.handed)
+        return MapCalls(self.start, self.handed, lambda: None)
 
 
 async def test_the_pass_of_the_first_agent_runs_and_its_map_is_handed_out_before_the_run_finishes() -> None:

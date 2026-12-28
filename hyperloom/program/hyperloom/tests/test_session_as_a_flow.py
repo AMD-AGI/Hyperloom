@@ -14,6 +14,7 @@ import asyncio
 import errno
 import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,11 +22,14 @@ import pytest
 
 from hyperloom.contracts.gate import RegressionOutcome
 from hyperloom.contracts.measurement import Purpose
+from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.scheduling import resumption, session_flow
 from hyperloom.scheduling.resumption import persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.peer_fakes import FakeRegressionCheck
+from hyperloom.specialist.agent_watch import marked_pids
+from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox, end_under
 from hyperloom.tests.test_skeleton import (
     TINY_GPU_HOURS,
     NoObjectStore,
@@ -255,6 +259,28 @@ async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands
     flow = session_flow.open_flow(persisted.layout.flow)
     assert session_flow.standing(flow) == (None, None), "the round ran to its end under the new path"
     assert not (steps.nodes_dir(flow) / f"{session_flow.NODE}.claim").exists(), "and the node is free"
+
+
+async def test_a_resume_that_names_the_session_through_a_link_or_relatively_finds_what_its_runs_left_on_a_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process there is found by a mark that holds the session's path, so every run must spell it as one."""
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    root = stage.layout.root
+    (tmp_path / "link").symlink_to(root)
+    monkeypatch.chdir(root.parent)
+    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={os.environ['PATH']}"))
+
+    for named in (tmp_path / "link", Path(root.name)):
+        left = RemoteAgentSandbox(node, stage.layout.branch_dir("a1") / "sandbox", (), cards=1, node_cards=(0,))
+        await left.start("setsid sleep 300 & wait", tmp_path, {})
+        persisted = await asyncio.to_thread(persisted_run, named)
+
+        assert persisted.layout.root == root
+        assert await asyncio.to_thread(end_under, node, persisted.layout.root) > 0
+        assert marked_pids(str(left.root)) == []
 
 
 async def _killed_before_the_booking_of(phase: str, stage: Stage) -> None:

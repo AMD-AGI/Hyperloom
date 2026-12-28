@@ -19,7 +19,7 @@ from typing import Protocol
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.judgement import Judgement
-from hyperloom.contracts.blackboard.records import BaselineRecord
+from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
 
 
 class NotMeasured(Exception):
@@ -59,6 +59,18 @@ class SessionGate(Protocol):
     async def compare(self, request_id: str) -> Judgement:
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
+    async def remeasure(self, request_id: str) -> RecordedValue:
+        """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.
+
+        A session carried on to another node measures there the commits its next tests are judged against: a value
+        is a node's, and a test here judged against a value recorded elsewhere is judged on the difference between
+        the two nodes. The root is measured again as a baseline (:meth:`establish_baseline`); this is for a commit a
+        judgement made, whose value only that judgement recorded. The test is judged as any is, its confirming retest
+        included, and what the judgement records is what the commit is worth here, slower than its record or not. A
+        judgement refused for anything but speed records nothing (:class:`NotMeasured`): no merge would have landed
+        on such a test. A test that carries a change is refused (``ValueError``): it measures the change, not the
+        commit."""
+
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are
         short enough to spend one the judgement may not need; ``""`` for a rule whose are not. :meth:`compare` judges a
@@ -70,18 +82,24 @@ class SessionGate(Protocol):
     async def speed_gates(self) -> frozenset[str]:
         """The refusals of the session's rule that say only that a candidate is not faster than its parent."""
 
+    async def root_gates(self) -> frozenset[str]:
+        """Those of :meth:`speed_gates` that read a candidate against the root's baseline and nothing of its parent's
+        record: they hold on the node the baseline was measured on, wherever the parent's value was recorded."""
+
 
 @dataclass(frozen=True)
 class RegressionOutcome:
     """What the regression set found: ``passed``, or why not in ``reason``, naming each failed case and its cause, and
     how many ``cases`` it checked, so a set with no case is told from one whose cases all ran clean. ``carried`` names
     the cases that reproduced on the root as well, the root's defects a commit lacking their fixes still carries, which
-    :meth:`RegressionCheck.check_every_case` names rather than fails on."""
+    :meth:`RegressionCheck.check_every_case` names rather than fails on. ``undecided`` marks a set that method failed on
+    cases without a verdict alone: it may pass when they run again."""
 
     passed: bool
     reason: str = ""
     cases: int = 0
     carried: tuple[str, ...] = ()
+    undecided: bool = False
 
 
 class RegressionCheck(Protocol):
@@ -99,6 +117,15 @@ class RegressionCheck(Protocol):
     async def check(
         self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
     ) -> RegressionOutcome: ...
+
+    async def collect_cases(self) -> frozenset[str]:
+        """Run the cases of other sessions on the root, which is done once, and register those that ran clean there.
+        Returns every case the session then holds, by the request id of its repro test: the ones
+        :meth:`check_every_case` runs."""
+
+    async def collect_seconds(self, pooled_seconds: float) -> tuple[float, ...]:
+        """The wall seconds of each run :meth:`collect_cases` would make on the root now, each ``pooled_seconds``;
+        none once it has run them."""
 
     async def check_every_case(self, commit: str) -> RegressionOutcome:
         """Run every case the session registered on ``commit``, its fix in ``commit``'s ancestry or not, as FINAL

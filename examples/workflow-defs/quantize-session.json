@@ -1,0 +1,11 @@
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "quantize", "kind": "quantize",
+    "config": {"prompt": "fp8 global scheme, fp8 kv_cache, exclude lm_head",
+               "workspace": "/data/quantize/my-model",
+               "quark_root": "/opt/amd/Quark",
+               "model_link": "/data/quantize/my-model-fp8"}},
+   {"id": "session", "kind": "session", "needs": "quantize",
+    "config": {"argv": ["--model", "/data/quantize/my-model-fp8", "--precision", "fp8"]}}]}

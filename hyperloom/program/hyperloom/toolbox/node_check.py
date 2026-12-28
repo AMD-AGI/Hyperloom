@@ -10,7 +10,8 @@ cards: a node can be given with a card another process holds, or at another powe
 
 So each node is proved once, when the session starts (:func:`prove_node`), by one command run in its container: this
 module, by the interpreter the session itself runs on, which is at the same path there if the image is the same, with
-the import path the session was started with, since a node's line starts from the container's own environment. The
+the import path the session was started with and the name of its snapshot of an operator's tree, since a node's line
+starts from the container's own environment. The
 command answers on its standard output, in JSON, with what it read (:func:`facts`), and :func:`problems` holds the
 answer to the session's own:
 
@@ -22,7 +23,9 @@ answer to the session's own:
 - it sees the session's directory: a file the session wrote there a moment before reads the same;
 - no other account can reach that directory (:func:`private_to`): the node executes scripts the session writes there;
 - no process holds any of the cards the node was given with;
-- those cards read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`);
+- those cards are of the kind the session's own are (:meth:`~hyperloom_common.gpu_card.GpuCard.same_kind`): what an
+  agent tunes on another kind is measured again on the session's and wasted;
+- they read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`);
 - it can read what a branch reads outside that directory as the session reads it at home, such as the model and the
   staged tools the bench's client runs from (:attr:`NodeRequest.reads`);
 - it has the programs a branch's commands run by name where this machine finds them, such as the session's
@@ -57,11 +60,15 @@ from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ImagePinError, ImageSource, pin_session_image
-from hyperloom.sandbox.node import node_name
+from hyperloom.measure.user_tree import USER_TREE_ENV
+from hyperloom.sandbox.node import import_path, node_name
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
+from hyperloom_common.amd_smi import AmdSmiError
+from hyperloom_common.gpu_card import GpuCard, read_cards
 
 __all__ = [
     "CLOCK_BOUND_SEC",
+    "OTHER_NAME",
     "PROVE_SECONDS",
     "NodeRequest",
     "facts",
@@ -78,8 +85,9 @@ PROVE_SECONDS = 180.0
 #: node stamps its clock or after it, so it never accuses a node wrongly and may pass one that is off by this and
 #: the time its question took.
 CLOCK_BOUND_SEC = 30.0
+#: How the problem of a node opens that answers to another name than it was given under.
+OTHER_NAME = "it answers to the name"
 _ENCODING = "utf-8"
-_PYTHONPATH = "PYTHONPATH"
 #: The bits of a directory's mode that give its group or everyone else anything.
 _OTHERS = stat.S_IRWXG | stat.S_IRWXO
 
@@ -88,7 +96,8 @@ _OTHERS = stat.S_IRWXG | stat.S_IRWXO
 class NodeRequest:
     """What a node is asked to show: ``node`` is the name it was given under, ``cards`` the cards it was given with,
     ``framework`` the session's, ``directory`` the session's directory, ``probe`` a file below it the session wrote
-    for this check, and ``declared`` the hardware settings the session declares. ``reads`` are the paths outside that
+    for this check, ``declared`` the hardware settings the session declares and ``kind`` the card its tests run on,
+    ``None`` when none was read. ``reads`` are the paths outside that
     directory a branch reads on the node as the session reads them at home, each after what it is, ``runs`` the
     programs a branch's commands run by name, at the paths this machine finds them, each after what it is, and
     ``credentials`` the names of the credentials a branch's commands are given by name; a name, never a value."""
@@ -99,6 +108,7 @@ class NodeRequest:
     directory: str
     probe: str
     declared: DeclaredHardware = DeclaredHardware()
+    kind: GpuCard | None = None
     reads: tuple[tuple[str, str], ...] = ()
     credentials: tuple[str, ...] = ()
     runs: tuple[tuple[str, str], ...] = ()
@@ -111,9 +121,11 @@ class NodeRequest:
         document = json.loads(text)
         declared = document.pop("declared")
         hardware = DeclaredHardware(**{**declared, "power": DeclaredPowerSettings(**declared["power"])})
+        kind = document.pop("kind")
         reads = tuple((what, path) for what, path in document.get("reads", ()))
         runs = tuple((what, path) for what, path in document.get("runs", ()))
         told = {"cards": tuple(document["cards"]), "declared": hardware, "reads": reads, "runs": runs}
+        told["kind"] = None if kind is None else GpuCard(**kind)
         return cls(**{**document, **told, "credentials": tuple(document.get("credentials", ()))})
 
 
@@ -129,6 +141,7 @@ def facts(request: NodeRequest) -> dict[str, Any]:
         "directory": _directory(Path(request.directory)),
         "probe": _probe(Path(request.probe)),
         "cards": _holders(request.cards),
+        "kinds": _kinds(request.cards),
         "settings": _settings(request),
         "reads": {path: _unread(Path(path)) for _, path in request.reads},
         "runs": {path: _unrun(Path(path)) for _, path in request.runs},
@@ -225,6 +238,17 @@ def _holders(cards: Sequence[int]) -> dict[str, Any]:
     return {"holders": [{"card": h.card, "pid": h.pid, "command": h.command} for h in reading.holders]}
 
 
+def _kinds(cards: Sequence[int]) -> dict[str, Any]:
+    try:
+        machine = read_cards()
+    except AmdSmiError as error:
+        return {"unread": str(error)}
+    absent = [card for card in cards if card >= len(machine)]
+    if absent:
+        return {"unread": f"the machine has {len(machine)} and no card {absent[0]}"}
+    return {"cards": {str(card): asdict(machine[card]) for card in cards}}
+
+
 def _settings(request: NodeRequest) -> dict[str, Any]:
     from hyperloom.measure.runner.hardware import check_settings
 
@@ -238,7 +262,7 @@ def problems(request: NodeRequest, answer: Mapping[str, Any], *, uid: int, image
 
     found: list[str] = []
     if answer["node"] != request.node:
-        found.append(f"it answers to the name {answer['node']}")
+        found.append(f"{OTHER_NAME} {answer['node']}")
     if answer["uid"] != uid:
         found.append(f"its commands run as account {answer['uid']}, the session as {uid}")
     image = answer["image"]
@@ -259,6 +283,19 @@ def problems(request: NodeRequest, answer: Mapping[str, Any], *, uid: int, image
     return found
 
 
+def _kind_problems(kind: GpuCard | None, read: Mapping[str, Any]) -> list[str]:
+    if kind is None:
+        return []
+    if "unread" in read:
+        return [f"its cards cannot be described: {read['unread']}"]
+    there = {card: GpuCard(**facts) for card, facts in read["cards"].items()}
+    return [
+        f"its card {card} is {other.describe()}, the session's {kind.describe()}"
+        for card, other in there.items()
+        if not other.same_kind(kind)
+    ]
+
+
 def _directory_problems(request: NodeRequest, answer: Mapping[str, Any], probe: str) -> list[str]:
     directory, read = answer["directory"], answer["probe"]
     if "unread" in directory:
@@ -276,13 +313,13 @@ def _directory_problems(request: NodeRequest, answer: Mapping[str, Any], probe: 
 
 
 def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answered: float) -> list[str]:
-    """Where ``answer``, a node's :func:`facts`, lacks what a branch reads, runs, holds and counts time by there: a
-    path of the request's ``reads``, a program of its ``runs``, a credential of its ``credentials``, and a clock
+    """Where ``answer``, a node's :func:`facts`, lacks what a branch runs on, reads, runs, holds and counts time by
+    there: cards of the request's ``kind``, a path of its ``reads``, a program of its ``runs``, a credential of its ``credentials``, and a clock
     within :data:`CLOCK_BOUND_SEC` of this
     machine's, which read ``asked`` before the node was asked and ``answered`` once it had; the node stamps its
     clock as it starts to read and once it has read. Empty when it lacks none."""
 
-    found = []
+    found = _kind_problems(request.kind, answer["kinds"])
     for what, path in request.reads:
         why = answer["reads"].get(path, "was not looked for there")
         if why:
@@ -306,12 +343,12 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
     return found
 
 
-def _import_path() -> dict[str, str]:
-    """The ``PYTHONPATH`` this process was started with, each entry absolute since the node's shell starts in another
-    directory; empty without one, when the interpreter finds the package by itself, there as here."""
+def _user_tree() -> dict[str, str]:
+    """The session's snapshot of the operator's tree, which lies in the session's directory and is part of what
+    identifies the software stack of a session that serves one; empty for any other session."""
 
-    given = os.environ.get(_PYTHONPATH, "")
-    return {_PYTHONPATH: os.pathsep.join(map(os.path.abspath, given.split(os.pathsep)))} if given else {}
+    tree = os.environ.get(USER_TREE_ENV, "")
+    return {USER_TREE_ENV: tree} if tree else {}
 
 
 def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
@@ -324,7 +361,8 @@ def prove_node(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> lis
     command = f"{shlex.quote(sys.executable)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
     asked = time.time()
     try:
-        done = sandbox.run(command, settings=RunSettings(envs=_import_path(), timeout_sec=PROVE_SECONDS))
+        settings = RunSettings(envs={**import_path(), **_user_tree()}, timeout_sec=PROVE_SECONDS)
+        done = sandbox.run(command, settings=settings)
     except SandboxError as error:
         return [f"it was not reached: {error}"]
     answered = time.time()

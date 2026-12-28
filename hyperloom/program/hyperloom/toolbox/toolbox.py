@@ -286,14 +286,14 @@ class RealToolbox:
 
     async def _record_measured_on(self) -> None:
         """Record what the session's baseline is measured on, once, before its first test is accepted. A record that
-        cannot be written is said at WARNING and the test goes on: a resume then finds no record and refuses."""
+        cannot be written is said at WARNING and the test goes on."""
 
         if self.measured_on is None:
             return
         try:
             await asyncio.to_thread(self.measured_on.record)
         except (OSError, ValueError, RuntimeError) as exc:
-            logger.warning("what the baseline is measured on cannot be recorded, so a resume will refuse: %s", exc)
+            logger.warning("what the baseline is measured on cannot be recorded: %s", exc)
 
     def _latest_retry_start(self, request: TestRequest) -> float | None:
         """When an infrastructure retry of ``request`` must start at the latest: a typical test of its kind before its
@@ -372,6 +372,22 @@ class RealToolbox:
         """
 
         raise RequestRejected("this toolbox's backend has no cards to lease", RejectionCode.UNSUPPORTED_KIND)
+
+    async def lease_placed_sandbox(
+        self, branch_id: str, node: str, cards: int, *, charge: LeaseCharge, lifetime_sec: float | None = None
+    ) -> BranchLease:
+        """The lease of a branch the scheduler placed on ``node``: ``""`` is the home node, whose lease is
+        :meth:`lease_branch_sandbox`'s, waiting as it waits; any other is a node the session was given, whose cards a
+        toolbox that has an account of them leases in place of its own, and every other toolbox refuses.
+
+        Raises:
+            RequestRejected: ``invalid_request`` for another node this toolbox has no cards on, and what
+                :meth:`lease_branch_sandbox` raises.
+        """
+
+        if node:
+            raise RequestRejected(f"this toolbox has no cards on {node} to lease", RejectionCode.INVALID_REQUEST)
+        return await self.lease_branch_sandbox(branch_id, cards, charge=charge, lifetime_sec=lifetime_sec)
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
         """Return the cards of a lease; idempotent, and safe to call from several tasks at once."""

@@ -17,7 +17,13 @@ before FINAL starts or an unhandled error skip straight to CLOSE, which always r
 stop if need be, and moves the hard stop to no sooner than one CLOSE grace from its end. The deadline plus the CLOSE
 grace bounds CLOSE itself; a stop signal brings that hard stop forward to the CLOSE grace from the signal, once, and the
 unwinding of the cancelled phases and CLOSE share it. An unhandled error brings it forward the same way when CLOSE
-starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
+starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A session told
+when its leg's time is over (:attr:`~hyperloom.scheduling.session_types.SessionHost.hand_off`) hands itself over one
+CLOSE grace before it: EXPLORE ends itself then, any other phase is cut, CLOSE has the grace, and the session, which
+has not ended, is taken up by its next leg (:mod:`.leg_watch`). A stop signal ends such a leg as it ends any session;
+once PRELUDE recorded the baseline, its CLOSE leaves the knowledge steps to the close that ends the session, as the
+CLOSE of a hand-over does. A run that only carries the signal an earlier run was stopped by (:meth:`Session.finish`)
+is no such leg: it ends the session. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
 A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
@@ -60,6 +66,7 @@ from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
     DOSSIER_ENDED,
+    DOSSIER_KEPT,
     DOSSIER_SKIPPED,
     DOSSIER_STARTED,
     GENERATED_FOR,
@@ -70,6 +77,7 @@ from hyperloom.scheduling.agent_plans import (
     ROOT_SHARES_READ,
     SHARES_TOO_LATE,
     agent_plans,
+    round_dir,
     component_agents,
     generated_map,
     keep_map,
@@ -101,7 +109,13 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
+from hyperloom.scheduling import agent_lines, session_flow
+from hyperloom.scheduling.leg_watch import LegWatch
+from hyperloom.scheduling.made_map import WARM_DIR, PassEnded, PassRecord
+from hyperloom.scheduling.map_rounds import MapRounds
+from hyperloom.scheduling.node_baseline import NodeBaseline
 from hyperloom.scheduling.phases import AgentBranches, NO_CARDS_LEFT, SessionPhases
+from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -126,22 +140,32 @@ from hyperloom.scheduling.review import (
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
+    REVIEW_AWAITED,
     REVIEW_PAGE,
     REVIEW_REJECTED,
     REVIEW_REQUESTED,
     REVIEW_SKIPPED,
+    ReviewAwaited,
     Reviewed,
     ReviewRejected,
+    asked_for,
+    renew,
     request,
     standing,
     wait,
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
 from hyperloom.session.requests import SessionChecks, SessionTests
-from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
+from hyperloom.scheduling.resumption import (
+    ResumeDeadline,
+    baseline_is_here,
+    final_baseline_is_here,
+    recorded_baseline,
+)
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import (
+    HANDED_OVER_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -191,6 +215,8 @@ NO_MAP = "no map: the dossier pass set none and none could be generated from the
 class Session(SessionPhases):
     """Wires one session's scheduler, integrator and blackboard handles onto the peers ``peer_factory`` builds."""
 
+    _components: dict[int, Path] | None = None
+
     def __init__(
         self,
         settings: RunSettings,
@@ -203,11 +229,14 @@ class Session(SessionPhases):
         self._settings = settings
         self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
+        self._leg = LegWatch(host.layout, host.clock, host.hand_off)
+        self._stopped_in_leg = False
         self._open_records()
         desk = ForkDesk(self._roster, self._decisions, self._clock)
         self._desk = desk
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
+        self._pass_cut = False
         self._explore_end = math.inf
         peers = peer_factory(self._peer_setup(desk))
         context = SchedulerContext(
@@ -219,14 +248,16 @@ class Session(SessionPhases):
             self._clock,
             desk,
             peers.reserved,
+            peers.places or HomeOnly(),
         )
         self._toolbox = peers.toolbox
-        self._dossier_pass = peers.dossier_pass
+        self._dossier_pass, self._warm = peers.dossier_pass, peers.warm_start
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = SessionTests(peers.toolbox, self._clock)
         self._tests = tests
         checks = SessionChecks(tests, peers.gate, peers.regression)
+        self._node_baseline = NodeBaseline(checks, peers.repo, self._decisions, peers.toolbox.measured_on)
         self._metric = settings.workload.metric
         self._budget_seconds = budget_seconds(settings.max_hours)
         self._score_with_defaults()
@@ -244,7 +275,7 @@ class Session(SessionPhases):
         self._open_llm_roles(services)
         self._own_changes = OwnChanges(peers.repo, self._roster)
         self._events = SessionEvents(self._blackboard, self._decisions, profiler, peers.toolbox, settings.workload)
-        self._selector = FinalSelector(checks, settings.workload)
+        self._selector = FinalSelector.of_session(checks, settings, self._layout, peers.toolbox.measured_on)
         self._signals = StopSignals()
         self._in_final = False
         self._agent_isolation: LaunchIsolation | None = peers.isolation
@@ -277,7 +308,7 @@ class Session(SessionPhases):
             settings.agent_pack,
             settings.agent_launch,
             settings.agent_port,
-            settings.agent_dossier,
+            "" if self._roster.rounds.opened else settings.agent_dossier,  # it goes with the first round's map
             # The session's review stands in for each component agent's own; without one, nobody's does.
             REVIEW_HOST if settings.review_gate else REVIEW_OFF,
             maps,
@@ -292,7 +323,7 @@ class Session(SessionPhases):
     def _map_calls(self) -> MapCalls:
         from hyperloom.specialist.map_session import MapCalls
 
-        return MapCalls(self._map_start, self._map_split)
+        return MapCalls(self._map_start, self._map_split, lambda: self._passes.dossier())
 
     def _score_with_defaults(self) -> None:
         """Score with the defaults for the session's budget, against the trees archived by every other session."""
@@ -362,7 +393,7 @@ class Session(SessionPhases):
         self._processes.record_scheduler()
         await asyncio.to_thread(copy_references, self._settings.references, self._layout.reference)
         self._write_manifest(budget, await asyncio.to_thread(code_version))
-        hard_stop = HardStop(budget, self._clock)
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._phases(budget), aborted, budget, hard_stop)
 
@@ -382,14 +413,23 @@ class Session(SessionPhases):
         is unbounded and CLOSE gets one CLOSE grace from its end. The report says how that session's agents were
         isolated, as its manifest recorded.
 
-        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
-        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
-        that takes the session up afterwards explores again and does not run FINAL a second time over the same
-        candidates.
+        FINAL reads every candidate's gain over the session's latest baseline. A session whose tests run on this
+        machine's cards is therefore asked where that baseline was measured, as a resume is and as early
+        (:func:`~hyperloom.scheduling.resumption.final_baseline_is_here`): on another node than this one, the node
+        the session started on included once a later leg measured the baseline elsewhere, the root and the integration
+        head are measured again here before FINAL (:meth:`_final_phases`).
+
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over, and in a leg that is told
+        its time wherever it stands: the FINAL run here is that block's job, and one that ran to its end ends the
+        round there (:meth:`_final_of_a_finish`), so a run that takes the session up afterwards explores again and
+        does not run FINAL a second time over the same candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
         candidates = await self._final_candidates() if landed else None
+        here = candidates is None or await asyncio.to_thread(
+            final_baseline_is_here, self._layout, self._toolbox.measured_on
+        )
         if candidates is not None:
             self._processes.record_scheduler()
         manifest = read_manifest(self._layout.manifest)
@@ -397,16 +437,17 @@ class Session(SessionPhases):
         self._write_leg_manifest(manifest)
         total = budget_seconds(self._settings.max_hours)
         budget = SessionBudget(self._clock.now() - total, total)
-        self._in_final = True
-        hard_stop = HardStop(budget, self._clock)
+        self._in_final = self._final_alone = True
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         ending = SessionOutcome(ended, None, None, "")
-        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended)
+        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended, here)
         return await self._run_and_close(work, ending, budget, hard_stop)
 
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
         """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
         on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
-        ends the sweep, and the toolbox is released however it ends."""
+        ends the sweep, and the toolbox is released however it ends. ``deadline_unix`` is read against the session's
+        clock."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
@@ -419,6 +460,7 @@ class Session(SessionPhases):
             sweep_tests_at_once(self._settings),
             longest,
             deadline_unix,
+            now=self._clock.now,
         )
         self._signals.install()
         try:
@@ -437,13 +479,23 @@ class Session(SessionPhases):
         decides whether the time the session was down is given back and ``--extend-hours`` added
         (:func:`~hyperloom.scheduling.resumption.resume_deadline`). That run's tests are withdrawn and its open branches
         stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the integration
-        head."""
+        head.
 
+        A session whose tests run on this machine's cards is first held to what its baseline was measured on
+        (:func:`~hyperloom.scheduling.resumption.baseline_is_here`), before anything is written: on another node of
+        the same kind it measures its root and its integration head again before EXPLORE (:meth:`_baseline_here`).
+
+        Raises:
+            ResumeRefused: The baseline was measured in another image, on another count of cards or from another base
+                launch than this run's. Nothing was written and nothing started: the session is as it was left.
+        """
+
+        here = await asyncio.to_thread(baseline_is_here, self._layout, self._toolbox.measured_on)
         budget = self._resumed_budget(ended, deadline)
         self._processes.record_scheduler()
-        hard_stop = HardStop(budget, self._clock)
+        hard_stop = HardStop(budget, self._clock, self._leg.hand_off)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
-        return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
+        return await self._run_and_close(self._taken_up(budget, ended, here), aborted, budget, hard_stop)
 
     def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
@@ -476,10 +528,15 @@ class Session(SessionPhases):
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
     ) -> SessionOutcome:
         """Run ``work``, then CLOSE whatever became of it; ``ending`` is how the session ends when ``work`` raises
-        instead of reporting an outcome of its own."""
+        instead of reporting an outcome of its own.
+
+        A close an earlier run booked in the session's flow is withdrawn first: this run goes on from it, and the
+        session is closed again once this run's CLOSE has written its report
+        (:func:`~hyperloom.scheduling.session_flow.withdraw_closed`)."""
 
         self._signals.install()
         try:
+            session_flow.withdraw_closed(self._layout.flow)
             ending = await self._until_stopped(work, budget, hard_stop)
         except BaseException as exc:
             ending = replace(ending, error=f"{type(exc).__name__}: {exc}")
@@ -498,14 +555,16 @@ class Session(SessionPhases):
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        leg = asyncio.ensure_future(self._leg.over(budget.close_grace_seconds))
         alive = asyncio.ensure_future(self._alive())
         try:
-            await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({phases, signal, deadline, leg}, return_when=asyncio.FIRST_COMPLETED)
             if self._in_final:
-                await asyncio.wait({phases, signal}, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({phases, signal, leg}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             signal.cancel()
             deadline.cancel()
+            leg.cancel()
             alive.cancel()
         if self._in_final:
             hard_stop.follow_final()
@@ -513,6 +572,12 @@ class Session(SessionPhases):
             return phases.result()
         if self._signals.received is not None:
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
+            hard_stop.bring_forward()
+            # A later leg can take up what could be handed over: this leg's CLOSE then leaves the knowledge steps.
+            self._stopped_in_leg = math.isfinite(self._leg.hand_off) and not await self._leg.nothing_to_hand_over()
+        elif leg.done() and (self._in_final or not deadline.done()):
+            error = await self._leg.nothing_to_hand_over() or await self._no_headway()
+            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, error)
             hard_stop.bring_forward()
         else:
             ending = SessionOutcome(
@@ -598,31 +663,35 @@ class Session(SessionPhases):
         Without one, two or more component agents, or one under the review, wait for a mapping branch, which EXPLORE
         opens beside the others: its map is the dossier pass's, else one generated from the root's shares, and is
         reviewed, split and handed out as share branches (:meth:`_map_split`), so no other branch waits for it. Fewer
-        component agents map their own directions and open at once. Raises
+        component agents map their own directions and open at once. A further map round starts on its mapping branch,
+        whatever the first one started on (:mod:`.map_rounds`). Raises
         :class:`~hyperloom.scheduling.review.ReviewRejected` when the person rejects the user's map."""
 
-        settings, work = self._settings, self._layout.agent_plans
+        settings, work, further = self._settings, self._layout.agent_plans, self._roster.rounds.opened > 0
         if settings.agents and not settings.review_gate:
             self._decisions.record(Decision(DecisionKind.PRELUDE, REVIEW_SKIPPED, INTEGRATION_BRANCH, {}))
-        if not settings.agents or settings.agent_directions:
-            if settings.agent_directions and settings.review_gate and await self._component_agents():
-                dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
-                await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
-            plans = await agent_plans(settings.agents, settings.agent_directions, work)
+        if not settings.agents or (settings.agent_directions and not further):
+            plans = await self._given_shares()
             await self._hand_map(settings.agent_directions, plans)
             return AgentBranches(settings.agents, plans)
         adapted = await self._component_agents()
-        if not adapted or (len(adapted) < GENERATED_FOR and not settings.review_gate):
+        if not adapted or (len(adapted) < GENERATED_FOR and not settings.review_gate and not further):
             return AgentBranches(settings.agents, await agent_plans(settings.agents, "", work))
         others = tuple(agent for index, agent in enumerate(settings.agents) if index not in adapted)
         return AgentBranches(others, ("",) * len(others), tuple(settings.agents[index] for index in sorted(adapted)))
 
     async def _map_start(self, source: str, start_commit: str, deadline: float) -> DossierStart | None:
         """The dossier pass a mapping branch runs on the agent ``source`` at ``start_commit``, by ``deadline`` or
-        sooner by ``--agent-dossier-minutes``, with the root's shares as its profile; ``None`` with no minutes for it."""
+        sooner by ``--agent-dossier-minutes``, with the root's shares as its profile; ``None`` with no minutes for it,
+        and while the pass an earlier run ended stands with its map still to hand out (:mod:`.made_map`)."""
 
         from hyperloom.specialist.dossier_pass import DossierStart
 
+        kept = self._passes.kept()
+        if kept is not None:
+            detail = {"pass": kept.reason, "map": str(kept.map or ""), "dossier": str(kept.dossier or "")}
+            self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_KEPT, INTEGRATION_BRANCH, detail))
+            return None
         minutes = self._settings.agent_dossier_minutes
         shares = None if self._prelude is None else await self._mapped_shares(self._prelude)
         if minutes <= 0:
@@ -632,6 +701,7 @@ class Session(SessionPhases):
             return None
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         ends = self._clock.now() + minutes * MINUTE
+        self._pass_cut = bool(deadline) and deadline < ends
         detail = {"source": source, "start_commit": start_commit, "minutes": minutes, "profile": given[1]}
         self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_STARTED, INTEGRATION_BRANCH, detail))
         return DossierStart(source, start_commit, min(ends, deadline) if deadline else ends, *given)
@@ -650,36 +720,100 @@ class Session(SessionPhases):
         one generated from the root's shares, reviewed by a person when the session's review is on, while the other
         branches go on; split into one share each; and asked of the fork desk as share branches cut at ``start_commit``.
         A rejected map opens none, and neither does a split too late for the shares to run one iteration of a component
-        agent (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log."""
+        agent (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log.
 
-        if outcome is not None:
-            ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
-            self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_ENDED, branch, ended))
+        How a pass ended is the session's from that moment (:meth:`_pass_made`), and the record says that its map was
+        handed out once the shares are asked."""
+
+        made = self._pass_made(branch, outcome)
         if late := await self._too_late(branch, map_for, "before the review"):
             return late
         shares = None if self._prelude is None else await self._mapped_shares(self._prelude)
-        map_file = "" if outcome is None or outcome.map is None else str(outcome.map)
+        map_file = "" if made is None or made.map is None else str(made.map)
         if self._settings.review_gate:
-            made_by = MADE_BY_PASS if map_file else MADE_BY_SHARES
+            made_by = self._made_by(map_file)
             adapted = await self._component_agents()
             map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
-            dossier = None if outcome is None else outcome.dossier
+            dossier = None if made is None else made.dossier
+            if outcome is not None and outcome.map is None and self._pass_cut:
+                self._passes.note_pass(outcome)
             try:
                 await self._review(Path(map_file) if map_file else None, dossier, made_by, branch=branch)
             except ReviewRejected as exc:
                 return f"the map was rejected at its review ({exc}); no share branch opens"
             if late := await self._too_late(branch, map_for, "after the review"):
                 return late
-        work = self._layout.agent_plans
+        work = self._round_plans
         given = () if shares is None else (shares.shares, shares.source)
         plans = await agent_plans(map_for, map_file, work, *given)
         await self._hand_map(map_file, plans)
         answers = []
-        for agent, plan in zip(map_for, plans):
+        for place, (agent, plan) in enumerate(zip(map_for, plans)):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
+            # whose share it is and its plan, for the run that takes the session up (agent_lines)
+            agent_lines.note_share(work / WARM_DIR, admission.branch, place, plan)
+        self._passes.note_split()
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
+
+    def _pass_made(self, branch: str, outcome: DossierOutcome | None) -> DossierOutcome | PassEnded | None:
+        """What the mapping branch ``branch`` hands out: the ``outcome`` of the pass it ran, recorded as the session's
+        (:mod:`.made_map`), or, when it ran none, what the pass of an earlier run left. A pass that EXPLORE's end cut
+        below its allowance and that set no map made nothing to keep: it leaves no record, and the run that takes
+        the session up runs it again, unless a review of the map in its place is asked for (:meth:`_map_split`)."""
+
+        if outcome is None:
+            return self._passes.kept()
+        ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
+        self._decisions.record(Decision(DecisionKind.SHARE, DOSSIER_ENDED, branch, ended))
+        if outcome.map is not None or not self._pass_cut:
+            self._passes.note_pass(outcome)
+        return outcome
+
+    @property
+    def _passes(self) -> PassRecord:
+        """The record of how the last dossier pass of the map round under way ended."""
+
+        return PassRecord(self._round_plans / WARM_DIR, self._layout.root)
+
+    @property
+    def _round_plans(self) -> Path:
+        """Where the map round under way keeps the map generated for it, the shares its map was split into and the
+        record of its dossier pass: each further round in a directory of its own, so its map leaves alone the one a
+        person decided on before it, and is asked about for itself."""
+
+        return round_dir(self._layout.agent_plans, self._roster.rounds.opened)
+
+    def _made_by(self, map_file: str) -> str:
+        """What made the map a review shows, ``map_file`` when a dossier pass set one. A further round is named, so one
+        that has no map to show is asked about for itself too."""
+
+        made_by, further = MADE_BY_PASS if map_file else MADE_BY_SHARES, self._roster.rounds.opened
+        return f"{made_by}, map round {1 + further}" if further else made_by
+
+    async def _given_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the user's map, split once a person reviewed it when the review is on. A decision an
+        earlier run read stands while the map is what it was then (:meth:`_ask_review`). ``""`` for each without a
+        map."""
+
+        settings = self._settings
+        if settings.agent_directions and settings.review_gate and await self._component_agents():
+            dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
+            await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
+        return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+
+    async def _first_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the session's directions as its first run split them, for an agent that a run
+        taking the session up opens as at the session's start: the directions the session was given are split
+        again, reviewed first when they were edited since their review (:meth:`_given_shares`); of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
+
+        settings = self._settings
+        if settings.agent_directions and not self._roster.rounds.opened:
+            return await self._given_shares()
+        return await asyncio.to_thread(
+            agent_lines.first_shares, self._round_plans, settings.agents, await self._component_agents()
+        )
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
@@ -687,7 +821,7 @@ class Session(SessionPhases):
         none when nothing was split."""
 
         if any(plans):
-            given = Path(map_file) if map_file else self._layout.agent_plans / GENERATED_MAP
+            given = Path(map_file) if map_file else self._round_plans / GENERATED_MAP
             await self._branches.record_map(SharedMap.read(given, plans))
 
     async def _too_late(self, branch: str, map_for: tuple[str, ...], step: str) -> str:
@@ -707,24 +841,29 @@ class Session(SessionPhases):
             f" {need:g} one iteration of a component agent needs (--agent-share-minutes)"
         )
 
-    async def _share_time(self) -> tuple[float, float]:
-        """How long a share branch opened now would run before its cutoff, as its agent reckons it by the session's
-        tests so far, and about when that falls under ``--agent-share-minutes``."""
+    async def _share_time(self, start_seconds: float = 0.0) -> tuple[float, float]:
+        """How long an agent's branch opened now would run before its cutoff, as its agent reckons it by the session's
+        tests so far, ``start_seconds`` after the branch opens, and about when that falls under
+        ``--agent-share-minutes``."""
 
         from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 
-        records = (await self._blackboard.snapshot()).records
-        runway = run_seconds(self._explore_end - self._clock.now(), records, CUTOFF_SECONDS)
+        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - start_seconds
+        runway = run_seconds(ends - self._clock.now(), records, CUTOFF_SECONDS)
         margin = collection_margin(records, CUTOFF_SECONDS)
-        return runway, self._explore_end - margin - self._settings.agent_share_minutes * MINUTE
+        return runway, ends - margin - self._settings.agent_share_minutes * MINUTE
 
     async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
         """The map the first component agent generates from the root's ``shares``, for a person to review before it is
-        split; ``""`` when there are none, or the agent cannot."""
+        split; ``""`` when there are none, or the agent cannot. A map a review was asked for is left as it is: the
+        person edits that file, and the decision is about it."""
 
+        generated = self._round_plans / GENERATED_MAP
+        if asked_for(self._layout.review, generated):
+            return str(generated)
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         try:
-            return str(await generated_map(adapted[min(adapted)], *given, self._layout.agent_plans))
+            return str(await generated_map(adapted[min(adapted)], *given, self._round_plans))
         except SplitFailed as exc:
             logger.warning("no map could be generated for the review: %s", exc)
             return ""
@@ -734,11 +873,13 @@ class Session(SessionPhases):
         EXPLORE the session pauses: each step is a ``PRELUDE`` decision, the deadline does not pass while it waits and
         moves by the time paused (:meth:`_extend`). For the mapping ``branch`` in EXPLORE, only that branch waits, each
         step a ``SHARE`` decision of it, and the deadline stays: its page shows the clock (:meth:`_share_time`). Raises
-        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection."""
+        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection, and
+        :class:`~hyperloom.scheduling.review.ReviewAwaited` before EXPLORE in a leg that is told its time, which
+        does not wait for a person (:meth:`_ask_review`)."""
 
         directory, began = self._layout.review, self._clock.now()
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
-        shown = Reviewed(map_file, dossier, made_by)
+        shown = Reviewed(map_file, dossier, made_by, in_leg=not branch and math.isfinite(self._leg.hand_off))
         if branch and math.isfinite(self._explore_end):
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
@@ -762,19 +903,31 @@ class Session(SessionPhases):
     def _ask_review(self, shown: Reviewed, branch: str, began: float) -> None:
         """Ask a person for the review of what ``shown`` names. A review an earlier run of the session asked for
         the same map and dossier is not asked for again while it stands
-        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads. The review of a
-        mapping ``branch`` is always asked for."""
+        (:func:`~hyperloom.scheduling.review.standing`): its decision is the one this run reads, before EXPLORE and
+        for a mapping ``branch`` that hands out the map an earlier run made. A mapping branch's review that is still
+        pending is asked for anew, since its page carries the clock of the run that asked
+        (:func:`~hyperloom.scheduling.review.renew`). In a leg that is told its time the session does not wait before
+        EXPLORE: with no decision yet, it raises :class:`~hyperloom.scheduling.review.ReviewAwaited`, and the session
+        is handed over."""
 
         directory = self._layout.review
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
         page = str(directory / REVIEW_PAGE)
-        state = None if branch else standing(directory, shown)
+        state, renewed = standing(directory, shown), None
+        if branch and (state is None or state.get("status") == PENDING):
+            renewed = renew(directory, self._layout.root, shown, began)
+            # A person may have decided since the state was read: that decision is not asked over.
+            state = renewed or standing(directory, shown)
         if state is None:
-            state = request(directory, self._layout.root, shown, began)
+            state = renewed = request(directory, self._layout.root, shown, began)
+        if renewed is not None:
             asked = {"page": page, "map": state["map"], "dossier": state["dossier"]}
             self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
         if state.get("status") != PENDING:
             return
+        if shown.in_leg:
+            self._decisions.record(Decision(kind, REVIEW_AWAITED, holder, {"page": page}))
+            raise ReviewAwaited(f"no person has decided on the agent map yet: read {page}")
         logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
@@ -814,14 +967,32 @@ class Session(SessionPhases):
         return read.shares
 
     async def _component_agents(self) -> dict[int, Path]:
-        """The component agents of the run, by index; none, recorded, when a source cannot be fetched."""
+        """Identify the run's component agents once for planning, admission and distribution."""
 
+        if self._components is not None:
+            return self._components
         try:
-            return await component_agents(self._settings.agents, self._layout.agent_plans)
+            self._components = await component_agents(self._settings.agents, self._layout.agent_plans)
         except (AttemptFailed, OSError) as exc:
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
+        return self._components
+
+    async def _map_rounds(self) -> MapRounds:
+        """How many map rounds the session's component agents run, and what a further one takes: the agents it maps
+        for, the time of its dossier pass and the least a share must have left. A session of one round, which is
+        every session that is not given more, asks for no agent."""
+
+        settings = self._settings
+        if settings.map_rounds <= 1:
+            return MapRounds()
+        adapted = await self._component_agents()
+        agents = tuple(settings.agents[index] for index in sorted(adapted))
+        if not agents:
+            logger.warning("--max-rounds opens no further map round: no agent of the session is a component agent")
+        dossier, share = settings.agent_dossier_minutes * MINUTE, settings.agent_share_minutes * MINUTE
+        return MapRounds(settings.map_rounds, agents, dossier, share)
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,
@@ -843,14 +1014,24 @@ class Session(SessionPhases):
         self._decisions.record(Decision(DecisionKind.PRELUDE, DOSSIER_ENDED, INTEGRATION_BRANCH, ended))
         return outcome
 
-    async def _final_phases(self, candidates: FinalCandidates, ended: SessionStopReason) -> SessionOutcome:
+    async def _final_phases(self, candidates: FinalCandidates, ended: SessionStopReason, here: bool) -> SessionOutcome:
         """FINAL alone over ``candidates``, inside the phases coroutine, so a failure still goes through CLOSE and
         leaves a report. The dead session's unfinished tests belong to branches that are over: they are withdrawn
         (:meth:`_take_up`), so the quota admits FINAL's validation alone.
+
+        Unless the latest baseline is this node's (``here``), it is measured here first, under that same quota, whose
+        one branch its tests are; FINAL then runs over the candidates as they stand after it, the integration head
+        with the value this node recorded. A baseline that could not be measured leaves no FINAL: the run ends as the
+        session ended, with the error, and the session is open to another ``final-only`` or a resume.
         """
 
         await self._take_up(ended)
         await self._toolbox.set_policy(final_quota(self._settings.caps))
+        if not here:
+            failed = await self._baseline_here()
+            if failed is not None:
+                return replace(failed, stop_reason=ended)
+            candidates = await self._final_candidates()
         return await self._final_of_a_finish(candidates, ended)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
@@ -902,6 +1083,7 @@ class Session(SessionPhases):
             self._blobs,
             self._briefs.warm,
             _checkpoint_scope(self._settings),
+            self._stopped_in_leg,
         )
         closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, self._recipe_kb)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)
@@ -924,8 +1106,8 @@ class Session(SessionPhases):
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
-        if ending.stop_reason is SessionStopReason.ABORTED:
-            hard_stop.bring_forward()
+        if ending.stop_reason in (SessionStopReason.ABORTED, *HANDED_OVER_REASONS):
+            hard_stop.bring_forward()  # a handed-over session closes inside the grace its leg has left
         close_by = hard_stop.at
         try:
             self._phase("close", stop_reason=ending.stop_reason.value, error=ending.error)

@@ -16,11 +16,18 @@ operating point that decides ranks the candidates, gives each its gain over the 
 reason states.
 The session's root, the integration head of a session that merged nothing, is the reference every recorded value was
 measured against, so a cold start of it is not held to the tolerance or the rule's speed gates: one that measures
-slower than its baseline is noise in the reference, not a defect of the commit. Every other refusal still holds it
-back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE baseline,
-what that reproduction measured against the commit's record, what refused it and, for the root, the speed refusals it
-was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits for every validation test it
-started, past its reserve and the session's deadline if need be.
+slower than its baseline is noise in the reference, not a defect of the commit. In a session that measured its
+baseline again on another node, a candidate is held to its record carried to the node FINAL runs on: the value the
+judgement that made the commit recorded, times this node's baseline over the baseline that value was read against,
+within the same tolerance. That holds a head recorded on another node, and the integration head a leg measured
+again on its node, to what the commit gained where it was judged. A candidate whose value was recorded on another
+node is not held to the rule's speed gates that compare its cold start with that value: they would compare two
+nodes. The rule's gates against the root's baseline are this node's, and hold it. Every other refusal still holds
+each back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE
+baseline, what that reproduction measured against the commit's record as it is carried here, what refused it and,
+for a reproduction that was not held to them, the speed refusals it was not held to; a FINAL that chooses nothing
+names each candidate's reason. FINAL waits for every validation test it started, past its reserve and the session's
+deadline if need be. In a leg that is told when its time is over it starts no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
 A candidate whose sweep points fall more than :data:`SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -39,6 +46,14 @@ dataset, on a server per point, which the executor scales the attempt timeout by
 (``MB-reports/conc_sweep_summary.json``) is rewritten after every test, and carried each time as ``conc_sweep_summary``
 in ``MB-reports/session_breakdown.json``; a later run measures only the points not yet measured. These tests are
 session measurements with no accuracy and no checks.
+
+A run's tests are started in the sweep's order, as many at once as the session allows. A test that fails in the sweep
+itself is logged by its name and its points are recorded as failed, with the error, and the others run. A stop cuts
+the tests that run and starts no other. The report is what a later run carries on from.
+
+A point's row names the node its test ran on. A session whose tests run on this machine's cards may be swept on
+another node than an earlier run of its sweep, and one launch does not read the same on two nodes: a later run there
+keeps of a concurrency only what it can pair on one node (:func:`kept_arms`), and measures the rest again.
 """
 
 from __future__ import annotations
@@ -48,19 +63,20 @@ import logging
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from operator import attrgetter
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom.contracts.gate import NotMeasured
+from hyperloom.contracts.gate import NotMeasured, RegressionOutcome
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
-from hyperloom.contracts.blackboard.records import BaselineRecord, BranchProgress
+from hyperloom.contracts.blackboard.records import BranchProgress
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
@@ -81,15 +97,32 @@ from hyperloom.scheduling.conc_sweep.report import (
     write_report,
 )
 from hyperloom.scheduling.explore import integration_row
+from hyperloom.scheduling.final_nodes import Anchor, session_anchor
+from hyperloom.scheduling.final_steps import (
+    REGRESSION,
+    REPRODUCTION,
+    SWEEP,
+    FinalRecords,
+    FinalUnfinished,
+    FinalWindow,
+    HeldTo,
+    Step,
+    StepTime,
+    session_state,
+)
 from hyperloom.scheduling.integrator import defects_beyond_gain
 from hyperloom.session.layout import SessionLayout
+from hyperloom.sandbox.node import node_name
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request, together
 from hyperloom.session.settings import RunSettings, Workload
+from hyperloom.toolbox.resume_guard import MeasuredOn
 
 if TYPE_CHECKING:
     from inference_suite.contracts import BaseLaunch
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 #: How far below the other candidate a non-primary sweep point may fall before the candidate is passed over.
 SWEEP_DEGRADATION_PCT = 5.0
@@ -122,24 +155,33 @@ def sweep_curve(result: TestResult, metric: str) -> dict[int, float]:
 
 @dataclass(frozen=True)
 class FinalCandidate:
-    """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one, and
-    ``root`` says it is the session's root."""
+    """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one,
+    ``root`` says it is the session's root, and ``node`` names the node that value was measured on, in a session
+    that ran on more than one (:mod:`~hyperloom.scheduling.final_nodes`). ``carried`` is what its record is worth
+    on the node FINAL runs on, which its cold start is held to there
+    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`); ``None`` in a session of one baseline, where that
+    is ``recorded_value`` itself."""
 
     label: str
     branch: str
     commit: str
     recorded_value: float | None
     root: bool = False
+    node: str | None = None
+    carried: float | None = None
 
 
 @dataclass(frozen=True)
 class FinalCandidates:
     """The candidates and ``baseline_value``, the root's PRELUDE baseline of the primary metric, which each gain is
-    over."""
+    over. ``state`` names what the session held when they were chosen
+    (:func:`~hyperloom.scheduling.final_steps.session_state`): a FINAL that carries on an earlier one's validation
+    does so only over the same state."""
 
     integration: FinalCandidate
     best_branch: FinalCandidate | None
     baseline_value: float
+    state: str
 
     @property
     def each(self) -> tuple[FinalCandidate, ...]:
@@ -160,11 +202,14 @@ async def choose_candidates(
     integration: BranchProgress,
     metric: str,
     repo: ExperimentRepo,
-    baseline: BaselineRecord,
+    anchor: Anchor,
 ) -> FinalCandidates:
     """The head of ``integration`` and the specialist head with the highest recorded ``metric`` over every branch the
-    blackboard knows, against the session's PRELUDE ``baseline``; its root commit is the integration head still when
-    nothing merged.
+    blackboard knows, against the session's baseline, ``anchor``'s; its root commit is the integration head still
+    when nothing merged. Each candidate carries what its record is worth against that baseline
+    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`), and the heads are ranked by it
+    (:meth:`~hyperloom.scheduling.final_nodes.Anchor.worth`): heads recorded on more than one node by what each
+    gained over the baseline of its own node, and the heads of a session of one baseline by their recorded values.
 
     A branch with no commit offers no single-branch candidate, and neither does one whose head carries the recipe the
     integration head already carries: a merge writes the branch's work as a new commit, so the two differ by commit
@@ -172,14 +217,19 @@ async def choose_candidates(
     single-branch work instead.
     """
 
-    head, root = integration.head_commit, baseline.root_commit
+    head, root = integration.head_commit, anchor.baseline.root_commit
     offered = [_branch_candidate(row, head, metric) for row in progress]
-    ranked = sorted((row for row in offered if row is not None), key=lambda candidate: -candidate.recorded_value)
-    candidate = FinalCandidate(
-        INTEGRATION_LABEL, INTEGRATION_BRANCH, head, integration.head_value.get(metric), head == root
-    )
+    named = [
+        replace(row, node=anchor.nodes.get(row.commit), carried=anchor.carried.get(row.commit))
+        for row in offered
+        if row is not None
+    ]
+    ranked = sorted(named, key=lambda candidate: -anchor.worth(candidate.commit, candidate.recorded_value))
+    value = integration.head_value.get(metric)
+    node, carried = anchor.nodes.get(head), anchor.carried.get(head)
+    candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, node, carried)
     best = await _best_of_its_own(ranked, head, repo)
-    return FinalCandidates(candidate, best, baseline.values[metric])
+    return FinalCandidates(candidate, best, anchor.baseline.values[metric], session_state(progress))
 
 
 async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metric: str) -> FinalCandidates:
@@ -189,7 +239,8 @@ async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metri
     integration = integration_row(progress)
     if integration is None:
         raise RuntimeError("the blackboard has no integration branch after PRELUDE recorded its root")
-    return await choose_candidates(progress, integration, metric, repo, await blackboard.baseline())
+    anchor = await session_anchor(blackboard, progress, metric)
+    return await choose_candidates(progress, integration, metric, repo, anchor)
 
 
 async def _best_of_its_own(
@@ -217,8 +268,10 @@ class CandidateCheck:
     says what the choice's reason should carry about a sweep that failed, which leaves the candidate compared at the
     primary conc alone.
     ``gain_pct`` is its reproduction's gain over the root's PRELUDE baseline and ``reproduction_pct`` how far that
-    reproduction measured from the commit's record, each ``None`` when none was judged; ``refused_by`` is what kept the
-    reproduction from holding, and ``waived`` the speed refusals a root's reproduction was not held to.
+    reproduction measured from the commit's record as it is carried to FINAL's node, each ``None`` when none was
+    judged; ``refused_by`` is what kept the reproduction from holding, and ``waived`` the speed refusals it was not
+    held to: every one for the root's reproduction, and for a candidate whose value was recorded on another node
+    those that compare its cold start with that value.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
     """
 
@@ -355,10 +408,12 @@ def pick_final(checks: tuple[CandidateCheck, ...], metric: str, conc: int) -> Fi
 @dataclass(frozen=True)
 class _Reproduction:
     """A cold start of a candidate: ``reproduced`` when it measures within :data:`REPRODUCTION_TOLERANCE_PCT` of the
-    commit's own recorded value and nothing but the missing gain refused it (not dropped requests, a broken guard, a
-    pair that did not measure the same work), and ``accuracy_passed`` when it clears the accuracy gate. The root's
-    reproduction is not held to the tolerance or the rule's speed gates; ``waived`` names those that refused it.
-    ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the record.
+    commit's own record, carried to the node FINAL runs on, and nothing but the missing gain refused it (not dropped
+    requests, a broken guard, a pair that did not measure the same work), and ``accuracy_passed`` when it clears the
+    accuracy gate. The root's reproduction is not held to the tolerance or the rule's speed gates, and that of a
+    candidate whose value was recorded on another node is not held to the speed gates that read that value;
+    ``waived`` names those that refused it.
+    ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the carried record.
 
     ``value`` is what it measured of the primary metric at the operating point that decides, which the candidate is
     ranked on. ``cache_states_differ`` is the judgement's flag, kept for the candidate's check.
@@ -373,30 +428,63 @@ class _Reproduction:
     cache_states_differ: tuple[str, ...] = ()
 
 
-class FinalSelector:
-    """Validates the candidates through the toolbox, the rule gate and the regression set."""
+@dataclass(frozen=True)
+class _Swept:
+    """What a candidate's sweep left: the primary metric at each conc it measured, and, for a sweep that ended
+    without measuring, the ``note`` its candidate's check carries. ``undecided`` marks one that failed for a reason
+    that is not the candidate's."""
 
-    def __init__(self, checks: SessionChecks, workload: Workload) -> None:
+    curve: Mapping[int, float] = field(default_factory=dict)
+    note: str = ""
+    undecided: bool = False
+
+
+#: The steps of a candidate's validation, as FINAL keeps them (:mod:`~hyperloom.scheduling.final_steps`).
+_REPRODUCTION = Step(REPRODUCTION, _Reproduction)
+_SWEEP = Step(SWEEP, _Swept, undecided=attrgetter("undecided"))
+_REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=attrgetter("undecided"))
+
+
+class FinalSelector:
+    """Validates the candidates through the toolbox, the rule gate and the regression set. ``records`` keeps each
+    step that ended with an answer, and a FINAL that carries on one an earlier run began and did not end reads those
+    steps in place of running them again."""
+
+    def __init__(self, checks: SessionChecks, workload: Workload, records: FinalRecords) -> None:
         self._tests = checks.tests
         self._gate = checks.gate
         self._regression = checks.regression
         self._workload = workload
         self._metric = workload.metric
+        self._records = records
 
-    async def select(self, candidates: FinalCandidates) -> FinalChoice:
-        """Validate every candidate concurrently and pick one, however long the validation runs: no clock bounds it,
-        the toolbox's per-test timeout bounds a test that hangs, and only a cancel cuts it short."""
+    async def select(self, candidates: FinalCandidates, window: FinalWindow | None = None) -> FinalChoice:
+        """Validate every candidate concurrently and pick one. Without a ``window`` no clock bounds the validation:
+        the toolbox's per-test timeout bounds a test that hangs, and only a cancel cuts it short. A validation that
+        is cut leaves the steps that ended for the FINAL that carries on; one that chose leaves nothing to carry
+        on from.
 
+        Raises:
+            FinalUnfinished: A step would have ended past ``window`` and was not started. The steps that were started
+                have ended and are kept, and nothing was chosen.
+        """
+
+        await asyncio.to_thread(self._records.begin, candidates.state)
         baseline = candidates.baseline_value
-        checks = await asyncio.gather(*(self._validated(candidate, baseline) for candidate in candidates.each))
-        choice = pick_final(tuple(checks), self._metric, self._workload.conc)
+        checks = await asyncio.gather(*(self._validated(candidate, baseline, window) for candidate in candidates.each))
+        if window is not None and window.left:
+            raise FinalUnfinished(window.left)
+        choice = pick_final(tuple(filter(None, checks)), self._metric, self._workload.conc)
+        await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
 
-    async def _validated(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
+    async def _validated(
+        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
+    ) -> CandidateCheck | None:
         try:
-            return await self._check(candidate, baseline)
+            return await self._check(candidate, baseline, window)
         except TestWithdrawn as exc:
             return CandidateCheck(candidate, error=f"a validation test was withdrawn: {exc}")
         except RequestRejected as exc:
@@ -404,23 +492,24 @@ class FinalSelector:
         except NotMeasured as exc:
             return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
 
-    async def _check(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
-        sweep = asyncio.ensure_future(self._sweep(candidate.commit))
-        repro = asyncio.ensure_future(self._reproduction(candidate))
-        regression = asyncio.ensure_future(self._regression.check_every_case(candidate.commit))
+    async def _check(
+        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
+    ) -> CandidateCheck | None:
+        """``candidate``'s check, ``None`` when ``window`` left a step of it."""
+
+        sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate), window))
+        reproduce = partial(self._reproduction, candidate)
+        record = candidate.recorded_value if candidate.carried is None else candidate.carried
+        repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, window, record))
+        regression = asyncio.ensure_future(self._regressed(candidate, window))
         await together(sweep, repro, regression)
         swept, reproduction, regressed = sweep.result(), repro.result(), regression.result()
-        measured: Mapping[int, float] = {}
-        note = ""
-        if swept is not None:
-            if swept.validity is Validity.SUCCEEDED:
-                measured = sweep_curve(swept, self._metric)
-            else:
-                ended = f"{swept.validity.value} ({swept.failure_reason or 'no reason given'})"
-                note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
+        if swept is None or reproduction is None or regressed is None:
+            return None
+        curve = {int(conc): value for conc, value in swept.curve.items()}  # a record read back names concs as text
         return CandidateCheck(
             candidate,
-            {**measured, self._workload.conc: reproduction.value},
+            {**curve, self._workload.conc: reproduction.value},
             reproduction.accuracy_passed,
             reproduction.reproduced,
             regressed.passed,
@@ -431,36 +520,147 @@ class FinalSelector:
             refused_by=reproduction.refused_by,
             waived=reproduction.waived,
             cache_states_differ=reproduction.cache_states_differ,
-            note=note,
+            note=swept.note,
         )
 
-    async def _sweep(self, commit: str) -> TestResult | None:
+    async def _step(
+        self,
+        step: Step[T],
+        candidate: FinalCandidate,
+        run: Callable[[], Awaitable[T]],
+        window: FinalWindow | None,
+        held_to: HeldTo = None,
+    ) -> T | None:
+        """What ``step`` of ``candidate`` leaves, judged against ``held_to``: what it left in the validation this FINAL
+        carries on, else what ``run`` gives, kept for the FINAL that carries on this one. One that was judged against
+        anything else, as a record that has been measured again since or is carried by a baseline that has, is run
+        again. ``None`` for a step to run that would end past ``window``."""
+
+        kept = await asyncio.to_thread(self._records.read, step, candidate.commit, held_to)
+        if kept is not None:
+            logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
+            if window is not None and not step.any_node:
+                window.read_back.append(await self._takes(step, candidate, window.test_seconds))
+            return kept
+        if window is not None:
+            takes = await self._takes(step, candidate, window.test_seconds)
+            if not window.starts(candidate.label, step.name, takes):
+                return None
+        again = await asyncio.to_thread(self._records.repeats, step, candidate.commit, window)
+        try:
+            result = await run()
+        finally:
+            if window is not None:
+                window.ended(candidate.label, step.name)
+        kept = await asyncio.to_thread(self._records.write, step, candidate.commit, result, held_to)
+        if window is not None and kept and takes.tests:
+            if again:
+                window.again.append(takes)
+            else:
+                window.progressed = True
+        return result
+
+    async def _takes(self, step: Step[Any], candidate: FinalCandidate, test_seconds: float) -> StepTime:
+        """How long ``step`` of ``candidate`` takes: one test for the reproduction; one after the other, one for each
+        of the sweep's concs; and every run the regression set still makes, at once, but for a case of another
+        session's, which waits for its first run on the root, and one that reproduces, whose run on the root waits for
+        the set."""
+
+        if step is not _REGRESSION:
+            tests = 1 if step is _REPRODUCTION else len(self._workload.final_sweep_concs)
+            return StepTime(tests * test_seconds, tests * test_seconds)
+        cases = await self._regression.final_case_seconds((candidate.commit,), test_seconds)
+        pooled = await self._regression.collect_seconds(test_seconds)
+        chain = 2 * max(cases, default=0.0) + max(pooled, default=0.0)
+        return StepTime(sum(cases), min(chain, sum(cases)))
+
+    async def _regressed(self, candidate: FinalCandidate, window: FinalWindow | None) -> RegressionOutcome | None:
+        """Every case the session holds on ``candidate``, those of other sessions collected first: a verdict an earlier
+        run left counts only while it covers them all. Collecting them runs tests too: where it does, the step starts
+        with it."""
+
+        if window is not None and await self._regression.collect_seconds(window.test_seconds):
+            takes = await self._takes(_REGRESSION, candidate, window.test_seconds)
+            if not window.starts(candidate.label, REGRESSION, takes):
+                return None
+        try:
+            cases = await self._regression.collect_cases()
+        finally:
+            if window is not None:
+                window.ended(candidate.label, REGRESSION)
+        every_case = partial(self._regression.check_every_case, candidate.commit)
+        return await self._step(_REGRESSION, candidate, every_case, window, cases)
+
+    async def _sweep(self, candidate: FinalCandidate) -> _Swept:
         concs = self._workload.final_sweep_concs
         if not concs:
-            return None
-        return await self._tests.result(
-            integration_test_request(TestKind.SWEEP, Purpose.FINAL, commit, concurrency=concs)
-        )
+            return _Swept()
+        request = integration_test_request(TestKind.SWEEP, Purpose.FINAL, candidate.commit, concurrency=concs)
+        swept = await self._tests.result(request)
+        if swept.validity is Validity.SUCCEEDED:
+            return _Swept(sweep_curve(swept, self._metric))
+        ended = f"{swept.validity.value} ({swept.failure_reason or 'no reason given'})"
+        note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
+        return _Swept(note=note, undecided=swept.validity is Validity.MEASUREMENT_FAILED)
 
     async def _reproduction(self, candidate: FinalCandidate) -> _Reproduction:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
-        return await self._tests.judged(request, partial(self._judge_reproduction, candidate.root))
+        elsewhere = not candidate.root and self._recorded_elsewhere(candidate)
+        return await self._tests.judged(request, partial(self._judge_reproduction, candidate, elsewhere))
 
-    async def _judge_reproduction(self, root: bool, request_id: str) -> _Reproduction:
+    def _recorded_elsewhere(self, candidate: FinalCandidate) -> bool:
+        """Whether ``candidate``'s recorded value was measured on another node than this FINAL runs on, where both
+        are known: the rule then compares its cold start here with a value of the other node."""
+
+        here = self._records.node
+        return here is not None and candidate.node is not None and candidate.node != here
+
+    @classmethod
+    def of_session(
+        cls, checks: SessionChecks, settings: RunSettings, layout: SessionLayout, measured_on: MeasuredOn | None
+    ) -> FinalSelector:
+        """The selector of the session in ``layout``, keeping the steps of its validation in the session's FINAL
+        directory. ``measured_on`` is what the session's toolbox knows of where its tests run, ``None`` for nothing:
+        its node is the one a kept step must have been measured on."""
+
+        node = None if measured_on is None else measured_on.node
+        return cls(checks, settings.workload, FinalRecords(layout.final, node))
+
+    async def _judge_reproduction(self, candidate: FinalCandidate, elsewhere: bool, request_id: str) -> _Reproduction:
+        """Judge ``candidate``'s cold start.
+
+        It is held to its record as that is carried to this node (:attr:`FinalCandidate.carried`): a cold start more
+        than the tolerance below it does not reproduce the commit. In a session of one baseline, and where nothing
+        tells which baseline a record was read against, that is the recorded value itself. And it is held to every
+        refusal of the rule's judgement but the missing gain.
+
+        The root is the reference every value was measured against: it is not held to the tolerance or to the
+        rule's speed gates, and is still held to every other refusal.
+
+        A candidate whose value was recorded ``elsewhere``, on another node than this one, is not held to the
+        speed gates that compare its cold start with that value: they compare two nodes. The rule's gates against
+        the root's baseline (:meth:`~hyperloom.contracts.gate.SessionGate.root_gates`) read this node alone, and
+        hold it as they hold any candidate."""
+
         judgement = await self._gate.compare(request_id)
         accuracy = await self._gate.accuracy_passes(request_id)
-        below = judgement.gain_pct < -REPRODUCTION_TOLERANCE_PCT
-        tolerance = (BELOW_REPRODUCTION_TOLERANCE,) if below else ()
+        value = judgement.recorded_value[self._metric]
+        carried = candidate.carried
+        against = judgement.gain_pct if carried is None else (value / carried - 1.0) * 100.0
+        tolerance = (BELOW_REPRODUCTION_TOLERANCE,) if against < -REPRODUCTION_TOLERANCE_PCT else ()
         defects = defects_beyond_gain(judgement)
         refused_by: tuple[str, ...] = (*tolerance, *defects)
         waived: tuple[str, ...] = ()
-        if root:
+        if candidate.root:
             speed = await self._gate.speed_gates()
             waived = (*tolerance, *(reason for reason in judgement.refused_by if reason in speed))
             refused_by = tuple(reason for reason in defects if reason not in speed)
-        value = judgement.recorded_value[self._metric]
+        elif elsewhere:
+            unheld = await self._gate.speed_gates() - await self._gate.root_gates()
+            waived = tuple(reason for reason in judgement.refused_by if reason in unheld)
+            refused_by = (*tolerance, *(reason for reason in defects if reason not in unheld))
         differ = judgement.cache_states_differ
-        return _Reproduction(not refused_by, accuracy, value, judgement.gain_pct, refused_by, waived, differ)
+        return _Reproduction(not refused_by, accuracy, value, against, refused_by, waived, differ)
 
 
 BASELINE, OPTIMIZED = "baseline", "optimized"
@@ -551,6 +751,38 @@ def sweep_tests_at_once(settings: RunSettings) -> int:
     return min(settings.conc_sweep_parallel, settings.caps.max_parallel_tests)
 
 
+def points_left_for_time(report: Mapping[str, Any]) -> int:
+    """How many points of a sweep's ``report`` ended without a test of theirs having ended: those not started because
+    they would have ended past the sweep's deadline (:data:`SKIPPED_BUDGET`), and those whose test was taken back
+    before it ended, which leave no row. A later run with more time measures them. A point that was measured and
+    failed, or whose test the toolbox refused or failed in the sweep itself, is none of them: its test ended, and the
+    report says how.
+
+    It tells two sweeps apart that both end ``partial``: one that ran out of time, which a run that follows can go on
+    with, and one that is as done as it gets. A sweep that measured nothing (``skipped``) has none."""
+
+    arms = [BASELINE] if report[OPTIMIZED].get("commit") is None else [BASELINE, OPTIMIZED]
+    left = 0
+    for arm in arms:
+        rows = {point["conc"]: point["status"] for point in report[arm]["points"]}
+        left += sum(1 for conc in report.get("concs", ()) if rows.get(conc, SKIPPED_BUDGET) == SKIPPED_BUDGET)
+    return left
+
+
+def sweep_went_on(before: Mapping[str, Any] | None, after: Mapping[str, Any] | None) -> bool:
+    """Whether the run of a sweep that left the report ``after`` got further than the one that left ``before``: a point
+    more was measured, or a test ended for one that had been left for want of time. With no report before it, a run is
+    taken to have."""
+
+    if before is None or after is None:
+        return True
+    return points_left_for_time(after) < points_left_for_time(before) or _measured(after) > _measured(before)
+
+
+def _measured(report: Mapping[str, Any]) -> int:
+    return sum(point["status"] == _SUCCEEDED for arm in (BASELINE, OPTIMIZED) for point in report[arm]["points"])
+
+
 def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     shape = workload.inferencex
     return {
@@ -607,26 +839,61 @@ def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dic
 
 
 def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[str, Any]]:
-    """One report row per concurrency of ``concs``: the mean of every metric over the test's measure rounds there."""
+    """One report row per concurrency of ``concs``: the mean of every metric over the test's measure rounds there,
+    and the node the test ran on, ``None`` when its result names none."""
     measured: defaultdict[int, defaultdict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for row in result.rounds:
         if row.phase == MEASURE_PHASE and row.concurrency in concs:
             for key, value in row.metrics.items():
                 measured[row.concurrency][key].append(value)
+    node = None if result.sandbox is None else result.sandbox.node_name
     rows = []
     for conc in concs:
         metrics = {key: statistics.fmean(values) for key, values in measured[conc].items()}
         ok = result.validity is Validity.SUCCEEDED and bool(metrics)
         error = None if ok else result.failure_reason or "the test measured nothing at this concurrency"
         status = _SUCCEEDED if ok else "failed"
-        rows.append({"arm": arm, "conc": conc, "status": status, "request_id": result.request_id, "error": error})
-        rows[-1].update(metrics)
+        row = {"arm": arm, "conc": conc, "status": status, "request_id": result.request_id, "error": error}
+        rows.append({**row, "node": node, **metrics})
     return rows
+
+
+def _failed_points(arm: str, concs: Sequence[int], error: str) -> list[dict[str, Any]]:
+    """One report row per concurrency of a test that ended without a result: failed, with ``error``."""
+    return [{"arm": arm, "conc": conc, "status": "failed", "error": error} for conc in concs]
+
+
+def _test_name(arm: str, concs: Sequence[int]) -> str:
+    return f"{arm}-c{'-'.join(map(str, concs))}"
+
+
+def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> set[str]:
+    """The arms of one concurrency whose earlier points a run on the node ``here`` keeps; ``points`` is each arm's
+    measured point there, ``arms`` how many arms the sweep runs.
+
+    A point measured on this node is kept: what its concurrency still lacks is measured here, beside it. So is one
+    whose row names no node, as a result without sandbox facts leaves it: nothing says it was measured elsewhere. A
+    point measured on another node is kept only where the concurrency is whole, every arm measured on that one
+    node: half a pair from elsewhere would be compared with a half measured here, and the two nodes' difference
+    would read as the change's.
+    """
+    elsewhere = {arm for arm, point in points.items() if point.get("node") not in (None, here)}
+    whole = len(points) == arms and len({point.get("node") for point in points.values()}) == 1
+    return set(points) if whole else set(points) - elsewhere
+
+
+def _wall_clock() -> float:
+    """The wall clock, read when it is asked for: ``time.time`` is looked up at each call, not when a sweep is made."""
+
+    return time.time()
 
 
 @dataclass
 class ConcSweep:
-    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency."""
+    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency.
+
+    ``deadline_unix`` is when the sweep's last test must have ended, read against ``now``: the wall clock, or the clock
+    of the session the sweep runs in, when the deadline was taken from that clock."""
 
     plan: SweepPlan
     root: str
@@ -640,6 +907,7 @@ class ConcSweep:
     started_at: float = field(default_factory=time.time)
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {BASELINE: {}, OPTIMIZED: {}})
     cancel_reason: str = ""
+    now: Callable[[], float] = _wall_clock
 
     @property
     def arms(self) -> tuple[tuple[str, str], ...]:
@@ -665,8 +933,7 @@ class ConcSweep:
         points = sum(len(concs) for _, _, concs in tests)
         self.estimated_sec = self.per_point_sec * points / max(1, min(self.parallel, len(tests)))
         self._log_plan()
-        slots = asyncio.Semaphore(self.parallel)
-        arms = asyncio.gather(*(self._test(arm, commit, concs, slots) for arm, commit, concs in tests))
+        arms = asyncio.ensure_future(self._run_tests(tests))
         stopped = asyncio.ensure_future(stop)
         await asyncio.wait({arms, stopped}, return_when=asyncio.FIRST_COMPLETED)
         if stopped.done():
@@ -675,6 +942,7 @@ class ConcSweep:
             await arms
         else:
             stopped.cancel()
+            arms.result()
         payload = self.payload(final=True)
         write_report(payload, self.layout.reports)
         shape = self.workload.inferencex
@@ -710,35 +978,51 @@ class ConcSweep:
             ]
         return [(arm, commit, (conc,)) for conc in order for arm, commit in arms if conc in self.pending(arm)]
 
-    async def _test(self, arm: str, commit: str, concs: tuple[int, ...], slots: asyncio.Semaphore) -> None:
-        async with slots:
-            if self.cancel_reason:
-                return
-            concs = tuple(ladder(concs, self.workload.conc))
-            fit = self._points_that_fit(len(concs))
-            if fit < len(concs):
-                self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
-                logger.warning(
-                    "conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:]
-                )
-                concs = concs[:fit]
-            if not concs:
-                return
-            request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
-            try:
-                result = await self.tests.result(request)
-            except TestWithdrawn:
-                return
-            except RequestRejected as exc:
-                self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
-                return
-            self._record(points_of(arm, concs, result))
+    async def _run_tests(self, tests: Sequence[tuple[str, str, tuple[int, ...]]]) -> None:
+        """Run ``tests`` in their order, ``parallel`` at a time. A test that could not be run or recorded, as when
+        the report cannot be written, is logged by its name, and each of its points that has no row is recorded as
+        failed with the error, so the report says why it was not measured. The others run."""
+        slots = asyncio.Semaphore(max(1, self.parallel))
+
+        async def one(arm: str, commit: str, concs: tuple[int, ...]) -> None:
+            async with slots:
+                try:
+                    await self._test(arm, commit, concs)
+                except Exception as exc:  # this one test: its points say how it ended, and the others run
+                    logger.exception("conc_sweep: the test %s could not be run or recorded", _test_name(arm, concs))
+                    left = [conc for conc in concs if conc not in self.measured[arm]]
+                    rows = _failed_points(arm, left, f"{type(exc).__name__}: {exc}")
+                    self.measured[arm].update({row["conc"]: row for row in rows})
+
+        await asyncio.gather(*(one(*test) for test in tests))
+
+    async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> None:
+        """Measure ``arm`` at ``concs`` and record each point. A test that a stop of the sweep cut, or came before,
+        records nothing: its points are still to run."""
+        if self.cancel_reason:
+            return
+        concs = tuple(ladder(concs, self.workload.conc))
+        fit = self._points_that_fit(len(concs))
+        if fit < len(concs):
+            self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
+            logger.warning("conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:])
+            concs = concs[:fit]
+        if not concs:
+            return
+        request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
+        try:
+            rows = points_of(arm, concs, await self.tests.result(request))
+        except TestWithdrawn:
+            return
+        except RequestRejected as exc:
+            rows = _failed_points(arm, concs, str(exc))
+        self._record(rows)
 
     def _points_that_fit(self, wanted: int) -> int:
         """How many of ``wanted`` points, each priced at the session's longest root test, end before the deadline."""
         if self.deadline_unix is None or self.per_point_sec <= 0:
             return wanted
-        return max(0, min(wanted, int((self.deadline_unix - time.time()) // self.per_point_sec)))
+        return max(0, min(wanted, int((self.deadline_unix - self.now()) // self.per_point_sec)))
 
     def _record(self, rows: list[dict[str, Any]]) -> None:
         for row in rows:
@@ -747,16 +1031,31 @@ class ConcSweep:
 
     def _resume(self) -> None:
         """Keep the points an earlier run of the same sweep measured on the same commit of each arm it runs, so only
-        the rest are run."""
+        the rest are run. Where the session's tests run on this machine's cards, an earlier run may have been on
+        another node: a concurrency then keeps only what this run can pair on one node (:func:`kept_arms`). A session
+        measured in a grant's sandboxes keeps every point: its tests run where the grant puts them."""
         earlier = take_earlier_summary(self.layout.reports)
         if not earlier:
             return
+        measured: defaultdict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
         for arm, commit in self.arms:
             if earlier[arm].get("commit") != commit:
                 continue
             for point in earlier[arm]["points"]:
                 if point["status"] == _SUCCEEDED and point["conc"] in self.plan.points.concs:
-                    self.measured[arm][point["conc"]] = point
+                    measured[point["conc"]][arm] = point
+        here = None if self.layout.runner_source.exists() else node_name()
+        for conc, points in measured.items():
+            kept = set(points) if here is None else kept_arms(points, len(self.arms), here)
+            for arm in kept:
+                self.measured[arm][conc] = points[arm]
+            if kept != set(points):
+                logger.info(
+                    "conc_sweep: conc %d: %s measured on another node, measured again here (%s)",
+                    conc,
+                    sorted(set(points) - kept),
+                    here,
+                )
 
     def _arm_names(self) -> str:
         return ",".join(arm for arm, _ in self.arms)
@@ -778,7 +1077,7 @@ class ConcSweep:
         )
         if self.deadline_unix is None:
             return
-        left = self.deadline_unix - time.time()
+        left = self.deadline_unix - self.now()
         logger.info("conc_sweep: the sweep must end within %.1fh", left / 3600.0)
         if self.estimated_sec > left:
             logger.warning(
@@ -848,10 +1147,12 @@ __all__ = [
     "SweepPlan",
     "choose_candidates",
     "pick_final",
+    "points_left_for_time",
     "points_of",
     "session_candidates",
     "sweep_curve",
     "sweep_plan",
     "sweep_tests_at_once",
+    "sweep_went_on",
     "write_skipped",
 ]

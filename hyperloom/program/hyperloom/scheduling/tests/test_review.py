@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.scheduling import review
 from hyperloom.scheduling.review import (
     APPROVED,
     PENDING,
@@ -24,6 +25,7 @@ from hyperloom.scheduling.review import (
     decide,
     load,
     Reviewed,
+    renew,
     request,
     show,
     standing,
@@ -177,7 +179,9 @@ def test_a_review_in_explore_shows_its_clock_and_show_says_how_long_is_left_unti
     )
     late = _time_left(pending, NOW + 90 * 60)
     assert late.startswith("Now 2026-11-01T03:56:40Z: past 2026-11-01T03:46:40Z;")
-    assert "no share branch opens, whatever is decided" in late
+    assert "no share branch opens in this run" in late
+    for said in (page, late):
+        assert "A later decision is read by the run that takes the session up" in said
     assert "\nStatus: pending\nNow " in str(show(directory))  # one of the two, whenever this runs
     decide(directory, True, "alice", "", NOW + 90 * 60)
     assert _time_left(load(directory) or {}, NOW + 95 * 60) == "" and "Now " not in str(show(directory))
@@ -287,3 +291,51 @@ def test_a_pending_review_does_not_stand_once_a_file_its_page_shows_changed(tmp_
     map_file.write_text(json.dumps({"directions": []}))
 
     assert standing(directory, shown) is None
+
+
+def test_a_pending_review_asked_anew_has_this_run_s_page_and_clock_and_what_was_first_asked(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass", NOW + 7200, NOW + 3600)
+    asked = request(directory, tmp_path, shown, NOW)
+    map_file.write_text(json.dumps({"directions": [{"id": "m-moe"}]}))
+    later = Reviewed(map_file, dossier, "dossier pass", NOW + 17200, NOW + 13600)
+
+    state = renew(directory, tmp_path, later, NOW + 10000)
+
+    clock = {"open_by_iso": "2026-11-01T06:13:20Z", "explore_end_iso": "2026-11-01T07:13:20Z"}
+    assert state == {**asked, **clock} == load(directory)
+    page = (directory / REVIEW_PAGE).read_text()
+    assert "m-moe" in page and "2026-11-01T06:13:20Z" in page and "m-attn" not in page
+
+
+def test_only_a_pending_review_of_the_same_map_is_asked_anew(tmp_path: Path) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    assert renew(directory, tmp_path, shown, NOW) is None and load(directory) is None
+
+    request(directory, tmp_path, shown, NOW)
+    assert renew(directory, tmp_path, Reviewed(map_file, None, "dossier pass"), NOW + 60) is None
+    decide(directory, False, "alice", "", NOW + 60)
+    decided = load(directory)
+
+    assert renew(directory, tmp_path, shown, NOW + 120) is None and load(directory) == decided
+
+
+def test_a_decision_taken_while_the_page_is_written_anew_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    map_file, dossier = _map_and_dossier(tmp_path)
+    directory, shown = tmp_path / "MB-review", Reviewed(map_file, dossier, "dossier pass")
+    request(directory, tmp_path, shown, NOW)
+    write = review.write_shared_text
+
+    def decided_meanwhile(path: Path, text: str) -> None:
+        write(path, text)
+        if path.name == REVIEW_PAGE:
+            assert decide(directory, True, "alice", "read it", NOW + 60) == []
+
+    monkeypatch.setattr(review, "write_shared_text", decided_meanwhile)
+
+    state = renew(directory, tmp_path, shown, NOW + 60)
+
+    assert state == load(directory) and state is not None and (state["status"], state["by"]) == (APPROVED, "alice")

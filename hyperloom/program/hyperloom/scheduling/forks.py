@@ -16,7 +16,8 @@ or stopped, the session is stopping, or the queue is full; a repair is also refu
 on any head, or of the same intent on the same commit is open or queued, and the refusal names that repair's branch,
 whose result is the one the change waits for: one blocked change replayed onto two heads is repaired once. A queued
 request is voided when its branch stops or the session stops; a voided request takes no slot and frees its change and
-intent for another repair.
+intent for another repair. In a session of several map rounds (:mod:`~hyperloom.scheduling.map_rounds`) the slots
+kept for the next round are taken, to a fork or a repair, and free to a share.
 
 A request that enters the roster takes a slot of the branch cap, with the K of the branch that asked, admitted but not
 started, and waits on the desk until the explore loop starts it: a repair at the commit the blocked candidate was
@@ -26,6 +27,11 @@ handed to the specialist runtime, which builds its rule gates on it.
 An admitted repair carries its request, which the branch control hands the new specialist as its branch's task; the
 diagnosis is also kept in the ``REPAIR`` decision. An admitted share carries its agent and plan the same way, and is cut
 at the commit its mapping branch opened on. The fix a fork lands reaches its specialist through the blackboard.
+
+The branch of an agent the user named waits on the desk too when no node of the session has room for it
+(:meth:`ForkDesk.wait_for_node`): it enters the roster as a fork does, admitted and holding its slot, and the explore
+loop starts it once it finds it a place (:mod:`~hyperloom.scheduling.placement`). A session on one node never puts
+one there.
 """
 
 from __future__ import annotations
@@ -51,17 +57,29 @@ DECISION_KINDS = {
 }
 QUEUE_FULL = "pending queue full"
 WAITING = "waiting for a branch slot"
+WAITING_FOR_NODE = "waiting for a node with room for its agent"
+
+
+@dataclass(frozen=True)
+class NamedAgent:
+    """An agent the user named whose branch waits for a node: its source and the file of its share of the session's
+    directions (``""`` for none). A mapping branch never waits for one: it runs on the session's own node."""
+
+    agent: str
+    plan: str = ""
 
 
 @dataclass(frozen=True)
 class AdmittedBranch:
     """A fork, repair or share the desk admitted, cut from ``parent_commit``; ``repair`` and ``share`` are the request a
-    repair or a share was admitted for, ``None`` otherwise."""
+    repair or a share was admitted for, ``None`` otherwise. ``named`` is the agent of a branch the user named that
+    waits for a node (:meth:`ForkDesk.wait_for_node`), ``None`` otherwise."""
 
     branch: str
     parent_commit: str
     repair: RepairRequest | None = None
     share: ShareRequest | None = None
+    named: NamedAgent | None = None
 
 
 @dataclass(frozen=True)
@@ -149,7 +167,7 @@ class ForkDesk:
             self._record(pending, refusal, AdmissionStatus.REJECTED.value)
             return ForkAdmission(AdmissionStatus.REJECTED, refusal)
         ahead = self._ahead(pending)
-        waits = bool(ahead) or bool(self._roster.open_refusal())
+        waits = bool(ahead) or bool(self._roster.open_refusal(pending.origin))
         pending = replace(pending, branch=self._roster.next_branch_id())
         if waits:
             self._queue.insert(ahead, pending)
@@ -192,11 +210,30 @@ class ForkDesk:
             detail.update(agent=pending.share.agent, plan=pending.share.plan)
         self._decisions.record(Decision(DECISION_KINDS[pending.origin], reason, pending.branch, detail))
 
+    def wait_for_node(self, start_commit: str, named: NamedAgent) -> AdmittedBranch | None:
+        """Put the branch of an agent the user named on the roster to wait for a node, as a fork enters it: admitted,
+        holding a slot at the highest K the caps allow, and on the desk until the explore loop starts it at
+        ``start_commit``. ``None``, and no branch id taken, when the roster refuses a branch."""
+
+        if self._roster.open_refusal(BranchOrigin.AGENT):
+            return None
+        branch = self._roster.next_branch_id()
+        k = self._roster.caps.max_k_per_branch
+        self._roster.open(branch, origin=BranchOrigin.AGENT, start_commit="", k=k)
+        admitted = AdmittedBranch(branch, start_commit, named=named)
+        self._waiting[branch] = admitted
+        detail: dict[str, object] = {"status": "admitted", "start_commit": start_commit, "agent": named.agent}
+        if named.plan:
+            detail["plan"] = named.plan
+        self._decisions.record(Decision(DecisionKind.OPEN, WAITING_FOR_NODE, branch, detail))
+        return admitted
+
     def fill_free_slots(self) -> None:
         """Move the queued requests onto the roster's free slots, shares first and then forks and repairs oldest
-        first; each waits on the desk to start."""
+        first; each waits on the desk to start. A slot the session keeps for its next map round is free to a share
+        and to no fork or repair, which wait behind it as they wait behind a taken one."""
 
-        while self._queue and not self._roster.open_refusal():
+        while self._queue and not self._roster.open_refusal(self._queue[0].origin):
             pending = self._queue.popleft()
             self._enter(pending)
             self._record(pending, f"dequeued after {self._clock.now() - pending.queued_at:.0f}s", "dequeued")
@@ -239,4 +276,13 @@ class ForkDesk:
         del self._waiting[branch]
 
 
-__all__ = ["DECISION_KINDS", "QUEUE_FULL", "WAITING", "AdmittedBranch", "ForkDesk", "PendingBranch"]
+__all__ = [
+    "DECISION_KINDS",
+    "QUEUE_FULL",
+    "WAITING",
+    "WAITING_FOR_NODE",
+    "AdmittedBranch",
+    "ForkDesk",
+    "NamedAgent",
+    "PendingBranch",
+]

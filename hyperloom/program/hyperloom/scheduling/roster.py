@@ -97,7 +97,10 @@ class BranchStop:
 
 @dataclass(frozen=True)
 class BranchEntry:
-    """One branch of the roster; ``start_commit`` is empty while an admitted fork or repair waits to start."""
+    """One branch of the roster; ``start_commit`` is empty while an admitted branch waits to start: a fork or repair
+    for its turn, an agent's branch for a node. ``node`` is where the branch's agent runs, by the name the session's
+    nodes are given under: ``""`` for the node the session itself runs on, which is where every branch runs unless
+    it was placed on another. ``ended_there`` says that node confirmed that nothing of the branch runs on it any more."""
 
     branch: str
     kind: BranchKind
@@ -107,6 +110,8 @@ class BranchEntry:
     opened_at: float
     from_branch: str = ""
     stop: BranchStop | None = None
+    node: str = ""
+    ended_there: bool = False
 
     @property
     def status(self) -> BranchStatus:
@@ -138,6 +143,23 @@ def specialist_open(entries: Iterable[BranchEntry]) -> bool:
     return open_specialists(entries) > 0
 
 
+@dataclass(frozen=True)
+class RoundSlots:
+    """A session's further map rounds as its roster keeps them: ``held``, the slots the next round's branches take,
+    none without one to come: what the agents' branches do not take of them now is free to no other branch; and
+    ``opened``, how many further rounds were opened."""
+
+    held: int = 0
+    opened: int = 0
+
+
+def _agents(origin: BranchOrigin | None) -> bool:
+    """Whether a branch of ``origin`` is an agent's, which may take a slot kept for the next map round; ``None``
+    stands for a branch that may not."""
+
+    return origin is not None and not origin.steered_by_judge
+
+
 class RosterFull(RuntimeError):
     """No branch may be opened: every slot is taken, or the session is stopping."""
 
@@ -163,6 +185,7 @@ class Roster:
         self._issued = snapshot.issued_branch_ids
         self._closed = snapshot.closed
         self._held = dict(snapshot.held_slots)
+        self._rounds = snapshot.rounds
         self._persist()
 
     @property
@@ -175,11 +198,24 @@ class Roster:
     def entry(self, branch: str) -> BranchEntry:
         return self._entries[branch]
 
-    def free_slots(self) -> int:
+    def free_slots(self, origin: BranchOrigin | None = None) -> int:
+        """The slots a branch may still be opened in; a branch of ``origin`` an agent drives may also take the ones
+        kept for the next map round (:meth:`hold_round`), which are free to no other branch."""
+
         if self._closed:
             return 0
         taken = sum(1 for entry in self._entries.values() if entry.counts_toward_cap) + sum(self._held.values())
-        return max(self.caps.max_branches - taken, 0)
+        return max(self.caps.max_branches - taken - (0 if _agents(origin) else self._kept_for_round()), 0)
+
+    def agents_slots(self) -> int:
+        """The slots the agents' branches take now: each that is admitted or running, and each a mapping branch holds
+        for a share (:meth:`hold`)."""
+
+        live = sum(1 for entry in self._entries.values() if entry.counts_toward_cap and _agents(entry.origin))
+        return live + sum(self._held.values())
+
+    def _kept_for_round(self) -> int:
+        return max(self._rounds.held - self.agents_slots(), 0)
 
     def hold(self, branch: str, slots: int) -> None:
         """Keep ``slots`` free for the share branches the mapping branch ``branch`` will ask for, beside its own slot,
@@ -201,14 +237,37 @@ class Roster:
                 del self._held[branch]
             self._persist()
 
-    def open_refusal(self) -> str:
-        """Why no branch may be opened now, or ``""`` when one may; :meth:`open` raises :class:`RosterFull` with it."""
+    @property
+    def rounds(self) -> RoundSlots:
+        return self._rounds
+
+    def hold_round(self, slots: int) -> None:
+        """Keep ``slots`` for the agents' branches of the session and of its next map round: a slot one of them leaves
+        is kept from that moment, and no branch a specialist drives is opened or admitted into it. None gives them
+        back."""
+
+        if max(slots, 0) != self._rounds.held:
+            self._rounds = replace(self._rounds, held=max(slots, 0))
+            self._persist()
+
+    def count_round(self, step: int) -> int:
+        """Count a further map round (``step`` 1), or take back one that did not open (-1); the slots kept for it stay
+        kept (:meth:`hold_round`). How many further rounds the session has opened then."""
+
+        self._rounds = replace(self._rounds, opened=self._rounds.opened + step)
+        self._persist()
+        return self._rounds.opened
+
+    def open_refusal(self, origin: BranchOrigin | None = None) -> str:
+        """Why no branch of ``origin`` may be opened now, or ``""`` when one may (:meth:`free_slots`); :meth:`open`
+        raises :class:`RosterFull` with it."""
 
         if self._closed:
             return "the session is stopping"
-        if self.free_slots() == 0:
-            return f"all {self.caps.max_branches} branch slots are taken"
-        return ""
+        if self.free_slots(origin):
+            return ""
+        kept = " or kept for the next map round" if self._kept_for_round() and not _agents(origin) else ""
+        return f"all {self.caps.max_branches} branch slots are taken{kept}"
 
     def next_branch_id(self) -> str:
         self._issued += 1
@@ -247,9 +306,9 @@ class Roster:
     def open(
         self, branch: str, *, origin: BranchOrigin, start_commit: str, k: int, from_branch: str = ""
     ) -> BranchEntry:
-        """A specialist branch; an admitted fork passes an empty ``start_commit`` and is started by :meth:`started`."""
+        """A specialist branch; an admitted branch passes an empty ``start_commit`` and is started by :meth:`started`."""
 
-        refusal = self.open_refusal()
+        refusal = self.open_refusal(origin)
         if refusal:
             raise RosterFull(f"cannot open {branch}: {refusal}")
         entry = BranchEntry(
@@ -263,10 +322,18 @@ class Roster:
         )
         return self._add(entry)
 
-    def started(self, branch: str, start_commit: str) -> BranchEntry:
+    def placed(self, branch: str, node: str) -> BranchEntry:
+        """``branch`` runs on ``node`` (:attr:`BranchEntry.node`): said as a branch that opens started is issued, when
+        it runs on another node than the session's."""
+
+        return self._update(self._live(branch), node=node)
+
+    def started(self, branch: str, start_commit: str, node: str = "") -> BranchEntry:
+        """An admitted branch starts at ``start_commit``, on ``node`` (:attr:`BranchEntry.node`)."""
+
         if not start_commit:
             raise ValueError(f"{branch} cannot start without a commit")
-        return self._update(self._live(branch), start_commit=start_commit)
+        return self._update(self._live(branch), start_commit=start_commit, node=node)
 
     def set_k(self, branch: str, k: int) -> BranchEntry:
         entry = self._live(branch)
@@ -280,6 +347,19 @@ class Roster:
             return entry
         self._held.pop(branch, None)
         return self._update(entry, stop=stop)
+
+    def ended_there(self, branch: str) -> None:
+        """The node ``branch`` was placed on confirmed that nothing of it runs there any more."""
+
+        self._update(self._entries[branch], ended_there=True)
+
+    def left_on_nodes(self) -> tuple[tuple[str, str], ...]:
+        """Each branch placed on another node than the session's, with that node, until its end there is confirmed: a
+        branch an earlier run of the session placed is among them."""
+
+        return tuple(
+            (entry.branch, entry.node) for entry in self._entries.values() if entry.node and not entry.ended_there
+        )
 
     def quota_policy(self, busy: Collection[str], deadlines: Mapping[str, float]) -> QueuePolicy:
         """The toolbox's queue policy under the global cap on running tests: the K of every running branch, and of
@@ -323,17 +403,19 @@ class Roster:
         return updated
 
     def _persist(self) -> None:
-        atomic_write_json(
-            self._snapshot_file,
-            {
-                "caps": asdict(self.caps),
-                "closed": self._closed,
-                "issued_branch_ids": self._issued,
-                "held_slots": self._held,
-                "entries": [_entry_record(entry) for entry in self._entries.values()],
-            },
-            options=SHARED,
-        )
+        """Write the roster. ``map_rounds`` is there only once a further round was held for or opened, so the roster of a
+        session of one map round reads as it always did."""
+
+        document: dict[str, object] = {
+            "caps": asdict(self.caps),
+            "closed": self._closed,
+            "issued_branch_ids": self._issued,
+            "held_slots": self._held,
+            "entries": [_entry_record(entry) for entry in self._entries.values()],
+        }
+        if self._rounds != RoundSlots():
+            document["map_rounds"] = asdict(self._rounds)
+        atomic_write_json(self._snapshot_file, document, options=SHARED)
 
 
 def final_quota(caps: RosterCaps) -> QueuePolicy:
@@ -353,6 +435,7 @@ class _Snapshot:
     issued_branch_ids: int = 0
     closed: bool = False
     held_slots: Mapping[str, int] = field(default_factory=dict)
+    rounds: RoundSlots = RoundSlots()
 
 
 def _read_snapshot(snapshot_file: Path) -> _Snapshot:
@@ -361,7 +444,9 @@ def _read_snapshot(snapshot_file: Path) -> _Snapshot:
     document = read_json_strict(snapshot_file, require_dict=True)
     entries = tuple(_entry_from_record(record) for record in document["entries"])
     held = {str(branch): int(slots) for branch, slots in document.get("held_slots", {}).items()}
-    return _Snapshot(entries, int(document["issued_branch_ids"]), bool(document["closed"]), held)
+    kept = document.get("map_rounds", {})
+    rounds = RoundSlots(int(kept.get("held", 0)), int(kept.get("opened", 0)))
+    return _Snapshot(entries, int(document["issued_branch_ids"]), bool(document["closed"]), held, rounds)
 
 
 def _entry_from_record(record: dict[str, Any]) -> BranchEntry:
@@ -375,12 +460,17 @@ def _entry_from_record(record: dict[str, Any]) -> BranchEntry:
         float(record["opened_at"]),
         from_branch=record["from_branch"],
         stop=None if stop is None else BranchStop(StopCause(stop["cause"]), stop["reason"], float(stop["at"])),
+        node=str(record.get("node", "")),
+        ended_there=bool(record.get("ended_there", False)),
     )
 
 
 def _entry_record(entry: BranchEntry) -> dict[str, object]:
+    """``entry`` as ``MB-roster.json`` keeps it. ``node`` and ``ended_there`` are written only for a branch placed on
+    another node than the session's, so the roster of a session on one node reads as it always did."""
+
     stop = entry.stop
-    return {
+    record: dict[str, object] = {
         "branch": entry.branch,
         "kind": entry.kind.value,
         "origin": entry.origin.value,
@@ -391,6 +481,9 @@ def _entry_record(entry: BranchEntry) -> dict[str, object]:
         "from_branch": entry.from_branch,
         "stop": None if stop is None else {"cause": stop.cause.value, "reason": stop.reason, "at": stop.at},
     }
+    if entry.node:
+        record.update(node=entry.node, ended_there=entry.ended_there)
+    return record
 
 
 __all__ = [
@@ -402,5 +495,6 @@ __all__ = [
     "BranchStopped",
     "Roster",
     "RosterFull",
+    "RoundSlots",
     "final_quota",
 ]

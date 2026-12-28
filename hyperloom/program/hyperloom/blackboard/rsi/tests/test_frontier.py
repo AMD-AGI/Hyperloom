@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from hyperloom.blackboard.tests import two_nodes
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
@@ -377,6 +379,31 @@ def test_a_candidate_waiting_for_its_confirm_lifts_the_score_to_its_gain_in_poin
     assert lifted is not None and lifted.basis is FrontierBasis.PENDING
     assert lifted.expected_gain_pct == pytest.approx(5.2) and lifted.components["pending_pct"] == pytest.approx(5.2)
     assert capped is not None and capped.basis is FrontierBasis.HEADROOM
+
+
+def test_a_head_an_earlier_node_recorded_is_scored_in_points_over_the_baseline_as_its_record_is_worth_there() -> None:
+    """The session began where its root read 1000 and was carried on to a node that reads 0.9x. A head recorded at
+    1100 on the first node stands 10 % over its baseline, and is worth 990 over the later node's 900. A headroom of
+    5 % of that head is 5.5 points over the baseline, and a candidate the later leg measured at 1000 lies 1.1 points
+    over the head. By the head's value as it is recorded the headroom would read 6.1 points, and the candidate 11.1
+    points under a head it gained on. A head the later node measured again, at 950, is read as that node measured
+    it: the candidate lies 5.6 points over it."""
+
+    moved: Any = two_nodes.CarriedOn(1000.0, 900.0, {"c1": 1100.0}, frozenset({"c1"}))
+    row = BranchProgress("s1", True, two_nodes.ROOT, "c1", 3, 1, 10.0, {two_nodes.METRIC: 1100.0})
+
+    assert frontier._in_points(moved, row, two_nodes.METRIC, 5.0) == pytest.approx(5.5)
+    over = frontier._over_head(moved, row, two_nodes.METRIC, [1000.0])
+    assert over == pytest.approx((1000.0 - 990.0) / 900.0 * 100.0)
+
+    again: Any = two_nodes.CarriedOn(1000.0, 900.0, {"c1": 1100.0}, frozenset({"c1"}), {"c1": 950.0})
+    measured = BranchProgress("s1", True, two_nodes.ROOT, "c1", 3, 1, 10.0, {two_nodes.METRIC: 950.0})
+    assert frontier._in_points(again, measured, two_nodes.METRIC, 5.0) == pytest.approx(5.0 * 950.0 / 900.0)
+    over = frontier._over_head(again, measured, two_nodes.METRIC, [1000.0])
+    assert over == pytest.approx((1000.0 - 950.0) / 900.0 * 100.0)
+
+    one_node: Any = two_nodes.OneNode(900.0)
+    assert frontier._in_points(one_node, row, two_nodes.METRIC, 5.0) == pytest.approx(5.0 * 1100.0 / 900.0)
 
 
 async def test_a_young_repair_branch_scores_at_least_the_gain_of_the_blocked_candidate_it_repairs(
