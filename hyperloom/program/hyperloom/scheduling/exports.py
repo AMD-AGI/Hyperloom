@@ -57,6 +57,7 @@ from hyperloom.blackboard.rsi.knowledge_close import CloseStep, CloseTargets, Kn
 from hyperloom.scheduling.decisions import stage_reached, stopped_at
 from hyperloom.scheduling.final import FinalChoice
 from hyperloom.scheduling.integrator import ConflictLoss
+from hyperloom.scheduling.prelude import baseline_decision
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.image import image_source
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope, CheckpointTally, checkpoint_tally
@@ -209,7 +210,8 @@ class SessionExports:
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
-        left = stop_reason in HANDED_OVER_REASONS and chosen is None and snapshot.baseline is not None
+        decided = baseline_decision(read_jsonl(self._layout.decisions)) is not None
+        left = stop_reason in HANDED_OVER_REASONS and chosen is None and decided
         skip = NOT_ENDED if left else await self._unwritten(snapshot)
         if skip is not None:
             skipped = CloseStep(STEP_SKIPPED, skip)

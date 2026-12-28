@@ -226,6 +226,7 @@ _SERVER_KEYS = (
     "cpus",
     "pinned_args",
     "pinned_unset",
+    "real_acceptance",
 )
 
 
@@ -239,7 +240,8 @@ class ServerConfig:
     framework's own whose import roots the probe records. ``cpus`` are the CPUs the server is pinned to; empty, it runs
     on the round's own. Nothing else is kept off them. ``pinned_args`` are ``--flag [value...]`` groups the composed
     launch must end with as given, whichever layer would change or drop them; ``pinned_unset`` are long flags no layer
-    of it may set.
+    of it may set. ``real_acceptance`` takes the acceptance simulation out of the composed launch and keeps the draft
+    (:func:`~inference_suite.golden.real_acceptance`): an eval then scores the target model's own text.
     """
 
     base: BaseRef
@@ -257,6 +259,7 @@ class ServerConfig:
     cpus: tuple[int, ...] = ()
     pinned_args: tuple[str, ...] = ()
     pinned_unset: tuple[str, ...] = ()
+    real_acceptance: bool = False
 
     def __post_init__(self) -> None:
         for name in ("model_path", "served_model_name", "host", "framework_python"):
@@ -282,10 +285,11 @@ class ServerConfig:
         _FIELDS.unique(self.cpus, "server cpus")
         object.__setattr__(self, "pinned_args", _pinned_args(self.pinned_args))
         object.__setattr__(self, "pinned_unset", _pinned_unset(self.pinned_unset, self.pinned_args))
+        _FIELDS.boolean(self.real_acceptance, "the server's real_acceptance")
 
     def to_document(self) -> dict[str, object]:
-        """The server's document; one with no ``cpus``, ``pinned_args`` or ``pinned_unset`` has no such key, as
-        configs written before them had."""
+        """The server's document; one with no ``cpus``, ``pinned_args``, ``pinned_unset`` or ``real_acceptance`` has no
+        such key, as configs written before them had."""
         document = {
             "base": self.base.to_document(),
             "user": self.user.to_document(),
@@ -306,6 +310,8 @@ class ServerConfig:
             document["pinned_args"] = list(self.pinned_args)
         if self.pinned_unset:
             document["pinned_unset"] = list(self.pinned_unset)
+        if self.real_acceptance:
+            document["real_acceptance"] = True
         return document
 
     @classmethod
@@ -328,6 +334,7 @@ class ServerConfig:
             cpus=_FIELDS.items(fields.get("cpus", ()), "the server's cpus"),
             pinned_args=_FIELDS.strings(fields.get("pinned_args", ()), "the pinned args"),
             pinned_unset=_FIELDS.strings(fields.get("pinned_unset", ()), "the pinned-unset flags"),
+            real_acceptance=fields.get("real_acceptance", False),
         )
 
 

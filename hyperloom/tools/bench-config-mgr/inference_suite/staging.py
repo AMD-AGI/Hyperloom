@@ -88,6 +88,8 @@ AGENTX_CLI_MODULE = "agentx_cli"
 GOLDEN_PACKAGE = "infx/golden_al_distribution"
 GOLDEN_PACKAGE_FILE = f"{GOLDEN_PACKAGE}/__init__.py"
 MASTER_CONFIG = "configs/amd-master.yaml"
+#: The score InferenceX asks of each eval task, by model prefix.
+EVAL_THRESHOLDS = "infx/evals/thresholds.yaml"
 _GOLDEN_IMPORTS = ("infx/yamlio.py", "infx/fastcopy.py")
 #: What a round, its eval and a candidate's golden lookup run from InferenceX, relative to its project directory.
 INFERENCEX_SUBSET = (
@@ -99,6 +101,7 @@ INFERENCEX_SUBSET = (
     GOLDEN_PACKAGE,
     *_GOLDEN_IMPORTS,
     MASTER_CONFIG,
+    EVAL_THRESHOLDS,
 )
 #: The files a staged InferenceX must hold for a round to run, whatever else its subset holds at the pin. The patched
 #: client files, the golden lookup's and the pinned lm-eval's are among them, so a staging made before any of them is
@@ -112,6 +115,7 @@ INFERENCEX_REQUIRED = (
     LM_EVAL_RECORD,
     GOLDEN_PACKAGE_FILE,
     MASTER_CONFIG,
+    EVAL_THRESHOLDS,
     *_GOLDEN_IMPORTS,
     *PATCHED_FILES,
 )
@@ -606,6 +610,7 @@ __all__ = [
     "AGENTX_RESULTS_PACKAGE",
     "CLIENT_FILE",
     "CLIENT_MODULE",
+    "EVAL_THRESHOLDS",
     "GOLDEN_PACKAGE",
     "GOLDEN_PACKAGE_FILE",
     "GSM8K_TASK",

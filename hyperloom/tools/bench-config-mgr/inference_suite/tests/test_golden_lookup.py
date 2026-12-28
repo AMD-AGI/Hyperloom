@@ -7,7 +7,8 @@ What is pinned: the value comes with the staged curve file it was read from (Inf
 file's sha256); InferenceX is asked about the draft with its acceptance simulation taken out; a model the staged master
 config gives no prefix, a draft InferenceX refuses, and a framework it keys no curve by each come back as a reason,
 not a value; args that draft nothing come back ``None``; and a staging the lookup cannot read, or an interpreter that
-fails, raises :class:`GoldenLookupError` rather than answering. A forced vLLM draft, whose synthetic sampler hides
+fails, raises :class:`GoldenLookupError` rather than answering. The GSM8K floor of a model is that of its prefix in
+the staged thresholds, else the default there; a model without a prefix has none. A forced vLLM draft, whose synthetic sampler hides
 the verifier its curve is selected by, is answered with the verifier whose recorded length it forces.
 """
 
@@ -20,10 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from inference_suite import GoldenLookupError, SourceGolden, candidate_golden
+from inference_suite import GoldenLookupError, SourceGolden, candidate_golden, gsm8k_floor
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
 from inference_suite.recipe.inferencex import GOLDEN_DIR, INFERENCEX_REPO
-from inference_suite.staging import AGENTX_PYTHON, GOLDEN_PACKAGE, MASTER_CONFIG, inferencex_root
+from inference_suite.staging import AGENTX_PYTHON, EVAL_THRESHOLDS, GOLDEN_PACKAGE, MASTER_CONFIG, inferencex_root
 
 _MODEL = "org/model-fp8"
 _CURVE = "mp__mtp__native__default-default"
@@ -62,7 +63,8 @@ def cache(tmp_path: Path) -> Path:
         f"{GOLDEN_PACKAGE}/__init__.py": _PACKAGE,
         f"{GOLDEN_PACKAGE}/{_CURVE}.yaml": _CURVE_TEXT,
         f"{GOLDEN_PACKAGE}/{_BLOCK_CURVE}.yaml": "mp:\n  thinking_on:\n    3: 2.30\n",
-        MASTER_CONFIG: f"point-a:\n  model: {_MODEL}\n  model-prefix: mp\n",
+        MASTER_CONFIG: f"point-a:\n  model: {_MODEL}\n  model-prefix: mp\nqwen:\n  model: Qwen/Qwen3.5-FP8\n  model-prefix: qwen3.5\n",
+        EVAL_THRESHOLDS: '{"default": {"gsm8k": 0.90}, "models": {"qwen3.5": {"gsm8k": 0.94}, "m": {"gsm8k": 0.99}}}',
     }
     for relative, text in files.items():
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -169,3 +171,21 @@ def test_an_interpreter_that_fails_raises_with_its_error(cache) -> None:
 
     with pytest.raises(GoldenLookupError, match="broken staging"):
         candidate_golden(cache, "vllm", _MODEL, _MTP3)
+
+
+@pytest.mark.parametrize(
+    ("model", "floor"),
+    [("Qwen/Qwen3.5-FP8", 0.94), ("qwen3.5-fp8", 0.94), (_MODEL, 0.90), ("org/unnamed", None)],
+    ids=["its own", "by directory name", "a prefix without one", "no prefix"],
+)
+def test_a_model_is_held_to_the_gsm8k_score_inferencex_asks_of_its_prefix(cache, model, floor) -> None:
+    assert gsm8k_floor(cache, model) == floor
+
+
+@pytest.mark.parametrize("text", [None, "{}", "[", '{"default": {"gsm8k": "high"}, "models": {}}'])
+def test_thresholds_that_cannot_be_read_raise_instead_of_giving_a_floor(cache, text) -> None:
+    thresholds = inferencex_root(cache) / EVAL_THRESHOLDS
+    thresholds.unlink() if text is None else thresholds.write_text(text)
+
+    with pytest.raises(GoldenLookupError):
+        gsm8k_floor(cache, _MODEL)
