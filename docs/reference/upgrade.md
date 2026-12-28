@@ -324,9 +324,9 @@ cache, beside the AgentX harness.
   `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. Install lm-eval yourself where a
   script of yours imports it.
 * The engine's `serving` and `serving-qwen` packs run their GSM8K check under the interpreter `LM_EVAL_PYTHON` names,
-  which a session sets to the staged one. A campaign started by hand that does not set it runs `python3`. A session
-  given an Arbor checkout whose pack runs `lm_eval` from the `PATH` is refused where there is none: use a later Arbor,
-  or install lm-eval on the `PATH`.
+  which a session sets to the staged one for the pack it runs. A campaign started by hand that does not set it runs
+  `python3`. A session given an Arbor checkout whose pack runs `lm_eval` from the `PATH` is refused where there is
+  none: use a later Arbor, or install lm-eval on the `PATH`.
 
 ### Required: Python names removed or moved
 

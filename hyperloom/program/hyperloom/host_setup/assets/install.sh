@@ -11,8 +11,8 @@
 # Stack (in order):
 #   1. inference_optimizer + extras (pulls in claude_agent_sdk via
 #      pyproject `[test]` extra)
-#   2. InferenceSuite offline staging: the InferenceX client, GSM8K task and
-#      AgentX harness at the commit inference_suite.pins pins, in
+#   2. InferenceSuite offline staging: the InferenceX client, GSM8K task,
+#      AgentX harness and lm-eval as inference_suite.pins pins them, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
 #   4. Agent tools: the Claude CLI and the LLM gateway env, from
@@ -101,7 +101,7 @@ Usage: hyperloom/program/hyperloom/host_setup/assets/install.sh [options]
 Installs:
   - inference_optimizer Python package (with claude_agent_sdk via [test])
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
-    harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
+    harness, lm-eval) as they are pinned into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
   - LLM gateway env for the kernel agent.
 
