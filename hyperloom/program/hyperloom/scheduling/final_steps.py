@@ -89,8 +89,8 @@ class StepTime(NamedTuple):
 class FinalWindow:
     """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
     clock, which ``now`` reads. ``test_seconds`` is how long one test of the workload at its primary conc takes,
-    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names the steps that were
-    not started, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
+    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names steps with tests that
+    did not fit, by candidate, with how long each takes, and ``progressed`` is whether a step that ran tests ended and
     was kept: then the next FINAL has less to do. A step an earlier leg had measured on another node is in ``again``
     instead, with how long it takes, and one this node had kept is in ``read_back``: a next leg on a node of its own
     measures both once more. ``unsettled`` is whether the next leg measures the baseline again on this node too, and
@@ -131,6 +131,15 @@ class FinalWindow:
 
         self._started.pop((label, step), None)
 
+    def continues(self, label: str, step: str, remaining: StepTime, on_resume: StepTime) -> bool:
+        """Admit more tests for a step whose initial tests ended. If deferred, price the entire step for the next leg."""
+
+        self.ended(label, step)
+        if self.starts(label, step, remaining):
+            return True
+        self.left[label][step] = on_resume
+        return False
+
     @property
     def running(self) -> bool:
         """Whether a step that was started has not ended."""
@@ -169,8 +178,8 @@ class FinalWindow:
 
 
 class FinalUnfinished(Exception):
-    """FINAL did not finish its validation: ``left`` names, by candidate, the steps that would have ended past its
-    window and were not started. What ended is kept, and the FINAL that carries on runs what is left."""
+    """FINAL could not fit every test in its window. ``left`` names the incomplete steps by candidate; completed
+    steps are kept for the FINAL that carries on."""
 
     def __init__(self, left: Mapping[str, Iterable[str]]) -> None:
         steps = "; ".join(f"{label}: {', '.join(names)}" for label, names in left.items())

@@ -989,7 +989,11 @@ esac
   ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
   reads the integration head without that merge. FINAL starts no step of its validation that would end later than that
   moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one
-  for each of its concurrencies, the regression set one for every run it has still to make. The steps share the
+  for each of its concurrencies, the regression set one for every run it has still to make. An AgentX reproduction
+  that needs a third test checks the window again before starting it. If it does not fit, FINAL leaves the
+  reproduction unfinished. When resumed on the same node against the same record, it budgets three tests before
+  restarting that reproduction. A leg that only ran FINAL and kept no completed step requires a manual
+  `run --resume` with a longer window. The steps share the
   toolbox's queue, so a step starts only when it and every step started before it would have ended by then, on as many
   tests at once as the toolbox runs. With steps left FINAL has chosen nothing, records which are left, and the session
   is handed over; a step that overruns its price is cut at that moment. CLOSE runs inside the grace, and the process

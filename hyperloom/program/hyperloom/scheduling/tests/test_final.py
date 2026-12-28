@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from hyperloom.common.perf_metric import (
 
 from hyperloom.contracts.measurement import (
     FailureClass,
+    JitCacheState,
     Purpose,
     RoundValue,
     TestKind,
@@ -61,7 +62,7 @@ from hyperloom.scheduling.final import (
     sweep_curve,
 )
 from hyperloom.scheduling.final_nodes import Anchor
-from hyperloom.scheduling.final_steps import FinalRecords
+from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
 from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
@@ -710,7 +711,7 @@ INACCURATE = {GRADED_ERROR_RATE: 12.0}
         ((P90_LOW, UNSERVED), False, ("p90_regressed", "extra_failed_requests")),
         ((P90_LOW, P90_HELD, UNSERVED), False, ("extra_failed_requests",)),
         ((P90_LOW, INACCURATE), False, ("p90_regressed",)),
-        ((P90_LOW, P90_HELD, INACCURATE), False, ("p90_regressed",)),
+        ((P90_LOW, P90_HELD, INACCURATE), False, ()),
     ],
     ids=[
         "two-of-three-hold",
@@ -734,7 +735,12 @@ async def test_a_guard_one_of_two_cold_starts_broke_is_settled_by_a_third(
     choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False))
 
     [check] = choice.checks
-    assert (check.reproduced, check.refused_by) == (reproduced, refused_by)
+    if len(starts) == 3 and starts[-1] == INACCURATE:
+        assert check.reproduced and not check.accuracy_passed
+        assert "accuracy failed" in choice.reason
+    else:
+        assert check.reproduced is reproduced
+    assert check.refused_by == refused_by
     assert (choice.chosen is not None) is reproduced
     assert len(rule.seen) == len(starts)
 
@@ -753,6 +759,108 @@ async def test_a_final_begun_again_reads_the_third_cold_start_it_asked_for(tmp_p
     assert judgement.request_ids == tuple(rule.seen) and len(rule.seen) == 3
     assert judgement.recorded_value[GRADED_INTVTY] == pytest.approx((90.0 + 97.0 + 97.0) / 3)
     assert judgement.gain_pct == pytest.approx(3.0)
+
+
+async def test_a_final_leg_defers_the_third_cold_start_if_it_cannot_finish(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    selector = bench.selector(replace(WORKLOAD, inferencex=None))
+    candidates = bench.candidates(both=False)
+    seconds = 100.0
+
+    def clock() -> float:
+        return START + min(len(rule.seen), 2) * seconds
+
+    short = FinalWindow(START + 2 * seconds, clock, seconds)
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await selector.select(candidates, short)
+
+    assert unfinished.value.left == {"integration": (REPRODUCTION,)}
+    assert len(rule.seen) == 2
+    assert short.left["integration"][REPRODUCTION] == (3 * seconds, 3 * seconds)
+    rule.seen.clear()
+    selector = bench.selector(replace(WORKLOAD, inferencex=None))
+    retry = FinalWindow(START + 2 * seconds, clock, seconds)
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await selector.select(candidates, retry)
+    assert unfinished.value.left == {"integration": (REPRODUCTION,)}
+    assert not rule.seen
+
+    bench.regression.pooled = 9
+    long = FinalWindow(START + 3 * seconds, clock, seconds)
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await selector.select(candidates, long)
+    assert unfinished.value.left == {"integration": (REGRESSION,)}
+    assert len(rule.seen) == 3
+
+    bench.regression.pooled = 0
+    resumed = FinalWindow(START + 3 * seconds, clock, seconds)
+    assert (await selector.select(candidates, resumed)).chosen == candidates.integration
+    assert (3 * seconds, 3 * seconds) in resumed.read_back
+    assert len(rule.seen) == 3
+
+
+async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path, monkeypatch) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+
+    def result(request_id: str, state: str) -> TestResult:
+        return TestResult(request_id, Validity.SUCCEEDED, jit_cache=(JitCacheState("aiter_jit", state),))
+
+    async def results(request_ids: Sequence[str]) -> list[TestResult]:
+        if request_ids and all(request_id in rule.seen for request_id in request_ids):
+            return [
+                result(request_id, "miss" if rule.seen.index(request_id) == 2 else "hit") for request_id in request_ids
+            ]
+        return [result("parent-hit", "hit"), result("parent-miss", "miss")]
+
+    monkeypatch.setattr(bench.gate, "_results", results)
+    selector = bench.selector(replace(WORKLOAD, inferencex=None))
+    choice = await selector.select(bench.candidates(both=False))
+
+    [check] = choice.checks
+    assert choice.chosen is not None and len(rule.seen) == 3
+    assert check.cache_states_differ == ()
+
+
+async def test_cancelling_final_with_a_third_cold_start_pending_withdraws_it(tmp_path: Path, monkeypatch) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    original = bench.toolbox.submit_test
+    pending = asyncio.Event()
+    third_id = ""
+
+    async def hold_third(request: TestRequest) -> str:
+        nonlocal third_id
+        if request.purpose is Purpose.CONFIRM and len(rule.seen) == 2:
+            bench.toolbox.executor.gate.clear()
+            third_id = await original(request)
+            pending.set()
+            return third_id
+        return await original(request)
+
+    monkeypatch.setattr(bench.toolbox, "submit_test", hold_third)
+    selector = bench.selector(replace(WORKLOAD, inferencex=None))
+    task = asyncio.create_task(selector.select(bench.candidates(both=False)))
+    try:
+        await asyncio.wait_for(pending.wait(), timeout=10)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert third_id in bench.toolbox.withdrawn
+    monkeypatch.setattr(bench.toolbox, "submit_test", original)
+    bench.toolbox.executor.gate.set()
+    (first_id,) = bench.final_tests()
+    judgement = await bench.gate.compare_by_majority(first_id, frozenset({"p90_regressed"}))
+    assert judgement is not None
+    assert len(judgement.request_ids) == 3 and third_id not in judgement.request_ids
+    assert judgement.refused_by == ()
 
 
 class ColdCacheGate(GateService):

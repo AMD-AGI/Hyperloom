@@ -13,13 +13,16 @@ a judgement leads to is the caller's.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.judgement import Judgement
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
+
+
+TIEBREAK_TESTS = 3
 
 
 class NotMeasured(Exception):
@@ -59,13 +62,15 @@ class SessionGate(Protocol):
     async def compare(self, request_id: str) -> Judgement:
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
-    async def compare_by_majority(self, request_id: str, guards: frozenset[str]) -> Judgement:
+    async def compare_by_majority(
+        self, request_id: str, guards: frozenset[str], *, start_tiebreak: Callable[[], bool] | None = None
+    ) -> Judgement | None:
         """:meth:`compare`, with a refusal of ``guards`` that only one of its two tests showed settled by a third.
 
         ``guards`` are speed gates of the rule. Two tests of three that broke none of them clear the judgement of
         them all; otherwise it keeps every one a test broke. Its values are then the means of the three. A refusal
         that is no speed gate, and a failed accuracy, are not outvoted: no third is asked for after one, and one the
-        third shows stands."""
+        third shows stands. Return ``None`` without settling the vote if ``start_tiebreak`` denies another test."""
 
     async def remeasure(self, request_id: str) -> RecordedValue:
         """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.
@@ -156,4 +161,5 @@ __all__ = [
     "ResultUnverified",
     "ResultVerifier",
     "SessionGate",
+    "TIEBREAK_TESTS",
 ]

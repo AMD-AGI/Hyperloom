@@ -9,7 +9,8 @@ it asked for before instead of paying for another.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+import asyncio
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from statistics import fmean
@@ -75,7 +76,9 @@ class GateService:
                 judgement = await self._rule.retest(judgement, retest, parent, root)
         return await self._flagged(judgement, recorded)
 
-    async def compare_by_majority(self, request_id: str, guards: frozenset[str]) -> Judgement:
+    async def compare_by_majority(
+        self, request_id: str, guards: frozenset[str], *, start_tiebreak: Callable[[], bool] | None = None
+    ) -> Judgement | None:
         judgement = await self.compare(request_id)
         refused_by = frozenset(judgement.refused_by)
         settled = not refused_by & guards or not refused_by <= self._rule.speed_gates
@@ -88,7 +91,14 @@ class GateService:
             alone = [await self._rule.first(test, recorded.values, root) for test in tests]
         if all(guards.intersection(one.refused_by) for one in alone):
             return judgement
-        third = await self._measured(await self._retest_of(tests[-1]))
+        if start_tiebreak is not None and not start_tiebreak():
+            return None
+        third_id = await self._retest_of(tests[-1], skip_withdrawn=True)
+        try:
+            third = await self._measured(third_id)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._toolbox.cancel(third_id))
+            raise
         with _judgeable():
             alone.append(await self._rule.first(third, recorded.values, root))
         return await self._flagged(_majority(judgement, alone, guards), recorded)
@@ -143,12 +153,14 @@ class GateService:
     async def root_gates(self) -> frozenset[str]:
         return self._rule.root_gates
 
-    async def _retest_of(self, first: TestRecord) -> str:
+    async def _retest_of(self, first: TestRecord, *, skip_withdrawn: bool = False) -> str:
         snapshot = await self._blackboard.snapshot()
         asked = [
             record
             for record in snapshot.records
-            if record.request.retest_of == first.request_id and repeats(record, first, self._rule)
+            if record.request.retest_of == first.request_id
+            and repeats(record, first, self._rule)
+            and (not skip_withdrawn or record.withdrawn_at is None)
         ]
         if asked:
             return max(asked, key=lambda record: record.requested_at).request_id
@@ -177,10 +189,9 @@ def _judgeable() -> Iterator[None]:
 
 def _majority(judgement: Judgement, alone: Sequence[Judgement], guards: frozenset[str]) -> Judgement:
     """``judgement`` over the tests judged ``alone``: their means, and what refused any of them, less ``guards`` when
-    most of them broke none and every one kept its accuracy."""
+    most of them broke none."""
     broke = sum(bool(guards.intersection(one.refused_by)) for one in alone)
-    accurate = all(one.accuracy is not AccuracyVerdict.FAILED for one in alone)
-    cleared = guards if accurate and 2 * broke < len(alone) else frozenset()
+    cleared = guards if 2 * broke < len(alone) else frozenset()
     seen = dict.fromkeys(reason for one in alone for reason in one.refused_by)
     shared = set.intersection(*(set(one.recorded_value) for one in alone))
     return replace(
@@ -188,8 +199,9 @@ def _majority(judgement: Judgement, alone: Sequence[Judgement], guards: frozense
         gain_pct=fmean(one.gain_pct for one in alone),
         request_ids=tuple(request_id for one in alone for request_id in one.request_ids),
         recorded_value={key: fmean(one.recorded_value[key] for one in alone) for key in sorted(shared)},
-        accuracy=AccuracyVerdict.measured(accurate),
+        accuracy=AccuracyVerdict.measured(all(one.accuracy is AccuracyVerdict.PASSED for one in alone)),
         refused_by=tuple(reason for reason in seen if reason not in cleared),
+        cache_states_differ=(),
     )
 
 
