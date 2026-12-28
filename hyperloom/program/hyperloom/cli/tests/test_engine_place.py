@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,28 @@ def test_the_variable_is_asked_before_the_engine_a_wheel_carries(
 
     monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(tmp_path / "nothing-here"))
     with pytest.raises(engine_location.EngineNotFound, match="is not the engine's checkout"):
+        engine_location.engine_root()
+
+
+@pytest.mark.parametrize("where", ["a clone", "an install"])
+@pytest.mark.parametrize("missing", engine_location.ENGINE_MARKERS)
+def test_a_folder_at_the_engine_s_path_that_lacks_one_of_its_files_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, missing: str
+) -> None:
+    """A wheel cut short, or a clone whose folder was emptied, holds no engine: the refusal names the folder, and
+    the session is not started from a folder a model would have to onboard."""
+    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
+    top = tmp_path / "top"
+    if where == "a clone":
+        _a_clone(top, "hyperloom/program", monkeypatch)
+    else:
+        _an_install(top, monkeypatch)
+    held = _write(top / "hyperloom" / "campaign", CHECKOUT_FILES)
+    assert engine_location.engine_root() == held
+
+    (held / missing).unlink()
+
+    with pytest.raises(engine_location.EngineNotFound, match=re.escape(f"{held} holds none")):
         engine_location.engine_root()
 
 

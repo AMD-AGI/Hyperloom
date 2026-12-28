@@ -4,8 +4,9 @@
 """Where the engine is: the folder an engine branch of a session is started from.
 
 The engine is a directory that has every one of :data:`ENGINE_MARKERS`. It is the one ``$HYPERLOOM_ENGINE_ROOT``
-names; else the folder ``hyperloom/campaign`` of a clone of Hyperloom, when there is an engine in it; else the folder
-of that path below the one the packages are installed in, where a wheel puts the engine it carries.
+names. With the variable unset one place is asked: the folder ``hyperloom/campaign`` of the clone of Hyperloom this
+package is in, or, for a package in no clone, of the folder the packages are installed in, where a wheel puts the
+engine it carries.
 """
 
 from __future__ import annotations

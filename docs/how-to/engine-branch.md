@@ -24,7 +24,7 @@ engine works it, also with one engine branch; an unattended session takes `--no-
 ## Asking for the engine
 
 - **The word `engine`** after `--autonomous-agent` asks for the engine: the checkout `HYPERLOOM_ENGINE_ROOT` names,
-  else the folder `hyperloom/campaign` of the clone the session is started from, when there is an engine in it. An
+  else the folder `hyperloom/campaign` of the clone Hyperloom itself runs from, when there is an engine in it. An
   installed wheel carries the engine, in the folder of that path where its packages are installed, so after a
   `pip install` there is nothing to clone and no variable to set. A folder named `engine` in the working directory
   is given as `./engine`.
