@@ -190,6 +190,8 @@ head with the highest recorded value. Each is validated as a session measurement
 a cold-start reproduction at the workload's concurrency, held to the accuracy
 gate and compared with the commit's own record; for InferenceX, one sweep test
 over the concurrencies around it; and every case of the session's regression set.
+An AgentX reproduction whose first test broke a speed guard and whose retest kept
+them all is tested a third time, and two tests of the three decide.
 The candidate that carries the fewest of the root's defects and measures best at
 the operating point is chosen, unless its sweep points fall more than 5% below the
 other's at the same concurrency. A FINAL that chooses nothing names each

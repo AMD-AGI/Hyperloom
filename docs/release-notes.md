@@ -421,6 +421,10 @@ it.
   `cryptography` is not one: it comes with the `llm` extra, which `install.sh`, the installer the `hyperloom-run` skill
   runs before each launch, installs with the interpreter that runs the session. See
   [Upgrade](reference/upgrade.md#recommended-pyyaml-and-packaging-are-base-dependencies).
+- **FINAL no longer refuses an AgentX candidate for a speed guard only one of its two cold starts broke.** The first
+  test's refusal, such as `p90_regressed`, stood after a retest that kept every guard, so a session could end with
+  nothing chosen. FINAL now runs a third test and goes by two of the three. Failed requests, a broken power budget and
+  a failed accuracy gate still refuse the candidate on any one test.
 
 ## Hyperloom 1.3.0 release
 

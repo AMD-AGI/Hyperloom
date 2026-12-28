@@ -59,6 +59,14 @@ class SessionGate(Protocol):
     async def compare(self, request_id: str) -> Judgement:
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
+    async def compare_by_majority(self, request_id: str, guards: frozenset[str]) -> Judgement:
+        """:meth:`compare`, with a refusal of ``guards`` that only one of its two tests showed settled by a third.
+
+        ``guards`` are speed gates of the rule. Two tests of three that broke none of them clear the judgement of
+        them all; otherwise it keeps every one a test broke. Its values are then the means of the three. A refusal
+        that is no speed gate, and a failed accuracy, are not outvoted: no third is asked for after one, and one the
+        third shows stands."""
+
     async def remeasure(self, request_id: str) -> RecordedValue:
         """Take the test, one of a commit as it stands, as that commit's recorded value from here on, and return it.
 

@@ -6,13 +6,24 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
 
 from hyperloom.common.gain_math import gain_pct
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50, LATENCY_BUDGET_EXCEEDED
+from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
+    GRADED_DURATION,
+    GRADED_ERROR_RATE,
+    GRADED_INTVTY,
+    GRADED_INTVTY_P50,
+    GRADED_REQUESTS_TOTAL,
+    GRADED_UNSERVED_REQUESTS,
+    LATENCY_BUDGET_EXCEEDED,
+    TOTAL_TOKEN_THROUGHPUT,
+)
 
 from hyperloom.contracts.measurement import (
     FailureClass,
@@ -27,7 +38,7 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.records import BaselineRecord, BranchProgress, LineageEvent
+from hyperloom.contracts.blackboard.records import BaselineRecord, BranchProgress, LineageEvent, TestRecord
 from hyperloom.contracts.blackboard.vocab import LineageKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.repo.git_repo import GitExperimentRepo
@@ -643,6 +654,105 @@ async def test_a_cold_start_over_the_latency_budget_is_not_reproduced_even_on_th
     assert not check.reproduced and check.accuracy_passed and check.refused_by == (LATENCY_BUDGET_EXCEEDED,)
     assert check.waived == ((GAIN_BELOW_THRESHOLD,) if root else ())
     assert choice.chosen is None
+
+
+#: What the AgentX cold starts of :class:`ColdStartRule` are judged against, as the commit's record.
+AGENTX_RECORD = {
+    GRADED_INTVTY_P50: 100.0,
+    GRADED_INTVTY: 100.0,
+    TOTAL_TOKEN_THROUGHPUT: 5000.0,
+    DECODE_SPEED_P50: 100.0,
+    GRADED_DURATION: 1800.0,
+    GRADED_ERROR_RATE: 0.0,
+    GRADED_UNSERVED_REQUESTS: 0.0,
+    GRADED_REQUESTS_TOTAL: 500.0,
+}
+
+
+@dataclass(frozen=True)
+class ColdStartRule(AgentXRule):
+    """The AgentX rule on cold starts that gain 3% on P50 interactivity and differ from the record by what ``starts``
+    gives, one entry per test in the order the gate reads them; the comparison is the real one. The bench's toolbox
+    accepts every test of an InferenceX campaign with its eval round, which ``accuracy_round`` says here too."""
+
+    accuracy_round = True
+    starts: tuple[dict[str, float], ...] = ()
+    seen: list[str] = field(default_factory=list)
+
+    async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
+        return await super().first(record, AGENTX_RECORD, {})
+
+    async def retest(
+        self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
+    ) -> Judgement:
+        return await super().retest(first, record, AGENTX_RECORD, {})
+
+    def _reading(self, record: TestRecord) -> dict[str, float]:
+        if record.request_id not in self.seen:
+            self.seen.append(record.request_id)
+        return {**AGENTX_RECORD, GRADED_INTVTY_P50: 103.0, **self.starts[self.seen.index(record.request_id)]}
+
+
+P90_LOW, P90_HELD = {GRADED_INTVTY: 90.0}, {GRADED_INTVTY: 97.0}
+TOTAL_LOW = {TOTAL_TOKEN_THROUGHPUT: 4500.0}
+UNSERVED = {GRADED_ERROR_RATE: 2.0, GRADED_UNSERVED_REQUESTS: 10.0}
+INACCURATE = {GRADED_ERROR_RATE: 12.0}
+
+
+@pytest.mark.parametrize(
+    ("starts", "reproduced", "refused_by"),
+    [
+        ((P90_LOW, P90_HELD, P90_HELD), True, ()),
+        ((P90_LOW, P90_HELD, P90_LOW), False, ("p90_regressed",)),
+        ((P90_LOW, P90_HELD, TOTAL_LOW), False, ("p90_regressed", "total_regressed")),
+        ((P90_LOW, P90_LOW), False, ("p90_regressed",)),
+        ((P90_HELD,), True, ()),
+        ((P90_LOW, UNSERVED), False, ("p90_regressed", "extra_failed_requests")),
+        ((P90_LOW, P90_HELD, UNSERVED), False, ("extra_failed_requests",)),
+        ((P90_LOW, INACCURATE), False, ("p90_regressed",)),
+        ((P90_LOW, P90_HELD, INACCURATE), False, ("p90_regressed",)),
+    ],
+    ids=[
+        "two-of-three-hold",
+        "two-of-three-break",
+        "two-of-three-break-another",
+        "both-break",
+        "first-holds",
+        "retest-fails-requests",
+        "third-fails-requests",
+        "retest-inaccurate",
+        "third-inaccurate",
+    ],
+)
+async def test_a_guard_one_of_two_cold_starts_broke_is_settled_by_a_third(
+    tmp_path: Path, starts: tuple[dict[str, float], ...], reproduced: bool, refused_by: tuple[str, ...]
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=starts)
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+
+    choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False))
+
+    [check] = choice.checks
+    assert (check.reproduced, check.refused_by) == (reproduced, refused_by)
+    assert (choice.chosen is not None) is reproduced
+    assert len(rule.seen) == len(starts)
+
+
+async def test_a_final_begun_again_reads_the_third_cold_start_it_asked_for(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, starts=(P90_LOW, P90_HELD, P90_HELD))
+    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    guards = frozenset({"p90_regressed"})
+    request = integration_test_request(TestKind.TEST, Purpose.FINAL, bench.commits["i1"])
+    first = await bench.tests.submit(request)
+
+    judgement = await bench.gate.compare_by_majority(first, guards)
+
+    assert await bench.gate.compare_by_majority(first, guards) == judgement
+    assert judgement.request_ids == tuple(rule.seen) and len(rule.seen) == 3
+    assert judgement.recorded_value[GRADED_INTVTY] == pytest.approx((90.0 + 97.0 + 97.0) / 3)
+    assert judgement.gain_pct == pytest.approx(3.0)
 
 
 class ColdCacheGate(GateService):

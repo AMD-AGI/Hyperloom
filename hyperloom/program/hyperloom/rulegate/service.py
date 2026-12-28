@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
+from statistics import fmean
 from typing import Protocol
 
 from hyperloom.contracts.measurement import TestResult, Validity
@@ -72,6 +74,24 @@ class GateService:
             with _judgeable():
                 judgement = await self._rule.retest(judgement, retest, parent, root)
         return await self._flagged(judgement, recorded)
+
+    async def compare_by_majority(self, request_id: str, guards: frozenset[str]) -> Judgement:
+        judgement = await self.compare(request_id)
+        refused_by = frozenset(judgement.refused_by)
+        settled = not refused_by & guards or not refused_by <= self._rule.speed_gates
+        if len(judgement.request_ids) < 2 or settled or judgement.accuracy is AccuracyVerdict.FAILED:
+            return judgement
+        tests = [await self._measured(asked) for asked in judgement.request_ids]
+        recorded = await self._blackboard.recorded_value(tests[0].request.parent_commit)
+        root = await root_values(self._blackboard, tests[0])
+        with _judgeable():
+            alone = [await self._rule.first(test, recorded.values, root) for test in tests]
+        if all(guards.intersection(one.refused_by) for one in alone):
+            return judgement
+        third = await self._measured(await self._retest_of(tests[-1]))
+        with _judgeable():
+            alone.append(await self._rule.first(third, recorded.values, root))
+        return await self._flagged(_majority(judgement, alone, guards), recorded)
 
     async def remeasure(self, request_id: str) -> RecordedValue:
         first = await self._measured(request_id)
@@ -153,6 +173,24 @@ def _judgeable() -> Iterator[None]:
         yield
     except (UnreadableResult, BaselineAccuracyError, BaselineOverBudget, BaselinePowerError) as error:
         raise NotMeasured(str(error)) from error
+
+
+def _majority(judgement: Judgement, alone: Sequence[Judgement], guards: frozenset[str]) -> Judgement:
+    """``judgement`` over the tests judged ``alone``: their means, and what refused any of them, less ``guards`` when
+    most of them broke none and every one kept its accuracy."""
+    broke = sum(bool(guards.intersection(one.refused_by)) for one in alone)
+    accurate = all(one.accuracy is not AccuracyVerdict.FAILED for one in alone)
+    cleared = guards if accurate and 2 * broke < len(alone) else frozenset()
+    seen = dict.fromkeys(reason for one in alone for reason in one.refused_by)
+    shared = set.intersection(*(set(one.recorded_value) for one in alone))
+    return replace(
+        judgement,
+        gain_pct=fmean(one.gain_pct for one in alone),
+        request_ids=tuple(request_id for one in alone for request_id in one.request_ids),
+        recorded_value={key: fmean(one.recorded_value[key] for one in alone) for key in sorted(shared)},
+        accuracy=AccuracyVerdict.measured(accurate),
+        refused_by=tuple(reason for reason in seen if reason not in cleared),
+    )
 
 
 def _succeeded(record: TestRecord) -> bool:

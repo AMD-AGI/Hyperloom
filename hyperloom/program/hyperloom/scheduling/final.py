@@ -110,7 +110,7 @@ from hyperloom.scheduling.final_steps import (
     StepTime,
     session_state,
 )
-from hyperloom.scheduling.integrator import defects_beyond_gain
+from hyperloom.scheduling.integrator import GAIN_ONLY_REFUSALS, defects_beyond_gain
 from hyperloom.session.layout import SessionLayout
 from hyperloom.sandbox.node import node_name
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request, together
@@ -626,6 +626,14 @@ class FinalSelector:
         node = None if measured_on is None else measured_on.node
         return cls(checks, settings.workload, FinalRecords(layout.final, node))
 
+    async def _guards(self, candidate: FinalCandidate, elsewhere: bool) -> frozenset[str]:
+        """The rule's speed gates ``candidate``'s cold start is held to, the missing gain aside; none for the root."""
+
+        if candidate.root:
+            return frozenset()
+        held = await (self._gate.root_gates() if elsewhere else self._gate.speed_gates())
+        return held - GAIN_ONLY_REFUSALS
+
     async def _judge_reproduction(self, candidate: FinalCandidate, elsewhere: bool, request_id: str) -> _Reproduction:
         """Judge ``candidate``'s cold start.
 
@@ -640,9 +648,12 @@ class FinalSelector:
         A candidate whose value was recorded ``elsewhere``, on another node than this one, is not held to the
         speed gates that compare its cold start with that value: they compare two nodes. The rule's gates against
         the root's baseline (:meth:`~hyperloom.contracts.gate.SessionGate.root_gates`) read this node alone, and
-        hold it as they hold any candidate."""
+        hold it as they hold any candidate.
 
-        judgement = await self._gate.compare(request_id)
+        A guard it is held to that one of its two tests broke and the other kept is settled by a third
+        (:meth:`~hyperloom.contracts.gate.SessionGate.compare_by_majority`)."""
+
+        judgement = await self._gate.compare_by_majority(request_id, await self._guards(candidate, elsewhere))
         accuracy = await self._gate.accuracy_passes(request_id)
         value = judgement.recorded_value[self._metric]
         carried = candidate.carried
