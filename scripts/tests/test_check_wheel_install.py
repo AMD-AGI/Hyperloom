@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -24,10 +26,25 @@ def engine_root():
 """
 _FINDS_NONE = "def engine_root():\n    raise LookupError('the engine is not found: nowhere')\n"
 _STARTS = 'print(\'{"version": "1.0"}\')\n'
+#: A requirement no interpreter has a distribution for.
+_NOBODY_HAS = "no-such-distribution-of-anyone>=1"
 
 
-def _installed(site: Path, lookup: str, engine: str | None = _STARTS) -> Path:
-    """A copy in ``site`` with ``lookup`` for its engine_location, and an engine whose entry point is ``engine``."""
+def _metadata(*requirements: str) -> dict[str, str]:
+    """What a wheel named ``made`` installs beside its packages, declaring ``requirements``."""
+    declared = ["Metadata-Version: 2.1", "Name: made", "Version: 1.0", *(f"Requires-Dist: {r}" for r in requirements)]
+    return {
+        "made-1.0.dist-info/METADATA": "".join(f"{line}\n" for line in declared),
+        "made-1.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: made\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        "made-1.0.dist-info/RECORD": "",
+    }
+
+
+def _installed(site: Path, lookup: str, engine: str | None = _STARTS, *requirements: str) -> Path:
+    """A copy in ``site`` with ``lookup`` for its engine_location, and an engine whose entry point is ``engine``.
+
+    With ``requirements`` the copy has a wheel's metadata, which declares them.
+    """
     files = {
         "hyperloom/__init__.py": "",
         "hyperloom/common/__init__.py": "",
@@ -35,6 +52,8 @@ def _installed(site: Path, lookup: str, engine: str | None = _STARTS) -> Path:
     }
     if engine is not None:
         files |= {"hyperloom/campaign/arbor/__init__.py": "", "hyperloom/campaign/arbor/__main__.py": engine}
+    if requirements:
+        files |= _metadata(*requirements)
     for name, text in files.items():
         (site / name).parent.mkdir(parents=True, exist_ok=True)
         (site / name).write_text(text, encoding="utf-8")
@@ -86,3 +105,56 @@ def test_an_engine_that_does_not_answer_for_itself_fails(
     (site / "hyperloom" / "campaign").mkdir(parents=True, exist_ok=True)
     [error] = check.engine_errors(site, elsewhere)
     assert said in error
+
+
+def test_a_requirement_this_interpreter_lacks_is_said_apart_and_the_engine_is_not_started(
+    tmp_path: Path, elsewhere: Path
+) -> None:
+    """Only what every install requires is asked, by the distribution's name however it is written: a requirement
+    with a marker is for an extra or for another interpreter."""
+    declared = ["pytest>=1", "PyTest", f'{_NOBODY_HAS}; extra == "llm"', f'{_NOBODY_HAS}; python_version < "3"']
+    started = "raise SystemExit('the engine was started')\n"
+    site = _installed(tmp_path / "site", _FINDS, started, *declared, _NOBODY_HAS)
+    with pytest.raises(check.Lacking) as lacking:
+        check.engine_errors(site, elsewhere)
+    assert str(lacking.value) == _NOBODY_HAS
+
+
+def test_a_copy_that_finds_no_engine_is_wrong_whatever_this_interpreter_lacks(tmp_path: Path, elsewhere: Path) -> None:
+    site = _installed(tmp_path / "site", _FINDS_NONE, _STARTS, _NOBODY_HAS)
+    [error] = check.engine_errors(site, elsewhere)
+    assert error.startswith("the installed copy finds no engine")
+
+
+@pytest.mark.parametrize(
+    ("requirements", "code", "said"),
+    [
+        (["pytest"], 0, "OK made-1.0-py3-none-any.whl"),
+        (
+            [_NOBODY_HAS],
+            3,
+            "NOT STARTED made-1.0-py3-none-any.whl: the copy finds the engine it carries. This interpreter lacks "
+            f"what the wheel requires ({_NOBODY_HAS})",
+        ),
+    ],
+    ids=["the interpreter has what the wheel requires", "it lacks a requirement"],
+)
+def test_the_check_ends_with_a_code_of_its_own_for_an_interpreter_that_lacks_a_requirement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    requirements: list[str],
+    code: int,
+    said: str,
+) -> None:
+    """The whole check on a wheel pip installs: a build goes on after code 3 and stops after code 1."""
+    pytest.importorskip("pip")
+    wheel = tmp_path / "made-1.0-py3-none-any.whl"
+    content = _installed(tmp_path / "content", _FINDS, _STARTS, *requirements)
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for path in sorted(path for path in content.rglob("*") if path.is_file()):
+            archive.write(path, path.relative_to(content).as_posix())
+    monkeypatch.setattr(sys, "argv", ["check_wheel_install.py", str(wheel)])
+    assert check.main() == code
+    out = capsys.readouterr()
+    assert said in out.out + out.err

@@ -87,6 +87,14 @@ jobs:
       - name: Check wheel contents
         run: python scripts/check_wheel_contents.py "${{ steps.build.outputs.wheel }}"
 
+      - name: Install what the wheel requires
+        # The next step starts the engine with this interpreter, and the engine imports what the wheel requires
+        # (dependencies in pyproject.toml). pip reads them from the wheel; the wheel itself is then removed, so the
+        # copy the next step asks is the one it installs into an empty folder.
+        run: |
+          pip install "${{ steps.build.outputs.wheel }}"
+          pip uninstall --yes hyperloom-inference_optimizer
+
       - name: Check the installed wheel finds its engine
         # The contents check reads the archive; this installs it into an empty folder and asks the copy, which is
         # what `--autonomous-agent engine` does after a plain `pip install`.

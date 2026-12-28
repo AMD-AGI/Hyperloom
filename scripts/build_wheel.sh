@@ -129,7 +129,15 @@ else
   log "verifying wheel contents"
   "${PYTHON}" "${CHECKER}" "${WHEEL}" || die "wheel contents check failed for ${WHEEL##*/}"
   log "verifying that an installed copy finds its engine"
-  "${PYTHON}" "${INSTALL_CHECKER}" "${WHEEL}" || die "installed wheel check failed for ${WHEEL##*/}"
+  # Exit code 3: the copy found its engine, and ${PYTHON} lacks a requirement of the wheel, so the engine was not
+  # started. That says nothing against the wheel: the check names the requirement and the build goes on.
+  _install_check=0
+  "${PYTHON}" "${INSTALL_CHECKER}" "${WHEEL}" || _install_check=$?
+  case "${_install_check}" in
+    0) ;;
+    3) log "the engine's start was not verified with ${PYTHON}; install what the wheel requires there to verify it" ;;
+    *) die "installed wheel check failed for ${WHEEL##*/}" ;;
+  esac
 fi
 
 # --- Publish (opt-in) ---
