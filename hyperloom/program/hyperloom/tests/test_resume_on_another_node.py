@@ -29,7 +29,7 @@ from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.blackboard.vocab import FAILED_MERGES
-from hyperloom.contracts.measurement import Purpose, TestResult
+from hyperloom.contracts.measurement import JitCacheState, Purpose, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
@@ -293,19 +293,21 @@ async def test_a_resume_on_another_node_measures_its_baseline_there_before_it_ex
 
 
 def _slow_on(
-    stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS, headless: bool = False
+    stage: Stage, node: str, final_seconds: float = ONE_TEST_SECONDS, headless: bool = False, cold: bool = False
 ) -> type[LeasingToolbox]:
     """The stage's toolbox on ``node``, each of whose tests takes :data:`ONE_TEST_SECONDS` of the session's clock, and
-    one of FINAL ``final_seconds``; ``headless`` is :func:`_on`'s."""
+    one of FINAL ``final_seconds``; ``headless`` is :func:`_on`'s. On a ``cold`` one the first test finds the
+    compiled-code cache empty and every later one finds it filled."""
 
     class SlowOnNode(_on(node, headless=headless)):  # type: ignore[misc]
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
             super().__init__(*args, log=log, **kwargs)
-            measure = self.executor.run
+            measure, states = self.executor.run, iter(("miss",) if cold else ())
 
             async def run(job: Any) -> Any:
                 await stage.time.sleep(final_seconds if job.request.purpose is Purpose.FINAL else ONE_TEST_SECONDS)
-                return await measure(job)
+                met = (JitCacheState("aiter_jit", next(states, "hit")),)
+                return replace(await measure(job), jit_cache=met)
 
             self.executor.run = run  # type: ignore[method-assign]
 
@@ -375,7 +377,7 @@ async def test_a_leg_on_another_node_too_short_for_the_baseline_starts_none_of_i
     short, outcome = await _leg_on(stage, OTHER, 900.0)
 
     assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.LEG_TIME_EXHAUSTED, 1), "not 75 for ever"
-    assert "measuring it on this one takes about 20 minutes: a leg needs" in outcome.error
+    assert "measuring it on this one takes about 40 minutes: a leg needs" in outcome.error
     assert _baseline_tests(stage, short) == [] and _record(stage)["node"] == FIRST, "the baseline is as it was"
 
     back, _handed_over = await _leg_on(short, FIRST, 900.0)
@@ -392,7 +394,7 @@ async def test_a_leg_that_ends_no_test_but_the_baseline_s_is_not_handed_over_and
     stage.settings, stage.toolbox_type = replace(SETTINGS, max_hours=12.0), _on(FIRST)
     stage.steps = _signalling(stage)
     assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
-    seconds = 2.5 * ONE_TEST_SECONDS + SessionBudget.from_hours(12.0, START).close_grace_seconds
+    seconds = 4.5 * ONE_TEST_SECONDS + SessionBudget.from_hours(12.0, START).close_grace_seconds
 
     moved, outcome = await _leg_on(stage, OTHER, seconds)
 
@@ -407,10 +409,10 @@ async def test_a_leg_that_ends_no_test_but_the_baseline_s_is_not_handed_over_and
 
     assert (outcome.error, outcome.exit_code) == ("", 75) and _baseline_tests(moved, settled) == []
 
-    longer, outcome = await _leg_on(settled, FIRST, (int(said[1]) + 5) * 60.0, tests=True)
+    longer, outcome = await _leg_on(settled, FIRST, (int(said[1]) + 5) * 60.0, tests=True, cold=True)
 
     assert (outcome.error, outcome.exit_code) == ("", 75), "it measured the baseline, and a test of EXPLORE ended"
-    assert len(_baseline_tests(settled, longer)) == BASELINE_TESTS
+    assert len(_baseline_tests(settled, longer)) == BASELINE_TESTS + 1, "as many root tests as a baseline takes"
 
 
 async def test_a_leg_of_final_alone_that_the_baseline_leaves_no_step_says_what_keeps_the_baseline(
@@ -514,7 +516,7 @@ async def test_a_leg_of_final_alone_whose_head_could_not_be_measured_ends_by_wha
     stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
     assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
     grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
-    seconds = 4.2 * ONE_TEST_SECONDS + grace
+    seconds = 6.2 * ONE_TEST_SECONDS + grace
 
     stuck, outcome = await _leg_on(stage, OTHER, seconds, final_seconds=FINAL_TEST_SECONDS, headless=True)
 
@@ -535,19 +537,19 @@ async def test_legs_of_final_alone_on_one_node_whose_head_test_always_fails_do_n
     stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
     assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
     grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
-    seconds = 4.2 * ONE_TEST_SECONDS + grace
+    seconds = 6.2 * ONE_TEST_SECONDS + grace
 
-    first, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
+    first, outcome = await _leg_on(stage, OTHER, seconds, headless=True, cold=True)
     assert (outcome.error, outcome.exit_code) == ("", 75)
 
-    second, outcome = await _leg_on(first, OTHER, seconds, reads=_reading(CURVES, 1.001), headless=True)
+    second, outcome = await _leg_on(first, OTHER, seconds, reads=_reading(CURVES, 1.001), headless=True, cold=True)
 
     assert outcome.exit_code == 1 and "another node" not in outcome.error
     said = re.search(r"the integration head gave no value.* so a leg needs (\d+) minutes", outcome.error)
     assert said is not None, outcome.error
 
     needed = int(said[1]) * 60.0
-    _, outcome = await _leg_on(second, OTHER, needed, reads=_reading(CURVES, 1.002), headless=True)
+    _, outcome = await _leg_on(second, OTHER, needed, reads=_reading(CURVES, 1.002), headless=True, cold=True)
 
     assert (outcome.error, outcome.exit_code) == ("", 0) and outcome.final is not None
 

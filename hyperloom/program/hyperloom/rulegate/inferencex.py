@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from hyperloom.common.gain_math import finite_score
@@ -31,7 +31,7 @@ MIN_BASELINES = 2
 # branch could clear.
 OUTLIER_MIN_PCT = 5.0
 OUTLIER_MULTIPLE = 4.0
-# PRELUDE measures the root this many times, so one failed measurement still leaves the bar its two.
+# The root is measured this many times, so one failed measurement still leaves the bar its two.
 BASELINE_TESTS = 3
 
 GAIN_BELOW_THRESHOLD = "gain_below_threshold"
@@ -52,7 +52,8 @@ def _checked(value: float) -> float:
     return value
 
 
-def _spread_pct(values: tuple[float, ...]) -> float:
+def relative_spread_pct(values: Sequence[float]) -> float:
+    """The relative standard deviation of ``values``, in percent."""
     return statistics.stdev(values) / statistics.fmean(values) * 100.0
 
 
@@ -84,12 +85,12 @@ class DispersionThreshold:
         far = max(range(len(self.baselines)), key=lambda index: abs(self.baselines[index] - median))
         rest = self.baselines[:far] + self.baselines[far + 1 :]
         off_pct = abs(self.baselines[far] - median) / median * 100.0
-        return rest if off_pct >= max(OUTLIER_MIN_PCT, OUTLIER_MULTIPLE * _spread_pct(rest)) else self.baselines
+        return rest if off_pct >= max(OUTLIER_MIN_PCT, OUTLIER_MULTIPLE * relative_spread_pct(rest)) else self.baselines
 
     @property
     def spread_pct(self) -> float:
         """The relative standard deviation of one measurement, in percent, over :attr:`kept`."""
-        return _spread_pct(self.kept)
+        return relative_spread_pct(self.kept)
 
     @property
     def threshold_pct(self) -> float:

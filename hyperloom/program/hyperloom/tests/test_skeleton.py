@@ -835,15 +835,16 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
-    [root_test] = [key for key, request in stage.toolbox.requests.items() if request.purpose is Purpose.BASELINE]
+    root_tests = [key for key, request in stage.toolbox.requests.items() if request.purpose is Purpose.BASELINE]
+    assert len(root_tests) == 2
     assert isinstance(stage.toolbox, LeasingToolbox) and stage.toolbox.leased == []
     baseline = await stage.handle(Role.OBSERVER).baseline()
     assert (baseline.request_ids, baseline.values[GRADED_INTVTY_P50]) == (
-        (root_test,),
+        tuple(root_tests),
         DEFAULT_BASELINE[GRADED_INTVTY_P50],
     )
     [established] = [row for row in _decisions(stage) if row["reason"] == "baseline established"]
-    assert established["detail"]["request_ids"] == [root_test]
+    assert established["detail"]["request_ids"] == root_tests
     observer = stage.handle(Role.OBSERVER)
     profile = await observer.session_profile()
     assert (profile.isl, profile.osl, dict(profile.roofline_ceiling)) == (None, None, {})
@@ -1118,7 +1119,7 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     outcome = await stage.run()
 
     assert outcome.stop_reason is SessionStopReason.PRELUDE_FAILED and outcome.exit_code == 1
-    assert "the baseline anchors nothing: 0 of 3 root tests measured" in outcome.error
+    assert "the baseline anchors nothing: 0 of 2 root tests measured" in outcome.error
     assert outcome.final is None and outcome.close is not None and outcome.close.stop.clean
     assert stage.judge.calls == []
     assert {request.purpose for request in stage.toolbox.requests.values()} <= {Purpose.BASELINE, Purpose.PROFILE}

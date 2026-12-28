@@ -17,8 +17,8 @@ import pytest
 
 from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
-from hyperloom.common.perf_metric import GRADED_OUTPUT
-from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
+from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT
+from hyperloom.contracts.measurement import JitCacheState, Purpose, TestKind, TestResult
 from hyperloom.roofline.roofline_ceiling import DecodeShape, decode_ceiling_tok_per_sec
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
@@ -409,7 +409,7 @@ class _BaselineAfterProfile:
         return await self._gate.establish_baseline(root_commit, request_ids)
 
 
-async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_no_sequence_lengths(
+async def test_an_agentx_prelude_anchors_its_baseline_on_two_root_tests_and_has_no_sequence_lengths(
     tmp_path: Path,
 ) -> None:
     layout = _layout(tmp_path)
@@ -418,9 +418,10 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
 
     result = await _run(_prelude(layout, peers), AGENTX)
 
-    [root_test], [profile] = _by_purpose(peers.toolbox, Purpose.BASELINE), _by_purpose(peers.toolbox, Purpose.PROFILE)
+    root_tests, [profile] = _by_purpose(peers.toolbox, Purpose.BASELINE), _by_purpose(peers.toolbox, Purpose.PROFILE)
     baseline = await _blackboard(layout).baseline()
-    assert (baseline.root_commit, baseline.request_ids) == (result.root_commit, (root_test,))
+    assert (baseline.root_commit, baseline.request_ids) == (result.root_commit, tuple(root_tests))
+    assert len(root_tests) == 2
     assert result.longest_root_test == FakeToolboxConfig().attempt_seconds
     assert peers.toolbox.analysed == [profile]
     # Its point names no prompt and output length, which the analysis takes from the baseline: it waited for it.
@@ -428,7 +429,7 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
     [profiled] = [entry["detail"] for entry in _logged(layout) if entry["kind"] == "profile"]
     assert profiled["after_baseline"] is True
     [established] = [entry for entry in _logged(layout) if entry["reason"] == "baseline established"]
-    assert established["detail"]["request_ids"] == [root_test]
+    assert established["detail"]["request_ids"] == root_tests
     profile_record = await _blackboard(layout).session_profile()
     assert profile_record == result.profile
     assert (profile_record.isl, profile_record.osl, dict(profile_record.roofline_ceiling)) == (None, None, {})
@@ -882,7 +883,7 @@ async def test_baseline_tests_that_fail_to_measure_fail_prelude(tmp_path: Path) 
     peers = _peers(layout)
     peers.toolbox.script(lambda request: request.purpose is Purpose.BASELINE, [Fate.MEASUREMENT])
 
-    with pytest.raises(PreludeFailed, match="the baseline anchors nothing: 0 of 3 root tests measured"):
+    with pytest.raises(PreludeFailed, match="the baseline anchors nothing: 0 of 2 root tests measured"):
         await _run(_prelude(layout, peers))
 
     assert not _established(layout)
@@ -905,10 +906,9 @@ async def test_a_baseline_measuring_no_throughput_fails_prelude(
         await _run(_prelude(layout, _peers(layout)))
 
 
-async def test_refused_baseline_test_fails_prelude_and_takes_the_accepted_ones_back(tmp_path: Path) -> None:
+async def test_a_root_test_refused_after_others_measured_fails_prelude(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
-    peers.toolbox.executor.gate.clear()
     accepted = iter(range(BASELINE_TESTS - 1))
     refusal = RequestRejected("the base image moved", code="base_image_mismatch")
     peers.toolbox.reject_if(
@@ -919,17 +919,16 @@ async def test_refused_baseline_test_fails_prelude_and_takes_the_accepted_ones_b
         await _run(_prelude(layout, peers))
 
     baseline_tests = _by_purpose(peers.toolbox, Purpose.BASELINE)
-    assert len(baseline_tests) == BASELINE_TESTS - 1
-    assert set(baseline_tests) <= set(peers.toolbox.withdrawn)
-    assert not set(baseline_tests) & set(peers.toolbox.results)
+    assert len(baseline_tests) == BASELINE_TESTS - 1 and set(baseline_tests) <= set(peers.toolbox.results)
+    assert not _established(layout)
 
 
-async def test_a_cancelled_prelude_takes_its_root_tests_back(tmp_path: Path) -> None:
+async def test_a_cancelled_prelude_takes_its_root_test_back(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
     peers.toolbox.executor.gate.clear()
     task = asyncio.create_task(_run(_prelude(layout, peers)))
-    while len(_by_purpose(peers.toolbox, Purpose.BASELINE)) < BASELINE_TESTS:
+    while not _by_purpose(peers.toolbox, Purpose.BASELINE):
         await asyncio.sleep(0.01)
 
     task.cancel()
@@ -1008,7 +1007,7 @@ async def test_the_champion_is_replayed_beside_the_root_tests_on_the_profile_and
     assert (await _blackboard(layout).session_profile()).framework_version == "0.5.2"
 
 
-async def test_an_agentx_champion_measured_before_its_root_test_ended_is_judged_once_that_test_anchored_the_baseline(
+async def test_an_agentx_champion_measured_before_the_root_tests_ended_is_judged_once_they_anchored_the_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layout, peers, events, prelude = _replaying(tmp_path, AgentXRule(AgentXObjective.P50_INTERACTIVITY))
@@ -1018,7 +1017,7 @@ async def test_an_agentx_champion_measured_before_its_root_test_ended_is_judged_
 
     assert peers.replays == [("agentx:champion", False)]
     assert events == [("measured", False), ("judged", True)]
-    assert len(_by_purpose(peers.toolbox, Purpose.BASELINE)) == 1
+    assert len(_by_purpose(peers.toolbox, Purpose.BASELINE)) == 2
 
 
 async def test_a_failing_agentx_replay_takes_back_the_root_test_running_beside_it(
@@ -1044,3 +1043,92 @@ async def test_a_failing_agentx_root_test_ends_the_replay_running_beside_it(tmp_
         await asyncio.wait_for(_run(prelude, AGENTX), 60)
 
     assert ("judged", True) not in events and not _established(layout)
+
+
+@dataclass
+class _RootTests:
+    """Stands in for the machine under the root tests: the n-th reads ``reads[n]`` times what the fake measures, 1.0
+    past the end, and meets the compiled-code cache as ``caches[n]`` says, without a stated cache past the end.
+    ``at_once`` is the most of them that ran at one time."""
+
+    reads: Sequence[float] = ()
+    caches: Sequence[str] = ()
+    started: list[str] = field(default_factory=list)
+    running: int = 0
+    at_once: int = 0
+
+    def under(self, monkeypatch: pytest.MonkeyPatch, peers: PreludePeers) -> _RootTests:
+        executor = peers.toolbox.executor
+        run = executor.run
+
+        async def measured(job: TestJob) -> TestResult:
+            if job.request.purpose is not Purpose.BASELINE:
+                return await run(job)
+            index = len(self.started)
+            self.started.append(job.request.request_id or "")
+            self.running += 1
+            self.at_once = max(self.at_once, self.running)
+            await asyncio.sleep(0.01)
+            result = self._met(index, await run(job))
+            self.running -= 1
+            executor._produced[result.request_id] = result
+            return result
+
+        monkeypatch.setattr(executor, "run", measured)
+        return self
+
+    def _met(self, index: int, result: TestResult) -> TestResult:
+        factor = self.reads[index] if index < len(self.reads) else 1.0
+        states = (JitCacheState("aiter_jit", self.caches[index]),) if index < len(self.caches) else ()
+        rounds = tuple(
+            replace(
+                one,
+                metrics={
+                    key: value * factor if key in (GRADED_OUTPUT, GRADED_INTVTY_P50) else value
+                    for key, value in one.metrics.items()
+                },
+            )
+            for one in result.rounds
+        )
+        return replace(result, rounds=rounds, jit_cache=states)
+
+
+async def test_the_root_tests_run_one_after_another_so_a_stall_slows_one_of_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+    root_tests = _RootTests().under(monkeypatch, peers)
+
+    await _run(_prelude(layout, peers))
+
+    assert (len(root_tests.started), root_tests.at_once) == (BASELINE_TESTS, 1)
+
+
+async def test_a_root_test_that_filled_the_empty_compile_cache_warms_up_and_is_no_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+    root_tests = _RootTests(reads=(0.97,), caches=("miss", "hit", "hit", "hit")).under(monkeypatch, peers)
+
+    await _run(_prelude(layout, peers))
+
+    baseline = await _blackboard(layout).baseline()
+    assert baseline.values[GRADED_OUTPUT] == pytest.approx(1000.0)
+    assert dict(baseline.threshold_pct) == {GRADED_OUTPUT: FLOOR_PCT}
+    assert baseline.request_ids == tuple(root_tests.started[1:]) and len(baseline.request_ids) == BASELINE_TESTS
+
+
+async def test_an_agentx_root_test_that_read_low_is_found_out_by_the_ones_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout, rule=AgentXRule(AgentXObjective.P50_INTERACTIVITY))
+    root_tests = _RootTests(reads=(0.914,)).under(monkeypatch, peers)
+
+    await _run(_prelude(layout, peers), AGENTX)
+
+    baseline = await _blackboard(layout).baseline()
+    assert baseline.values[GRADED_INTVTY_P50] == pytest.approx(50.0)
+    assert (len(root_tests.started), root_tests.at_once) == (3, 1)

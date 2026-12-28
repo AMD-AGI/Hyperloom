@@ -120,7 +120,7 @@ _GUARDS = {
 #: How far below the root's baseline a kept candidate's P50 decode speed may fall, in percent. A policy bound on the
 #: whole chain of commits from the root, fixed here and not the noise band (``HYPERLOOM_PERF_NOISE_PCT``), which holds
 #: each commit against its parent only: a chain of commits each inside that band can end further below the root. The
-#: root's baseline is one cold measurement, so its own noise is already inside this bound.
+#: root's baseline is the median of two or three measurements, whose own noise is already inside this bound.
 DECODE_SPEED_FLOOR_PCT = 5.0
 #: The refusal of a candidate whose decode speed fell more than :data:`DECODE_SPEED_FLOOR_PCT` below the root's.
 DECODE_SPEED_BELOW_ROOT = "decode_speed_below_root"

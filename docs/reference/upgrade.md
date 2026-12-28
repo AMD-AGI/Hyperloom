@@ -645,6 +645,16 @@ measured there ends the command with no FINAL and exit 1, and the session can st
 another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
 against the baseline as it is recorded, and a WARNING says so.
 
+### Recommended: give a session the time its baseline takes
+
+The root's tests run one after another, and PRELUDE counts against `--max-hours`:
+
+* An AgentX session measures the root two or three times where it measured it once. At the default trace window a test
+  takes 75 to 90 minutes, so give the session, and the first leg of one that runs in legs, that much more for each.
+* An InferenceX session measures it three or four times, which takes longer only where the cards ran several tests at
+  once.
+* A leg on another node than the baseline's needs the time of four root tests (three for AgentX) before it starts any.
+
 ### Recommended: give a session with component agents the time one iteration needs
 
 A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before

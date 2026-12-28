@@ -236,7 +236,7 @@ class SessionPhases:
 
         root = (await self._blackboard.baseline()).root_commit
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
-        takes = longest * await self._node_baseline.rounds(root, self._settings.caps.max_parallel_tests)
+        takes = longest * await self._node_baseline.rounds(root)
         if self._budget is not None and not self._leg.holds_baseline(takes, self._budget.close_grace_seconds):
             return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._no_headway())
         in_final, self._in_final = self._in_final, True

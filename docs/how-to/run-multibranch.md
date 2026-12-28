@@ -243,7 +243,8 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
-  change is kept on a 2% gain on that metric in one measurement, while P90 interactivity and the other axis hold
+  change is kept on a 2% gain on that metric in one measurement over the root's baseline, the median of two root tests,
+  or of three when the two differ by more than that 2% or one of them did not measure, while P90 interactivity and the other axis hold
   within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%): total token throughput under `p50_interactivity`
   (refusal `total_regressed`), P50 interactivity under `total_token_throughput` (`p50_regressed`); P90 refuses as
   `p90_regressed`. `p50_interactivity` also holds each user's P50 decode speed, `1000 / tpot_p50_ms` in tokens per
@@ -1076,7 +1077,8 @@ esac
   the CLOSE grace, no phase runs, and the next leg like it would run none either. It exits 1 and not 75, with
   `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` says how many minutes a leg
   needs. `run --resume` in a longer leg goes on with the session.
-- **A leg on another node needs time for more than the baseline.** Measuring the baseline there takes the root's tests
+- **A leg on another node needs time for more than the baseline.** Measuring the baseline there takes the root's tests,
+  one after another and at most four of them (three for AgentX),
   and, once a merge moved the integration head, a test of the head and the retest that may have to confirm it. A leg
   too short for them starts none. One that measured them and ended no other test of EXPLORE exits 1 as well, and not
   75: when every leg runs on a node of its own, the next one would do the same. The `error` says how many minutes a

@@ -45,9 +45,12 @@ PRELUDE roots the session and measures its baseline:
 
 1. The root recipe is committed and the integration branch is opened on it.
 2. Three things run together, and any of them failing ends the others:
-   - the baseline: the rule gate measures the root as many times as it needs (three
-     for an InferenceX workload) and sets the session's bar from the spread of
-     those readings;
+   - the baseline: the root is measured one test after another, so a slowdown of the
+     machine shows as one test that differs from the others. An InferenceX workload
+     takes three tests, and one more when the first found the compiled-code cache
+     empty and only warmed it up for the others; the spread of their readings sets the
+     session's bar. An AgentX workload takes two, and a third when one of the two did
+     not measure or they differ by more than its 2% bar; the baseline is their median;
    - a profile test of the root, and its trace digest, so the first judge call and
      the specialists read where the time goes;
    - the replay of the Recipe KB champion for the session's scope, when the KB

@@ -73,6 +73,7 @@ from hyperloom.blackboard.knowledge.warm_start import (
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.events import ProfileOutcome
+from hyperloom.scheduling.root_tests import measure_root
 from hyperloom.session.prelude_reader import (
     PreludeReadError,
     launched_framework_version,
@@ -195,7 +196,7 @@ class Prelude:
 
     async def root(self, workload: Workload, base_image_digest: str) -> PreludeResult:
         """Root the session on ``base_image_digest`` and measure its baseline; raises :class:`PreludeFailed` when there
-        is none. The root tests, the root's profile and the champion's replay run together once the root is committed,
+        is none. The baseline, the root's profile and the champion's replay run together once the root is committed,
         any of them failing ending the others."""
 
         recipe = await self._launched_root(workload.framework, base_image_digest)
@@ -335,26 +336,17 @@ class Prelude:
         return lead
 
     async def _measure_baseline(self, root: str) -> float:
-        """Measure the baseline on ``root`` with the root tests the rule gate asks for and have it anchor them; return
-        the longest wall time, in seconds, of the root tests it anchored on. Raises :class:`PreludeFailed` when a
-        baseline test is refused, which takes back the ones accepted before it, or the baseline anchors nothing; a
-        cancelled measurement takes its root tests back. The other tests of the integration branch, the root's profile
-        and the champion's replay, are their own callers' to take back."""
+        """Measure the baseline on ``root`` (:func:`~hyperloom.scheduling.root_tests.measure_root`); return the longest
+        wall time, in seconds, of the root tests it is anchored on. Raises :class:`PreludeFailed` when a root test is
+        refused or the baseline anchors nothing. The other tests of the integration branch, the root's profile and the
+        champion's replay, are their own callers' to take back."""
 
-        request = integration_test_request(TestKind.TEST, Purpose.BASELINE, root)
-        request_ids: list[str] = []
         try:
-            for _ in range(await self._gate.baseline_test_count()):
-                request_ids.append(await self._tests.submit(request))
-            baseline = await self._gate.establish_baseline(root, request_ids)
+            baseline = await measure_root(self._tests, self._gate, root)
         except RequestRejected as exc:
-            await self._withdraw(request_ids)
             raise PreludeFailed(f"the toolbox refused the baseline test: {exc}") from exc
         except NotMeasured as exc:
             raise PreludeFailed(f"the baseline anchors nothing: {exc}") from exc
-        except asyncio.CancelledError:
-            await asyncio.shield(self._withdraw(request_ids))
-            raise
         records = [await self._blackboard.record(request_id) for request_id in baseline.request_ids]
         results = [record.result for record in records if record.result is not None]
         if self._quality is not None:
@@ -380,9 +372,6 @@ class Prelude:
             raise PreludeFailed(f"the baseline made no quality reference: {exc}") from exc
         except RequestRejected as exc:
             raise PreludeFailed(f"the baseline's quality reference cannot be kept: {exc}") from exc
-
-    async def _withdraw(self, request_ids: list[str]) -> None:
-        await asyncio.gather(*(self._tests.withdraw(request_id) for request_id in request_ids))
 
 
 def _launch_only(lead: WarmLead, root: Recipe) -> WarmLead:

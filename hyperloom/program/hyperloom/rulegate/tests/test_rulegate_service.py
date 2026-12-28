@@ -23,6 +23,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.tests.factories import delta
 from hyperloom.rulegate import regression
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom.rulegate.inferencex import BASELINE_TESTS
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom.rulegate.service import GateService
@@ -100,9 +101,9 @@ class _Session:
         await self.scheduler.record_lineage(event)
 
     async def root_tests(self, failing: int = 0) -> list[str]:
-        """PRELUDE's root tests, measured, the first ``failing`` of them failing to measure."""
+        """The root tests of a baseline whose tests agree, measured, the first ``failing`` of them failing to measure."""
         await self.record_root()
-        count = await self.gate.baseline_test_count()
+        count = AgentXRule.baseline_tests if self.agentx else BASELINE_TESTS
         ids = [await self.toolbox.submit_test(_request(Purpose.BASELINE)) for _ in range(count)]
         self.toolbox.script(lambda request: request.request_id in ids[:failing], [Fate.MEASUREMENT])
         await self.toolbox.drain()
@@ -185,7 +186,7 @@ async def test_prelude_with_one_root_test_measured_sets_no_bar(tmp_path):
 async def test_the_gate_reads_a_test_in_flight_again_after_the_poll_interval(tmp_path, monkeypatch):
     session = _Session(tmp_path / "blackboard", agentx=True)
     await session.record_root()
-    request_id = await session.toolbox.submit_test(_request(Purpose.BASELINE))
+    ids = [await session.toolbox.submit_test(_request(Purpose.BASELINE)) for _ in range(2)]
     slept: list[float] = []
 
     async def sleep(seconds: float) -> None:
@@ -194,17 +195,103 @@ async def test_the_gate_reads_a_test_in_flight_again_after_the_poll_interval(tmp
 
     monkeypatch.setattr(regression, "sleep", sleep)
 
-    await session.gate.establish_baseline(ROOT, [request_id])
+    await session.gate.establish_baseline(ROOT, ids)
 
     assert slept == [regression.POLL_SECONDS]
     await session.toolbox.close()
 
 
-async def test_an_agentx_prelude_asks_for_one_root_test(tmp_path):
-    session = _Session(tmp_path / "blackboard", agentx=True)
+def _rereads(session: _Session, change) -> None:
+    """Every record the gate reads has the result ``change`` makes of its request id and its own result."""
+    read = session.blackboard.record
 
-    assert await session.gate.baseline_test_count() == 1
-    assert len(await session.root_tests()) == 1
+    async def record(request_id: str):
+        found = await read(request_id)
+        return found if found.result is None else dataclasses.replace(found, result=change(request_id, found.result))
+
+    session.blackboard.record = record  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    ("agentx", "failing", "settled"),
+    [
+        (False, 0, [False, False, True]),
+        (False, 1, [False, False, True]),
+        (False, 2, [False, True]),
+        (True, 0, [False, True]),
+        (True, 1, [False, False, True]),
+        (True, 2, [False, True]),
+    ],
+    ids=["three", "one-failed", "two-failed", "agentx-two", "agentx-one-failed", "agentx-both-failed"],
+)
+async def test_the_root_is_measured_until_the_baseline_has_its_tests_or_cannot_have_them(
+    tmp_path, agentx, failing, settled
+):
+    session = _Session(tmp_path / "blackboard", agentx=agentx)
+    await session.record_root()
+    asked, answers = [], []
+    session.toolbox.script(lambda request: request.request_id in asked[:failing], [Fate.MEASUREMENT])
+    while not answers or not answers[-1]:
+        asked.append(await session.toolbox.submit_test(_request(Purpose.BASELINE)))
+        await session.toolbox.drain()
+        answers.append(await session.gate.baseline_settled(asked))
+
+    assert answers == settled
+    assert len(asked) <= await session.gate.most_baseline_tests()
+    await session.toolbox.close()
+
+
+@pytest.mark.parametrize(
+    ("low", "settled", "value"), [(0.985, True, 49.625), (0.97, False, 50.0)], ids=["inside-the-bar", "outside-it"]
+)
+async def test_agentx_root_tests_further_apart_than_the_bar_take_a_third_and_read_their_median(
+    tmp_path, low, settled, value
+):
+    session = _Session(tmp_path / "blackboard", agentx=True)
+    ids = await session.root_tests()
+
+    def slowed(request_id, result):
+        if request_id != ids[0]:
+            return result
+        rounds = [
+            dataclasses.replace(r, metrics={**r.metrics, GRADED_INTVTY_P50: r.metrics[GRADED_INTVTY_P50] * low})
+            for r in result.rounds
+        ]
+        return dataclasses.replace(result, rounds=tuple(rounds))
+
+    _rereads(session, slowed)
+
+    assert await session.gate.baseline_settled(ids) is settled
+    if not settled:
+        ids.append(await session.toolbox.submit_test(_request(Purpose.BASELINE)))
+        assert await session.gate.baseline_settled(ids)
+    record = await session.gate.establish_baseline(ROOT, ids)
+    assert record.values[GRADED_INTVTY_P50] == pytest.approx(value)
+    assert record.request_ids == tuple(ids) and record.dispersion_pct[GRADED_INTVTY_P50] > 0
+    await session.toolbox.close()
+
+
+@pytest.mark.parametrize("cold", ["miss", "verify_failed"])
+async def test_a_root_test_that_warmed_the_compile_cache_up_is_replaced_by_one_more(tmp_path, cold):
+    session = _Session(tmp_path / "blackboard")
+    ids = await session.root_tests()
+    _with_cache_states(session, {ids[0]: cold})
+
+    assert not await session.gate.baseline_settled(ids)
+    ids.append(await session.toolbox.submit_test(_request(Purpose.BASELINE)))
+    assert await session.gate.baseline_settled(ids)
+    assert (await session.gate.establish_baseline(ROOT, ids)).request_ids == tuple(ids[1:])
+    await session.toolbox.close()
+
+
+@pytest.mark.parametrize("state", ["miss", "disabled", "hit"])
+async def test_root_tests_that_all_met_the_compile_cache_alike_all_count(tmp_path, state):
+    session = _Session(tmp_path / "blackboard")
+    ids = await session.root_tests()
+    _with_cache_states(session, dict.fromkeys(ids, state))
+
+    assert await session.gate.baseline_settled(ids)
+    assert (await session.gate.establish_baseline(ROOT, ids)).request_ids == tuple(ids)
     await session.toolbox.close()
 
 
@@ -218,38 +305,28 @@ async def test_an_agentx_gate_asks_for_no_confirm_ahead_of_a_judgement(tmp_path)
     await session.toolbox.close()
 
 
-async def _agentx_root_test(session: _Session, fate: Fate | None = None) -> str:
-    """The one root test PRELUDE submits for an AgentX baseline, measured or failing as ``fate`` says."""
-    await session.record_root()
-    request_id = await session.toolbox.submit_test(_request(Purpose.BASELINE))
-    if fate is not None:
-        session.toolbox.script(lambda request: request.request_id == request_id, [fate])
-    await session.toolbox.drain()
-    return request_id
-
-
-async def test_an_agentx_baseline_is_one_root_test_and_names_it(tmp_path):
+async def test_an_agentx_baseline_is_its_two_root_tests_and_names_them(tmp_path):
     session = _Session(tmp_path / "blackboard", agentx=True)
-    request_id = await _agentx_root_test(session)
+    ids = await session.root_tests()
 
-    record = await session.gate.establish_baseline(ROOT, [request_id])
+    record = await session.gate.establish_baseline(ROOT, ids)
 
-    measured = (await session.blackboard.record(request_id)).result
-    assert record.request_ids == (request_id,)
+    measured = (await session.blackboard.record(ids[0])).result
+    assert record.request_ids == tuple(ids)
     metrics = measured.rounds[-1].metrics
     assert record.values == {**metrics, DECODE_SPEED_P50: pytest.approx(1000.0 / metrics[TPOT_P50_MS])}
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
-    assert session.verifier.asked == [request_id]
+    assert session.verifier.asked == ids
     assert await session.blackboard.baseline() == record
     await session.toolbox.close()
 
 
-async def test_an_agentx_root_test_that_did_not_measure_anchors_nothing(tmp_path):
+async def test_one_agentx_root_test_that_measured_anchors_nothing(tmp_path):
     session = _Session(tmp_path / "blackboard", agentx=True)
-    request_id = await _agentx_root_test(session, Fate.MEASUREMENT)
+    ids = await session.root_tests(failing=1)
 
-    with pytest.raises(NotMeasured, match="0 of 1 root tests measured; the baseline needs 1"):
-        await session.gate.establish_baseline(ROOT, [request_id])
+    with pytest.raises(NotMeasured, match="1 of 2 root tests measured; the baseline needs 2"):
+        await session.gate.establish_baseline(ROOT, ids)
     await session.toolbox.close()
 
 
@@ -259,7 +336,7 @@ async def test_an_agentx_gate_holds_a_gain_to_the_root_s_decode_speed(tmp_path):
     session = _Session(
         tmp_path / "blackboard", agentx=True, directions={**DEFAULT_DIRECTIONS, TPOT_P50_MS: Direction.UP}
     )
-    await session.gate.establish_baseline(ROOT, [await _agentx_root_test(session)])
+    await session.gate.establish_baseline(ROOT, await session.root_tests())
     merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, SLOW_DECODE))
 
     judgement = await session.gate.compare(merge)
@@ -271,7 +348,7 @@ async def test_an_agentx_gate_holds_a_gain_to_the_root_s_decode_speed(tmp_path):
 
 async def test_a_test_of_the_root_unchanged_is_not_held_to_the_root(tmp_path):
     session = _Session(tmp_path / "blackboard", agentx=True)
-    baseline = await session.gate.establish_baseline(ROOT, [await _agentx_root_test(session)])
+    baseline = await session.gate.establish_baseline(ROOT, await session.root_tests())
     root = await session.toolbox.submit_test(_request(Purpose.FINAL))
     child = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FAST))
     await session.toolbox.drain()
@@ -374,16 +451,11 @@ async def test_an_accuracy_test_that_does_not_re_verify_is_not_judged(session):
 def _with_cache_states(session: _Session, states: dict[str, str]) -> None:
     """Every record the gate reads carries the compiled-code cache state ``states`` names for its request, ``"hit"``
     for any other: as hosted results record what their signed manifests state."""
-    read = session.blackboard.record
 
-    async def record(request_id: str):
-        found = await read(request_id)
-        if found.result is None:
-            return found
-        state = JitCacheState("aiter_jit", states.get(request_id, "hit"))
-        return dataclasses.replace(found, result=dataclasses.replace(found.result, jit_cache=(state,)))
+    def stated(request_id, result):
+        return dataclasses.replace(result, jit_cache=(JitCacheState("aiter_jit", states.get(request_id, "hit")),))
 
-    session.blackboard.record = record  # type: ignore[method-assign]
+    _rereads(session, stated)
 
 
 async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_it_warm_is_flagged(session):

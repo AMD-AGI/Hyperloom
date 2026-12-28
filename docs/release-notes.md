@@ -152,6 +152,15 @@ it.
 
 ### Changed
 
+- **The baseline's root tests run one after another, and an AgentX baseline is more than one test.** The three root
+  tests of an InferenceX session ran at once where the cards allowed it, so a slowdown of the machine lowered all of
+  them together, and an AgentX session read its baseline from a single test: a low baseline went unnoticed and
+  every gain read against it was too high. Each root test now starts once the one before it ended. A first test that
+  found the compiled-code cache empty warms it up and is replaced by one more. An AgentX session measures the root
+  twice, and a third time when the two differ by more than its 2% bar or one did not measure, and reads the median.
+  PRELUDE takes longer by those tests; see
+  [Upgrade](reference/upgrade.md#recommended-give-a-session-the-time-its-baseline-takes).
+
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
   unchanged. `hyperloom run` no longer rewrites the command line it hands over: the session command's own default is

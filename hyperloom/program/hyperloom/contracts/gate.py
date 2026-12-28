@@ -56,12 +56,17 @@ class ResultVerifier(Protocol):
 class SessionGate(Protocol):
     """Each call waits for the tests it names; one that ends without a measurement raises :class:`NotMeasured`."""
 
-    async def baseline_test_count(self) -> int:
-        """How many root tests PRELUDE submits for the baseline."""
+    async def most_baseline_tests(self) -> int:
+        """How many root tests the baseline takes at most."""
+
+    async def baseline_settled(self, request_ids: Sequence[str]) -> bool:
+        """Whether the root tests ``request_ids``, measured one after another, are all the baseline takes, once the last
+        of them ended: they are enough and agree, or no further one could make them enough. The root is measured once
+        more while they are not."""
 
     async def establish_baseline(self, root_commit: str, request_ids: Sequence[str]) -> BaselineRecord:
-        """Write the session's baseline and bar from the root tests that measured; the rule says how many it needs,
-        and their eval score must clear the floor."""
+        """Write the session's baseline and bar from the root tests that measured, without one that only warmed the
+        compiled-code cache up; the rule says how many it needs, and their eval score must clear the floor."""
 
     async def compare(self, request_id: str) -> Judgement:
         """Judge the test against its parent's recorded value, retesting a gain before it counts."""

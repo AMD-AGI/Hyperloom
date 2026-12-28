@@ -49,19 +49,29 @@ class GateService:
         self._rule = rule
         self._verifier = verifier
 
-    async def baseline_test_count(self) -> int:
-        return self._rule.baseline_tests
+    async def most_baseline_tests(self) -> int:
+        return self._rule.most_baseline_tests
+
+    async def baseline_settled(self, request_ids: Sequence[str]) -> bool:
+        measured = await self._measured_of(request_ids)
+        with _judgeable():
+            left = self._rule.root_tests_needed(len(request_ids), measured) - len(request_ids)
+        return left <= 0 or len(self._rule.counted(measured)) + left < self._rule.min_baselines
 
     async def establish_baseline(self, root_commit: str, request_ids: Sequence[str]) -> BaselineRecord:
-        records = [await ended(self._blackboard, request_id) for request_id in request_ids]
-        measured = [record for record in records if _succeeded(record)]
+        measured = self._rule.counted(await self._measured_of(request_ids))
         if len(measured) < self._rule.min_baselines:
             needed = self._rule.min_baselines
-            raise NotMeasured(f"{len(measured)} of {len(records)} root tests measured; the baseline needs {needed}")
+            raise NotMeasured(f"{len(measured)} of {len(request_ids)} root tests measured; the baseline needs {needed}")
         for record in measured:
             await self._verifier.reverify(record.request_id)
         with _judgeable():
             return await self._rule.baseline(self._blackboard, root_commit, measured)
+
+    async def _measured_of(self, request_ids: Sequence[str]) -> list[TestRecord]:
+        """The records of those of ``request_ids`` that measured, once all of them ended."""
+        records = [await ended(self._blackboard, request_id) for request_id in request_ids]
+        return [record for record in records if _succeeded(record)]
 
     async def compare(self, request_id: str) -> Judgement:
         first = await self._measured(request_id)

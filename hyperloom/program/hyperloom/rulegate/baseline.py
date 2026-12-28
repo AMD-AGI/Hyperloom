@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import statistics
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 
 from hyperloom.common.perf_metric import (
     BASELINE_OVER_LATENCY_BUDGET,
@@ -28,7 +27,7 @@ from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.rulegate.accuracy import baseline_accuracy
 from hyperloom.common.agentx_objective import AgentXObjective
-from hyperloom.rulegate.inferencex import DispersionThreshold, InferenceXBaseline
+from hyperloom.rulegate.inferencex import DispersionThreshold, InferenceXBaseline, relative_spread_pct
 from hyperloom.rulegate.power import PowerBudget, PowerReading
 from hyperloom.rulegate.readings import (
     UnreadableResult,
@@ -133,31 +132,38 @@ async def read_inferencex_baseline(store: CommitQuery) -> InferenceXBaseline:
 async def write_agentx_baseline(
     store: GateRecords,
     root_commit: str,
-    baseline: TestRecord,
+    baselines: Sequence[TestRecord],
     objective: AgentXObjective,
     budget: PowerBudget = PowerBudget(),
 ) -> BaselineRecord:
-    """The baseline read from one root test, ``baseline``, its bar on ``objective``; a root test that breaks ``budget``
-    fails PRELUDE (:class:`BaselinePowerError`)."""
-    reading = agentx_reading(_root_result(baseline, root_commit), objective.metric)
-    _require_within_budget(budget, baseline.request_id, PowerReading.of(reading))
-    record = replace(_agentx_record(root_commit, reading, objective), request_ids=(baseline.request_id,))
+    """The baseline read from the root tests ``baselines``, two or more: the median of each metric all of them report,
+    its bar on ``objective``. One that breaks ``budget`` fails PRELUDE (:class:`BaselinePowerError`), and so does one
+    without a metric every comparison reads."""
+    readings = [_agentx_root_reading(record, root_commit, objective, budget) for record in baselines]
+    objectives = [reading[objective.metric] for reading in readings]
+    logger.info("the root's %d baselines read %s on %s", len(readings), objectives, objective.metric)
+    shared = sorted(set(readings[0]).intersection(*readings[1:]))
+    record = BaselineRecord(
+        root_commit,
+        values={key: statistics.median(reading[key] for reading in readings) for key in shared},
+        dispersion_pct={objective.metric: relative_spread_pct(objectives)},
+        threshold_pct={objective.metric: objective.bar_pct},
+        request_ids=tuple(record.request_id for record in baselines),
+    )
     await store.write_baseline(record)
     return record
 
 
-def _agentx_record(root_commit: str, reading: Mapping[str, float], objective: AgentXObjective) -> BaselineRecord:
+def _agentx_root_reading(
+    record: TestRecord, root_commit: str, objective: AgentXObjective, budget: PowerBudget
+) -> Mapping[str, float]:
+    reading = agentx_reading(_root_result(record, root_commit), objective.metric)
+    _require_within_budget(budget, record.request_id, PowerReading.of(reading))
     required = (objective.metric, *(guard.metric for guard in objective.guards), *_AGENTX_COMPARABILITY)
     missing = [key for key in required if key not in reading]
     if missing:
-        raise UnreadableResult(f"the AgentX baseline does not report {', '.join(missing)}")
-    return BaselineRecord(
-        root_commit,
-        values=dict(sorted(reading.items())),
-        dispersion_pct={},
-        threshold_pct={objective.metric: objective.bar_pct},
-        request_ids=(),
-    )
+        raise UnreadableResult(f"the AgentX baseline {record.request_id} does not report {', '.join(missing)}")
+    return reading
 
 
 def _root_result(record: TestRecord, root_commit: str) -> TestResult:

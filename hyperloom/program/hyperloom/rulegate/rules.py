@@ -39,6 +39,7 @@ from hyperloom.rulegate.readings import (
     power_reading,
     unscored_reading,
 )
+from hyperloom.rulegate.root_tests import agree, without_warm_up
 
 
 #: The attachment id of a test that undoes a change its own agent found invalid, a file saying which.
@@ -50,7 +51,9 @@ class Rule(Protocol):
     ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent, ``root_gates``
     those of them that read the candidate against the root's baseline and nothing of its parent's record.
 
-    PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
+    The root is measured ``baseline_tests`` times, and as often as :meth:`root_tests_needed` says once some of those
+    tests ended, never more than ``most_baseline_tests``. The baseline is read from the :meth:`counted` ones and needs
+    ``min_baselines`` of them.
     ``confirms_ahead`` says whether a test is short enough to submit its confirming retest before the judgement asks
     for it. ``first`` and ``retest`` read a test against its parent's recorded values and the root's baseline values
     (:func:`root_values`), which a rule that holds nothing to the root ignores.
@@ -60,8 +63,13 @@ class Rule(Protocol):
     speed_gates: frozenset[str]
     root_gates: frozenset[str]
     baseline_tests: int
+    most_baseline_tests: int
     min_baselines: int
     confirms_ahead: bool
+
+    def counted(self, measured: Sequence[TestRecord]) -> Sequence[TestRecord]: ...
+
+    def root_tests_needed(self, asked: int, measured: Sequence[TestRecord]) -> int: ...
 
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord: ...
 
@@ -78,7 +86,8 @@ class Rule(Protocol):
 class InferenceXRule(Rule):
     """Throughput at the graded concurrency against the PRELUDE bar, the eval score against the baseline's, no request
     the graded rounds sent left uncompleted, and the graded rounds' power within ``power_budget``, which the root's
-    baseline tests must keep too.
+    baseline tests must keep too. A root test that only warmed the compiled-code cache up is measured once more in its
+    place.
 
     Only an explore whose accepted request records that the eval was skipped is judged without a score; any other test
     without one is unreadable.
@@ -91,8 +100,15 @@ class InferenceXRule(Rule):
     speed_gates = inferencex.SPEED_GATES
     root_gates = inferencex.ROOT_GATES
     baseline_tests = inferencex.BASELINE_TESTS
+    most_baseline_tests = inferencex.BASELINE_TESTS + 1
     min_baselines = inferencex.MIN_BASELINES
     confirms_ahead = True
+
+    def counted(self, measured: Sequence[TestRecord]) -> Sequence[TestRecord]:
+        return without_warm_up(measured)
+
+    def root_tests_needed(self, asked: int, measured: Sequence[TestRecord]) -> int:
+        return self.baseline_tests + len(measured) - len(self.counted(measured))
 
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
         return await write_inferencex_baseline(store, root_commit, records, self.concurrency, self.power_budget)
@@ -151,11 +167,13 @@ class ScriptableRule(InferenceXRule):
 
 @dataclass(frozen=True)
 class AgentXRule(Rule):
-    """The session's ``objective`` with its guards and its ``power_budget``, which the root's baseline test must keep
+    """The session's ``objective`` with its guards and its ``power_budget``, which the root's baseline tests must keep
     too; the error rate the run reports is its accuracy.
 
-    The bar is fixed rather than drawn from the root's spread, so one root test anchors the parent values. A test
-    takes 75 to 90 minutes, too long to spend on a confirm the judgement may not need.
+    The bar is fixed rather than drawn from the root's spread. The root is measured twice, and a third time when one of
+    the two did not measure or they lie further apart on the objective than the bar: every gain is read against their
+    median, which one slow test of three does not move. A test takes 75 to 90 minutes, too long to spend on a confirm
+    the judgement may not need.
     """
 
     objective: AgentXObjective
@@ -163,14 +181,21 @@ class AgentXRule(Rule):
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
     root_gates = agentx.ROOT_GATES
-    baseline_tests = 1
-    min_baselines = 1
+    baseline_tests = 2
+    most_baseline_tests = 3
+    min_baselines = 2
     confirms_ahead = False
 
+    def counted(self, measured: Sequence[TestRecord]) -> Sequence[TestRecord]:
+        return measured
+
+    def root_tests_needed(self, asked: int, measured: Sequence[TestRecord]) -> int:
+        values = [self._reading(record)[self.objective.metric] for record in measured]
+        alike = len(values) == asked and agree(values, self.objective.bar_pct)
+        return self.baseline_tests if alike else self.most_baseline_tests
+
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
-        if len(records) != self.min_baselines:
-            raise ValueError(f"an AgentX baseline is one run of the root, not {len(records)} root tests")
-        return await write_agentx_baseline(store, root_commit, records[0], self.objective, self.power_budget)
+        return await write_agentx_baseline(store, root_commit, records, self.objective, self.power_budget)
 
     async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
         """A candidate the checkpoint stopped is judged on its ruling (:func:`stopped_at_checkpoint`)."""

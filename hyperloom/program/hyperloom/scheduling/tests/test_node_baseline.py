@@ -181,7 +181,7 @@ async def test_a_session_that_merged_nothing_measures_its_root_alone(tmp_path: P
     assert isinstance(bench.toolbox, OnAnotherNode)
     bench.toolbox.reads = NODE
 
-    assert await _node_baseline(bench).rounds(bench.root, 2) == 2, "three root tests, two at once"
+    assert await _node_baseline(bench).rounds(bench.root) == BASELINE_TESTS + 1, "one that warms up included"
     await _node_baseline(bench).measure(bench.root)
 
     assert not bench.merge_tests()
@@ -284,7 +284,7 @@ async def test_a_head_that_reads_higher_here_is_retested_and_the_time_for_that_i
     before = set(bench.toolbox.requests)
     node = _node_baseline(bench)
 
-    assert await node.rounds(bench.root, BASELINE_TESTS) == 1 + 2, "the root's at once, then the head's two in turn"
+    assert await node.rounds(bench.root) == BASELINE_TESTS + 1 + 2, "the root's, then the head's two"
     await node.measure(bench.root)
 
     asked = [test for rid, test in bench.toolbox.requests.items() if rid not in before]

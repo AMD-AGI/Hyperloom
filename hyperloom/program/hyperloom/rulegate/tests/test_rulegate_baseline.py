@@ -133,12 +133,31 @@ async def test_only_a_prelude_baseline_of_the_root_is_a_baseline(session, fields
         await write_inferencex_baseline(session.gate, ROOT, baselines, CONC)
 
 
-async def test_an_agentx_baseline_is_its_one_root_test(session):
-    root_test = await session.measured("b0", metrics=AGENTX)
+async def _agentx_root_tests(session, *metrics):
+    """Root tests that measured ``metrics``, one after another; two alike for one reading."""
+    readings = metrics if len(metrics) > 1 else metrics * 2
+    return [await session.measured(f"b{i}", metrics=reading) for i, reading in enumerate(readings)]
 
-    record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
 
-    assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX_READING, ("b0",), {})
+async def test_an_agentx_baseline_is_the_median_of_its_root_tests_metric_by_metric(session):
+    slow = {**AGENTX, GRADED_INTVTY_P50: 36.0, TOTAL_TOKEN_THROUGHPUT: 4100.0}
+    without_output = {key: value for key, value in AGENTX.items() if key != GRADED_OUTPUT}
+    root_tests = await _agentx_root_tests(session, slow, AGENTX, without_output)
+
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, AgentXObjective.P50_INTERACTIVITY)
+
+    assert record.values == {key: value for key, value in AGENTX_READING.items() if key != GRADED_OUTPUT}
+    assert record.request_ids == ("b0", "b1", "b2")
+    assert record.dispersion_pct == {GRADED_INTVTY_P50: pytest.approx(5.97, abs=0.01)}
+
+
+async def test_an_agentx_baseline_of_two_tests_alike_is_what_they_read(session):
+    root_tests = await _agentx_root_tests(session, AGENTX)
+
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, AgentXObjective.P50_INTERACTIVITY)
+
+    assert (record.values, record.request_ids) == (AGENTX_READING, ("b0", "b1"))
+    assert record.dispersion_pct == {GRADED_INTVTY_P50: 0.0}
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
     assert await session.gate.baseline() == record
 
@@ -152,41 +171,41 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 )
 async def test_an_agentx_root_test_without_what_every_comparison_reads_anchors_nothing(session, objective, dropped):
     partial = {key: value for key, value in AGENTX.items() if key != dropped}
-    root_test = await session.measured("b0", metrics=partial)
+    root_tests = await _agentx_root_tests(session, partial)
     with pytest.raises(UnreadableResult, match=dropped):
-        await write_agentx_baseline(session.gate, ROOT, root_test, objective)
+        await write_agentx_baseline(session.gate, ROOT, root_tests, objective)
 
 
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 async def test_an_agentx_root_test_without_output_throughput_still_anchors_the_session(session, objective):
     partial = {key: value for key, value in AGENTX.items() if key != GRADED_OUTPUT}
-    root_test = await session.measured("b0", metrics=partial)
+    root_tests = await _agentx_root_tests(session, partial)
 
-    record = await write_agentx_baseline(session.gate, ROOT, root_test, objective)
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, objective)
 
     assert record.values == {**partial, DECODE_SPEED_P50: 40.0}
 
 
 async def test_a_p50_interactivity_root_test_without_a_tpot_has_no_decode_speed_and_anchors_nothing(session):
     partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
-    root_test = await session.measured("b0", metrics=partial)
+    root_tests = await _agentx_root_tests(session, partial)
     with pytest.raises(UnreadableResult, match=DECODE_SPEED_P50):
-        await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
+        await write_agentx_baseline(session.gate, ROOT, root_tests, AgentXObjective.P50_INTERACTIVITY)
 
 
 async def test_a_total_throughput_root_test_without_a_tpot_still_anchors_the_session(session):
     partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
-    root_test = await session.measured("b0", metrics=partial)
+    root_tests = await _agentx_root_tests(session, partial)
 
-    record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 
     assert record.values == partial
 
 
 async def test_a_total_throughput_agentx_baseline_sets_its_bar_on_total_token_throughput(session):
-    root_test = await session.measured("b0", metrics={**AGENTX, TOTAL_TOKEN_THROUGHPUT: 5000.0})
+    root_tests = await _agentx_root_tests(session, {**AGENTX, TOTAL_TOKEN_THROUGHPUT: 5000.0})
 
-    record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 
     assert record.threshold_pct == {TOTAL_TOKEN_THROUGHPUT: 2.0}
     assert record.values[TOTAL_TOKEN_THROUGHPUT] == 5000.0
@@ -272,25 +291,25 @@ async def test_a_baseline_the_bar_leaves_out_is_held_to_the_power_budget_too(ses
         await write_inferencex_baseline(session.gate, ROOT, baselines, CONC, PowerBudget(per_gpu_w=860.0))
 
 
-async def test_an_agentx_baseline_keeps_the_power_its_root_test_drew_and_is_held_to_the_budget(session):
+async def test_an_agentx_baseline_keeps_the_power_its_root_tests_drew_and_is_held_to_the_budget(session):
     drawn = {GPU_POWER_TOTAL_W: 3350.0, GPU_POWER_MAX_W: 850.0}
-    root_test = await session.measured("b0", metrics={**AGENTX, **drawn})
+    root_tests = await _agentx_root_tests(session, {**AGENTX, **drawn})
     objective = AgentXObjective.P50_INTERACTIVITY
 
-    record = await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(3350.0, 850.0))
+    record = await write_agentx_baseline(session.gate, ROOT, root_tests, objective, PowerBudget(3350.0, 850.0))
 
     assert record.values == {**AGENTX_READING, **drawn}
     with pytest.raises(BaselinePowerError, match="the root test b0 is power_budget_exceeded: .* 3350.0 W in total"):
-        await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(total_w=3349.0))
+        await write_agentx_baseline(session.gate, ROOT, root_tests, objective, PowerBudget(total_w=3349.0))
 
 
 async def test_an_agentx_root_test_whose_power_was_not_measured_fails_prelude_only_under_a_budget(session):
-    root_test = await session.measured("b0", metrics=AGENTX)
+    root_tests = await _agentx_root_tests(session, AGENTX)
     objective = AgentXObjective.P50_INTERACTIVITY
 
     with pytest.raises(BaselinePowerError, match="the root test b0 is power_unmeasured"):
-        await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(per_gpu_w=900.0))
-    assert (await write_agentx_baseline(session.gate, ROOT, root_test, objective)).values == AGENTX_READING
+        await write_agentx_baseline(session.gate, ROOT, root_tests, objective, PowerBudget(per_gpu_w=900.0))
+    assert (await write_agentx_baseline(session.gate, ROOT, root_tests, objective)).values == AGENTX_READING
 
 
 def test_a_baseline_written_with_the_short_prompt_floor_reads_back_without_it():

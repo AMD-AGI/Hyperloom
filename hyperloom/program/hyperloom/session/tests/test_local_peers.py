@@ -1561,7 +1561,7 @@ async def test_the_real_peers_live_inside_the_session_directory(built: _Built) -
     assert await peers.repo.head(INTEGRATION_BRANCH) == root
     patch = await peers.repo.store_patch("sglang", "--- a/x\n+++ b/x\n")
     assert LocalBlobStore(layout.blobs).get(patch.sha256) == b"--- a/x\n+++ b/x\n"
-    assert isinstance(peers.gate, GateService) and await peers.gate.baseline_test_count() == BASELINE_TESTS
+    assert isinstance(peers.gate, GateService) and await peers.gate.most_baseline_tests() == BASELINE_TESTS + 1
     await peers.toolbox.start()
     await peers.toolbox.set_policy(QueuePolicy(per_branch_k=1, global_concurrency=2))
     state = await peers.toolbox.queue_state()

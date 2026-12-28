@@ -12,7 +12,7 @@ apart, would be the other node's too.
 :class:`NodeBaseline` measures again, on the node the session now runs on, the two commits a resumed session's next
 tests are judged against:
 
-- the root, with the root tests the rule asks for, which the gate anchors as it anchored PRELUDE's: the session's
+- the root, one root test after another as PRELUDE measured it, which the gate anchors as it anchored those: the session's
   baseline and its bar are this node's from then on;
 - the integration head, where a merge moved it off the root, with one test of the head as it stands, judged as any
   test is, its confirming retest included: what the judgement records becomes the head's recorded value.
@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
@@ -41,6 +40,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
+from hyperloom.scheduling.root_tests import measure_root
 from hyperloom.session.requests import SessionChecks, integration_test_request
 from hyperloom.toolbox.resume_guard import MeasuredOn
 
@@ -86,10 +86,10 @@ class NodeBaseline:
 
         Raises:
             NodeBaselineFailed: The record of where the baseline is measured could not be withdrawn, and then nothing
-                was measured; the toolbox refused a test, which takes back the root tests accepted before it; or the
-                tests gave the gate nothing to record. Whatever was recorded before the failure stays: a root whose
-                baseline is this node's and a head whose value is not is the state a second call mends, and the
-                record names no node until one has. :class:`HeadNotMeasured` for that state.
+                was measured; the toolbox refused a test; or the tests gave the gate nothing to record. Whatever was
+                recorded before the failure stays: a root whose baseline is this node's and a head whose value is not is
+                the state a second call mends, and the record names no node until one has. :class:`HeadNotMeasured` for
+                that state.
         """
 
         await self._withdraw_record()
@@ -102,12 +102,11 @@ class NodeBaseline:
         self._decisions.record(Decision(DecisionKind.PRELUDE, BASELINE_MEASURED_AGAIN, INTEGRATION_BRANCH, detail))
         await self._record_here()
 
-    async def rounds(self, root: str, at_once: int) -> int:
-        """How many tests one after another :meth:`measure` of ``root`` takes where ``at_once`` run at a time: the
-        root's, then one of the integration head and the retest that may have to confirm it, where that is not the
-        root."""
+    async def rounds(self, root: str) -> int:
+        """How many tests one after another :meth:`measure` of ``root`` takes at most: the root's, then one of the
+        integration head and the retest that may have to confirm it, where that is not the root."""
 
-        tests = math.ceil(await self._gate.baseline_test_count() / max(at_once, 1))
+        tests = await self._gate.most_baseline_tests()
         return tests + (0 if await self._repo.head(INTEGRATION_BRANCH) == root else 2)
 
     async def _withdraw_record(self) -> None:
@@ -133,20 +132,12 @@ class NodeBaseline:
             logger.warning("the baseline is this node's and its record does not say so: %s", exc)
 
     async def _root(self, root: str) -> BaselineRecord:
-        request = integration_test_request(TestKind.TEST, Purpose.BASELINE, root)
-        request_ids: list[str] = []
         try:
-            for _ in range(await self._gate.baseline_test_count()):
-                request_ids.append(await self._tests.submit(request))
-            return await self._gate.establish_baseline(root, request_ids)
+            return await measure_root(self._tests, self._gate, root)
         except RequestRejected as exc:
-            await self._withdraw(request_ids)
             raise NodeBaselineFailed(f"the toolbox refused a root test: {exc}") from exc
         except NotMeasured as exc:
             raise NodeBaselineFailed(f"the root's tests anchor nothing on this node: {exc}") from exc
-        except asyncio.CancelledError:
-            await asyncio.shield(self._withdraw(request_ids))
-            raise
 
     async def _head(self, head: str) -> RecordedValue:
         request = integration_test_request(TestKind.TEST, Purpose.INTEGRATION, head)
@@ -156,10 +147,6 @@ class NodeBaseline:
             raise HeadNotMeasured(f"the toolbox refused the test of the integration head: {exc}") from exc
         except NotMeasured as exc:
             raise HeadNotMeasured(f"the integration head did not measure on this node: {exc}") from exc
-
-    async def _withdraw(self, request_ids: list[str]) -> None:
-        for request_id in request_ids:
-            await self._tests.withdraw(request_id)
 
 
 __all__ = ["BASELINE_MEASURED_AGAIN", "HeadNotMeasured", "NodeBaseline", "NodeBaselineFailed"]
