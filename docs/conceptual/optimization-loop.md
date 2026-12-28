@@ -70,6 +70,11 @@ judge call fills the slots left under `--max-branches` with an opening batch.
 They all start from the root, or from the Recipe KB champion when its replay beat
 the baseline. Gains are still measured from the root.
 
+Component agents work the directions of one map, a share each, and a session
+given `--max-rounds N` maps for them again, from the integration head, once the
+branches of the round before have ended; see
+[Options of `run`](../how-to/run-multibranch.md#options-of-run).
+
 ### What a specialist does
 
 A specialist reads its branch's brief, the profile, the warm-start leads and what
@@ -224,9 +229,12 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
+| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended; in a session that is to be swept, one block more after `final`, `sweep`, pending while the sweep has points left. `hyperloom workflow status --planner hyperloom.scheduling.session_flow MB-flow/flow.json` prints it. A phase it counts as running has started and not ended: the record does not say whether the session's process still runs, and shows a killed session the same. Its `closed.json` is the last close CLOSE reported: how the session ended then, whether FINAL chose, and where the flow stood; a run that goes on from that close removes the file, and its own CLOSE writes the next. A session an earlier version wrote has no `MB-flow/`. |
+| `MB-scheduling/MB-alive` | The driver's sign of life, written each minute while the session runs, but not while it pauses for a review before EXPLORE; a resume reckons the time a killed session was down from it. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |
+| `MB-final/` | Each step of FINAL's validation that ended with an answer, by candidate, and what FINAL chose. Made when FINAL has a step to keep; over a session whose FINAL was cut, a `final-only`, or a `run --resume` that goes straight to FINAL, reads the steps back. |
 | `MB-reports/MB-report.json`, `MB-report.md` | How the session ended (`stop_reason`), the commit FINAL chose, and the exports. |
 | `MB-reports/session_breakdown.json` | The session's tests, branches, lineage, spend and final choice, for dashboards and the RSI. |
 | `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv`, `conc_sweep_curve.png` | The [concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close), which runs unless `--no-enable-conc-sweep` is given: its summary (also carried into `session_breakdown.json`), every point measured and, with matplotlib installed, the curve. |

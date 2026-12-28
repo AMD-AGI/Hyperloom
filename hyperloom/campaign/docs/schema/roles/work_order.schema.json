@@ -1,0 +1,452 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.work_order/3",
+  "title": "work_order.json: what a worker's stretch starts from",
+  "description": "Written by the master when the next pass is a worker's (it then exits `ordered`), and given to `arbor worker --order`. `arbor.roles split` and `deal` write orders too: the master's, with a share of its directions and an id of their own. Each stretch's order is also kept as roles/NNNN-work_order.json, NNNN its first iteration. An Arbor before arbor.host 2.11 wrote the same record as arbor.work_order/1, read for one release.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "arbor",
+    "written_at",
+    "campaign",
+    "session",
+    "start_iteration",
+    "round",
+    "map",
+    "base",
+    "dossier",
+    "benchmark",
+    "skills",
+    "bar",
+    "target",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.work_order/3"
+    },
+    "id": {
+      "type": "string",
+      "description": "the order's id: the report that answers it names it"
+    },
+    "arbor": {
+      "type": "string",
+      "description": "the release of the Arbor that wrote it"
+    },
+    "written_at": {
+      "type": "string",
+      "description": "when it was written, ISO 8601, UTC"
+    },
+    "campaign": {
+      "type": "object",
+      "required": [
+        "config"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "type": "string"
+        },
+        "config": {
+          "type": "string",
+          "description": "the master's config file"
+        },
+        "pack": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "standalone",
+            "component"
+          ]
+        }
+      }
+    },
+    "session": {
+      "type": "string",
+      "description": "the session the stretch runs in: the master's, or the worker's own once it has taken the order (`from` then says where the master wrote it)"
+    },
+    "start_iteration": {
+      "type": "integer",
+      "description": "the stretch's first iteration, in `session`"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "the map round the stretch works; null in a campaign without map rounds. On the order of a master that deals its map (from @since(dealt-round-number)): the number its dealt round is kept under (`integrate/round-<n>/`), which the session counts, with the map's round in `map_round`"
+    },
+    "map_round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "from @since(dealt-round-number), on the order of a master that deals its map: the map round the dealt round works. A map round that is dealt again has the same `map_round` and another `round`"
+    },
+    "map": {
+      "type": "object",
+      "required": [
+        "open",
+        "directions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "the master's map file"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the map's phase when the order was written"
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`lane` when the map is a share of another"
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "the map is set and starts at the stretch's first pass"
+        },
+        "open": {
+          "type": "array",
+          "description": "the ids of `directions`",
+          "items": {
+            "type": "string"
+          }
+        },
+        "directions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "a direction the stretch works",
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "the direction's map id, m-<component>"
+              },
+              "kind": {
+                "enum": [
+                  "increment",
+                  "rewrite"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string",
+                "description": "what the direction is expected to give, or the evidence so far"
+              },
+              "rank": {
+                "type": "integer",
+                "description": "its place in the map, 1 the best"
+              },
+              "ceiling": {
+                "type": "string",
+                "description": "the most it could give, as the map states it"
+              },
+              "lane": {
+                "enum": [
+                  "increment",
+                  "kernel-plan",
+                  "architectural",
+                  "upstream"
+                ]
+              },
+              "plan": {
+                "type": "string",
+                "description": "a kernel-plan lane's plan: a file in the dossier"
+              },
+              "depends_on": {
+                "type": "array",
+                "description": "the directions it waits on; only those that travel with it are listed",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "nodes": {
+                "type": "integer",
+                "description": "the nodes it needs, 1 or more"
+              },
+              "upstream": {
+                "type": "object",
+                "description": "an upstream lane's change: where it is, and the image it needs when it needs one",
+                "required": [
+                  "repo",
+                  "pr",
+                  "commit"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "pr": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string"
+                  }
+                }
+              },
+              "ops": {
+                "type": "array",
+                "description": "the ops it works on",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tier": {
+                "enum": [
+                  "config",
+                  "framework",
+                  "kernel",
+                  "feature"
+                ]
+              },
+              "measured": {
+                "type": "boolean",
+                "description": "whether its ceiling comes from a profile of the served config"
+              }
+            }
+          },
+          "description": "the directions the stretch works, in the map's order"
+        }
+      }
+    },
+    "base": {
+      "type": "object",
+      "description": "the tree the stretch starts from",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "container": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the workspace's HEAD"
+        }
+      }
+    },
+    "dossier": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "where the master's dossier is"
+    },
+    "benchmark": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "where the benchmark's record is"
+    },
+    "skills": {
+      "type": "array",
+      "description": "the skills the campaign loads",
+      "items": {
+        "type": "string"
+      }
+    },
+    "bar": {
+      "type": "object",
+      "description": "the bar: the baseline, the best booked result, and their scale",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the primary metric's name"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "max or min"
+        },
+        "baseline": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "best": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "the factor that puts this node's readings on the first node's scale"
+        }
+      }
+    },
+    "target": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "the round's target on the primary metric"
+    },
+    "limits": {
+      "type": "object",
+      "description": "what bounds the run",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "max_iters": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_budget_minutes": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "started": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the run's start, ISO 8601: a time budget counts from it, not from each command"
+        },
+        "deadline": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "a host's deadline, ISO 8601"
+        }
+      }
+    },
+    "share": {
+      "type": "object",
+      "description": "on an order `arbor.roles split` cut: which share it is",
+      "required": [
+        "index",
+        "of",
+        "order"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "of": {
+          "type": "integer"
+        },
+        "order": {
+          "type": "string",
+          "description": "the order it was cut from"
+        }
+      }
+    },
+    "deal": {
+      "type": "object",
+      "description": "on an order `arbor.roles deal` dealt",
+      "required": [
+        "order",
+        "returned"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "type": "string",
+          "description": "the master's order it was dealt from"
+        },
+        "returned": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "for each direction dealt again: how often a worker reported it back open"
+        }
+      }
+    },
+    "from": {
+      "type": "object",
+      "description": "on an order a worker of its own session took: the session and iteration the master wrote",
+      "required": [
+        "session",
+        "start_iteration"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "start_iteration": {
+          "type": "integer"
+        }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "description": "on an order dealt to a slot of `arbor run --split workers`",
+      "required": [
+        "name",
+        "container",
+        "gpu_ids",
+        "port",
+        "base"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "container": {
+          "type": "string"
+        },
+        "gpu_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "port": {
+          "type": "integer"
+        },
+        "base": {
+          "type": "string",
+          "description": "the commit the slot's workspace was set to: the round's base"
+        }
+      }
+    }
+  }
+}

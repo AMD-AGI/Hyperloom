@@ -59,7 +59,7 @@ With the agent still opened in the same workspace, run:
 ```
 
 This command runs the setup skill installed from
-[`src/hyperloom/skills/hyperloom-setup/SKILL.md`](../../src/hyperloom/skills/hyperloom-setup/SKILL.md).
+[`hyperloom/skills/hyperloom-setup/SKILL.md`](../../hyperloom/skills/hyperloom-setup/SKILL.md).
 
 The setup skill is interactive. It creates or updates `.env` in the current
 workspace, records the selected run scenario, and stops before launching an
@@ -228,7 +228,7 @@ InferenceX into `INFERENCEX_PATH`; an InferenceX checkout of your own exported
 there in the shell reaches the runtime through the kernel-agent env file, not
 `.env`.
 The installer also stages the InferenceX client at the commit
-`src/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
+`hyperloom/tools/bench-config-mgr/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
 `INFERENCE_SUITE_TOOL_CACHE`, which every benchmark round reads without fetching
 anything; see [Staging and pins](../reference/inference-suite.md#staging-and-pins).
 After a code update that moves a pin, `install.sh --check-only` exits non-zero
@@ -258,10 +258,10 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+- [`3h`](../../examples/program/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
   first end-to-end check.
-- [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
-- [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
+- [`12h`](../../examples/program/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
+- [`custom advanced`](../../examples/program/hyperloom-custom-advanced/SKILL.md): user-selected
   model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
   `hyperloom run` flags.
 
@@ -289,7 +289,7 @@ The fixed demo skill is still a preset workload. Replacing the model path does n
 automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
-[`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
+[`custom advanced`](../../examples/program/hyperloom-custom-advanced/SKILL.md) to choose
 the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
 `hyperloom run` flags explicitly.
 
@@ -433,7 +433,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
+Use the hyperloom-run skill (@hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -490,5 +490,5 @@ the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,
-using `PYTHONPATH="$REPO_ROOT/src"` so the source checkout is importable. Use the
+using `PYTHONPATH="$REPO_ROOT/hyperloom/program:$REPO_ROOT/hyperloom/libs:$REPO_ROOT/hyperloom/tools/bench-config-mgr"` so the source checkout is importable. Use the
 same launch prompt as bare metal above.

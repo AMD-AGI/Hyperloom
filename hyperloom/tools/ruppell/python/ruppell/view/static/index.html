@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+     SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ruppell view</title>
+<script>
+  // the theme before the first paint: the viewer's choice, else the system's
+  try { const t = localStorage.getItem("ruppell.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header id="bar">
+  <span id="brand">ruppell view</span>
+  <span id="runlabel"></span>
+  <input id="omni" placeholder="step 1202 · t=184.3s · kernel or module name · rank 2      ( / )" autocomplete="off" spellcheck="false">
+  <label class="ctl">colour <select id="colorby">
+    <option value="cat">category</option><option value="module">module</option>
+    <option value="kernel">kernel</option><option value="how">graph / eager</option>
+  </select></label>
+  <span id="status"></span>
+  <button id="askbtn" class="btn" hidden title="Ask about the run (Q)">Ask <span class="kbd">Q</span></button>
+  <span class="seg" id="theme" role="group" aria-label="theme"><button data-t="light">Light</button><button data-t="system">System</button><button data-t="dark">Dark</button></span>
+  <button id="help" class="btn" title="keys (?)">?</button>
+</header>
+<div id="work"><div id="left">
+<div id="ovwrap"><div id="ovlabel"><b>Overview</b><span>GPU busy per rank · steps flagged</span></div><canvas id="overview" height="50"></canvas></div>
+<div id="main">
+  <div id="rulerpad"><div id="lanelabel">markers</div></div>
+  <div id="names"></div>
+  <div id="canvaswrap"><canvas id="ruler" height="38"></canvas><div id="readout" hidden></div><div id="scroller"><canvas id="tracks"></canvas></div></div>
+</div>
+<div id="divider"></div>
+<section id="drawer">
+  <nav id="tabs">
+    <button data-tab="details" class="on">Details</button>
+    <button data-tab="events">Events</button>
+    <button data-tab="stats">Stats</button>
+    <button data-tab="findings">Findings</button>
+    <button data-tab="steps">Steps</button>
+    <button data-tab="ranks">Ranks</button>
+    <button data-tab="compare">Compare</button>
+    <button data-tab="run">Run</button>
+    <button data-tab="markers">Markers<span class="c" id="mk-count" hidden></span></button>
+    <span id="legend"></span>
+  </nav>
+  <div id="tab-details" class="tab on"><p class="hint">Click a slice for what launched it: module, op, collective, graph replay, step. Hover for a summary. Drag to pan, wheel to zoom, Alt+drag (or drag on the ruler) to select a range.</p></div>
+  <div id="tab-events" class="tab"></div>
+  <div id="tab-stats" class="tab"></div>
+  <div id="tab-findings" class="tab"></div>
+  <div id="tab-steps" class="tab"></div>
+  <div id="tab-ranks" class="tab"></div>
+  <div id="tab-compare" class="tab"></div>
+  <div id="tab-run" class="tab"></div>
+  <div id="tab-markers" class="tab"></div>
+</section>
+</div><div id="askdiv" hidden title="Drag to resize; double-click for the default width"></div><aside id="ask" hidden aria-label="Ask about the run"></aside></div>
+<div id="card" hidden></div>
+<div id="keys" hidden>
+  <h3>Navigation</h3>
+  <table>
+    <tr><td>drag</td><td>pan</td></tr>
+    <tr><td>wheel, pinch</td><td>zoom at the cursor</td></tr>
+    <tr><td>shift+wheel, swipe</td><td>pan</td></tr>
+    <tr><td>Alt+drag, ruler drag</td><td>select a time range</td></tr>
+    <tr><td>double-click</td><td>zoom to the slice or step</td></tr>
+    <tr><td>W S · A D · ← →</td><td>zoom, pan</td></tr>
+    <tr><td>F</td><td>fit the selection</td></tr>
+    <tr><td>Z</td><td>zoom into the selected range</td></tr>
+    <tr><td>[ ]</td><td>previous, next step</td></tr>
+    <tr><td>Alt+← Alt+→, Backspace</td><td>view history (mouse back and forward too)</td></tr>
+    <tr><td>/</td><td>search: step N, t=SECONDSs, rank N, kernel or module name</td></tr>
+    <tr><td>E</td><td>the selected row in Events</td></tr>
+    <tr><td>R</td><td>the selected step in Ranks</td></tr>
+    <tr><td>Esc</td><td>clear selection and highlight</td></tr>
+    <tr><td>Q</td><td>the Ask panel (when the viewer runs with --agent)</td></tr>
+  </table>
+  <h3>Rows</h3>
+  <table>
+    <tr><td>click a rank</td><td>collapse it to a busy strip</td></tr>
+    <tr><td>📌</td><td>pin a row to the top</td></tr>
+  </table>
+  <h3>Markers</h3>
+  <table>
+    <tr><td>M</td><td>mark the selected range, or the point under the cursor</td></tr>
+    <tr><td>right-click a slice</td><td>mark it</td></tr>
+    <tr><td>click, double-click</td><td>a marker in the lane under the ruler: select it, edit it</td></tr>
+  </table>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

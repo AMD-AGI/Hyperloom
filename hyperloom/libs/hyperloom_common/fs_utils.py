@@ -1,0 +1,211 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Shared filesystem helpers: file classification, path helpers, and reads and writes that never follow a link a less-privileged process planted."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import hashlib
+import os
+import stat
+import urllib.parse
+from pathlib import Path
+from typing import IO, Callable, Sequence
+
+
+def is_private_dir(directory: Path | str) -> bool:
+    """Whether ``directory`` is a directory of this user's, not a link, that its group and others cannot write: in a
+    temporary directory every account shares, no other unprivileged account can have made it or put an entry in it.
+
+    For local temporary directories only. On shared storage another account of the group may own a directory this one
+    must write, and in a user namespace it shows as the overflow id: ask
+    :func:`~hyperloom_common.shared_storage.writable_problems` there.
+    """
+    try:
+        info = os.lstat(directory)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    )
+
+
+_PRIVATE_MODE = 0o600
+
+
+def directory_nofollow_flags() -> int:
+    """Open a directory for reading, refusing a link at its name."""
+    return os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _open_below(base: Path, parts: Sequence[str]) -> int:
+    """Open ``base`` then each of ``parts`` as a directory, made when missing, never through a symlink; return the
+    last fd.
+
+    ``base`` itself is refused when it is a link (a link above it is followed): a less-privileged process that writes
+    the directory holding it can swap it for a link to anywhere.
+    """
+    flags = directory_nofollow_flags()
+    fd = os.open(base, flags)
+    try:
+        for name in parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, 0o777, dir_fd=fd)
+            nxt = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_bytes_nofollow(path: Path | str, *, limit: int | None = None) -> bytes:
+    """Return the bytes of the regular file at ``path``; refuse a symlink, a FIFO or a device.
+
+    ``limit``: refuse (``EFBIG``) a file longer than this many bytes, without reading past it.
+    """
+    # O_NONBLOCK keeps a planted FIFO from hanging the app; regular files ignore it.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        data = handle.read(None if limit is None else limit + 1)
+    if limit is not None and len(data) > limit:
+        raise OSError(errno.EFBIG, "file too large", str(path))
+    return data
+
+
+def read_text_nofollow(path: Path | str) -> str:
+    """Return the UTF-8 text of the regular file at ``path``, refusing a symlink as :func:`read_bytes_nofollow` does."""
+    return read_bytes_nofollow(path).decode("utf-8")
+
+
+def create_nofollow(base: Path, rel: Sequence[str], *, mode: int = _PRIVATE_MODE) -> IO[str]:
+    """Create ``base/<rel...>`` fresh and return it open for text writing.
+
+    Directories on the way are opened without following links and created when
+    missing. An existing entry at the final name (a symlink, a hard link, a
+    FIFO) is unlinked, never written through, and the file is created with
+    ``O_EXCL``. ``mode`` (owner-only by default) is subject to the process umask.
+    """
+    *dirs, name = rel
+    dir_fd = _open_below(base, dirs)
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=dir_fd)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    return os.fdopen(fd, "w", encoding="utf-8")
+
+
+def write_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int = _PRIVATE_MODE) -> Path:
+    """Write ``text`` to ``base/<rel...>`` as :func:`create_nofollow` creates it, and return the path."""
+    with create_nofollow(base, rel, mode=mode) as handle:
+        handle.write(text)
+    return Path(base, *rel)
+
+
+def rewrite_lines_nofollow(path: Path | str, transform: Callable[[str], str], *, mode: int = _PRIVATE_MODE) -> None:
+    """Rewrite the regular file ``path`` line by line through ``transform``, in place, without following links.
+
+    The result is staged in ``<name>.redacting`` beside the file, created fresh
+    (an entry already there is unlinked, never written through) and moved over
+    the file only when ``transform`` changed something. A symlink, a FIFO or a
+    multiply linked file at ``path`` is refused. The file ends with ``mode``.
+    Raises ``OSError`` when it cannot be done; a staged file is removed first.
+    """
+    target = Path(path)
+    name, staged = target.name, target.name + ".redacting"
+    dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        src_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+        with os.fdopen(src_fd, "r", encoding="utf-8", errors="replace") as source:
+            info = os.fstat(src_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError(errno.EINVAL, "not a plain regular file", str(target))
+            try:
+                if _stage_transformed(source, dir_fd, staged, transform, mode):
+                    os.replace(staged, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                else:
+                    os.unlink(staged, dir_fd=dir_fd)
+                    os.fchmod(src_fd, mode)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(staged, dir_fd=dir_fd)
+                raise
+    finally:
+        os.close(dir_fd)
+
+
+def _stage_transformed(source: IO[str], dir_fd: int, staged: str, transform: Callable[[str], str], mode: int) -> bool:
+    """Write ``source`` through ``transform`` into a fresh ``staged``; whether any line changed."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(staged, dir_fd=dir_fd)
+    out_fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+    changed = False
+    with os.fdopen(out_fd, "w", encoding="utf-8") as destination:
+        for line in source:
+            new = transform(line)
+            changed = changed or new != line
+            destination.write(new)
+        destination.flush()
+        os.fchmod(out_fd, mode)
+    return changed
+
+
+def append_text_nofollow(base: Path, rel: Sequence[str], text: str) -> None:
+    """Append ``text`` to the regular file ``base/<rel...>``, creating it; refuse a symlink or a multiply linked file."""
+    *dirs, name = rel
+    dir_fd = _open_below(base, dirs)
+    try:
+        fd = os.open(
+            name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, _PRIVATE_MODE, dir_fd=dir_fd
+        )
+    finally:
+        os.close(dir_fd)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(errno.EINVAL, "not a plain regular file", str(Path(base, *rel)))
+        handle.write(text)
+
+
+def file_sha256(path: Path) -> str:
+    """The SHA-256 of a file's bytes, read in chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+#: What lies at the top of a Python virtual environment (PEP 405).
+VENV_MARKER = "pyvenv.cfg"
+
+
+def path_aliases(path: str | os.PathLike[str]) -> tuple[Path, ...]:
+    """``path`` as named (absolute and normalised, its links kept) and as it resolves, each once: a process may reach a
+    file by either, so a rule about where a path lies holds for both."""
+    named = Path(os.path.abspath(path))
+    return tuple(dict.fromkeys((named, Path(os.path.realpath(named)))))
+
+
+def lies_within(path: str | os.PathLike[str], tree: str | os.PathLike[str]) -> bool:
+    """Whether ``path``, by either of its names (:func:`path_aliases`), is ``tree`` or lies below it, by either of its."""
+    return any(alias.is_relative_to(root) for alias in path_aliases(path) for root in path_aliases(tree))
+
+
+#: The scheme of a URL that names a path on this machine.
+FILE_URL = "file://"
+
+
+def local_path(value: str) -> str | None:
+    """The absolute path ``value`` names on this machine: an absolute path as written, or the path of a ``file://`` URL
+    with its ``%`` escapes decoded (``file:///srv/a%20b`` is ``/srv/a b``); ``None`` for anything else, such as a remote
+    URL or a relative path."""
+    path = urllib.parse.unquote(value.removeprefix(FILE_URL)) if value.startswith(FILE_URL) else value
+    return path if os.path.isabs(path) else None

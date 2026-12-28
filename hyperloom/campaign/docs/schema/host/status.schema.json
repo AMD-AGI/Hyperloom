@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.status/1",
+  "title": "python3 -m arbor status: where a session is",
+  "description": "From arbor.host 2.7. Printed on stdout as one JSON line, read from the session's records; it changes nothing. Each key's meaning is the contract's queries.status.fields.",
+  "type": "object",
+  "required": ["schema", "session", "at", "running", "held_by", "mode", "iteration", "keeps", "phase", "in_flight", "pid", "heartbeat_age_s", "loop_age_s", "phase_deadline", "stuck", "seq", "messages", "end", "refused", "interface", "arbor"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "arbor.status/1"},
+    "session": {"type": "string"},
+    "at": {"type": "string", "description": "when it was read, ISO 8601 UTC"},
+    "running": {"type": "boolean"},
+    "held_by": {"type": ["string", "null"]},
+    "mode": {"type": ["string", "null"]},
+    "iteration": {"type": ["integer", "null"]},
+    "keeps": {"type": "integer"},
+    "phase": {"type": ["string", "null"]},
+    "in_flight": {"type": ["integer", "null"]},
+    "pid": {"type": ["integer", "null"]},
+    "heartbeat_age_s": {"type": ["number", "null"]},
+    "loop_age_s": {"type": ["number", "null"]},
+    "phase_deadline": {"type": ["number", "null"]},
+    "stuck": {"type": "boolean"},
+    "seq": {"type": "integer"},
+    "messages": {"type": "array", "items": {"type": "string"}},
+    "end": {"type": ["object", "null"]},
+    "refused": {"type": ["array", "null"], "items": {"type": "string"}},
+    "interface": {"type": "string"},
+    "arbor": {"type": "object", "required": ["version", "commit"], "additionalProperties": false,
+              "properties": {"version": {"type": "string"}, "commit": {"type": ["string", "null"]}}}
+  }
+}

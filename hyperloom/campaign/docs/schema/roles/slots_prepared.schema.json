@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.slots_prepared/3",
+  "title": "what `arbor slots prepare` prints: a slot made ready for a dealt order",
+  "description": "One JSON object on stdout, for a launcher that deals. A command's answer to the launcher, not a record between a master and a worker. The command resets the slot's workspace (its first commit, untracked files removed, the round's base applied and committed) and writes the worker's config and its order. The launcher starts `arbor worker --order <order_file> --config <config>` with its output in `log`.",
+  "type": "object",
+  "required": [
+    "schema",
+    "round",
+    "slot",
+    "order",
+    "config",
+    "order_file",
+    "session",
+    "log",
+    "base",
+    "deadline"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.slots_prepared/3"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round the order was dealt in"
+    },
+    "slot": {
+      "type": "string",
+      "description": "the slot's name"
+    },
+    "order": {
+      "type": "string",
+      "description": "the dealt work order's id"
+    },
+    "config": {
+      "type": "string",
+      "description": "the absolute path of the config the worker runs from: the campaign's on the slot, a session and a dossier of its own, the base's flags, no kernel lane, and the host's block with `deadline`"
+    },
+    "order_file": {
+      "type": "string",
+      "description": "the absolute path of the order as the worker takes it, with its `slot`"
+    },
+    "session": {
+      "type": "string",
+      "description": "the absolute path of the worker's session, where its exit record, heartbeat and report are"
+    },
+    "log": {
+      "type": "string",
+      "description": "the absolute path where the launcher writes the worker's output"
+    },
+    "base": {
+      "type": "string",
+      "description": "the commit the slot's workspace is at: the round's base, applied on the image"
+    },
+    "deadline": {
+      "type": "string",
+      "description": "the worker's deadline as it was given: ISO 8601 with a timezone, or `none`"
+    }
+  }
+}

@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.account/1",
+  "title": "account.jsonl: one line a turn, what the agent said",
+  "description": "From arbor.host @since(turn-account). Written when an agent's turn ends, however it ends, under the lock rule the journal has, in both modes. It holds every text block the agent said in the turn, in order and whole, and nothing of its tools: no input, no result, no prompt. A credential-shaped value is taken out before the line is written. A reader takes a missing line for a turn of an older Arbor, and passes over a key it does not know.",
+  "type": "object",
+  "required": [
+    "schema",
+    "at",
+    "epoch",
+    "started",
+    "seconds",
+    "turn",
+    "iteration",
+    "model",
+    "starts",
+    "sessions",
+    "ended",
+    "blocks",
+    "chars",
+    "tool_calls"
+  ],
+  "properties": {
+    "schema": {
+      "const": "arbor.account/1"
+    },
+    "at": {
+      "type": "string",
+      "description": "when the turn ended, ISO 8601 UTC"
+    },
+    "epoch": {
+      "type": "number",
+      "description": "the same, in seconds since the epoch, with its fraction"
+    },
+    "started": {
+      "type": "string",
+      "description": "when the turn began, ISO 8601 UTC"
+    },
+    "seconds": {
+      "type": "number",
+      "description": "how long the turn ran, all its starts"
+    },
+    "turn": {
+      "type": "string",
+      "description": "the turn's label: agent, critic, server, bench, a run skill's (run:<skill>), a trigger skill's"
+    },
+    "iteration": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "the iteration the turn belongs to; null for a turn outside one"
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the model of the turn's own calls; null when no call was read"
+    },
+    "starts": {
+      "type": "integer",
+      "description": "how often the turn was started: more than 1 when its model could not be reached at first"
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "the agent's own session id of each start, which names its transcript"
+    },
+    "ended": {
+      "enum": [
+        "done",
+        "cut",
+        "error"
+      ],
+      "description": "done: the turn returned, or the harness ended it with its work done (by says so). cut: a time bound or a stop ended it. error: it raised, and error says what"
+    },
+    "by": {
+      "enum": [
+        "harness"
+      ],
+      "description": "with ended done: the harness ended the turn itself once its work was done (a bench turn whose output was written and that did not end in time). Absent when the turn returned"
+    },
+    "error": {
+      "type": "string",
+      "description": "with ended error: the error's first line"
+    },
+    "blocks": {
+      "type": "array",
+      "description": "every text block the agent said, in the order it was said. The main agent's are all of them. A sub-agent's are those the SDK's stream showed: of one that runs in the background not every message is shown, and its transcript holds the rest",
+      "items": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "when the block was read, ISO 8601 UTC"
+          },
+          "text": {
+            "type": "string",
+            "description": "the block, whole. Absent only in a turn over the limit, for a block that is neither its first nor its last"
+          },
+          "chars": {
+            "type": "integer",
+            "description": "the characters of a block whose text was left out"
+          },
+          "sub": {
+            "type": "boolean",
+            "description": "true for a block a sub-agent of the turn said"
+          }
+        }
+      }
+    },
+    "chars": {
+      "type": "integer",
+      "description": "the characters of the blocks' text"
+    },
+    "tool_calls": {
+      "type": "integer",
+      "description": "the turn's own tool calls, counted; what they were is the trace's"
+    },
+    "redacted": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "the kinds of credential-shaped values taken out of the text, when any was"
+    },
+    "left_out": {
+      "type": "integer",
+      "description": "with a turn over the limit: the characters of the blocks whose text was left out"
+    },
+    "asked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "the kinds of choice the turn's prompt asked the agent to state, when it asked for any (arbor.decision/1's kinds)"
+    },
+    "not_asked": {
+      "type": "string",
+      "description": "on an iteration's agent turn that was asked for no pick: why (chapter, lane, revisit, bundle, no choice, no map, template, or not told)"
+    }
+  }
+}

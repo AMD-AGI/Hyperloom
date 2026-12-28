@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom InferenceSuite reference
 
-InferenceSuite (`src/inference_suite/`) resolves a session's base launch and runs
+InferenceSuite (`hyperloom/tools/bench-config-mgr/inference_suite/`) resolves a session's base launch and runs
 every benchmark round Hyperloom measures. It builds only on `hyperloom_common` and
 third-party libraries. It records what a round measured; thresholds, judgements
 and validity stay in Hyperloom.
@@ -49,7 +49,7 @@ gives the base:
 3. the framework's cookbook: the SGLang cookbook, the vLLM recipes site, or
    ATOM's catalog (fixed workloads only);
 4. for a fixed workload only, the default table shipped in
-   `src/inference_suite/recipe/defaults/table.yaml`: the framework's row for the
+   `hyperloom/tools/bench-config-mgr/inference_suite/recipe/defaults/table.yaml`: the framework's row for the
    architecture the session's card reports (the query's `gfx`), else the
    framework's fallback row (`--trust-remote-code` alone), with a warning that
    names the architecture no row was tuned for, or that the architecture is
@@ -218,6 +218,47 @@ A package that fails to prepare leaves the server up with `/health` at 503 and
 nothing in its log, so once the server has logged its ready line the round asks
 `GET /v1/status` every 5 s and stops as `server_model_failed` on a model it
 reports `failed`, with the server's own error.
+
+For a local `hyperloom run --framework loom`, pass the package directory as
+`--model` and a launch script holding its `loom-serve` line as
+`--reference-script`: no recipe source knows Loom, so the session's base is the
+operator's launch script. Keep `--conc` within what the package admits (its
+`pending_requests`, above): the client fails a pass when more than 5 % of its
+requests fail, and the default `--conc` of 64 is twice the default queue. No Git
+checkout, `--framework-path` or Loom Skills installation is needed.
+`--autonomous-agent` and `--dev-leases` are refused: their sandboxes hold a
+server to the cards they are lent with ROCr's mask, which does not confine HRX,
+and an autonomous agent measures with InferenceX's client, which sends
+`/v1/completions` under the package's path as the model. The session snapshots `model.json`, the `program/*.loom` sources and
+the other package files before pinning the stack. A specialist edits component
+`loom` at the root of its worktree. Each test, including the baseline, serves
+its own copy with the recipe's patches applied, and every test's points are
+rendered from the snapshot, so editing the package's other files once the
+session runs changes no test. The runner checks the recorded launch against
+that copy. Resume, FINAL and the concurrency sweep reuse the session snapshot.
+
+Keep the package available for the session. The session hashes the archives
+under `parameter/` once and shares them in place. The directory or its archive
+files may be symlinks. A changed timestamp triggers a content check, so a
+permission change or another hard link does not invalidate the snapshot.
+Replacing an archive or changing its bytes does.
+
+Tokenizer files and `generation_config.json` are fixed. The client sends
+temperature 0 and `max_tokens=OSL`. A test may change only `rows`,
+`prefill_capacity`, `pending_requests` and `draft_depth` in a preset's
+`execution` or the deployment's `definition`, and `draft_depth` only where the
+snapshot already drafts (a depth of 1 or more there): drafting is exact, but its
+acceptance on the session's random prompts is not a deployment's, so a test
+never turns it on. Every other field of `model.json` and `deployment.json` must
+match the snapshot, `max_tokens`, sampling options and `parameters` included,
+and a test may neither add nor remove `deployment.json`. That includes
+`context_capacity`: the benchmark's requests are shorter than it, so a smaller
+one could measure faster while it refuses longer prompts. The compile refuses a
+test that breaks this before it is queued, and the runner checks again. The
+session also pins `--preset`. Use package-relative paths for the files the
+documents name; `deployment.json` must name `model.json`, and neither document
+may set `base_directory`, which would make `loom-serve` read the card and
+programs from that directory instead of the test's copy.
 
 ## Launch layers
 
@@ -428,8 +469,8 @@ mark. Nothing is matched by port or command line. `stop` reaps the server a
 ## Staging and pins
 
 A round fetches nothing. The InferenceX client, at the commit
-`src/inference_suite/pins.py` pins, and the AgentX harness, installed with
-`--no-deps` from `src/inference_suite/agentx-client.lock` into the relocatable
+`hyperloom/tools/bench-config-mgr/inference_suite/pins.py` pins, and the AgentX harness, installed with
+`--no-deps` from `hyperloom/tools/bench-config-mgr/inference_suite/agentx-client.lock` into the relocatable
 CPython 3.12 build `pins.py` pins, are staged ahead of time into a tool cache with
 one `staging_manifest.json`. InferenceX's files are read from the pinned commit's tree (`git archive`),
 never from a checkout's working tree: a `--source` checkout's local edits, untracked files and later commits are
@@ -452,7 +493,7 @@ round finds no `lm_eval` installed in the Python that runs it.
 
 `install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
 lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-of the `runner` extra, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+of the `runner` extra, `hyperloom/tools/bench-config-mgr/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python that has its own), which `inference_suite` ships as package data: pip installs only
 distributions that lock pins, each matching a hash it lists, and an install missing the lock
 refuses with `staging_missing`. `check` fails with `staging_missing`

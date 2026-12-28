@@ -1,0 +1,8 @@
+{
+ "sources": [
+  {"id": "arbor-notes", "kind": "dir", "path": "arbor/knowledge", "adapter": "markdown",
+   "policy": "copy", "licence": "Arbor's", "distribution": "public", "trust": "curated",
+   "scope": ["serving", "hardware"],
+   "description": "Arbor's own notes, also rendered into every agent's program"}
+ ]
+}

@@ -1,0 +1,1387 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# Reference copy of the rule pack: the facts about projects outside this repository that our rules and log readers
+# depend on. A session reads the pack named by HYPERLOOM_RULE_PACK, and this copy when the variable is not set, so a fact
+# that changed upstream is changed by publishing a pack, not by changing code.
+#
+# Entry kinds, a closed list in hyperloom.common.outside_facts.rule_pack:
+#   names         closed set of names, each under the role the code reads it by
+#   log_regex     a pattern for a log line; every examples.match line must match it, every examples.no_match line must not
+#   env_default   an environment variable and the value a launch sets
+#   component_layout  where a component's upstream paths lie in the image (sections), the files no patch can change in
+#                 any session (refuse: compiled files or fixed model inputs), the files only a native build of the
+#                 component measures (native: its native sources and build definition, refused unless native builds
+#                 are configured), each a pattern of a file's name, or with a slash of its upstream path, where *
+#                 also matches a slash, and the package directories its runtime writes builds into (generated); every
+#                 examples.place line "<upstream path> -> <base>:<path in base>" must be placed so, every
+#                 examples.native line placed so and named native, every examples.refuse path refused. A component
+#                 no image installs lies over the pinned checkout of its upstream (base: checkout) in every section,
+#                 each section native throughout ("<prefix>/*"); a framework the operator runs from a checkout of
+#                 their own lies over the session's snapshot of it (base: tree), its native files refused like refuse
+#   kernel_knob   a compile-time launch parameter of a native kernel a sweep may force per kernel instance: the
+#                 upstream file, the anchor line (exactly once in it) a rendered insert line follows, the axes whose
+#                 values make one instance (a key), the values a key may be given, the GPU architectures the anchored
+#                 branch is compiled for, and the microbenchmark case of a key (bench); the settings of every example
+#                 applied to its source must give its expected text (hyperloom.common.outside_facts.kernel_knob)
+#   arg_value     reserved: no rule reads one yet, so a pack that holds one is refused
+#   kernel_table  reserved: no rule reads one yet, so a pack that holds one is refused
+# Every entry names its project, says why the fact exists and carries examples. A pack that fails its own examples, or
+# lacks an entry the code reads, is refused when it is loaded; nothing falls back to a default.
+version: "33"
+facts:
+  aiter_meta_dir:
+    kind: names
+    project: aiter
+    reason: >-
+      aiter reads its device sources and code generators (csrc, hsa, 3rdparty) from one meta directory, which it also puts
+      first on sys.path so that "from csrc.cpp_itfs.pa.pa import ..." resolves while aiter.ops is imported. It works the
+      directory out from where aiter/jit/core.py sits: the install_mode file beside the package says develop (also when
+      the file is missing) for a source checkout, whose meta directory is the directory around the package, and anything
+      else for a wheel, whose meta directory is the aiter_meta package beside it. The variable overrides that, and aiter
+      ignores a value whose directory holds no csrc. An aiter package laid anywhere else, as the farm lays a patched one,
+      therefore finds none of it and "import aiter" stops at "No module named 'csrc'" unless the variable names the
+      image's own directory.
+    names:
+      variable: AITER_META_DIR
+      wheel_dir: aiter_meta
+      marker_dir: csrc
+      install_mode_file: install_mode
+      develop_mode: develop
+    examples:
+      - "hyperloom.measure.farm: a farm that lays a patched aiter sets the variable to the image's own meta directory, resolved as aiter resolves it, unless the server already inherits one"
+
+  sglang_image_layout:
+    kind: names
+    project: SGLang serving image
+    reason: >-
+      The SGLang image keeps its source checkouts (aiter, sglang, vllm, flydsl) below one workspace directory, and
+      aiter's default tuned tables below the aiter checkout.
+    names:
+      workspace: /sgl-workspace
+      aiter_configs: aiter/aiter/configs
+    examples:
+      - "hyperloom.measure.compile: IMAGE_SOURCE_ROOTS lists the workspace as a place sources are read from"
+      - "hyperloom.measure.framework.base: DEFAULT_CONFIGS is the aiter tables directory, the workspace joined with aiter_configs"
+
+  context_length_flags:
+    kind: names
+    project: SGLang, vLLM
+    reason: >-
+      The server flag that sets the context length a server serves is named by the framework that takes it; a launch that
+      serves less than the evaluation needs fails the evaluation after the cluster time is spent.
+    names:
+      sglang: --context-length
+      vllm: --max-model-len
+    examples:
+      - "hyperloom.measure.eval_context: a launch's served context is read from whichever of the two flags it carries"
+
+  python_import_errors:
+    kind: names
+    project: Python
+    reason: A failed import raises one of these two exceptions, and the log line that reports it starts with its name.
+    names:
+      import_error: ImportError
+      module_not_found_error: ModuleNotFoundError
+    examples:
+      - "hyperloom.common.failure_signature: the missing-module and import-failure signatures"
+
+  rocr_visible_devices:
+    kind: names
+    project: ROCm (ROCr runtime)
+    reason: >-
+      The device mask a sandbox's cards are leased through; it renumbers the visible devices 0..N-1, so every reader that
+      maps a card to an ordinal goes through it.
+    names:
+      env: ROCR_VISIBLE_DEVICES
+    examples:
+      - "hyperloom.rounds.gpu.gpu_pin: a benchmark point's cards are pinned through it"
+      - "hyperloom.measure.runner.run: the runner reads the ordinals its sandbox's mask lists"
+
+  kfd_process_listing:
+    kind: names
+    project: amdkfd (the Linux amdgpu kernel driver's compute interface)
+    reason: >-
+      The kernel lists every process that has opened the GPU compute interface in one directory, a subdirectory per
+      process id (the id in the host's namespace). It holds a vram_<gpu id> file with the bytes the process has resident
+      on that GPU and a queues directory with one directory per compute queue, whose gpuid file names the GPU the queue
+      runs on. The topology below the same root numbers the GPUs: a node directory per device, whose gpu_id file is 0 for a
+      CPU and the kernel's id for a GPU, in the order the ROCm runtime counts devices for ROCR_VISIBLE_DEVICES. The ROCm
+      tools (rocm-smi --showpids, amd-smi process) read these same files, so a process that holds a card is found here with
+      no tool whose output format changes between ROCm releases and without root. A container is refused (EPERM) the
+      gpu_id and properties of every GPU node its device cgroup does not grant, and the runtime (libhsakmt) leaves such a
+      node out when it numbers the devices.
+    names:
+      root: /sys/class/kfd/kfd
+      processes: proc
+      nodes: topology/nodes
+      queues: queues
+      queue_gpu_id: gpuid
+      vram_prefix: vram_
+      node_properties: properties
+      render_minor_key: drm_render_minor
+    examples:
+      - "hyperloom.sandbox.card_occupancy: read_holders maps a card ordinal to the gpu_id of the n-th GPU node and lists the processes that have a queue or resident memory on it"
+      - "hyperloom.common.kfd_topology: the render node of a card is the drm_render_minor line of its node's properties file, which reads 'drm_render_minor 128' for the first GPU of a machine"
+      - "kernel tree, as read on a GPU node: /sys/class/kfd/kfd/proc/4242/vram_61439 holds 8589934592 and /sys/class/kfd/kfd/proc/4242/queues/0/gpuid holds 61439"
+      - "hyperloom.sandbox.card_occupancy: read_holders skips a GPU node whose gpu_id reads permission denied, as a one-GPU pod read /sys/class/kfd/kfd/topology/nodes/2/gpu_id"
+
+  linux_pid_namespace:
+    kind: names
+    project: Linux kernel
+    reason: >-
+      The kernel's process list of the GPUs names a process by its id in the host's (initial) pid namespace. A reader can
+      only match those ids to what it sees in /proc when it is in that namespace itself, which the link below says by
+      naming the namespace's inode, a fixed number the kernel gives the initial one. A reader in a namespace of its own
+      cannot match them and counts holders per card instead.
+    names:
+      link: self/ns/pid
+      initial: "pid:[4026531836]"
+    examples:
+      - "hyperloom.sandbox.card_occupancy: the process ids of the list are matched to /proc only by a reader whose /proc/self/ns/pid is the initial namespace, otherwise the probe counts the holders of each card without naming whose they are"
+
+  drm_fdinfo:
+    kind: names
+    project: Linux kernel (DRM, the amdgpu driver)
+    reason: >-
+      A process that has a GPU's render node open says what memory it holds on it in the fdinfo file of that descriptor:
+      a drm-client-id line (one per open DRM file, shared by every descriptor that duplicates it) and a drm-memory-vram line
+      with a number and a unit (KiB, MiB, or no unit for 0). The descriptor's link names the render node, /dev/dri/renderD
+      and the node's minor, which the GPU's node of the kernel's topology states. This is how a reader in a pid namespace of
+      its own learns what the processes it can see hold, to set against the kernel's list of the whole machine.
+    names:
+      fd_dir: fd
+      fdinfo_dir: fdinfo
+      render_node_prefix: renderD
+      client_id_key: drm-client-id
+      vram_key: drm-memory-vram
+    examples:
+      - "hyperloom.sandbox.drm_fdinfo: /proc/4242/fdinfo/7 of a descriptor that links to /dev/dri/renderD152 reads 'drm-client-id: 17' and 'drm-memory-vram: 249506392 KiB'"
+
+  amdgpu_vram_counters:
+    kind: names
+    project: Linux kernel (the amdgpu driver)
+    reason: >-
+      The driver states the video memory of each GPU in two files of its device directory, in bytes: mem_info_vram_used,
+      what is allocated on the GPU now (by any process, and by the driver itself), and mem_info_vram_total. rocm-smi
+      --showmeminfo vram prints the same values. A GPU's device directory is the device link of its render node under
+      the DRM class directory, named by the render node prefix and the minor its node of the kernel's topology states
+      (drm_render_minor). The class directory lists every GPU of the machine, those of other containers as well, and
+      neither its order nor rocm-smi's is the one the ROCm runtime numbers devices in, so a card's counters are found
+      through its node of the topology, never by a position.
+    names:
+      root: /sys/class/drm
+      device: device
+      vram_used: mem_info_vram_used
+      vram_total: mem_info_vram_total
+    examples:
+      - "hyperloom.common.kfd_topology: card_vram reads the memory of a card in the device directory of the render node its node of the topology names"
+      - "sysfs, as read in a container given 4 of an MI325X machine's 8 GPUs: card 0 is node 6 of the topology, whose drm_render_minor 160 names /sys/class/drm/renderD160/device, where mem_info_vram_used holds 297771008 and mem_info_vram_total 274861129728 on an idle card; rocm-smi numbers that card 3"
+
+  pytorch_tunableop_env:
+    kind: names
+    project: PyTorch
+    reason: >-
+      TunableOp tunes a GEMM shape the first time a server runs it when ENABLED is 1 and TUNING is not 0, which makes the
+      measured number depend on the tuning that ran inside the measurement; the results file is named by FILENAME.
+    names:
+      enabled: PYTORCH_TUNABLEOP_ENABLED
+      tuning: PYTORCH_TUNABLEOP_TUNING
+      table: PYTORCH_TUNABLEOP_FILENAME
+    examples:
+      - "hyperloom.toolbox.acceptance: a launch with ENABLED=1 and TUNING not 0 is refused as online tuning"
+      - "hyperloom.measure.compile: PER_DEVICE_TABLE_ENVS lists FILENAME, the table that is placed once per device ordinal"
+
+  inferencex_benchmark_envs:
+    kind: names
+    project: InferenceX
+    reason: >-
+      The names of the workload, the request and the evaluation in benchmark.envs, as InferenceX's benchmark scripts read
+      them and, for the evaluation, as Hyperloom's round translation reads them; a renamed variable is silently ignored
+      and the point measures another workload. EVAL_ONLY is the switch benchmark_lib.sh's run_benchmark_serving returns
+      on before the bench, so a round only evaluates.
+    names:
+      isl: ISL
+      osl: OSL
+      random_range_ratio: RANDOM_RANGE_RATIO
+      conc: CONC
+      run_eval: RUN_EVAL
+      eval_only: EVAL_ONLY
+      num_prompts: NUM_PROMPTS
+      num_warmups: NUM_WARMUPS
+      max_model_len: MAX_MODEL_LEN
+      tp: TP
+      ep: EP
+      eval_tasks: HYPERLOOM_EVAL_TASKS
+      eval_limit: HYPERLOOM_EVAL_LIMIT
+      eval_tokenized_requests: HYPERLOOM_EVAL_TOKENIZED_REQUESTS
+    examples:
+      - "hyperloom.measure.surface: SURFACE_ENV_KEYS, POINT_ENV_KEYS and REQUEST_ENV_KEYS group these names by who may set them"
+      - "hyperloom.common.env_safety: BLOCKED_EXTERNAL_ENV_NAMES refuses these names in an env export from an untrusted source"
+
+  hip_graph_packet_capture:
+    kind: env_default
+    project: ROCm (HIP runtime, CLR)
+    reason: >-
+      The HIP runtime replays a captured graph from its recorded packets by default, and the ROCm profiler then records a
+      replay's kernels only when a host sync follows it; replayed node by node (0) every replay is recorded.
+    env: DEBUG_CLR_GRAPH_PACKET_CAPTURE
+    value: "0"
+    examples:
+      - "hyperloom/rounds/configs/profile_sglang.yaml, profile_vllm.yaml and profile_atom.yaml: the profile launch's env block"
+
+  torch_symbolize_mode:
+    kind: env_default
+    project: PyTorch (the C++ stack symbolizer of torch/csrc/profiler/unwind)
+    reason: >-
+      A CUDA-graph profile of SGLang (--enable-profile-cuda-graph) records the allocator's history with C++ stacks and
+      dumps it after the capture (torch.cuda.memory._dump_snapshot), which names every C++ frame. By default PyTorch
+      names them by running addr2line and reads the text after the last colon of each "file:line" answer with std::stoi,
+      which throws when that text is neither a number nor "?", and the server dies with "RuntimeError: stoi" after the
+      capture traces are written (seen on a ROCm PyTorch serving DeepSeek-V4-Flash). In dladdr mode PyTorch names a frame
+      from the loader's symbol table and parses no addr2line output; it accepts dladdr, addr2line and fast here.
+    env: TORCH_SYMBOLIZE_MODE
+    value: dladdr
+    examples:
+      - "hyperloom/rounds/configs/profile_sglang.yaml: the profile launch's env block"
+
+  torch_memory_snapshot_frame:
+    kind: log_regex
+    project: PyTorch (torch.cuda.memory) as SGLang's CUDA-graph profile calls it
+    reason: >-
+      SGLang's CUDA-graph profile dumps the allocator's memory snapshot after the capture
+      (torch.cuda.memory._dump_snapshot, which calls torch._C._cuda_memorySnapshot). A traceback through these frames is
+      the profiler's own bookkeeping failing after the capture ran, not the served model.
+    pattern: >-
+      \bin (?:_dump_snapshot|_post_process_after_profile)\s*$|\b_cuda_memorySnapshot\(
+    examples:
+      match:
+        - '  File "/opt/venv/lib/python3.10/site-packages/torch/cuda/memory.py", line 1059, in _dump_snapshot'
+        - "    return _C._cuda_memorySnapshot(None)"
+        - '  File "/sgl-workspace/sglang/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py", line 872, in _post_process_after_profile'
+      no_match:
+        - "Memory Usage is saved to cuda_graph_runner_memory_usage.pickle"
+        - '  File "/sgl-workspace/sglang/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py", line 1120, in capture'
+        - '  File "/opt/venv/lib/python3.10/site-packages/torch/cuda/memory.py", line 900, in memory_snapshot_summary'
+
+  hip_undefined_symbol:
+    kind: log_regex
+    project: glibc (the dynamic loader), as it reports PyTorch, aiter and SGLang extensions
+    reason: A compiled extension that references a symbol nothing defines does not load; the loader names it this way.
+    pattern: undefined symbol
+    examples:
+      match:
+        - "ImportError: /sgl-workspace/sglang/python/sgl_kernel/common_ops.abi3.so: undefined symbol: _ZN3c104cuda14ExchangeDeviceEa"
+      no_match:
+        - "undefined behavior sanitizer is not enabled"
+
+  hip_no_kernel_image:
+    kind: log_regex
+    project: ROCm (HIP runtime)
+    reason: A kernel built for another GPU architecture than the device's is reported this way when it is launched.
+    pattern: no kernel image is available
+    examples:
+      match:
+        - "RuntimeError: HIP error: no kernel image is available for execution on the device"
+      no_match:
+        - "RuntimeError: HIP error: out of memory"
+
+  hip_no_binary_for_gpu:
+    kind: log_regex
+    project: ROCm (HIP runtime)
+    reason: A code object that holds no binary for the device's architecture is refused with this error name.
+    pattern: hipErrorNoBinaryForGpu
+    examples:
+      match:
+        - "hipErrorNoBinaryForGpu: Unable to find code object for all current devices"
+      no_match:
+        - "hipErrorOutOfMemory: out of memory"
+
+  hsa_status_error:
+    kind: log_regex
+    project: ROCm (ROCr runtime)
+    reason: >-
+      A failed HSA call is reported with a status name that starts with this prefix; the HIP runtime aborts a queue with
+      one when a kernel that is running faults, so the status names a GPU fault, not an absent kernel.
+    pattern: HSA_STATUS_ERROR
+    examples:
+      match:
+        - "HSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception."
+        - ":0:rocdevice.cpp            :3020: 2245381405 us:  Callback: Queue 0x7f2b44400000 aborting with error : HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: The agent attempted to access memory beyond the largest legal address. code: 0x29"
+      no_match:
+        - "HSA runtime initialised with status success"
+
+  hip_error_prefix:
+    kind: log_regex
+    project: ROCm (HIP runtime)
+    reason: Every HIP call that fails names its error with this prefix (hipErrorIllegalAddress, hipErrorOutOfMemory, ...).
+    pattern: hipError
+    examples:
+      match:
+        - "Search for `hipErrorIllegalAddress' in the ROCm documentation"
+      no_match:
+        - "hipcc finished with no error"
+
+  argparse_unrecognized_arguments:
+    kind: log_regex
+    project: Python (argparse)
+    reason: >-
+      argparse refuses a command line that carries a flag its parser does not define with this message; the singular and
+      the plural both occur, so it is regular-expression source.
+    pattern: unrecognized arguments?
+    examples:
+      match:
+        - "launch_server.py: error: unrecognized arguments: --enable-profile-cuda-graph"
+        - "launch_server.py: error: unrecognized argument: --enable-profile-cuda-graph"
+      no_match:
+        - "launch_server.py: error: the following arguments are required: --model-path"
+
+  argparse_invalid_choice:
+    kind: log_regex
+    project: Python (argparse)
+    reason: argparse refuses a flag value that is not one of the choices its parser lists with this message.
+    pattern: invalid choice
+    examples:
+      match:
+        - "launch_server.py: error: argument --attention-backend: invalid choice: 'fa9' (choose from 'triton', 'aiter')"
+      no_match:
+        - "launch_server.py: error: argument --tp-size: invalid int value: 'many'"
+
+  transformers_unknown_architecture:
+    kind: log_regex
+    project: Transformers
+    reason: >-
+      Transformers raises this for a checkpoint whose model_type or architecture it does not know, which a newer release
+      or the model's remote code resolves and a retry does not.
+    pattern: does not recognize this architecture
+    examples:
+      match:
+        - "but Transformers does not recognize this architecture. This could be because of an issue with the checkpoint"
+      no_match:
+        - "Transformers loaded the architecture from the checkpoint's config"
+
+  transformers_does_not_recognize:
+    kind: log_regex
+    project: Transformers
+    reason: >-
+      The first half of the same message, which names the model type that was refused; it is read for the type, so it is
+      its own fact.
+    pattern: Transformers does not recognize
+    examples:
+      match:
+        - "The checkpoint you are trying to load has model type `qwen3_5` but Transformers does not recognize this architecture."
+      no_match:
+        - "The checkpoint you are trying to load has model type `qwen3` and Transformers loads it"
+
+  aiter_log_tuned_config:
+    kind: names
+    project: aiter
+    reason: >-
+      aiter logs a tuned-table lookup that missed unconditionally, and one that hit only when this variable is a non-zero
+      integer in the server's environment; a log without it cannot tell a table that nothing read from one whose hits
+      were not logged.
+    names:
+      env: AITER_LOG_TUNED_CONFIG
+    examples:
+      - "hyperloom.toolbox.table_hits: a table is called not exercised only when a server with this variable set logged no hit in its rows"
+      - "hyperloom.toolbox.planner: every point it plans launches its server with this variable at 1, a baseline's and a candidate's alike"
+
+  aiter_tuned_hit:
+    kind: log_regex
+    project: aiter
+    reason: >-
+      The line aiter logs, under AITER_LOG_TUNED_CONFIG, when a GEMM lookup resolved in a tuned row. The lookup asks for
+      M and finds the row of padded_M, so the group M is the row's M and the other groups are the columns the line prints
+      of the row it found, named as the table's columns (otype is the column outdtype). The dense bf16 lines print the
+      shape's dtypes, flags, libtype and kernel name; the a8w8 lines print only cu_num and the kernel name, after a space
+      before the comma that follows the path.
+    pattern: |-
+      (?x)
+      shape (?:\s+is)? \s+ M:\d+, \s+ N:\d+, \s+ K:\d+ ,?
+      (?: \s+ dtype='(?P<dtype>[^']*)' \s+ otype='(?P<outdtype>[^']*)'
+          \s+ bias=(?P<bias>True|False), \s+ scaleAB=(?P<scaleAB>True|False)
+          , \s+ bpreshuffle=(?P<bpreshuffle>True|False) )?
+      \s+ found \s+ padded_M: \s+ (?P<M>\d+), \s+ N:(?P<N>\d+), \s+ K:(?P<K>\d+)
+      \s+ is \s+ tuned \s+ on \s+ cu_num \s+ = \s+ (?P<cu_num>\d+) \s+ in \s+ (?P<table>[^\s,!]+)
+      (?: \s* , \s+ libtype \s+ is \s+ (?P<libtype>\w+) )?
+      (?: \s* , \s+ kernel \s+ name \s+ is \s+ (?P<kernelName>[^\s!]*) )?
+    examples:
+      match:
+        - "[aiter] shape is M:4, N:6144, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 4, N:6144, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is torch, kernel name is torch"
+        - "[aiter] shape is M:192, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 192, N:4096, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is torch, kernel name is native"
+        - "[aiter] shape is M:512, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 512, N:4096, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is flydsl, kernel name is flydsl_hgemm_abf16_wbf16_bf16_t128x64x64x4_ks1_w4x2x1_bias0_ktail0_gm0_pft_gfx950"
+        - "[aiter] shape is M:1392, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 2048, N:4096, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is opus, kernel name is opus_gemm_mono_tile_512x128x256x64_2x4_16x16x32_0x0x0_nooob"
+        - "[aiter] shape is M:64, N:6144, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 64, N:6144, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is triton, kernel name is auto"
+        - "(Worker_TP7 pid=380239) [aiter] shape is M:16384, N:4608, K:8192 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 8192, N:4608, K:8192 is tuned on cu_num = 256 in /work/merged_tuned_dense_bf16.csv,"
+        - "[aiter] shape is M:12, N:34816, K:5120, found padded_M: 16, N:34816, K:5120 is tuned on cu_num = 256 in /work/hl-framework-x/tables/AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE/5c34e83d432c56e2/k-5c34e83d432c56e2 , kernel name is a8w8_blockscale_bpreshuffle_1x128x128_256x16x64x256_16x16_16x16_16x16x1_16x16x1_1x16x1x16_4_1x1_intrawave_v1!"
+      no_match:
+        - "[aiter] shape is M:512, N:6144, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False, not found tuned config in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, will use default config! using torch solution:0"
+        - "[aiter] shape is M:8192, N:7168, K:5120, not found tuned config in /work/hl-framework-x/merged/a8w8_bpreshuffle_tuned_gemm.csv, will use default config!"
+
+  aiter_tuned_hit_marker:
+    kind: log_regex
+    project: aiter
+    reason: >-
+      What the aiter lines that report a lookup resolved in a tuned row have in common, whatever else they print ("is
+      tuned on cu_num", "is tuned, in", "tuned at padded_M", "found lookup M"), so a reader that parses aiter_tuned_hit
+      can tell a log with no hit from a log whose hits it cannot read (a newer aiter that words them differently). A
+      lookup that missed says "not found tuned config" and an untuned shape "untuned", which this does not match.
+    pattern: "\\btuned(?: on| at|,)|found (?:padded_M|lookup M):"
+    examples:
+      match:
+        - "[aiter] shape is M:192, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 192, N:4096, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is torch, kernel name is native"
+      no_match:
+        - "[aiter] shape is M:512, N:6144, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False, not found tuned config in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, will use default config! using torch solution:0"
+
+  aiperf_request_export:
+    kind: names
+    project: aiperf (the replay client of an AgentX round, SemiAnalysisAI fork pinned by InferenceX)
+    reason: >-
+      aiperf writes one JSON line per request, warm-up requests included, to aiperf_artifacts/profile_export.jsonl at its
+      default export level. A line has metadata, metrics and error; error is absent for a request the client counted
+      successful and, for one it counted failed, carries the class name of the exception in its type. The client's own
+      summary counts the requests of the profiling phase only. The metrics of a failed line are at most error_isl, the
+      input token count (InferenceX asks for the server's token counts, so a request that got no reply has none), and
+      the client as released exports no output token count for it, so it cannot tell a reply it found no content in as
+      empty from short. inference_suite's staging patches the client it stages (inference_suite.aiperf_patch, which owns
+      the name error_osl) to add the output and reasoning token count the server reported to the line of a reply that
+      arrived and held nothing the client could use.
+    names:
+      dir: aiperf_artifacts
+      file: profile_export.jsonl
+      metadata: metadata
+      metrics: metrics
+      error: error
+      error_class: type
+      phase: benchmark_phase
+      profiling_phase: profiling
+    examples:
+      - "hyperloom.measure.agentx_requests: the export of a measured round is found at <round>/aiperf_artifacts/profile_export.jsonl or one directory below the round, and a request is counted when its phase is the profiling one or absent"
+      - "hyperloom.measure.agentx_requests: a request is failed when its line has an error, and the output length of a no-content failure is read from the metrics of its line only when the line holds one"
+      - 'export line, a request the server answered, as the aiperf docs print it (docs/tutorials/working-with-profile-exports.md at the pinned commit; reconstructed, no real export was at hand): {"metadata": {"session_num": 45, "x_request_id": "7609a2e7-aa53-4ab1-98f4-f35ecafefd25", "x_correlation_id": "32ee4f33-cfca-4cfc-988f-79b45408b909", "conversation_id": "77aa5b0e-b305-423f-88d5-c00da1892599", "turn_index": 0, "request_start_ns": 1759813207532900363, "request_ack_ns": 1759813207650730976, "request_end_ns": 1759813207838764604, "worker_id": "worker_359d423a", "record_processor_id": "record_processor_1fa47cd7", "benchmark_phase": "profiling", "was_cancelled": false}, "metrics": {"input_sequence_length": {"value": 550, "unit": "tokens"}, "time_to_first_token": {"value": 255.88656799999998, "unit": "ms"}, "request_latency": {"value": 297.52522799999997, "unit": "ms"}, "output_token_count": {"value": 9, "unit": "tokens"}, "output_sequence_length": {"value": 9, "unit": "tokens"}}}'
+      - 'export line, a request the server refused with an HTTP status (aiohttp_client.py: code is the status, type its reason phrase), produced by the pinned client''s own parser, metric processor and export writer on a constructed reply as InferenceX runs it (server token counts, no AgentX run): {"metadata":{"session_num":5,"x_request_id":"http_error","conversation_id":"c","turn_index":0,"request_start_ns":1000000000,"request_end_ns":1100000000,"worker_id":"worker-1","record_processor_id":"processor-1","benchmark_phase":"profiling","was_cancelled":false,"context_overflow_skip":false,"agent_depth":0},"metrics":{},"error":{"code":503,"type":"Service Unavailable","message":"overloaded"}}'
+      - 'export line, a request that never reached a server (the exception''s class name is the type and cause_chain lists the chain), produced by the pinned client''s own parser, metric processor and export writer on a constructed reply as InferenceX runs it (server token counts, no AgentX run): {"metadata":{"session_num":6,"x_request_id":"unreachable","conversation_id":"c","turn_index":0,"request_start_ns":1000000000,"request_end_ns":1100000000,"worker_id":"worker-1","record_processor_id":"processor-1","benchmark_phase":"profiling","was_cancelled":false,"context_overflow_skip":false,"agent_depth":0},"metrics":{},"error":{"type":"ClientConnectorError","message":"ClientConnectorError(ConnectionKey(host=''localhost'', port=30000, is_ssl=False, ssl=True, proxy=None, proxy_auth=None, proxy_headers_hash=None), ConnectionRefusedError(111, ''Connect call failed''))","cause_chain":["ClientConnectorError","ConnectionRefusedError"]}}'
+      - 'export line of the client as released, a request the server answered with 2xx and nothing the client could use (error.type names InvalidInferenceResultError; the metrics hold the input token count the server reported and no output token count), produced by the pinned client''s own parser, metric processor and export writer on a constructed reply as InferenceX runs it (server token counts, no AgentX run): {"metadata":{"session_num":1,"x_request_id":"no_content_usage_zero","conversation_id":"c","turn_index":0,"request_start_ns":1000000000,"request_end_ns":1100000000,"worker_id":"worker-1","record_processor_id":"processor-1","benchmark_phase":"profiling","was_cancelled":false,"context_overflow_skip":false,"agent_depth":0},"metrics":{"error_isl":{"value":550,"unit":"tokens"}},"error":{"type":"InvalidInferenceResultError","message":"InvalidInferenceResultError(''Invalid inference result: No responses with actual content were received from the server (only usage/metadata, null/empty data, or [DONE] markers)'')","cause_chain":["InvalidInferenceResultError"]}}'
+      - 'export line of the client staging patched, the same reply: error_osl is the output token count the server reported (here 0: it produced nothing), produced by the pinned client''s own parser, metric processor and export writer on a constructed reply as InferenceX runs it (server token counts, no AgentX run): {"metadata":{"session_num":1,"x_request_id":"no_content_usage_zero","conversation_id":"c","turn_index":0,"request_start_ns":1000000000,"request_end_ns":1100000000,"worker_id":"worker-1","record_processor_id":"processor-1","benchmark_phase":"profiling","was_cancelled":false,"context_overflow_skip":false,"agent_depth":0},"metrics":{"error_osl":{"value":0,"unit":"tokens"},"error_isl":{"value":550,"unit":"tokens"}},"error":{"type":"InvalidInferenceResultError","message":"InvalidInferenceResultError(''Invalid inference result: No responses with actual content were received from the server (only usage/metadata, null/empty data, or [DONE] markers)'')","cause_chain":["InvalidInferenceResultError"]}}'
+
+  aiperf_invalid_reply:
+    kind: names
+    project: aiperf (the replay client of an AgentX round, SemiAnalysisAI fork pinned by InferenceX)
+    reason: >-
+      A reply that arrived with a 2xx status and held nothing the client could use (no response with content: only usage
+      chunks, empty deltas or the [DONE] marker; or a timestamp outside its range) is converted to an error record by the
+      client, and the error is InvalidInferenceResultError. Every other error is counted as a request the server did not
+      serve (a connection error, a timeout, a cancellation, an HTTP error status or an error event in the stream); the
+      client's own exception while it processes a reply that did arrive is exported the same way and cannot be told apart.
+    names:
+      error_class: InvalidInferenceResultError
+    examples:
+      - "hyperloom.measure.agentx_requests: a failed request whose error class is this one is a no-content failure, every other failed request a transport failure"
+      - "hyperloom.toolbox.hosted_executor: the classes a result carries for each measured round of an AgentX test are read from the export with this"
+
+  hub_rate_limited:
+    kind: log_regex
+    project: huggingface_hub (the Hub client InferenceX's replay client and its hf CLI download with)
+    reason: >-
+      The Hub answers 429 once an IP address or account has spent its requests in the current window; anonymous requests
+      share the limit of the egress address they leave from. huggingface_hub retries a 429 and, once its retries are
+      spent, raises HfHubHTTPError whose message states the refusal in one of two forms (utils/_http.py,
+      hf_raise_for_status): the limit it ran out of when the rate-limit headers say so, else the URL it was refused. The
+      warning it logs before each retry ("HTTP Error 429 thrown while requesting ...") is not the refusal: the call may
+      still succeed, so it does not match.
+    pattern: >-
+      429 Too Many Requests(?:: you have reached your '[^']+' rate limit| for url: https://huggingface\.co/)
+    examples:
+      match:
+        - "429 Too Many Requests: you have reached your 'api' rate limit."
+        - "huggingface_hub.errors.HfHubHTTPError: 429 Too Many Requests for url: https://huggingface.co/api/datasets/semianalysisai/cc-traces-weka-062126/revision/main."
+      no_match:
+        - "HTTP Error 429 thrown while requesting HEAD https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/README.md"
+        - 'INFO:     127.0.0.1:41234 - "POST /v1/chat/completions HTTP/1.1" 429 Too Many Requests'
+        - "429 Too Many Requests for url: https://api.github.com/repos/SemiAnalysisAI/aiperf"
+
+  aiperf_context_overflow:
+    kind: log_regex
+    project: aiperf (the replay client of an AgentX round, SemiAnalysisAI fork pinned by InferenceX) and the servers it drives
+    reason: >-
+      aiperf calls a refused request a context overflow when its error body holds one of the substrings of its own
+      allowlist, matched without regard to case (Environment.AGENTX.CONTEXT_OVERFLOW_SUBSTRINGS, read by
+      common/scenario/context_overflow.py). vLLM refuses a prompt longer than its max-model-len with "This model's maximum
+      context length is <n> tokens. However, your prompt contains ..." and SGLang with "... is longer than the model's
+      context length ...". The pattern is that allowlist; the reader applies it to the request error the staged client's
+      warmup abort logs (inference_suite.aiperf_patch), not to every line of the log.
+    pattern: >-
+      (?i)context length|maximum context|context_length_exceeded|prompt is too long
+    examples:
+      match:
+        - "04:15:03.501 WARNING  Terminal warmup failure for trace 03e110ac6921c2fe9ac7772a9654314a2beb; aborting run early (broadcasting ProfileCancelCommand); warmup request error: code=400 type='Bad Request' message='{\"error\":{\"message\":\"This model's maximum context length is 262144 tokens. However, your prompt contains 757918 tokens.\",\"type\":\"BadRequestError\",\"code\":400}}' cause_chain=None (callback_handler.py:310)"
+        - "warmup request error: code=400 type='Bad Request' message='{\"object\":\"error\",\"message\":\"The input (300000 tokens) is longer than the model's context length (262144 tokens).\",\"code\":400}'"
+        - "warmup request error: code=400 type='Bad Request' message='{\"error\":{\"code\":\"context_length_exceeded\"}}'"
+      no_match:
+        - "04:15:03.501 WARNING  Terminal warmup failure for trace 03e110ac6921c2fe9ac7772a9654314a2beb; aborting run early (broadcasting ProfileCancelCommand). (callback_handler.py:310)"
+        - "warmup request error: code=502 type='Bad Gateway' message='upstream connect error'"
+        - "python3 -m sglang.launch_server --context-length 262144 --max-model-len 262144"
+
+  aiter_tuned_row_columns:
+    kind: names
+    project: aiter
+    reason: >-
+      A row of a table aiter's tuner writes says, in this column, which library runs its kernel (libtype). A generator
+      that keeps the rows of one libtype apart keys its rows within that column as well as by their shape.
+    names:
+      libtype_column: libtype
+    examples:
+      - "hyperloom.measure.framework.table_modules: the generators that keep the rows of one libtype key a row by its libtype column and its shape"
+
+  component_layout_sglang:
+    kind: component_layout
+    project: sglang
+    reason: >-
+      SGLang's package is python/sglang in its repository and lies over the installed sglang.
+    import_name: sglang
+    sections:
+      - {prefix: python/sglang, base: package}
+    refuse: []
+    native: []
+    generated: []
+    examples:
+      place:
+        - "python/sglang/srt/server_args.py -> package:srt/server_args.py"
+      refuse:
+        - "python/sgl-kernel/setup.py"
+        - "docs/index.md"
+
+  component_layout_vllm:
+    kind: component_layout
+    project: vllm
+    reason: >-
+      vLLM's package is vllm at the top of its repository and lies over the installed vllm. Its operators are native
+      extensions beside the package (vllm/_C, vllm/_moe_C and vllm/_rocm_C on ROCm, *.so), which its setup.py builds with
+      CMake from csrc at the top of the repository. A compiled file is what a build makes, so a patch that names one is
+      refused wherever it lies, in every session (refuse). A native source below csrc, and the build definition
+      (CMakeLists.txt, setup.py, cmake/), only a build of vLLM measures: refused with its path unless native builds are
+      configured (native). Every source the CMake build compiles lies below csrc (CMakeLists.txt and cmake/*.cmake at
+      f46a9dfe2c, the rocm/vllm 0.27.0 image's commit; hipify copies only csrc, and the external projects are fetched
+      outside the repository). A native source inside the package is not built by it: the package compiles it at run
+      time (vllm/distributed/kv_transfer/kv_connector/v1/hf3fs/utils/hf3fs_utils.cpp with torch's cpp_extension.load,
+      shipped as package data), so it is an ordinary file of the package. vLLM has no Makefile at f46a9dfe2c and its
+      build reads none (setup.py runs CMake in its build directory), so a Makefile is no different from any other file
+      outside csrc: the sections place or refuse it.
+    import_name: vllm
+    sections:
+      - {prefix: vllm, base: package}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+      - "*.pyd"
+    native:
+      - "csrc/*.c"
+      - "csrc/*.cc"
+      - "csrc/*.cpp"
+      - "csrc/*.cxx"
+      - "csrc/*.h"
+      - "csrc/*.hh"
+      - "csrc/*.hpp"
+      - "csrc/*.cu"
+      - "csrc/*.cuh"
+      - "csrc/*.hip"
+      - "csrc/*.inc"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "setup.py"
+      - "pyproject.toml"
+    generated: []
+    examples:
+      place:
+        - "vllm/envs.py -> package:envs.py"
+        - "vllm/_osk_gemm.hip -> package:_osk_gemm.hip"
+        - "vllm/distributed/kv_transfer/kv_connector/v1/hf3fs/utils/hf3fs_utils.cpp -> package:distributed/kv_transfer/kv_connector/v1/hf3fs/utils/hf3fs_utils.cpp"
+      refuse:
+        - "csrc/cache_kernels.cu"
+        - "csrc/rocm/attention.cu"
+        - "csrc/ops.h"
+        - "vllm/_C.abi3.so"
+        - "vllm/.osk_cache/osk_gemm.co"
+        - "CMakeLists.txt"
+        - "setup.py"
+        - "cmake/utils.cmake"
+        - "Makefile"
+
+  component_layout_aiter:
+    kind: component_layout
+    project: aiter
+    reason: >-
+      aiter's Python package is aiter at the top of its repository and lies over the installed aiter. A compiled module or a
+      code object is a build product, which a text patch cannot make; the runtime writes its builds into the directories listed in
+      generated. csrc and hsa lie over aiter's meta directory (AITER_META_DIR), where aiter builds its modules from and reads
+      its code generators and tables: a text change there is measured by building the modules it touches again, while the
+      code objects under hsa (*.co) stay as they are.
+    import_name: aiter
+    sections:
+      - {prefix: aiter, base: package}
+      - {prefix: csrc, base: meta, into: csrc}
+      - {prefix: hsa, base: meta, into: hsa}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+    native: []
+    generated:
+      - jit/build
+      - jit/hyperloom_jit_backup
+      - jit/flydsl_cache
+    examples:
+      place:
+        - "aiter/ops/mha.py -> package:ops/mha.py"
+        - "csrc/kernels/activation_kernels.cu -> meta:csrc/kernels/activation_kernels.cu"
+        - "hsa/gfx942/pa/pa_bf16.csv -> meta:hsa/gfx942/pa/pa_bf16.csv"
+      refuse:
+        - "aiter/jit/module_activation.so"
+        - "hsa/gfx942/pa/pa_bf16.co"
+        - "3rdparty/composable_kernel/include/ck/ck.hpp"
+
+  component_layout_atom:
+    kind: component_layout
+    project: atom
+    reason: >-
+      ATOM's package is atom at the top of its repository and lies over the installed atom.
+    import_name: atom
+    sections:
+      - {prefix: atom, base: package}
+    refuse: []
+    native: []
+    generated: []
+    examples:
+      place:
+        - "atom/config.py -> package:config.py"
+      refuse:
+        - "docs/readme.md"
+
+  component_layout_xdit:
+    kind: component_layout
+    project: xdit
+    reason: >-
+      xDiT installs its package as xfuser, which is xfuser at the top of its repository.
+    import_name: xfuser
+    sections:
+      - {prefix: xfuser, base: package}
+    refuse: []
+    native: []
+    generated: []
+    examples:
+      place:
+        - "xfuser/config/args.py -> package:config/args.py"
+      refuse:
+        - "examples/run.sh"
+
+  component_layout_triton:
+    kind: component_layout
+    project: triton
+    reason: >-
+      Triton is installed as a wheel: its Python is python/triton in the repository, and the AMD backend and the HIP language
+      extension, which the wheel moves into the package, are third_party/amd/backend and third_party/amd/language/hip. The wheel
+      carries its compiler as native files (libtriton.so, the bitcode libraries, the C launcher stub driver.c): a Python patch
+      cannot change them, so a patch that names one is refused with its path instead of being laid beside the old binary.
+    import_name: triton
+    sections:
+      - {prefix: python/triton, base: package}
+      - {prefix: third_party/amd/backend, base: package, into: backends/amd}
+      - {prefix: third_party/amd/language/hip, base: package, into: language/extra/hip}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+      - "*.pyd"
+      - "*.aks2"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hh"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.inc"
+      - "*.td"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "setup.py"
+      - "pyproject.toml"
+      - "Makefile"
+      - "*.ld"
+    generated: []
+    examples:
+      place:
+        - "python/triton/language/core.py -> package:language/core.py"
+        - "third_party/amd/backend/compiler.py -> package:backends/amd/compiler.py"
+        - "third_party/amd/language/hip/libdevice.py -> package:language/extra/hip/libdevice.py"
+      refuse:
+        - "python/triton/_C/libtriton.so"
+        - "third_party/amd/backend/driver.c"
+        - "CMakeLists.txt"
+        - "lib/Dialect/Triton/IR/Ops.cpp"
+
+  component_layout_torch:
+    kind: component_layout
+    project: pytorch
+    reason: >-
+      PyTorch is installed as a wheel: its Python is torch/ in the repository and lies over the installed torch. Everything native in the
+      wheel (the libtorch libraries, the aotriton kernel images, headers) is a build product of C++ sources that a Python patch
+      cannot change, so a patch that names one of those files, or a native source, is refused with its path.
+    import_name: torch
+    sections:
+      - {prefix: torch, base: package}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+      - "*.pyd"
+      - "*.aks2"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hh"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.inc"
+      - "*.td"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "setup.py"
+      - "pyproject.toml"
+      - "Makefile"
+      - "*.ld"
+    generated: []
+    examples:
+      place:
+        - "torch/_inductor/config.py -> package:_inductor/config.py"
+      refuse:
+        - "torch/lib/libtorch_hip.so"
+        - "torch/csrc/autograd/engine.cpp"
+        - "aten/src/ATen/native/native_functions.yaml"
+        - "CMakeLists.txt"
+
+  component_layout_sgl_kernel:
+    kind: component_layout
+    project: sglang
+    reason: >-
+      sgl_kernel is installed as the wheel sglang-kernel. In the SGLang repository of the measured image its Python is
+      python/sglang/kernels/aot/python/sgl_kernel (the directory sgl-kernel/python/sgl_kernel of older SGLang no longer exists
+      there). Its operators are one native extension, common_ops.*.so, built from the C++ beside it: a Python patch cannot change
+      it, so a patch that names a native file is refused with its path. A compiled file is refused in every session; a
+      native source or build file unless native builds are configured.
+    import_name: sgl_kernel
+    sections:
+      - {prefix: python/sglang/kernels/aot/python/sgl_kernel, base: package}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+      - "*.pyd"
+      - "*.aks2"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hh"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.inc"
+      - "*.td"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "setup.py"
+      - "pyproject.toml"
+      - "Makefile"
+      - "*.ld"
+    generated: []
+    examples:
+      place:
+        - "python/sglang/kernels/aot/python/sgl_kernel/gemm.py -> package:gemm.py"
+      refuse:
+        - "python/sglang/kernels/aot/python/sgl_kernel/common_ops.cpython-310-x86_64-linux-gnu.so"
+        - "python/sglang/kernels/aot/csrc/gemm/fp8_gemm.cu"
+        - "python/sglang/kernels/aot/CMakeLists.txt"
+
+  component_layout_flydsl:
+    kind: component_layout
+    project: flydsl
+    reason: >-
+      FlyDSL is installed as a wheel: its Python is python/flydsl in its repository. Its MLIR bindings (_mlir/_mlir_libs/*.so) are
+      native, so a patch that names a native file is refused with its path.
+    import_name: flydsl
+    sections:
+      - {prefix: python/flydsl, base: package}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+      - "*.pyd"
+      - "*.aks2"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hh"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.inc"
+      - "*.td"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "setup.py"
+      - "pyproject.toml"
+      - "Makefile"
+      - "*.ld"
+    generated: []
+    examples:
+      place:
+        - "python/flydsl/compiler/jit_function.py -> package:compiler/jit_function.py"
+      refuse:
+        - "python/flydsl/_mlir/_mlir_libs/_mlir.cpython-310-x86_64-linux-gnu.so"
+        - "lib/Conversion/pass.cpp"
+
+  component_layout_llamacpp:
+    kind: component_layout
+    project: llama.cpp
+    reason: >-
+      llama.cpp installs no Python package: the server a session measures is llama-server, built with CMake from the
+      pinned checkout of its repository, so the layout lies over that checkout. A patch may change the sources
+      llama-server is compiled from: ggml (the tensor library; its HIP backend compiles ggml/src/ggml-cuda), src
+      (libllama), include (its public headers), common (argument parsing, sampling, speculative decoding) and
+      tools/server. Every file there is native: only a build of the checkout measures it, and that build refuses a change
+      to its definition (CMakeLists.txt, *.cmake, cmake/). Everything else is refused: the other tools, llama-bench among
+      them (a measuring tool, not the server), vendor (third-party copies), the top-level build definition, the
+      conversion scripts and the docs. A compiled file is refused wherever it lies.
+    import_name: llamacpp
+    sections:
+      - {prefix: ggml, base: checkout, into: ggml}
+      - {prefix: src, base: checkout, into: src}
+      - {prefix: include, base: checkout, into: include}
+      - {prefix: common, base: checkout, into: common}
+      - {prefix: tools/server, base: checkout, into: tools/server}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+    native:
+      - "ggml/*"
+      - "src/*"
+      - "include/*"
+      - "common/*"
+      - "tools/server/*"
+    generated: []
+    examples:
+      place: []
+      native:
+        - "ggml/src/ggml-cuda/mmq.cuh -> checkout:ggml/src/ggml-cuda/mmq.cuh"
+        - "src/llama-graph.cpp -> checkout:src/llama-graph.cpp"
+        - "include/llama.h -> checkout:include/llama.h"
+        - "common/speculative.cpp -> checkout:common/speculative.cpp"
+        - "tools/server/server.cpp -> checkout:tools/server/server.cpp"
+      refuse:
+        - "CMakeLists.txt"
+        - "cmake/build-info.cmake"
+        - "tools/llama-bench/llama-bench.cpp"
+        - "tools/mtmd/mtmd.cpp"
+        - "vendor/cpp-httplib/httplib.h"
+        - "convert_hf_to_gguf.py"
+        - "docs/build.md"
+        - "ggml/src/libggml-hip.a"
+
+  component_layout_loom:
+    kind: component_layout
+    project: AMD Loom
+    reason: >-
+      loom-serve reads a model package from --model, not an installed Python module. The session snapshots the
+      package from its top so the model card, deployment document and programs keep their relative paths. Weights,
+      generation settings and tokenizer files are fixed inputs, never patch targets.
+    import_name: loom
+    sections:
+      - {prefix: ., base: tree}
+    refuse:
+      - "parameter"
+      - "parameter/*"
+      - "*.gguf"
+      - "*.irpa"
+      - "*.safetensors"
+      - "*.bin"
+      - "*.pt"
+      - "*.pth"
+      - "config.json"
+      - "generation_config.json"
+      - "tokenizer*"
+      - "tokenizer/*"
+      - "vocab.*"
+      - "merges.txt"
+      - "added_tokens.json"
+      - "special_tokens_map.json"
+      - "chat_template*"
+      - "chat_templates/*"
+      - "spiece.model"
+      - "sentencepiece*"
+      - "*.tiktoken"
+      - "processor_config.json"
+      - "preprocessor_config.json"
+      - "*.so"
+      - "*.so.*"
+      - "*.co"
+      - "*.hsaco"
+    native: []
+    generated: []
+    examples:
+      place:
+        - "model.json -> tree:model.json"
+        - "deployment.json -> tree:deployment.json"
+        - "program/decode.loom -> tree:program/decode.loom"
+      refuse:
+        - "parameter/shards/weights.gguf"
+        - "parameter/data"
+        - "tokenizer.json"
+        - "tokenizer_config.json"
+        - "config.json"
+        - "tokenizer/normalizer.json"
+        - "chat_template.jinja"
+
+  component_layout_custom:
+    kind: component_layout
+    project: custom
+    reason: >-
+      A framework the operator runs with --framework custom is no package of an image: it is the operator's own git
+      checkout, which the session snapshots as it starts, so the layout lies over that snapshot whole, from its top. A
+      patch may change its Python. No build of the checkout exists, so its compiled files, its C, C++, CUDA, HIP and
+      Cython sources and its build definitions (CMake, Make, Meson, setuptools, pyproject) are refused: laying a changed
+      source beside the extension built from the old one would measure the old bits.
+    import_name: custom_tree
+    sections:
+      - {prefix: ., base: tree}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.pyd"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.pyx"
+      - "*.pxd"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "Makefile"
+      - "meson.build"
+      - "setup.py"
+      - "setup.cfg"
+      - "pyproject.toml"
+    generated: []
+    examples:
+      place:
+        - "model/attention.py -> tree:model/attention.py"
+        - "run.py -> tree:run.py"
+        - "third_party/lib/ops.py -> tree:third_party/lib/ops.py"
+      refuse:
+        - "csrc/attention.cu"
+        - "csrc/ops.cpp"
+        - "include/ops.h"
+        - "model/_C.cpython-312-x86_64-linux-gnu.so"
+        - "CMakeLists.txt"
+        - "setup.py"
+        - "pyproject.toml"
+
+  llamacpp_backend_ops_bench:
+    kind: names
+    project: llama.cpp
+    reason: >-
+      tests/test-backend-ops times one ggml operation per case on a backend (its perf mode) and reads the cases from a
+      file (--test-file) of lines "<op> <type> <ne0..ne3> <n op params> <op params> <n sources> (<type> <ne0..ne3>
+      <nb0..nb3>)* <name>", the op and the types as the numbers of ggml's enums in ggml/include/ggml.h; a source whose
+      nb0 is 0 is laid out contiguously. The HIP backend names its first visible device ROCm0, and a perf line of a case
+      is "<op>(<params>): <runs> runs - <time> us/run - ...", its params naming the case's name first.
+    names:
+      executable: test-backend-ops
+      mode: perf
+      backend: ROCm0
+      enum_header: ggml/include/ggml.h
+      op_enum: ggml_op
+      type_enum: ggml_type
+      op_prefix: GGML_OP_
+      type_prefix: GGML_TYPE_
+      activation_type: F32
+    examples:
+      - "hyperloom.measure.runner.native.backend_ops: the microbenchmark of a kernel knob's keys writes the case file and reads the times"
+
+  kernel_knob_llamacpp_mmvq_nwarps_rdna3:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's HIP backend compiles its quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, used for 1 to 8
+      columns of activations, which speculative-decoding verification and small batches run) once per weight type and
+      number of columns (ncols_dst), with the warps of a block chosen by calc_nwarps from a per-architecture table; on
+      RDNA3 (gfx1100, gfx1101, gfx1102: MMVQ_PARAMETERS_RDNA3_0) it gives 8 warps to a few types at one column and 1
+      warp everywhere else. The host launch and the device instance both read calc_nwarps, so a line returning a value
+      at the top of the RDNA3 branch changes the warps of exactly that instance; the rows per block stay 1 on RDNA3.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {"
+    insert: "        if (type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4", "8"]
+    archs: [gfx1100, gfx1101, gfx1102]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA3_0) {
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q8_0, ncols: "3", value: "4"}
+          - {type: Q8_0, ncols: "1", value: "2"}
+        expected: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA3_0) {
+                  if (type == GGML_TYPE_Q8_0 && ncols_dst == 1) { return 2; }
+                  if (type == GGML_TYPE_Q8_0 && ncols_dst == 3) { return 4; }
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmvq_rows_rdna3:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      Each block of ggml's quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, the kernel of the warps knob
+      above, one instance per weight type and number of columns, ncols_dst) computes the rows of the weight that
+      calc_rows_per_block returns for the instance; the rows of a block share each load of the quantized activations,
+      and every thread keeps one partial sum per row and column. What more rows cost and save depends on the registers
+      a thread has for those sums and on the weight loads a card keeps in flight, which differ between architectures,
+      so the function decides per architecture table: it gives some tables two rows at 2 to 8 columns and RDNA3
+      (gfx1100, gfx1101, gfx1102: MMVQ_PARAMETERS_RDNA3_0) one row at every type and column count. The host launch and
+      the device instance both read calc_rows_per_block, so a line returning a value for the RDNA3 table at the top of
+      the function changes the rows of exactly that instance, and of no other table's.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {"
+    insert: "    if (table_id == MMVQ_PARAMETERS_RDNA3_0 && type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4"]
+    archs: [gfx1100, gfx1101, gfx1102]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q5_1, ncols: "7", value: "2"}
+          - {type: Q5_1, ncols: "6", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_RDNA3_0 && type == GGML_TYPE_Q5_1 && ncols_dst == 6) { return 4; }
+              if (table_id == MMVQ_PARAMETERS_RDNA3_0 && type == GGML_TYPE_Q5_1 && ncols_dst == 7) { return 2; }
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmvq_nwarps_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's HIP backend compiles its quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, used for 1 to 8
+      columns of activations) once per weight type and number of columns (ncols_dst), with the warps of a block chosen
+      by calc_nwarps from a per-architecture table; on RDNA4 (gfx1200, gfx1201: MMVQ_PARAMETERS_RDNA4) it gives 8 warps
+      to eleven simple vec_dot types at one column and 1 warp everywhere else. The host launch and the device instance
+      both read calc_nwarps, so a line returning a value at the top of the RDNA4 branch changes the warps of exactly
+      that instance; the rows per block stay 1 on RDNA4.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "    if (table_id == MMVQ_PARAMETERS_RDNA4) {"
+    insert: "        if (type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4", "8"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4) {
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q4_K, ncols: "4", value: "2"}
+          - {type: Q4_K, ncols: "1", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4) {
+                  if (type == GGML_TYPE_Q4_K && ncols_dst == 1) { return 4; }
+                  if (type == GGML_TYPE_Q4_K && ncols_dst == 4) { return 2; }
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmvq_rows_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      Each block of ggml's quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, one instance per weight type and
+      number of columns, ncols_dst) computes the rows of the weight that calc_rows_per_block returns for the instance.
+      On RDNA4 (gfx1200, gfx1201: MMVQ_PARAMETERS_RDNA4) calc_rows_per_block falls through to 1 at every type and column
+      count. The host launch and the device instance both read calc_rows_per_block, so a line returning a value for the
+      RDNA4 table at the top of the function changes the rows of exactly that instance, and of no other table's.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {"
+    insert: "    if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q4_K, ncols: "4", value: "2"}
+          - {type: Q4_K, ncols: "2", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_Q4_K && ncols_dst == 2) { return 4; }
+              if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_Q4_K && ncols_dst == 4) { return 2; }
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmq_nthreads_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's quantized matrix-matrix kernel (MMQ, used for batched decode and prefill) picks its per-tile launch
+      configuration on RDNA4 (gfx1200, gfx1201) from ggml_cuda_mmq_get_config_rdna4 in
+      ggml/src/ggml-cuda/mmq-config-rdna4.cuh. Upstream pairs nthreads=128 with I=64 for J <= 64 and nthreads=256 with
+      I=128 for J >= 80 (occupancy=2, K_vram=MMQ_ITER_K, stream_k=false; fallback=true exists only for J in
+      {16, 32, 64, 128}). Because AMD WMMA uses 16 rows per 32-thread warp, pairing I=(nthreads)/2 keeps one tile row
+      per warp across both 128 and 256 threads; Q2_K is excluded because upstream omits Q2_K entries for J > 80. Both
+      host dispatch and device compilation read ggml_cuda_mmq_get_config_rdna4, and test-backend-ops with n=J selects
+      J_best=J.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+    anchor: "static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {"
+    insert: "    if (type == GGML_TYPE_${type} && J == ${J} && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, ${value}, 2, (${value})/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      J: ["16", "32", "48", "64", "80", "96", "112", "128"]
+    values: ["128", "256"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${J}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+        settings:
+          - {type: Q4_K, J: "80", value: "128"}
+          - {type: Q4_K, J: "16", value: "256"}
+        expected: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              if (type == GGML_TYPE_Q4_K && J == 16 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, 256, 2, (256)/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              if (type == GGML_TYPE_Q4_K && J == 80 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, 128, 2, (128)/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+
+  kernel_knob_llamacpp_mmq_occupancy_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's quantized matrix-matrix kernel (MMQ) passes the occupancy field of ggml_cuda_mmq_get_config_rdna4 in
+      ggml/src/ggml-cuda/mmq-config-rdna4.cuh directly to __launch_bounds__, trading per-thread VGPR budget against
+      wavefront occupancy on RDNA4 (gfx1200, gfx1201). Upstream sets occupancy=2 for every RDNA4 entry (while RDNA3
+      uses 1 for fallback=false). Returning a config at the top of ggml_cuda_mmq_get_config_rdna4 with RDNA4's default
+      nthreads/I pairing (128/64 for J <= 64, 256/128 for J >= 80) sweeps occupancy for exactly one (type, J) instance.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+    anchor: "static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {"
+    insert: "    if (type == GGML_TYPE_${type} && J == ${J} && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, ${value}, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      J: ["16", "32", "48", "64", "80", "96", "112", "128"]
+    values: ["1", "2", "3", "4"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${J}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+        settings:
+          - {type: Q4_K, J: "64", value: "1"}
+          - {type: Q4_K, J: "16", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              if (type == GGML_TYPE_Q4_K && J == 16 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, 4, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              if (type == GGML_TYPE_Q4_K && J == 64 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, 1, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+
+  native_serving_llamacpp:
+    kind: names
+    project: llama.cpp
+    reason: >-
+      What a specialist of a session that builds llama-server from its checkout reads before it proposes a change.
+      Every option of the server is one add_opt(common_arg(...)) entry of common/arg.cpp: its spellings, its help text
+      (which says when the option is experimental) and the parameter it sets; llama-server --help prints the same
+      table. --spec-draft-model (-md, --model-draft) names the file of the draft model or speculative head;
+      aux_model_flags lists every spelling of it, the one the help leads with first, blank-separated. When a
+      request ends, the server logs for its slot (print_timings in tools/server/server-context.cpp) the decode time
+      and tokens ("eval time = <ms> ms / <n> tokens (<ms> ms per token, <n> tokens per second)") and, when it
+      drafted, the draft tokens the target accepted ("draft acceptance = <ratio> (<n> accepted / <n> generated), mean
+      len = <tokens a verify step yields>"). The host side of a decode step is the slot loop of
+      tools/server/server-context.cpp, sampling in common/sampling.cpp and drafting in common/speculative.cpp.
+    names:
+      option_table: common/arg.cpp
+      option_entry: "add_opt(common_arg("
+      help_command: llama-server --help
+      aux_model_flags: "--spec-draft-model -md --model-draft"
+      request_timing: "eval time ="
+      speculative_stats: "draft acceptance ="
+      host_loop: "tools/server/server-context.cpp, common/sampling.cpp, common/speculative.cpp"
+    examples:
+      - "hyperloom.specialist.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
+      - "hyperloom.specialist.launch.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
+      - "slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
+      - "slot print_timing: id  0 | task 6888 | draft acceptance = 0.30000 (  306 accepted /  1020 generated), mean len =  2.49"
+
+  native_request_timing_llamacpp:
+    kind: log_regex
+    project: llama.cpp
+    reason: >-
+      The line of native_serving_llamacpp's request_timing, as the pattern a reader takes it from a server log by:
+      print_timings logs "prompt eval time = ..." for the prompt on the line before it, which holds the same words, so
+      the words alone would take the prompt's line for the decode's.
+    pattern: >-
+      (?<!prompt )eval time =
+    examples:
+      match:
+        - "6.23.810.779 I slot print_timing: id  0 | task 4161 |        eval time =   12621.18 ms /   512 tokens (   24.70 ms per token,    40.49 tokens per second)"
+        - "       eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
+      no_match:
+        - "6.23.810.769 I slot print_timing: id  0 | task 4161 | prompt eval time =     562.90 ms /   220 tokens (    2.56 ms per token,   390.83 tokens per second)"
+        - "6.23.810.780 I slot print_timing: id  0 | task 4161 |       total time =   13184.08 ms /   732 tokens"
+        - "6.23.396.468 I slot print_timing: id  0 | task 4161 | n_gen =    496, tg =  40.55 t/s, tg_3s =  36.19 t/s"
+
+  native_speculative_stats_llamacpp:
+    kind: log_regex
+    project: llama.cpp
+    reason: >-
+      The line of native_serving_llamacpp's speculative_stats, as the pattern a reader takes it from a server log by: a
+      server that drafted logs it once for each request that ended, after the request's timing lines.
+    pattern: >-
+      draft acceptance =
+    examples:
+      match:
+        - "6.23.810.790 I slot print_timing: id  0 | task 4161 | draft acceptance = 0.47872 (  360 accepted /   752 generated), mean len =  3.38"
+      no_match:
+        - "6.23.810.779 I slot print_timing: id  0 | task 4161 |        eval time =   12621.18 ms /   512 tokens (   24.70 ms per token,    40.49 tokens per second)"
+        - "6.23.810.782 I slot print_timing: id  0 | task 4161 |    graphs reused =       4076"

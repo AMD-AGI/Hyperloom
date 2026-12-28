@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+schema: arbor.pack/3
+name: agentx
+description: "AgentX agentic-coding inference optimization via InferenceX trace replay"
+
+objective:
+  kind: maximize_perf
+  # The InferenceX dashboard's tput/GPU: input and output tokens per second per GPU. At AgentX's long contexts the
+  # output is under 1 % of it, so a pack that gated on output_throughput optimized another number than the one reported.
+  # output_throughput stays in every bench_output.json.
+  metric: total_throughput
+  direction: max
+  unit: "tok/s/GPU"
+  measurement:
+    count: 1
+    threshold_rel: 1.01
+    noise_band_pct: 1.0   # the gate's default, stated
+    # How long one bench runs: the replay and its warmup. The bench turn's cap is never
+    # under it plus 15 min (arbor/component.py); -1 is no cap.
+    bench_minutes: 75
+
+validator:
+  bench: validator/bench_agentx.sh
+  correctness: validator/correctness.sh
+  protected:
+    - validator/
+
+workload:
+  kind: serving
+
+tools:
+  kv_trace_collector: "tools/kv_trace_collector.py"
+  kv_trace_analyze: "tools/kv_trace_analyze.py"
+  kv_trace_simulator: "tools/kv_trace_simulator.py"
+
+# The dossier and the map run in the lifecycle's chapters (docs/skill-integration.md), as in
+# `serving-m10`. Each writer runs in a turn of its own, and Arbor checks the files it promised:
+# `dossier:discover` (parts 1-5, 10, no GPU), `dossier:measure` (parts 6-8 on the node: the baseline,
+# the noise floor and a profile at the campaign's own operating point), `dossier:directions` (part 11
+# and the map). The iterations read the dossier (`dossier:read`) and may profile (`profiler`); a
+# round's end updates it (`dossier:update`). Without this block the pack loads no skill: no dossier,
+# no map, and no profiler. The flat `dossier-v1` wrote the whole dossier in one turn with no server,
+# and could take its profile from another operating point.
+# `kernels`, `hardware` and `knowledge:search` are for the kernel work a map plans (a rewrite's kernel plan) and
+# a kernel lane carries out (`policy.kernel_lane: turns`): `kernels` is owed in a lane's first turn.
+lifecycle:
+  load: ["benchmark:study", "dossier:discover", "dossier:measure", "dossier:directions", "dossier:update",
+         "dossier:read", profiler, worker-summary, kernels, hardware, "knowledge:search"]
+
+# Under a host (Hyperloom's MB), the host's rules and client stand for the benchmark's study.
+component:
+  lifecycle:
+    load: ["dossier:discover", "dossier:measure", "dossier:directions", "dossier:update", "dossier:read",
+           profiler, worker-summary]
+
+constraints:
+  - "Profile the decode step on the campaign's own server before proposing any change: the dossier's part 7 is that profile (the `profiler` skill), taken at the campaign's operating point; profile again (the `profiler` skill, or rocprofv3) once the served config has moved from it. A change that does not address one of the top-3 ops by GPU time will not move the AgentX metric."
+  - "Profile again after every KEEP to see if the bottleneck shifted."
+  - "The real work is deep: trace critical paths, edit framework source, write kernels. Knobs are warmup only — exhaust in 2-3 iterations then go deeper permanently."
+  - "Every code change must address a real hardware bottleneck confirmed by a profile (the `profiler` skill, or rocprofv3)."
+  - "Do not modify InferenceX, AIPerf, or the validator scripts — they are outside the workspace."
+  - "One change at a time. Gate it before touching anything else."
+  - "THE SPECULATIVE DEPTH AND ITS ACCEPTANCE ARE PART OF THE RECIPE. This bench serves with simulated acceptance: the server accepts a configured number of draft tokens each step and never checks them. So a change to the draft depth (the number of speculative tokens), or to the configured acceptance length that goes with it, changes what the bench assumes and measures nothing real: do not make it, and do not book a gain from it. Only a campaign that measures real acceptance at the changed depth may change it; this one does not."
+  - "Before proposing any code change, search for whether another backend already solved it (the framework's other GPU paths, public kernel libraries). Port proven techniques first."
+
+policy:
+  # Stated, not left to the default: no accuracy gate on this pack (arbor/measure/accuracy.py). Off: the bench uses
+  # simulated acceptance, so an accuracy score here measures nothing real; only a real accuracy eval of the served
+  # model says it is right.
+  accuracy_gate: false
+  # A kernel lane (arbor/stretch.py; docs/how-it-works.md, "A kernel lane inside a campaign"): between its
+  # increments the campaign gives a planned rewrite a stretch of iterations, judged by the plan's own stage gates,
+  # and a new map whose only open work is a ready rewrite goes to the lane before any fresh start. It applies to a
+  # campaign that owns its KEEPs (`arbor run`, and `arbor launch`) and whose master does not deal its map; under
+  # a host that gates every KEEP, or with a dealing master, it is off unless the campaign's own config asks (`"policy": {"kernel_lane": "turns"}`). `"kernel_lane": "off"` in a
+  # config turns it off.
+  kernel_lane: turns

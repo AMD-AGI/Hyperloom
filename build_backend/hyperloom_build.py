@@ -4,7 +4,7 @@
 """PEP 517 backend: ``setuptools.build_meta`` plus the Inspector UI.
 
 Before an sdist or a wheel is built, ``npm ci && npm run build`` in ``frontend/inspector`` writes the UI to
-``src/hyperloom/inspector/static/modern/``, where the ``static/modern/**/*`` package-data glob picks it
+``hyperloom/program/hyperloom/inspector/static/modern/``, where the ``static/modern/**/*`` package-data glob picks it
 up. The backend needs only the standard library and setuptools, the UI adds no dependency to the package, and the
 installed Inspector needs no Node.
 
@@ -28,7 +28,7 @@ from setuptools.build_meta import *  # noqa: F403 - re-export the full backend i
 
 _ROOT = Path(__file__).resolve().parent.parent
 _FRONTEND = _ROOT / "frontend" / "inspector"
-_OUT = _ROOT / "src" / "hyperloom" / "inspector" / "static" / "modern"
+_OUT = _ROOT / "hyperloom" / "program" / "hyperloom" / "inspector" / "static" / "modern"
 
 
 def _flag(name: str) -> bool:

@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.integration/3",
+  "title": "integration.json: what a round's integration did with each worker's kept tree",
+  "description": "<session>/integrate/round-<n>/integration.json, written as each addition is merged and measured, so a run that stopped part-way goes on from it. A round's report names it (`integration`). The record carries no `schema` field.",
+  "type": "object",
+  "required": [
+    "round",
+    "base",
+    "additions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "round": {
+      "type": "integer"
+    },
+    "base": {
+      "type": "string",
+      "description": "the master's HEAD before the first addition"
+    },
+    "additions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "order",
+          "directions",
+          "before"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": "string",
+            "description": "the work order whose worker kept it"
+          },
+          "directions": {
+            "type": "array",
+            "description": "the directions that order worked",
+            "items": {
+              "type": "string"
+            }
+          },
+          "before": {
+            "type": "string",
+            "description": "the master's HEAD before this addition"
+          },
+          "commit": {
+            "type": "string",
+            "description": "the commit the merge made; absent on a conflict"
+          },
+          "ab": {
+            "type": "string",
+            "description": "the directory of its A/B"
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the A/B's verdict: confirmed, not confirmed or incomplete"
+          },
+          "metric": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "the A/B's mean for the tree with the addition"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "kept",
+              "dropped",
+              "conflict",
+              "unmeasured",
+              "not_integrated",
+              null
+            ],
+            "description": "kept: confirmed by the A/B. dropped: not confirmed, the tree went back. conflict: it did not merge. unmeasured: the A/B judged nothing, booked NOT MEASURED. not_integrated: an addition the master could not integrate; nothing of it was applied or measured, the workspace's part included, and its directions are marked unsettled. Under 2.82 and 2.83 that was any addition with a package's change; from 2.84 it is one whose package the master cannot build, does not track, or whose change starts from another tree than the round's (`because`). null: the A/B could not put the tree back, or a kept package's libraries could not be removed and the keep was taken off again; the run stops"
+          },
+          "conflict": {
+            "type": "object",
+            "required": [
+              "detail"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "paths": {
+                "type": "array",
+                "description": "the files that did not merge",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "keys": {
+                "type": "array",
+                "description": "the server flags or env keys that clash",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "type": "string"
+              },
+              "tree": {
+                "type": "string",
+                "description": "from 2.84: the package whose patch did not apply, by name; absent when it was the workspace's"
+              }
+            }
+          },
+          "iteration": {
+            "type": "integer",
+            "description": "the master's iteration that books it"
+          },
+          "because": {
+            "enum": [
+              "no_builder",
+              "other_tree",
+              "untracked",
+              "unchecked",
+              "source_unpinned",
+              "source_changed",
+              "source_unrecorded",
+              "source_moved"
+            ],
+            "description": "with `not_integrated`, from 2.84: no_builder, the package has a `rebuild` command and the change touches what its libraries are built from, which nothing in Arbor runs; other_tree, the change starts from another tree than this round's kept tree for the package (its `base_tree` is not the base record's `kept_tree`); untracked, the master's config tracks no such package; unchecked, the addition's record has no `base_tree` or the round's base record no `kept_tree` (written before 2.83), so nothing holds the change to this round's base. Absent on an entry 2.82 or 2.83 wrote. From @since(addition-sources), for a pinned source the addition read (its `sources`), with `source` in place of `package`: source_unpinned, the source is no git checkout where the worker read it; source_changed, its tracked files were not as its commit has them there; source_unrecorded, the round's base recorded no commit for it; source_moved, it stood at another commit there than in the round's base"
+          },
+          "package": {
+            "type": "string",
+            "description": "with `because`: the package it is about, by name"
+          },
+          "packages": {
+            "type": "array",
+            "description": "from 2.84, for an addition with a package's change that was merged: each package's tree in the master, the commit it stood on (the kept point, the A/B's base arm) and the addition's commit there (the candidate arm; the tree's head after a keep)",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "path",
+                "before",
+                "commit"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "the package's tree in the master's container"
+                },
+                "before": {
+                  "type": "string",
+                  "description": "the commit the tree stood on before the addition"
+                },
+                "commit": {
+                  "type": "string",
+                  "description": "the addition's commit in the tree"
+                }
+              }
+            }
+          },
+          "source": {
+            "type": "string",
+            "description": "from @since(addition-sources), with a `because` that starts `source_`: the pinned source it is about, by name"
+          },
+          "sources": {
+            "type": "array",
+            "description": "from @since(addition-sources), for an addition that was merged and named pinned sources: the commit of each that its candidate read, which is the round's base's too. What a KEEP was measured on and no patch carries",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "commit"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "where the containers hold it"
+                },
+                "commit": {
+                  "type": "string",
+                  "description": "the commit the candidate read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "head": {
+      "type": "string",
+      "description": "the master's HEAD after the last addition"
+    },
+    "kept": {
+      "type": "array",
+      "description": "the orders whose additions were kept",
+      "items": {
+        "type": "string"
+      }
+    },
+    "finished_at": {
+      "type": "string",
+      "description": "when the integration finished, ISO 8601, UTC"
+    },
+    "restore_failed": {
+      "type": "boolean",
+      "description": "an A/B could not put the tree back: the integration stopped there"
+    }
+  }
+}
