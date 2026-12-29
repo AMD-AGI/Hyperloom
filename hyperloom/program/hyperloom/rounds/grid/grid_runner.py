@@ -357,10 +357,6 @@ def _unmeasured_row(at: _VariantSlot, outcome: _VariantOutcome, launch: GridLaun
 async def _measure_variant(run: _GridRun, at: _VariantSlot) -> VariantResult:
     """Measure the variant and return its row, or raise :class:`_VariantAborted` carrying why it has none."""
     rounds = await _prepare_variant_rounds(run, at)
-    # Composition is what names the grant, so the slot only carries one from here on: every row built
-    # below publishes the cap the variant's rounds were held to, and every row built above publishes
-    # none, because no round of the variant was ever granted time.
-    at = at._replace(benchmark_timeout_sec=rounds.benchmark_timeout_sec)
     log.info("grid_runner: variant %s", at.variant.name)
     round_ = await _run_measured_round(run, at, rounds)
     _refuse_reaped_round(at, round_)
