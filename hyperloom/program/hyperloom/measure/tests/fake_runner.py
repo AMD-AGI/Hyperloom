@@ -153,8 +153,6 @@ def _write_files(out: Path, config: dict[str, Any], mode: str) -> dict[str, byte
         files[TRACE_PATH] = b"fake trace bytes"
     if "fake_export" in config:
         files[EXPORT_PATH] = "".join(f"{line}\n" for line in config["fake_export"]).encode()
-    if config.get("fake_warmup") and REPORT_PATH in files:
-        files[f"warmup_round/{REPORT_PATH}"] = files[REPORT_PATH]
     held = bool(config.get("fake_eval_round")) and REPORT_PATH in files
     if held:
         report_bytes = files.pop(REPORT_PATH)

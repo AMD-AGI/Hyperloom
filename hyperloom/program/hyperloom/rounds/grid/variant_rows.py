@@ -65,15 +65,13 @@ class _RoundAttempt(NamedTuple):
 
 
 class _VariantRounds(NamedTuple):
-    """The config one variant's rounds share, whether a discarded bench precedes its measured one, and the time they
-    are granted.
+    """The config one variant's rounds share, and the time they are granted.
 
     ``benchmark_timeout_sec`` is sized from ``cfg_path`` and not from the variant spec,
     because that config is where every layer of the launch env has already landed.
     """
 
     cfg_path: Path
-    warms_up: bool
     benchmark_timeout_sec: float
 
 
@@ -81,22 +79,19 @@ class _BenchmarkPass(NamedTuple):
     """One benchmark pass of one variant, and what it left behind.
 
     ``server_survivors`` are the servers the pass booted that outlived the teardown that
-    followed it; a pass whose servers the next round still needs leaves it empty. ``in_held_test`` is whether the
-    pass ran as a round of a held test, whose measured bench the eval follows.
+    followed it; a pass whose servers the next round still needs leaves it empty.
     """
 
     proc: SuiteRoundExit
     started_unix: float
     server_survivors: tuple[int, ...] = ()
-    in_held_test: bool = False
 
 
 class _MeasuredVariant(NamedTuple):
-    """One variant's measured round and the warmup it discarded."""
+    """One variant's measured round."""
 
     rounds: _VariantRounds
     round: _BenchmarkPass
-    warmup_tput: float | None
 
 
 class _VariantOutcome(NamedTuple):

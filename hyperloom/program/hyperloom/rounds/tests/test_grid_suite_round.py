@@ -3,13 +3,11 @@
 
 """A grid whose session froze a base runs its rounds on inference_suite, played here by ``ScriptedRounds``.
 
-The contract: the warmup, the measured, a caller's boot and a caller's reuse round are each one round with its own
-run_dir; a launch that names no server leaves it to the grid, which tests a variant whose point warms up on one server
-it holds -- a discarded bench that never evaluates, then the measured bench and its eval, both from the variant's one
-config and on one port -- and runs any other variant as one round that owns its server; the server a variant's test
-held is stopped once on its slot however the rounds ended, a caller's last reuse round takes the caller's server down,
-a failed step and a refusal map to their error classes, a variant the session budget cannot admit is skipped
-unlaunched, and a session that froze no base runs nothing.
+The contract: the measured, a caller's warmup, a caller's boot and a caller's reuse round are each one round with its
+own run_dir; a launch that names no server runs the variant as one round that owns its server, which is stopped on the
+variant's slot however the round ended; a caller's warmup round boots the caller's server and draws prompts of its own,
+a caller's last reuse round takes the caller's server down, a failed step and a refusal map to their error classes, a
+variant the session budget cannot admit is skipped unlaunched, and a session that froze no base runs nothing.
 """
 
 from __future__ import annotations
@@ -26,8 +24,6 @@ import yaml
 
 from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.rounds.grid import grid_base, grid_runner
-from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
-from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridVariant
@@ -96,15 +92,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     monkeypatch.setattr(grid_runner, "stop", record_stop)
     monkeypatch.setattr(grid_base, "stop", record_stop)
-    monkeypatch.setattr(held_test, "stop", record_stop)
     return SimpleNamespace(point=_point(tmp_path / "point.yaml"), out=tmp_path / "out", stopped=stopped)
-
-
-@pytest.fixture
-def unheld(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A host that cannot hold the point's server from one round to the next, so its point does not warm up."""
-    refusal = {"eligible": False, "framework": "sglang", "port": 0, "reason": "the host holds no server"}
-    monkeypatch.setattr(_server_lifecycle, "resolve_lifecycle_params", lambda _path: refusal)
 
 
 def _play(
@@ -114,59 +102,32 @@ def _play(
     launch: GridLaunch = GridLaunch(),
     extra_envs: dict[str, str] | None = None,
     unset_envs: list[str] | None = None,
+    name: str = "vA",
 ):
     rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
     recipe = GridRecipe(suite.point, base=LaunchLayer(extra_envs=extra_envs))
     row = asyncio.run(
-        run_grid(variant=GridVariant("vA", unset_envs=unset_envs), output_root=suite.out, recipe=recipe, launch=launch)
+        run_grid(variant=GridVariant(name, unset_envs=unset_envs), output_root=suite.out, recipe=recipe, launch=launch)
     )
-    return row, rounds.calls, suite.out / "variant_00_vA"
+    return row, rounds.calls, suite.out / f"variant_00_{name}"
 
 
-def test_the_warmup_boots_the_server_the_measured_round_reuses_and_the_variant_reaps_it(monkeypatch, suite):
-    row, calls, slot = _play(
-        monkeypatch,
-        suite,
-        LaunchAttempt(outcome=READY, metrics=_COLD),
-        LaunchAttempt(outcome=READY, metrics=_HOT),
-    )
+def test_a_variant_whose_launch_names_no_server_is_one_round_that_owns_its_server(monkeypatch, suite):
+    row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
     assert row.status == "succeeded", row
     assert row.output_throughput == pytest.approx(_HOT["output_throughput"])
-    assert "run_grid_warmup_discarded_first" in row.nonfatal_warnings
-    assert f"warmup_round_tput:{_COLD['output_throughput']:.1f}" in row.nonfatal_warnings
-    warmup, measured = (call.config for call in calls)
-    assert (warmup.lifecycle.mode, warmup.lifecycle.pid_dir) == (LifecycleMode.BOOT, str(slot))
-    assert (measured.lifecycle.mode, measured.lifecycle.pid_dir) == (LifecycleMode.REUSE, str(slot))
-    assert (warmup.fixed.seed, measured.fixed.seed) == (WARMUP_SEED, MEASURED_SEED)
-    assert warmup.server.port == measured.server.port
+    (config,) = (call.config for call in calls)
+    assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
     assert row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
-    assert RunLayout(slot / "warmup_round" / f"{RUN_DIR_PREFIX}0").report.is_file()
-    assert suite.stopped == [slot]
-
-
-def test_a_failed_warmup_fails_the_variant_stops_its_server_and_runs_no_measured_round(monkeypatch, suite):
-    row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init"))
-
-    assert (row.status, row.error_class) == ("failed", "warmup_round_failed"), row
-    assert row.nonfatal_warnings == ["run_grid_warmup_round_failed"]
-    assert row.workspace == str(slot / "warmup_round" / f"{RUN_DIR_PREFIX}0")
-    assert [call.config.lifecycle.mode for call in calls] == [LifecycleMode.BOOT]
+    assert row.report_path == str(RunLayout(slot / f"{RUN_DIR_PREFIX}0").report)
     assert suite.stopped == [slot]
 
 
 def test_a_variants_server_is_stopped_when_its_measured_round_raises(monkeypatch, suite):
-    rounds = ScriptedRounds(
-        scenario=LaunchScenario(attempts=(LaunchAttempt(outcome=READY, metrics=_COLD),)),
-        clock=VirtualClock(),
-        launch=_launch(),
-    )
-
     def run_round(config, *, cancel=None):
-        if config.lifecycle.mode is LifecycleMode.REUSE:
-            raise RuntimeError("the round broke")
-        return rounds.run_round(config, cancel=cancel)
+        raise RuntimeError("the round broke")
 
     monkeypatch.setattr(suite_rounds, "run_round", run_round)
 
@@ -178,7 +139,7 @@ def test_a_variants_server_is_stopped_when_its_measured_round_raises(monkeypatch
 
 def test_the_pids_that_outlive_a_stopped_variants_server_are_named_on_its_row(monkeypatch, suite):
     monkeypatch.setattr(suite_rounds, "cancel_scope_listener", _cancelled_scope)
-    monkeypatch.setattr(held_test, "stop", lambda pid_dir: Reaped((), (4242,)))
+    monkeypatch.setattr(grid_runner, "stop", lambda pid_dir: Reaped((), (4242,)))
 
     row, _, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
@@ -186,52 +147,38 @@ def test_the_pids_that_outlive_a_stopped_variants_server_are_named_on_its_row(mo
     assert row.nonfatal_warnings == ["server_survived_teardown:4242"]
 
 
-_SCORE = {"exact_match,strict-match": 0.9}
-_EVALUATING = {"RUN_EVAL": "true"}
-
-
-def _sequence(calls) -> list[tuple[LifecycleMode, int, bool]]:
-    return [(call.config.lifecycle.mode, call.config.fixed.seed, call.config.eval.enabled) for call in calls]
-
-
-def test_a_variants_own_pair_evaluates_once_after_its_measured_bench(monkeypatch, suite):
-    """The default launch, as the integrate bench runs it: the discarded bench leaves the server no eval to carry."""
-    row, calls, slot = _play(
+def test_a_callers_warmup_round_boots_the_server_its_measured_round_reuses_on_other_prompts(
+    monkeypatch, suite, tmp_path
+):
+    """The rounds of a test whose caller holds the server: a discarded bench boots it, the measured one reuses it."""
+    pid_dir = tmp_path / "arm"
+    held = {"pid_dir": str(pid_dir), "port": 30001}
+    warmup_row, (warmup_call,), warmup_slot = _play(
         monkeypatch,
         suite,
         LaunchAttempt(outcome=READY, metrics=_COLD),
-        LaunchAttempt(outcome=READY, metrics=_HOT, eval_scores=_SCORE),
-        extra_envs=_EVALUATING,
+        launch=GridLaunch(server_lifecycle={**held, "cleanup": False}, warmup_round=True),
+        name="warmup",
+    )
+    assert pid_dir not in suite.stopped, "the warmup leaves the caller's server up"
+    measured_row, (measured_call,), slot = _play(
+        monkeypatch,
+        suite,
+        LaunchAttempt(outcome=READY, metrics=_HOT),
+        launch=GridLaunch(server_lifecycle={**held, "cleanup": True}, server_already_ready=True),
     )
 
-    assert row.status == "succeeded", row
-    assert _sequence(calls) == [
-        (LifecycleMode.BOOT, WARMUP_SEED, False),
-        (LifecycleMode.REUSE, MEASURED_SEED, True),
-    ]
-    assert [path.relative_to(slot).parts[0] for path in slot.rglob("results*.json")] == [f"{RUN_DIR_PREFIX}0"]
-
-
-def test_a_variant_whose_point_does_not_warm_up_is_one_round_that_owns_its_server(monkeypatch, suite, unheld):
-    row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
-
-    assert row.status == "succeeded", row
-    (config,) = (call.config for call in calls)
-    assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
-    assert "run_grid_warmup_discarded_first" not in row.nonfatal_warnings
-    assert row.report_path == str(RunLayout(slot / f"{RUN_DIR_PREFIX}0").report)
-    assert suite.stopped == [slot]
-
-
-def test_a_variant_measured_cold_is_one_round_that_owns_its_server_though_its_point_warms_up(monkeypatch, suite):
-    launch = GridLaunch(measured_cold=True)
-
-    row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT), launch=launch)
-
-    assert row.status == "succeeded", row
-    (config,) = (call.config for call in calls)
-    assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
-    assert "run_grid_warmup_discarded_first" not in row.nonfatal_warnings
+    assert (warmup_row.status, measured_row.status) == ("succeeded", "succeeded"), (warmup_row, measured_row)
+    assert warmup_row.output_throughput == pytest.approx(_COLD["output_throughput"])
+    assert measured_row.output_throughput == pytest.approx(_HOT["output_throughput"])
+    warmup, measured = warmup_call.config, measured_call.config
+    assert (warmup.lifecycle.mode, warmup.lifecycle.pid_dir) == (LifecycleMode.BOOT, str(pid_dir))
+    assert (measured.lifecycle.mode, measured.lifecycle.pid_dir) == (LifecycleMode.REUSE, str(pid_dir))
+    assert (warmup.fixed.seed, measured.fixed.seed) == (WARMUP_SEED, MEASURED_SEED)
+    assert warmup.server.port == measured.server.port == 30001
+    assert warmup_row.workspace == str(warmup_slot / f"{RUN_DIR_PREFIX}0")
+    assert measured_row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
+    assert pid_dir in suite.stopped, "the last round takes it down"
 
 
 @pytest.mark.parametrize("extra_envs", [{}, {"RUN_EVAL": "true", "NUM_PROMPTS": "1"}])
@@ -277,7 +224,7 @@ def test_a_callers_reuse_round_reuses_its_server_and_the_last_one_takes_it_down(
     assert (pid_dir in suite.stopped) is stops_caller
 
 
-def test_a_round_stopped_at_a_step_fails_the_variant_under_that_steps_class(monkeypatch, suite, unheld):
+def test_a_round_stopped_at_a_step_fails_the_variant_under_that_steps_class(monkeypatch, suite):
     row, _, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=STAGE_FAILED, stage="argv_parse"))
 
     assert row.status == "failed"
@@ -285,7 +232,7 @@ def test_a_round_stopped_at_a_step_fails_the_variant_under_that_steps_class(monk
     assert row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
 
 
-def test_a_server_that_exits_on_a_capacity_error_fails_the_variant_as_engine_capacity(monkeypatch, suite, unheld):
+def test_a_server_that_exits_on_a_capacity_error_fails_the_variant_as_engine_capacity(monkeypatch, suite):
     row, _, _ = _play(
         monkeypatch, suite, LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init", server_log=_CAPACITY_SERVER_LOG)
     )
@@ -294,11 +241,8 @@ def test_a_server_that_exits_on_a_capacity_error_fails_the_variant_as_engine_cap
     assert row.error_class == ENGINE_CAPACITY
 
 
-@pytest.mark.parametrize("warms", [False, True], ids=["lone-round", "warmup"])
-def test_a_cancelled_round_is_the_runs_own_stop(monkeypatch, suite, request, warms):
-    """Whichever round of a variant the cancel reaches first: the variant is skipped and its server stopped once."""
-    if not warms:
-        request.getfixturevalue("unheld")
+def test_a_cancelled_round_is_the_runs_own_stop(monkeypatch, suite):
+    """The variant a cancel reaches is skipped, and its server stopped once."""
     monkeypatch.setattr(suite_rounds, "cancel_scope_listener", _cancelled_scope)
     row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
@@ -323,27 +267,20 @@ def test_a_round_refused_before_it_ran_fails_as_staging_missing_and_says_why_in_
     assert row.error in refusal.getMessage() and refusal.exc_info is not None
 
 
-def test_a_variants_unset_envs_are_not_inherited_by_its_rounds(monkeypatch, suite):
-    _, calls, _ = _play(
-        monkeypatch,
-        suite,
-        LaunchAttempt(outcome=READY, metrics=_COLD),
-        LaunchAttempt(outcome=READY, metrics=_HOT),
-        unset_envs=[_SCRUBBED_ENV],
-    )
+@pytest.mark.parametrize("unset_envs", [None, [_SCRUBBED_ENV]], ids=["inherited", "unset"])
+def test_a_variants_unset_envs_are_not_inherited_by_its_rounds(monkeypatch, suite, unset_envs):
+    _, calls, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT), unset_envs=unset_envs)
 
-    warmup, measured = (call.config for call in calls)
-    assert _SCRUBBED_ENV not in warmup.server.env_inherit and _SCRUBBED_ENV not in measured.server.env_inherit
+    (config,) = (call.config for call in calls)
+    assert (_SCRUBBED_ENV in config.server.env_inherit) is (unset_envs is None)
 
 
 def test_the_servers_a_round_starts_are_pinned_to_the_cpus_the_host_names(monkeypatch, suite):
     cpus = tuple(sorted(os.sched_getaffinity(0))[:2])
     monkeypatch.setenv("HYPERLOOM_SERVER_CPUS", ",".join(str(cpu) for cpu in cpus))
-    _, calls, _ = _play(
-        monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_COLD), LaunchAttempt(outcome=READY, metrics=_HOT)
-    )
+    _, calls, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
-    assert [call.config.server.cpus for call in calls] == [cpus, cpus]
+    assert [call.config.server.cpus for call in calls] == [cpus]
 
 
 def test_server_cpus_that_name_no_cpu_list_refuse_the_round_as_an_invalid_config(monkeypatch, suite):

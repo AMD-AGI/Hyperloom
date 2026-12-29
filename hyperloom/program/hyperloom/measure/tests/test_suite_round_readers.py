@@ -67,7 +67,6 @@ def test_the_accuracy_pass_exit_code_of_a_run_dir_is_its_reports(tmp_path, eval_
 def test_a_landed_bundle_without_a_round_list_finds_its_rounds_by_their_reports(tmp_path):
     listed = [
         "files/c8/variant_00_c8/suite_run_0/report.json",
-        "files/c8/variant_00_c8/warmup_round/suite_run_0/report.json",
         "files/c4/variant_00_c4/benchmark_x/benchmark_report.json",
         "files/c4/variant_00_c4/suite_run_0/report.json",
         "files/c4/variant_00_c4/suite_run_0/eval/model/results_2026.json",

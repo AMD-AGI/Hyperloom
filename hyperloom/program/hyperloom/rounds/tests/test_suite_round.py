@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,9 +15,7 @@ import yaml
 from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.rounds.workload import agentx_checkpoint
-from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds
-from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
@@ -314,24 +311,6 @@ def test_a_point_that_names_its_port_keeps_it(session, tmp_path, monkeypatch) ->
     assert config.server.port == 8123
 
 
-def test_a_round_given_a_port_runs_on_it_whatever_its_point_names(session, tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(suite_rounds, "pick_server_port", lambda: pytest.fail("the round's port was replaced"))
-    rounds = _rounds(2)
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    points = [
-        _write_point(tmp_path / "named" / "point.yaml", PORT="8123"),
-        _portless_point(tmp_path / "p" / "point.yaml"),
-    ]
-    written = [point.read_text(encoding="utf-8") for point in points]
-
-    for point in points:
-        request = SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), port=23007)
-        run_suite_round(suite_route(session), request)
-
-    assert [call.config.server.port for call in rounds.calls] == [23007, 23007]
-    assert [point.read_text(encoding="utf-8") for point in points] == written
-
-
 @pytest.mark.parametrize(("budget", "ready"), [(None, "10800"), ("14400", "18000"), ("5400", "10800")])
 def test_a_rounds_framework_ready_timeout_follows_the_boot_budget_of_its_test(
     session, tmp_path, monkeypatch, budget, ready
@@ -449,18 +428,13 @@ def due_checkpoint(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
     return reads
 
 
-@pytest.mark.parametrize("held", [False, True], ids=["own-server", "held-test"])
 def test_a_round_trailing_its_checkpoint_is_stopped_and_exits_as_an_early_stop(
-    session, tmp_path, monkeypatch, due_checkpoint, held
+    session, tmp_path, monkeypatch, due_checkpoint
 ) -> None:
     monkeypatch.setattr(suite_rounds, "run_round", _rounds().run_round)
     due_checkpoint(90.0)
     point = _write_point(tmp_path / "slot" / "point.yaml")
     round_ = _grid_round(point, AgentxCheckpoint(100.0, enforce=True))
-    if held:
-        # The one round of a held test of a point measured once, which the AgentX point a checkpoint judges is.
-        monkeypatch.setattr(held_test, "warms_up", lambda config_path: False)
-        round_ = replace(round_, held=HeldPass(HeldTest(point.parent), RoundPurpose.MEASURE))
 
     ended = run_grid_suite_round(suite_route(session), round_, env_drop=frozenset())
 

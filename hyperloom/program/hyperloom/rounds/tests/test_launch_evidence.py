@@ -26,11 +26,10 @@ def test_vllm_advice_leaves_the_launch_to_the_engine_record(tmp_path: Path) -> N
         build_launch_evidence,
     )
 
-    config, slot, log = _vllm_slot(tmp_path, _VLLM_SCALE_OUT_HINT + _VLLM_NON_DEFAULT)
+    config, log = _vllm_slot(tmp_path, _VLLM_SCALE_OUT_HINT + _VLLM_NON_DEFAULT)
     evidence = build_launch_evidence(
         RequestedLaunch(config, "vllm", model_path="/models/m"),
         actual_server_log=log,
-        slot=slot,
     )
     assert evidence["observed_server_launch_flags"] == ""
     assert evidence["observed_server_identity"]["tensor_parallel_size"] == 4
@@ -70,7 +69,7 @@ def _vllm_slot(tmp_path, log_text: str):
     config.write_text("benchmark: {}\n", encoding="utf-8")
     log = slot / "server.log"
     log.write_text(log_text, encoding="utf-8")
-    return config, slot, str(log)
+    return config, str(log)
 
 
 def test_a_vllm_launch_reaches_the_evidence_through_the_production_entry_point(tmp_path):
@@ -87,7 +86,7 @@ def test_a_vllm_launch_reaches_the_evidence_through_the_production_entry_point(t
         build_launch_evidence,
     )
 
-    config, slot, log = _vllm_slot(
+    config, log = _vllm_slot(
         tmp_path,
         "INFO 09-14 07:00:00 [config.py:1] non-default args: "
         "{'model': '/models/m', 'tensor_parallel_size': 4, 'quantization': 'fp8'}\n",
@@ -95,7 +94,6 @@ def test_a_vllm_launch_reaches_the_evidence_through_the_production_entry_point(t
     evidence = build_launch_evidence(
         RequestedLaunch(config, "vllm", model_path="/models/m"),
         actual_server_log=log,
-        slot=slot,
     )
     identity = evidence["observed_server_identity"]
     assert identity["tensor_parallel_size"] == 4
@@ -112,7 +110,7 @@ def test_a_quoted_marker_is_not_accepted_as_a_vllm_launch_through_the_entry_poin
         build_launch_evidence,
     )
 
-    config, slot, log = _vllm_slot(
+    config, log = _vllm_slot(
         tmp_path,
         "WARNING 09-14 07:00:00 [x.py:1] ignored user text: "
         "\"non-default args: {'model': '/wanted', 'tensor_parallel_size': 4}\"\n",
@@ -120,7 +118,6 @@ def test_a_quoted_marker_is_not_accepted_as_a_vllm_launch_through_the_entry_poin
     evidence = build_launch_evidence(
         RequestedLaunch(config, "vllm", model_path="/wanted"),
         actual_server_log=log,
-        slot=slot,
     )
     assert not evidence["observed_server_identity"]
 
@@ -133,7 +130,7 @@ def test_a_preceding_dict_does_not_displace_the_real_vllm_record(tmp_path):
         build_launch_evidence,
     )
 
-    config, slot, log = _vllm_slot(
+    config, log = _vllm_slot(
         tmp_path,
         "INFO 09-14 07:00:00 [config.py:1] context={'model': '/wanted', 'tensor_parallel_size': 8} "
         "non-default args: {'model': '/actual', 'tensor_parallel_size': 2}\n",
@@ -141,7 +138,6 @@ def test_a_preceding_dict_does_not_displace_the_real_vllm_record(tmp_path):
     evidence = build_launch_evidence(
         RequestedLaunch(config, "vllm", model_path="/actual"),
         actual_server_log=log,
-        slot=slot,
     )
     assert evidence["observed_server_identity"]["tensor_parallel_size"] == 2
 
@@ -154,14 +150,13 @@ def test_a_brace_inside_a_vllm_model_path_does_not_truncate_the_record(tmp_path)
         build_launch_evidence,
     )
 
-    config, slot, log = _vllm_slot(
+    config, log = _vllm_slot(
         tmp_path,
         "INFO 09-14 07:00:00 [config.py:1] non-default args: {'model': '/models/m}', 'tensor_parallel_size': 4}\n",
     )
     evidence = build_launch_evidence(
         RequestedLaunch(config, "vllm", model_path="/models/m}"),
         actual_server_log=log,
-        slot=slot,
     )
     assert evidence["observed_server_identity"]["tensor_parallel_size"] == 4
 
@@ -175,11 +170,10 @@ def test_a_failing_server_log_reader_propagates_from_the_entry_point(tmp_path, m
         raise RuntimeError("log reader bug")
 
     monkeypatch.setattr(evidence_module, "observed_server_config_from_log", _boom)
-    config, slot, log = _vllm_slot(tmp_path, "INFO 09-14 07:00:00 [config.py:1] anything\n")
+    config, log = _vllm_slot(tmp_path, "INFO 09-14 07:00:00 [config.py:1] anything\n")
 
     with pytest.raises(RuntimeError, match="log reader bug"):
         evidence_module.build_launch_evidence(
             evidence_module.RequestedLaunch(config, "vllm"),
             actual_server_log=log,
-            slot=slot,
         )

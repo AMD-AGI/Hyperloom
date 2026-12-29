@@ -12,7 +12,6 @@ from inference_suite.contracts.layout import SERVER_LOG
 
 from ..round_folder import RoundFolder
 from ..benchmark_result import extract_benchmark_measurement
-from .grid_base import WARMUP_ROUND_DIR
 
 
 def record_round(run_dir: Path) -> dict[str, Any]:
@@ -42,9 +41,8 @@ def measurement_server_log_path(
         direct = _existing_log_path(workspace / SERVER_LOG)
     if direct:
         return direct
-    warmup_dir = owning_slot / WARMUP_ROUND_DIR
     try:
-        candidates = [p for d in (owning_slot, warmup_dir) for p in d.glob("*/server.log") if p.is_file()]
+        candidates = [p for p in owning_slot.glob("*/server.log") if p.is_file()]
     except OSError:
         candidates = []
     if not candidates:

@@ -21,11 +21,11 @@ from hyperloom.measure.round_marks import step_failure
 from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
-from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR, VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, stop_returncode
 
 _BOOT_ONLY_NOTE = "server_lifecycle_boot_only"
-#: What ``run_grid`` writes on a point whose warmup round it discarded, with the throughput of that round.
+#: What the warmup round of a held test carries: that its bench was discarded, with the throughput of that round.
 _WARMUP_DISCARDED = "run_grid_warmup_discarded_first"
 _WARMUP_TPUT = "warmup_round_tput"
 
@@ -98,7 +98,7 @@ def _eval_returncode(result: VariantResult) -> int:
 
 
 def _warmup_round_outcome(point: int, result: VariantResult, workspace: Path) -> RoundOutcome:
-    """The warmup round of a held test, which says what ``run_grid`` says of a warmup it discarded."""
+    """The warmup round of a held test, which says its bench was discarded and what throughput it read."""
     warnings = list(result.nonfatal_warnings)
     if not is_failure(result):
         discarded = [_WARMUP_DISCARDED]
@@ -118,8 +118,6 @@ def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
         scores, warnings = () if is_failure(result) else read_accuracy(workspace), tuple(result.nonfatal_warnings)
         return [RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
     rounds = []
-    if any(w == _WARMUP_DISCARDED for w in result.nonfatal_warnings):
-        rounds.append(RoundOutcome(point, RoundPhase.WARMUP, workspace.parent / WARMUP_ROUND_DIR, 0))
     if result.note != _BOOT_ONLY_NOTE:
         rounds.append(RoundOutcome(point, RoundPhase.MEASURE, workspace, _result_returncode(result)))
     if run.call.accuracy and not run.evaluates_apart and not is_failure(result):

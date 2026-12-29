@@ -132,19 +132,11 @@ def _observed_launch_from_log(actual_server_log: str | None, framework: str) -> 
     }
 
 
-def _warm_reuse_record(actual_server_log: str | None, slot: Path, caller_reused_ready_server: bool) -> dict[str, Any]:
+def _warm_reuse_record(actual_server_log: str | None, caller_reused_ready_server: bool) -> dict[str, Any]:
     """Whether this measurement ran against an already-ready server, and where that server came from."""
-    actual_path = Path(actual_server_log) if actual_server_log else None
-    from_warmup = bool(actual_path and actual_path.is_relative_to(slot / "warmup_round"))
-    if from_warmup:
-        provenance = "warmup_round"
-    elif caller_reused_ready_server:
-        provenance = "caller_ready_server"
-    else:
-        provenance = "fresh_or_unobserved"
     return {
-        "reused_ready_server": bool(caller_reused_ready_server or from_warmup),
-        "provenance": provenance,
+        "reused_ready_server": bool(caller_reused_ready_server),
+        "provenance": "caller_ready_server" if caller_reused_ready_server else "fresh_or_unobserved",
         "source_server_log_path": actual_server_log or "",
     }
 
@@ -164,7 +156,6 @@ def build_launch_evidence(
     requested: RequestedLaunch,
     *,
     actual_server_log: str | None,
-    slot: Path,
     caller_reused_ready_server: bool = False,
 ) -> dict[str, Any]:
     """Build declared and observed evidence for one measured server launch."""
@@ -191,7 +182,7 @@ def build_launch_evidence(
         "actual_server_log_path": actual_server_log or "",
         **_observed_launch_from_log(actual_server_log, resolved_framework),
         "requested_model_digest": operand_digest(requested_model),
-        "warm_reuse": _warm_reuse_record(actual_server_log, slot, caller_reused_ready_server),
+        "warm_reuse": _warm_reuse_record(actual_server_log, caller_reused_ready_server),
     }
 
 

@@ -77,7 +77,6 @@ from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
 from hyperloom.measure.runner.service import PROGRESS_FILE, STATUS_FILE
-from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.returncodes import (
     HOSTED_INFRA_FAILURE_RC,
@@ -1073,7 +1072,7 @@ def _failure_of(out: Any) -> FailureClassification:
 def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ...]:
     """The rounds of a landed result: from ``rounds.json`` when the runner listed it, else from the report layout.
 
-    The layout alone only says which reports there are; a report in the warm-up directory is not a measuring round.
+    The layout alone only says which reports there are.
     """
     listed = {entry.path for entry in verified.result.files}
     returncode = verified.result.outcome.returncode
@@ -1094,9 +1093,7 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
             # The runner's outcome is its first failed round's code, so a success over a failed round is not its own.
             raise ResultRejected(RejectReason.MANIFEST_INVALID, "a round failed under an outcome that says success")
         return rounds
-    reports = sorted(
-        path for path in listed if Path(path).name == REPORT_FILE and WARMUP_ROUND_DIR not in Path(path).parts
-    )
+    reports = sorted(path for path in listed if Path(path).name == REPORT_FILE)
     return tuple(RoundOutcome(0, RoundPhase.MEASURE, output / Path(path).parent, returncode) for path in reports)
 
 

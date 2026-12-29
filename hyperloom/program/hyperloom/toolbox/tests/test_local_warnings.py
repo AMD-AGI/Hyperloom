@@ -74,8 +74,8 @@ async def test_the_warnings_run_grid_wrote_are_on_the_stored_result_and_an_edite
         request_id = await toolbox.submit_test(req(accuracy=False))
         result = await settled_result(toolbox, request_id, 120)
         assert result.validity is Validity.SUCCEEDED, result.failure_reason
-        # The test holds its server: its warmup round says what run_grid says of a warmup it discarded, then each round
-        # carries the warnings run_grid wrote for it.
+        # The test holds its server: its warmup round says its bench was discarded, then each round carries the
+        # warnings run_grid wrote for it.
         written = ("run_grid_warmup_discarded_first", *WARNINGS, *WARNINGS)
         rounds, notes = result.nonfatal_warnings[: len(written)], result.nonfatal_warnings[len(written) :]
         assert rounds == written, "run_grid's warnings first, round by round, in order"
