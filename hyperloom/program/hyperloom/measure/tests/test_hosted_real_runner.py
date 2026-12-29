@@ -180,6 +180,28 @@ def test_the_shipped_runner_flow_produces_a_result_the_backend_accepts(real, tmp
     assert (outcome.sandbox.gpu_ids, outcome.sandbox.node_name) == ((0,), "node-a")
 
 
+def _entries(root: Path) -> dict[str, tuple[int, int, str]]:
+    """Every entry below ``root`` by relative path: its mode, when it was last written and, for a file, its sha256."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        status = path.lstat()
+        content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else ""
+        found[str(path.relative_to(root))] = (status.st_mode, status.st_mtime_ns, content)
+    return found
+
+
+def test_a_test_leaves_the_runner_cache_as_it_found_it(real, tmp_path) -> None:
+    """The cache is every test's of this host: what one test wrote there, the next would run."""
+    r = real()
+    before = _entries(tmp_path / "runner-cache")
+    assert before, "the rig publishes a staging there"
+
+    outcome = r.backend.run_test(_call(tmp_path, point=_point(tmp_path), timeout_sec=120))
+
+    assert outcome.returncode == 0, outcome.stderr
+    assert _entries(tmp_path / "runner-cache") == before
+
+
 def test_a_rebuilt_framework_is_what_the_server_would_import(real, tmp_path) -> None:
     r = real()
     blob = r.config.spec.blobs.put(MARKER)
