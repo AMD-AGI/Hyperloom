@@ -59,7 +59,7 @@ It loads no GPU library and does not import torch.
 
 | Workaround | Works around | Switch | Acts | auto |
 | --- | --- | --- | --- | --- |
-| `hip_graph_packet_capture` | HIP (CLR): with graph packet capture on, kernel dispatch tracing crashes graph replays; ruppell sets `DEBUG_CLR_GRAPH_PACKET_CAPTURE=0` | `RUPPELL_WA_HIP_GRAPH_PACKET_CAPTURE`; a `DEBUG_CLR_GRAPH_PACKET_CAPTURE` you set wins | at launch, in witness mode too | applies on ROCm 7.2.0–7.2.2; not seen on 7.2.3; on 7.2.4 only with deep queues (about 100,000 kernels unsynchronized), so it skips 7.2.4 except under SGLang (next row); other versions: skip. Reported: ROCm/rocm-systems#14586 |
+| `hip_graph_packet_capture` | HIP (CLR): with graph packet capture on, kernel dispatch tracing crashes graph replays, or slows them down several times; ruppell sets `DEBUG_CLR_GRAPH_PACKET_CAPTURE=0` | `RUPPELL_WA_HIP_GRAPH_PACKET_CAPTURE`; a `DEBUG_CLR_GRAPH_PACKET_CAPTURE` you set wins | at launch, in witness mode too | applies on ROCm 7.2.0–7.2.3; on 7.2.4 only with deep queues (about 100,000 kernels unsynchronized), so it skips 7.2.4 except under SGLang (next row); other versions: skip. Reported: ROCm/rocm-systems#14586 |
 | `sglang_graph_packet_capture` | the same, under the SGLang adapter: on ROCm 7.2.4 SGLang never queues that deep, but packet capture off costs its serving nothing measurable, so it is turned off there too | `RUPPELL_WA_SGLANG_GRAPH_PACKET_CAPTURE`; a `DEBUG_CLR_GRAPH_PACKET_CAPTURE` you set wins | at launch, with `RUPPELL_SGLANG=1` only (the adapter's launch module) | applies on ROCm 7.2.4; other versions: skip |
 | `sdk_early_init` | rocprofiler-sdk / ROCr: loaded when HSA loads, dispatch tracing crashed SGLang's decode graph replays in ROCr's `InterceptQueue`; ruppell loads the SDK before HIP | `RUPPELL_ROCM_EARLY_INIT` (`1`, `0`) | at launch, unless another SDK tool (rocprofv3) is present | applies: no version known without the bug |
 | `counter_drain_stop` | rocprofiler-sdk: stopping counting with counted kernels queued hung the GPU | `RUPPELL_COUNTER_DRAIN` (`1`/`both`, `stop`, `start`, `0`) | in the process, at each counter step | applies: seen on SDK 1.3.2, none known without it |
@@ -72,7 +72,12 @@ It loads no GPU library and does not import torch.
 **Evidence:**
 - `hip_graph_packet_capture`: a bare PyTorch graph replay under kernel dispatch tracing (many tiny kernels per
   graph, replayed with a sync after every replay or none): 10 of 10 traced runs crash on 7.2.0; 6 of 6
-  deep-queue runs fail on 7.2.4; 11 of 11 run clean with packet capture off.
+  deep-queue runs fail on 7.2.4; 11 of 11 run clean with packet capture off. On 7.2.3 (SDK 1.1.0) no crash was
+  seen, but a decode step of vLLM 0.27.1 (Qwen3-8B, TP1) takes 27.0 ms traced, 8.5 with packet capture off and 6.6
+  untraced. 7.2.0 to 7.2.3 have the same HIP graph code and the same SDK code that rewrites each captured packet.
+  The small program `ruppell doctor` runs on 7.2.3 (200 replays without a sync) crashes with packet capture off as
+  well, and more often: 20 of 20 runs, against 2 of 20 with it on. So the doctor's `smoke` check fails there, while
+  the vLLM server ran clean.
 - `sglang_graph_packet_capture`: SGLang (Qwen3-8B TP1) on 7.2.4 at full detail costs -5.9 % with packet capture
   off, against -3.8 to -5.6 % with it on, so it is turned off under SGLang only.
 - `counter_drain_start`: its proof is `graph_probe`'s busy mode (`GRAPH_PROBE_BUSY_US`), with and without the

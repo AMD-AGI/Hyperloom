@@ -143,7 +143,7 @@ def _graph_packet_capture(env: dict, version: Optional[tuple], found: Optional[d
 
 
 def _packet_capture_off(env: dict, found: dict) -> Optional[str]:
-    """HIP graph packet capture off where it breaks dispatch tracing: ruppell's own rule (ROCm 7.2.0-7.2.2),
+    """HIP graph packet capture off where it breaks dispatch tracing: ruppell's own rule (ROCm 7.2.0-7.2.3),
     then, with RUPPELL_SGLANG=1, the SGLang adapter's launch settings (adapters/sglang/launch.py: 7.2.4 too).
     Returns why, or None."""
     why = _graph_packet_capture(env, versions.parse((found.get("rocm") or {}).get("version")), found)

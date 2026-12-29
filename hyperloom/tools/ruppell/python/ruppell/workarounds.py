@@ -87,16 +87,16 @@ REGISTRY: Dict[str, Workaround] = {
         _wa(
             "hip_graph_packet_capture",
             "HIP (CLR)",
-            "with HIP graph packet capture on, kernel dispatch tracing crashes graph replays; turn it off "
-            "(DEBUG_CLR_GRAPH_PACKET_CAPTURE=0)",
-            "ROCm 7.2.0: SGLang 0.5.21, traced by ruppell, and under rocprofv3 --kernel-trace alone",
+            "with HIP graph packet capture on, kernel dispatch tracing crashes graph replays, or slows them down "
+            "several times; turn it off (DEBUG_CLR_GRAPH_PACKET_CAPTURE=0)",
+            "ROCm 7.2.0: SGLang 0.5.21 crashes, traced by ruppell, and under rocprofv3 --kernel-trace alone. "
+            "ROCm 7.2.3 (SDK 1.1.0): a decode step of vLLM 0.27.1 takes 27.0 ms, 8.5 with it off, 6.6 untraced",
             "RUPPELL_WA_HIP_GRAPH_PACKET_CAPTURE",
             AT_LAUNCH,
             VERSION_OF_ROCM,
-            bad=((_ver("7.2.0"), _ver("7.2.3")),),
-            good=(_ver("7.2.3"),),
+            bad=((_ver("7.2.0"), _ver("7.2.4")),),
             unknown="skip",
-            fixed_upstream="reported, ROCm/rocm-systems#14586. Not seen on 7.2.3; on 7.2.4 only with deep queues "
+            fixed_upstream="reported, ROCm/rocm-systems#14586. On 7.2.4 only with deep queues "
             "(about 100,000 kernels unsynchronized), never in SGLang (sglang_graph_packet_capture)",
         ),
         _wa(

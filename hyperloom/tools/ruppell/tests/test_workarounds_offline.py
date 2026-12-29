@@ -8,7 +8,7 @@ ruppell.versions; docs/workarounds.md), no GPU.
 Checks that:
 - versions are parsed, and found on disk under a fake ROCm (.info/version, hip_version.h, rccl.h, the
   profiler SDK's library name), without importing torch;
-- each workaround's auto decision follows its known versions: packet capture only on ROCm 7.2.0-7.2.2,
+- each workaround's auto decision follows its known versions: packet capture only on ROCm 7.2.0-7.2.3,
   RCCL's channel events off on 2.27 and on an unknown RCCL;
 - an adapter's workaround applies only with its adapter on: the SGLang adapter's packet capture off on
   ROCm 7.2.4, set at launch by its launch module (no SGLang or torch import) and through `ruppell run`'s
@@ -144,11 +144,11 @@ def main():
     d = workarounds.decide
     check(
         d("hip_graph_packet_capture", {}, rocm("7.2.0")).applied
-        and d("hip_graph_packet_capture", {}, rocm("7.2.2")).applied
-        and not d("hip_graph_packet_capture", {}, rocm("7.2.3")).applied
+        and d("hip_graph_packet_capture", {}, rocm("7.2.3")).applied
+        and not d("hip_graph_packet_capture", {}, rocm("7.2.4")).applied
         and not d("hip_graph_packet_capture", {}, rocm("7.1.1")).applied
         and not d("hip_graph_packet_capture", {}, rocm(None)).applied,
-        "auto: packet capture off only on ROCm 7.2.0-7.2.2",
+        "auto: packet capture off only on ROCm 7.2.0-7.2.3",
     )
     rccl = lambda v: {"rccl": {"version": v}}  # noqa: E731
     check(
@@ -199,7 +199,7 @@ def main():
         and not d("sglang_graph_packet_capture", sg, rocm("7.2.5")).applied
         and not d("sglang_graph_packet_capture", sg, rocm(None)).applied
         and not d("hip_graph_packet_capture", sg, rocm("7.2.4")).applied,
-        "auto: the SGLang adapter's packet capture off on ROCm 7.2.4 only; ruppell's own stays 7.2.0-7.2.2",
+        "auto: the SGLang adapter's packet capture off on ROCm 7.2.4 only; ruppell's own stays 7.2.0-7.2.3",
     )
     x = d("sglang_graph_packet_capture", {"RUPPELL_WA_SGLANG_GRAPH_PACKET_CAPTURE": "on"}, rocm("7.2.4"))
     y = d("sglang_graph_packet_capture", {**sg, "RUPPELL_WA_SGLANG_GRAPH_PACKET_CAPTURE": "off"}, rocm("7.2.4"))
@@ -235,7 +235,7 @@ def main():
         (sg, "7.2.4", True),
         (sg, "7.2.0", True),
         ({}, "7.2.0", True),
-        (sg, "7.2.3", False),
+        ({}, "7.2.3", True),
         (sg, "7.2.5", False),
     )
     got = []
@@ -243,7 +243,7 @@ def main():
         env = dict(base)
         why = _packet_capture_off(env, rocm(v))
         got.append(bool(why) == off and (env.get("DEBUG_CLR_GRAPH_PACKET_CAPTURE") == "0") == off)
-    check(all(got), f"ruppell run: packet capture off on 7.2.0-7.2.2, and on 7.2.4 with the SGLang adapter ({got})")
+    check(all(got), f"ruppell run: packet capture off on 7.2.0-7.2.3, and on 7.2.4 with the SGLang adapter ({got})")
 
     def drains(env, platform="rocm"):
         return (d("counter_drain_start", env, {}, platform).applied, d("counter_drain_stop", env, {}, platform).applied)

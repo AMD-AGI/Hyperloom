@@ -204,7 +204,7 @@ older values shown; `auto` decides by the versions `ruppell run` finds.
 | Switch | Default (`auto`) | What it does |
 | --- | --- | --- |
 | `RUPPELL_WORKAROUNDS` | each workaround decides | `off`: every workaround off that its own switch does not force on; `on`: every one applied |
-| `RUPPELL_WA_HIP_GRAPH_PACKET_CAPTURE` (ROCm) | applies on ROCm 7.2.0–7.2.2 | HIP graph packet capture off (`DEBUG_CLR_GRAPH_PACKET_CAPTURE=0`), which crashed graph replays under dispatch tracing. A value you set for that variable wins |
+| `RUPPELL_WA_HIP_GRAPH_PACKET_CAPTURE` (ROCm) | applies on ROCm 7.2.0–7.2.3 | HIP graph packet capture off (`DEBUG_CLR_GRAPH_PACKET_CAPTURE=0`), which crashed or slowed graph replays under dispatch tracing. A value you set for that variable wins |
 | `RUPPELL_WA_SGLANG_GRAPH_PACKET_CAPTURE` (ROCm) | applies on ROCm 7.2.4, with `RUPPELL_SGLANG=1` | The same, for SGLang |
 | `RUPPELL_ROCM_EARLY_INIT` (ROCm) | applies | Loads the profiler SDK before HIP (a Python start-up hook); `1`, `0` |
 | `RUPPELL_COUNTER_DRAIN` | both drains | Waits for the device before counting starts and before it stops; `1`/`both`, `start`, `stop`, `0` |
