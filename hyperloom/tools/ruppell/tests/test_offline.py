@@ -390,14 +390,16 @@ def main():
         assert ann[0]["name"].startswith("step 1 decode") and ann[2]["name"].startswith("step 3 decode"), ann
         assert ann[1]["name"].startswith("execute_18_context_0("), ann  # the framework's name where recorded
         # each step also as a CPU user_annotation (TraceLens finds steps there): the same name and External
-        # id, no Input Dims, over the step's host window, on the thread that launched its work
+        # id, no Input Dims, over the step's host window, on the thread that launched its work, with the step's
+        # time on the GPU
         cpu_ann = {e["args"]["External id"]: e for e in evs if e.get("cat") == "user_annotation"}
         kernel_ids = {
             e["args"]["External id"] for e in evs if e.get("cat") in ("kernel", "cpu_op") and "External id" in e["args"]
         }
         for g in ann:
             c = cpu_ann[g["args"]["External id"]]
-            assert c["name"] == g["name"] and c["args"] == {"External id": g["args"]["External id"]}, (c, g)
+            assert c["name"] == g["name"], (c, g)
+            assert c["args"] == {"External id": g["args"]["External id"], "gpu_us": g["dur"]}, (c, g)
             assert c["pid"] != g["pid"] and c["tid"] == next(r["tid"] for r in rt.values()), c
             assert g["args"]["External id"] not in kernel_ids, g
         import re
@@ -414,6 +416,10 @@ def main():
         ]
         ann = [e["args"]["ruppell_step"] for e in kd[0]["traceEvents"] if e.get("cat") == "gpu_user_annotation"]
         assert ann == [0, 2], ann
+        # step 1 is in the run and not in the file: the time from step 0 to step 2 is marked as not recorded
+        g0, g2 = (e for e in kd[0]["traceEvents"] if e.get("cat") == "gpu_user_annotation")
+        left_out = [e["args"].get("unrecorded_us") for e in kd[0]["traceEvents"] if e.get("cat") == "user_annotation"]
+        assert left_out == [round(g2["ts"] - g0["ts"] - g0["dur"], 4), None], left_out
         ks = {e["args"]["ruppell_step"] for e in kd[0]["traceEvents"] if e.get("cat") == "kernel"}
         assert ks == {0, 2}, ks
         # one time zero for every rank: the same step starts at the same ts in
@@ -587,6 +593,46 @@ def kernels_beside_their_step():
     assert a.step[kernel == 1].tolist() == a.step[kernel == 5].tolist() == [0, 1, 2, 3, 4], a.step
 
 
+def torch_form_names():
+    """The PyTorch-profiler form says of each kernel its module, by class and the same for every layer, and of each
+    eager kernel the recorded op around its launch, by one External id."""
+    from ruppell.export.torch_profiler import write_ranks
+    from ruppell.view import synth
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = os.path.join(tmp, "run")
+        synth.make(run, ranks=1, steps=10, layers=2, ops=True)
+        with open(os.path.join(run, f"synth-{synth.PID}", "defs.tsv"), "a") as f:
+            for layer in range(2):  # the module that holds the experts, which the generator defines no scope for
+                f.write(f'{7000 + layer}\tscope\tmodel.layers.{layer}.mlp\t{{"op": "MoEMLP"}}\n')
+        path = write_ranks(run, os.path.join(tmp, "tl"))[0]
+        evs = json.loads(Path(path).read_text())["traceEvents"]
+    ks = [e for e in evs if e.get("cat") == "kernel"]
+    modules = {}
+    for k in ks:
+        modules.setdefault(k["args"]["ruppell_scope"], set()).add(k["args"]["module"])
+    want = {f"model.layers.{layer}.mlp.experts": {"MoEMLP.MoERunner"} for layer in range(2)}
+    # an eager break's scope has its module's name, and is no module; a method's scope has no class
+    want |= {f"model.layers.{layer}.self_attn.attn": {"self_attn.MLAAttention"} for layer in range(2)}
+    want |= {"runner.sample_tokens": {"runner.sample_tokens"}}
+    assert {scope: modules[scope] for scope in want} == want, modules
+
+    calls = {e["args"]["correlation"]: e for e in evs if e.get("cat") == "cuda_runtime"}
+    ops = [e for e in evs if e.get("cat") == "cpu_op"]
+    linked = 0
+    for k in ks:
+        if k["args"]["ruppell_attribution"] != "eager":
+            continue
+        call, ext = calls[k["args"]["correlation"]], k["args"]["External id"]
+        around = [o for o in ops if o["tid"] == call["tid"] and o["ts"] <= call["ts"] <= o["ts"] + o["dur"]]
+        if around:  # the innermost one starts last; a drafter's launch and the all-reduce's are inside none
+            op = max(around, key=lambda o: o["ts"])
+            assert [o for o in ops if o["args"].get("External id") == ext] == [op] and op["args"]["Input Dims"], (k, op)
+            linked += 1
+    assert linked > 40, linked
+
+
 if __name__ == "__main__":
     main()
     kernels_beside_their_step()
+    torch_form_names()
