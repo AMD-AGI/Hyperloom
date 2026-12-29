@@ -207,6 +207,8 @@ AS_RELEASED = b"gfx,cu_num,M,N,K,kernelName\ngfx950,304,16,32,64,gemm_a\n"
 AS_TUNED = AS_RELEASED + b"gfx950,304,32,32,64,gemm_b\n"
 #: A file with rows that is no tuned table: it lies outside the directory aiter's layout names as tuned.
 SHAPES = "aiter/ops/shapes.csv"
+#: A source file beside the tuned tables, which is no table.
+BESIDE_TABLES = "aiter/configs/__init__.py"
 
 
 def _tuned_release(tmp_path, monkeypatch):
@@ -216,7 +218,8 @@ def _tuned_release(tmp_path, monkeypatch):
     installed = _release_install(site, site)
     _write(site / TABLE, AS_TUNED)
     _write(site / SHAPES, b"M,N,K\n")
-    released = RELEASED | {TABLE: AS_RELEASED, SHAPES: b"M,N,K\n"}
+    _write(site / BESIDE_TABLES, b"")
+    released = RELEASED | {TABLE: AS_RELEASED, SHAPES: b"M,N,K\n", BESIDE_TABLES: b""}
     commit = tagged_upstream(tmp_path / "upstream", released, f"v{RELEASE}")
     answering(monkeypatch, tmp_path / "upstream")
     return installed, commit
@@ -235,7 +238,7 @@ def test_a_release_wheel_of_aiter_whose_tuned_tables_were_rewritten_is_its_tag_s
     ]
 
 
-@pytest.mark.parametrize("changed", ["aiter/jit/core.py", SHAPES])
+@pytest.mark.parametrize("changed", ["aiter/jit/core.py", SHAPES, BESIDE_TABLES])
 def test_a_release_wheel_of_aiter_with_tuned_tables_whose_sources_were_changed_too_names_no_upstream(
     tmp_path, monkeypatch, caplog, changed
 ):
@@ -280,9 +283,12 @@ def test_a_checkout_s_index_is_not_written_when_a_release_installed_in_place_fro
     assert not (checkout / ".git" / "index.lock").exists()
 
 
-def test_a_release_installed_in_place_from_a_checkout_whose_files_were_changed_names_no_upstream(tmp_path, monkeypatch):
+@pytest.mark.parametrize("changed", ["aiter/jit/core.py", "csrc/kernels/gemm.cu", "hsa/codegen.py"])
+def test_a_release_installed_in_place_from_a_checkout_whose_files_were_changed_names_no_upstream(
+    tmp_path, monkeypatch, changed
+):
     developed, _commit = _develop_install(tmp_path / "aiter-checkout")
-    _write(developed.path / "jit" / "core.py", b"AITER_CSRC_DIR = 'patched'\n")
+    _write(tmp_path / "aiter-checkout" / changed, b"# changed and not committed\n")
     asked = answering(monkeypatch, tmp_path / "no-upstream")
 
     assert installed_upstream(replace(developed, dist_version=RELEASE)) is None

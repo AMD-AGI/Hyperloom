@@ -24,8 +24,8 @@ A framework the operator runs from their own checkout or model package lies over
 ``tree`` base, :mod:`hyperloom.measure.user_tree`) in every section; no build of it exists, so its ``native`` patterns
 are refused like ``refuse``.
 
-A layout may add two facts about where the component's install came from. ``repository`` is the GitHub repository of
-its upstream, for a component whose wheel declares none. ``tuned`` names, in the patterns of ``refuse``, the files
+A layout may add two facts about where the component's install came from. ``repository`` is the ``https://`` URL of
+its upstream repository, for a component whose wheel declares none. ``tuned`` names, in the patterns of ``refuse``, the files
 tuning and an image's build rewrite in place (aiter's tuned tables): an installed one that is not its commit's says
 nothing of the sources, so a comparison of an install with a commit leaves them out.
 

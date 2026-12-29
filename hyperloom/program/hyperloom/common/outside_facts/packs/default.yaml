@@ -14,7 +14,7 @@
 #                 component measures (native: its native sources and build definition, refused unless native builds
 #                 are configured), each a pattern of a file's name, or with a slash of its upstream path, where *
 #                 also matches a slash, and the package directories its runtime writes builds into (generated); it
-#                 may add the GitHub repository of its upstream, for a component whose wheel declares none
+#                 may add the https URL of its upstream repository, for a component whose wheel declares none
 #                 (repository), and the files an image rewrites in place, in the same patterns, which a comparison
 #                 of an install with a commit leaves out (tuned); every
 #                 examples.place line "<upstream path> -> <base>:<path in base>" must be placed so, every
@@ -31,7 +31,7 @@
 #   kernel_table  reserved: no rule reads one yet, so a pack that holds one is refused
 # Every entry names its project, says why the fact exists and carries examples. A pack that fails its own examples, or
 # lacks an entry the code reads, is refused when it is loaded; nothing falls back to a default.
-version: "34"
+version: "33"
 facts:
   aiter_meta_dir:
     kind: names
@@ -625,8 +625,10 @@ facts:
       generated. csrc and hsa lie over aiter's meta directory (AITER_META_DIR), where aiter builds its modules from and reads
       its code generators and tables: a text change there is measured by building the modules it touches again, while the
       code objects under hsa (*.co) stay as they are. A release wheel of aiter (amd-aiter) declares no project URL, so
-      the repository its tags are read from is named here. Tuning and an image's build rewrite the tuned tables below
-      aiter/configs in place, so an installed table that is not its commit's says nothing of the sources.
+      the repository its tags are read from is named here. Tuning and an image's build rewrite the tuned tables, the
+      .csv files below aiter/configs (334 files there at v0.1.29.post1 and 367 at v0.1.30.post2, all .csv but
+      __init__.py, model_configs/README.md and model_configs/hc_gated_residual_tuned.json), in place, so an installed
+      table that is not its commit's says nothing of the sources; the other files there are sources like any other.
     import_name: aiter
     sections:
       - {prefix: aiter, base: package}
@@ -647,7 +649,7 @@ facts:
       - jit/flydsl_cache
     repository: https://github.com/ROCm/aiter
     tuned:
-      - "aiter/configs/*"
+      - "aiter/configs/*.csv"
     examples:
       place:
         - "aiter/ops/mha.py -> package:ops/mha.py"

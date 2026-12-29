@@ -344,7 +344,7 @@ def test_a_layout_entry_may_leave_out_the_repository_and_the_tuned_files(tmp_pat
     stated = load_pack(DEFAULT_PACK_PATH).component_layout("component_layout_aiter")
     left_out = load_pack(_variant(tmp_path, leave_out)).component_layout("component_layout_aiter")
 
-    assert (stated.repository, stated.tuned) == ("https://github.com/ROCm/aiter", ("aiter/configs/*",))
+    assert (stated.repository, stated.tuned) == ("https://github.com/ROCm/aiter", ("aiter/configs/*.csv",))
     assert (left_out.repository, left_out.tuned) == ("", ())
 
 

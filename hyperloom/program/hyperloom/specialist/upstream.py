@@ -221,28 +221,25 @@ def _layout(package: PackageBase) -> ComponentLayoutSpec:
 
 def _in_place_upstream(layout: ComponentLayoutSpec, package: PackageBase) -> Upstream | None:
     """The ``HEAD`` and origin of the checkout ``package`` is installed in place from. A checkout counts only when its
-    ``HEAD`` holds source files of the package's directory and each is there unchanged, the files ``layout`` names as
-    tuned aside (:func:`_changed`): an environment inside some other repository is none, and a changed tree is not
-    that commit's. The files are read against the blobs of ``HEAD``'s tree, so nothing is written in the checkout, its
-    index included."""
+    ``HEAD`` holds source files of every tree the source base lays out of it and each is there unchanged
+    (:func:`_unlike`): an environment inside some other repository is none, and a changed tree is not that commit's.
+    The files are read against the blobs of ``HEAD``'s tree, so nothing is written in the checkout, its index
+    included."""
     try:
-        listed = _git(package.path, "-c", "safe.directory=*", *_LS_TREE, _HEAD)
-    except (WorktreeError, subprocess.TimeoutExpired):
+        listed = _git(package.path, "-c", "safe.directory=*", *_LS_TREE, "--full-tree", _HEAD)
+        unlike = _unlike(layout, package, _blobs(listed), "the checkout's HEAD")
+    except (WorktreeError, subprocess.TimeoutExpired, _NoUpstream):
         return None
-    sources = _sources(_blobs(listed))
-    if not sources or _changed(layout, SourceRoot(layout.upstream_prefix, package.path), sources):
-        return None
-    return _checkout_upstream(package.path, _HEAD)
+    return None if unlike else _checkout_upstream(package.path, _HEAD)
 
 
 def _tagged_upstream(layout: ComponentLayoutSpec, package: PackageBase) -> Upstream:
     """The upstream of the release wheel ``package`` by the tag of its public version (``v0.35.0``) in its repository
-    (:func:`_repository`): the tag's commit, taken only when the package's directory, and each meta tree the source
-    base lays out with it, holds source files of the tag and every one of them is installed unchanged, the files
-    ``layout`` names as tuned aside (:func:`_changed`). That proves the commit's sources are the installed ones, not
-    that the installed files are all the commit's: a tuned file may be the image's own, which the base lays out as the
-    image has it, and a wheel also holds files its build made or pulled in (a generated version file, third-party
-    sources), which the base lays out too and the commit does not hold.
+    (:func:`_repository`): the tag's commit, taken only when every tree the source base lays out of the package holds
+    source files of the tag and every one of them is installed unchanged (:func:`_unlike`). That proves the commit's
+    sources are the installed ones, not that the installed files are all the commit's: a tuned file may be the image's
+    own, which the base lays out as the image has it, and a wheel also holds files its build made or pulled in (a
+    generated version file, third-party sources), which the base lays out too and the commit does not hold.
 
     Raises:
         _NoUpstream: There is no repository to ask (:func:`_repository`), it has no such tag or the tag cannot be
@@ -254,13 +251,25 @@ def _tagged_upstream(layout: ComponentLayoutSpec, package: PackageBase) -> Upstr
     if held is None:
         raise _NoUpstream(f"{repo} has no tag {tag}")
     commit, blobs = held
-    installed, *metas = source_roots(layout, package.path)
-    laid = (installed, *(meta for meta in metas if meta.path.is_dir()))
-    differing = sorted(path for root in laid for path in _differing(layout, root, blobs, f"tag {tag} of {repo}"))
+    differing = _unlike(layout, package, blobs, f"tag {tag} of {repo}")
     if differing:
         some = ", ".join(differing[:5])
         raise _NoUpstream(f"{len(differing)} source files of tag {tag} of {repo} are not installed unchanged ({some})")
     return Upstream(repo, commit)
+
+
+def _unlike(layout: ComponentLayoutSpec, package: PackageBase, blobs: Mapping[str, str], named: str) -> list[str]:
+    """The upstream paths of the source files ``blobs``, the tree ``named`` of the upstream repository, holds of the
+    trees the source base lays out of ``package`` that are not installed unchanged: the package's directory and each
+    meta tree the install has (aiter's ``csrc`` and ``hsa``), the files ``layout`` names as tuned aside
+    (:func:`_changed`).
+
+    Raises:
+        _NoUpstream: ``blobs`` holds no source file of one of those trees, so nothing of it would be compared.
+    """
+    installed, *metas = source_roots(layout, package.path)
+    laid = (installed, *(meta for meta in metas if meta.path.is_dir()))
+    return sorted(path for root in laid for path in _differing(layout, root, blobs, named))
 
 
 def _differing(layout: ComponentLayoutSpec, root: SourceRoot, blobs: Mapping[str, str], named: str) -> list[str]:
@@ -278,8 +287,8 @@ def _differing(layout: ComponentLayoutSpec, root: SourceRoot, blobs: Mapping[str
 
 
 def _repository(layout: ComponentLayoutSpec, package: PackageBase) -> str:
-    """The GitHub repository to ask the tag of the release wheel ``package`` of: the one its metadata declares, or the
-    one ``layout`` names for a component whose wheel declares none.
+    """The repository to ask the tag of the release wheel ``package`` of: the GitHub repository its metadata declares,
+    or the one ``layout`` names for a component whose wheel declares none.
 
     Raises:
         _NoUpstream: The package has no metadata beside it, or neither names a repository.

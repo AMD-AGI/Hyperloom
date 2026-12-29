@@ -191,12 +191,21 @@ def test_a_layout_entry_that_cannot_be_used_is_refused_with_what_is_wrong(change
 
 
 def test_a_layout_names_the_files_an_image_rewrites_in_place_by_their_upstream_path():
-    """aiter's tuned tables lie below ``aiter/configs``; a table elsewhere (a code object's, below ``hsa``) is a source
-    like any other, and a layout that names none leaves no file out."""
+    """aiter's tuned tables are the ``.csv`` files below ``aiter/configs``, at any depth. Another file there is a
+    source like any other, as is a table elsewhere (a code object's, below ``hsa``); a layout that names none leaves
+    no file out."""
     aiter = component_layouts()["aiter"]
+    tables = ("aiter/configs/a8w8_tuned_gemm.csv", "aiter/configs/model_configs/dsv4_bf16_tuned_gemm.csv")
+    sources = (
+        "aiter/configs/__init__.py",
+        "aiter/configs/model_configs/README.md",
+        "aiter/configs/model_configs/hc_gated_residual_tuned.json",
+        "aiter/ops/shapes.csv",
+        "hsa/gfx942/pa/pa_bf16.csv",
+    )
 
-    assert aiter.tuned_by("aiter/configs/model_configs/dsv4_bf16_tuned_gemm.csv") == "aiter/configs/*"
-    assert (aiter.tuned_by("aiter/ops/shapes.csv"), aiter.tuned_by("hsa/gfx942/pa/pa_bf16.csv")) == (None, None)
+    assert [aiter.tuned_by(path) for path in tables] == ["aiter/configs/*.csv"] * 2
+    assert [aiter.tuned_by(path) for path in sources] == [None] * 5
     assert (VLLM.repository, VLLM.tuned, VLLM.tuned_by("vllm/configs/a.csv")) == ("", (), None)
 
 

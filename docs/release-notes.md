@@ -435,12 +435,14 @@ it.
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
 - **A source change is kept on an image that installs a release.** A release's version names no commit
   (`0.35.0+rocm101`, `0.1.30.post2`), so a session could not label a change to a framework's or aiter's source and
-  left aiter out of the specialists' source base. It now takes the `HEAD` of the unchanged checkout the package is
-  installed in place from, else the commit of the tag `v<version>` on GitHub, once the source files that tag holds
-  are installed unchanged (aiter's `csrc` and `hsa` included, its tuned tables aside). The tag is read once per
-  component by `git ls-remote` and `git fetch` over https, up to three times with 30 s allowed for each command;
-  without GitHub the session goes on as before, and a `WARNING`, `<package path> names no upstream commit: ...`,
-  says why.
+  left aiter out of the specialists' source base. It now takes the `HEAD` of the checkout the package is installed in
+  place from, else the commit of the tag `v<version>` in its upstream repository, each only when the source files
+  that commit holds of the package, and of aiter's `csrc` and `hsa`, are installed unchanged (aiter's tuned tables,
+  the `.csv` files below `aiter/configs`, aside). The tag is read once per component by `git ls-remote` and
+  `git fetch` over https, up to three times with 30 s allowed for each command; on a host that cannot reach it the
+  session goes on as before, and a `WARNING`, `<package path> names no upstream commit: ...`, says why. A
+  `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
+  [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 
 ## Hyperloom 1.3.0 release
 
