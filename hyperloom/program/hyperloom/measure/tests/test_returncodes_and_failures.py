@@ -581,6 +581,40 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_an_infrastructure
     assert not decides_test(verdict)
 
 
+_UNANSWERED_STOP = "/stop_profile: timed out"
+
+
+def _client_failed_beside_an_unanswered_stop(*logs: str, client_log: str = "") -> FailureClassification:
+    stall = StepFailure(FailedStep.CLIENT_FAILED, "the AgentX client exited with code 1", _UNANSWERED_STOP)
+    evidence = FailureEvidence(logs=logs, client_logs=(client_log,), step_failure=stall)
+    return classify_test_failure(returncode=1, evidence=evidence)
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [("AgentX benchmark client failed with exit code 1",), (TRACEBACK_LOG,)],
+    ids=["no_signature", "a_python_exception"],
+)
+def test_a_client_that_failed_beside_a_stop_profile_its_server_never_answered_is_the_profilers_failure(
+    logs: tuple[str, ...],
+) -> None:
+    """The server answered nothing for the control request's ten minutes, so the replay's failure is not the candidate's."""
+    verdict = _client_failed_beside_an_unanswered_stop(*logs)
+
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, f"profiler_hung: {_UNANSWERED_STOP}")
+    assert not decides_test(verdict)
+
+
+def test_a_failure_a_candidate_is_known_to_cause_stays_the_candidates_beside_an_unanswered_stop_profile() -> None:
+    verdict = _client_failed_beside_an_unanswered_stop(IMPORT_ERROR_LOG)
+    assert verdict.failure_class is FailureClass.CANDIDATE
+    assert verdict.failure_reason.startswith("import_error")
+
+    overflow = _client_failed_beside_an_unanswered_stop(client_log=f"{WARMUP_OVERFLOW_LINE}\n{WARMUP_ABORTED}")
+    assert overflow.failure_class is FailureClass.CANDIDATE
+    assert overflow.failure_reason.startswith(f"{failures.AGENTX_CONTEXT_OVERFLOW}: ")
+
+
 def test_a_profile_stall_named_beside_another_step_does_not_turn_it_into_the_profilers_failure() -> None:
     stall = StepFailure(FailedStep.PORT_IN_USE, profile_stall="handler still waiting")
 

@@ -70,6 +70,9 @@ _EVAL, _CLIENT_WARMUP, _CLIENT_MEASURED, _CLIENT_FINISHED = "eval", "warmup", "m
 _PROFILE_OPEN, _PROFILE_CLOSE = "profile_open", "profile_close"
 #: The control request that ends a profile window, as inference_suite's ``profile.inject`` names it.
 _STOP_PROFILE = "/stop_profile"
+#: What the error of a control request says when its wait ran out with no answer: the server took the connection and
+#: stayed silent, or did not take it in that time.
+_TIMED_OUT = "timed out"
 _MIB = 1 << 20
 #: How much of the end of a server log is read for its last line.
 _LOG_END_BYTES = 64 * 1024
@@ -233,7 +236,7 @@ def stalled_in_profile_window(run_dir: Path) -> bool:
     round whose capture, marks or config cannot be read is not known to have stalled there.
     """
     layout = RunLayout(run_dir)
-    if _stop_unanswered(layout):
+    if _unanswered_stop(layout) is not None:
         return True
     try:
         config = SuiteConfig.from_document(yaml.safe_load(layout.config.read_text(encoding=_UTF8)))
@@ -296,17 +299,40 @@ def _capture(layout: RunLayout) -> dict[str, object] | None:
     return document if isinstance(document, dict) else None
 
 
-def _stop_unanswered(layout: RunLayout) -> bool:
-    """Whether the round's ``profile/capture.json`` records a ``/stop_profile`` its server never answered."""
+def _unanswered_stop(layout: RunLayout) -> str | None:
+    """The ``/stop_profile`` the round's ``profile/capture.json`` records as never answered by its server, as the
+    capture states it (``<path>: <error>``); ``None`` when it records none."""
     error = (_capture(layout) or {}).get("error")
-    if not isinstance(error, str):
-        return False
-    return error.partition(": ")[0] == _STOP_PROFILE and not answered_with_status(error)
+    if not isinstance(error, str) or error.partition(": ")[0] != _STOP_PROFILE or answered_with_status(error):
+        return None
+    return error
+
+
+def _stop_timed_out_under_the_client(layout: RunLayout) -> str | None:
+    """The ``/stop_profile`` that timed out while the client of the round was still running, as the capture states it;
+    ``None`` when the round's files show none.
+
+    An AgentX window that ran its whole duration closes, and sends the request, under the running client; one still open
+    when ``finished`` is marked (the replay ended, or the client exited) closes then, after it. So ``profile_close``
+    before ``finished`` shows that the client was still running when the request was sent. It does not show why the
+    client failed afterwards: the round looks at the client again only once the request has returned. Sent after
+    ``finished``, the request says nothing of what failed the client: a server the candidate hung or killed leaves it
+    unanswered too. A request that timed out had no answer for its whole wait, ten minutes; one the server refused or
+    dropped returned at once, from a server that was gone rather than busy.
+    """
+    unanswered = _unanswered_stop(layout)
+    if unanswered is None or _TIMED_OUT not in unanswered:
+        return None
+    instants = _mono_marks(layout)
+    closed, finished = instants.get(_PROFILE_CLOSE), instants.get(_CLIENT_FINISHED)
+    if closed is None or finished is None or closed >= finished:
+        return None
+    return log_causes.one_line(unanswered)
 
 
 def _stop_answered(layout: RunLayout) -> bool:
     """Whether the round's ``profile/capture.json`` records an AgentX window that closed and whose ``/stop_profile`` its
-    server answered: no error, or an error status as the error (as :func:`_stop_unanswered` reads it).
+    server answered: no error, or an error status as the error (as :func:`_unanswered_stop` reads it).
 
     Only an AgentX window reads that answer, and only its capture names the replay's first profiling request
     (``profiling_start_unix``); a fixed load's window ignores the answer, so its capture says nothing of it.
@@ -321,8 +347,17 @@ def _stop_answered(layout: RunLayout) -> bool:
 
 
 def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
-    """``None`` unless the round in ``run_dir`` failed at ``step`` ``server_stalled`` while its profile window was open
-    (:func:`stalled_in_profile_window`); then the last line of its server log, ``""`` when it has none."""
+    """``None`` unless the round in ``run_dir``, which failed at ``step``, failed for a server its profiler hung; then the
+    line that states it, ``""`` when there is none.
+
+    A round ended ``server_stalled`` while its profile window was open (:func:`stalled_in_profile_window`) states it in
+    the last line of its server log. A round whose client failed (``client_failed``) states it in the window's
+    ``/stop_profile`` when that timed out under the running client (:func:`_stop_timed_out_under_the_client`): the
+    server gave the request no answer for its whole wait while the client ran, and the client failed after it was
+    sent; the server log went on after the silence and its last line names nothing.
+    """
+    if step is FailedStep.CLIENT_FAILED:
+        return _stop_timed_out_under_the_client(RunLayout(run_dir))
     if step is not FailedStep.SERVER_STALLED or not stalled_in_profile_window(run_dir):
         return None
     try:
@@ -340,6 +375,6 @@ def profile_death(run_dir: Path, step: FailedStep) -> bool:
 
 
 def step_failure(run_dir: Path, step: FailedStep, detail: str) -> StepFailure:
-    """The step the round in ``run_dir`` failed at and its ``detail``, with what its profile window says of it: a stall
-    (:func:`profile_stall`) or a death (:func:`profile_death`) while the window was open."""
+    """The step the round in ``run_dir`` failed at and its ``detail``, with what its profile window says of it: a server
+    the profiler hung (:func:`profile_stall`) or a death (:func:`profile_death`) while the window was open."""
     return StepFailure(step, detail, profile_stall(run_dir, step), profile_death(run_dir, step))

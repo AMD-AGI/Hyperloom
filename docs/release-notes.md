@@ -327,6 +327,20 @@ it.
   down nowhere, and without `GSM8K_MIN` and `GSM8K_LIMIT`, which the branch log names as left out. Before, an agent
   that reported one of them in its accepted environment had it imported as part of its change.
 
+- **A profile test runs alone.** The toolbox's queue starts a `profile` test only when no test runs and starts nothing
+  beside it: from when its turn comes the tests of its priority or a lower one wait for it, and a test of a higher
+  priority still goes first. A profiled server keeps what it records in the host's memory until it has written its
+  trace, and beside another test's server it took the host to its memory limit. PRELUDE lasts longer by the root
+  profile, which runs before or after the baseline tests and not beside them. In EXPLORE every profile a branch asks for
+  keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
+  session runs fewer tests the more profiles its branches ask for. A test that waits out an infrastructure retry still
+  counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
+  profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
+  `judge_prompt` version in `policy_versions` changes. A profile whose `/stop_profile` timed out under the running
+  replay, and whose replay client then failed, now ends as the infrastructure failure
+  `profiler_hung: /stop_profile: timed out`, which is not retried. Before, it read as an unclear `no_known_signature`,
+  the profile ran again and failed the same way, and the profiled commit was recorded `candidate_failed`.
+
 ### Removed
 
 - **The hosted run and the E2B sandbox backend are removed.** **Breaking** for a hosting platform and for scripts that

@@ -148,6 +148,8 @@ idle_test_slots is how many more tests the toolbox would start at once beside th
 max_parallel_tests cap, and under the tests the measurement cards and sandboxes leave room for, which the sandbox an
 autonomous branch holds takes away from. queued_tests is how many tests wait for a card, and a branch's tests_running
 and tests_queued count its own. Tests that wait while slots are idle belong to branches at their K.
+A profile test runs alone: while one runs, or waits at its turn for the running tests to end, idle_test_slots is 0 and
+the tests queued behind it wait for it, not for a card or for their branch's K.
 The queue starts confirm, reproduction and merge tests before explore tests, and among explore tests the branches take
 turns, K turns each: a branch opened now takes its turn however many tests the other branches have queued, so queued
 tests are no reason to leave a branch slot free. They say how long a test submitted now waits, not whether a branch

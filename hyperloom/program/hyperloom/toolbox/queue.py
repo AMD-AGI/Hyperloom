@@ -7,6 +7,8 @@ The queue is plain in-memory state with no I/O, so the fake executor and the rea
 reproduction checks and session measurements do not count against their branch's K (otherwise K exploration tests
 would starve the retest that decides them), but they do count against the global limit. Inside a priority the branches
 take turns at starting a test, K turns each, so a branch that holds a backlog does not keep the cards from the others.
+A profile runs alone (:func:`runs_alone`): when its turn comes the queue starts nothing until the running tests have
+ended, and nothing beside it until it has.
 """
 
 from __future__ import annotations
@@ -123,6 +125,14 @@ def exempt_from_k(request: TestRequest) -> bool:
     return request.purpose in EXEMPT_PURPOSES or request.kind is TestKind.REPRO
 
 
+def runs_alone(request: TestRequest) -> bool:
+    """Whether no other test may run while the request's does. A profile's server keeps what it records in the host's
+    memory, beside what serving takes, until it has written its trace, and it serves nothing while it writes: the cards
+    a test holds say nothing of that memory, and a test beside it shares the host's."""
+
+    return request.kind is TestKind.PROFILE
+
+
 class State(str, Enum):
     """``PENDING_BUILD``: accepted, waiting for its native builds; it holds no card but takes a slot of K's backlog."""
 
@@ -175,14 +185,19 @@ class _Turns:
     taken: dict[tuple[int, str], Fraction] = field(default_factory=dict)
     level: dict[int, Fraction] = field(default_factory=dict)
 
-    def start_next(self, waiting: Sequence[QueuedTest], k_for: Callable[[str], int]) -> QueuedTest:
-        """Count the turn of the test of ``waiting``, not empty, that starts first, and return it."""
+    def first(self, waiting: Sequence[QueuedTest]) -> QueuedTest:
+        """The test of ``waiting``, not empty, whose turn it is."""
 
         counted = [item for item in waiting if not exempt_from_k(item.request)]
         heads = [item for item in waiting if exempt_from_k(item.request)]
         if counted:
             heads.append(min(counted, key=lambda item: (item.priority, self._stands(item), item.seq)))
-        first = min(heads, key=lambda item: (item.priority, item.seq))
+        return min(heads, key=lambda item: (item.priority, item.seq))
+
+    def start_next(self, waiting: Sequence[QueuedTest], k_for: Callable[[str], int]) -> QueuedTest:
+        """Count the turn of the test of ``waiting``, not empty, that starts first, and return it."""
+
+        first = self.first(waiting)
         if not exempt_from_k(first.request):
             self.level[first.priority] = stood = self._stands(first)
             self.taken[first.priority, first.branch] = stood + Fraction(1, k_for(first.branch))
@@ -273,10 +288,29 @@ class WorkQueue:
 
         return max(0, self.policy.k_for(branch) - self._running_counted(branch))
 
+    def _running(self) -> list[QueuedTest]:
+        return [item for item in self._items.values() if item.state is State.RUNNING]
+
+    def _ready(self) -> list[QueuedTest]:
+        """The queued tests their branch's K lets start."""
+
+        return [
+            item
+            for item in self._items.values()
+            if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
+        ]
+
     def _idle_slots(self, parallel_limit: int | None) -> int:
+        """How many more tests the queue would start beside those running: none beside one that runs alone, and none
+        while the test whose turn it is runs alone and waits for them to end."""
+
+        running, ready = self._running(), self._ready()
+        if any(runs_alone(item.request) for item in running):
+            return 0
+        if running and ready and runs_alone(self._turns.first(ready).request):
+            return 0
         cap = self.policy.global_concurrency
-        running = sum(1 for item in self._items.values() if item.state is State.RUNNING)
-        return (cap if parallel_limit is None else min(cap, parallel_limit)) - running
+        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(running)
 
     def _startable(self) -> int:
         """How many queued tests would start given the slots: the exempt ones, and of each branch as many as its K
@@ -294,16 +328,15 @@ class WorkQueue:
     def take(self, parallel_limit: int | None = None) -> QueuedTest | None:
         """Mark and return the next test to run, or ``None`` when none may start now.
 
-        ``parallel_limit`` is what the toolbox's cards run at once; it lowers the policy's global concurrency.
+        ``parallel_limit`` is what the toolbox's cards run at once; it lowers the policy's global concurrency. A test
+        that runs alone (:func:`runs_alone`) starts once no test runs: from when its turn comes, no test starts before
+        it, so the tests that arrive meanwhile cannot keep it waiting, except one of a higher priority, whose turn comes
+        first as it does before any other test.
         """
 
         if self._idle_slots(parallel_limit) <= 0:
             return None
-        ready = [
-            item
-            for item in self._items.values()
-            if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
-        ]
+        ready = self._ready()
         if not ready:
             return None
         best = self._turns.start_next(ready, self.policy.k_for)
@@ -346,6 +379,7 @@ class WorkQueue:
         branches = sorted(
             {*self.policy.branch_k, *(self.policy.open_branches or ()), *(item.branch for item in self.items())}
         )
+        idle = self._idle_slots(parallel_limit)
         return QueueState(
             by_priority,
             counts[State.RUNNING],
@@ -354,6 +388,6 @@ class WorkQueue:
             pending_build_by_branch=counts[State.PENDING_BUILD],
             k_by_branch={branch: self.policy.k_for(branch) for branch in branches},
             free_slots_by_branch={branch: self._free_slots(branch) for branch in branches},
-            free_test_slots=max(0, self._idle_slots(parallel_limit) - self._startable()),
-            idle_test_slots=max(0, self._idle_slots(parallel_limit)),
+            free_test_slots=max(0, idle - self._startable()),
+            idle_test_slots=max(0, idle),
         )
