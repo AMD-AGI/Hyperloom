@@ -82,7 +82,7 @@ cards they measure on.
   new `schema_version`. The journal's `sent` line no longer carries `jit_offered`. A runner refused for a `csrc` patch
   without `HYPERLOOM_JIT_CACHE` now says only that the variable is not set.
 
-Beyond the above and the reason of the `environment_changed` event of cards a test's sandbox kept (see
+Beyond the above and the reason of the `environment_changed` event of lost cards (see
 [Lost cards](#recommended-session-report-fields-and-files-that-changed)), nothing changes for a local `hyperloom run`,
 `run --resume`, `final-only`, `conc-sweep` or `enablement`. The Python
 modules that leave are listed in [Python names removed or moved](#required-python-names-removed-or-moved).

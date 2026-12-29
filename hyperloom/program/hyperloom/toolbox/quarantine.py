@@ -6,9 +6,10 @@ against its node.
 
 Every test runs on this machine's one node, so the node itself is never quarantined: a failure held against it is
 counted for the log (:meth:`Quarantine.count_failure`, for the toolbox's lifetime; the count is not persisted) and the
-node stays in service. A card a test's sandbox kept takes no test while anything of that sandbox may still run: it is
-recorded as lost, an event of the node with its ``gpu_ids`` (:meth:`Quarantine.add_cards`), and recorded back in
-service once nothing of the sandbox runs any more (:meth:`Quarantine.return_cards`).
+node stays in service. A card an ended sandbox kept takes no test while anything of that sandbox may still run. Once the
+provider no longer counts on it (``LocalSandboxProvider.lost_cards``) it is recorded as lost, an event of the node with
+its ``gpu_ids`` (:meth:`Quarantine.add_cards`), and it is recorded back in service if it returns
+(:meth:`Quarantine.return_cards`).
 """
 
 from __future__ import annotations

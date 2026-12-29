@@ -341,9 +341,9 @@ it.
   does not run `install.sh` must name `[llm]`. `session_breakdown.json` loses `metadata.hosted_measurement` and
   `metadata.measurement_sandboxes`, which only a hosted run wrote, under the same `schema_version`, `multibranch-2`, an
   explicit exception to its stability guarantee. A session an earlier release measured in a hosting platform's sandboxes
-  is refused by `run --resume`, as any session another tree wrote is. The `environment_changed` event of cards a
-  test's sandbox kept, in `MB-decisions.jsonl` and in what the judge reads, has the reason `cards <ids> of node <node>
-  lost`, where it said `node <node> quarantined`. Beyond the above, nothing changes for a local `run`,
+  is refused by `run --resume`, as any session another tree wrote is. The `environment_changed` event of lost
+  cards, in `MB-decisions.jsonl` and in what the judge reads, has the reason `cards <ids> of node <node> lost`, where
+  it said `node <node> quarantined`. Beyond the above, nothing changes for a local `run`,
   `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
   [Upgrade](reference/upgrade.md#required-the-hosted-run-and-the-e2b-sandbox-backend-are-removed).
 
