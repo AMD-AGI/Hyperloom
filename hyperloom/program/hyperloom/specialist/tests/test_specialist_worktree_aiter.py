@@ -25,8 +25,12 @@ def _write(path, data=b"x\n"):
 
 
 def _aiter_install(root, meta, version=None):
-    """aiter's package under ``root`` with build outputs a text patch never changes, and its csrc under ``meta``."""
+    """aiter's package under ``root`` with build outputs a text patch never changes, and its csrc under ``meta``: a
+    wheel's ``aiter_meta`` beside the package, which its ``install_mode`` file then names, or ``root`` itself, as a
+    develop install keeps it."""
     package = root / "aiter"
+    if meta != root:
+        _write(package / "install_mode", b"install\n")
     _write(package / "__init__.py", b"from .jit import core\n")
     _write(package / "jit" / "core.py", b"AITER_CSRC_DIR = 'csrc'\n")
     _write(package / "jit" / "module_aiter_core.so", b"\x7fELF")
@@ -133,7 +137,7 @@ def _release_install(site, meta):
     return installed
 
 
-@pytest.mark.parametrize(("meta", "laid"), [("", EXPECTED), ("aiter_meta", ["aiter/__init__.py", "aiter/jit/core.py"])])
+@pytest.mark.parametrize(("meta", "laid"), [("", EXPECTED), ("aiter_meta", sorted([*EXPECTED, "aiter/install_mode"]))])
 def test_a_release_wheel_of_aiter_is_laid_out_at_the_commit_of_its_version_s_tag(tmp_path, monkeypatch, meta, laid):
     site = tmp_path / "site-packages"
     installed = _release_install(site, site / meta)
@@ -148,10 +152,11 @@ def test_a_release_wheel_of_aiter_is_laid_out_at_the_commit_of_its_version_s_tag
     assert _tracked(base.path) == laid
 
 
-def test_a_release_wheel_of_aiter_whose_csrc_is_not_its_tag_s_is_refused(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("meta", ["", "aiter_meta"])
+def test_a_release_wheel_of_aiter_whose_csrc_is_not_its_tag_s_is_refused(tmp_path, monkeypatch, caplog, meta):
     site = tmp_path / "site-packages"
-    installed = _release_install(site, site)
-    _write(site / "csrc" / "kernels" / "gemm.cu", KERNEL + b"// patched by the image's build\n")
+    installed = _release_install(site, site / meta)
+    _write(site / meta / "csrc" / "kernels" / "gemm.cu", KERNEL + b"// patched by the image's build\n")
     tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
     answering(monkeypatch, tmp_path / "upstream")
     monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
@@ -186,53 +191,21 @@ def test_a_release_wheel_of_aiter_whose_metadata_is_not_installed_is_asked_of_no
     assert "its metadata is not installed beside it" in caplog.text
 
 
-@pytest.mark.parametrize(("unanswered", "laid_out"), [(2, True), (3, False)])
-def test_the_build_of_the_base_asks_a_repository_that_does_not_answer_three_times_before_it_leaves_aiter_out(
-    tmp_path, monkeypatch, unanswered, laid_out
-):
-    site = tmp_path / "site-packages"
-    installed = _release_install(site, site)
-    tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
-    answering(monkeypatch, tmp_path / "upstream")
-    answer, asks = upstream_module._tag_tree, []
-
-    def tag_tree(repo, tag):
-        asks.append(repo)
-        if len(asks) <= unanswered:
-            raise upstream_module._Unanswered(f"git ls-remote of {repo} did not finish in 30 s")
-        return answer(repo, tag)
-
-    monkeypatch.setattr(upstream_module, "_tag_tree", tag_tree)
-    monkeypatch.setattr(worktree_module, "BASE_PAUSE_S", 0.0)
-    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
-    base = SourceBase(tmp_path / "source")
-
-    if laid_out:
-        base.build(["aiter"])
-        assert _tracked(base.path) == EXPECTED
-    else:
-        with pytest.raises(UnsupportedComponentError, match="did not answer.*did not finish in 30 s"):
-            base.build(["aiter"])
-    assert len(asks) == 3
-
-
-def test_the_build_of_the_base_does_not_ask_again_a_repository_that_is_none(tmp_path, monkeypatch):
+def test_the_build_of_the_base_refuses_aiter_whose_repository_is_none_with_what_git_said(tmp_path, monkeypatch):
     site = tmp_path / "site-packages"
     installed = _release_install(site, site)
     asked = answering(monkeypatch, tmp_path / "no-upstream")
-    monkeypatch.setattr(worktree_module, "BASE_PAUSE_S", 0.0)
     monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
 
-    with pytest.raises(UnsupportedComponentError, match="does not appear to be a git repository") as refused:
+    with pytest.raises(UnsupportedComponentError, match="does not appear to be a git repository"):
         SourceBase(tmp_path / "source").build(["aiter"])
-    assert "network" not in str(refused.value)
     assert len(asked) == 1
 
 
 TABLE = "aiter/configs/model_configs/dsv4_bf16_tuned_gemm.csv"
 AS_RELEASED = b"gfx,cu_num,M,N,K,kernelName\ngfx950,304,16,32,64,gemm_a\n"
 AS_TUNED = AS_RELEASED + b"gfx950,304,32,32,64,gemm_b\n"
-#: A file with rows that is no tuned table: it lies outside the directory aiter keeps its tables in.
+#: A file with rows that is no tuned table: it lies outside the directory aiter's layout names as tuned.
 SHAPES = "aiter/ops/shapes.csv"
 
 
@@ -246,7 +219,6 @@ def _tuned_release(tmp_path, monkeypatch):
     released = RELEASED | {TABLE: AS_RELEASED, SHAPES: b"M,N,K\n"}
     commit = tagged_upstream(tmp_path / "upstream", released, f"v{RELEASE}")
     answering(monkeypatch, tmp_path / "upstream")
-    monkeypatch.setattr(upstream_module, "image_configs", lambda: installed.path / "configs")
     return installed, commit
 
 
@@ -258,8 +230,9 @@ def test_a_release_wheel_of_aiter_whose_tuned_tables_were_rewritten_is_its_tag_s
     with caplog.at_level(logging.INFO, logger=upstream_module.__name__):
         assert installed_upstream(installed) == Upstream(AITER, commit)
     said = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
-    assert len(said) == 1 and said[0].startswith("1 tuned table files below ")
-    assert str((installed.path / "configs").resolve()) in said[0]
+    assert said == [
+        f"1 tuned files below {installed.path} are not the commit's and are left out of the comparison with it"
+    ]
 
 
 @pytest.mark.parametrize("changed", ["aiter/jit/core.py", SHAPES])
@@ -281,7 +254,6 @@ def test_a_release_installed_in_place_whose_tuned_tables_were_rewritten_names_th
     developed, commit = _develop_install(checkout)
     _write(checkout / TABLE, AS_TUNED)
     answering(monkeypatch, tmp_path / "no-upstream")
-    monkeypatch.setattr(upstream_module, "image_configs", lambda: developed.path / "configs")
 
     assert installed_upstream(replace(developed, dist_version=RELEASE)) == Upstream(AITER, commit)
 

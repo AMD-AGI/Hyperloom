@@ -170,6 +170,11 @@ def test_a_makefile_is_like_any_other_file_outside_csrc_since_no_build_of_vllm_r
         ({"native": ["/csrc/*.cu"]}, "plain relative path"),
         ({"native": ["csrc/../*.cu"]}, "plain relative path"),
         ({"generated": ["/abs"]}, "plain relative path"),
+        ({"repository": "github.com/ROCm/aiter"}, "https:// URL"),
+        ({"repository": "https://github.com/ROCm/aiter/"}, "https:// URL"),
+        ({"tuned": "lib/configs/*"}, "must be a list of strings"),
+        ({"tuned": ["/lib/configs/*"]}, "plain relative path"),
+        ({"colour": "red"}, "may add"),
     ],
 )
 def test_a_layout_entry_that_cannot_be_used_is_refused_with_what_is_wrong(change, message):
@@ -183,6 +188,16 @@ def test_a_layout_entry_that_cannot_be_used_is_refused_with_what_is_wrong(change
 
     with pytest.raises(LayoutSpecError, match=message):
         parse_layout("entry x", {**body, **change})
+
+
+def test_a_layout_names_the_files_an_image_rewrites_in_place_by_their_upstream_path():
+    """aiter's tuned tables lie below ``aiter/configs``; a table elsewhere (a code object's, below ``hsa``) is a source
+    like any other, and a layout that names none leaves no file out."""
+    aiter = component_layouts()["aiter"]
+
+    assert aiter.tuned_by("aiter/configs/model_configs/dsv4_bf16_tuned_gemm.csv") == "aiter/configs/*"
+    assert (aiter.tuned_by("aiter/ops/shapes.csv"), aiter.tuned_by("hsa/gfx942/pa/pa_bf16.csv")) == (None, None)
+    assert (VLLM.repository, VLLM.tuned, VLLM.tuned_by("vllm/configs/a.csv")) == ("", (), None)
 
 
 def _checkout_body(**change):

@@ -26,7 +26,6 @@ import stat
 import subprocess
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -59,19 +58,17 @@ from hyperloom.repo.isolated_git import (
     INIT,
 )
 from hyperloom.specialist.upstream import (
+    _HEAD,
+    _QUIET,
+    _REV_PARSE,
     SKIPPED,
     Upstream,
     _checkout_upstream,
-    ask_again,
     installed_upstream,
     unresolved_release,
 )
 from hyperloom.specialist.worktree_git import (
-    _DIFF,
     _GIT_DIR,
-    _HEAD,
-    _QUIET,
-    _REV_PARSE,
     GIT_TIMEOUT_S,
     WorktreeError,
     _git,
@@ -109,6 +106,7 @@ _NO_NESTED = "--ignore-submodules=all"
 _SYNCED = "refs/worktree/hyperloom/synced"
 _OWNER_DIR, _OWNER_FILE = 0o755, 0o644
 _INFO_DIR = "info"
+_DIFF = "diff"
 _CACHED = "--cached"
 #: A diff as the toolbox applies it, whatever colour, external diff driver or text conversion a config asks for.
 _PLAIN = ("--no-color", "--no-ext-diff", "--no-textconv")
@@ -244,10 +242,9 @@ class SourceBase:
         records the components it laid out (:data:`LAID_COMPONENTS`).
 
         Raises:
-            UnsupportedComponentError: For a component with meta trees whose upstream commit cannot be resolved
-                (:func:`settled_upstream`): the one its version names, or of a release the one its install records
-                or the tag of its version names; or for one :func:`~hyperloom.measure.compile.locate_source` cannot
-                find.
+            UnsupportedComponentError: For a component with meta trees whose upstream commit
+                :func:`installed_upstream` cannot resolve, or one :func:`~hyperloom.measure.compile.locate_source`
+                cannot find.
         """
         # Judged before anything is made: below shared storage the run's next leg may be another account of the group,
         # which writes the objects and refs and nothing else. The git directory is made writable by this account alone
@@ -515,29 +512,12 @@ def _ignore(root: Path, built: Sequence[str]) -> Callable[[str, list[str]], set[
     return ignore
 
 
-#: How often the build of a source base asks a repository that does not answer, and how long it waits in between.
-BASE_ASKS = 3
-BASE_PAUSE_S = 5.0
-
-
-def settled_upstream(package: PackageBase) -> Upstream | None:
-    """:func:`installed_upstream` for the build of the source base, which decides for the session and every resume of
-    it whether a component is laid out: a release whose repository does not answer is asked again at once,
-    :data:`BASE_ASKS` times in all and :data:`BASE_PAUSE_S` apart, before it is left without an upstream."""
-    for _ask in range(BASE_ASKS - 1):
-        upstream = installed_upstream(package)
-        if upstream is not None or not ask_again(package):
-            return upstream
-        time.sleep(BASE_PAUSE_S)
-    return installed_upstream(package)
-
-
 def _with_checkout(component: str, package: PackageBase, layout: ComponentLayoutSpec) -> Path:
     """Where ``package`` is installed, refused for a component whose meta trees the base lays out when its upstream
-    commit cannot be resolved (:func:`settled_upstream`): a recipe pins a component to a full upstream commit. The
-    refusal says why: of a release, what its install and its repository settled, or that the repository did not
-    answer."""
-    if not meta_sections(layout) or settled_upstream(package) is not None:
+    commit cannot be resolved (:func:`installed_upstream`): a recipe pins a component to a full upstream commit. The
+    refusal says why: of a release, what its install and its repository settled, with what git said of a repository
+    that did not answer."""
+    if not meta_sections(layout) or installed_upstream(package) is not None:
         return package.path
     release = unresolved_release(package)
     if release:
@@ -557,11 +537,11 @@ def with_optional_aiter(
 ) -> _Built:
     """What ``build`` makes over a source base laid out at ``source`` from ``framework``, aiter and the ``native``
     components, or without aiter when the base refuses it: not installed in the image, or installed with an upstream
-    commit that cannot be resolved (:func:`settled_upstream`), which of a release is also so when its repository did
-    not answer any of the build's asks. The base is built once, so aiter then stays out for the session and every
-    resume of it; the warning carries the refusal's reason. The session's start checked the framework, and the
-    toolbox's build preflight the native checkouts, so a refusal is aiter's. The native components come last: one may
-    lie inside the framework's tree."""
+    commit :func:`installed_upstream` cannot resolve, which of a release is also so when its repository did not
+    answer. The base is built once, so aiter then stays out for the session and every resume of it; the warning
+    carries the refusal's reason. The session's start checked the framework, and the toolbox's build preflight the
+    native checkouts, so a refusal is aiter's. The native components come last: one may lie inside the framework's
+    tree."""
     try:
         return build((framework, AITER, *native))
     except UnsupportedComponentError as refused:

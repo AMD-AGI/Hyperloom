@@ -44,11 +44,7 @@ _FIXED_CONFIG = (
     "-c",
     "diff.mnemonicPrefix=false",
 )
-_HEAD = "HEAD"
-_REV_PARSE = "rev-parse"
 _GIT_DIR = ".git"
-_QUIET = "--quiet"
-_DIFF = "diff"
 
 
 class WorktreeError(RuntimeError):

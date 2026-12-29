@@ -24,6 +24,11 @@ A framework the operator runs from their own checkout or model package lies over
 ``tree`` base, :mod:`hyperloom.measure.user_tree`) in every section; no build of it exists, so its ``native`` patterns
 are refused like ``refuse``.
 
+A layout may add two facts about where the component's install came from. ``repository`` is the GitHub repository of
+its upstream, for a component whose wheel declares none. ``tuned`` names, in the patterns of ``refuse``, the files
+tuning and an image's build rewrite in place (aiter's tuned tables): an installed one that is not its commit's says
+nothing of the sources, so a comparison of an install with a commit leaves them out.
+
 The pack carries the layouts (``component_layout`` entries); this module reads and applies them, and the loader pins each
 entry to its own examples with :func:`check_examples`.
 """
@@ -40,6 +45,7 @@ __all__ = [
     "BASES",
     "CHECKOUT_BASE",
     "META_BASE",
+    "OPTIONAL_FIELDS",
     "PACKAGE_BASE",
     "TREE_BASE",
     "ComponentLayoutSpec",
@@ -62,7 +68,11 @@ BASES = (PACKAGE_BASE, META_BASE, CHECKOUT_BASE, TREE_BASE)
 _SOURCE_BASES = (PACKAGE_BASE, CHECKOUT_BASE, TREE_BASE)
 _EVERY_FILE = "*"
 _REFUSE, _NATIVE, _GENERATED, _INTO, _PLACE = "refuse", "native", "generated", "into", "place"
+_REPOSITORY, _TUNED = "repository", "tuned"
 _FIELDS = frozenset({"import_name", "sections", _REFUSE, _NATIVE, _GENERATED})
+#: The fields a layout entry may add to the ones it must hold.
+OPTIONAL_FIELDS = frozenset({_REPOSITORY, _TUNED})
+_HTTPS = "https://"
 _SECTION_FIELDS = frozenset({"prefix", "base", _INTO})
 _ARROW = " -> "
 _SLASH = "/"
@@ -84,14 +94,17 @@ class LayoutSection:
 @dataclass(frozen=True)
 class ComponentLayoutSpec:
     """The layout of one component: what its sections are, which files cannot be measured (``refuse`` in any session,
-    ``native`` without a native build of the component), and which directories of the package its runtime writes builds
-    into."""
+    ``native`` without a native build of the component), which directories of the package its runtime writes builds
+    into, the repository of its upstream when its wheel declares none (``repository``, else ``""``), and which files
+    an image rewrites in place (``tuned``)."""
 
     import_name: str
     sections: tuple[LayoutSection, ...]
     refuse: tuple[str, ...] = ()
     generated: tuple[str, ...] = ()
     native: tuple[str, ...] = ()
+    repository: str = ""
+    tuned: tuple[str, ...] = ()
 
     @classmethod
     def single(
@@ -132,6 +145,10 @@ class ComponentLayoutSpec:
     def native_by(self, path: str) -> str | None:
         """The pattern of ``native`` that names ``path``, a file only a native build measures; else ``None``."""
         return _named_by(self.native, path)
+
+    def tuned_by(self, path: str) -> str | None:
+        """The pattern of ``tuned`` that names ``path``, a file an image rewrites in place; else ``None``."""
+        return _named_by(self.tuned, path)
 
 
 def _named_by(patterns: tuple[str, ...], path: str) -> str | None:
@@ -199,10 +216,19 @@ def _check_checkout(where: str, sections: tuple[LayoutSection, ...], native: tup
         )
 
 
+def _repository(where: str, value: Any) -> str:
+    if not isinstance(value, str) or not value.startswith(_HTTPS) or value.endswith(_SLASH) or value != value.strip():
+        raise LayoutSpecError(f"{where}: {_REPOSITORY} must be an {_HTTPS} URL without a trailing slash, got {value!r}")
+    return value
+
+
 def parse_layout(where: str, body: Mapping[str, Any]) -> ComponentLayoutSpec:
     """The layout a ``component_layout`` entry's fields state; :class:`LayoutSpecError` when they cannot be used."""
-    if set(body) != _FIELDS:
-        raise LayoutSpecError(f"{where}: holds exactly {sorted(_FIELDS)}; found {sorted(map(str, body))}")
+    if not _FIELDS <= set(body) <= _FIELDS | OPTIONAL_FIELDS:
+        raise LayoutSpecError(
+            f"{where}: holds exactly {sorted(_FIELDS)} and may add {sorted(OPTIONAL_FIELDS)}; "
+            f"found {sorted(map(str, body))}"
+        )
     name = body["import_name"]
     if not isinstance(name, str) or not name.isidentifier():
         raise LayoutSpecError(f"{where}: import_name must be the package's import name, got {name!r}")
@@ -223,7 +249,15 @@ def parse_layout(where: str, body: Mapping[str, Any]) -> ComponentLayoutSpec:
     refuse, native = _patterns(where, _REFUSE, body[_REFUSE]), _patterns(where, _NATIVE, body[_NATIVE])
     _check_checkout(where, sections, native)
     _lies_whole(where, sections, TREE_BASE, "operator's tree")
-    return ComponentLayoutSpec(name, sections, refuse, generated, native)
+    return ComponentLayoutSpec(
+        name,
+        sections,
+        refuse,
+        generated,
+        native,
+        repository=_repository(where, body[_REPOSITORY]) if _REPOSITORY in body else "",
+        tuned=_patterns(where, _TUNED, body.get(_TUNED, [])),
+    )
 
 
 def _example_list(where: str, examples: Any, key: str, *, allow_empty: bool = False) -> tuple[str, ...]:

@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-import json
 import logging
 import os
 import shutil
@@ -537,11 +536,6 @@ def test_a_wheel_neither_the_image_nor_its_repository_resolves_names_no_upstream
 
 
 RELEASE = "0.35.0+rocm101"
-#: What pip records of a wheel installed from an index: the archive's hash, which is no commit though it reads as one.
-ARCHIVE = {
-    "url": "https://wheels.example/vllm-0.35.0-cp38-abi3-linux_x86_64.whl",
-    "archive_info": {"hash": "sha256=" + "2f11eac3" * 8},
-}
 
 
 def tagged_upstream(root, files, tag, links=()):
@@ -563,7 +557,8 @@ def tagged_upstream(root, files, tag, links=()):
 
 
 def answering(monkeypatch, upstream):
-    """Have a tag asked of any repository read from the one at ``upstream``; returns what was asked."""
+    """Have a tag asked of any repository read from the one at ``upstream``, a failed read made again at once;
+    returns what was asked."""
     asked = []
     read = upstream_module._tag_tree
 
@@ -573,13 +568,8 @@ def answering(monkeypatch, upstream):
 
     monkeypatch.setattr(upstream_module, "_tag_tree", tag_tree)
     monkeypatch.setattr(upstream_module, "_RELEASES", {})
+    monkeypatch.setattr(upstream_module, "TAG_PAUSE_S", 0.0)
     return asked
-
-
-def _direct_url(package, document):
-    (package.path.parent / f"vllm-{package.dist_version}.dist-info" / "direct_url.json").write_text(
-        json.dumps(document)
-    )
 
 
 @pytest.fixture
@@ -592,7 +582,6 @@ def release(tmp_path):
     (package.path / "engine" / "scheduler.py").write_bytes(SCHEDULER)
     (package.path / "_version.py").write_bytes(b"version = '0.35.0'\n")
     (package.path / "_C.abi3.so").write_bytes(b"\x7fELF")
-    _direct_url(package, ARCHIVE)
     sources = {"vllm/__init__.py": b"", "vllm/config.py": CONFIG, "vllm/engine/scheduler.py": SCHEDULER}
     shipped_by_no_wheel = {"README.md": b"# vLLM\n", "tests/test_config.py": b"def test_config(): ...\n"}
     a_link_no_wheel_installs = [("vllm/settings.py", "config.py")]
@@ -651,9 +640,7 @@ def test_a_release_whose_declared_repository_is_none_names_no_upstream_and_is_no
     with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
         assert installed_upstream(package) is None
     assert absent.as_uri() in caplog.text and "does not appear to be a git repository" in caplog.text
-    assert "did not answer" not in caplog.text and "network" not in caplog.text
 
-    monkeypatch.setattr(upstream_module, "TAG_RETRY_S", 0.0)
     assert installed_upstream(package) is None
     assert asked == [(VLLM, "v0.35.0")]
 
@@ -666,76 +653,73 @@ def test_a_release_whose_tag_names_no_commit_names_no_upstream_and_is_not_asked_
 
     with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
         assert installed_upstream(package) is None
-    assert "did not answer" not in caplog.text and "network" not in caplog.text
+    assert "its version names none, and git " in caplog.text and " exited " in caplog.text
 
-    monkeypatch.setattr(upstream_module, "TAG_RETRY_S", 0.0)
     assert installed_upstream(package) is None
     assert asked == [(VLLM, "v0.35.0")]
 
 
-def _git_saying(monkeypatch, said):
-    """Have every ``git ls-remote`` fail as git does when it says ``said``."""
-    run = subprocess.run
+def _git_saying(monkeypatch, said, times):
+    """Have the first ``times`` runs of ``git ls-remote`` fail as git does when it says ``said``; returns the runs."""
+    run, runs = subprocess.run, []
 
     def failing(argv, *args, **kwargs):
-        if "ls-remote" in argv:
-            return subprocess.CompletedProcess(argv, 128, b"", said.encode())
-        return run(argv, *args, **kwargs)
+        if "ls-remote" not in argv:
+            return run(argv, *args, **kwargs)
+        runs.append(argv)
+        if len(runs) > times:
+            return run(argv, *args, **kwargs)
+        return subprocess.CompletedProcess(argv, 128, b"", said.encode())
 
     monkeypatch.setattr(subprocess, "run", failing)
+    return runs
 
 
 @pytest.mark.parametrize(
     "said",
     [
         f"fatal: unable to access '{VLLM}/': Could not resolve host: github.com",
-        f"fatal: unable to access '{VLLM}/': Failed to connect to github.com port 443 after 21044 ms: Timed out",
-        f"fatal: unable to access '{VLLM}/': The requested URL returned error: 503",
+        "fatal: remote error: upload-pack: the service is not available",
     ],
-    ids=["no-name", "no-connection", "no-service"],
+    ids=["no-name", "no-service"],
 )
-def test_a_release_whose_repository_the_network_does_not_reach_is_asked_again_after_a_while(
-    monkeypatch, release, caplog, said
+def test_a_release_whose_git_command_fails_twice_and_then_goes_through_names_its_tag_s_commit(
+    monkeypatch, release, said
 ):
-    package, upstream, _commit = release
+    package, upstream, commit = release
     asked = answering(monkeypatch, upstream)
-    _git_saying(monkeypatch, said)
+    runs = _git_saying(monkeypatch, said, upstream_module.TAG_ATTEMPTS - 1)
 
-    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
-        assert installed_upstream(package) is None
-        assert installed_upstream(package) is None
+    assert installed_upstream(package) == Upstream(VLLM, commit)
     assert asked == [(VLLM, "v0.35.0")]
-    assert "did not answer" in caplog.text and "network" in caplog.text
-
-    monkeypatch.setattr(upstream_module, "TAG_RETRY_S", 0.0)
-    assert installed_upstream(package) is None
-    assert len(asked) == 2
+    assert len(runs) == upstream_module.TAG_ATTEMPTS
 
 
 @pytest.mark.parametrize(
     "said",
     [
+        f"fatal: unable to access '{VLLM}/': Could not resolve host: github.com",
         f"remote: Repository not found.\nfatal: repository '{VLLM}/' not found",
         "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
     ],
-    ids=["no-repository", "no-access"],
+    ids=["no-name", "no-repository", "no-access"],
 )
-def test_a_release_whose_repository_refuses_names_no_upstream_and_is_not_asked_again(
+def test_a_release_whose_git_command_fails_every_time_names_no_upstream_says_what_git_said_and_is_not_asked_again(
     monkeypatch, release, caplog, said
 ):
     package, upstream, _commit = release
     asked = answering(monkeypatch, upstream)
-    _git_saying(monkeypatch, said)
+    runs = _git_saying(monkeypatch, said, upstream_module.TAG_ATTEMPTS)
 
     with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
         assert installed_upstream(package) is None
+    assert f"git ls-remote of {upstream.as_uri()} exited 128: " in caplog.text
     assert said.splitlines()[-1] in caplog.text
     assert ("does not exist or is not public" in caplog.text) == ("Username" in said)
-    assert "did not answer" not in caplog.text and "network" not in caplog.text
 
-    monkeypatch.setattr(upstream_module, "TAG_RETRY_S", 0.0)
     assert installed_upstream(package) is None
     assert asked == [(VLLM, "v0.35.0")]
+    assert len(runs) == upstream_module.TAG_ATTEMPTS
 
 
 def test_a_release_whose_package_is_no_directory_names_no_upstream(monkeypatch, release, caplog):
@@ -750,16 +734,6 @@ def test_a_release_whose_package_is_no_directory_names_no_upstream(monkeypatch, 
     assert "vllm/config.py" in caplog.text
 
 
-def test_a_release_pip_installed_from_a_commit_names_that_commit_and_asks_no_repository(monkeypatch, release):
-    package, upstream, _commit = release
-    fork = "https://github.com/ROCm/vllm.git"
-    _direct_url(package, {"url": fork, "vcs_info": {"vcs": "git", "commit_id": NIGHTLY, "requested_revision": "main"}})
-    asked = answering(monkeypatch, upstream)
-
-    assert installed_upstream(package) == Upstream(fork, NIGHTLY)
-    assert asked == []
-
-
 def test_a_release_whose_tag_holds_no_file_of_the_package_names_no_upstream(tmp_path, monkeypatch, release, caplog):
     package, _upstream, _commit = release
     elsewhere = tmp_path / "elsewhere"
@@ -772,46 +746,20 @@ def test_a_release_whose_tag_holds_no_file_of_the_package_names_no_upstream(tmp_
     assert "holds no source file under vllm" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "recorded",
-    [
-        "{not json",
-        json.dumps([VLLM, NIGHTLY]),
-        json.dumps({"url": VLLM, "vcs_info": NIGHTLY}),
-        json.dumps({"url": VLLM, "vcs_info": {"vcs": "git", "commit_id": NIGHTLY[:12]}}),
-        json.dumps({"vcs_info": {"vcs": "git", "commit_id": NIGHTLY}}),
-        json.dumps({"url": "file:///build/vllm", "vcs_info": {"vcs": "git", "commit_id": NIGHTLY}}),
-        json.dumps(
-            {"url": "https://git.example.com/mirror/vllm.git", "vcs_info": {"vcs": "git", "commit_id": NIGHTLY}}
-        ),
-    ],
-    ids=["no-json", "no-mapping", "no-vcs-mapping", "short-commit", "no-url", "a-path", "another-host"],
-)
-def test_a_record_of_the_install_that_names_no_full_commit_of_a_github_repository_is_not_taken(
-    monkeypatch, release, recorded
-):
-    package, upstream, commit = release
-    (package.path.parent / f"vllm-{RELEASE}.dist-info" / "direct_url.json").write_text(recorded)
-    asked = answering(monkeypatch, upstream)
-
-    assert installed_upstream(package) == Upstream(VLLM, commit)
-    assert asked == [(VLLM, "v0.35.0")]
-
-
-def test_a_release_whose_repository_is_slower_than_the_time_it_is_given_is_asked_again_later(
+def test_a_release_whose_repository_is_slower_than_the_time_it_is_given_names_no_upstream_and_is_not_asked_again(
     monkeypatch, release, caplog
 ):
-    package, upstream, commit = release
-    answering(monkeypatch, upstream)
+    package, upstream, _commit = release
+    asked = answering(monkeypatch, upstream)
     monkeypatch.setattr(upstream_module, "TAG_TIMEOUT_S", 0.001)
 
     with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
         assert installed_upstream(package) is None
-    assert "did not answer" in caplog.text and "did not finish in 0 s" in caplog.text
+    assert f"git ls-remote of {upstream.as_uri()} did not finish in 0 s" in caplog.text
 
     monkeypatch.setattr(upstream_module, "TAG_TIMEOUT_S", 30.0)
-    monkeypatch.setattr(upstream_module, "TAG_RETRY_S", 0.0)
-    assert installed_upstream(package) == Upstream(VLLM, commit)
+    assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
 
 
 @pytest.mark.parametrize("lacking", ["a scratch directory", "git"])
@@ -828,7 +776,6 @@ def test_a_release_whose_tag_cannot_be_read_on_this_host_names_no_upstream_and_r
     with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
         assert installed_upstream(package) is None
     assert ("did not run on this host" if lacking == "git" else "no scratch repository") in caplog.text
-    assert "did not answer" not in caplog.text and "network" not in caplog.text
 
 
 def test_a_release_that_names_no_upstream_is_refused_for_the_reason_it_names_none(monkeypatch, release):

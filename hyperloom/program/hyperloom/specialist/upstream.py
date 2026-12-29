@@ -3,8 +3,9 @@
 
 """Where an installed package's sources came from: the upstream repository and the full commit, which a recipe pins a
 component to. A source build's version names the commit, which the checkout the package is installed from or, for a
-wheel, the image's reference or the repository resolves; a release's version names none, and its commit is the one its
-install records or the tag of its version names, once the installed files are shown to be that tag's.
+wheel, the image's reference or the repository resolves; a release's version names none, and its commit is the ``HEAD``
+of the checkout it is installed in place from or the one the tag of its version names, once the installed files are
+shown to be that commit's.
 """
 
 from __future__ import annotations
@@ -13,9 +14,7 @@ import functools
 import hashlib
 import http.client
 import importlib.metadata
-import json
 import logging
-import math
 import re
 import shutil
 import subprocess
@@ -28,14 +27,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from hyperloom.build_runtime.targeted_build import AITER_DEFAULT_REPO
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.contracts.sources import SourceRoot, source_roots
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, PackageBase
-from hyperloom.measure.framework.base import image_configs
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.repo.isolated_git import INIT
-from hyperloom.specialist.worktree_git import _HEAD, _QUIET, _REV_PARSE, WorktreeError, _git
+from hyperloom.specialist.worktree_git import WorktreeError, _git
 from hyperloom_common.git_safety import git_argv, git_env
 
 logger = logging.getLogger(__name__)
@@ -44,6 +41,9 @@ logger = logging.getLogger(__name__)
 SKIPPED = ("__pycache__", "*.pyc", "*.pyo", "*.so", "*.a", "*.o", "*.co", "*.hsaco")
 #: The commit a source build's version names, as setuptools-scm writes it: ``0.5.21.dev20261008+g11b1fb21de``.
 _BUILT_FROM = re.compile(r"\+g([0-9a-f]{7,40})")
+_HEAD = "HEAD"
+_REV_PARSE = "rev-parse"
+_QUIET = "--quiet"
 
 
 @dataclass(frozen=True)
@@ -155,38 +155,24 @@ def _patch_head(url: str) -> str | None:
 
 #: How long one git command may take to read a release's tag from its repository.
 TAG_TIMEOUT_S = 30.0
-#: How long a release whose repository did not answer stays unresolved before the repository is asked again.
-TAG_RETRY_S = 300.0
-#: What git says of a repository it did not reach, by name, by connection or through the transfer: a failure of the
-#: network. Whatever else it fails with is an answer: the repository's (it is none, or not public) or this host's.
-_UNREACHED = re.compile(
-    r"unable to access|Could not resolve host|Failed to connect|Connection (?:timed out|refused|reset)"
-    r"|hung up unexpectedly|early EOF|RPC failed|unexpected disconnect"
-)
+#: How often a release's tag is read from its repository before a failure to read it stands, and the wait in between.
+TAG_ATTEMPTS = 3
+TAG_PAUSE_S = 2.0
 #: What git says of a repository that asks who is reading, as GitHub does of one that does not exist or is not public.
 _LOGIN_ASKED = "could not read Username"
 _LS_TREE = ("ls-tree", "-r", "-z")
-#: The repository of a package whose wheel declares none, by the package's import name.
-_UNDECLARED_REPOS = {"aiter": AITER_DEFAULT_REPO}
 
 
 @dataclass(frozen=True)
 class _Release:
-    """What is settled of an install whose version names no commit: its upstream, or ``why`` it has none. ``asked`` is
-    when its repository failed to answer, ``inf`` once the install or the repository settled it, which holds for the
-    process."""
+    """What is settled of an install whose version names no commit: its upstream, or ``why`` it has none."""
 
     upstream: Upstream | None
     why: str = ""
-    asked: float = math.inf
 
 
 class _NoUpstream(Exception):
     """Why a release names no upstream commit, as its install, its repository and this host settle it."""
-
-
-class _Unanswered(Exception):
-    """How the repository of a release was not reached: a failure of the network, which settles nothing."""
 
 
 #: Each release by its package's path and version.
@@ -196,28 +182,20 @@ _RELEASE_LOCK = threading.Lock()
 
 def _release(package: PackageBase) -> _Release:
     """What is settled of the install ``package``, whose version names no commit (``0.35.0+rocm101``): the upstream
-    its install records (:func:`_recorded_upstream`), else that of the checkout it is installed in place from
-    (:func:`_in_place_upstream`), else the one the tag of its version names (:func:`_tagged_upstream`), else why it
-    has none, which is logged. Settled once for the process and under a lock,
-    so a session's specialists ask the repository once between them. A repository the network did not reach settles
-    nothing: it leaves the release without an upstream and is asked again only after :data:`TAG_RETRY_S`."""
+    of the checkout it is installed in place from (:func:`_in_place_upstream`), else the one the tag of its version
+    names (:func:`_tagged_upstream`), else why it has none, which is logged. Settled once for the process and under a
+    lock, so a session's specialists ask the repository once between them, whatever it answered."""
     key = (package.path, package.dist_version or "")
     with _RELEASE_LOCK:
-        found = _RELEASES.get(key)
-        if found is not None and time.monotonic() - found.asked < TAG_RETRY_S:
-            return found
-        try:
-            recorded = _recorded_upstream(package) or _in_place_upstream(package)
-            found = _Release(recorded or _tagged_upstream(package))
-        except _NoUpstream as none:
-            found = _Release(None, f"its version names none, its install records none, and {none}")
-        except _Unanswered as error:
-            why = f"its repository did not answer, which is a failure of the network and says nothing of the install: {error}"
-            found = _Release(None, why, time.monotonic())
-        if found.upstream is None:
-            logger.warning("%s names no upstream commit: %s", package.path, found.why)
-        _RELEASES[key] = found
-        return found
+        if key not in _RELEASES:
+            try:
+                layout = _layout(package)
+                found = _Release(_in_place_upstream(layout, package) or _tagged_upstream(layout, package))
+            except _NoUpstream as none:
+                found = _Release(None, f"its version names none, and {none}")
+                logger.warning("%s names no upstream commit: %s", package.path, found.why)
+            _RELEASES[key] = found
+        return _RELEASES[key]
 
 
 def unresolved_release(package: PackageBase) -> str:
@@ -229,67 +207,48 @@ def unresolved_release(package: PackageBase) -> str:
     return _release(package).why
 
 
-def ask_again(package: PackageBase) -> bool:
-    """Forget that the repository of the release ``package`` did not answer, so the next lookup asks it again;
-    whether it had not answered."""
-    key = (package.path, package.dist_version or "")
-    with _RELEASE_LOCK:
-        unanswered = key in _RELEASES and _RELEASES[key].asked != math.inf
-        if unanswered:
-            del _RELEASES[key]
-        return unanswered
+def _layout(package: PackageBase) -> ComponentLayoutSpec:
+    """The layout of the component ``package`` is an install of.
+
+    Raises:
+        _NoUpstream: No component's layout describes it.
+    """
+    layout = next((known for known in COMPONENT_LAYOUTS.values() if known.import_name == package.import_name), None)
+    if layout is None:
+        raise _NoUpstream("no component's layout describes it")
+    return layout
 
 
-def _recorded_upstream(package: PackageBase) -> Upstream | None:
-    """What the install of ``package`` itself records: the GitHub repository and commit pip installed it from (PEP 610
-    ``vcs_info``). A commit pip recorded of anything but a GitHub repository (a path, another host) is not taken, as
-    no other source of a wheel's repository names one (:func:`_declared_repo`). The hash of the archive a wheel was
-    installed from (``archive_info``) is no commit."""
-    found = _distribution(package.path, package.dist_name)
-    try:
-        direct = json.loads((found.read_text("direct_url.json") if found else None) or "{}")
-    except (OSError, ValueError):
-        direct = {}
-    direct = direct if isinstance(direct, dict) else {}
-    vcs = direct.get("vcs_info")
-    commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
-    repo = str(direct.get("url")).rstrip("/")
-    if isinstance(commit, str) and _FULL_COMMIT.fullmatch(commit) and _GITHUB_REPO.fullmatch(repo):
-        return Upstream(repo, commit)
-    return None
-
-
-def _in_place_upstream(package: PackageBase) -> Upstream | None:
+def _in_place_upstream(layout: ComponentLayoutSpec, package: PackageBase) -> Upstream | None:
     """The ``HEAD`` and origin of the checkout ``package`` is installed in place from. A checkout counts only when its
-    ``HEAD`` holds source files of the package's directory and each is there unchanged, aiter's tuned tables aside
-    (:func:`_changed`): an environment inside some other repository is none, and a changed tree is not that
-    commit's. The files are read against the blobs of ``HEAD``'s tree, so nothing is written in the checkout, its
+    ``HEAD`` holds source files of the package's directory and each is there unchanged, the files ``layout`` names as
+    tuned aside (:func:`_changed`): an environment inside some other repository is none, and a changed tree is not
+    that commit's. The files are read against the blobs of ``HEAD``'s tree, so nothing is written in the checkout, its
     index included."""
     try:
         listed = _git(package.path, "-c", "safe.directory=*", *_LS_TREE, _HEAD)
     except (WorktreeError, subprocess.TimeoutExpired):
         return None
     sources = _sources(_blobs(listed))
-    if not sources or _changed(package.path, sources):
+    if not sources or _changed(layout, SourceRoot(layout.upstream_prefix, package.path), sources):
         return None
     return _checkout_upstream(package.path, _HEAD)
 
 
-def _tagged_upstream(package: PackageBase) -> Upstream:
+def _tagged_upstream(layout: ComponentLayoutSpec, package: PackageBase) -> Upstream:
     """The upstream of the release wheel ``package`` by the tag of its public version (``v0.35.0``) in its repository
     (:func:`_repository`): the tag's commit, taken only when the package's directory, and each meta tree the source
-    base lays out beside it, holds source files of the tag and every one of them is installed unchanged, aiter's
-    tuned tables aside (:func:`_changed`). That proves the commit's sources are the installed ones, not that the
-    installed files are all the commit's: the tables may be the image's own, which the base lays out as the image has
-    them, and a wheel also holds files its build made or pulled in (a generated version file, third-party sources),
-    which the base lays out too and the commit does not hold.
+    base lays out with it, holds source files of the tag and every one of them is installed unchanged, the files
+    ``layout`` names as tuned aside (:func:`_changed`). That proves the commit's sources are the installed ones, not
+    that the installed files are all the commit's: a tuned file may be the image's own, which the base lays out as the
+    image has it, and a wheel also holds files its build made or pulled in (a generated version file, third-party
+    sources), which the base lays out too and the commit does not hold.
 
     Raises:
         _NoUpstream: There is no repository to ask (:func:`_repository`), it has no such tag or the tag cannot be
             read (:func:`_tag_tree`), or a tree laid out is not the tag's.
-        _Unanswered: The network did not reach the repository (:func:`_tag_tree`).
     """
-    layout, repo = _repository(package)
+    repo = _repository(layout, package)
     tag = "v" + (package.dist_version or "").partition("+")[0]
     held = _tag_tree(repo, tag)
     if held is None:
@@ -297,15 +256,16 @@ def _tagged_upstream(package: PackageBase) -> Upstream:
     commit, blobs = held
     installed, *metas = source_roots(layout, package.path)
     laid = (installed, *(meta for meta in metas if meta.path.is_dir()))
-    differing = sorted(path for root in laid for path in _differing(root, blobs, f"tag {tag} of {repo}"))
+    differing = sorted(path for root in laid for path in _differing(layout, root, blobs, f"tag {tag} of {repo}"))
     if differing:
         some = ", ".join(differing[:5])
         raise _NoUpstream(f"{len(differing)} source files of tag {tag} of {repo} are not installed unchanged ({some})")
     return Upstream(repo, commit)
 
 
-def _differing(root: SourceRoot, blobs: Mapping[str, str], named: str) -> list[str]:
-    """The upstream paths of the source files ``blobs`` holds under ``root`` that are not installed there unchanged.
+def _differing(layout: ComponentLayoutSpec, root: SourceRoot, blobs: Mapping[str, str], named: str) -> list[str]:
+    """The upstream paths of the source files ``blobs`` holds under ``root`` that are not installed there unchanged,
+    the files ``layout`` names as tuned aside.
 
     Raises:
         _NoUpstream: ``blobs``, the tree ``named``, holds no source file under ``root``, so nothing would be compared.
@@ -314,25 +274,22 @@ def _differing(root: SourceRoot, blobs: Mapping[str, str], named: str) -> list[s
     sources = _sources({path[len(prefix) :]: blob for path, blob in blobs.items() if path.startswith(prefix)})
     if not sources:
         raise _NoUpstream(f"{named} holds no source file under {root.prefix}")
-    return [prefix + path for path in _changed(root.path, sources)]
+    return [prefix + path for path in _changed(layout, root, sources)]
 
 
-def _repository(package: PackageBase) -> tuple[ComponentLayoutSpec, str]:
-    """The layout of the release wheel ``package`` and the GitHub repository to ask its tag of: the one its metadata
-    declares, or :data:`_UNDECLARED_REPOS` names for one that declares none.
+def _repository(layout: ComponentLayoutSpec, package: PackageBase) -> str:
+    """The GitHub repository to ask the tag of the release wheel ``package`` of: the one its metadata declares, or the
+    one ``layout`` names for a component whose wheel declares none.
 
     Raises:
-        _NoUpstream: The package has no layout, no metadata beside it, or no repository.
+        _NoUpstream: The package has no metadata beside it, or neither names a repository.
     """
-    layout = next((known for known in COMPONENT_LAYOUTS.values() if known.import_name == package.import_name), None)
-    if layout is None:
-        raise _NoUpstream("no component's layout describes it")
     if _distribution(package.path, package.dist_name) is None:
         raise _NoUpstream("its metadata is not installed beside it")
-    repo = _declared_repo(package.path, package.dist_name) or _UNDECLARED_REPOS.get(package.import_name)
-    if repo is None:
+    repo = _declared_repo(package.path, package.dist_name) or layout.repository
+    if not repo:
         raise _NoUpstream("its metadata declares no GitHub repository")
-    return layout, repo
+    return repo
 
 
 def _sources(blobs: Mapping[str, str]) -> dict[str, str]:
@@ -342,20 +299,18 @@ def _sources(blobs: Mapping[str, str]) -> dict[str, str]:
     return {path: blob for path, blob in blobs.items() if not built("", list(PurePosixPath(path).parts))}
 
 
-def _changed(directory: Path, sources: Mapping[str, str]) -> list[str]:
-    """The paths of ``sources`` whose file in ``directory`` is not that blob: changed, or not there. The tuned tables
-    of the image's aiter (:func:`~hyperloom.measure.framework.base.image_configs`) are left out, and how many differ
-    is logged: tuning and an image's build rewrite them in place, and a table reaches a test as a kernel artifact, so
-    one that is not the commit's says nothing of the sources."""
-    changed = [path for path, blob in sources.items() if _blob(directory / path) != blob]
-    tables = image_configs().resolve()
-    rewritten = {path for path in changed if (directory / path).resolve().is_relative_to(tables)}
+def _changed(layout: ComponentLayoutSpec, root: SourceRoot, sources: Mapping[str, str]) -> list[str]:
+    """The paths of ``sources`` whose file in the tree ``root`` is not that blob: changed, or not there. The files
+    ``layout`` names as tuned (aiter's tuned tables) are left out, and how many differ is logged: tuning and an
+    image's build rewrite them in place, and a table reaches a test as a kernel artifact, so one that is not the
+    commit's says nothing of the sources."""
+    changed = [path for path, blob in sources.items() if _blob(root.path / path) != blob]
+    rewritten = {path for path in changed if layout.tuned_by(f"{root.prefix}/{path}")}
     if rewritten:
         logger.info(
-            "%d tuned table files below %s are not the commit's and are left out of the comparison of %s with it",
+            "%d tuned files below %s are not the commit's and are left out of the comparison with it",
             len(rewritten),
-            tables,
-            directory,
+            root.path,
         )
     return [path for path in changed if path not in rewritten]
 
@@ -378,13 +333,30 @@ def _blob(path: Path) -> str | None:
 
 def _tag_tree(repo: str, tag: str) -> tuple[str, dict[str, str]] | None:
     """The commit the tag ``tag`` of the repository ``repo`` names and the blob of every regular file its tree holds,
-    by path; ``None`` when ``repo`` has no such tag. The tag is fetched without its blobs into a scratch repository,
-    which is dropped; one that cannot be dropped is left.
+    by path; ``None`` when ``repo`` has no such tag (:func:`_read_tag`). A read that fails is made again from its
+    start after :data:`TAG_PAUSE_S`, :data:`TAG_ATTEMPTS` reads in all: what git says does not tell a network that
+    failed for a moment from a repository that refuses, and the caller keeps the outcome for the process.
 
     Raises:
-        _NoUpstream: ``repo`` or this host refused (:func:`_upstream_git`): it is no repository or not public, the
-            tag names no commit, or no scratch repository could be made.
-        _Unanswered: The network did not reach ``repo`` (:func:`_upstream_git`).
+        _NoUpstream: Every read failed; why the last one did is the reason.
+    """
+    for _read in range(TAG_ATTEMPTS - 1):
+        try:
+            return _read_tag(repo, tag)
+        except _NoUpstream as failed:
+            logger.info("tag %s of %s is read again in %.0f s: %s", tag, repo, TAG_PAUSE_S, failed)
+            time.sleep(TAG_PAUSE_S)
+    return _read_tag(repo, tag)
+
+
+def _read_tag(repo: str, tag: str) -> tuple[str, dict[str, str]] | None:
+    """One read of the tag ``tag`` of ``repo`` (:func:`_tag_tree`). The tag is fetched without its blobs into a
+    scratch repository of this read's own, as a git command stopped at its timeout leaves its locks behind; the
+    scratch repository is dropped, and one that cannot be dropped is left.
+
+    Raises:
+        _NoUpstream: A git command failed (:func:`_upstream_git`): ``repo`` did not answer, is no repository or not
+            public, or the tag names no commit; or no scratch repository could be made.
     """
     ref = f"refs/tags/{tag}"
     try:
@@ -405,23 +377,19 @@ def _upstream_git(cwd: Path, repo: str, *args: str) -> str:
     question to a terminal.
 
     Raises:
-        _NoUpstream: It could not run on this host, or failed with anything but the network's failure: what git
-            said is the reason.
-        _Unanswered: It took longer than :data:`TAG_TIMEOUT_S`, or failed saying it did not reach the repository
-            (:data:`_UNREACHED`).
+        _NoUpstream: It could not run on this host, took longer than :data:`TAG_TIMEOUT_S`, or failed: what git said
+            is the reason.
     """
     env = git_env(GIT_ALLOW_PROTOCOL=urllib.parse.urlsplit(repo).scheme, GIT_TERMINAL_PROMPT="0")
     argv, limit = git_argv(*args), TAG_TIMEOUT_S
     try:
         done = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=limit, check=False)
     except subprocess.TimeoutExpired as error:
-        raise _Unanswered(f"git {args[0]} of {repo} did not finish in {limit:.0f} s") from error
+        raise _NoUpstream(f"git {args[0]} of {repo} did not finish in {limit:.0f} s") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise _NoUpstream(f"git {args[0]} of {repo} did not run on this host: {error}") from error
     if done.returncode != 0:
         detail = " ".join(done.stderr.decode(errors=_LOSSY).split())
         failed = f"git {args[0]} of {repo} exited {done.returncode}: {detail}"
-        if _UNREACHED.search(detail):
-            raise _Unanswered(failed)
         raise _NoUpstream(f"{failed} (it does not exist or is not public)" if _LOGIN_ASKED in detail else failed)
     return done.stdout.decode(errors=_LOSSY)
