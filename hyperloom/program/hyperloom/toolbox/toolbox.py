@@ -429,10 +429,9 @@ class RealToolbox:
             await self._acceptance.prepare(self._acceptance.with_required_accuracy(request))
 
     async def set_policy(self, policy: QueuePolicy) -> None:
-        """The scheduler's quota and priority policy; takes effect for the next test that starts."""
+        """The scheduler's quota policy; takes effect for the next test that starts."""
 
         self._queue.set_policy(policy)
-        self._queue.reprioritise()
         self._pump()
 
     async def outcome(self, request_id: str) -> TestResult:

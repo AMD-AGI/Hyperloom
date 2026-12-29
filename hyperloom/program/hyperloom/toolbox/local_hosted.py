@@ -389,7 +389,7 @@ class LocalSession:
 class LocalOptions:
     """What :func:`build_local_toolbox` may be told besides the session, the blackboard, acceptance and the spec.
 
-    ``policy`` is the quota and priority policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
+    ``policy`` is the quota policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
     ``runner_envs`` add to the launch variables the runner template carries (for example ``INFERENCEX_REPO``) and win
     over the same name in the host's ``INFERENCEX_REPO``, which the template carries when set.
     ``archive`` is the result archive, a directory archive below ``session_dir`` when omitted. ``python`` is the interpreter the
