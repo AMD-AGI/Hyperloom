@@ -725,6 +725,7 @@ def _draft_tokens() -> int:
 
 def patch_scheduler(mod: Any) -> None:
     import ruppell
+    from ruppell.adapters import detail_rule
 
     S = getattr(mod, "Scheduler", None)
     if S is None or getattr(S, PATCHED_MARK, False):
@@ -778,6 +779,9 @@ def patch_scheduler(mod: Any) -> None:
         if _state["mode"] != ACTIVE or batch.forward_mode.is_prebuilt():
             return orig["run_batch"](self, batch, *args, **kwargs)
         _close_open()
+        if detail_rule.closed(_state):
+            _state["step"] += 1
+            return orig["run_batch"](self, batch, *args, **kwargs)
         fields = step_fields(batch, _state.setdefault("draft_tokens", _draft_tokens()))
         held = held_fields(self, batch)
         if not held and not _state.get("held_missing"):
@@ -895,8 +899,10 @@ def register() -> None:
     if os.environ.get("RUPPELL_SGLANG") != "1" or _state["patched"]:
         return
     _state["patched"] = True
+    from ruppell.adapters import torch_profiler
     from ruppell.adapters.vllm import collectives
 
+    torch_profiler.install(_state)
     if collectives.enabled():  # each collective call beside the kernels' scope, as for vLLM
         PATCHES.update(collectives.patches(collectives.SGLANG_TARGETS))
         collectives.patch_torch_distributed()

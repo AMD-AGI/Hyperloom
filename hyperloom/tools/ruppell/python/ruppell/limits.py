@@ -16,6 +16,7 @@ Collectives are named by kernel, one classifier for every output and check
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 # RCCL/NCCL, vLLM's and AITER's custom all-reduce, quick reduce, MSCCL (RCCL's
@@ -31,6 +32,7 @@ COLLECTIVE = re.compile(
 )
 
 
+@lru_cache(maxsize=None)  # asked of every kernel, and a run has a few hundred names
 def is_collective(kernel_name: str) -> bool:
     return bool(COLLECTIVE.search(kernel_name or ""))
 

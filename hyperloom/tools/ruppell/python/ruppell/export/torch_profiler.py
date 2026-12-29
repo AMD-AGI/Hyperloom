@@ -38,6 +38,7 @@ keeps apart modules of one class and still sums over layers.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from ruppell.classify import LAYER
-from ruppell.engine import HOW_NAMES, OP_ATEN, OP_SCOPE, Analysis, analyze_run, process_dirs
+from ruppell.engine import HOW_NAMES, OP_ATEN, OP_SCOPE, Analysis, Proc, analyze_run, process_dirs
 from ruppell.export import window
 from ruppell.export.chrome import COPIES_TID, _window
 from ruppell.limits import for_run, is_collective, markdown
@@ -148,10 +149,12 @@ class _Ranks:
     host windows, their annotations), not everything between ``steps``.
     ``t_zero``: the time every rank's file counts from (ranks on one node share
     the profiler's clock; a per-file zero shifts ranks against each other, and
-    TraceLens's collective report then reads the shift as skew)."""
+    TraceLens's collective report then reads the shift as skew).
+    ``launched``: of the aten ops, only those that launched a kernel. The others are half of a server's file."""
 
     only: Optional[List[int]] = None
     t_zero: Optional[int] = None
+    launched: bool = False
 
 
 class _Kept:
@@ -280,7 +283,7 @@ class _Call:
     def __init__(self, trace: _Trace, corr: int, members: List[int]):
         a, p, api, op_mode = trace.a, trace.a.proc, trace.a.proc.api, trace.op_mode
         ao, ac = trace.ao, trace.ac
-        j = int(np.searchsorted(ac, corr))
+        j = int(np.searchsorted(ac, np.uint64(corr)))  # a plain int converts the whole array, once a call
         rec = api[ao[j]] if j < len(ac) and ac[j] == corr else None
         replayed = bool(a.is_replayed[members[:1]].any()) if hasattr(a, "is_replayed") else False
         units = _replayed_units(trace, members) if replayed else [members]  # one op per eager call
@@ -657,7 +660,7 @@ def _scope_events(trace: _Trace, j: int, r) -> None:
         )
 
 
-def _op_events(trace: _Trace, kept: _Kept) -> None:
+def _op_events(trace: _Trace, kept: _Kept, launched: bool) -> None:
     """The CPU op tree around the launches written: its aten ops and its scopes, on their host threads. Where
     steps are exported alone, only the ops inside those steps' host windows."""
     o, cpu_lo, cpu_hi = trace.a.proc.ops, trace.cpu_lo, trace.cpu_hi
@@ -670,6 +673,8 @@ def _op_events(trace: _Trace, kept: _Kept) -> None:
         ends = np.array([y for _, y in cpu_iv], dtype=np.int64)
         k = np.searchsorted(starts, o["t0"].astype(np.int64), side="right") - 1
         om &= (k >= 0) & (o["t0"].astype(np.int64) <= ends[np.clip(k, 0, None)])
+    if launched:
+        om &= (o["kind"] == OP_SCOPE) | np.isin(np.arange(len(o)), list(trace.op_ids))
     for j in np.nonzero(om)[0].tolist():
         r = o[j]
         if int(r["kind"]) == OP_ATEN:
@@ -767,7 +772,7 @@ def _build(
     for j in kept.copies.tolist():
         _copy_event(trace, j)
     if trace.op_mode and trace.cpu_hi:
-        _op_events(trace, kept)
+        _op_events(trace, kept, ranks.launched)
     for dev, label in trace.names.items():
         trace.events.append({"ph": "M", "name": "process_name", "pid": dev, "args": {"name": label}})
     if trace.names:  # engine steps, as a PyTorch trace's user annotations are
@@ -798,6 +803,14 @@ def export(run_dir: str, out: str, process: int = 0, steps: Optional[Tuple[int, 
     with open(out, "w") as f:
         json.dump(trace, f)
     return trace["otherData"]["ruppell"]
+
+
+def export_steps(proc_dir: str, steps: List[int], out: str) -> None:
+    """The trace of the engine steps ``steps`` of the process whose records are in ``proc_dir``; gzipped where ``out``
+    ends in ``.gz``."""
+    trace = _build(Analysis(Proc(proc_dir)), proc_dir, None, "op", _Ranks(only=steps, launched=True))
+    with gzip.open(out, "wt", compresslevel=3) if out.endswith(".gz") else open(out, "w") as f:
+        f.write(json.dumps(trace))
 
 
 def pick_steps(a: Analysis, steps: Optional[Tuple[int, int]], kind: str, max_steps: int) -> List[int]:

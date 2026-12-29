@@ -613,9 +613,10 @@ def lower_device_rate_for_ranks(ranks: int, environ: Optional[Dict[str, str]] = 
     return DEVICE_RANKS_RATE_HZ if device_rate(DEVICE_RANKS_RATE_HZ) == 1 else None
 
 
-def flush(complete: bool = False) -> None:
+def flush(complete: bool = False) -> bool:
     """Write out everything recorded so far, for a process that may be killed
     before the profiler finalizes (a server's worker at shutdown).
+    Returns whether the record of every kernel launched so far is written.
 
     complete: the caller records nothing more (a worker shutting down). The
     device's work is waited for, and once the flush has returned the records
@@ -623,7 +624,9 @@ def flush(complete: bool = False) -> None:
     tell this process from one killed earlier, whose last seconds are lost
     without a trace. A process killed during the flush stays unmarked, and so
     does one whose flush failed (the tool says why on stderr, and meta.json
-    counts it): its records may not be whole."""
+    counts it) or waited a minute for a kernel's record that did not come
+    (nothing says so but the return value): its records may not be whole."""
+    ok = False
     if _require() == ACTIVE:
         if complete:
             torch = sys.modules.get("torch")
@@ -636,6 +639,7 @@ def flush(complete: bool = False) -> None:
             # own SIGTERM) lost it
             context(records_complete=True)
             _lib.tool().ruppell_flush()
+    return ok
 
 
 def context(**fields: Any) -> None:

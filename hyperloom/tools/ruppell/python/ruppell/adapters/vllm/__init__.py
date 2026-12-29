@@ -547,7 +547,11 @@ def _log_compiled() -> None:
 def _begin_step(scheduler_output: Any) -> None:
     """Open the step of one execute_model call."""
     import ruppell
+    from ruppell.adapters import detail_rule
 
+    if not _state["warmup"] and detail_rule.closed(_state):
+        _state["step"] += 1
+        return
     fields = step_fields(scheduler_output)
     if _state["warmup"]:
         # vLLM's startup warmup drives execute_model with made-up batches:
@@ -729,8 +733,9 @@ def register() -> None:
     if os.environ.get("RUPPELL_VLLM") != "1" or _state["patched"]:
         return
     _state["patched"] = True
-    from ruppell.adapters import tuning
+    from ruppell.adapters import torch_profiler, tuning
 
+    torch_profiler.install(_state)
     if tuning.enabled():  # RUPPELL_TUNING: run-time tuning pinned across processes and servers
         PATCHES.update(tuning.PATCHES)
     from ruppell.adapters.vllm import collectives

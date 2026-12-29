@@ -64,6 +64,8 @@ def not_active(adapter: str, problems: List[str]) -> str:
                 )
         except OSError as e:
             done += f"; the run directory could not be told ({e})"
+    if os.environ.get("RUPPELL_TORCH_PROFILER") == "1":  # the server's profile would be taken by nobody
+        raise SystemExit(f"[ruppell] the {adapter} adapter does not match this {adapter}: {'; '.join(problems)}")
     return done
 
 

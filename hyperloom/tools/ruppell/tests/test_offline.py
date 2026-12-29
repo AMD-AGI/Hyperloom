@@ -23,6 +23,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from ruppell.census import compute
@@ -596,7 +598,8 @@ def kernels_beside_their_step():
 def torch_form_names():
     """The PyTorch-profiler form says of each kernel its module, by class and the same for every layer, and of each
     eager kernel the recorded op around its launch, by one External id."""
-    from ruppell.export.torch_profiler import write_ranks
+    from ruppell.engine import Proc
+    from ruppell.export.torch_profiler import export_steps, write_ranks
     from ruppell.view import synth
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -607,6 +610,16 @@ def torch_form_names():
                 f.write(f'{7000 + layer}\tscope\tmodel.layers.{layer}.mlp\t{{"op": "MoEMLP"}}\n')
         path = write_ranks(run, os.path.join(tmp, "tl"))[0]
         evs = json.loads(Path(path).read_text())["traceEvents"]
+        served, proc = os.path.join(tmp, "served.json"), os.path.join(run, f"synth-{synth.PID}")
+        ops = Proc(proc).ops
+        i = np.flatnonzero(ops["kind"] == 1)[-1]  # an aten op of a step, and one inside it that launches nothing
+        bare = ops[i : i + 1].copy()
+        bare["t0"] += 1
+        bare["t1"], bare["depth"] = bare["t0"] + 1, bare["depth"] + 1
+        np.insert(ops, i + 1, bare).tofile(os.path.join(proc, "ops.bin"))
+        export_steps(proc, list(range(10)), served)
+        written = [e["args"] for e in json.loads(Path(served).read_text())["traceEvents"] if e.get("cat") == "cpu_op"]
+    assert written and all("External id" in a or "ruppell_captured" in a for a in written), "an op without a kernel"
     ks = [e for e in evs if e.get("cat") == "kernel"]
     modules = {}
     for k in ks:

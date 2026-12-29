@@ -38,6 +38,7 @@ that build or run torch code (`test_cpu_op_args_offline.py`, `test_hooks_compile
 | `test_view_db_offline.py` | the viewer's index folded into the run database: the bundle built by the database's workers, by the index's own workers, and analysed in turn (`RUPPELL_INDEX_DB=0`) is the same, byte for byte; the database the index built equals `ruppell db`'s |
 | `test_adapter_offline.py`, `test_sampling_offline.py`, `test_compiled_offline.py`, `test_tuning_offline.py` | the vLLM adapter against fake vLLM modules: plumbing, detail sampling, compiled-region scopes, the tuning pin |
 | `test_sglang_adapter_offline.py`, `test_sglang_sigterm_offline.py` | the SGLang adapter against fake SGLang modules, and its SIGTERM flush |
+| `test_torch_profiler_offline.py` | ruppell behind the server's own profile control: which steps vLLM's and SGLang's window records and exports |
 | `test_dlrm_adapter_offline.py`, `test_backward_offline.py` | the DLRMv4 training adapter, and backward attribution |
 | `test_inductor_offline.py`, `test_inductor_dynamo.py`, `test_hooks_compiled.py` | the Inductor adapter, its region wrappers under real Dynamo, and module hooks inside a `torch.compile` region |
 | `test_cpu_ops_default_offline.py`, `test_cpu_op_args_offline.py` | the CPU op tree's default, and its op arguments against the torch profiler's |

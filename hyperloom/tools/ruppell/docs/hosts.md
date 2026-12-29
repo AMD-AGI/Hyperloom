@@ -70,6 +70,15 @@ environment `run` gives a command with the one `env` describes, variable for var
   - **`ruppell run` declares them by itself** when an adapter's switch is in its environment. `env` does so
     only with `--plugins`: a host may have ruppell installed in the server's Python, or declare the plugins
     its own way. Declared twice, a plugin still registers once.
+- **`RUPPELL_TORCH_PROFILER=1`: the server's own profile control drives ruppell.** The adapters put a class of their own
+  in the place of `torch.profiler.profile`, which vLLM and SGLang make when their window opens.
+  - **What a host does:** what it does for a PyTorch profile: `--profiler-config.*` or `/start_profile`'s body, then the
+    trace files where the server was told to put them, one a rank. They are written before the server goes on.
+  - **What is recorded:** the start-up, then only the window's steps. A step that did not begin and end in the window is
+    left out: under SGLang, the one in whose launch a `start_step` window opens.
+  - **SGLang's `--enable-profile-cuda-graph` must be off:** it runs the PyTorch profiler over the captures.
+  - **An adapter that does not match the framework** ends the process with a line that says why, and leaves
+    `adapter_not_active-<host>-<pid>.json` in the run directory.
 - **The start-up hook** (`python/ruppell/_rocm_early`, first on `PYTHONPATH` on ROCm) chains to the next
   `sitecustomize` after its own place. A host's own hook may stand before or after it, and each runs once.
 - **Stop the server with SIGTERM.** The SGLang adapter flushes its records in
