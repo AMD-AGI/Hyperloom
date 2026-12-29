@@ -411,9 +411,7 @@ class HostedExecutor:
                 *_warnings_of(outcome.rounds),
                 *_card_warnings(facts.card_occupancy, facts.card_occupancy_reason),
                 *outcome.notes,
-            )
-            if failure is None
-            else (),
+            ),
             # A landed bundle's stamps are a sample whether the test succeeded or not.
             cold_start_seconds=boot_seconds(landed) if landed is not None else None,
             agentx_checkpoint=_ruling(request_id, call, landed),
@@ -542,15 +540,12 @@ def _one_line(text: str) -> str:
 def _unlike_bundle(result: TestResult, derived: Reverified, landed: Path) -> str | None:
     """The first field of ``result`` that the verified bundle does not support.
 
-    The warnings are checked on every path: a result that did not succeed records none, any other lists those of the
-    bundle's rounds, the one its signed card occupancy asks for and its runner's signed notes, whatever kind of test it
-    was.
+    The warnings are checked on every path: a result lists those of the bundle's rounds, the one its signed card
+    occupancy asks for and its runner's signed notes, whatever kind of test it was and however it ended.
     """
     difference = _unlike_values(result, derived, landed)
     if difference:
         return difference
-    if result.validity is not Validity.SUCCEEDED:
-        return first_warning_difference(result, ())
     occupancy = derived.manifest.runner.card_occupancy
     card = _card_warnings(occupancy.state, occupancy.reason) if occupancy else ()
     return first_warning_difference(result, (*_warnings_of(derived.rounds), *card, *derived.manifest.notes))
