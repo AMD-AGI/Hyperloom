@@ -49,6 +49,13 @@ with `hl_trace/` (the digest) beneath it.
   kernel from its own launch, a graph replay from the capture. vLLM records no
   capture, so a replayed kernel there gets a label only when every eager launch
   of that kernel name ran under one module and host op.
+- **What another profiler can add.** A trace in the PyTorch profiler's format
+  that another profiler wrote can name a kernel's module itself (`args.module`,
+  such as `MLP.RowParallelLinear`), a replayed kernel's too. A step's
+  `user_annotation` can say the step's time on the GPU (`args.gpu_us`) and,
+  in a trace that holds a sample of the steps, how long after it the GPU was
+  not recorded (`args.unrecorded_us`), which the digest leaves out; both in
+  microseconds.
 - **What it writes.** `trace_digest.json` (phases with their steps, tokens and
   batch sizes; the GPU timeline of busy, idle, exposed communication and
   exposed copies; coverage; warnings; GEMM shapes), `ops.csv` (each phase's op

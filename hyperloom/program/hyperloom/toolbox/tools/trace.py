@@ -141,7 +141,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
             "digest_md_path": str(files.markdown),
             "ops_csv_path": str(files.ops),
             "trace_digest_path": str(files.summary),
-            "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
+            "coverage": digest.coverage and {name: round(value, 4) for name, value in vars(digest.coverage).items()},
             "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
             **mix_fields(list(digest.wave), digest.mix, files.kernel_shares or out_dir / KERNEL_SHARES_FILE),
             **tracer_fields(trace_input),

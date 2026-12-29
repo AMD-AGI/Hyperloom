@@ -144,6 +144,7 @@ def gpu_event(raw: Any) -> GpuEvent | None:
         name,
         int(correlation) if correlation is not None else None,
         raw["cat"],
+        launcher=str(args.get("module") or ""),
         external=int(external) if external is not None else None,
     )
 

@@ -7,7 +7,8 @@ A launcher is the innermost ``nn.Module`` python frame (``nn.Module: RowParallel
 was launched and the module around it, without the instance numbers: in a layer of an ``Attention`` and an ``MLP``
 module, ``MLP.RowParallelLinear`` is the MLP's down projection and ``Attention.RowParallelLinear`` the attention's output
 projection, so a layer's four GEMMs, all ``kernel_gemm_0`` to the profiler, have four launchers. The host op is the
-``cpu_op`` the kernel's ``External id`` names, with the shapes and dtypes of its tensor inputs.
+``cpu_op`` the kernel's ``External id`` names, with the shapes and dtypes of its tensor inputs. A kernel that names its module
+itself (``args.module``, which the PyTorch profiler does not write) keeps it.
 
 **An eager kernel** has its launch call in the trace (a ``cuda_runtime`` event with the kernel's correlation id); the
 launcher is the module frames of the launching thread that span that call.
@@ -200,7 +201,9 @@ def _eager_labels(raw: list[Any], events: list[GpuEvent], calls: dict[int, dict[
     labelled = []
     for event in events:
         op, inputs = ops.get(event.external, ("", ())) if event.external is not None else ("", ())
-        labelled.append(replace(event, launcher=launcher.get(event.correlation, event.launcher), op=op, inputs=inputs))
+        labelled.append(
+            replace(event, launcher=event.launcher or launcher.get(event.correlation, ""), op=op, inputs=inputs)
+        )
     return labelled
 
 

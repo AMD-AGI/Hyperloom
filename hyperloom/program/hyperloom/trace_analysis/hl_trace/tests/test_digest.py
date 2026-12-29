@@ -14,6 +14,7 @@ import csv
 import gzip
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -70,3 +71,34 @@ def test_a_trace_without_step_annotations_is_one_window_and_the_digest_says_so(t
 
     assert list(digest.phases) == [WHOLE] and digest.mix.degraded_reason
     assert "no_step_annotations" in {warning.code for warning in digest.warnings}
+
+
+def module_naming_step(name: str, start: float, call: str, **said: float) -> list[dict[str, Any]]:
+    """A step of 100 us whose one kernel names its module, launched inside a frame of another name."""
+    host = {"ph": "X", "pid": 1, "tid": 1, "ts": start + 5.0, "dur": 1.0}
+    ids = {"correlation": int(start) + 1}
+    return [
+        {**host, "cat": "user_annotation", "name": name, "ts": start, "dur": 100.0, "args": {"gpu_us": 90.0, **said}},
+        {**host, "cat": "python_function", "name": f"nn.Module: model.layers.{int(start)}.mlp"},
+        {**host, "cat": "cuda_runtime", "name": call, "args": ids},
+        {**host, "cat": "kernel", "name": "gemm", "dur": 90.0, "args": {**ids, "stream": 7, "module": "MLP.Down"}},
+    ]
+
+
+def test_a_trace_that_names_modules_and_step_times_is_read_by_what_it_names(tmp_path: Path) -> None:
+    """A prefill step, 300 us of idle and two decode steps."""
+    trace = tmp_path / "rank0.json"
+    events = [
+        *module_naming_step("step[EXTEND bs=1 toks=16]", 0.0, "hipLaunchKernel"),
+        *module_naming_step("step[DECODE bs=1]", 400.0, "hipGraphLaunch [node 0]"),
+        *module_naming_step("step[DECODE bs=1]", 500.0, "hipGraphLaunch [node 0]"),
+    ]
+    trace.write_text(json.dumps({"traceEvents": events}))
+
+    digest = analyse(trace, workload=Workload(conc=1, isl=16, osl=1), card=None)
+
+    assert [row.module for name in (PREFILL, DECODE) for row in digest.phases[name].rows] == ["MLP.Down"] * 2
+    assert digest.coverage.graph_replayed == pytest.approx(2 / 3)
+    assert [w.code for w in digest.warnings] == ["low_with_shapes"], "no replay lacks a capture"
+    assert digest.mix.fractions[DECODE] == pytest.approx(0.5) and not digest.mix.degraded_reason
+    assert digest.timeline.span_ms == pytest.approx(0.59)

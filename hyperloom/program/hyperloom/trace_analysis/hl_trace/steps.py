@@ -16,6 +16,10 @@ A step is **prefill** when it runs only prompt tokens, **mixed** when it runs pr
 call was made, from that step's start to the next step's: a step's graph replay and its sampling kernels both fall in it,
 and a kernel launched before the first step or after the last one ended belongs to none. Every step of the trace is read;
 the profile's window already starts after the server's warm-up.
+
+A step's GPU span runs to the next step's first event, unless its annotation says how long it was on the GPU
+(``args.gpu_us``). In a trace that holds a sample of the steps, a step also says how long after it the GPU was not recorded
+(``args.unrecorded_us``); that time is not idle.
 """
 
 from __future__ import annotations
@@ -47,8 +51,9 @@ _UNKNOWN = -1
 
 @dataclass(frozen=True)
 class Step:
-    """One forward step: its span on the host, its phase, its batch size, its prompt tokens (0 when unknown) and whether it
-    is a speculative draft for the target step it precedes."""
+    """One forward step: its span on the host, its phase, its batch size, its prompt tokens (0 when unknown), whether it
+    is a speculative draft for the target step it precedes, its time on the GPU where the trace
+    says it, and how long after it the GPU was not recorded."""
 
     start: float
     end: float
@@ -56,6 +61,8 @@ class Step:
     batch_size: int
     tokens: int
     draft: bool = False
+    gpu_us: float | None = None
+    unrecorded_us: float = 0.0
 
 
 class _StepKind(NamedTuple):
@@ -119,7 +126,9 @@ def read_steps(raw: Iterable[Any]) -> list[Step]:
         kind = _classify(str(event.get("name", "")))
         if kind is None or not isinstance(start, (int, float)) or not isinstance(duration, (int, float)):
             continue
-        steps.append(Step(float(start), float(start) + float(duration), *kind))
+        args = event.get("args") or {}
+        named = {"gpu_us": args.get("gpu_us"), "unrecorded_us": args.get("unrecorded_us", 0.0)}
+        steps.append(Step(float(start), float(start) + float(duration), *kind, **named))
     steps.sort(key=lambda s: (s.start, -s.end))
     flat: list[Step] = []
     for step in steps:
@@ -178,7 +187,8 @@ def step_windows(events: Iterable[GpuEvent], steps: list[Step], launch_ts: Mappi
     for at, index in enumerate(ordered):
         low, high = reach[index]
         end = reach[ordered[at + 1]][0] if at + 1 < len(ordered) else high
-        spans[steps[index].phase] += max(end, low) - low
+        own = steps[index].gpu_us
+        spans[steps[index].phase] += max(end, low) - low if own is None else own
     targets = [s for s in steps if not s.draft]
     return StepWindows(
         events=by_phase,

@@ -155,8 +155,8 @@ class TraceDigest:
     trace: Path
     capture: Path | None
     phases: Mapping[str, Phase]
-    timeline: Timeline
-    coverage: Coverage
+    timeline: Timeline | None
+    coverage: Coverage | None
     warnings: tuple[HealthWarning, ...]
     gemm_shapes: tuple[Mapping[str, Any], ...]
     wave: tuple[PhaseWindow, ...]
@@ -273,15 +273,16 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
                 kernel_ms=math.fsum(e.duration for e in kept) / _US_PER_MS,
                 rows=op_rows(kept, card),
             )
-    coverage = _coverage(events, stepped if steps else [], launches)
+    sampled = any(step.unrecorded_us for step in steps)  # more of one phase than of another, and these add up all
+    coverage = None if sampled else _coverage(events, stepped if steps else [], launches)
     wave = tuple(phase_window(phase, windows, lambda: events) for phase in WAVE_PHASES) if steps else ()
     return TraceDigest(
         trace=trace,
         capture=folder,
         phases=phases,
-        timeline=timeline(split_in_order(stepped).kept),
+        timeline=None if sampled else timeline(split_in_order(stepped).kept),
         coverage=coverage,
-        warnings=_warnings(coverage, steps, captured=folder is not None),
+        warnings=_warnings(coverage, steps, captured=folder is not None or not launched.notes),
         gemm_shapes=_gemm_shapes(row for phase in phases.values() for row in phase.rows),
         wave=wave,
         mix=graded_mix(wave, workload) if wave else GradedMix({}, (), "the trace annotates no serving step", ""),
@@ -290,11 +291,11 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
 
 
 def graph_launches(raw: Iterable[Any]) -> set[int]:
-    """The correlation ids of a trace's graph launches."""
+    """The correlation ids of a trace's graph launches; one a kernel names the kernel's node (``hipGraphLaunch [node 3]``)."""
     return {
         e["args"]["correlation"]
         for e in raw
-        if isinstance(e, dict) and e.get("name") == GRAPH_LAUNCH and isinstance(e.get("args"), dict)
+        if isinstance(e, dict) and str(e.get("name")).startswith(GRAPH_LAUNCH) and isinstance(e.get("args"), dict)
     }
 
 
@@ -311,7 +312,7 @@ def _coverage(events: list[GpuEvent], stepped: list[GpuEvent], launches: set[int
     )
 
 
-def _warnings(coverage: Coverage, steps: list[Step], *, captured: bool) -> tuple[HealthWarning, ...]:
+def _warnings(coverage: Coverage | None, steps: list[Step], *, captured: bool) -> tuple[HealthWarning, ...]:
     found = []
     stepped = bool(steps)
     if any(step.draft for step in steps):
@@ -328,6 +329,8 @@ def _warnings(coverage: Coverage, steps: list[Step], *, captured: bool) -> tuple
                 "no_step_annotations", "the trace annotates no serving step: one window, no prefill/decode split"
             )
         )
+    if coverage is None:
+        return tuple(found)
     if coverage.graph_replayed and not captured:
         found.append(
             HealthWarning(
@@ -369,8 +372,8 @@ def _summary(digest: TraceDigest) -> dict[str, Any]:
     return {
         "trace": str(digest.trace),
         "capture_folder": str(digest.capture or ""),
-        "timeline": {**asdict(line), "idle_ms": line.idle_ms},
-        "coverage": asdict(digest.coverage),
+        "timeline": line and {**asdict(line), "idle_ms": line.idle_ms},
+        "coverage": digest.coverage and asdict(digest.coverage),
         "warnings": [asdict(warning) for warning in digest.warnings],
         "phases": {
             name: {
@@ -389,7 +392,7 @@ def _summary(digest: TraceDigest) -> dict[str, Any]:
 
 def _markdown(digest: TraceDigest) -> str:
     line = digest.timeline
-    span = line.span_ms or 1.0
+    span = (line and line.span_ms) or 1.0
     lines = [
         "# Trace digest",
         "",
@@ -399,7 +402,9 @@ def _markdown(digest: TraceDigest) -> str:
         "",
         f"- GPU span {line.span_ms:.1f} ms: busy {line.busy_ms / span:.1%}, idle {line.idle_ms / span:.1%}, "
         f"compute {line.compute_ms / span:.1%}, exposed communication {line.exposed_comm_ms / span:.1%}, "
-        f"exposed memcpy {line.exposed_memcpy_ms / span:.1%}",
+        f"exposed memcpy {line.exposed_memcpy_ms / span:.1%}"
+        if line
+        else "- The trace holds a sample of the steps, so its timeline and its coverage are not given",
         *(
             f"- {name} {phase.steps} steps, {phase.step_gpu_ms:.2f} ms GPU per step"
             for name, phase in digest.phases.items()
