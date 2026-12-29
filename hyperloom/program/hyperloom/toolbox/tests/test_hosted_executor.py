@@ -30,11 +30,14 @@ from hyperloom.launch.server_pins import ServerPins, write_server_pins
 from hyperloom.measure import sandboxes
 from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import CheckpointPlan, read_ruling
+from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE
 from hyperloom.measure.hosted import HostedMeasurementBackend
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
+from hyperloom.measure.hosted_logs import PREFIX as SAVED_LOG_PREFIX
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.socket import TestCall, TestOutcome
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
+from hyperloom.measure.tests.fake_runner import REPORT_PATH
 from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml, rigs
 from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, CreateOptions, SandboxGone, SandboxQuotaExceeded
 from hyperloom.contracts.blackboard.records import TestRecord
@@ -279,6 +282,54 @@ async def test_an_infrastructure_failure_retries_in_a_new_sandbox(tmp_path: Path
     assert first.sandbox.sandbox_id != second.sandbox.sandbox_id
     assert second.sandbox.same_node, "one node: the node to avoid carried the retry and says so"
     assert result.output_dir == f"tests/{request_id}/attempt-2"
+
+
+def _report_copied_short_from_the_first_sandbox(r: Rig) -> list[str]:
+    """Make the first sandbox ``r`` creates copy its result's report out three bytes short, every time it is copied, as
+    a copy that ends early without an error does; the ids of the sandboxes created, in order."""
+    created: list[str] = []
+    real_create = r.provider.create
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        sandbox = real_create(*args, **kwargs)
+        created.append(sandbox.sandbox_id)
+        if len(created) > 1:
+            return sandbox
+        original = sandbox.copy_out
+
+        def copy_out(path: str, dest: Path) -> int:
+            received = original(path, dest)
+            if path.endswith(REPORT_PATH) and not any(part.startswith(SAVED_LOG_PREFIX) for part in dest.parts):
+                received -= 3
+                dest.write_bytes(dest.read_bytes()[:received])
+            return received
+
+        sandbox.copy_out = copy_out
+        return sandbox
+
+    r.provider.create = create  # type: ignore[method-assign]
+    return created
+
+
+async def test_a_result_file_copied_out_at_another_size_than_listed_is_retried_in_a_new_sandbox_never_refused(
+    tmp_path: Path, rig
+) -> None:
+    """The download failed, not the result: the attempt is an infrastructure failure, and the candidate is measured
+    again instead of being refused for a size the signed manifest does not list."""
+    r = rig()
+    created = _report_copied_short_from_the_first_sandbox(r)
+    tb, scripted = _toolbox(tmp_path, r, OK)
+    request_id, result = await _run(tb)
+    assert result.validity is Validity.SUCCEEDED and scripted.calls == 2
+    first, second = result.attempts
+    assert first.failure_class is FailureClass.INFRA and second.failure_class is None
+    assert (first.failure_reason or "").startswith(f"{RESULT_DOWNLOAD_INCOMPLETE}: {REPORT_PATH}: ")
+    assert "bytes received, the manifest lists" in (first.failure_reason or "")
+    assert _journal_attempts(r, request_id) == {1: created[0], 2: created[1]}, "the retry ran in a new sandbox"
+    ended = {rec.attempt: rec for rec in r.backend.journal.records() if rec.state == STATE_FINISHED}
+    assert ended[1].extra["verdict"] == RESULT_DOWNLOAD_INCOMPLETE and "verified" not in ended[1].extra
+    assert "reject" not in ended[1].extra, "verification never ran on the incomplete download"
+    assert result.output_dir == f"tests/{request_id}/attempt-2" and result.manifest_sha256
 
 
 class _RefusingProvider:

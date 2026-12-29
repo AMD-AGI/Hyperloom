@@ -745,11 +745,11 @@ class HostedMeasurementBackend:
     def _keep_alive_for_download(self, attempt: _Attempt) -> None:
         """Give the sandbox the time the download may take before the files are copied out of it.
 
-        A test that ended near its timeout leaves its sandbox only part of the slack, and re-copies of a cut file
-        (:func:`~hyperloom.measure.hosted_copy.copy_listed`) may take up to their budget. The lifetime is restarted to
-        that budget plus the slack, and never shortened: no less than what the sandbox could still have left (counted
-        from this attempt's start, which came after the sandbox's creation). Best effort: a refused extension is logged
-        and the download goes on in the lifetime the sandbox has.
+        A test that ended near its timeout leaves its sandbox only part of the slack. The lifetime is restarted to the
+        download's budget (:data:`~hyperloom.measure.hosted_copy.DOWNLOAD_BUDGET_SEC`) plus the slack, and never
+        shortened: no less than what the sandbox could still have left (counted from this attempt's start, which came
+        after the sandbox's creation). Best effort: a refused extension is logged and the download goes on in the
+        lifetime the sandbox has.
         """
         left = attempt.started_unix + attempt.call.timeout_sec + self._config.timeout_slack_sec - self._clock()
         lifetime = int(max(DOWNLOAD_BUDGET_SEC + self._config.timeout_slack_sec, left))

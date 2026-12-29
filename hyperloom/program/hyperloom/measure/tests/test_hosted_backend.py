@@ -54,14 +54,6 @@ def rig(tmp_path: Path):
     yield from rigs(tmp_path)
 
 
-@pytest.fixture(autouse=True)
-def waits(monkeypatch) -> list[float]:
-    """The re-copy backoff waits, recorded instead of slept."""
-    slept: list[float] = []
-    monkeypatch.setattr(hosted_copy, "_sleep", slept.append)
-    return slept
-
-
 @pytest.fixture
 def r(rig) -> Rig:
     """The rig with its defaults, for the cases that need nothing else."""
@@ -288,34 +280,14 @@ def _report_copies(copied: list[tuple[str, int]]) -> list[int]:
     return [received for path, received in copied if path.endswith(REPORT_PATH)]
 
 
-def test_a_file_whose_copy_comes_back_short_is_copied_again_and_the_result_lands(tmp_path, caplog, r, waits) -> None:
+def test_a_file_whose_copy_comes_back_short_is_an_incomplete_download_with_its_logs_kept(tmp_path, r) -> None:
     copied = _copying(r, short_copies=1)
-    with caplog.at_level(logging.WARNING, logger="hyperloom.measure.hosted_copy"):
-        call, outcome = _run(r, tmp_path, fake_throughput=4321.5)
-    assert outcome.returncode == 0, outcome.stderr
-    short, whole = _report_copies(copied)
-    assert short == whole - 3
-    assert json.loads((call.output_dir / REPORT_PATH).read_text())["fixed"]["output_throughput"] == 4321.5
-    said = [x.getMessage() for x in caplog.records if REPORT_PATH in x.getMessage()]
-    assert len(said) == 1 and said[0].startswith(
-        f"{REPORT_PATH}: copy 1 received {short} bytes, the manifest lists {whole}"
-    )
-    assert said[0].endswith("(it came back short); copying it again in 2 s")
-    assert waits == [hosted_copy.BACKOFF_FIRST_SEC]
-    assert r.backend.journal.latest("req-1").extra["verified"] is True
-
-
-def test_a_file_whose_every_copy_comes_back_short_is_an_incomplete_download_with_its_logs_kept(tmp_path, r) -> None:
-    copies = hosted_copy.RECOPIES + 1
-    copied = _copying(r, short_copies=copies)
     call, outcome = _run(r, tmp_path)
     assert outcome.returncode == HOSTED_INFRA_FAILURE_RC, outcome.stderr
     assert (outcome.failure_class.value, outcome.failure_reason) == ("infra", RESULT_DOWNLOAD_INCOMPLETE)
-    received = _report_copies(copied)
-    assert len(received) == copies and len(set(received)) == 1, "the first copy and every re-copy, then it gives up"
-    detail = f"{REPORT_PATH}: {received[0]} bytes received, the manifest lists {received[0] + 3} ({copies} copies in"
-    assert outcome.stderr.startswith(f"{RESULT_DOWNLOAD_INCOMPLETE}: {detail}"), outcome.stderr
-    assert outcome.stderr.endswith("the last: it came back short)"), outcome.stderr
+    (received,) = _report_copies(copied)
+    detail = f"{REPORT_PATH}: {received} bytes received, the manifest lists {received + 3}"
+    assert outcome.stderr == f"{RESULT_DOWNLOAD_INCOMPLETE}: {detail}"
     assert outcome.sandbox.node_name is None, "no node is named, so none is held to blame"
     record = r.backend.journal.latest("req-1")
     assert record.extra["verdict"] == RESULT_DOWNLOAD_INCOMPLETE and outcome.stderr.endswith(record.extra["detail"])
