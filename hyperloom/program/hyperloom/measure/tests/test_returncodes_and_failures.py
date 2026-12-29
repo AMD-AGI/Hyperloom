@@ -601,7 +601,8 @@ def test_a_client_that_failed_beside_a_stop_profile_its_server_never_answered_is
     """The server answered nothing for the control request's ten minutes, so the replay's failure is not the candidate's."""
     verdict = _client_failed_beside_an_unanswered_stop(*logs)
 
-    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, f"profiler_hung: {_UNANSWERED_STOP}")
+    assert verdict.failure_class is FailureClass.INFRA
+    assert verdict.failure_reason == f"profiler_stop_timed_out: {_UNANSWERED_STOP}"
     assert not decides_test(verdict)
 
 

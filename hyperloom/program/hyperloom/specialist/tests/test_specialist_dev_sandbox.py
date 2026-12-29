@@ -477,6 +477,29 @@ async def test_a_lease_is_refused_while_tests_wait_for_cards(rig, limits):
     assert rig.toolbox.leased == []
 
 
+def _behind_a_profile(rig, tests: int) -> None:
+    """``tests`` tests are queued behind a test that runs alone: a card is free for each of them."""
+    rig.toolbox.queued = tests
+    rig.toolbox.state = QueueState(running_by_branch={"integration": 1}, queued_behind_alone=tests)
+
+
+async def test_a_lease_is_granted_while_the_queued_tests_wait_for_a_profile_and_not_for_cards(rig):
+    server = rig.build().server
+    _behind_a_profile(rig, 2)
+    await server.call("dev_sandbox_lease")
+    assert len(rig.toolbox.leased) == 1
+
+
+async def test_a_short_lease_is_not_ended_for_tests_that_wait_for_a_profile_and_not_for_its_cards(rig):
+    built = rig.build()
+    await built.server.call("dev_sandbox_lease")
+    _behind_a_profile(rig, 2)
+    await built.leases.sweep()
+    rig.clock.now += LIMITS.queued_s
+    await built.leases.sweep()
+    assert rig.toolbox.released == []
+
+
 async def test_shared_waiter_gets_one_offer_after_integration_without_polling_the_tool(rig):
     built = rig.build(limits=replace(SHARED, poll_s=0.01))
     rig.toolbox.state = QueueState(running_by_branch={"integration": 1})

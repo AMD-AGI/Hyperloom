@@ -86,6 +86,9 @@ TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
+#: The toolbox withdrew the PROFILE test, as it does at the test's turn when it could not end before exploration does:
+#: the head stays without a profile, and nothing is known of the backend.
+PROFILE_WITHDRAWN = "integration head not profiled: its profile was withdrawn"
 #: The framework's analysed profile leaves no op shares (a HAL statistics table ranks dispatches only): nothing the
 #: scheduler steers by, so it profiles no head of its own and only specialists' requests profile the server.
 PROFILE_NOT_SCHEDULED = "integration head not profiled: the framework's profile leaves no op shares"
@@ -271,7 +274,7 @@ class IntegrationProfiler:
         if self._task is not None:
             self._waiting = (head, moved_from)
         else:
-            self._task = asyncio.ensure_future(self._profile(head, moved_from))
+            self._task = asyncio.ensure_future(self._profile_of_head(head, moved_from))
 
     async def profile_root(self, root: str, baseline: Awaitable[object] | None = None) -> ProfileOutcome:
         """Profile ``root`` and wait for its analysis, for PRELUDE; a backend that cannot profile is not asked again in
@@ -316,6 +319,16 @@ class IntegrationProfiler:
         await asyncio.wait([task])
         if not task.cancelled():
             task.result()
+
+    async def _profile_of_head(self, head: str, moved_from: str) -> ProfileOutcome:
+        """The profile of ``head``, which a merge moved off ``moved_from``; one the toolbox withdrew leaves the head
+        unprofiled and is no error of the session."""
+
+        try:
+            return await self._profile(head, moved_from)
+        except TestWithdrawn as withdrawn:
+            taken_back = {"commit": head, "request_id": withdrawn.request_id, "withdrawn": withdrawn.reason}
+            return ProfileOutcome(PROFILE_WITHDRAWN, taken_back)
 
     async def _profile(self, head: str, moved_from: str, baseline: Awaitable[object] | None = None) -> ProfileOutcome:
         before = self._shares or await self._records.op_shares(moved_from)
@@ -556,6 +569,7 @@ __all__ = [
     "PROFILE_NOT_ANALYSED",
     "PROFILE_EXISTS",
     "PROFILE_UNAVAILABLE",
+    "PROFILE_WITHDRAWN",
     "TRACE_UNUSABLE",
     "UNUSABLE_TRACE_CLASSES",
     "EventKind",

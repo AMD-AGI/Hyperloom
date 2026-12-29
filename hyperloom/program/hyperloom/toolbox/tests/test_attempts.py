@@ -31,6 +31,7 @@ from hyperloom.measure.failures import (
     OUTPUT_TOO_LARGE,
     PROFILER_DIED,
     PROFILER_HUNG,
+    PROFILER_STOP_TIMED_OUT,
     PROFILE_REFUSED,
     PROFILER_SNAPSHOT_FAILED,
     RESULT_DOWNLOAD_INCOMPLETE,
@@ -712,6 +713,20 @@ async def test_a_profile_whose_server_stalled_inside_its_window_is_not_retried_a
     assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
     assert result.failure_reason == f"{PROFILER_HUNG}: {_TRACER_HANG}"
     assert reported == [], "the image's profiler, not the node, hung the server"
+
+
+async def test_a_profile_whose_client_failed_under_a_stop_that_timed_out_is_retried_once_then_ends_unmeasured() -> None:
+    """A host short of memory keeps the server busy with its trace for longer than the replay bears, and the next
+    sandbox may not meet it: one retry on another node, as such a profile was run again while it read as unclear."""
+    stop = StepFailure(FailedStep.CLIENT_FAILED, profile_stall="/stop_profile: timed out")
+
+    result, executor, reported = await _profile("", stop)
+
+    assert len(executor.jobs) == 2, "retried once, and only once"
+    assert "n1" in executor.jobs[1].avoid_nodes, "the retry goes to a node other than the first"
+    assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
+    assert result.failure_reason == f"{PROFILER_STOP_TIMED_OUT}: /stop_profile: timed out"
+    assert reported == [], "the profiler, not the node, kept the server busy"
 
 
 async def test_a_profile_whose_server_refused_to_start_profiling_is_not_retried_and_names_the_refusal() -> None:

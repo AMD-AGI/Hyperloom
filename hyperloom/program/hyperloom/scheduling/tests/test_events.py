@@ -41,6 +41,7 @@ from hyperloom.scheduling.events import (
     PROFILE_EXISTS,
     PROFILE_NOT_SCHEDULED,
     PROFILE_UNAVAILABLE,
+    PROFILE_WITHDRAWN,
     PROFILED,
     PROFILE_NOT_ANALYSED,
     TRACE_UNUSABLE,
@@ -779,6 +780,34 @@ async def test_a_profile_that_failed_unexpectedly_raises_once_from_stop(log: Pat
 
     with pytest.raises(RequestRejected, match="backend gone"):
         await events.stop_profiling()
+    await events.stop_profiling()
+
+
+async def test_a_head_s_profile_the_toolbox_withdrew_leaves_the_head_unprofiled_and_profiling_on(log: Path) -> None:
+    """The toolbox withdraws a profile at its turn when it could not end before exploration does: that is no error of
+    the session, and says nothing of the backend."""
+    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
+    toolbox = _AnalysingToolbox(shares, autorun=False)
+    events = _events(_Health(), log, toolbox, shares)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+    await _until(lambda: toolbox.requests)
+    [request_id] = toolbox.requests
+
+    await toolbox.cancel(request_id)
+    await _until(lambda: not events.profiling)
+    await events.detect()
+
+    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
+    assert profile["reason"] == PROFILE_WITHDRAWN
+    assert profile["detail"] == {
+        "commit": "c-merged",
+        "request_id": request_id,
+        "withdrawn": toolbox.withdrawn[request_id],
+    }
+    events.note_merges((_moved_onto("c-next"),))
+    await events.detect()
+    assert events.profiling, "the next head a merge moves is profiled"
     await events.stop_profiling()
 
 

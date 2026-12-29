@@ -73,6 +73,11 @@ _STOP_PROFILE = "/stop_profile"
 #: What the error of a control request says when its wait ran out with no answer: the server took the connection and
 #: stayed silent, or did not take it in that time.
 _TIMED_OUT = "timed out"
+#: How long the suite waits for the answer to a control request, as its ``profile.inject`` sets it.
+_STOP_WAIT_SECONDS = 600.0
+#: How long after that wait a round may mark ``finished`` for a client that failed within it: its next look at the
+#: client, on a host slow enough to have left the request unanswered.
+_STOP_MARGIN_SECONDS = 60.0
 _MIB = 1 << 20
 #: How much of the end of a server log is read for its last line.
 _LOG_END_BYTES = 64 * 1024
@@ -312,26 +317,30 @@ def _stop_timed_out_under_the_client(layout: RunLayout) -> str | None:
     """The ``/stop_profile`` that timed out while the client of the round was still running, as the capture states it;
     ``None`` when the round's files show none.
 
-    It is the rule for a client that failed for a hung profiler: a round whose client failed
-    (``FailedStep.CLIENT_FAILED``) after such a request is :data:`~hyperloom.measure.failures.PROFILER_HUNG`, its
-    server taken to have hung as one that stalled with the window open does, long enough to fail the replay, unless the
-    logs name a failure a candidate is known to cause. The reason quotes the request: the server log went on after the
-    silence, and its last line names nothing.
+    It is the rule for :data:`~hyperloom.measure.failures.PROFILER_STOP_TIMED_OUT`: a round whose client failed
+    (``FailedStep.CLIENT_FAILED``) while such a request went unanswered failed for a server busy with its trace for
+    longer than the replay bears, unless the logs name a failure a candidate is known to cause. The reason quotes the
+    request: the server log went on after the silence, and its last line names nothing.
 
     An AgentX window that ran its whole duration closes, and sends the request, under the running client; one still open
-    when ``finished`` is marked (the replay ended, or the client exited) closes then, after it. So ``profile_close``
-    before ``finished`` shows that the client was still running when the request was sent. It does not show why the
-    client failed afterwards: the round looks at the client again only once the request has returned. Sent after
-    ``finished``, the request says nothing of what failed the client: a server the candidate hung or killed leaves it
-    unanswered too. A request that timed out had no answer for its whole wait, ten minutes; one the server refused or
-    dropped returned at once, from a server that was gone rather than busy.
+    when ``finished`` is marked closes then, after it. So ``profile_close`` before ``finished`` shows that the client
+    was still running when the request was sent. Sent after ``finished``, the request says nothing of what failed the
+    client: a server the candidate hung or killed leaves it unanswered too. A request that timed out had no answer for
+    its whole wait, ten minutes; one the server refused or dropped returned at once, from a server that was gone rather
+    than busy.
+
+    ``finished`` is the instant the replay's last request returned, or else the round's first look at a client that has
+    exited, and the round does not look while the request waits. A client that failed within the wait is therefore
+    marked as the request returns, :data:`_STOP_WAIT_SECONDS` after the close and no more than
+    :data:`_STOP_MARGIN_SECONDS` later. One marked later than that failed after the server answered again, of a cause
+    the window does not state, and is left to the logs.
     """
     unanswered = _unanswered_stop(layout)
     if unanswered is None or _TIMED_OUT not in unanswered:
         return None
     instants = _mono_marks(layout)
     closed, finished = instants.get(_PROFILE_CLOSE), instants.get(_CLIENT_FINISHED)
-    if closed is None or finished is None or closed >= finished:
+    if closed is None or finished is None or not 0 < finished - closed <= _STOP_WAIT_SECONDS + _STOP_MARGIN_SECONDS:
         return None
     return log_causes.one_line(unanswered)
 
@@ -353,10 +362,10 @@ def _stop_answered(layout: RunLayout) -> bool:
 
 
 def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
-    """``None`` unless the round in ``run_dir``, which failed at ``step``, failed for a server its profiler hung; then the
-    line that states it, ``""`` when there is none: the last line of the server log of a round ended ``server_stalled``
-    while its profile window was open (:func:`stalled_in_profile_window`), and for a round whose client failed the
-    request :func:`_stop_timed_out_under_the_client` finds."""
+    """``None`` unless the profile window of the round in ``run_dir``, which failed at ``step``, says what failed it;
+    then the line that states it, ``""`` when there is none: the last line of the server log of a round ended
+    ``server_stalled`` while its profile window was open (:func:`stalled_in_profile_window`), and for a round whose
+    client failed the request :func:`_stop_timed_out_under_the_client` finds."""
     if step is FailedStep.CLIENT_FAILED:
         return _stop_timed_out_under_the_client(RunLayout(run_dir))
     if step is not FailedStep.SERVER_STALLED or not stalled_in_profile_window(run_dir):

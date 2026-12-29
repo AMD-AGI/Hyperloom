@@ -23,6 +23,7 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BuildNotice
 from hyperloom.contracts.blackboard.vocab import BuildOutcome
 from hyperloom.contracts.toolbox import (
@@ -364,9 +365,10 @@ def _b1_ends_in(box: FakeToolbox, minutes: float) -> QueuePolicy:
     return QueuePolicy(per_branch_k=8, global_concurrency=8, branch_deadline={"b1": box.now + minutes * MINUTE})
 
 
-async def _profile_and_seven_tests(box: FakeToolbox) -> tuple[str, list[str]]:
-    """Submit a profile of b1, whose turn comes at once, and seven tests of b1 behind it; their ids."""
-    profile = await box.submit_test(_request(**_PROFILE, server_args="--next"))
+async def _profile_and_seven_tests(box: FakeToolbox, profiled: str = "b1") -> tuple[str, list[str]]:
+    """Submit a profile of the branch ``profiled``, whose turn comes at once, and seven tests of b1 behind it; their
+    ids."""
+    profile = await box.submit_test(_request(profiled, **_PROFILE, server_args="--next"))
     return profile, [await box.submit_test(_request(server_args=f"--behind {index}")) for index in range(7)]
 
 
@@ -446,6 +448,66 @@ async def test_a_hold_is_given_up_once_a_running_test_has_outrun_every_test_of_i
 
     withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
     assert withdrawn.endswith("(expected to end in 1200 s)")
+
+
+async def test_a_profile_of_a_branch_without_a_deadline_is_held_to_the_latest_deadline_of_any_branch() -> None:
+    """The integration branch has no deadline, and its profile keeps the tests of every branch from starting. Begun as
+    the running test ends, in 20 min, it would end 10 min after b1's exploration does: it is withdrawn at its turn."""
+    box, blackboard = await _eight_slots(20)
+    await box.submit_test(_request(server_args="--running"))
+    await box.set_policy(_b1_ends_in(box, 30))
+    profile, _ = await _profile_and_seven_tests(box, INTEGRATION_BRANCH)
+
+    withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
+
+    assert withdrawn.endswith("(expected to end in 1200 s)")
+
+
+async def test_a_test_that_failed_does_not_say_how_long_the_running_tests_take() -> None:
+    """One test stalled and ended after 90 min as the candidate's failure; the tests that succeeded took 20 min. A
+    profile 100 min before its deadline holds the queue behind a test that has just started, and runs."""
+    box, blackboard = await _eight_slots(20)
+    box.script(lambda request: "--stalled" in request.delta.config.server_args, [Fate.CANDIDATE])
+    await _finished(box, 90, server_args="--stalled")
+    await _finished(box, 20)
+    box.executor.gate.clear()
+    await box.submit_test(_request(server_args="--running"))
+    await box.set_policy(_b1_ends_in(box, 100))
+    profile = await box.submit_test(_request(**_PROFILE, server_args="--next"))
+
+    state = await box.queue_state()
+    assert (state.running_by_branch, state.queued_by_branch) == ({"b1": 1}, {"b1": 1}), "held, not withdrawn"
+    await box.drain()
+    assert box.results[profile].validity is Validity.SUCCEEDED and box.withdrawn == {}
+
+
+async def test_a_test_that_has_ended_and_whose_result_is_being_written_is_expected_to_take_no_more_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue is looked at while the running test's result is written: the test still holds its slot, and the
+    profile behind it, 41 min before its deadline, starts as soon as it leaves."""
+    box, blackboard = await _eight_slots(20)
+    write, writing, written = blackboard.write_result, asyncio.Event(), asyncio.Event()
+
+    async def held_write(result: object) -> None:
+        writing.set()
+        await written.wait()
+        await write(result)
+
+    await box.submit_test(_request(server_args="--running"))
+    policy = _b1_ends_in(box, 41)
+    await box.set_policy(policy)
+    profile = await box.submit_test(_request(**_PROFILE, server_args="--next"))
+    monkeypatch.setattr(blackboard, "write_result", held_write)
+    box.executor.gate.set()
+    await asyncio.wait_for(writing.wait(), 5)
+
+    await box.set_policy(policy)
+
+    assert (await box.queue_state()).queued_by_branch == {"b1": 1}, "the profile is still held, not withdrawn"
+    written.set()
+    await box.drain()
+    assert box.results[profile].validity is Validity.SUCCEEDED and box.withdrawn == {}
 
 
 async def test_a_profile_that_ends_by_its_deadline_after_the_running_tests_holds_the_queue_and_runs() -> None:

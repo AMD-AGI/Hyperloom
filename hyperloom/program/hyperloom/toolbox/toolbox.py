@@ -264,7 +264,8 @@ class RealToolbox:
             self._queue.check_branch_listed(request)
             self._queue.check_backpressure(request)
             needs = self._builds.plan(request, prepared.environment)
-            self._check_deadline(request, needs, self._clock())
+            deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
+            self._check_deadline(request, needs, self._clock(), deadline)
             if request.purpose is Purpose.BASELINE:
                 await self._record_measured_on()
             priority = self._queue.policy.priority_of(request)
@@ -304,10 +305,11 @@ class RealToolbox:
             return None
         return branch_end - median_test_seconds(self._log.entries(), request.kind)
 
-    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...], start: float) -> None:
-        """Refuse ``request`` when its builds ``needs`` and one run of its kind, begun at ``start``, would end past its
-        branch's deadline."""
-        deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
+    def _check_deadline(
+        self, request: TestRequest, needs: tuple[BuildNeed, ...], start: float, deadline: float
+    ) -> None:
+        """Refuse ``request`` when its builds ``needs`` and one run of its kind, begun at ``start``, would end past
+        ``deadline``; 0 is no deadline."""
         if deadline:
             test_seconds = median_test_seconds(self._log.entries(), request.kind)
             self._builds.check_deadline(needs, deadline, test_seconds, start)
@@ -722,8 +724,8 @@ class RealToolbox:
 
     def _pump(self) -> None:
         """Start every test the queue hands out. The queue stays held for a test that waits at its turn for the running
-        tests to end only while one run of it, begun at their expected end (:meth:`_running_seconds_left`), ends by its
-        branch's deadline: one that would not is withdrawn now, so the tests behind it start beside the running ones.
+        tests to end only while one run of it, begun at their expected end (:meth:`_running_seconds_left`), ends by the
+        deadline of its turn: one that would not is withdrawn now, so the tests behind it start beside the running ones.
 
         That end is an expectation, so every call looks at the hold again, and the scheduler that gives a branch its
         deadline sets the policy, which calls this, with every tick of EXPLORE. A hold taken behind a test that then
@@ -742,10 +744,11 @@ class RealToolbox:
             self._pump()
 
     def _withdraw_if_late(self, item: QueuedTest, wait: float) -> bool:
-        """Withdraw ``item`` unstarted when one run of it, begun ``wait`` seconds from now, would end past its branch's
-        deadline; whether it was withdrawn."""
+        """Withdraw ``item`` unstarted when one run of it, begun ``wait`` seconds from now, would end past the deadline
+        of its turn (:meth:`~hyperloom.toolbox.queue.QueuePolicy.turn_deadline`); whether it was withdrawn."""
         try:
-            self._check_deadline(item.request, (), self._clock() + wait)
+            deadline = self._queue.policy.turn_deadline(item.request)
+            self._check_deadline(item.request, (), self._clock() + wait, deadline)
         except RequestRejected as late:
             after = f", begun once the running tests have ended (expected to end in {wait:.0f} s)" if wait else ""
             self._queue.remove(item.request_id)
@@ -758,11 +761,13 @@ class RealToolbox:
         """The seconds until the running tests are expected to have ended, none of them sooner than the submit log gives
         reason to: each takes the longest finished test of its kind (:func:`longest_test_seconds`) from when its
         attempt under way began, or the retry it waits for begins, and one that has outrun that takes as long again
-        from now, as nothing says when it ends. 0 before any test has finished."""
+        from now, as nothing says when it ends. One whose outcome the log holds has ended and takes no more time: it
+        keeps its slot only until that outcome is written. 0 before any test has finished."""
         entries, now = self._log.entries(), self._clock()
         left = 0.0
         for item in self._queue.items():
-            if item.state is State.RUNNING:
+            entry = self._log.get(item.request_id)
+            if item.state is State.RUNNING and (entry is None or entry.waiting):
                 began = self._runner.attempt_start(item.request_id)
                 longest = longest_test_seconds(entries, item.request.kind)
                 end = (now if began is None else began) + longest

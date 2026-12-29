@@ -578,13 +578,14 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
 
 
-#: An AgentX window that ran its whole duration, 400 to 700, under a client that exited non-zero at 1500.
+#: An AgentX window that ran its whole duration, 400 to 700, under a client the round found gone, exited non-zero, when
+#: the closing request returned ten minutes later.
 _CLOSED_UNDER_THE_CLIENT = {
     "ready": 0.0,
     "measured": 100.0,
     "profile_open": 400.0,
     "profile_close": 700.0,
-    "finished": 1500.0,
+    "finished": 1300.5,
 }
 _TIMED_OUT_STOP = "/stop_profile: timed out"
 
@@ -606,7 +607,7 @@ def test_a_replay_that_failed_after_a_stop_profile_that_timed_out_under_it_is_th
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"profiler_hung: {_TIMED_OUT_STOP}")
+    assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"profiler_stop_timed_out: {_TIMED_OUT_STOP}")
 
 
 @pytest.mark.parametrize(

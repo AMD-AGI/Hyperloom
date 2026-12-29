@@ -335,21 +335,26 @@ it.
   keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
   session runs fewer tests the more profiles its branches ask for. The queue is held for a profile only while it is
   expected to end by its branch's deadline when started as those tests end; one that is not is withdrawn at its turn
-  as `test_after_deadline`, and the tests behind it start. A running test is expected to take as long as the longest
-  test of its kind so far (of any kind, while none of its kind has finished), from the start of its current attempt,
-  and one that has run longer than that to take as long again. The queue looks again with every tick of EXPLORE, so a
-  hold taken behind a test that then runs longer than any before it is given up at the next look. It remains an
-  expectation: after such a test, a queued test that takes longer than the profile, by more than the time the profile
-  had to spare, is withdrawn too, and a profile of whose kind no test has finished is not checked against the
-  deadline. A test that waits out an infrastructure retry still
+  as `test_after_deadline`, and the tests behind it start. A profile of a branch with no deadline, the integration
+  head's, is held to the latest deadline any branch has, when exploration ends; the head it was withdrawn from stays
+  unprofiled, which the decision log records as `integration head not profiled: its profile was withdrawn`. A running
+  test is expected to take as long as the longest test of its kind that succeeded so far (of any kind, while none of
+  its kind has), from the start of its current attempt, and one that has run longer than that to take as long again.
+  The queue looks again with every tick of EXPLORE, so a hold taken behind a test that then runs longer than any
+  before it is given up at the next look. It remains an expectation: after such a test, a queued test that takes
+  longer than the profile, by more than the time the profile had to spare, is withdrawn too, and a profile of whose
+  kind no test has finished is not checked against the deadline. A test that waits out an infrastructure retry still
   counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
   profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
-  `judge_prompt` version in `policy_versions` changes. When EXPLORE ends, the integration head's profile is taken back
-  before a merge waiting for its confirm gets its time, so the confirm does not wait behind the profile. A profile
-  whose `/stop_profile` timed out under the running replay, and whose replay client then failed, now ends as the
-  infrastructure failure `profiler_hung: /stop_profile: timed out`, which is not retried. Before, it read as an
-  unclear `no_known_signature`, the profile ran again and failed the same way, and the profiled commit was recorded
-  `candidate_failed`.
+  `judge_prompt` version in `policy_versions` changes. `queue_state` also reports `queued_behind_alone`, the queued
+  tests that would start did no profile run alone; the dev sandboxes leave them out when they ask whether tests wait
+  for cards, so a profile ends no lease and refuses none. When EXPLORE ends, the integration head's profile is taken
+  back before a merge waiting for its confirm gets its time, so the confirm does not wait behind the profile. A
+  profile whose replay client failed while its `/stop_profile` went unanswered for the request's ten minutes now ends
+  as the infrastructure failure `profiler_stop_timed_out: /stop_profile: timed out`; it is retried once, in a fresh
+  sandbox, and one that fails so again ends `measurement_failed`. Before, it read as an unclear `no_known_signature`,
+  and when its rerun failed the same way the profiled commit was recorded `candidate_failed`. A client that failed more
+  than a minute after that wait is still left to the logs.
 
 ### Removed
 
