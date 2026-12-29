@@ -1,13 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
+import logging
+import os
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 
 from hyperloom.measure.compile import PackageBase, UnsupportedComponentError
+from hyperloom.specialist import upstream as upstream_module
 from hyperloom.specialist import worktree as worktree_module
+from hyperloom.specialist.tests.test_specialist_worktree import answering, tagged_upstream
 from hyperloom.specialist.worktree import SourceBase, Upstream, installed_upstream
 
 KERNEL, HEADER = b"__global__ void k() {}\n", b"#pragma once\n"
@@ -106,6 +111,226 @@ def test_a_develop_install_s_upstream_is_its_checkout_s_commit(tmp_path):
     installed, commit = _develop_install(tmp_path / "aiter-checkout")
 
     assert installed_upstream(installed) == Upstream(AITER, commit)
+
+
+RELEASE = "0.1.30.post2"
+#: aiter's repository at a release: the sources a wheel installs, and a code object the installed runtime builds again.
+RELEASED = {
+    "aiter/__init__.py": b"from .jit import core\n",
+    "aiter/jit/core.py": b"AITER_CSRC_DIR = 'csrc'\n",
+    "csrc/kernels/gemm.cu": KERNEL,
+    "csrc/include/gemm.h": HEADER,
+    "hsa/codegen.py": b"ARCHS = ('gfx950',)\n",
+    "hsa/gfx950/gemm.co": b"\x7fELF as released",
+    "setup.py": b"from setuptools import setup\n",
+}
+
+
+def _release_install(site, meta):
+    """aiter installed from a release wheel: its version names no commit and its metadata declares no repository."""
+    installed = _aiter_install(site, meta, RELEASE)
+    _write(site / f"amd_aiter-{RELEASE}.dist-info" / "METADATA", f"Name: amd-aiter\nVersion: {RELEASE}\n".encode())
+    return installed
+
+
+@pytest.mark.parametrize(("meta", "laid"), [("", EXPECTED), ("aiter_meta", ["aiter/__init__.py", "aiter/jit/core.py"])])
+def test_a_release_wheel_of_aiter_is_laid_out_at_the_commit_of_its_version_s_tag(tmp_path, monkeypatch, meta, laid):
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site / meta)
+    commit = tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
+    asked = answering(monkeypatch, tmp_path / "upstream")
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+    base = SourceBase(tmp_path / "source")
+    base.build(["aiter"])
+
+    assert installed_upstream(installed) == Upstream(AITER, commit)
+    assert asked == [(AITER, f"v{RELEASE}")]
+    assert _tracked(base.path) == laid
+
+
+def test_a_release_wheel_of_aiter_whose_csrc_is_not_its_tag_s_is_refused(tmp_path, monkeypatch, caplog):
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    _write(site / "csrc" / "kernels" / "gemm.cu", KERNEL + b"// patched by the image's build\n")
+    tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
+    answering(monkeypatch, tmp_path / "upstream")
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+
+    with pytest.raises(UnsupportedComponentError, match=f"aiter {RELEASE} at .* names no upstream commit") as refused:
+        SourceBase(tmp_path / "source").build(["aiter"])
+    assert "csrc/kernels/gemm.cu" in str(refused.value) and "csrc/kernels/gemm.cu" in caplog.text
+    assert "no git checkout" not in str(refused.value)
+
+
+def test_a_release_wheel_of_aiter_whose_tag_holds_nothing_of_a_tree_laid_out_is_refused(tmp_path, monkeypatch):
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    held = {path: data for path, data in RELEASED.items() if not path.startswith("csrc/")}
+    tagged_upstream(tmp_path / "upstream", held, f"v{RELEASE}")
+    answering(monkeypatch, tmp_path / "upstream")
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+
+    with pytest.raises(UnsupportedComponentError, match="holds no source file under csrc"):
+        SourceBase(tmp_path / "source").build(["aiter"])
+
+
+def test_a_release_wheel_of_aiter_whose_metadata_is_not_installed_is_asked_of_no_repository(
+    tmp_path, monkeypatch, caplog
+):
+    site = tmp_path / "site-packages"
+    installed = _aiter_install(site, site, RELEASE)
+    asked = answering(monkeypatch, tmp_path / "no-upstream")
+
+    assert installed_upstream(installed) is None
+    assert asked == []
+    assert "its metadata is not installed beside it" in caplog.text
+
+
+@pytest.mark.parametrize(("unanswered", "laid_out"), [(2, True), (3, False)])
+def test_the_build_of_the_base_asks_a_repository_that_does_not_answer_three_times_before_it_leaves_aiter_out(
+    tmp_path, monkeypatch, unanswered, laid_out
+):
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
+    answering(monkeypatch, tmp_path / "upstream")
+    answer, asks = upstream_module._tag_tree, []
+
+    def tag_tree(repo, tag):
+        asks.append(repo)
+        if len(asks) <= unanswered:
+            raise upstream_module._Unanswered(f"git ls-remote of {repo} did not finish in 30 s")
+        return answer(repo, tag)
+
+    monkeypatch.setattr(upstream_module, "_tag_tree", tag_tree)
+    monkeypatch.setattr(worktree_module, "BASE_PAUSE_S", 0.0)
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+    base = SourceBase(tmp_path / "source")
+
+    if laid_out:
+        base.build(["aiter"])
+        assert _tracked(base.path) == EXPECTED
+    else:
+        with pytest.raises(UnsupportedComponentError, match="did not answer.*did not finish in 30 s"):
+            base.build(["aiter"])
+    assert len(asks) == 3
+
+
+def test_the_build_of_the_base_does_not_ask_again_a_repository_that_is_none(tmp_path, monkeypatch):
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    asked = answering(monkeypatch, tmp_path / "no-upstream")
+    monkeypatch.setattr(worktree_module, "BASE_PAUSE_S", 0.0)
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+
+    with pytest.raises(UnsupportedComponentError, match="does not appear to be a git repository") as refused:
+        SourceBase(tmp_path / "source").build(["aiter"])
+    assert "network" not in str(refused.value)
+    assert len(asked) == 1
+
+
+TABLE = "aiter/configs/model_configs/dsv4_bf16_tuned_gemm.csv"
+AS_RELEASED = b"gfx,cu_num,M,N,K,kernelName\ngfx950,304,16,32,64,gemm_a\n"
+AS_TUNED = AS_RELEASED + b"gfx950,304,32,32,64,gemm_b\n"
+#: A file with rows that is no tuned table: it lies outside the directory aiter keeps its tables in.
+SHAPES = "aiter/ops/shapes.csv"
+
+
+def _tuned_release(tmp_path, monkeypatch):
+    """aiter from a release wheel on an image that tuned one of its tables since, and the commit of its version's tag,
+    which holds the table as released."""
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    _write(site / TABLE, AS_TUNED)
+    _write(site / SHAPES, b"M,N,K\n")
+    released = RELEASED | {TABLE: AS_RELEASED, SHAPES: b"M,N,K\n"}
+    commit = tagged_upstream(tmp_path / "upstream", released, f"v{RELEASE}")
+    answering(monkeypatch, tmp_path / "upstream")
+    monkeypatch.setattr(upstream_module, "image_configs", lambda: installed.path / "configs")
+    return installed, commit
+
+
+def test_a_release_wheel_of_aiter_whose_tuned_tables_were_rewritten_is_its_tag_s_commit_and_says_how_many(
+    tmp_path, monkeypatch, caplog
+):
+    installed, commit = _tuned_release(tmp_path, monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=upstream_module.__name__):
+        assert installed_upstream(installed) == Upstream(AITER, commit)
+    said = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
+    assert len(said) == 1 and said[0].startswith("1 tuned table files below ")
+    assert str((installed.path / "configs").resolve()) in said[0]
+
+
+@pytest.mark.parametrize("changed", ["aiter/jit/core.py", SHAPES])
+def test_a_release_wheel_of_aiter_with_tuned_tables_whose_sources_were_changed_too_names_no_upstream(
+    tmp_path, monkeypatch, caplog, changed
+):
+    installed, _commit = _tuned_release(tmp_path, monkeypatch)
+    _write(installed.path.parent / changed, b"# changed by the image's build\n")
+
+    assert installed_upstream(installed) is None
+    assert f"1 source files of tag v{RELEASE} of {AITER} are not installed unchanged ({changed})" in caplog.text
+
+
+def test_a_release_installed_in_place_whose_tuned_tables_were_rewritten_names_the_checkout_s_commit(
+    tmp_path, monkeypatch
+):
+    checkout = tmp_path / "aiter-checkout"
+    _write(checkout / TABLE, AS_RELEASED)
+    developed, commit = _develop_install(checkout)
+    _write(checkout / TABLE, AS_TUNED)
+    answering(monkeypatch, tmp_path / "no-upstream")
+    monkeypatch.setattr(upstream_module, "image_configs", lambda: developed.path / "configs")
+
+    assert installed_upstream(replace(developed, dist_version=RELEASE)) == Upstream(AITER, commit)
+
+
+def test_a_release_installed_in_place_from_a_checkout_names_the_checkout_s_commit(tmp_path, monkeypatch):
+    developed, commit = _develop_install(tmp_path / "aiter-checkout")
+    asked = answering(monkeypatch, tmp_path / "no-upstream")
+
+    assert installed_upstream(replace(developed, dist_version=RELEASE)) == Upstream(AITER, commit)
+    assert asked == []
+
+
+def test_a_checkout_s_index_is_not_written_when_a_release_installed_in_place_from_it_is_resolved(tmp_path, monkeypatch):
+    checkout = tmp_path / "aiter-checkout"
+    developed, commit = _develop_install(checkout)
+    touched = developed.path / "jit" / "core.py"
+    later = touched.stat().st_mtime + 3600
+    os.utime(touched, (later, later))
+    index = (checkout / ".git" / "index").read_bytes()
+    answering(monkeypatch, tmp_path / "no-upstream")
+
+    assert installed_upstream(replace(developed, dist_version=RELEASE)) == Upstream(AITER, commit)
+    assert (checkout / ".git" / "index").read_bytes() == index
+    assert not (checkout / ".git" / "index.lock").exists()
+
+
+def test_a_release_installed_in_place_from_a_checkout_whose_files_were_changed_names_no_upstream(tmp_path, monkeypatch):
+    developed, _commit = _develop_install(tmp_path / "aiter-checkout")
+    _write(developed.path / "jit" / "core.py", b"AITER_CSRC_DIR = 'patched'\n")
+    asked = answering(monkeypatch, tmp_path / "no-upstream")
+
+    assert installed_upstream(replace(developed, dist_version=RELEASE)) is None
+    assert asked == []
+
+
+def test_a_release_in_an_environment_inside_another_repository_does_not_take_that_repository_s_commit(
+    tmp_path, monkeypatch
+):
+    project = tmp_path / "project"
+    _write(project / "README.md")
+    _git(project, "init", "--quiet")
+    _git(project, "remote", "add", "origin", "https://github.com/example/project")
+    _git(project, "add", "--all")
+    _git(project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--no-gpg-sign", "-m", "project")
+    installed = _aiter_install(project / ".venv" / "site-packages", project / ".venv" / "site-packages", RELEASE)
+    asked = answering(monkeypatch, tmp_path / "no-upstream")
+
+    assert installed_upstream(installed) is None
+    assert asked == []
 
 
 def test_an_aiter_without_meta_trees_lays_out_its_package_alone(tmp_path, monkeypatch):

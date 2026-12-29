@@ -433,6 +433,23 @@ it.
   runs a third test and clears the speed refusals if two of the three runs keep every applicable guard. A request
   completion, power or accuracy failure still prevents acceptance. A FINAL cut before the third test ended, or in a
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
+- **A source change is kept on an image that installs a release.** A framework or aiter installed from a release
+  wheel has a version that names no commit (`0.35.0+rocm101`, `0.1.30.post2`), so a session had no upstream commit to
+  label a source change with: the engine and an enablement run were told that no change to the source could be kept,
+  a specialist was told to fill in the repository and commit itself, and aiter was left out of the specialists'
+  source base (`the specialists' source base leaves aiter out`). The session now finds the commit: the one pip
+  recorded for an install from a GitHub repository, else the `HEAD` of the unchanged checkout the package is
+  installed in place from, else the commit of the tag `v<version>` in the GitHub repository the wheel declares
+  (`https://github.com/ROCm/aiter` for aiter, whose wheel declares none), taken only when the source files that tag
+  holds of the package are installed unchanged. aiter's tuned tables are not held to the tag, as tuning and images
+  rewrite them; an `INFO` line says how many differ. aiter from a release wheel now enters the source base, so a
+  specialist can change it. Reading a tag is a `git ls-remote` and a `git fetch` of the tag's trees from GitHub over
+  https, once for each such component in a session's process: a few seconds, with 30 s allowed for each
+  command. That git reads no system or global git config; a proxy comes from `https_proxy`. On a host that cannot
+  reach GitHub a session goes on as before, after a wait of up to 30 s, or up to 100 s while the source base is built,
+  where the repository is asked three times. A new `WARNING`, `<package path> names no upstream commit: ...`, says
+  why a release has none: the repository has no such tag, which files differ, or that the repository did not answer,
+  which is asked again after five minutes.
 
 ## Hyperloom 1.3.0 release
 
