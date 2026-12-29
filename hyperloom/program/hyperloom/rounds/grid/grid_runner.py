@@ -18,7 +18,7 @@ from typing import Any, NoReturn
 
 import yaml
 from inference_suite import stop
-from inference_suite.contracts import FailedStep, RunLayout
+from inference_suite.contracts import FailedStep
 from inference_suite.contracts.layout import SERVER_LOG
 from inference_suite.server_log import death_excerpt
 
@@ -196,12 +196,10 @@ def _abort_on_round_stop(stopped: StoppedByTheRun, attempt: _RoundAttempt, *, ro
             name=at.variant.name,
             status="skipped",
             returncode=attempt.returncode,
-            runtime_sec=runtime_sec,
             error=stopped.interrupted,
             error_class=stopped.error_class,
             server_log_path=measurement_server_log_path(attempt.server_log, slot=at.path),
             nonfatal_warnings=[f"server_survived_teardown:{pid}" for pid in attempt.server_survivors],
-            granted_cap_sec=at.benchmark_timeout_sec,
         )
     )
 
@@ -344,12 +342,8 @@ def _warmup_throughput(at: _VariantSlot, pass_: _BenchmarkPass, test: HeldTest) 
         at,
         _VariantFailure(found.error_class, found.summary),
         workspace=str(workspace),
-        report_path=str(RunLayout(workspace).report),
-        raw_result_path=measurement.get("raw_result_path"),
-        reported_success=measurement.get("reported_success"),
         returncode=returncode,
         server_log_path=_existing_log_path(warmup_server_log),
-        runtime_sec=round(max(0.0, time.time() - pass_.started_unix), 2),
         nonfatal_warnings=["run_grid_warmup_round_failed"],
     )
 
@@ -399,9 +393,7 @@ def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
         at,
         _VariantFailure(AGENTX_EARLY_STOP_ERROR_CLASS, checkpoint_summary(ruling)),
         returncode=round_.proc.returncode,
-        runtime_sec=round(max(0.0, time.time() - round_.started_unix), 2),
         server_log_path=_existing_log_path(at.path / SERVER_LOG),
-        intvty_p50_checkpoint=ruling.get("candidate_p50"),
     )
 
 
@@ -443,9 +435,6 @@ def _abort_on_failed_round(at: _VariantSlot, outcome: _VariantOutcome) -> NoRetu
         at,
         _VariantFailure(found.error_class, found.summary),
         workspace=str(workspace),
-        report_path=str(RunLayout(workspace).report),
-        raw_result_path=outcome.measurement.get("raw_result_path"),
-        reported_success=outcome.measurement.get("reported_success"),
         returncode=returncode,
         nonfatal_warnings=outcome.warnings,
         server_log_path=_existing_log_path(server_log),
@@ -474,21 +463,15 @@ def _unmeasured_row(at: _VariantSlot, outcome: _VariantOutcome, launch: GridLaun
         name=at.variant.name,
         status="succeeded",
         workspace=str(workspace),
-        report_path=str(RunLayout(workspace).report),
         returncode=outcome.measured.round.proc.returncode,
         nonfatal_warnings=outcome.warnings,
         note="evaluation_only" if launch.evaluation_only else "server_lifecycle_boot_only",
-        granted_cap_sec=at.benchmark_timeout_sec,
     )
 
 
 async def _measure_variant(run: _GridRun, at: _VariantSlot) -> VariantResult:
     """Measure the variant and return its row, or raise :class:`_VariantAborted` carrying why it has none."""
     rounds = await _prepare_variant_rounds(run, at)
-    # Composition is what names the grant, so the slot only carries one from here on: every row built
-    # below publishes the cap the variant's rounds were held to, and every row built above publishes
-    # none, because no round of the variant was ever granted time.
-    at = at._replace(benchmark_timeout_sec=rounds.benchmark_timeout_sec)
     with contextlib.ExitStack() as server:
         # A variant that warms up is tested on one server, which leaving this block stops however its rounds ended.
         test = server.enter_context(HeldTest(at.path, port=run.launch.port)) if rounds.warms_up else None

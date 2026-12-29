@@ -219,7 +219,7 @@ def test_a_variant_whose_point_does_not_warm_up_is_one_round_that_owns_its_serve
     (config,) = (call.config for call in calls)
     assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
     assert "run_grid_warmup_discarded_first" not in row.nonfatal_warnings
-    assert row.report_path == str(RunLayout(slot / f"{RUN_DIR_PREFIX}0").report)
+    assert row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
     assert suite.stopped == [slot]
 
 
