@@ -97,11 +97,8 @@ LM_EVAL_CLIENT = ClientEnvironment(
     "lm-eval client",
     ("rouge-score", "sqlitedict", "word2number"),
 )
-#: The AgentX environment below a staged root: the unpacked build, the interpreter the load runs, what was installed.
-CLIENT_DIR = AGENTX_CLIENT.directory
+#: The interpreter the AgentX load runs under, below a staged root.
 CLIENT_PYTHON = AGENTX_CLIENT.python
-BUILD_FILE = AGENTX_CLIENT.build_file
-STAGED_LOCK = AGENTX_CLIENT.staged_lock
 #: The client environment's site-packages, below a staged root.
 CLIENT_SITE_PACKAGES = AGENTX_CLIENT.site_packages
 #: The interpreter an eval runs under, below a staged root, and the ``RECORD`` of the pinned lm-eval installed for it.
@@ -420,8 +417,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 __all__ = [
     "AGENTX_CLIENT",
-    "BUILD_FILE",
-    "CLIENT_DIR",
     "CLIENT_PYTHON",
     "CLIENT_SITE_PACKAGES",
     "INPUT_ARCHIVE",
@@ -431,7 +426,6 @@ __all__ = [
     "LM_EVAL_RECORD",
     "LOCK_PLATFORMS",
     "PATCHED_FILES",
-    "STAGED_LOCK",
     "ClientEnvError",
     "ClientEnvironment",
     "LockPin",

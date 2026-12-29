@@ -24,7 +24,7 @@ from hyperloom_common.shared_storage import current_umask
 from inference_suite import cli, staging
 from inference_suite.contracts import FailedStep
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, PINNED_TOOLS
-from inference_suite.client_env import BUILD_FILE, LM_EVAL_CLIENT, LM_EVAL_RECORD, STAGED_LOCK
+from inference_suite.client_env import AGENTX_CLIENT, LM_EVAL_CLIENT, LM_EVAL_RECORD
 from inference_suite.staging import (
     AGENTX_AGGREGATOR_FILE,
     AGENTX_PYTHON,
@@ -163,8 +163,8 @@ def test_staging_copies_the_client_the_task_the_agentx_aggregator_the_golden_cur
         AGENTX_REQUIREMENTS,
         *_GOLDEN_FILES,
         AGENTX_PYTHON,
-        BUILD_FILE,
-        STAGED_LOCK,
+        AGENTX_CLIENT.build_file,
+        AGENTX_CLIENT.staged_lock,
         LM_EVAL_PYTHON,
         LM_EVAL_CLIENT.build_file,
         LM_EVAL_CLIENT.staged_lock,

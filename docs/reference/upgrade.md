@@ -320,13 +320,16 @@ cache, beside the AgentX harness.
 * An environment an earlier staging changed is not repaired. Start from a fresh container of the framework image, or
   install the framework's own versions again.
 * `python -m inference_suite.staging stage` needs `--source`; without it, it only installed lm-eval.
-* The `runner` extra no longer brings `lm_eval` and `tenacity`, and `runner.lock` and `runner-cp314.lock` are deleted:
-  `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. Install lm-eval yourself where a
-  script of yours imports it.
+* The `runner` extra is removed, and `runner.lock` and `runner-cp314.lock` are deleted:
+  `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. PyYAML comes with the base
+  install and `cryptography` with the `llm` extra. Install lm-eval yourself where a script of yours imports it.
+* `hyperloom quantize` on a host without Docker needs lm-eval in the host's Python, where `install.sh` no longer puts
+  it. Without it the run ends `partial`, with no score for the quantized model. Install it there with
+  `python3 -m pip install "lm_eval[api]==0.4.13"`; see
+  [Evaluation without Docker](../how-to/quantization-quark.md#evaluation-without-docker).
 * The engine's `serving` and `serving-qwen` packs run their GSM8K check under the interpreter `LM_EVAL_PYTHON` names,
   which a session sets to the staged one for the pack it runs. A campaign started by hand that does not set it runs
-  `python3`. A session given an Arbor checkout whose pack runs `lm_eval` from the `PATH` is refused where there is
-  none: use a later Arbor, or install lm-eval on the `PATH`.
+  `python3`.
 
 ### Required: Python names removed or moved
 

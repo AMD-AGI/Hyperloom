@@ -115,6 +115,7 @@ from hyperloom.tests.arbor_rig import (
     _arbor_repo,
     engine_config_errors,
     engine_python,
+    eval_settings,
     install_arbor,
     real_engine,
 )
@@ -166,7 +167,7 @@ def test_arbor_s_config_follows_from_the_spec_on_the_serving_pack_in_component_m
     assert config["model_name"] == "Qwen/Qwen3-14B-FP8"
     assert config["server_flags"] == "--max-num-seqs 128 --tensor-parallel-size 2"
     assert config["server_env"] == {
-        arbor_adapter.ACCURACY_FLOOR_ENV: "0.5",
+        **eval_settings(),
         "VLLM_ROCM_USE_AITER": "1",
         TABLE_ENV: os.pathsep.join(START_TABLE_PARTS),
     }
@@ -381,7 +382,7 @@ def test_an_agentx_arbor_on_the_session_s_base_measures_with_the_gate_s_round_an
     component = config["component"]
     assert component["bench_command"] == bench_command(client)
     assert component["phase_minutes"] == {"bench": 80}
-    assert config["server_env"] == {arbor_adapter.ACCURACY_FLOOR_ENV: "0.5", **read_launch(record).server_env}
+    assert config["server_env"] == {**eval_settings(), **read_launch(record).server_env}
     assert engine_config_errors(config) == [] and _arbor_start_check(config) == []
 
 
@@ -763,36 +764,16 @@ def test_an_arbor_without_the_structured_objective_is_refused_naming_the_release
         assert run().config[OBJECTIVE_KEY]["metric"] == metric
 
 
-READS_LM_EVAL_PYTHON = '"${LM_EVAL_PYTHON:-python3}" -m lm_eval --model local-completions\n'
-RUNS_LM_EVAL = "HF_HUB_OFFLINE=0 lm_eval --model local-completions\n"
-
-
-@pytest.mark.parametrize(
-    ("check", "on_path", "given", "refused"),
-    [
-        (READS_LM_EVAL_PYTHON, False, True, False),
-        (RUNS_LM_EVAL, False, False, True),
-        (RUNS_LM_EVAL, True, False, False),
-        ("# no lm_eval here\nexit 0\n", False, False, False),
-    ],
-)
-def test_a_pack_s_check_is_given_the_staged_lm_eval_when_it_reads_it_and_refused_when_it_has_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: str, on_path: bool, given: bool, refused: bool
+def test_a_pack_s_check_is_given_the_staged_lm_eval_as_an_evaluation_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, "packs/serving/validator/correctness.sh": check})
     monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "tools"))
-    monkeypatch.setattr(arbor_adapter.shutil, "which", lambda name: f"/usr/bin/{name}" if on_path else None)
-    spec = _spec(tmp_path)
 
-    config = arbor_config(spec, checkout, BRANCH_RUN)
+    config = arbor_config(_spec(tmp_path), tmp_path / "checkout", BRANCH_RUN)
 
     staged = tmp_path / "tools" / "inferencex" / INFERENCEX_CLIENT_COMMIT / "lm-eval-python" / "bin" / "python3"
-    assert config["server_env"].get("LM_EVAL_PYTHON") == (str(staged) if given else None)
-    if refused:
-        with pytest.raises(AgentRefused, match="runs lm_eval from the PATH, where there is none"):
-            arbor_manifest(spec, AgentCheckout("arbor", "abc", checkout), BRANCH_RUN)
-    else:
-        arbor_manifest(spec, AgentCheckout("arbor", "abc", checkout), BRANCH_RUN)
+    assert config["server_env"]["LM_EVAL_PYTHON"] == str(staged)
+    assert "LM_EVAL_PYTHON" in ADAPTER.eval_envs
 
 
 def test_arbor_runs_the_validator_scripts_its_pack_names(tmp_path: Path) -> None:
@@ -873,7 +854,7 @@ def test_a_launch_file_is_served_with_the_recipe_s_launch_added_to_it(tmp_path: 
 
     flags = f"{RESOLVED['server_flags']} --max-running-requests 64 --tp-size 1"
     envs = {
-        arbor_adapter.ACCURACY_FLOOR_ENV: "0.5",
+        **eval_settings(),
         "SGLANG_SIMULATE_ACC_LEN": "3",
         "VLLM_ROCM_USE_AITER": "1",
         TABLE_ENV: os.pathsep.join(START_TABLE_PARTS),
@@ -1103,7 +1084,7 @@ def test_an_agentx_arbor_given_no_launch_is_served_the_session_s_frozen_base_and
 
     base = server_base(agentx_session.launch)
     assert _shell_argv(config["server_flags"]) == list(server_argv(agentx_session.launch))
-    assert config["server_env"] == {arbor_adapter.ACCURACY_FLOOR_ENV: "0.5", **base.env}
+    assert config["server_env"] == {**eval_settings(), **base.env}
     assert config["component"]["base_launch"] == {
         "path": str(agentx_session.path),
         "digest": agentx_session.launch.digest(),

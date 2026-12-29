@@ -17,7 +17,6 @@ from packaging.requirements import Requirement
 from hyperloom_common.checkout import checkout_root
 from inference_suite import client_env
 from inference_suite.client_env import (
-    BUILD_FILE,
     CLIENT_PYTHON,
     INPUT_ARCHIVE,
     INPUT_WHEELS,
@@ -99,7 +98,7 @@ def test_install_fetches_nothing_and_the_environment_runs_after_its_directory_is
     assert (moved / CLIENT_PYTHON).is_file()
     assert {path.relative_to(moved).as_posix() for path in staged_files(moved)} >= {
         CLIENT_PYTHON,
-        BUILD_FILE,
+        client_env.AGENTX_CLIENT.build_file,
         LM_EVAL_PYTHON,
         LM_EVAL_CLIENT.build_file,
         LM_EVAL_CLIENT.staged_lock,

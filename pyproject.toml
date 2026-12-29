@@ -96,12 +96,6 @@ forge-profiling = [
     "textual-fspicker>=0.4.3",
     "tqdm",
 ]
-# The measurement runner: it reads the YAML config and signs its result manifest.
-# The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
-runner = [
-    "PyYAML>=6.0",
-    "cryptography>=42",
-]
 test = [
     "hyperloom-inference_optimizer[llm,forge]",
     "hyperloom-inference_optimizer[ci]",

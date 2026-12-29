@@ -21,7 +21,7 @@ from inference_suite import LaunchQuery, SourceSnapshot, resolve_base, staging_k
 from inference_suite.contracts import BaseLaunch, NormalisedManifest, PackageIdentity, Workload
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, LM_EVAL_VERSION
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.client_env import BUILD_FILE, CLIENT_DIR, CLIENT_SITE_PACKAGES, LM_EVAL_CLIENT, STAGED_LOCK
+from inference_suite.client_env import AGENTX_CLIENT, CLIENT_SITE_PACKAGES, LM_EVAL_CLIENT
 from inference_suite.staging import (
     GSM8K_TASK,
     INFERENCEX_REQUIRED,
@@ -155,10 +155,10 @@ _STAGED_FILES = {
         f"public_dataset_loader:\n  {STAGED_TRACE_LOADER}:\n    class: aiperf.dataset:Loader\n"
         f"    metadata:\n      hf_dataset_name: {STAGED_TRACE_REPO}\n"
     ).encode(),
-    BUILD_FILE: _BUILD,
-    STAGED_LOCK: f"agentx-harness==1.0.13 --hash=sha256:{_HARNESS_SHA256}\n".encode(),
-    f"{CLIENT_DIR}/lib/python3.12/site-packages/agentx_harness-1.0.13.dist-info/RECORD": b"agentx_cli.py,,\n",
-    f"{CLIENT_DIR}/lib/python3.12/site-packages/pip-26.2.2.dist-info/RECORD": b"pip/__init__.py,,\n",
+    AGENTX_CLIENT.build_file: _BUILD,
+    AGENTX_CLIENT.staged_lock: f"agentx-harness==1.0.13 --hash=sha256:{_HARNESS_SHA256}\n".encode(),
+    f"{CLIENT_SITE_PACKAGES}/agentx_harness-1.0.13.dist-info/RECORD": b"agentx_cli.py,,\n",
+    f"{CLIENT_SITE_PACKAGES}/pip-26.2.2.dist-info/RECORD": b"pip/__init__.py,,\n",
     LM_EVAL_CLIENT.build_file: _BUILD,
     LM_EVAL_CLIENT.staged_lock: f"lm-eval=={LM_EVAL_VERSION} --hash=sha256:{_LM_EVAL_SHA256}\n".encode(),
 }
