@@ -347,9 +347,10 @@ class RealToolbox:
 
         The cards leave the measurement pool until :meth:`release_branch_sandbox` or :meth:`close`; see
         :class:`~hyperloom.contracts.toolbox.BranchLease`. This toolbox has no cards of its own to lease and refuses
-        with ``unsupported_kind``; one that leases its cards (:class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox`)
-        raises ``lease_exists`` and ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request``
-        for fewer than one card or a ``wait_sec`` below zero.
+        with ``unsupported_kind``; one that leases its cards
+        (:class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox`) raises ``lease_exists`` and
+        ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request`` for fewer than one card or
+        a ``wait_sec`` below zero.
 
         While running tests hold the cards the lease waits for them to be given back, as long as ``wait_sec`` says:
         ``None`` as long as a measurement sandbox waits for its cards, ``0`` not at all (``SandboxUnavailable`` at once
@@ -698,7 +699,7 @@ class RealToolbox:
 
     def _parallel_limit(self) -> int | None:
         """The most tests the toolbox's own cards run at once: ``None`` here, as this toolbox has no cards of its own
-        to count; :class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox` reads it off its leases."""
+        to count; :class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox` reads it off its leases."""
 
         return None
 

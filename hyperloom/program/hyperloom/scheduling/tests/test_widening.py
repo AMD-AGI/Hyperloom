@@ -21,7 +21,7 @@ from hyperloom.scheduling.widening import (
     min_useful_seconds,
     refill_focus,
 )
-from hyperloom.toolbox.leased_toolbox import LeasedToolbox
+from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import ScriptedExecutor, build, ok, req
 
@@ -67,7 +67,7 @@ class _Leases:
 
 
 def test_the_judge_reads_the_tests_the_toolbox_leases_leave_room_for_not_the_session_cap(tmp_path: Path) -> None:
-    rig = build(tmp_path, kind=LeasedToolbox, policy=QueuePolicy(global_concurrency=8))
+    rig = build(tmp_path, kind=LocalHostedToolbox, policy=QueuePolicy(global_concurrency=8))
     rig.toolbox.attach_leases(_Leases())  # type: ignore[attr-defined]
     widening = Widening(rig.toolbox, FrontierPolicy(METRIC, window_seconds=60.0))
 
