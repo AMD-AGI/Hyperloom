@@ -7,9 +7,9 @@ the trace could say.
 One rank trace is read once (the first trace of the input that holds GPU kernels; a graph-capture sidecar never is). Each
 kernel is labelled with the module and host op that launched it (:mod:`~.kernel_launchers`): an eager kernel from its
 own launch call, a graph replay's from the capture beside the trace. A trace with no capture to read (vLLM records none)
-labels a replayed kernel only when every eager launch of that kernel name in the trace ran under one module and host op,
-and leaves the rest as kernel names: a label is given only where the trace says it. The kernels are split by the phase
-of the step they belong to (:mod:`~.steps`); a trace that annotates no step is one ``whole`` window.
+leaves its replayed kernels as kernel names: an eager kernel of the same name (``lm_head``'s GEMM beside a replay of the
+layers') says nothing of what launched them. The kernels are split by the phase of the step they belong to
+(:mod:`~.steps`); a trace that annotates no step is one ``whole`` window.
 
 Every number rests on the kernels the trace recorded in stream order (:func:`~.kernel_shares.split_in_order`). The digest
 says how much of the kernel time it could place in a step, pair with a capture, give shapes and give a module
@@ -26,9 +26,9 @@ from __future__ import annotations
 import csv
 import json
 import math
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -115,8 +115,8 @@ class Timeline:
 
 @dataclass(frozen=True)
 class Coverage:
-    """Shares of kernel time: in a step, run by graph replays, of the replayed time labelled (by a capture or by an
-    unambiguous name; the runtime's copy kernels left out), with input shapes and with a launching module."""
+    """Shares of kernel time: in a step, run by graph replays, of the replayed time labelled (the runtime's copy
+    kernels left out), with input shapes and with a launching module."""
 
     stepped: float
     graph_replayed: float
@@ -212,23 +212,6 @@ def timeline(kept: list[GpuEvent]) -> Timeline:
     )
 
 
-def _labelled_by_name(events: list[GpuEvent], launches: set[int]) -> list[GpuEvent]:
-    """Label each unlabelled kernel whose name every labelled eager launch in the trace (none of ``launches``, the graph
-    launches) ran under one module and host op."""
-    seen: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    for event in events:
-        if (event.op or event.launcher) and event.correlation not in launches:
-            seen[event.name].add((event.op, event.launcher))
-    labelled = []
-    for event in events:
-        known = seen.get(event.name, set())
-        if not (event.op or event.launcher) and len(known) == 1:
-            op, launcher = next(iter(known))
-            event = replace(event, op=op, launcher=launcher)
-        labelled.append(event)
-    return labelled
-
-
 def _share(events: list[GpuEvent], keep: Any) -> float:
     total = math.fsum(e.duration for e in events)
     return math.fsum(e.duration for e in events if keep(e)) / total if total > 0 else 0.0
@@ -258,7 +241,7 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
     folder = discover_capture_folder(trace_input, [trace])
     launched = read_launched_trace(raw, trace, folder)
     launches = graph_launches(raw)
-    events = _labelled_by_name(launched.events, launches)
+    events = launched.events
     steps = read_steps(raw)
     windows = step_windows(events, steps, launch_times(raw))
     stepped = [e for name in PHASES for e in windows.events[name]] if steps else windows.unstepped
@@ -335,8 +318,7 @@ def _warnings(coverage: Coverage | None, steps: list[Step], *, captured: bool) -
         found.append(
             HealthWarning(
                 "no_graph_captures",
-                "no graph-capture trace is beside the trace: a replayed kernel is labelled only when its name has one "
-                "module and op in the trace, and replayed GEMMs give no shapes",
+                "no graph-capture trace is beside the trace: a replayed kernel has no module, op or shapes",
             )
         )
     checked = {"stepped": stepped, "graph_labelled": coverage.graph_replayed > 0}

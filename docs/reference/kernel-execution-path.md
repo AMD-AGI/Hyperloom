@@ -47,8 +47,7 @@ with `hl_trace/` (the digest) beneath it.
   `whole` window, and the analysis is marked degraded. Each
   kernel is labelled with the module and host op that launched it: an eager
   kernel from its own launch, a graph replay from the capture. vLLM records no
-  capture, so a replayed kernel there gets a label only when every eager launch
-  of that kernel name ran under one module and host op.
+  capture, so a replayed kernel there has its name only.
 - **What another profiler can add.** A trace in the PyTorch profiler's format
   that another profiler wrote can name a kernel's module itself (`args.module`,
   such as `MLP.RowParallelLinear`), a replayed kernel's too. A step's
@@ -64,8 +63,8 @@ with `hl_trace/` (the digest) beneath it.
   Executive Summary and the top of each table, for a model to read). No row
   names a source file; the agent that rewrites a kernel locates its source.
 - **Coverage warnings.** The digest measures the share of kernel time it could
-  place in a step (`stepped`), of the graph-replayed time it could label from
-  a capture or an unambiguous kernel name (`graph_labelled`), give shapes
+  place in a step (`stepped`), of the graph-replayed time it could label
+  (`graph_labelled`), give shapes
   (`with_shapes`) and give a module (`with_module`), and warns as
   `low_<name>` when one falls below its floor (0.9, 0.9, 0.5 and 0.5). It also
   warns `no_step_annotations` when the trace marks no serving step and

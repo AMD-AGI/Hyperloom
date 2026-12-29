@@ -102,3 +102,27 @@ def test_a_trace_that_names_modules_and_step_times_is_read_by_what_it_names(tmp_
     assert [w.code for w in digest.warnings] == ["low_with_shapes"], "no replay lacks a capture"
     assert digest.mix.fractions[DECODE] == pytest.approx(0.5) and not digest.mix.degraded_reason
     assert digest.timeline.span_ms == pytest.approx(0.59)
+
+
+def test_a_replay_without_a_capture_takes_no_label_from_an_eager_kernel_of_its_name(tmp_path: Path) -> None:
+    """vLLM's decode step: the replayed GEMMs are the layers', and the one eager GEMM of their name is ``lm_head``'s."""
+    host = {"ph": "X", "pid": 1, "tid": 1, "ts": 20.0, "dur": 2.0}
+    gemm = {**host, "cat": "kernel", "name": "Cijk_Ailk_Bljk_BBS_BH", "dur": 10.0}
+    replay, eager = {"correlation": 1, "stream": 7}, {"correlation": 2, "External id": 2, "stream": 7}
+    events = [
+        {**host, "cat": "user_annotation", "name": "execute_context_0(sq0)_generation_8(sq8)", "ts": 0.0, "dur": 90.0},
+        {**host, "cat": "cuda_runtime", "name": "hipGraphLaunch", "ts": 10.0, "args": replay},
+        {**host, "cat": "python_function", "name": "nn.Module: LogitsProcessor_0"},
+        {**host, "cat": "cpu_op", "name": "aten::mm", "args": eager},
+        {**host, "cat": "cuda_runtime", "name": "hipLaunchKernel", "args": eager},
+        {**gemm, "ts": 30.0, "args": replay},
+        {**gemm, "ts": 40.0, "args": replay},
+        {**gemm, "ts": 50.0, "args": eager},
+    ]
+    (tmp_path / "rank0.json").write_text(json.dumps({"traceEvents": events}))
+
+    digest = analyse(tmp_path / "rank0.json", workload=None, card=None)
+
+    rows = [(row.module, row.op, row.count) for row in digest.phases[DECODE].rows]
+    assert rows == [("", "", 2), ("LogitsProcessor", "aten::mm", 1)]
+    assert digest.coverage.graph_labelled == 0.0
