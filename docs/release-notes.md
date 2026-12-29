@@ -424,6 +424,11 @@ it.
 
 ### Resolved Issues
 
+- **A test's own server is no longer refused as `foreign_process_on_card` for the memory its queues need.** In a
+  container, the kernel lists about 177 MiB more per GPU queue on an MI300X than a server's own files say, the area the
+  driver saves the queue's state in. The card guard allowed 512 MiB in all, so a server first seen with three or more
+  queues was taken for another process, and the test was ended and retried after 60 s or more. vLLM 0.36.0 opens three
+  queues within a second of its start and hit this often. The guard now allows 192 MiB more for each queue.
 - **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel was
   installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and
   `hyperloom check` exited with `ModuleNotFoundError: No module named 'yaml'` before doing anything: setup imports
