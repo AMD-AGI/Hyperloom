@@ -63,10 +63,15 @@ if [ "$RUPPELL_PLATFORM" = rocm ]; then
     ARCH=${RUPPELL_ARCH:-$("$ROCM/bin/rocm_agent_enumerator" 2>/dev/null | grep -m1 '^gfx' || echo gfx950)}
     echo "ruppell build: rocm=$(cat "$ROCM/.info/version" 2>/dev/null) arch=$ARCH out=$B"
     CXXFLAGS="-std=c++17 -O2 -g -fPIC $WARN -D__HIP_PLATFORM_AMD__ -I$ROCM/include -I$ROOT/runtime/src"
+    # ROCm's Python packages hold its libraries twice: one copy to run with, which torch loads by path, and one to
+    # build with (ROCM_PATH). Both profiler SDKs in one process abort it, so the tool takes torch's, by an RPATH,
+    # which goes before LD_LIBRARY_PATH.
+    SDK_LIB=$("${PYTHON:-python3}" -c 'import rocm_sdk
+print(rocm_sdk.find_libraries("rocprofiler-sdk")[0].parent)' 2>/dev/null || echo "$ROCM/lib")
     # gray_parrot.cpp: hardware counters (gray-parrot), inert unless RUPPELL_COUNTERS or
     # RUPPELL_DEVICE_COUNTERS is set
     g++ $CXXFLAGS $BUILD_INFO -shared "$ROOT/runtime/src/tool.cpp" "$ROOT/runtime/src/gray_parrot.cpp" \
-        -L"$ROCM/lib" -Wl,-rpath,"$ROCM/lib" -lrocprofiler-sdk -lpthread -ldl \
+        -L"$ROCM/lib" -Wl,--disable-new-dtags,-rpath,"$SDK_LIB" -lrocprofiler-sdk -lpthread -ldl \
         -o "$B/libruppell_tool.so"
     # RCCL's profiler plugin interface v4 (RUPPELL_NCCL=0 off)
     g++ -std=c++17 -O2 -g -fPIC -Wall -shared "$ROOT/runtime/src/nccl_profiler.cpp" -lpthread -ldl \

@@ -85,7 +85,7 @@ def _sdk_roctx(tool: str) -> Optional[str]:
         pass  # no answer from ldd: the ROCm directories below are searched
     dirs += [os.path.join(os.environ.get("ROCM_PATH", "/opt/rocm"), "lib"), "/opt/rocm/lib"]
     for d in dirs:
-        p = os.path.join(d, "librocprofiler-sdk-roctx.so")
+        p = os.path.join(d, "librocprofiler-sdk-roctx.so.1")
         if os.path.exists(p):
             return os.path.realpath(p)
     return None
