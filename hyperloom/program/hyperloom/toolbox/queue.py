@@ -28,8 +28,7 @@ from hyperloom.contracts.toolbox import Backpressure, QueueState, RequestRejecte
 
 _LOWEST_PRIORITY = 4
 
-#: Priority of a request that names none, by purpose. Baseline, health and final are the scheduler's to
-#: give through QueuePolicy.priority_override; until it does they take the fallbacks below.
+#: Priority of a request that names none, by purpose.
 DEFAULT_PRIORITY: Mapping[Purpose, int] = {
     Purpose.CONFIRM: 0,
     Purpose.REPRO: 1,
@@ -48,12 +47,11 @@ DEFAULT_K = 2
 
 @dataclass(frozen=True)
 class QueuePolicy:
-    """What the scheduler sets: tests a branch runs at once, tests in flight overall, a priority per purpose.
+    """What the scheduler sets: tests a branch runs at once and tests in flight overall.
 
     ``per_branch_k`` is the default K; ``branch_k`` overrides it per branch. A branch's K is also its share of the
     starts inside a priority: a branch of twice the K takes twice the turns.
 
-    priority_override maps a purpose's value to a priority and applies to requests that name none.
     max_queued_per_branch is the backpressure limit; None means DEFAULT_QUEUE_FACTOR times K.
 
     ``branch_deadline`` is the Unix time (the toolbox clock's base) each branch's exploration ends, as scheduling gives
@@ -73,7 +71,6 @@ class QueuePolicy:
 
     per_branch_k: int = DEFAULT_K
     global_concurrency: int = 8
-    priority_override: Mapping[str, int] = field(default_factory=dict)
     max_queued_per_branch: int | None = None
     branch_k: Mapping[str, int] = field(default_factory=dict)
     listed_branches_only: bool = False
@@ -87,12 +84,6 @@ class QueuePolicy:
             raise ValueError(f"open_branches must be a frozenset of branch ids, got {self.open_branches!r}")
         if self.per_branch_k < 1 or self.global_concurrency < 1 or any(k < 1 for k in self.branch_k.values()):
             raise ValueError("every K and global_concurrency must be at least 1")
-        for purpose, priority in self.priority_override.items():
-            Purpose(purpose)
-            if not PRIORITY_HIGHEST <= priority <= PRIORITY_LOWEST:
-                raise ValueError(
-                    f"priority {priority} for {purpose!r} is outside {PRIORITY_HIGHEST}..{PRIORITY_LOWEST}"
-                )
 
     def k_for(self, branch: str) -> int:
         """The K of ``branch``: its override, else the default."""
@@ -107,8 +98,7 @@ class QueuePolicy:
     def priority_of(self, request: TestRequest) -> int:
         if request.priority is not None:
             return request.priority
-        override = self.priority_override.get(request.purpose.value)
-        return override if override is not None else DEFAULT_PRIORITY[request.purpose]
+        return DEFAULT_PRIORITY[request.purpose]
 
 
 #: Purposes that never take a slot of their branch's K: confirm-retests and reproduction checks (the retest that
@@ -325,13 +315,6 @@ class WorkQueue:
 
     def remove(self, request_id: str) -> QueuedTest | None:
         return self._items.pop(request_id, None)
-
-    def reprioritise(self) -> None:
-        """Apply a changed policy to queued tests whose request named no priority."""
-
-        for item in self._items.values():
-            if item.state in WAITING_STATES and item.request.priority is None:
-                item.priority = self.policy.priority_of(item.request)
 
     def state(self, parallel_limit: int | None = None) -> QueueState:
         """The queue's counts; ``parallel_limit`` is as for :meth:`take`."""

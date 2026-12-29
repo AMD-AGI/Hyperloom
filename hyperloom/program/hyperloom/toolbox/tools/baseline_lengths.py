@@ -16,11 +16,10 @@ it). The hit rate is the share of the prompt tokens the server looked up in its 
 over the measured phase of each measuring round the baseline tests landed (the ``kv_metrics.json`` in the round's
 inference_suite run_dir: vLLM's ``prefix_cache_queries`` and ``prefix_cache_hits`` counters, or SGLang's
 ``prompt_tokens_total`` and ``cached_tokens_total``, as SGLang looks every prompt token up). The measuring rounds are
-the ones the runner's ``rounds.json`` lists in the ``measure`` phase; a test landed without that list is read from the
-grid's layout, every run_dir of a variant slot other than a held test's warm-up and evaluation slots. A baseline
-whose rounds record no such split (neither engine's pair, or one counter of a pair alone) is weighted by the mean prompt
-tokens per request, which counts the cached prefix as prefill work, and the source says so. A baseline without these
-figures gives no lengths, and the mix stays degraded: a length is never guessed.
+the ones the runner's ``rounds.json`` lists in the ``measure`` phase. A baseline whose rounds record no such split
+(neither engine's pair, or one counter of a pair alone) is weighted by the mean prompt tokens per request, which counts
+the cached prefix as prefill work, and the source says so. A baseline without these figures gives no lengths, and the
+mix stays degraded: a length is never guessed.
 """
 
 from __future__ import annotations
@@ -32,10 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.perf_metric import GRADED_DURATION, GRADED_OUTPUT
-from hyperloom.measure.round_marks import ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP
+from hyperloom.measure.round_marks import ROLE_MEASURE
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
-from hyperloom.rounds.round_folder import is_round_folder
-from hyperloom.rounds.grid.grid_base import variant_slot
 from hyperloom.trace_analysis.hl_trace.phase_mix import (
     MEASURED_ISL_KEY,
     MEASURED_OSL_KEY,
@@ -44,10 +41,6 @@ from hyperloom.trace_analysis.hl_trace.phase_mix import (
 from hyperloom.frameworks.traits import prefix_cache_counters
 from inference_suite.contracts import RunLayout
 
-#: The variant slots ``run_grid`` makes in a test's landed directory (:func:`variant_slot`).
-_SLOT_GLOB = "variant_*"
-#: The slots of a held test's rounds that do not measure: its warm-up round's and its evaluation round's.
-_UNMEASURED_SLOTS = frozenset(variant_slot(Path(), role).name for role in (ROLE_WARMUP, ROLE_EVAL))
 #: The baseline's mean prompt tokens per second and completed requests, as its measured rounds report them.
 INPUT_THROUGHPUT, COMPLETED_REQUESTS = "input_throughput", "completed_requests"
 #: Where ``kv_metrics.json`` keeps the prefix-cache counters' increments over the round's measured phase, each under
@@ -104,18 +97,11 @@ def _listed_run_dirs(landed: Path, listing: Path) -> list[Path]:
     return found
 
 
-def _laid_out_run_dirs(landed: Path) -> list[Path]:
-    """The run_dirs of the measuring rounds in the grid's layout below ``landed``, for a test landed without a listing."""
-    slots = [slot for slot in sorted(landed.glob(_SLOT_GLOB)) if slot.name not in _UNMEASURED_SLOTS and slot.is_dir()]
-    return [run_dir for slot in slots for run_dir in sorted(slot.iterdir()) if is_round_folder(run_dir)]
-
-
 def measuring_run_dirs(landed: Path) -> list[Path]:
     """The inference_suite run_dirs of the measuring rounds of the test landed in ``landed``: those its ``rounds.json``
-    lists in the ``measure`` phase, else those of its variant slots that measure."""
+    lists in the ``measure`` phase."""
     try:
-        listing = landed / ROUNDS_FILE
-        return _listed_run_dirs(landed, listing) if listing.is_file() else _laid_out_run_dirs(landed)
+        return _listed_run_dirs(landed, landed / ROUNDS_FILE)
     except OSError:
         return []
 

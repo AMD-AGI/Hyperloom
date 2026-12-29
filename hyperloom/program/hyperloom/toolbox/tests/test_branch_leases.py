@@ -57,7 +57,6 @@ from hyperloom.toolbox.toolbox import TICK_SECONDS, RealToolbox
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.tests.fake import FakeToolbox
-from hyperloom.toolbox.leased_toolbox import LeasedToolbox
 
 #: Every code a refusal may carry.
 _CODES = {code.value for code in RejectionCode}
@@ -753,7 +752,6 @@ async def test_a_lease_with_no_guard_named_enforces(local: Make, monkeypatch: py
 
 _LEASES = (
     RealToolbox.lease_branch_sandbox,
-    LeasedToolbox.lease_branch_sandbox,
     LocalHostedToolbox.lease_branch_sandbox,
     FakeToolbox.lease_branch_sandbox,
     BranchLeases.lease,

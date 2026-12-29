@@ -56,7 +56,7 @@ class RejectionCode(str, Enum):
     SPECULATIVE_DECODING_PINNED = "speculative_decoding_pinned"  # a candidate simulates the acceptance of a draft its parent verifies, or an AgentX one changes the draft or simulated acceptance its parent pins
     SPECULATIVE_ACCEPTANCE_NOT_GOLDEN_ON_SYNTHETIC = "speculative_acceptance_not_golden_on_synthetic"  # an InferenceX candidate turns a model-based draft on without forcing the acceptance InferenceX records for it
     HARNESS_FLAG_CHANGED = "harness_flag_changed"  # a benchmark-harness flag (--no-enable-prefix-caching) is in effect, over the session's base, for the candidate or its parent alone
-    UNSUPPORTED_KIND = "unsupported_kind"  # the toolbox's backend does not run this kind of test (a local backend: profile, repro), or has no cards to lease
+    UNSUPPORTED_KIND = "unsupported_kind"  # the toolbox has no cards to lease
     PROFILE_EXISTS = "profile_exists"  # a PROFILE of this commit and recipe is already queued, running or measured: ``existing_request_id``
     EMPTY_DELTA = "empty_delta"  # an explore test whose delta changes nothing
     NO_EFFECTIVE_CHANGE = "no_effective_change"  # an explore test whose candidate recipe equals its parent's: the delta restates the parent

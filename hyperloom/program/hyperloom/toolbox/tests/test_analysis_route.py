@@ -569,17 +569,16 @@ def _run_dir(round_dir: Path, kv_metrics: str | None) -> Path:
     return run_dir
 
 
-def _land_rounds(landed: Path, measured: str | None, warmup: str | None, *, listed: bool) -> None:
+def _land_rounds(landed: Path, measured: str | None, warmup: str | None) -> None:
     """A held test's rounds as ``run_grid`` lays them out below ``landed``: the warm-up round in its own slot, then the
-    measured round in the test's slot, each run_dir holding ``warmup`` or ``measured`` as its ``kv_metrics.json``;
-    ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
+    measured round in the test's slot, each run_dir holding ``warmup`` or ``measured`` as its ``kv_metrics.json``,
+    with the runner's ``rounds.json`` that names each round's phase."""
     held_warmup = _run_dir(variant_slot(landed, ROLE_WARMUP), warmup)
     rounds = (
         RoundOutcome(0, "warmup", held_warmup, 0),
         RoundOutcome(0, "measure", _run_dir(variant_slot(landed, "test"), measured), 0),
     )
-    if listed:
-        write_rounds(landed, TestOutcome(0, "", "", rounds, SandboxFacts(sandbox_id="s")))
+    write_rounds(landed, TestOutcome(0, "", "", rounds, SandboxFacts(sandbox_id="s")))
 
 
 async def _with_baseline(
@@ -588,12 +587,10 @@ async def _with_baseline(
     values: dict[str, float],
     measured: str | None,
     warmup: str | None = None,
-    *,
-    listed: bool = True,
 ) -> None:
     """The rule gate's baseline of ``values``, anchored on a held test that landed the rounds :func:`_land_rounds`
     lays out."""
-    _land_rounds(tmp_path / "session" / BASELINE_LANDED, measured, warmup, listed=listed)
+    _land_rounds(tmp_path / "session" / BASELINE_LANDED, measured, warmup)
     rig = stack.rig
     rig.executor.script = [lambda job: ok(job, output_dir=BASELINE_LANDED)]
     test = await rig.submit_drain(req("b1", purpose=Purpose.BASELINE))
@@ -608,16 +605,13 @@ async def _workload_params(stack: Stack, profile: str) -> dict[str, Any]:
     return {key: value for key, value in request.params.items() if key.startswith(("split_", "measured_"))}
 
 
-@pytest.mark.parametrize("listed", [True, False], ids=["rounds-listed", "layout-only"])
 async def test_an_agentx_point_is_weighted_by_the_prompt_tokens_its_baselines_server_computed(
-    stack: Stack, tmp_path: Path, listed: bool
+    stack: Stack, tmp_path: Path
 ) -> None:
     """95% of the prompt tokens the baseline's server looked up in its measured round were in its prefix cache: a
     request's prefill computed 7600 of its 152000. The warm-up round's counts (none of 1000 hit, in the held warm-up's
-    slot) are not the measurement's, whether the runner listed the rounds or only the layout says which is which."""
-    await _with_baseline(
-        stack, tmp_path, AGENTX_READING, _kv_metrics(1000.0, 950.0), _kv_metrics(1000.0, 0.0), listed=listed
-    )
+    slot) are not the measurement's: the runner's ``rounds.json`` says which round measures."""
+    await _with_baseline(stack, tmp_path, AGENTX_READING, _kv_metrics(1000.0, 950.0), _kv_metrics(1000.0, 0.0))
     profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": AGENTX_POINT})
 
     params = await _workload_params(stack, profile)
@@ -642,11 +636,10 @@ async def test_an_sglang_agentx_point_is_weighted_by_the_prompt_tokens_its_basel
     assert "computed prompt tokens per request, 7600 (152000 less the 95.0% its prefix cache served)" in source
 
 
-@pytest.mark.parametrize("listed", [True, False], ids=["rounds-listed", "layout-only"])
 async def test_an_agentx_baseline_whose_only_split_is_its_warmups_weights_by_its_mean_prompt_tokens(
-    stack: Stack, tmp_path: Path, listed: bool
+    stack: Stack, tmp_path: Path
 ) -> None:
-    await _with_baseline(stack, tmp_path, AGENTX_READING, None, _kv_metrics(1000.0, 950.0), listed=listed)
+    await _with_baseline(stack, tmp_path, AGENTX_READING, None, _kv_metrics(1000.0, 950.0))
     profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": AGENTX_POINT})
 
     params = await _workload_params(stack, profile)
@@ -655,9 +648,9 @@ async def test_an_agentx_baseline_whose_only_split_is_its_warmups_weights_by_its
 
 
 def test_the_measuring_rounds_are_the_ones_the_runner_lists(tmp_path: Path) -> None:
-    """``rounds.json`` names the measuring rounds: a run_dir it does not list is not one, and a listed directory outside
-    the landed test is not read."""
-    _land_rounds(tmp_path, _kv_metrics(1000.0, 950.0), None, listed=True)
+    """``rounds.json`` names the measuring rounds: a run_dir it does not list is not one, a listed directory outside
+    the landed test is not read, and without the list no run_dir is taken for a measuring round."""
+    _land_rounds(tmp_path, _kv_metrics(1000.0, 950.0), None)
     rerun = _run_dir(variant_slot(tmp_path, "test"), None)
     unlisted = _run_dir(variant_slot(tmp_path, "other"), _kv_metrics(10.0, 0.0))
     listing = json.loads((tmp_path / ROUNDS_FILE).read_text(encoding="utf-8"))
@@ -668,6 +661,8 @@ def test_the_measuring_rounds_are_the_ones_the_runner_lists(tmp_path: Path) -> N
 
     assert found == [(variant_slot(tmp_path, "test") / "suite_run_0").resolve()]
     assert rerun.resolve() not in found and unlisted.resolve() not in found
+    (tmp_path / ROUNDS_FILE).unlink()
+    assert measuring_run_dirs(tmp_path) == []
 
 
 @pytest.mark.parametrize(

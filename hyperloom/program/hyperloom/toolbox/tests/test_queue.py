@@ -38,11 +38,11 @@ def test_default_priorities_follow_the_purpose() -> None:
     assert got == [0, 1, 2, 3, 4]
 
 
-def test_an_explicit_priority_wins_and_the_scheduler_override_applies_to_the_rest() -> None:
-    policy = QueuePolicy(priority_override={"explore": 1, "baseline": 0})
+def test_an_explicit_priority_wins_over_the_default_of_its_purpose() -> None:
+    policy = QueuePolicy()
     assert policy.priority_of(req(priority=3)) == 3
-    assert policy.priority_of(req()) == 1
-    assert policy.priority_of(req(purpose=Purpose.BASELINE)) == 0
+    assert policy.priority_of(req()) == 4
+    assert policy.priority_of(req(purpose=Purpose.BASELINE)) == 2
 
 
 def test_the_queue_hands_out_the_highest_priority_first_then_arrival_order() -> None:
@@ -321,20 +321,9 @@ def test_the_idle_test_slots_are_what_the_queue_would_start_beside_the_running_t
     assert queue.state(parallel_limit).idle_test_slots == idle, "the two queued wait behind K; a lower limit idles none"
 
 
-def test_a_new_policy_reprioritises_only_queued_tests_without_an_explicit_priority() -> None:
-    queue = _queue()
-    queue.push(_item("default"))
-    queue.push(_item("explicit", priority=4))
-    queue.set_policy(QueuePolicy(priority_override={"explore": 0}))
-    queue.reprioritise()
-    assert (queue.get("default").priority, queue.get("explicit").priority) == (0, 4)  # type: ignore[union-attr]
-
-
 def test_a_policy_outside_the_contract_is_refused() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         QueuePolicy(per_branch_k=0)
-    with pytest.raises(ValueError, match="outside"):
-        QueuePolicy(priority_override={"explore": 7})
 
 
 def test_k_is_a_default_with_per_branch_overrides() -> None:

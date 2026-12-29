@@ -227,27 +227,6 @@ async def test_a_restarted_toolbox_still_knows_the_recipe_a_logged_profile_measu
     await again.toolbox.close()
 
 
-async def test_a_profile_logged_before_digests_were_recorded_still_covers_its_commit_and_delta(
-    tmp_path: Path,
-) -> None:
-    rig = build(tmp_path, executor=gated())
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await settle()
-    await rig.toolbox.close()
-    log = rig.toolbox._log.path
-    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    dropped = [r.pop("recipe_digest") for r in records if r["type"] == "accepted"]
-    assert dropped == [Recipe(base_image_digest=IMAGE).digest()]
-    log.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in records), encoding="utf-8")
-
-    again = with_second_commit(build(tmp_path, executor=gated()), Recipe(base_image_digest=IMAGE))
-    await again.toolbox.start()
-
-    assert (await refused(again, profile("b2"))).existing_request_id == first
-    assert await again.toolbox.submit_test(profile("b3", commit=OTHER_COMMIT)) != first, "an old entry knows no recipe"
-    await again.toolbox.close()
-
-
 async def test_asking_for_another_concurrency_does_not_make_it_another_profile(tmp_path: Path) -> None:
     rig = build(tmp_path, executor=gated())
     first = await rig.toolbox.submit_test(profile("b1"))

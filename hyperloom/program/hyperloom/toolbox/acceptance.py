@@ -16,7 +16,7 @@ measurement (``hyperloom.measure``) through the one :class:`MeasurementPlanner` 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -79,15 +79,6 @@ _ACCURACY_PURPOSES = (Purpose.BASELINE, Purpose.EXPLORE, Purpose.CONFIRM, Purpos
 def backend_kind(kind: TestKind) -> str:
     """The kind a measurement backend is called with: a sweep is a test over several points."""
     return TestKind.TEST.value if kind is TestKind.SWEEP else kind.value
-
-
-def check_kind(request: TestRequest, supported: Collection[str] | None) -> None:
-    """Refuse a request whose kind the backend does not run, before anything is queued; ``None`` accepts every kind."""
-    if supported is not None and backend_kind(request.kind) not in supported:
-        raise RequestRejected(
-            f"this toolbox's backend runs kinds {sorted(supported)}, not {request.kind.value!r}",
-            RejectionCode.UNSUPPORTED_KIND,
-        )
 
 
 def _check_unmeasured(request: TestRequest) -> None:
@@ -273,7 +264,7 @@ def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
             )
 
 
-def _no_live_profile(request: TestRequest, recipe_digest: str) -> str | None:
+def _no_live_profile(recipe_digest: str) -> str | None:
     return None
 
 
@@ -298,8 +289,6 @@ class AcceptanceSetup:
     ``workload_kind`` is the campaign's workload (default InferenceX): in an InferenceX
     campaign every ``explore`` and ``confirm`` request is accepted with ``accuracy=True``; AgentX leaves requests as
     submitted. A recipe on an image other than ``active_image_digest`` is refused; ``None`` skips the check.
-    ``supported_kinds`` are the kinds the backend runs (a sweep counts as ``test``); any other kind is refused at
-    acceptance as ``unsupported_kind``, and ``None`` accepts every kind.
 
     ``explore_accuracy`` off leaves the accuracy evaluation (GSM8K) out of a plain ``explore`` test (one that is not a
     retraction, ``rulegate.rules.retracts``), whose accepted request then records ``accuracy=False``: the check was
@@ -332,7 +321,6 @@ class AcceptanceSetup:
     planner: MeasurementPlanner
     active_image_digest: str | None
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX
-    supported_kinds: Collection[str] | None = None
     explore_accuracy: bool = True
     aiter_builds_missing: str | None = None
     checkpoint: CheckpointReferences | None = None
@@ -357,10 +345,10 @@ class Acceptance:
         setup: AcceptanceSetup,
         *,
         is_accepted: Callable[[str], bool],
-        live_profile: Callable[[TestRequest, str], str | None] = _no_live_profile,
+        live_profile: Callable[[str], str | None] = _no_live_profile,
     ) -> None:
-        """``live_profile`` answers, for a PROFILE request and the digest of the recipe it measures, the id of a profile
-        of the same recipe that is queued, running or measured, or ``None``; the toolbox reads it from its submit log."""
+        """``live_profile`` answers, for the digest of the recipe a PROFILE request measures, the id of a profile of
+        the same recipe that is queued, running or measured, or ``None``; the toolbox reads it from its submit log."""
         self._repo = setup.repo
         self._planner = setup.planner
         self._image = setup.active_image_digest
@@ -447,7 +435,7 @@ class Acceptance:
 
         if request.kind is not TestKind.PROFILE:
             return
-        existing = self._live_profile(request, recipe_digest)
+        existing = self._live_profile(recipe_digest)
         if existing is not None:
             raise RequestRejected(
                 f"the recipe of commit {request.parent_commit} already has a profile, request {existing}, queued, "

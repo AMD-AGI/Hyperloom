@@ -57,7 +57,7 @@ from hyperloom.contracts.toolbox import (
 )
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.toolbox.analysis import ANALYSIS_TOOLS, AnalysisAsk, analysis_request
-from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup, check_kind
+from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.attachments import store_attachment
 from hyperloom.toolbox.attempts import (
     DEFAULT_MAX_INFRA_RETRIES,
@@ -91,14 +91,6 @@ TICK_SECONDS = 200.0
 WRITE_RETRIES = 3
 #: How long a native build that failed for the machine waits before it is tried again.
 BUILD_RETRY_SECONDS = 30.0
-
-
-def _same_commit_and_delta(entry: LogEntry, request: TestRequest) -> bool:
-    """Whether a logged request is of ``request``'s commit with the same delta: how a profile was keyed before the log
-    recorded the digest of the recipe it measures."""
-    if entry.request.get("parent_commit") != request.parent_commit:
-        return False
-    return TestRequest.from_document(entry.request).delta.fingerprint() == request.delta.fingerprint()
 
 
 @dataclass(frozen=True)
@@ -174,14 +166,13 @@ class RealToolbox:
         )
         self._runner = AttemptRunner(
             executor,
-            on_node_failure=self._node_failed,
             max_infra_retries=tuning.max_infra_retries,
             backoff=InfraBackoff(
                 tuning.infra_backoff_seconds, self._latest_retry_start, clock=tuning.clock, sleep=tuning.sleep
             ),
         )
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
-        self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
+        self._tools, self._repo = tools, acceptance.repo
         self._closed = False
         self._tool_jobs: dict[str, list[str]] = {}
         self._kernel_variables = KernelVariables()
@@ -256,7 +247,6 @@ class RealToolbox:
 
     async def submit_test(self, request: TestRequest) -> str:
         self._raise_failure()
-        check_kind(request, self._kinds)
         async with self._lock:
             request = self._acceptance.with_required_accuracy(request)
             prepared = await self._acceptance.prepare(request)
@@ -357,9 +347,10 @@ class RealToolbox:
 
         The cards leave the measurement pool until :meth:`release_branch_sandbox` or :meth:`close`; see
         :class:`~hyperloom.contracts.toolbox.BranchLease`. This toolbox has no cards of its own to lease and refuses
-        with ``unsupported_kind``; one that leases its cards (:class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox`)
-        raises ``lease_exists`` and ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request``
-        for fewer than one card or a ``wait_sec`` below zero.
+        with ``unsupported_kind``; one that leases its cards
+        (:class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox`) raises ``lease_exists`` and
+        ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request`` for fewer than one card or
+        a ``wait_sec`` below zero.
 
         While running tests hold the cards the lease waits for them to be given back, as long as ``wait_sec`` says:
         ``None`` as long as a measurement sandbox waits for its cards, ``0`` not at all (``SandboxUnavailable`` at once
@@ -424,15 +415,13 @@ class RealToolbox:
         may start, not whether it may run.
         """
 
-        check_kind(request, self._kinds)
         async with self._lock:
             await self._acceptance.prepare(self._acceptance.with_required_accuracy(request))
 
     async def set_policy(self, policy: QueuePolicy) -> None:
-        """The scheduler's quota and priority policy; takes effect for the next test that starts."""
+        """The scheduler's quota policy; takes effect for the next test that starts."""
 
         self._queue.set_policy(policy)
-        self._queue.reprioritise()
         self._pump()
 
     async def outcome(self, request_id: str) -> TestResult:
@@ -629,24 +618,21 @@ class RealToolbox:
         entry = self._log.get(request_id)
         return entry is not None and not entry.aborted
 
-    def _live_profile(self, request: TestRequest, recipe_digest: str) -> str | None:
+    def _live_profile(self, recipe_digest: str) -> str | None:
         """The id of the earliest PROFILE of the recipe whose digest is ``recipe_digest`` that the submit log holds as
         queued, running or measured successfully; ``None`` when there is none.
 
-        The recipe, not the commit, is the key: a merge commit whose recipe is its source's has the same profile. An
-        entry logged before the log recorded digests is matched by its commit and delta, as then. Read from the log,
-        never from a set of its own, so a restarted toolbox answers as the one before it did. A profile that failed, was
-        withdrawn or was aborted covers nothing, and so does one the log knows only as settled in the blackboard with no
-        outcome of its own. :meth:`submit_test` calls this under the lock that also logs the accepted request, so two
-        submits of one profile cannot both pass.
+        The recipe, not the commit, is the key: a merge commit whose recipe is its source's has the same profile. Read
+        from the log, never from a set of its own, so a restarted toolbox answers as the one before it did. A profile
+        that failed, was withdrawn or was aborted covers nothing, and so does one the log knows only as settled in the
+        blackboard with no outcome of its own. :meth:`submit_test` calls this under the lock that also logs the accepted
+        request, so two submits of one profile cannot both pass.
         """
 
         for entry in self._log.entries():
             if entry.aborted or entry.request.get("kind") != TestKind.PROFILE.value or not self._holds_profile(entry):
                 continue
-            if entry.recipe_digest == recipe_digest or (
-                not entry.recipe_digest and _same_commit_and_delta(entry, request)
-            ):
+            if entry.recipe_digest == recipe_digest:
                 return entry.request_id
         return None
 
@@ -713,7 +699,7 @@ class RealToolbox:
 
     def _parallel_limit(self) -> int | None:
         """The most tests the toolbox's own cards run at once: ``None`` here, as this toolbox has no cards of its own
-        to count; :class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox` reads it off its leases."""
+        to count; :class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox` reads it off its leases."""
 
         return None
 
@@ -849,15 +835,6 @@ class RealToolbox:
         else:
             return
         self._log.settle(entry.request_id)
-
-    # --- node failures -------------------------------------------------------------------------------------------
-
-    async def _node_failed(self, node: str, reason: str) -> None:
-        """Count and log a failure held against ``node``, which stays in service: every test runs on this machine's one
-        node."""
-
-        failures = self._quarantine.count_failure(node)
-        logger.info("node %s not quarantined: single node (%d failures counted; latest: %s)", node, failures, reason)
 
     async def _tick_loop(self) -> None:
         while True:
