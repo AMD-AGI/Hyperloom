@@ -165,6 +165,9 @@ _REQUIRED_FILES = (
     # The Inspector UI, built by the in-tree backend; its package-data glob is checked only against what the
     # checkout happens to hold, so this names the page the wheel must carry either way.
     _INSPECTOR_PAGE,
+    # ruppell, copied by the same backend: its package and its runtime's sources.
+    "hyperloom/measure/_ruppell/python/ruppell/__main__.py",
+    "hyperloom/measure/_ruppell/runtime/build.sh",
 )
 _EXTERNAL_REF = re.compile(r"""(?<![\w-])(?:src|href)\s*=\s*["']?(?:[a-z][a-z0-9+.-]*:)?//""", re.IGNORECASE)
 _INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*(?<![\w-])src\s*=)[^>]*>", re.IGNORECASE)

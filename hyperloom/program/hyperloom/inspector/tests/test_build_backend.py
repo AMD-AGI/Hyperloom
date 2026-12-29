@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import subprocess
 import sys
 import types
@@ -137,3 +138,23 @@ def test_a_build_that_writes_no_page_is_reported(backend):
     backend.emits = False
     with pytest.raises(RuntimeError, match="wrote no"):
         backend.build_ui()
+
+
+def test_a_build_ships_ruppells_sources_and_one_from_an_sdist_keeps_those_it_holds(backend, tmp_path, monkeypatch):
+    source, shipped = tmp_path / "ruppell", tmp_path / "_ruppell"
+    for path in ("python/ruppell/build.py", "runtime/build.sh", "runtime/build/libruppell_tool.so", "tests/test_x.py"):
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text(path)
+    monkeypatch.setattr(backend, "_RUPPELL", source)
+    monkeypatch.setattr(backend, "_RUPPELL_OUT", shipped)
+    monkeypatch.setattr(backend._orig, "build_wheel", lambda *args: "wheel", raising=False)
+    monkeypatch.setenv("HYPERLOOM_SKIP_UI_BUILD", "1")
+
+    def files():
+        return sorted(str(path.relative_to(shipped)) for path in shipped.rglob("*") if path.is_file())
+
+    backend.build_wheel("dist")
+    assert files() == ["python/ruppell/build.py", "runtime/build.sh"]
+    shutil.rmtree(source)
+    backend.build_wheel("dist")
+    assert files() == ["python/ruppell/build.py", "runtime/build.sh"]
