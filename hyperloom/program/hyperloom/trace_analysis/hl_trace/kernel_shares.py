@@ -22,7 +22,8 @@ excluded, in the windows without a replay in flight. The window is **degraded**,
   its graph replays are missing from the trace, so what is left is the eager ops around them, not the step;
 * a collective (an all-reduce, all-gather, reduce-scatter or all-to-all) lasts on average over
   :data:`MAX_COLLECTIVE_STALL` times its median: some of its calls waited for a rank that was held up, so the window's time
-  is that wait (a decode step many times longer than a healthy one), not the step's work;
+  is that wait (a decode step many times longer than a healthy one), not the step's work. A few calls that waited in a
+  long window are no stall: together they must be over :data:`MAX_EXCLUDED_SHARE` of the kept kernel time;
 * an excluded kernel has no clean instance anywhere in the trace, so what it costs is unknown; or
 * the excluded events' estimated cost is over :data:`MAX_EXCLUDED_SHARE` of the kept kernel time: the shares could rank
   wrongly, because every kept share is that much too high and an excluded kernel might outrank a listed one.
@@ -390,13 +391,16 @@ def _excluded_cost(excluded: list[GpuEvent], reference: Callable[[], Iterable[Gp
 def stalled_collective(kept: Iterable[GpuEvent]) -> str:
     """Why the collectives of ``kept`` say the window is a stall (see :data:`MAX_COLLECTIVE_STALL`); empty when not."""
     durations: dict[str, list[float]] = defaultdict(list)
+    kept_us = 0.0
     for event in kept:
+        kept_us += event.duration
         label = kernel_label(event.name)
         if COLLECTIVE.search(label):
             durations[label].append(event.duration)
     for label, calls in sorted(durations.items()):
         median, mean = statistics.median(calls), statistics.fmean(calls)
-        if len(calls) >= MIN_COLLECTIVE_CALLS and median > 0 and mean > MAX_COLLECTIVE_STALL * median:
+        counts = (mean - median) * len(calls) > MAX_EXCLUDED_SHARE * kept_us
+        if counts and len(calls) >= MIN_COLLECTIVE_CALLS and median > 0 and mean > MAX_COLLECTIVE_STALL * median:
             return (
                 f"the collective {label} lasts {mean:.1f} us on average over its {len(calls)} calls against a median of "
                 f"{median:.1f} us (over {MAX_COLLECTIVE_STALL:g}x): its calls waited for a rank that was held up, so the "
