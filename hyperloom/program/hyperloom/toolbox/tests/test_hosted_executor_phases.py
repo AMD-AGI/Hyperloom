@@ -101,12 +101,13 @@ async def test_a_runner_that_stated_no_phases_is_one_wait_between_the_sandbox_an
     assert {p.name: p.seconds for p in result.phases}["runner_wait"] >= 0.5
 
 
-async def test_a_test_the_runner_reported_timed_out_keeps_the_phases_it_signed(tmp_path: Path, rig) -> None:
+async def test_a_test_the_runner_reported_timed_out_keeps_the_phases_and_notes_it_signed(tmp_path: Path, rig) -> None:
     phases = [["sheet_wait", 0.1], ["server_boot", 0.4]]
 
-    _, _, result = await _attempt(tmp_path, rig, fake_mode="timed_out", fake_phases=json.dumps(phases), fake_delay=0.6)
+    signed = {"fake_phases": json.dumps(phases), "fake_notes": json.dumps(["why"])}
+    _, _, result = await _attempt(tmp_path, rig, fake_mode="timed_out", **signed, fake_delay=0.6)
 
-    assert result.failure_class is FailureClass.UNCLEAR
+    assert result.failure_class is FailureClass.UNCLEAR and result.nonfatal_warnings == ("why",)
     assert _names(result) == [
         "sandbox_start",
         "sheet_wait",

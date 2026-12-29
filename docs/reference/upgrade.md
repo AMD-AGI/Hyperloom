@@ -491,6 +491,23 @@ nobody decides, EXPLORE ends with no change of the engine's. Do one of two thing
 
 A checkout of Hyperloom used without an install declares no adapter: there a model onboards the engine as before.
 
+### Required: a second tracer declared as an entry point is no longer asked
+
+Profiles of vLLM and SGLang are now taken with ruppell, which ships with Hyperloom and names the module of a replayed
+kernel too, and with the PyTorch profiler where ruppell cannot be used; the result's warnings say which it was and why.
+
+* A package that declares a tracer under the entry-point group `hyperloom.measure.second_tracers` is no longer asked,
+  and nothing says so: uninstall it. `hyperloom.measure.second_tracer` is removed.
+* The `trace` tool's result no longer has `module_shares_path`, `tracer_status`, `tracer_check_ok` and
+  `tracer_decode_attributed_share`. Each row of `ops.csv` names its kernel's module.
+* The default profile of an AgentX replay holds a sample of its steps, so its digest gives no timeline and no coverage:
+  `coverage` in the tool's result and `timeline` and `coverage` in `trace_digest.json` are null.
+* Under the PyTorch profiler a replayed kernel with no capture trace, as every one of vLLM's, no longer gets the module
+  and op of an eager kernel of its name: it has its name only.
+
+To profile with the PyTorch profiler as before, set `HYPERLOOM_PROFILER=pytorch` (see
+[Workload variables](environment-variables/env-vars-workload.md)).
+
 ### Required: an agent in a folder named `engine` is given as `./engine`
 
 After `--autonomous-agent` the word `engine` now stands for the engine. An agent of your own in a folder of that name in

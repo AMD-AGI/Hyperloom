@@ -414,11 +414,12 @@ def _datasets_needed(ctx: _Context, spec: MeasurementSpec) -> DatasetsNeeded:
     )
 
 
-def _execute(call: TestCall):
+def _execute(ctx: _Context, call: TestCall):
     """Run the test; a timeout is an outcome, not an exception, from here on."""
     try:
         return LocalMeasurementBackend().run_test(call), False
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        ctx.notes.extend(getattr(expired, "notes", ()))
         return None, True
     except TestCallRefused as exc:
         raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
@@ -430,7 +431,7 @@ def _execute_watched(ctx: _Context, call: TestCall):
     end = CancelScope()
     call = dataclasses.replace(call, cancel=end)
     with own_tmpdir(call, ctx.environ), ctx.cards.watching(lambda: end.cancel(reason=FOREIGN_PROCESS_ON_CARD)):
-        return _execute(call)
+        return _execute(ctx, call)
 
 
 def _verdict_of(outcome) -> FailureClassification:

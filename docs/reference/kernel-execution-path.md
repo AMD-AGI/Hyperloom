@@ -38,6 +38,12 @@ profile test left, in process with no LLM
 (`trace_analysis/hl_trace/digest.py`). `trace_analysis/` holds the trace-file reading,
 with `hl_trace/` (the digest) beneath it.
 
+- **Who records it.** ruppell (`hyperloom/tools/ruppell`) for vLLM and SGLang, the PyTorch profiler for the others and
+  wherever ruppell cannot be used (`measure/ruppell_profile.py`). ruppell stands behind the server's own profile
+  control and writes the PyTorch profiler's format, with two things that profiler does not say: the module of a kernel,
+  a replayed one too (`args.module`, such as `MLP.RowParallelLinear`), and, on a step's `user_annotation`, the step's time
+  on the GPU (`args.gpu_us`) and, where the trace holds a sample of the steps, how long after it the GPU was not recorded
+  (`args.unrecorded_us`), both in microseconds. `HYPERLOOM_PROFILER=pytorch` turns it off.
 - **What it reads.** One rank trace: the first trace of the profile that holds
   GPU kernels, never a graph-capture sidecar. Beside it, the framework's
   graph-capture traces (SGLang `graph_capture_profile/`, ATOM
@@ -46,15 +52,8 @@ with `hl_trace/` (the digest) beneath it.
   `decode[...]`); a trace with no step annotations, such as xDiT's, is one
   `whole` window, and the analysis is marked degraded. Each
   kernel is labelled with the module and host op that launched it: an eager
-  kernel from its own launch, a graph replay from the capture. vLLM records no
-  capture, so a replayed kernel there has its name only.
-- **What another profiler can add.** A trace in the PyTorch profiler's format
-  that another profiler wrote can name a kernel's module itself (`args.module`,
-  such as `MLP.RowParallelLinear`), a replayed kernel's too. A step's
-  `user_annotation` can say the step's time on the GPU (`args.gpu_us`) and,
-  in a trace that holds a sample of the steps, how long after it the GPU was
-  not recorded (`args.unrecorded_us`), which the digest leaves out; both in
-  microseconds.
+  kernel from its own launch, a graph replay from the capture. Under the PyTorch
+  profiler vLLM records no capture, so a replayed kernel there has its name only.
 - **What it writes.** `trace_digest.json` (phases with their steps, tokens and
   batch sizes; the GPU timeline of busy, idle, exposed communication and
   exposed copies; coverage; warnings; GEMM shapes), `ops.csv` (each phase's op
@@ -62,13 +61,17 @@ with `hl_trace/` (the digest) beneath it.
   and a GEMM's roofline against the card's vendor peaks) and `digest.md` (an
   Executive Summary and the top of each table, for a model to read). No row
   names a source file; the agent that rewrites a kernel locates its source.
+  A trace that holds a sample of the steps, as ruppell's of an AgentX replay
+  does, holds more of one phase than of another: its timeline and its coverage,
+  which add up all phases, are not given.
 - **Coverage warnings.** The digest measures the share of kernel time it could
   place in a step (`stepped`), of the graph-replayed time it could label
   (`graph_labelled`), give shapes
   (`with_shapes`) and give a module (`with_module`), and warns as
   `low_<name>` when one falls below its floor (0.9, 0.9, 0.5 and 0.5). It also
   warns `no_step_annotations` when the trace marks no serving step and
-  `no_graph_captures` when graph replays have no capture trace beside them.
+  `no_graph_captures` when graph replays have no capture trace beside them and
+  the trace names no module itself.
   Each warning reaches the tool's `trace_health_warnings` under its code;
   `no_step_annotations` and `low_stepped` leave the phase split and the shares
   in doubt, not just some labels.

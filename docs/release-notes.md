@@ -161,6 +161,16 @@ it.
 
 ### Changed
 
+- **vLLM and SGLang are profiled with ruppell.** **Breaking** for a package that declares a tracer under the
+  entry-point group `hyperloom.measure.second_tracers`, which is no longer asked, and for a reader of
+  `module_shares_path` or `tracer_*` in the `trace` tool's result, which are gone. A profile test of either framework,
+  AgentX included, now runs its server under ruppell, which names the module of a kernel of a graph replay
+  too. Where ruppell cannot be used, the profile is taken with the PyTorch profiler as before, and the result's
+  warnings say why; `HYPERLOOM_PROFILER=pytorch` asks for that profiler. The default profile of an AgentX replay is a
+  sample over a longer window, and its digest gives no timeline and no coverage. Under the PyTorch profiler a replayed
+  kernel no longer gets the module of an eager kernel of its name. See
+  [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
+
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
   unchanged. `hyperloom run` no longer rewrites the command line it hands over: the session command's own default is

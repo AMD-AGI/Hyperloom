@@ -53,7 +53,7 @@ def test_a_profile_is_digested_into_the_files_it_names_and_its_pointer_carries_t
 
 
 def test_a_trace_that_holds_a_sample_of_the_steps_gets_no_timeline_and_no_coverage(tmp_path: Path) -> None:
-    """Both add up the time of all steps, and the sample holds every prefill step and one decode step in 32."""
+    """Both add up the time of all steps, and the sample holds every prefill step and one decode step in 64."""
     trace = tmp_path / "rank0.json"
     events = [
         *module_naming_step("step[EXTEND bs=1 toks=16]", 0.0, "hipLaunchKernel"),

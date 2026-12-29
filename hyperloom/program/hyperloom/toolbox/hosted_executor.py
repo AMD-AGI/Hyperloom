@@ -488,7 +488,7 @@ class HostedExecutor:
         verdict = classify_test_failure(returncode=0, timed_out=True)
         sandbox = record.sandbox_id if record is not None and record.sandbox_id else f"hosted-{request_id}"
         finished = self._clock()
-        phases = expired.phases if isinstance(expired, MeasurementTimeout) else ()
+        phases, notes = (expired.phases, expired.notes) if isinstance(expired, MeasurementTimeout) else ((), ())
         return TestResult(
             request_id=request_id,
             validity=Validity.CANDIDATE_FAILED,
@@ -497,6 +497,7 @@ class HostedExecutor:
             sandbox=SandboxFacts(sandbox_id=sandbox, backend=self._backend.name),
             started_at=started,
             finished_at=finished,
+            nonfatal_warnings=notes,
             **_phase_fields(phases, _Span(started, finished), finished, 0),
         )
 
