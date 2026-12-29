@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.deal/3",
+  "title": "the line `arbor.roles deal` prints: where every direction stands",
+  "description": "One JSON line on stdout, for the caller that deals. The line carries no `schema` field.",
+  "type": "object",
+  "required": [
+    "order",
+    "directions",
+    "free",
+    "held",
+    "settled",
+    "exhausted"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "order": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the file written: a work order, or a share; null when nothing was dealt"
+    },
+    "id": {
+      "type": "string",
+      "description": "the dealt work order's id; absent for a share"
+    },
+    "directions": {
+      "type": "array",
+      "description": "the directions dealt now",
+      "items": {
+        "type": "string"
+      }
+    },
+    "free": {
+      "type": "integer",
+      "description": "how many directions no report settled and no worker holds"
+    },
+    "held": {
+      "type": "array",
+      "description": "the directions running workers hold",
+      "items": {
+        "type": "string"
+      }
+    },
+    "settled": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "each direction a report closed, with its status"
+    },
+    "exhausted": {
+      "type": "array",
+      "description": "the directions reported back open too often to deal again this round",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

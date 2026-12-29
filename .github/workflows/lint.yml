@@ -6,7 +6,9 @@ name: Lint
 # Static analysis on push and pull_request for all branches, every time: ``ruff``
 # is required on main, so it must report even for a documentation-only change,
 # and it runs on every event. The other jobs run only when the ``changes`` job
-# (code-changes.yml) finds a changed file outside the documentation-only list.
+# (code-changes.yml) finds a changed file outside the documentation-only list,
+# except the Inspector frontend job, which runs only when it finds a change to
+# the Inspector.
 #
 # Ruff reads ``[tool.ruff]`` / ``[tool.ruff.lint]`` in ``pyproject.toml``. Ruff
 # check and format are hard gates. Bandit and Pylint remain advisory until their
@@ -76,7 +78,7 @@ jobs:
       # gate above only moves broad swallowing into the form it cannot flag.
       - name: Check for unjustified contextlib.suppress(Exception)
         id: broad_suppress
-        run: python scripts/check_broad_suppress.py src scripts
+        run: python scripts/check_broad_suppress.py hyperloom scripts
 
 
   import-linter:
@@ -97,15 +99,50 @@ jobs:
         # nominates, and a release that changes the nomination would red main
         # with no code change. Bump it together with a re-check of
         # ``.importlinter``. The project itself is not installed: the import
-        # graph is built statically from ``src/``.
+        # graph is built statically from the folders of packages.
         run: |
           pip install --upgrade pip
           pip install "import-linter==2.15"
 
       - name: Check architecture contracts
         env:
-          PYTHONPATH: src
+          PYTHONPATH: hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr
         run: lint-imports --no-cache
+
+  frontend:
+    name: inspector frontend (format, check, test, build)
+    needs: changes
+    if: needs.changes.outputs.inspector == 'true'
+    runs-on: ubuntu-latest
+    # The Inspector's modern UI (frontend/inspector, Svelte + Vite). Every dependency is pinned exactly in
+    # package.json and the lockfile, so `npm ci` is reproducible.
+    defaults:
+      run:
+        working-directory: frontend/inspector
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/inspector/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Prettier (check only)
+        run: npm run format:check
+
+      - name: svelte-check
+        run: npm run check
+
+      - name: Vitest
+        run: npm test
+
+      - name: Build
+        # Also runs the licence plugin, which fails on a bundled package without an allowed licence.
+        run: npm run build
 
   compile:
     name: byte-compile (syntax check)
@@ -126,7 +163,10 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q src/hyperloom_common src/kernelforge src/hyperloom src/inference_suite
+        # ruppell and the engine are given whole. ruppell: its package, its adapters, its
+        # examples, its scripts and its tests. The engine: its package with its tests,
+        # its packs, its skills' scripts and its evals.
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign
 
   bandit:
     name: bandit (medium+, production code)
@@ -157,7 +197,7 @@ jobs:
           # scripts/ -- and the step stays advisory (continue-on-error), so it
           # reports rather than gates.
           #
-          # src/kernelforge is scanned for the same reason as scripts/: it shells
+          # hyperloom/libs/kernelforge is scanned for the same reason as scripts/: it shells
           # out to rocprofv3, ninja and git and launches agent CLIs. It reports
           # ~27 medium-or-higher findings today, all pre-existing in the vendored
           # tree and untriaged; the step is advisory, so they are visible without
@@ -168,7 +208,7 @@ jobs:
           # kernelforge/data out of the scan) is inert unless the config is
           # passed. B101 in the same table is already below --severity-level
           # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r src/hyperloom_common src/hyperloom src/kernelforge src/inference_suite scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/libs/kernelforge hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -196,8 +236,12 @@ jobs:
 
       - name: Pylint (errors only)
         continue-on-error: true
+        env:
+          # Pylint looks for a module by path and not by the editable install's finder: at the root it would find the
+          # folder hyperloom/, which is no package.
+          PYTHONPATH: hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr
         run: |
-          # src/kernelforge is deliberately NOT in this list, and the omission
+          # hyperloom/libs/kernelforge is deliberately NOT in this list, and the omission
           # is measured rather than inherited: adding it yields ~58 findings,
           # essentially all E1120 no-value-for-parameter on click-decorated
           # commands, whose parameters are injected by the decorators pylint
@@ -233,7 +277,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy src/hyperloom_common src/hyperloom src/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell hyperloom/campaign/arbor
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'

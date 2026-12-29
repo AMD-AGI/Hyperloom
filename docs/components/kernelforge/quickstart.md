@@ -68,10 +68,10 @@ gateway requires.
 
 ## Step 3: Run your first campaign
 
-`kernelforge forge-loop` runs one campaign: it proposes one change per iteration, validates it with your driver, benchmarks it, and keeps only measured improvements. The tasks ship inside the package, under `src/kernelforge/examples/` in a checkout — the Triton softmax one is the smallest task that exercises the whole loop:
+`kernelforge forge-loop` runs one campaign: it proposes one change per iteration, validates it with your driver, benchmarks it, and keeps only measured improvements. The tasks ship inside the package, under `hyperloom/libs/kernelforge/examples/` in a checkout — the Triton softmax one is the smallest task that exercises the whole loop:
 
 ```bash
-cd src/kernelforge/examples/triton-softmax-forge-loop
+cd hyperloom/libs/kernelforge/examples/triton-softmax-forge-loop
 MAX_HOURS=1 ./run_example.sh /tmp/forge_softmax
 ```
 
@@ -103,7 +103,7 @@ docker run --rm \
   -v "$PWD:/workspace" -w /workspace \
   rocm/primus-training-private:<tag> \
   bash -lc 'pip install -q --break-system-packages -e ".[forge,forge-profiling]" && \
-            src/kernelforge/examples/triton-softmax-forge-loop/run_example.sh /tmp/forge_softmax' \
+            hyperloom/libs/kernelforge/examples/triton-softmax-forge-loop/run_example.sh /tmp/forge_softmax' \
   > /tmp/forge.log 2>&1
 ```
 
@@ -249,7 +249,7 @@ gate on every accepted edit.
 
 ## Example tasks
 
-Paths below are relative to `src/kernelforge/examples/` in a checkout. From
+Paths below are relative to `hyperloom/libs/kernelforge/examples/` in a checkout. From
 an installed wheel, `python -c "from kernelforge.config.resources import resource_path;print(resource_path('examples'))"` prints the same tree — copy a task out of it
 rather than running in place, because the package directory is not meant to be written to.
 
@@ -285,7 +285,7 @@ python driver.py --warmup 10 --iters 200 --bench-mode   # wall_ms: 0.081920 per 
                                                         # case_ms: case_001 0.081920
 ```
 
-The full contract — every mode, every line, and the rules for multi-rank and self-managed-stream tasks — is in [`src/kernelforge/examples/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/kernelforge/examples/README.md).
+The full contract — every mode, every line, and the rules for multi-rank and self-managed-stream tasks — is in [`hyperloom/libs/kernelforge/examples/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/hyperloom/libs/kernelforge/examples/README.md).
 
 ## Troubleshooting
 
@@ -337,6 +337,6 @@ The loop checks for that file at the next iteration boundary, then finalizes nor
 
 These resources cover additional KernelForge features and task templates.
 
-- Read the shipped knowledge base under `src/kernelforge/knowledge/local_wiki/resources/` to understand what the agent knows.
-- Browse the [runnable examples](https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge/examples) for task templates and the full driver contract.
+- Read the shipped knowledge base under `hyperloom/libs/kernelforge/knowledge/local_wiki/resources/` to understand what the agent knows.
+- Browse the [runnable examples](https://github.com/AMD-AGI/Hyperloom/tree/main/hyperloom/libs/kernelforge/examples) for task templates and the full driver contract.
 - See {doc}`Architecture </components/kernelforge/conceptual/architecture>` and {doc}`Extending forge </components/kernelforge/how-to/extending>`.

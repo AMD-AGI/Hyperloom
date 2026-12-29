@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 640" width="920" height="640" role="img" aria-labelledby="title desc">
+  <title id="title">ruppell's architecture</title>
+  <desc id="desc">In each traced process, ruppell's tool library records kernel dispatches, API calls and the graph lifecycle through the ROCm profiler SDK, the program's Python API pushes scopes and graph keys, and a marker kernel marks steps on the GPU. Afterwards, the analysis joins every process's records into a trace, the census, birdeye's tables, a TraceLens export, a database, the viewer and the witness comparison.</desc>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #24292f; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .t { font-size: 14px; font-weight: 600; }
+    .tm { font-size: 13px; font-weight: 600; }
+    .s { font-size: 12px; fill: #57606a; }
+    .lbl { font-size: 12px; fill: #57606a; }
+    .sec { font-size: 13px; font-weight: 600; fill: #57606a; letter-spacing: 0.04em; }
+    .frame { fill: none; stroke: #8c959f; stroke-dasharray: 6 5; }
+    .app { fill: #f6f8fa; stroke: #6e7781; }
+    .plat { fill: #ddf4ff; stroke: #0969da; }
+    .rup { fill: #fbefdf; stroke: #a0611d; stroke-width: 1.5; }
+    .out { fill: #ffffff; stroke: #a0611d; }
+    .ln { stroke: #57606a; stroke-width: 1.4; fill: none; }
+    .dash { stroke-dasharray: 5 4; }
+    .head { fill: #57606a; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e6edf3; }
+      .s, .lbl, .sec { fill: #9da7b3; }
+      .frame { stroke: #6e7681; }
+      .app { fill: #161b22; stroke: #8b949e; }
+      .plat { fill: #0c2d4a; stroke: #4493f8; }
+      .rup { fill: #3a2511; stroke: #d9893b; }
+      .out { fill: #0d1117; stroke: #d9893b; }
+      .ln { stroke: #9da7b3; }
+      .head { fill: #9da7b3; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
+
+  <!-- each traced process -->
+  <rect class="frame" x="10" y="20" width="900" height="390" rx="10"/>
+  <text class="sec" x="26" y="44">IN EACH TRACED PROCESS · loaded by ruppell run (ROCP_TOOL_LIBRARIES)</text>
+
+  <rect class="app" x="30" y="58" width="450" height="68" rx="6"/>
+  <text class="t" x="46" y="84">Your program</text>
+  <text class="s" x="46" y="106">PyTorch · vLLM · DLRM, with ruppell.scope / capture / step_begin</text>
+
+  <rect class="rup" x="30" y="176" width="170" height="100" rx="6"/>
+  <text class="tm mono" x="42" y="202">libruppell_marker</text>
+  <text class="s" x="42" y="224">step marker kernel,</text>
+  <text class="s" x="42" y="242">one thread, on the</text>
+  <text class="s" x="42" y="260">step's stream</text>
+
+  <rect class="plat" x="230" y="176" width="250" height="100" rx="6"/>
+  <text class="t" x="246" y="202">HIP runtime</text>
+  <text class="s" x="246" y="224">launches · graph capture</text>
+  <text class="s" x="246" y="242">instantiate · replay</text>
+
+  <rect class="plat" x="540" y="176" width="160" height="100" rx="6"/>
+  <text class="t" x="552" y="200">ROCm profiler SDK</text>
+  <text class="s" x="552" y="242">dispatches · API calls</text>
+  <text class="s" x="552" y="260">graph capture, launch</text>
+
+  <rect class="rup" x="740" y="176" width="160" height="100" rx="6"/>
+  <text class="tm mono" x="752" y="202">libruppell_tool</text>
+  <text class="s" x="752" y="224">lossless buffers</text>
+  <text class="s" x="752" y="242">compact records</text>
+  <text class="s" x="752" y="260">nothing serialized</text>
+
+  <rect class="plat" x="30" y="326" width="450" height="64" rx="6"/>
+  <text class="t" x="46" y="352">GPU</text>
+  <text class="s" x="46" y="374">kernels · copies · step marker kernels</text>
+
+  <rect class="rup" x="740" y="326" width="160" height="64" rx="6"/>
+  <text class="tm mono" x="752" y="352">RUN/host-pid/</text>
+  <text class="s" x="752" y="374">one per process</text>
+
+  <!-- arrows inside the process -->
+  <path class="ln" d="M115,126 V174" marker-end="url(#arrow)"/>
+  <path class="ln" d="M355,126 V174" marker-end="url(#arrow)"/>
+  <path class="ln" d="M115,276 V324" marker-end="url(#arrow)"/>
+  <path class="ln" d="M355,276 V324" marker-end="url(#arrow)"/>
+  <path class="ln" d="M480,226 H538" marker-end="url(#arrow)"/>
+  <path class="ln" d="M700,226 H738" marker-end="url(#arrow)"/>
+  <path class="ln" d="M820,276 V324" marker-end="url(#arrow)"/>
+  <path class="ln" d="M480,92 H820 V174" marker-end="url(#arrow)"/>
+  <text class="lbl" x="520" y="84">scopes · graph keys · step fields (Python API, ctypes)</text>
+  <path class="ln dash" d="M480,358 H620 V278" marker-end="url(#arrow)"/>
+  <text class="lbl" x="498" y="376">GPU timestamps</text>
+  <text class="lbl" x="124" y="306">markers</text>
+
+  <!-- afterwards -->
+  <text class="sec" x="26" y="446">AFTERWARDS, ANYWHERE</text>
+  <rect class="rup" x="250" y="460" width="420" height="64" rx="6"/>
+  <text class="t" x="266" y="486">ruppell analysis</text>
+  <text class="s" x="266" y="508">joins processes, attributes every kernel, checks ranks</text>
+  <path class="ln" d="M820,390 V492 H672" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect class="out" x="15" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="27" y="596">Chrome trace</text>
+    <text class="s" x="27" y="616">Perfetto</text>
+    <rect class="out" x="143" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="155" y="596">census</text>
+    <text class="s" x="155" y="616">every step</text>
+    <rect class="out" x="271" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="283" y="596">birdeye</text>
+    <text class="s" x="283" y="616">TraceLens tables</text>
+    <rect class="out" x="399" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="411" y="596">TraceLens</text>
+    <text class="s" x="411" y="616">export</text>
+    <rect class="out" x="527" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="539" y="596">DuckDB</text>
+    <text class="s" x="539" y="616">SQL · rules</text>
+    <rect class="out" x="655" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="667" y="596">viewer</text>
+    <text class="s" x="667" y="616">whole run</text>
+    <rect class="out" x="783" y="572" width="118" height="56" rx="6"/>
+    <text class="tm" x="795" y="596">witness</text>
+    <text class="s" x="795" y="616">rocprofv3</text>
+  </g>
+  <path class="ln" d="M460,524 V548 H74 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M202,548 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M330,548 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M458,548 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M460,548 H842 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M586,548 V570" marker-end="url(#arrow)"/>
+  <path class="ln" d="M714,548 V570" marker-end="url(#arrow)"/>
+</svg>

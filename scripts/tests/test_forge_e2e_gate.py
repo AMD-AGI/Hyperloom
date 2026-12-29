@@ -30,9 +30,9 @@ gate = _load_gate()
 
 def test_vendored_forge_changes_trigger() -> None:
     for path in (
-        "src/kernelforge/cli/forge_loop_command.py",
-        "src/kernelforge/workflows/forge_loop/iteration/runner.py",
-        "src/kernelforge/examples/triton-softmax-forge-loop/driver.py",
+        "hyperloom/libs/kernelforge/cli/forge_loop_command.py",
+        "hyperloom/libs/kernelforge/workflows/forge_loop/iteration/runner.py",
+        "hyperloom/libs/kernelforge/examples/triton-softmax-forge-loop/driver.py",
         "pyproject.toml",
     ):
         assert gate.requires_forge_e2e([path]), path
@@ -40,17 +40,17 @@ def test_vendored_forge_changes_trigger() -> None:
 
 def test_shared_package_changes_trigger() -> None:
     """KernelForge runs on hyperloom_common, so a change there changes what the smoke exercises."""
-    for path in ("src/hyperloom_common/io.py", "src/hyperloom_common/llm/llm_config.py"):
+    for path in ("hyperloom/libs/hyperloom_common/io.py", "hyperloom/libs/hyperloom_common/llm/llm_config.py"):
         assert gate.requires_forge_e2e([path]), path
 
 
 def test_fusion_and_gemm_only_changes_do_not_trigger() -> None:
     assert not gate.requires_forge_e2e(
         [
-            "src/kernelforge/workflows/forge_fusion/loop.py",
-            "src/kernelforge/tests/workflows/forge_fusion/test_loop.py",
-            "src/kernelforge/workflows/gemm_tune/router.py",
-            "src/kernelforge/tests/workflows/gemm_tune/test_router.py",
+            "hyperloom/libs/kernelforge/workflows/forge_fusion/loop.py",
+            "hyperloom/libs/kernelforge/tests/workflows/forge_fusion/test_loop.py",
+            "hyperloom/libs/kernelforge/workflows/gemm_tune/router.py",
+            "hyperloom/libs/kernelforge/tests/workflows/gemm_tune/test_router.py",
         ]
     )
 
@@ -58,8 +58,8 @@ def test_fusion_and_gemm_only_changes_do_not_trigger() -> None:
 def test_shared_or_loop_change_still_triggers_alongside_excluded_changes() -> None:
     assert gate.requires_forge_e2e(
         [
-            "src/kernelforge/workflows/gemm_tune/router.py",
-            "src/kernelforge/agent_backends/codex.py",
+            "hyperloom/libs/kernelforge/workflows/gemm_tune/router.py",
+            "hyperloom/libs/kernelforge/agent_backends/codex.py",
         ]
     )
 
@@ -79,8 +79,8 @@ def test_unrelated_hyperloom_changes_do_not_trigger() -> None:
     assert not gate.requires_forge_e2e(
         [
             "docs/user-guide/quickstart.md",
-            "src/hyperloom/rounds/suite/config.py",
-            "src/hyperloom/recipe_kb/tests/test_client.py",
+            "hyperloom/program/hyperloom/rounds/suite/config.py",
+            "hyperloom/program/hyperloom/recipe_kb/tests/test_client.py",
         ]
     )
 
@@ -90,8 +90,8 @@ def test_previous_filename_can_trigger_a_rename_out_of_forge() -> None:
     # file cannot evade the gate.
     assert gate.requires_forge_e2e(
         [
-            "src/hyperloom/unrelated/new_home.py",
-            "src/kernelforge/workflows/forge_loop/old_home.py",
+            "hyperloom/program/hyperloom/unrelated/new_home.py",
+            "hyperloom/libs/kernelforge/workflows/forge_loop/old_home.py",
         ]
     )
 
@@ -99,8 +99,8 @@ def test_previous_filename_can_trigger_a_rename_out_of_forge() -> None:
 def test_rename_confined_to_excluded_products_does_not_trigger() -> None:
     assert not gate.requires_forge_e2e(
         [
-            "src/kernelforge/workflows/forge_fusion/new_home.py",
-            "src/kernelforge/workflows/gemm_tune/old_home.py",
+            "hyperloom/libs/kernelforge/workflows/forge_fusion/new_home.py",
+            "hyperloom/libs/kernelforge/workflows/gemm_tune/old_home.py",
         ]
     )
 
@@ -162,4 +162,4 @@ def test_legacy_template_entry_point_runs_the_vendored_example() -> None:
     wrapper = (_ROOT / "examples" / "triton-softmax-forge-loop" / "run_example.sh").read_text(encoding="utf-8")
 
     assert '"${ROOT}[forge,forge-profiling]"' in wrapper
-    assert "/src/kernelforge/examples/triton-softmax-forge-loop/run_example.sh" in wrapper
+    assert "/hyperloom/libs/kernelforge/examples/triton-softmax-forge-loop/run_example.sh" in wrapper

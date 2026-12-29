@@ -13,6 +13,7 @@ Usage: python scripts/check_wheel_contents.py dist/*.whl
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import zipfile
 from fnmatch import fnmatchcase
@@ -24,6 +25,7 @@ except ModuleNotFoundError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib  # type: ignore[no-redef]
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+_ENCODING = "utf-8"
 
 
 def _excluded_package_patterns(cfg: dict) -> list[str]:
@@ -83,12 +85,29 @@ def shipped_by_glob(relative: Path, pattern: str) -> bool:
     return all(not name.startswith(".") or name in literal for name in relative.parts)
 
 
+def package_places(cfg: dict) -> list[Path]:
+    """The folders the build looks for packages in: ``[tool.setuptools.packages.find] where``."""
+    return [_REPO_ROOT / where for where in cfg["tool"]["setuptools"]["packages"]["find"]["where"]]
+
+
+def package_place(cfg: dict, package: str) -> Path | None:
+    """The place that holds ``package`` (a dotted name), or None when no place does."""
+    for place in package_places(cfg):
+        if (place / package.replace(".", "/")).is_dir():
+            return place
+    return None
+
+
 def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list[str]:
     """Every file a package-data glob matches on disk, and setuptools ships, must exist in the wheel."""
     present = set(names)
     errors: list[str] = []
     for package, patterns in cfg["tool"]["setuptools"]["package-data"].items():
-        package_dir = _REPO_ROOT / "src" / package.replace(".", "/")
+        place = package_place(cfg, package)
+        if place is None:
+            errors.append(f"{package}: its folder is in none of the places packages are found in (packages.find where)")
+            continue
+        package_dir = place / package.replace(".", "/")
         for pattern in patterns:
             # ``data/**/*`` matches directories too; only files are wheel entries.
             matches = sorted(
@@ -100,7 +119,7 @@ def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list
                 errors.append(f"{package}: '{pattern}' matches no file on disk (dead declaration)")
                 continue
             for match in matches:
-                arcname = str(match.relative_to(_REPO_ROOT / "src"))
+                arcname = str(match.relative_to(place))
                 if arcname not in present:
                     errors.append(f"{package}: declared '{arcname}' is missing from the wheel")
     return errors
@@ -129,6 +148,19 @@ _NON_EMPTY_TREES = {
     "kernelforge/roofline_ceiling/resources/": 1,
 }
 
+_INSPECTOR_DIR = "hyperloom/inspector/static/modern/"
+_INSPECTOR_PAGE = _INSPECTOR_DIR + "index.html"
+
+#: Individual resources whose absence is a packaging bug rather than a smaller
+#: tree. A count floor cannot express "this specific file".
+_REQUIRED_FILES = (
+    # The Inspector UI, built by the in-tree backend; its package-data glob is checked only against what the
+    # checkout happens to hold, so this names the page the wheel must carry either way.
+    _INSPECTOR_PAGE,
+)
+_EXTERNAL_REF = re.compile(r"""(?<![\w-])(?:src|href)\s*=\s*["']?(?:[a-z][a-z0-9+.-]*:)?//""", re.IGNORECASE)
+_INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*(?<![\w-])src\s*=)[^>]*>", re.IGNORECASE)
+
 
 def _check_resource_trees_are_populated(names: list[str]) -> list[str]:
     errors = []
@@ -136,6 +168,25 @@ def _check_resource_trees_are_populated(names: list[str]) -> list[str]:
         count = sum(1 for n in names if n.startswith(prefix) and not n.endswith("/"))
         if count < floor:
             errors.append(f"{prefix} ships {count} files, below the floor of {floor}")
+    if not any(n.startswith(_INSPECTOR_DIR + "assets/") and n.endswith(".js") for n in names):
+        errors.append(f"{_INSPECTOR_DIR}assets/ ships no script: the Inspector UI build is incomplete")
+    present = set(names)
+    errors.extend(
+        f"{required} is declared but missing from the wheel" for required in _REQUIRED_FILES if required not in present
+    )
+    return errors
+
+
+def _check_inspector_page_is_self_contained(zf: zipfile.ZipFile, names: list[str]) -> list[str]:
+    """The Inspector page must load in an air-gapped pod behind a port-forward, under a CSP without inline scripts."""
+    if _INSPECTOR_PAGE not in names:
+        return []  # reported as a missing required file
+    page = zf.read(_INSPECTOR_PAGE).decode(_ENCODING)
+    errors = []
+    if _EXTERNAL_REF.search(page):
+        errors.append(f"{_INSPECTOR_PAGE} loads a resource from another host; the page must be self-contained")
+    if _INLINE_SCRIPT.search(page):
+        errors.append(f"{_INSPECTOR_PAGE} has an inline <script>, which the Inspector's CSP (script-src 'self') blocks")
     return errors
 
 
@@ -143,7 +194,7 @@ def _check_license_metadata(zf: zipfile.ZipFile, names: list[str]) -> list[str]:
     metadata_name = next((n for n in names if n.endswith(".dist-info/METADATA")), None)
     if metadata_name is None:
         return ["wheel has no dist-info/METADATA"]
-    metadata = zf.read(metadata_name).decode("utf-8")
+    metadata = zf.read(metadata_name).decode(_ENCODING)
     if "License-Expression:" not in metadata:
         return ["METADATA lacks License-Expression (PEP 639 license form regressed)"]
     return []
@@ -154,7 +205,7 @@ def main() -> int:
     parser.add_argument("wheel", type=Path, help="path to the built .whl")
     args = parser.parse_args()
 
-    cfg = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    cfg = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding=_ENCODING))
     with zipfile.ZipFile(args.wheel) as zf:
         names = zf.namelist()
         errors = [
@@ -162,6 +213,7 @@ def main() -> int:
             *_check_declared_package_data_is_present(cfg, names),
             *_check_data_files_are_present(cfg, names),
             *_check_resource_trees_are_populated(names),
+            *_check_inspector_page_is_self_contained(zf, names),
             *_check_license_metadata(zf, names),
         ]
 

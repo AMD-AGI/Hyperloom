@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.checkpoint/2",
+  "title": "checkpoints/NNNN.json: a session's checkpoint after iteration NNNN",
+  "description": "From arbor.host 2.41, what a launcher may rely on in a checkpoint's manifest. Arbor writes one after every pass and after a round end (unless the config says `\"checkpoints\": false`), as `<session>/checkpoints/NNNN.json`, NNNN the iteration zero-padded to four digits; `<session>/checkpoints/LATEST` holds the newest's number. A later write at the same iteration (a round end, a pause) replaces the file, so `id` and `at` can change for one number. A launcher that continues a campaign on another node checks that the newest's `iteration` is the session's own (session.json) and that its tree was captured, then runs `arbor restore`. The manifest holds much more that is Arbor's own (the tree, its history, the session's state, the prompts, a fingerprint): nothing inside those is the contract's. `python3 -m arbor checkpoint verify` rechecks the manifest against its `id` and every object against its digest.",
+  "type": "object",
+  "required": ["schema", "iteration", "id", "at"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {"const": "arbor.checkpoint/2"},
+    "session_format": {"type": "integer", "description": "the session's format when it was written: what `arbor restore` and a start refuse on when this Arbor does not continue it"},
+    "iteration": {"type": "integer", "description": "the pass it was written after: session.json's iteration at that boundary"},
+    "id": {"type": "string", "description": "the digest of the manifest's own content, without this key"},
+    "at": {"type": "string", "description": "when it was written, ISO 8601 UTC"},
+    "tree": {"type": ["object", "null"], "description": "the served tree against the root; null when none was captured: with `tree_error` it cannot be restored, without one the campaign had no workspace"},
+    "tree_error": {"type": "string", "description": "why the tree was not captured (a credential-shaped value in it, a git failure)"},
+    "reason": {"type": "string", "description": "why it was written, when it says: a pause's checkpoint says so here"}
+  }
+}

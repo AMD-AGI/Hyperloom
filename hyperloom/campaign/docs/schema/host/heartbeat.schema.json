@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.heartbeat/1",
+  "title": "heartbeat.json: a run is alive, and what it is doing",
+  "description": "In both modes from arbor.host 2.4 (component mode only before). Rewritten every heartbeat_s (the contract's timing) from a daemon thread, which says only that the process lives, and at once by the loop at each phase boundary. phase_deadline says how long is too long: past it the phase is stuck, not slow, and the phase watchdog ends the run (exit 70, the phase written as stuck). phase_started, phase_deadline and loop_epoch are there from 2.4, so a heartbeat written before it validates without them.",
+  "type": "object",
+  "required": ["schema", "ts", "epoch", "pid", "iteration", "phase", "arbor"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "arbor.heartbeat/1"},
+    "ts": {"type": "string", "description": "when it was written, ISO 8601"},
+    "epoch": {"type": "number", "description": "the same, in seconds"},
+    "pid": {"type": "integer", "description": "the driver's process"},
+    "iteration": {"type": ["integer", "null"]},
+    "phase": {"type": "string", "description": "start, iteration, agent, server, bench, correctness, short_prompts, critic, between, review, conflicts, exit, or stuck (the phase watchdog fired)"},
+    "phase_started": {"type": "number", "description": "when the loop entered the phase, epoch seconds (from 2.4)"},
+    "phase_deadline": {"type": ["number", "null"], "description": "past it the phase is stuck: its cap plus phase_grace_s, epoch seconds; null for a phase with no cap (from 2.4)"},
+    "loop_epoch": {"type": "number", "description": "the last time the loop itself wrote, never the thread, epoch seconds (from 2.4)"},
+    "reason": {"type": "string", "description": "with phase exit: the exit record's reason; with phase stuck: which phase ran past its deadline"},
+    "arbor": {"type": "object", "required": ["version", "commit"], "additionalProperties": false,
+              "properties": {"version": {"type": "string"}, "commit": {"type": ["string", "null"]}}}
+  }
+}

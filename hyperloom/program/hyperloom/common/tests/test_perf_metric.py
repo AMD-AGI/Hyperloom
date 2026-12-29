@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+from __future__ import annotations
+
+import pytest
+
+from hyperloom_common.env import EnvValueError
+from hyperloom.common.perf_metric import (
+    GRADED_DURATION,
+    GRADED_ERROR_RATE,
+    GRADED_INTVTY,
+    GRADED_REQUESTS_TOTAL,
+    GRADED_TOTAL,
+    GRADED_UNSERVED_REQUESTS,
+    graded_axes_of,
+    holds_within_band,
+    incomparability_reason,
+    parse_intvty_noise_pct,
+)
+
+# Shaped like a measured AgentX round: prefill dominates the token budget (~114k prompt / ~806 output tokens), so
+# total is essentially input. e2e_norm_intvty_p90 is the slow tail, P10 of per-request OSL/E2EL_s; the p50 is the
+# median of the same rate and runs well above it on this heavy-tailed corpus.
+_BASELINE = {
+    "input_throughput": 25801.36,
+    "output_throughput": 183.44,
+    "total_throughput": 25984.80,
+    "e2e_norm_intvty_p90": 22.56,  # realistic Kimi-K3 p10 value
+    "e2e_norm_intvty_p50": 56.55,
+}
+
+
+def _measured(**pct: float) -> dict[str, float]:
+    """Baseline with named axes scaled."""
+    out = dict(_BASELINE)
+    for axis, delta in pct.items():
+        out[axis] = _BASELINE[axis] * (1.0 + delta / 100.0)
+    return out
+
+
+@pytest.mark.parametrize("delta_pct,holds", [(-6.0, False), (-4.0, True)], ids=["past_band", "within_band"])
+def test_intvty_gate_vetoes_only_past_the_band(delta_pct, holds):
+    candidate = graded_axes_of(_measured(e2e_norm_intvty_p90=delta_pct))
+    anchor = graded_axes_of(_BASELINE)
+    assert holds_within_band(candidate, anchor, GRADED_INTVTY) is holds
+
+
+@pytest.mark.parametrize("scale,holds", [(0.97, True), (0.90, False)], ids=["within_band", "past_band"])
+def test_tput_guard_rejects_only_past_the_band(scale, holds):
+    cand = graded_axes_of({**_BASELINE, "total_throughput": _BASELINE["total_throughput"] * scale})
+    anch = graded_axes_of(_BASELINE)
+    assert holds_within_band(cand, anch, GRADED_TOTAL) is holds
+
+
+@pytest.mark.parametrize("raw,expected", [("2.5", 2.5), ("0", 0.0), ("", 5.0)])
+def test_band_env_override(monkeypatch, raw, expected):
+    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", raw)
+    assert parse_intvty_noise_pct() == pytest.approx(expected)
+
+
+def test_a_band_with_a_unit_on_it_does_not_grade_against_the_default(monkeypatch):
+    """The band decides KEEP vs REVERT, so a value nobody can read must not become 5%."""
+    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "5%")
+    with pytest.raises(EnvValueError, match="HYPERLOOM_PERF_NOISE_PCT"):
+        parse_intvty_noise_pct()
+
+
+def test_graded_axes_publish_the_display_figures():
+    """SBD reads these through graded_axes_of, so they have to survive the projection."""
+    from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT_PER_GPU
+
+    source = {
+        **_BASELINE,
+        GRADED_OUTPUT_PER_GPU: 22.93,
+        "ttft_p50_ms": 110.0,
+        "ttft_p90_ms": 240.0,
+        "tpot_p50_ms": 18.0,
+        "tpot_p90_ms": 34.0,
+    }
+    axes = graded_axes_of(source)
+    assert axes[GRADED_OUTPUT_PER_GPU] == 22.93
+    assert (axes["ttft_p50_ms"], axes["ttft_p90_ms"]) == (110.0, 240.0)
+    assert (axes["tpot_p50_ms"], axes["tpot_p90_ms"]) == (18.0, 34.0)
+    for key in (GRADED_OUTPUT_PER_GPU, "ttft_p50_ms", "ttft_p90_ms", "tpot_p50_ms", "tpot_p90_ms"):
+        assert key in GRADED_AXIS_KEYS
+
+
+@pytest.mark.parametrize("key", ["tpot_p50_ms", "request_error_rate", "graded_unserved_requests"])
+def test_an_integer_beyond_float_range_is_skipped_not_raised(key):
+    """A JSON integer too large for a float drops that one axis and keeps the rest."""
+    assert graded_axes_of({"ttft_p50_ms": 13, key: 10**309}) == {"ttft_p50_ms": 13.0}
+
+
+def test_the_comparability_inputs_are_published_axes():
+    """A verdict SBD cannot re-derive is a verdict nobody can audit.
+
+    ``incomparability_reason`` refuses a pair on these two, so publishing the objective and its guards while
+    omitting them leaves a reader unable to tell a REVERT on the objective from one on a drifted window.
+    """
+    from hyperloom.common.perf_metric import GRADED_AXIS_KEYS
+
+    axes = graded_axes_of({**_BASELINE, GRADED_DURATION: 3600.0, GRADED_ERROR_RATE: 0.0})
+    assert GRADED_DURATION in GRADED_AXIS_KEYS
+    assert GRADED_ERROR_RATE in GRADED_AXIS_KEYS
+    assert axes[GRADED_DURATION] == 3600.0
+    # Zero errors is a measured fact, not a missing one: coalescing it away would publish the clean round and the
+    # unreported round as the same thing.
+    assert axes[GRADED_ERROR_RATE] == 0.0
+
+
+# --- the extra-failed-requests guard ---
+
+_WINDOW = {GRADED_DURATION: 3600.0}
+# 1000 requests, 2 of them unserved and 18 short: the client counted 20 failed.
+_COUNTED = {**_WINDOW, GRADED_ERROR_RATE: 2.0, GRADED_UNSERVED_REQUESTS: 2.0, GRADED_REQUESTS_TOTAL: 1000.0}
+_UNCOUNTED = {**_WINDOW, GRADED_ERROR_RATE: 30.0}
+
+
+def test_the_guard_compares_unserved_rates_not_counts():
+    """A round that sent twice the requests may leave twice as many unserved at the same rate."""
+    candidate = {**_COUNTED, GRADED_UNSERVED_REQUESTS: 4.0, GRADED_REQUESTS_TOTAL: 2000.0}
+    assert incomparability_reason(candidate, _COUNTED) == ""
+    assert incomparability_reason({**candidate, GRADED_REQUESTS_TOTAL: 500.0}, _COUNTED) == "extra_failed_requests"
+
+
+def test_a_side_that_did_not_count_is_judged_on_every_failed_request():
+    """An uncounted side may have left all its failures unserved, so it is never read as having left none."""
+    assert incomparability_reason(_UNCOUNTED, _COUNTED) == "extra_failed_requests"
+    assert incomparability_reason(_COUNTED, _UNCOUNTED) == ""
+
+
+def test_a_pair_reporting_no_failures_at_all_is_not_comparable():
+    assert incomparability_reason(_WINDOW, _COUNTED) == "comparability_inputs_missing"
+    assert incomparability_reason(_COUNTED, _WINDOW) == "comparability_inputs_missing"
+
+
+def test_the_request_counts_survive_the_projection():
+    """The next anchor is the record ``graded_axes_of`` stamps."""
+    projected = graded_axes_of({**_BASELINE, **_COUNTED, GRADED_UNSERVED_REQUESTS: 0.0})
+    assert projected[GRADED_UNSERVED_REQUESTS] == 0.0
+    assert projected[GRADED_REQUESTS_TOTAL] == 1000.0

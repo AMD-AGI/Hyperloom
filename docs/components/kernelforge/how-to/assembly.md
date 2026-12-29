@@ -263,9 +263,9 @@ Gluon, and a standalone HIP build through the same preparation gates, then repla
 each patch in a fresh checkout. These tests require their respective compilers.
 
 ```bash
-pytest -q src/kernelforge/tests/kernel_backends/assembly/test_assembly_campaign_gpu.py \
-  src/kernelforge/tests/kernel_backends/assembly/test_assembly_flydsl_gpu.py \
-  src/kernelforge/tests/kernel_backends/assembly/test_assembly_triton_gpu.py
+pytest -q hyperloom/libs/kernelforge/tests/kernel_backends/assembly/test_assembly_campaign_gpu.py \
+  hyperloom/libs/kernelforge/tests/kernel_backends/assembly/test_assembly_flydsl_gpu.py \
+  hyperloom/libs/kernelforge/tests/kernel_backends/assembly/test_assembly_triton_gpu.py
 ```
 
 These optional tests require PyTorch for ROCm, FlyDSL, and a compatible GPU. They verify

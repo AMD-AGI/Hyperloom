@@ -24,8 +24,10 @@ import pytest
 from hyperloom.cli.options import build_parser
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
+SKILL = REPO_ROOT / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
+#: Where a checkout keeps the demo skills the package installs.
+DEMO_SKILLS = REPO_ROOT / "examples" / "program"
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
 COMMANDS = ("run", "final-only", "review", "conc-sweep")
 #: Options of the other programs the skill runs: ``docker run`` for the container, ``docker ps`` in the GPU probe, and
@@ -62,7 +64,7 @@ def test_every_option_in_the_skill_is_accepted() -> None:
 
 @pytest.mark.parametrize("demo", DEMOS)
 def test_each_demo_preset_parses_as_run_options(demo: str) -> None:
-    (block,) = _RUN_FLAGS_BLOCK.findall((REPO_ROOT / "examples" / demo / "SKILL.md").read_text(encoding="utf-8"))
+    (block,) = _RUN_FLAGS_BLOCK.findall((DEMO_SKILLS / demo / "SKILL.md").read_text(encoding="utf-8"))
     printed = subprocess.run(
         ["bash", "-c", block + '\nprintf "%s\\0" "${RUN_FLAGS[@]}"'],
         env={"PATH": "/usr/bin:/bin", "FRAMEWORK": "vllm"},
@@ -89,7 +91,7 @@ def _first_block(heading: str) -> str:
 
 def _health_check(workspace: Path, run_env: Path) -> str:
     """The execution shell, then the health check without its wait, as an agent runs them in one shell."""
-    assets = workspace / "src" / "hyperloom" / "host_setup" / "assets"
+    assets = workspace / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(workspace) / "runtime_env.sh").read_bytes())
@@ -164,7 +166,7 @@ def test_gpu_probe_finds_every_session_the_host_check_finds_and_not_itself(tmp_p
     bin_dir.mkdir()
     (bin_dir / "hyperloom").write_text(sleep, encoding="utf-8")
     runs.mkdir(parents=True)
-    assets = tmp_path / "src" / "hyperloom" / "host_setup" / "assets"
+    assets = tmp_path / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(tmp_path) / "runtime_env.sh").read_bytes())
@@ -210,7 +212,7 @@ def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: P
     apart: the later ones find the session directory and the interpreter the session was launched with through the
     ``RUN_ENV`` the launch named, with nothing carried over, a final-only that was refused once included."""
     workspace, session, calls = tmp_path / "workspace", tmp_path / "data" / "m" / "MB-t", tmp_path / "calls.jsonl"
-    assets = workspace / "src" / "hyperloom" / "host_setup" / "assets"
+    assets = workspace / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(workspace) / "runtime_env.sh").read_bytes())

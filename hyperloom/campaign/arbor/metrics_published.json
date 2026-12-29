@@ -1,0 +1,292 @@
+{
+ "_": "The metric names Arbor has published (arbor/metrics.py): a name here keeps its kind, unit and labels and is never removed. Add a line when a metric is registered; never change or delete one.",
+ "metrics": [
+  {
+   "name": "agent.cli.version",
+   "kind": "scalar",
+   "unit": "text",
+   "labels": [],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.context.compactions_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.context.final_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.context.peak_pct",
+   "kind": "series",
+   "unit": "pct",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.context.peak_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.context.window_tokens",
+   "kind": "scalar",
+   "unit": "tokens",
+   "labels": [
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.model",
+   "kind": "scalar",
+   "unit": "text",
+   "labels": [
+    "role"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.sdk.version",
+   "kind": "scalar",
+   "unit": "text",
+   "labels": [],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.api_s",
+   "kind": "series",
+   "unit": "s",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.cache_creation_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.cache_read_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.calls_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.input_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.output_tokens",
+   "kind": "series",
+   "unit": "tokens",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.starts_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "agent.turn.wall_s",
+   "kind": "series",
+   "unit": "s",
+   "labels": [
+    "iteration",
+    "role",
+    "model"
+   ],
+   "since": "@since(metrics-file)"
+  },
+  {
+   "name": "campaign.baseline",
+   "kind": "scalar",
+   "unit": "own",
+   "labels": [],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.best",
+   "kind": "scalar",
+   "unit": "own",
+   "labels": [],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.by",
+   "kind": "series",
+   "unit": "text",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.cause",
+   "kind": "series",
+   "unit": "text",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.compounded_gain_pct",
+   "kind": "series",
+   "unit": "pct",
+   "labels": [
+    "iteration"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.gain_baseline_pct",
+   "kind": "series",
+   "unit": "pct",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.metric",
+   "kind": "series",
+   "unit": "own",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.objective",
+   "kind": "scalar",
+   "unit": "text",
+   "labels": [],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "campaign.verdict",
+   "kind": "series",
+   "unit": "text",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "map.directions.closed_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "round"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "map.directions.open_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "round"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "map.directions.pending_count",
+   "kind": "series",
+   "unit": "count",
+   "labels": [
+    "round"
+   ],
+   "since": "@since(metrics-campaign)"
+  },
+  {
+   "name": "time.iteration.wall_s",
+   "kind": "series",
+   "unit": "s",
+   "labels": [
+    "iteration",
+    "order",
+    "chapter"
+   ],
+   "since": "@since(metrics-campaign)"
+  }
+ ]
+}

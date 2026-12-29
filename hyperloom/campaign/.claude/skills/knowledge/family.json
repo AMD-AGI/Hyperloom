@@ -1,0 +1,6 @@
+{
+  "name": "knowledge",
+  "version": "1.0.0",
+  "description": "Search the knowledge packages registered with Arbor (KernelForge's knowledge base, the curated KernelForge pages Arbor carries, Arbor's notes, and the sources the internal tree registers beside them, one of them only in a campaign that opts in), each pinned, and get small cited answers without reading the pages.",
+  "author": {"name": "Arbor"}
+}

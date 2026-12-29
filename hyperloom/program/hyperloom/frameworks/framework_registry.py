@@ -1,0 +1,268 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Single source of truth for inference-framework capabilities.
+
+The launch facts (kind, package, expert-parallel flag) are ``inference_suite.frameworks``'s; this registry derives
+them and holds only Hyperloom's own facts.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
+
+
+@dataclass(frozen=True)
+class FrameworkSpec:
+    """Hyperloom's own facts about one inference framework."""
+
+    name: str
+    extra_args_env: str
+    repo_url: str | None
+    # The image's default checkout of the framework's source; ``None`` when it has none.
+    source_root: str | None
+    # The native component the session builds the server from out of the framework checkout; ``None`` when the server
+    # is the image's.
+    native_component: str | None = None
+    # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
+    # shipped script measures, which no test may change.
+    workload_envs: tuple[str, ...] = ()
+    workload_options: tuple[str, ...] = ()
+    # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
+    model_name_env: str | None = None
+    # The server option that sets the engine's random seed; ``None`` when it takes none. sglang draws a fresh one at
+    # every start when it is not given.
+    seed_flag: str | None = None
+    # Server flags that select the workload and must stay at the base launch's value, including unset.
+    pinned_server_args: tuple[str, ...] = ()
+    # A profile-only server option that prints HAL dispatch timings at shutdown, without a torch client.
+    hal_statistics_flag: str | None = None
+
+
+SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
+
+
+# The single registry (one entry per ``inference_suite.frameworks.Framework``).
+FRAMEWORKS: dict[str, FrameworkSpec] = {
+    Framework.SGLANG.value: FrameworkSpec(
+        name=Framework.SGLANG.value,
+        extra_args_env="EXTRA_SGLANG_ARGS",
+        repo_url="https://github.com/sgl-project/sglang.git",
+        source_root="/sgl-workspace/sglang/",
+        seed_flag="--random-seed",
+    ),
+    Framework.VLLM.value: FrameworkSpec(
+        name=Framework.VLLM.value,
+        extra_args_env="EXTRA_VLLM_ARGS",
+        repo_url="https://github.com/ROCm/vllm.git",
+        source_root="/sgl-workspace/vllm/",
+        seed_flag="--seed",
+    ),
+    Framework.ATOM.value: FrameworkSpec(
+        name=Framework.ATOM.value,
+        extra_args_env="EXTRA_ATOM_ARGS",
+        repo_url="https://github.com/ROCm/ATOM.git",
+        source_root="/app/ATOM/atom/",
+    ),
+    Framework.XDIT.value: FrameworkSpec(
+        name=Framework.XDIT.value,
+        extra_args_env="EXTRA_XDIT_ARGS",
+        repo_url="https://github.com/xdit-project/xDiT.git",
+        source_root="/app/xDiT/",
+        model_name_env="XDIT_MODEL_NAME",
+        workload_envs=(
+            "XDIT_MODEL_NAME",
+            "XDIT_MODEL_ARG",
+            "XDIT_PROMPT",
+            "XDIT_INPUT_IMAGE",
+            "XDIT_SEED",
+            "XDIT_HEIGHT",
+            "XDIT_WIDTH",
+            "XDIT_NUM_STEPS",
+            "XDIT_GUIDANCE_SCALE",
+            "XDIT_MAX_SEQ_LEN",
+            "XDIT_WARMUP_CALLS",
+            "XDIT_NUM_ITERATIONS",
+        ),
+        workload_options=(
+            "--model",
+            "--prompt",
+            "--input_images",
+            "--seed",
+            "--height",
+            "--width",
+            "--num_inference_steps",
+            "--guidance_scale",
+            "--max_sequence_length",
+            "--warmup_calls",
+            "--num_iterations",
+            "--output_directory",
+        ),
+    ),
+    Framework.LLAMACPP.value: FrameworkSpec(
+        name=Framework.LLAMACPP.value,
+        extra_args_env="EXTRA_LLAMACPP_ARGS",
+        repo_url="https://github.com/ggml-org/llama.cpp.git",
+        source_root=None,
+        native_component="llamacpp",
+    ),
+    # The server is the installed hrx-loom SDK's loom-serve; a session changes the model package named by --model.
+    Framework.LOOM.value: FrameworkSpec(
+        name=Framework.LOOM.value,
+        extra_args_env="EXTRA_LOOM_ARGS",
+        repo_url="https://github.com/ROCm/hrx-system.git",
+        source_root=None,
+        pinned_server_args=("preset",),
+        hal_statistics_flag="--print_device_statistics",
+    ),
+    Framework.CUSTOM.value: FrameworkSpec(
+        name=Framework.CUSTOM.value,
+        extra_args_env="EXTRA_CUSTOM_ARGS",
+        repo_url=None,
+        source_root=None,
+    ),
+}
+
+DEFAULT_FRAMEWORK = Framework.SGLANG.value
+
+#: The session's framework: the CLI settles it at start and resume and exports it to every process the session runs.
+SESSION_FRAMEWORK_ENV = "FRAMEWORK"
+
+
+def names() -> tuple[str, ...]:
+    """Return the canonical tuple of supported framework names."""
+    return tuple(FRAMEWORKS)
+
+
+def session_framework() -> str:
+    """The framework this session serves, from :data:`SESSION_FRAMEWORK_ENV`.
+
+    Raises:
+        RuntimeError: The variable is unset or blank, so this process runs outside a session's settled environment.
+    """
+    framework = os.environ.get(SESSION_FRAMEWORK_ENV, "").strip().lower()
+    if not framework:
+        raise RuntimeError(
+            f"{SESSION_FRAMEWORK_ENV} is not set: the session's framework is settled when the session starts and "
+            f"exported to the processes it starts; set {SESSION_FRAMEWORK_ENV} to run this outside one"
+        )
+    return framework
+
+
+def is_supported(framework: str | None) -> bool:
+    """Return whether ``framework`` is a registered framework."""
+    return str(framework or "").strip().lower() in FRAMEWORKS
+
+
+def _spec_or_default(framework: str | None) -> FrameworkSpec:
+    """Return the spec for ``framework`` or the default's spec when unknown."""
+    key = str(framework or "").strip().lower()
+    return FRAMEWORKS.get(key, FRAMEWORKS[DEFAULT_FRAMEWORK])
+
+
+def is_scriptable(framework: str | None) -> bool:
+    """Return whether ``framework`` is a server-less scriptable workload."""
+    return _facts(_spec_or_default(framework)).kind is FrameworkKind.SCRIPTABLE
+
+
+def _registered_spec(framework: str) -> FrameworkSpec:
+    """Return the spec for ``framework``; raises ``KeyError`` when it is not registered."""
+    return FRAMEWORKS[framework.strip().lower()]
+
+
+def _facts(spec: FrameworkSpec) -> FrameworkFacts:
+    return framework_facts(Framework(spec.name))
+
+
+def python_package(framework: str) -> str | None:
+    """Return the package ``framework`` imports as, or ``None`` when it ships none."""
+    return _facts(_registered_spec(framework)).python_package
+
+
+def source_root(framework: str) -> str | None:
+    """Return the image's default checkout of ``framework``, or ``None`` when it has none."""
+    return _registered_spec(framework).source_root
+
+
+def serves_model_package(framework: str | None) -> bool:
+    """Whether the framework serves a package with a model card and editable program sources."""
+    return _facts(_spec_or_default(framework)).model_card is not None
+
+
+def confined_by_rocr_mask(framework: str | None) -> bool:
+    """Whether ROCr's device mask holds the framework's server to its cards: not when it opens them another way and
+    takes its cards from a variable of its own (``FrameworkFacts.gpu_assignment_env``), as HRX does."""
+    return _facts(_spec_or_default(framework)).gpu_assignment_env is None
+
+
+def reads_hf_checkpoint(framework: str | None) -> bool:
+    """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
+    ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
+    package's ``model.json``)."""
+    facts = _facts(_spec_or_default(framework))
+    return facts.model_file is None and facts.model_card is None
+
+
+def native_component(framework: str) -> str | None:
+    """Return the native component a session of ``framework`` builds its server from, or ``None`` when it builds none."""
+    spec = FRAMEWORKS.get(framework.strip().lower())
+    return None if spec is None else spec.native_component
+
+
+def repo_url(framework: str) -> str:
+    """Return ``framework``'s upstream repo URL, or ``""`` when it has none."""
+    return _registered_spec(framework).repo_url or ""
+
+
+def torch_profiled(framework: str | None) -> bool:
+    """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
+    command = _facts(_spec_or_default(framework)).server_command
+    return command is None or not command.native
+
+
+def hal_statistics_flag(framework: str | None) -> str | None:
+    """The HAL statistics switch for a native profile, absent for servers without one."""
+    return _spec_or_default(framework).hal_statistics_flag
+
+
+def profile_has_op_shares(framework: str | None) -> bool:
+    """Whether an analysed profile of ``framework`` leaves op shares; without the torch profiler it ranks dispatches
+    only."""
+    return torch_profiled(framework)
+
+
+def shipped_config_name(kind: str, framework: str) -> str:
+    """Return the shipped ``<kind>_<framework>.yaml`` asset name."""
+    return f"{kind}_{_registered_spec(framework).name}.yaml"
+
+
+def extra_args_env(framework: str | None) -> str:
+    """Return the point env var used to append backend args."""
+    return _spec_or_default(framework).extra_args_env
+
+
+def server_args_env_name(framework: str | None) -> str:
+    """Return the point env var used to append backend server args."""
+    name = str(framework or "").strip().lower()
+    if is_supported(name):
+        return extra_args_env(name)
+    for fw in names():
+        if fw in name:
+            return extra_args_env(fw)
+    return extra_args_env(DEFAULT_FRAMEWORK)
+
+
+def expert_parallel_flag(framework: str | None) -> tuple[str, tuple[str, ...], bool] | None:
+    """Return ``(flag, aliases, takes_size)`` of the expert-parallel option of the server reading ``framework``'s args."""
+    env_name = server_args_env_name(framework)
+    spec = next(spec for spec in FRAMEWORKS.values() if spec.extra_args_env == env_name)
+    flag = _facts(spec).expert_parallel
+    return None if flag is None else (flag.flag, flag.aliases, flag.takes_size)
+
+
+def model_name_env(framework: str) -> str | None:
+    """Return the variable ``framework``'s shipped script reads the model's registry name from, ``None`` for none."""
+    return _registered_spec(framework).model_name_env
