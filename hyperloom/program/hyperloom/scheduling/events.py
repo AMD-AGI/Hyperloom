@@ -39,8 +39,9 @@ them: the toolbox loads the round library, which importing the session must not.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -132,10 +133,13 @@ def integration_moved(report: MergeReport) -> SessionEvent | None:
 
 def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> SessionEvent | None:
     """The event of the integration head's op shares going from ``before`` to ``after``: its largest op changed, or
-    that op's share fell by more than :data:`BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare."""
+    that op's share fell by more than :data:`BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare. When one
+    profile does not name the other's largest op, both are compared by kernel (:func:`_by_kernel`)."""
 
     if before is None or after is None or not before.shares or not after.shares:
         return None
+    if before.largest(1)[0][0] not in after.shares or after.largest(1)[0][0] not in before.shares:
+        before, after = _by_kernel(before), _by_kernel(after)
     [(old_op, old_share)], [(new_op, new_share)] = before.largest(1), after.largest(1)
     if new_op == old_op and old_share - after.shares.get(old_op, 0.0) <= BOTTLENECK_SHIFT_PP:
         return None
@@ -149,6 +153,16 @@ def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> Session
         "previous_share_pct": old_share,
     }
     return SessionEvent(EventKind.BOTTLENECK_MOVED, reason, detail)
+
+
+def _by_kernel(shares: OpShares) -> OpShares:
+    """``shares`` with a kernel's modules (``gemm [MLP.Down]``, ``gemm [MLP.Up]``) summed under its name. Profilers differ
+    in how many launches they can name the module of, not in the kernels."""
+
+    kernels: Counter[str] = Counter()
+    for op, share in shares.shares.items():
+        kernels[op.partition(" [")[0]] += share
+    return replace(shares, shares=kernels)
 
 
 def environment_changed(quarantine: QuarantineEvent) -> SessionEvent:

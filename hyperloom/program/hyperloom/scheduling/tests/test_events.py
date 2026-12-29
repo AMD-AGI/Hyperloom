@@ -496,6 +496,27 @@ async def test_a_large_merge_profiles_the_integration_head_and_a_moved_bottlenec
     assert rows[1]["detail"]["request_id"] == request_id and rows[1]["detail"]["analysis"] == "succeeded"
 
 
+@pytest.mark.parametrize(("gate_up", "moved"), [(35.0, False), (15.0, True)])
+async def test_a_head_whose_profile_names_more_modules_than_the_roots_moved_only_when_a_kernel_did(
+    log: Path, gate_up: float, moved: bool
+) -> None:
+    """The root's profiler could not name the modules of the matrix products it saw replayed; the head's could."""
+    shares = _Shares({"c-root": _op_shares("c-root", {"gemm": 66.0, "gemm [Qwen3]": 9.0, "attn": 6.0})})
+    toolbox = _AnalysingToolbox(shares)
+    events = _events(_Health(), log, toolbox, shares)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+    events.hand_over()
+    await _until(lambda: toolbox.analyses)
+
+    toolbox.finish(
+        "c-merged", {"gemm [MLP.Up]": gate_up, "gemm [MLP.Down]": 20.0, "gemm [Attn.Out]": 20.0, "attn": 6.0}
+    )
+    await _until(lambda: not events.profiling)
+
+    assert await events.detect() is moved
+
+
 async def test_a_profile_whose_analysis_left_no_shares_is_not_a_profile_the_head_has(log: Path) -> None:
     shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
     toolbox = _AnalysingToolbox(shares)
