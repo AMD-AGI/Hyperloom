@@ -26,25 +26,12 @@ def engine_root():
 """
 _FINDS_NONE = "def engine_root():\n    raise LookupError('the engine is not found: nowhere')\n"
 _STARTS = 'print(\'{"version": "1.0"}\')\n'
-#: A requirement no interpreter has a distribution for.
+#: A requirement that no folder of wheels of these tests holds.
 _NOBODY_HAS = "no-such-distribution-of-anyone>=1"
 
 
-def _metadata(*requirements: str) -> dict[str, str]:
-    """What a wheel named ``made`` installs beside its packages, declaring ``requirements``."""
-    declared = ["Metadata-Version: 2.1", "Name: made", "Version: 1.0", *(f"Requires-Dist: {r}" for r in requirements)]
-    return {
-        "made-1.0.dist-info/METADATA": "".join(f"{line}\n" for line in declared),
-        "made-1.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: made\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        "made-1.0.dist-info/RECORD": "",
-    }
-
-
-def _installed(site: Path, lookup: str, engine: str | None = _STARTS, *requirements: str) -> Path:
-    """A copy in ``site`` with ``lookup`` for its engine_location, and an engine whose entry point is ``engine``.
-
-    With ``requirements`` the copy has a wheel's metadata, which declares them.
-    """
+def _copy(lookup: str, engine: str | None = _STARTS) -> dict[str, str]:
+    """The files of a copy with ``lookup`` for its engine_location, and an engine whose entry point is ``engine``."""
     files = {
         "hyperloom/__init__.py": "",
         "hyperloom/common/__init__.py": "",
@@ -52,12 +39,38 @@ def _installed(site: Path, lookup: str, engine: str | None = _STARTS, *requireme
     }
     if engine is not None:
         files |= {"hyperloom/campaign/arbor/__init__.py": "", "hyperloom/campaign/arbor/__main__.py": engine}
-    if requirements:
-        files |= _metadata(*requirements)
-    for name, text in files.items():
+    return files
+
+
+def _installed(site: Path, lookup: str, engine: str | None = _STARTS) -> Path:
+    """Such a copy, laid in ``site`` as an install leaves it."""
+    for name, text in _copy(lookup, engine).items():
         (site / name).parent.mkdir(parents=True, exist_ok=True)
         (site / name).write_text(text, encoding="utf-8")
     return site
+
+
+def _wheel(folder: Path, name: str, files: dict[str, str], *requirements: str) -> Path:
+    """A wheel in ``folder`` of the distribution ``name``, version 1.0, that holds ``files`` and declares
+    ``requirements``."""
+    info = f"{name}-1.0.dist-info"
+    declared = [
+        "Metadata-Version: 2.1",
+        f"Name: {name}",
+        "Version: 1.0",
+        *(f"Requires-Dist: {r}" for r in requirements),
+    ]
+    archived = files | {
+        f"{info}/METADATA": "".join(f"{line}\n" for line in declared),
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: made\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}/RECORD": "",
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    wheel = folder / f"{name}-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for path, text in sorted(archived.items()):
+            archive.writestr(path, text)
+    return wheel
 
 
 @pytest.fixture
@@ -79,13 +92,12 @@ def test_a_copy_that_finds_its_own_engine_and_starts_it_passes(
 def test_the_engine_imports_what_the_caller_s_path_names_behind_the_installed_copy(
     tmp_path: Path, elsewhere: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An interpreter may get its packages through ``PYTHONPATH``. The check asks its own process for the wheel's
-    requirements, so the engine it starts finds them where that process does; a ``hyperloom`` that path names too
-    is not the copy that is asked."""
+    """An interpreter may get its packages through ``PYTHONPATH``: what that path names stays importable behind
+    the installed copy, and a ``hyperloom`` that path names too is not the copy that is asked."""
     packages = _installed(tmp_path / "packages", _FINDS_NONE, None)
-    (packages / "a_requirement.py").write_text("", encoding="utf-8")
+    (packages / "from_the_path.py").write_text("", encoding="utf-8")
     monkeypatch.setenv("PYTHONPATH", str(packages))
-    site = _installed(tmp_path / "site", _FINDS, "import a_requirement\n" + _STARTS)
+    site = _installed(tmp_path / "site", _FINDS, "import from_the_path\n" + _STARTS)
     assert check.engine_errors(site, elsewhere) == []
 
 
@@ -120,62 +132,50 @@ def test_an_engine_that_does_not_answer_for_itself_fails(
     assert said in error
 
 
-def test_a_requirement_this_interpreter_lacks_is_said_apart_and_the_engine_is_not_started(
-    tmp_path: Path, elsewhere: Path
-) -> None:
-    """Only what every install requires is asked, by the distribution's name however it is written: a requirement
-    with a marker is for an extra or for another interpreter."""
-    declared = ["pytest>=1", "PyTest", f'{_NOBODY_HAS}; extra == "llm"', f'{_NOBODY_HAS}; python_version < "3"']
-    started = "raise SystemExit('the engine was started')\n"
-    site = _installed(tmp_path / "site", _FINDS, started, *declared, _NOBODY_HAS)
-    with pytest.raises(check.Lacking) as lacking:
-        check.engine_errors(site, elsewhere)
-    assert str(lacking.value) == _NOBODY_HAS
-
-
-def test_a_copy_that_finds_no_engine_is_wrong_whatever_this_interpreter_lacks(tmp_path: Path, elsewhere: Path) -> None:
-    site = _installed(tmp_path / "site", _FINDS_NONE, _STARTS, _NOBODY_HAS)
-    [error] = check.engine_errors(site, elsewhere)
-    assert error.startswith("the installed copy finds no engine")
+_OK = "OK made-1.0-py3-none-any.whl: installed, the copy finds the engine it carries, and that engine starts\n"
+_FAIL = "FAIL made-1.0-py3-none-any.whl: 1 problem(s)\n  - "
 
 
 @pytest.mark.parametrize(
-    ("lookup", "requirement", "ends"),
+    ("lookup", "engine", "requirements", "ends"),
     [
-        (_FINDS, "pytest", (0, "OK made-1.0-py3-none-any.whl")),
+        (_FINDS, _STARTS, (), (0, _OK)),
+        (_FINDS, "import made_requirement\n" + _STARTS, ("made-requirement>=1",), (0, _OK)),
         (
             _FINDS,
-            _NOBODY_HAS,
-            (
-                3,
-                "NOT STARTED made-1.0-py3-none-any.whl: the copy finds the engine it carries. This interpreter "
-                f"lacks what the wheel requires ({_NOBODY_HAS})",
-            ),
+            _STARTS,
+            (_NOBODY_HAS,),
+            (1, _FAIL + "pip could not install the wheel, with what it requires, into an empty folder\n"),
         ),
-        (_FINDS_NONE, _NOBODY_HAS, (1, "FAIL made-1.0-py3-none-any.whl: 1 problem(s)")),
+        (_FINDS_NONE, _STARTS, (), (1, _FAIL + "the installed copy finds no engine: ")),
     ],
     ids=[
-        "the interpreter has what the wheel requires",
-        "it lacks a requirement",
-        "the copy finds no engine, whatever the interpreter lacks",
+        "the copy finds its engine and starts it",
+        "what the wheel requires is installed with it, and the engine imports it",
+        "pip cannot get what the wheel requires",
+        "the copy finds no engine",
     ],
 )
-def test_the_check_ends_with_a_code_of_its_own_for_each_answer(
+def test_the_check_ends_with_0_for_a_right_wheel_and_with_1_for_any_other(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     lookup: str,
-    requirement: str,
+    engine: str,
+    requirements: tuple[str, ...],
     ends: tuple[int, str],
 ) -> None:
-    """The whole check on a wheel pip installs. Its code decides what a build does next: it goes on after 3, where
-    the interpreter lacks a requirement, and stops after 1, where the wheel is wrong."""
+    """The whole check on wheels pip installs, with no index asked: pip is pointed at a folder of wheels, as a
+    build host without the network points it, and that folder holds the one made distribution a made wheel here
+    requires. The engine of the second case imports it, so it starts only where pip installed it with the wheel.
+    pip reads the variable as a list parted by white space, so the folder is given as a URL; its name holds a
+    space here, as the path of a temporary folder may."""
     pytest.importorskip("pip")
-    wheel = tmp_path / "made-1.0-py3-none-any.whl"
-    content = _installed(tmp_path / "content", lookup, _STARTS, requirement)
-    with zipfile.ZipFile(wheel, "w") as archive:
-        for path in sorted(path for path in content.rglob("*") if path.is_file()):
-            archive.write(path, path.relative_to(content).as_posix())
+    wheels = tmp_path / "a folder of wheels"
+    _wheel(wheels, "made_requirement", {"made_requirement.py": ""})
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_FIND_LINKS", wheels.as_uri())
+    wheel = _wheel(tmp_path, "made", _copy(lookup, engine), *requirements)
     monkeypatch.setattr(sys, "argv", ["check_wheel_install.py", str(wheel)])
     code, said = ends
     assert check.main() == code
