@@ -354,6 +354,9 @@ class ServerLifecycle:
                 return stop
             if watch.ready_logged and _healthy(self.base_url) and spawned.proc.poll() is None:
                 return None
+            stop = watch.faulted(now)
+            if stop is not None:
+                return stop
             if watch.ready_logged and status is not None and now - asked >= _PREPARE_STATUS_SEC:
                 asked = now
                 if failed := _prepare_failures(self.base_url, status):

@@ -27,10 +27,11 @@ from hyperloom.measure.failures import (
     decides_test,
 )
 from inference_suite import WARMUP_ERROR_PREFIX, framework_version
-from inference_suite.contracts import FailedStep
+from inference_suite.contracts import Deadlines, FailedStep
 from inference_suite.framework_probe import FrameworkProbeError, probe_install, run_probe
 from inference_suite.frameworks import Framework
 from inference_suite.recipe.image_version import recipe_image_facts
+from inference_suite.runtime.watch import GPU_FAULT_GRACE_SEC, ServerWatch
 
 IMPORT_ERROR_LOG = (
     "Traceback (most recent call last):\n  File \"x.py\", line 1\nModuleNotFoundError: No module named 'sglang_patch'\n"
@@ -656,6 +657,26 @@ def test_a_boot_stopped_for_a_gpu_fault_is_named_by_the_line_that_reports_it() -
     )
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"hip_runtime_error: {line}")
     assert decides_test(verdict)
+
+
+@pytest.mark.parametrize("logs", [(), ("world_size=4 rank=3\nstill waiting for rank 3\n",)], ids=["none", "outgrown"])
+def test_a_boot_stopped_for_a_gpu_fault_its_logs_no_longer_hold_is_named_by_the_stop(tmp_path, logs) -> None:
+    status = "HSA_STATUS_ERROR_MEMORY_FAULT"
+    log = tmp_path / "server.log"
+    log.write_text(f"{'[rank 3] ' * 400}Warning: Queue error - {status}\n", encoding="utf-8")
+    boot = ServerWatch(log, 0, Deadlines(boot_sec=3600, round_sec=7200, eval_sec=600, silence_sec=1800), now=0.0)
+    boot.advance(0.0)
+    stop = boot.faulted(GPU_FAULT_GRACE_SEC)
+
+    verdict = classify_test_failure(
+        returncode=1, evidence=FailureEvidence(logs=logs, step_failure=StepFailure(stop.step, stop.detail))
+    )
+
+    assert (verdict.failure_class, verdict.failure_reason) == (
+        FailureClass.CANDIDATE,
+        f"hip_runtime_error: {stop.detail}",
+    )
+    assert status in verdict.failure_reason and decides_test(verdict)
 
 
 def test_a_hub_refusal_still_beats_the_step() -> None:

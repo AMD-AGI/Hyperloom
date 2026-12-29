@@ -138,6 +138,28 @@ def test_a_gpu_fault_split_across_two_reads_is_seen_once_and_whole(tmp_path):
     assert cursor.advance(str(log)).gpu_fault is None
 
 
+@pytest.mark.parametrize("client_log", ["benchmark_stderr.log", "aiperf_artifacts/logs/aiperf.log"])
+def test_a_gpu_fault_in_a_client_log_beside_the_server_log_is_not_the_server_s(tmp_path, client_log):
+    (tmp_path / "aiperf_artifacts" / "logs").mkdir(parents=True)
+    (tmp_path / "server.log").write_text("loading\n", encoding="utf-8")
+    (tmp_path / client_log).write_text("Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT\n", encoding="utf-8")
+
+    scan = LogCursor().advance(str(tmp_path / "server.log"))
+
+    assert scan.grew and scan.gpu_fault is None
+
+
+@pytest.mark.parametrize(("before", "after"), [(0, 2000), (1000, 1000), (2000, 0)], ids=["head", "middle", "end"])
+def test_a_long_line_is_quoted_around_the_gpu_fault_it_reports(tmp_path, before, after):
+    status = "HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION"
+    log = tmp_path / "server.log"
+    log.write_text(f"{'a' * before} {status} {'b' * after}\n", encoding="utf-8")
+
+    fault = LogCursor().advance(str(log)).gpu_fault
+
+    assert fault is not None and status in fault and len(fault) <= server_log._GPU_FAULT_MAX_CHARS
+
+
 def test_residual_is_held_per_path(tmp_path):
     """The resolved logs have different writers; splicing one's tail into
     another's next read would invent a line neither of them wrote."""

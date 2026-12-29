@@ -640,10 +640,10 @@ A round that did not complete names one `failed_step`:
 | Profile | `profile_refused` |
 | Any | `round_timeout`, `deadline_exhausted`, `cancelled`, `teardown_incomplete` |
 
-`server_gpu_fault` is a server whose log reported a GPU fault while it booted (`HSA_STATUS_ERROR_MEMORY_FAULT`,
+`server_gpu_fault` is a server whose own log reported a GPU fault while it booted (`HSA_STATUS_ERROR_MEMORY_FAULT`,
 `HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION`, `HSA_STATUS_ERROR_EXCEPTION` or
 `HSA_STATUS_ERROR_ILLEGAL_INSTRUCTION`) and that was neither ready nor gone 300 s later. The `failure_detail` quotes
-the line.
+the line, or the 240 characters of a longer line around the status.
 
 Every metric key is fixed: a metric nobody measured is `null`, never `0`. An eval
 records its definition digest, and two scores compare only under one definition.

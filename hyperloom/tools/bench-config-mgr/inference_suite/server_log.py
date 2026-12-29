@@ -94,8 +94,21 @@ READY_MARKERS: tuple[str, ...] = (
 _GPU_FAULT = re.compile(
     r"\bHSA_STATUS_ERROR_(?:MEMORY_FAULT|MEMORY_APERTURE_VIOLATION|EXCEPTION|ILLEGAL_INSTRUCTION)\b"
 )
-#: How much of the line that reports a GPU fault is kept.
-_GPU_FAULT_MAX_CHARS = 300
+#: How much of the line that reports a GPU fault is kept, and how much of that may come before the status.
+_GPU_FAULT_MAX_CHARS = 240
+_GPU_FAULT_LEAD_CHARS = 120
+
+
+def _gpu_fault_excerpt(line: str) -> str | None:
+    """``line`` when it reports a GPU fault, cut to the part around the status when it is longer than
+    :data:`_GPU_FAULT_MAX_CHARS`; ``None`` when it reports none."""
+    text = line.strip()
+    found = _GPU_FAULT.search(text)
+    if found is None:
+        return None
+    start = min(max(0, found.start() - _GPU_FAULT_LEAD_CHARS), max(0, len(text) - _GPU_FAULT_MAX_CHARS))
+    return text[start : start + _GPU_FAULT_MAX_CHARS].strip()
+
 
 #: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),
 #: and logs ``Load weight end`` before the barrier that waits for the other ranks, so one rank's end says nothing about
@@ -233,7 +246,7 @@ class LogScan(NamedTuple):
     server_line: str | None = None
     #: The weight-load begin and end lines the server log gained, in order, as ``(rank, ended)``.
     weight_loads: tuple[tuple[str, bool], ...] = ()
-    #: The first line gained that reports a GPU fault, ``None`` when none does.
+    #: The first line a server log gained in this pass that reports a GPU fault, ``None`` when none gained one.
     gpu_fault: str | None = None
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
@@ -246,7 +259,7 @@ class LogScan(NamedTuple):
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
             weight_loads=self.weight_loads + scan.weight_loads,
-            gpu_fault=self.gpu_fault or scan.gpu_fault,
+            gpu_fault=self.gpu_fault,
         )
 
 
@@ -315,8 +328,10 @@ class LogCursor:
             self.offsets[path] = scan.offset
             self.residuals[path] = scan.residual
             found = found.including(scan, prev)
-            if scan.last_line is not None and (path == server_log_path or Path(path).name == _SERVER_LOG_NAME):
-                found = found._replace(server_line=scan.last_line)
+            if path == server_log_path or Path(path).name == _SERVER_LOG_NAME:
+                found = found._replace(
+                    server_line=scan.last_line or found.server_line, gpu_fault=found.gpu_fault or scan.gpu_fault
+                )
         return found
 
 
@@ -353,7 +368,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     active = not complete or bool(spoken)
     # Whole lines only: a line split across two reads is counted once, from the read that completes it.
     weight_loads = tuple(event for event in map(_weight_load_event, complete) if event is not None)
-    faults = (line.strip()[:_GPU_FAULT_MAX_CHARS] for line in complete if _GPU_FAULT.search(line))
+    faults = (excerpt for excerpt in map(_gpu_fault_excerpt, complete) if excerpt is not None)
     return _IncrementScan(
         size,
         saw_ready,

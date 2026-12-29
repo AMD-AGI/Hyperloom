@@ -429,7 +429,8 @@ it.
 - **A server that hits a GPU fault while it boots no longer holds its cards until the boot timeout.** The rank that
   faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, for example) never answered, the others waited for it with a busy CPU, and
   the round ended about an hour later as `server_boot_timeout`. The round now ends 300 s after the fault, as
-  `server_gpu_fault`, and quotes the line that reports it.
+  `server_gpu_fault`, and quotes the line that reports it; its test fails as the candidate's `hip_runtime_error` even
+  when the log has outgrown that line.
 
 ## Hyperloom 1.3.0 release
 

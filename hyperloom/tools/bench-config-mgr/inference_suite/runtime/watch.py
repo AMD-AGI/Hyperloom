@@ -278,10 +278,6 @@ class ServerWatch:
         if exit_code is not None:
             detail = self._death(f"the server exited with code {exit_code} before it was ready")
             return Stop(FailedStep.SERVER_EXITED_BEFORE_READY, detail)
-        fault = self._gpu_fault
-        if fault is not None and now - fault.at >= GPU_FAULT_GRACE_SEC:
-            detail = f"not ready {now - fault.at:.1f}s after a GPU fault: {fault.line}"
-            return Stop(FailedStep.SERVER_GPU_FAULT, detail)
         boot = self._boot_sec(now)
         if boot >= self._deadlines.boot_sec:
             return Stop(FailedStep.SERVER_BOOT_TIMEOUT, f"not ready after {boot:.1f}s of boot, aiter builds excluded")
@@ -300,6 +296,14 @@ class ServerWatch:
                 FailedStep.SERVER_SILENT_BEFORE_READY, f"{detail} while its processes stayed busy, which may be a spin"
             )
         return None
+
+    def faulted(self, now: float) -> Stop | None:
+        """The stop of a boot whose log reported a GPU fault :data:`GPU_FAULT_GRACE_SEC` ago or longer. A poll asks once
+        it has found the server not ready, so a server that is ready when its grace ends is kept."""
+        fault = self._gpu_fault
+        if fault is None or now - fault.at < GPU_FAULT_GRACE_SEC:
+            return None
+        return Stop(FailedStep.SERVER_GPU_FAULT, f"not ready {now - fault.at:.1f}s after a GPU fault: {fault.line}")
 
     def _growth_evidence(self, flat: float, joint: str) -> str:
         """What the memory and IO readings showed, after ``joint``; empty when neither was watched."""
@@ -357,6 +361,7 @@ __all__ = [
     "BootReaders",
     "CPU_ACTIVE_SHARE",
     "CPU_SAMPLE_SEC",
+    "GPU_FAULT_GRACE_SEC",
     "IO_GROWTH_BYTES",
     "POLL_SEC",
     "RSS_GROWTH_BYTES",

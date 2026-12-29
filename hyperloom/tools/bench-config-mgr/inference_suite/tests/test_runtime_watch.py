@@ -217,7 +217,7 @@ def _boot_after(tmp_path: Path, line: str, until: float, later: str = "") -> Sto
         with log.open("a", encoding="utf-8") as fh:
             fh.write(f"{line}\n" if now == 50 else later)
         server_watch.advance(now)
-        stop = server_watch.before_ready(now, None)
+        stop = server_watch.before_ready(now, None) or server_watch.faulted(now)
         if stop is not None:
             return Stop(stop.step, f"{now} {stop.detail}")
     return None
@@ -231,8 +231,11 @@ _MEMORY_FAULT = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
     "line",
     [
         _MEMORY_FAULT,
-        ":0:rocdevice.cpp :3020: 22 us:  Callback: Queue 0x7f2b aborting with error : "
-        "HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: The agent attempted to access memory beyond the largest legal address.",
+        (
+            ":0:rocdevice.cpp :3020: 22 us:  Callback: Queue 0x7f2b aborting with error : "
+            "HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: The agent attempted to access memory beyond the largest "
+            "legal address."
+        ),
         "\tHSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception.",
         "\tHSA_STATUS_ERROR_ILLEGAL_INSTRUCTION: The agent attempted to execute an illegal shader instruction.",
     ],
@@ -253,6 +256,17 @@ def test_a_server_that_exits_within_the_grace_of_a_gpu_fault_is_reported_as_exit
     server_watch.advance(0.0)
     assert server_watch.before_ready(20.0, None) is None
     assert server_watch.before_ready(20.0, 1).step is FailedStep.SERVER_EXITED_BEFORE_READY
+
+
+def test_the_grace_of_a_gpu_fault_is_no_gate_checked_before_a_poll_looks_for_a_ready_server(tmp_path):
+    log = tmp_path / "server.log"
+    log.write_text(f"{_MEMORY_FAULT}\n", encoding="utf-8")
+    server_watch = ServerWatch(log, 0, _LONG_BOOT, now=0.0)
+    server_watch.advance(0.0)
+    over = watch.GPU_FAULT_GRACE_SEC
+    assert server_watch.before_ready(over, None) is None
+    assert server_watch.faulted(over - 1.0) is None
+    assert server_watch.faulted(over).step is FailedStep.SERVER_GPU_FAULT
 
 
 def test_log_growth_alone_restarts_the_silence_bound(tmp_path):

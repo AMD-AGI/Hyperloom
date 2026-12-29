@@ -46,6 +46,7 @@ pytestmark = pytest.mark.skipif(not Path("/proc/net/tcp").exists(), reason="need
 
 _DIGEST = "sha256:" + "a" * 64
 _READY_LINE = "Application startup complete"
+_GPU_FAULT_LINE = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
 _FAKE_SERVER = textwrap.dedent(
     """
     import http.server, os, subprocess, sys, time
@@ -57,7 +58,10 @@ _FAKE_SERVER = textwrap.dedent(
     if behaviour == "exit":
         print("RuntimeError: Engine core initialization failed", flush=True)
         sys.exit(3)
-    if behaviour == "silent":
+    GPU_FAULT = "%s"
+    if behaviour == "faulted":
+        print(GPU_FAULT, flush=True)
+    if behaviour in ("silent", "faulted"):
         time.sleep(600)
 
     UNPREPARED = {"data": [{"id": "m", "loom": {"registration": "failed", "error": {"message": "/models/GLM-5.3/program/llm.loom:127:21: PARSE/006: unknown op 'scalar.add_i'"}}}]}
@@ -77,10 +81,11 @@ _FAKE_SERVER = textwrap.dedent(
             pass
 
     httpd = http.server.HTTPServer(("127.0.0.1", port), Health)
-    print("%s", flush=True)
+    # "recovered" logs its fault and its ready line in one write, so a poll that reads the one reads the other.
+    print((GPU_FAULT + "\\n" if behaviour == "recovered" else "") + "%s", flush=True)
     httpd.serve_forever()
     """
-    % _READY_LINE
+    % (_GPU_FAULT_LINE, _READY_LINE)
 )
 
 
@@ -395,6 +400,39 @@ def test_a_server_that_exits_before_ready_names_why(tmp_path):
     assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_EXITED_BEFORE_READY
     assert "Engine core initialization failed" in stopped.detail
     assert _gone(rig.worker_pid())
+
+
+def test_a_boot_not_ready_when_the_grace_of_its_gpu_fault_ends_is_stopped_for_the_fault(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "GPU_FAULT_GRACE_SEC", 0.0)
+    rig = _Rig(tmp_path, "faulted")
+    stopped = rig.lifecycle(rig.config("r1")).acquire()
+    assert stopped == Stop(FailedStep.SERVER_GPU_FAULT, f"not ready 0.0s after a GPU fault: {_GPU_FAULT_LINE}")
+    assert _gone(rig.worker_pid())
+
+
+def test_a_server_found_ready_at_the_poll_the_grace_of_its_gpu_fault_ends_on_is_ready(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "GPU_FAULT_GRACE_SEC", 0.0)
+    rig = _Rig(tmp_path, "recovered")
+    lifecycle = rig.lifecycle(rig.config("r1"))
+    try:
+        assert isinstance(lifecycle.acquire(), Server)
+    finally:
+        lifecycle.release()
+    assert _GPU_FAULT_LINE in (tmp_path / "r1" / "server.log").read_text(encoding="utf-8")
+
+
+def test_a_gpu_fault_an_earlier_client_left_in_the_pid_dir_does_not_stop_a_boot(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "GPU_FAULT_GRACE_SEC", 0.0)
+    rig = _Rig(tmp_path)
+    stale = rig.pid_dir / "aiperf_artifacts" / "logs" / "aiperf.log"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(f"{_GPU_FAULT_LINE}\n", encoding="utf-8")
+    boot = rig.lifecycle(rig.config("boot", LifecycleMode.BOOT))
+    try:
+        assert isinstance(boot.acquire(), Server)
+        boot.release()
+    finally:
+        stop(rig.pid_dir)
 
 
 def test_a_server_that_stays_up_without_its_model_names_the_server_s_error_before_its_boot_limit(tmp_path, monkeypatch):
