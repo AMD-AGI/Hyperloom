@@ -30,11 +30,14 @@ from hyperloom.launch.server_pins import ServerPins, write_server_pins
 from hyperloom.measure import sandboxes
 from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import CheckpointPlan, read_ruling
+from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, RUNNER_LOST
 from hyperloom.measure.hosted import HostedMeasurementBackend
-from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
+from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, STATE_SUBMITTED
+from hyperloom.measure.hosted_logs import PREFIX as SAVED_LOG_PREFIX
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.socket import TestCall, TestOutcome
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
+from hyperloom.measure.tests.fake_runner import REPORT_PATH
 from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml, rigs
 from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, CreateOptions, SandboxGone, SandboxQuotaExceeded
 from hyperloom.contracts.blackboard.records import TestRecord
@@ -281,6 +284,54 @@ async def test_an_infrastructure_failure_retries_in_a_new_sandbox(tmp_path: Path
     assert result.output_dir == f"tests/{request_id}/attempt-2"
 
 
+def _report_copied_short_from_the_first_sandbox(r: Rig) -> list[str]:
+    """Make the first sandbox ``r`` creates copy its result's report out three bytes short, every time it is copied, as
+    a copy that ends early without an error does; the ids of the sandboxes created, in order."""
+    created: list[str] = []
+    real_create = r.provider.create
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        sandbox = real_create(*args, **kwargs)
+        created.append(sandbox.sandbox_id)
+        if len(created) > 1:
+            return sandbox
+        original = sandbox.copy_out
+
+        def copy_out(path: str, dest: Path) -> int:
+            received = original(path, dest)
+            if path.endswith(REPORT_PATH) and not any(part.startswith(SAVED_LOG_PREFIX) for part in dest.parts):
+                received -= 3
+                dest.write_bytes(dest.read_bytes()[:received])
+            return received
+
+        sandbox.copy_out = copy_out
+        return sandbox
+
+    r.provider.create = create  # type: ignore[method-assign]
+    return created
+
+
+async def test_a_result_file_copied_out_at_another_size_than_listed_is_retried_in_a_new_sandbox_never_refused(
+    tmp_path: Path, rig
+) -> None:
+    """The download failed, not the result: the attempt is an infrastructure failure, and the candidate is measured
+    again instead of being refused for a size the signed manifest does not list."""
+    r = rig()
+    created = _report_copied_short_from_the_first_sandbox(r)
+    tb, scripted = _toolbox(tmp_path, r, OK)
+    request_id, result = await _run(tb)
+    assert result.validity is Validity.SUCCEEDED and scripted.calls == 2
+    first, second = result.attempts
+    assert first.failure_class is FailureClass.INFRA and second.failure_class is None
+    assert (first.failure_reason or "").startswith(f"{RESULT_DOWNLOAD_INCOMPLETE}: {REPORT_PATH}: ")
+    assert "bytes received, the manifest lists" in (first.failure_reason or "")
+    assert _journal_attempts(r, request_id) == {1: created[0], 2: created[1]}, "the retry ran in a new sandbox"
+    ended = {rec.attempt: rec for rec in r.backend.journal.records() if rec.state == STATE_FINISHED}
+    assert ended[1].extra["verdict"] == RESULT_DOWNLOAD_INCOMPLETE and "verified" not in ended[1].extra
+    assert "reject" not in ended[1].extra, "verification never ran on the incomplete download"
+    assert result.output_dir == f"tests/{request_id}/attempt-2" and result.manifest_sha256
+
+
 class _RefusingProvider:
     """The local provider behind a service that refuses its first creates the way Agent Sandbox does, then serves."""
 
@@ -424,49 +475,126 @@ class _Crash(BaseException):
     """What a killed application process looks like to the code under test: it unwinds without cleaning up."""
 
 
-async def test_a_restarted_toolbox_re_attaches_to_the_sandbox_that_is_still_measuring(tmp_path: Path, rig) -> None:
-    r = rig()
-    point = point_yaml(tmp_path, "planned.yaml", fake_delay=0.5)
-    dying = r.another_backend()
-    dying._pool.release = lambda runner: None  # a dead process closes nothing
+async def _left_by_a_killed_toolbox(tmp_path: Path, killed: Rig, point: Path, step: str) -> str:
+    """Submit a test to a toolbox over ``killed`` whose process is killed in the backend's ``step``: the id of the test
+    it leaves, unfinished in the submit log, its attempt's end not journalled and its sandbox still running."""
+    killed.backend._pool.release = lambda runner: None  # type: ignore[method-assign]
 
-    def die(attempt):  # type: ignore[no-untyped-def]
+    def die(*args: object) -> None:
         raise _Crash
 
-    dying._wait = die  # type: ignore[method-assign]
+    setattr(killed.backend, step, die)
+    executor = HostedExecutor(killed.backend, tmp_path / "session")
     first = build(
-        tmp_path,
-        executor=HostedExecutor(dying, tmp_path / "session"),
-        planner=PointPlanner(point),
-        policy=POLICY,
-        workload_kind=WorkloadKind.AGENTX,
+        tmp_path, executor=executor, planner=PointPlanner(point), policy=POLICY, workload_kind=WorkloadKind.AGENTX
     )
     await first.toolbox.start()
     request_id = await first.toolbox.submit_test(req())
     await asyncio.wait_for(first.toolbox.drain(), 30)
-    submitted = r.backend.journal.latest(request_id)
-    assert submitted is not None and submitted.state == STATE_SENT
     entry = first.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is None, "the crash left the test unfinished in the submit log"
+    assert entry is not None and entry.outcome is None, "the kill left the test unfinished in the submit log"
     await first.toolbox.close()
-    created: list[str] = []
-    real_create = r.provider.create
-    r.provider.create = lambda *a, **k: created.append("x") or real_create(*a, **k)  # type: ignore[method-assign]
-    second_backend = r.another_backend()
+    return request_id
+
+
+def _states(r: Rig, request_id: str) -> dict[int, list[str]]:
+    """attempt number -> the states journalled for it, in order."""
+    states: dict[int, list[str]] = {}
+    for rec in r.backend.journal.records():
+        if rec.request_id == request_id:
+            states.setdefault(rec.attempt, []).append(rec.state)
+    return states
+
+
+@pytest.mark.parametrize("step", ["_wait", "_decided"], ids=["while-measuring", "after-landing"])
+async def test_a_toolbox_started_by_a_new_process_measures_the_test_a_killed_one_left_again(
+    tmp_path: Path, rig, step: str
+) -> None:
+    """The new process has a provider of its own, which knows none of the sandboxes the killed one made: the test is
+    measured from the start as the next attempt, which lands in a directory of its own, whatever the killed attempt
+    had landed in its directory, and the attempt that was left is closed in the journal."""
+    killed = rig()
+    point = point_yaml(tmp_path, "planned.yaml")
+    request_id = await _left_by_a_killed_toolbox(tmp_path, killed, point, step)
+    left = killed.backend.journal.latest(request_id)
+    assert left is not None and left.state == STATE_SENT
+    left_dir = tmp_path / "session" / "tests" / request_id / "attempt-1"
+    landed = {path.name: path.read_bytes() for path in left_dir.glob("*") if path.is_file()}
+    assert bool(landed) == (step == "_decided"), "only an attempt killed after its landing left files"
+    taken_up = rig()
+    executor = HostedExecutor(taken_up.backend, tmp_path / "session")
     second = build(
-        tmp_path,
-        executor=HostedExecutor(second_backend, tmp_path / "session"),
-        planner=PointPlanner(point),
-        policy=POLICY,
-        workload_kind=WorkloadKind.AGENTX,
+        tmp_path, executor=executor, planner=PointPlanner(point), policy=POLICY, workload_kind=WorkloadKind.AGENTX
     )
     await second.toolbox.start()
     result = await settled_result(second.toolbox, request_id)
-    assert result.validity is Validity.SUCCEEDED and result.sandbox is not None
-    assert result.sandbox.sandbox_id == submitted.sandbox_id, "the unfinished sandbox carried the test"
-    assert created == [] and _journal_attempts(r, request_id) == {1: str(submitted.sandbox_id)}
-    assert result.output_dir == f"tests/{request_id}/attempt-1"
-    assert second_backend.journal.latest(request_id).state == STATE_FINISHED  # type: ignore[union-attr]
+    assert result.validity is Validity.SUCCEEDED and result.sandbox is not None and len(result.attempts) == 1
+    assert _journal_attempts(taken_up, request_id) == {1: str(left.sandbox_id), 2: result.sandbox.sandbox_id}
+    assert _states(taken_up, request_id) == {
+        1: [STATE_SUBMITTED, STATE_SENT, STATE_FINISHED],
+        2: [STATE_SUBMITTED, STATE_SENT, STATE_FINISHED],
+    }
+    assert result.output_dir == f"tests/{request_id}/attempt-2"
+    assert {name: (left_dir / name).read_bytes() for name in landed} == landed, "what was left is as it was left"
+
+
+async def test_a_session_taken_up_again_withdraws_the_test_a_killed_one_left_and_no_sandbox_is_made_for_it(
+    tmp_path: Path, rig
+) -> None:
+    """A session taken up again starts its toolbox, which takes the earlier run's unfinished tests up from the submit
+    log, and withdraws them at once. The one test left here is withdrawn before its task runs: it ends withdrawn, no
+    sandbox is made for it and it holds no card of the new process."""
+    killed = rig(gpus=1)
+    point = point_yaml(tmp_path, "planned.yaml", fake_mode="hang")
+    request_id = await _left_by_a_killed_toolbox(tmp_path, killed, point, "_wait")
+    taken_up = rig(gpus=1)
+    made: list[str] = []
+    real_create = taken_up.provider.create
+    taken_up.provider.create = lambda *a, **k: made.append("sandbox") or real_create(*a, **k)  # type: ignore[method-assign]
+    executor = HostedExecutor(taken_up.backend, tmp_path / "session")
+    second = build(
+        tmp_path, executor=executor, planner=PointPlanner(point), policy=POLICY, workload_kind=WorkloadKind.AGENTX
+    )
+    await second.toolbox.start()
+    assert await second.toolbox.withdraw_all("resumed") == (request_id,)
+    await asyncio.wait_for(second.toolbox.drain(), 30)
+    await second.toolbox.close()
+    entry = second.toolbox._log.get(request_id)
+    assert entry is not None and entry.outcome == {"withdrawal": "resumed"}
+    assert made == [] and taken_up.provider.pool.free_cards() == (0,)
+
+
+async def test_an_attempt_whose_sandbox_ended_before_the_sheet_reached_it_is_closed_when_the_retry_starts(
+    tmp_path: Path, rig
+) -> None:
+    r = rig()
+    created: list[str] = []
+    real_create = r.provider.create
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        sandbox = real_create(*args, **kwargs)
+        created.append(sandbox.sandbox_id)
+        if len(created) == 1:
+
+            def ended(path: str, data: bytes) -> None:
+                raise SandboxGone("the sandbox ended")
+
+            sandbox.write_file = ended
+        return sandbox
+
+    r.provider.create = create  # type: ignore[method-assign]
+    tb, scripted = _toolbox(tmp_path, r, OK)
+    request_id, result = await _run(tb)
+    assert result.validity is Validity.SUCCEEDED and scripted.calls == 2
+    first, second = result.attempts
+    assert first.failure_class is FailureClass.INFRA and (first.failure_reason or "").startswith(RUNNER_LOST)
+    assert second.failure_class is None
+    assert _journal_attempts(r, request_id) == {1: created[0], 2: created[1]}
+    assert _states(r, request_id) == {
+        1: [STATE_SUBMITTED, STATE_FINISHED],
+        2: [STATE_SUBMITTED, STATE_SENT, STATE_FINISHED],
+    }
+    assert result.output_dir == f"tests/{request_id}/attempt-2"
 
 
 # -- what the executor refuses to call a success --------------------------------------------------------------------

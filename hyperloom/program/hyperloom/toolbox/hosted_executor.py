@@ -61,7 +61,7 @@ from hyperloom.measure.checkpoint import read_ruling
 from hyperloom.measure.bundle import RecordedBundle, ResultRejected
 from hyperloom.measure.hosted import HostedMeasurementBackend, Reverified
 from hyperloom.frameworks.framework_registry import native_component
-from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, STATE_SENT, STATE_SUBMITTED, Record
+from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, Record
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import RESULT_READ, account
 from hyperloom.measure.points import AcceptedMeasurement
@@ -120,7 +120,6 @@ TEST_SILENCE_TIMEOUT_SEC = 600.0
 #: Where a test's landed files go, below the session directory: ``tests/<request_id>/attempt-<n>``.
 OUTPUTS_DIR = "tests"
 _MANIFEST = "manifest.json"
-_UNFINISHED = (STATE_SUBMITTED, STATE_SENT)
 _SWEEP = "conc_sweep"
 _UTF8 = "utf-8"
 #: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
@@ -330,12 +329,9 @@ class HostedExecutor:
     # -- the call --------------------------------------------------------------------------------------------------
 
     def _output_dir(self, request_id: str) -> Path:
-        """Where this attempt lands: the directory of an unfinished attempt (a resume), else a new one."""
-        journal = self._backend.journal
-        previous = journal.latest(request_id)
-        if previous is not None and previous.state in _UNFINISHED and previous.output_dir:
-            return Path(previous.output_dir)
-        return self._session / OUTPUTS_DIR / request_id / f"attempt-{journal.next_attempt(request_id)}"
+        """Where this attempt lands: a directory of its own, named by the number the backend's journal gives it."""
+        attempt = self._backend.journal.next_attempt(request_id)
+        return self._session / OUTPUTS_DIR / request_id / f"attempt-{attempt}"
 
     def _call(self, job: TestJob, accepted: AcceptedMeasurement, output_dir: Path) -> TestCall:
         request = job.request

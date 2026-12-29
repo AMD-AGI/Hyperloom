@@ -499,7 +499,7 @@ async def test_a_sandbox_that_failed_before_it_ran_is_retried_once_with_a_new_ke
     assert result.failure_reason == CREATE_FAILED_REASON
 
 
-#: What the hosted backend reports when a result file's every copy out of the sandbox came back short.
+#: What the hosted backend reports when a result file's copy out of the sandbox came back short.
 DOWNLOAD_REASON = f"{RESULT_DOWNLOAD_INCOMPLETE}: report.json: 4194301 bytes received, the manifest lists 4194304"
 
 

@@ -422,7 +422,7 @@ class LocalSession:
     """Where and on what the toolbox runs.
 
     ``session_dir`` is the session directory. Below it: ``sandboxes/`` (the sandboxes), ``archive/`` (verified
-    bundles, unless an archive is given), ``hosted/`` (the backend's journal; a restart re-attaches from it),
+    bundles, unless an archive is given), ``hosted/`` (the backend's journal of every attempt),
     ``toolbox/submissions.jsonl`` (the submit log) and ``tests/<request_id>/attempt-<n>`` (landed output).
     ``run_id`` is the run's id, the first part of every sandbox's idempotency key. ``cards`` is the card pool, for
     example ``[6, 7]``; at most eight are used for concurrency. ``tp`` is the tensor-parallel size of every test, that

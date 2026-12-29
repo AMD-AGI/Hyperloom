@@ -10,8 +10,9 @@ writes the sheet and the ``READY`` marker, waits for the runner's ``status.json`
 verified bundle goes to the result archive first and to the output directory second, so what a decision rests on can
 always be audited from the archive.
 
-A journal (:mod:`.hosted_log`) records every sandbox before the sheet is written, so a restarted application re-attaches
-to the sandbox that is still measuring instead of paying for the measurement twice, and a test is never lost.
+A journal (:mod:`.hosted_log`) records every attempt's sandbox before the sheet is written and the attempt's end after
+it. An attempt that never reached its end (its process was killed, or its sandbox ended before the sheet was in) is
+closed there when its request runs again, which is the next attempt, in a new sandbox.
 """
 
 from __future__ import annotations
@@ -125,7 +126,6 @@ BACKEND_NAME = "hosted"
 READY_PATH, SPEC_PATH = "/in/READY", "/in/spec.json"
 STATUS_PATH, PROGRESS_PATH = f"/out/{STATUS_FILE}", f"/out/{PROGRESS_FILE}"
 MANIFEST_PATH, SIGNATURE_PATH, FILES_ROOT = "/out/manifest.json", "/out/manifest.sig", "/out/files"
-_LOSS_POLLS = 3
 #: The steps of a landing, marked on the attempt's timeline when each ends. The journal line of the attempt's end says how
 #: long each took (``landing_sec``): all of them are file system work below the session directory, and a slow landing
 #: is told apart only by its steps. What ``result_landing`` holds beyond them is that journal line and its event.
@@ -228,10 +228,6 @@ class _Stops:
             switch = self._running.get(request_id)
         if switch is not None:
             switch.set()
-
-    def withdrawn(self, request_id: str) -> bool:
-        with self._lock:
-            return request_id in self._withdrawn
 
     def close(self) -> None:
         with self._lock:
@@ -392,9 +388,8 @@ class HostedMeasurementBackend:
         journal = self.journal
         previous = journal.latest(call.task_id)
         if previous is not None and previous.state in (STATE_SUBMITTED, STATE_SENT):
-            resumed = self._resume(call, previous, stop, timeline)
-            if resumed is not None:
-                return resumed
+            # Closed first: while its line is the request's newest, the live log is read from the sandbox it names.
+            self._mark_finished(previous, {"verdict": RUNNER_LOST, "reason": "the attempt never reached its end"})
         return self._fresh(call, journal.next_attempt(call.task_id), stop, timeline)
 
     def withdraw(self, request_id: str) -> None:
@@ -447,7 +442,7 @@ class HostedMeasurementBackend:
         try:
             return self._pool.acquire(
                 gpus,
-                AttemptTag(call.task_id, number, tuple(call.avoid_nodes), _meta_of(call)),
+                AttemptTag(call.task_id, number, tuple(call.avoid_nodes)),
                 timeout_sec=call.timeout_sec,
                 stop=stop,
             )
@@ -482,7 +477,7 @@ class HostedMeasurementBackend:
         self._send(attempt)
 
     def _send(self, attempt: _Attempt) -> None:
-        """Blobs, the sheet and the marker; each write replaces what is there, so a resend is safe."""
+        """Blobs, the sheet and the marker."""
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
         handle.write_file(SPEC_PATH, attempt.spec_raw)
@@ -493,51 +488,6 @@ class HostedMeasurementBackend:
         """Every attachment and overlay file goes to ``/in/blobs/<sha256>`` before the sheet that refers to it."""
         for blob in sorted(_blob_refs(spec)):
             handle.write_file(blob_input_path(blob), self._config.spec.blobs.get(blob.removeprefix("sha256:")))
-
-    # -- a re-attached attempt ----------------------------------------------------------------------------------
-
-    def _resume(
-        self, call: TestCall, previous: Record, stop: threading.Event, timeline: HostTimeline
-    ) -> TestOutcome | None:
-        """Re-attach to the sandbox of an unfinished attempt; ``None`` when it is gone and a new attempt must start."""
-        try:
-            runner = self._pool.reattach(str(previous.sandbox_id), stop=stop, timeout_sec=call.timeout_sec)
-        except AcquireTimedOut as exc:  # its sandbox measures on with no slot to hold it: end it, and the attempt
-            self._pool.discard(str(previous.sandbox_id))
-            outcome = _infra(call, HOSTED_INFRA_FAILURE_RC, SANDBOX_ACQUIRE_TIMEOUT, bounded(str(exc)))
-            self._mark_finished(previous, _end_fields(outcome, self._clock(), {"verdict": SANDBOX_ACQUIRE_TIMEOUT}))
-            return outcome
-        except SandboxGone:
-            self._mark_finished(previous, {"verdict": RUNNER_LOST, "reason": "sandbox gone on resume"})
-            return None
-        except PoolClosed:
-            if self._stops.withdrawn(call.task_id):  # nobody wants it: it is closed, where a closing run leaves it
-                self._pool.discard(str(previous.sandbox_id))
-                self._mark_finished(previous, {"verdict": "withdrawn"})
-            return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the pool is closed")
-        timeline.mark(ACQUIRED)
-        try:
-            try:
-                raw = self.journal.load_spec(previous.request_id, previous.attempt)
-                spec = MeasurementSpec.from_bytes(raw)
-            except (OSError, ValueError) as exc:
-                self._mark_finished(previous, {"verdict": "resume_failed", "reason": type(exc).__name__})
-                return _refusal(
-                    call, HOSTED_SPEC_REJECTED_RC, "resume_failed", f"the journalled sheet is unusable: {exc}"
-                )
-            started = float(previous.extra.get("submitted_unix", self._clock()))
-            attempt = _Attempt(call, previous.request_id, previous.attempt, spec, raw, runner, started, stop, timeline)
-            if not runner.public_key_pem:
-                return _refusal(
-                    call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
-                )
-            if previous.state == STATE_SUBMITTED:
-                self._send(attempt)
-            return self._finish(attempt)
-        except SandboxError as exc:
-            return self._lost(call, runner, f"{type(exc).__name__}: {exc}")
-        finally:
-            self._pool.release(runner)
 
     # -- waiting and accepting ----------------------------------------------------------------------------------
 
@@ -571,7 +521,6 @@ class HostedMeasurementBackend:
         call, config = attempt.call, self._config
         handle = _handle(attempt.runner)
         last_output = 0.0
-        unreachable_since: float | None = None
         silence = PreReadySilence(self._clock(), config.pre_ready_silence_sec)
         while True:
             exited = None
@@ -581,10 +530,9 @@ class HostedMeasurementBackend:
                 exited = _startup_exit(handle)
                 status = _read_status(handle)
                 last_output = self._report_progress(handle, attempt, last_output, silence)
-                unreachable_since = None
             except (SandboxGone, SandboxUnavailable):
-                unreachable_since = unreachable_since or self._clock()
-                if self._clock() - unreachable_since >= _LOSS_POLLS * config.poll_interval_sec:
+                # The sandbox of a test that was told to stop may be closed under it: that is the stop, read below.
+                if not attempt.stop.is_set():
                     return self._lost(call, attempt.runner, "the sandbox could not be read")
                 status = None
             if status is not None:
@@ -667,7 +615,7 @@ class HostedMeasurementBackend:
             step(_ROUNDS_READ)
             location = self._archive(attempt, verified, staging)
             step(_ARCHIVED)
-            self._land(attempt, verified)
+            bundle_mod.materialize(verified, Path(call.output_dir))
             step(_MATERIALIZED)
             self._publish_jit(attempt, verified, staging)
             step(_JIT_PUBLISHED)
@@ -744,11 +692,11 @@ class HostedMeasurementBackend:
     def _keep_alive_for_download(self, attempt: _Attempt) -> None:
         """Give the sandbox the time the download may take before the files are copied out of it.
 
-        A test that ended near its timeout leaves its sandbox only part of the slack, and re-copies of a cut file
-        (:func:`~hyperloom.measure.hosted_copy.copy_listed`) may take up to their budget. The lifetime is restarted to
-        that budget plus the slack, and never shortened: no less than what the sandbox could still have left (counted
-        from this attempt's start, which came after the sandbox's creation). Best effort: a refused extension is logged
-        and the download goes on in the lifetime the sandbox has.
+        A test that ended near its timeout leaves its sandbox only part of the slack. The lifetime is restarted to the
+        download's budget (:data:`~hyperloom.measure.hosted_copy.DOWNLOAD_BUDGET_SEC`) plus the slack, and never
+        shortened: no less than what the sandbox could still have left (counted from this attempt's start, which came
+        after the sandbox's creation). Best effort: a refused extension is logged and the download goes on in the
+        lifetime the sandbox has.
         """
         left = attempt.started_unix + attempt.call.timeout_sec + self._config.timeout_slack_sec - self._clock()
         lifetime = int(max(DOWNLOAD_BUDGET_SEC + self._config.timeout_slack_sec, left))
@@ -788,15 +736,6 @@ class HostedMeasurementBackend:
 
     def _archive(self, attempt: _Attempt, verified: VerifiedBundle, staging: Path) -> str:
         return self._config.archive.put_bundle(attempt.request_id, verified.manifest_sha256, staging)
-
-    def _land(self, attempt: _Attempt, verified: VerifiedBundle) -> None:
-        """Move the verified files into the output directory; files already there, byte for byte, are a resumed landing."""
-        output = Path(attempt.call.output_dir)
-        try:
-            bundle_mod.materialize(verified, output)
-        except MaterializeError:
-            if not _already_landed(verified, output):
-                raise
 
     def _decided(
         self, attempt: _Attempt, verified: VerifiedBundle, location: str, rounds: tuple[RoundOutcome, ...]
@@ -1032,11 +971,6 @@ def _end_fields(outcome: TestOutcome, finished_unix: float, extra: Mapping[str, 
     }
 
 
-def _meta_of(call: TestCall) -> dict[str, object]:
-    meta = call.meta
-    return {"priority": meta.priority, "purpose": meta.purpose, "branch_id": meta.branch_id}
-
-
 def _facts_of(runner: RunnerSandbox, result: ResultManifest | None) -> SandboxFacts:
     facts = result.runner if result is not None else None
     occupancy = facts.card_occupancy if facts else None
@@ -1095,17 +1029,3 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
         return rounds
     reports = sorted(path for path in listed if Path(path).name == REPORT_FILE)
     return tuple(RoundOutcome(0, RoundPhase.MEASURE, output / Path(path).parent, returncode) for path in reports)
-
-
-def _already_landed(verified: VerifiedBundle, output: Path) -> bool:
-    import hashlib
-
-    for entry in verified.result.files:
-        target = output / entry.path
-        try:
-            data = target.read_bytes()
-        except OSError:
-            return False
-        if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.sha256:
-            return False
-    return True

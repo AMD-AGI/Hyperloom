@@ -141,7 +141,7 @@ ONCE_RETRIED_INFRA_REASONS: frozenset[str] = frozenset(
 #: A download the Hugging Face Hub refused for its rate limit is refused for the egress address every node shares, and a
 #: Hugging Face cache that refused the test is the shared volume's permissions, not the node's. A framework of another
 #: version than the candidate's files were compiled against is the image's, which every node runs alike.
-#: A result file whose download came back short after the re-copies (:data:`RESULT_DOWNLOAD_INCOMPLETE`) is the
+#: A result file whose download came back short (:data:`RESULT_DOWNLOAD_INCOMPLETE`) is the
 #: platform's file API, not the node.
 NODE_BLAMELESS_INFRA_REASONS: frozenset[str] = frozenset(
     {
@@ -245,7 +245,7 @@ class Executor(Protocol):
 
         Cancelling the task that awaits :meth:`run` does not do this: the measurement runs in a worker thread no cancel
         reaches, so a withdrawn test would keep its cards to the end. The toolbox calls it for a test it withdraws while
-        it runs, never when it only closes (a restart re-attaches to what is still measuring).
+        it runs, never when it only closes (the test stays in the submit log, and the next start runs it).
         """
 
 

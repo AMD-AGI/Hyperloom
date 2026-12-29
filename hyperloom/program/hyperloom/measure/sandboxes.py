@@ -31,7 +31,6 @@ from hyperloom.sandbox.socket import (
     AVOID_NODES_KEY,
     IDEMPOTENCY_KEY,
     NODE_NAME_KEY,
-    PRIORITY_KEY,
     SAME_NODE_KEY,
     SIGNING_PUBLIC_KEY,
     CreateOptions,
@@ -58,16 +57,12 @@ __all__ = [
     "RunnerSandbox",
     "SandboxPool",
     "WAIT_LOG_EVERY_SEC",
-    "sandbox_priority",
 ]
 
 MEASUREMENT_ROLE: Role = "measurement"
 DEFAULT_MAX_PARALLEL_TESTS = 8
 DEFAULT_RUNNER_START_TIMEOUT_SEC = 3600
 DEFAULT_TIMEOUT_SLACK_SEC = 900
-REQUEST_ID_KEY = "hyperloom.request-id"
-PURPOSE_KEY = "hyperloom.purpose"
-BRANCH_ID_KEY = "hyperloom.branch-id"
 RUN_ID_KEY = "hyperloom.run-id"
 _SLOT_POLL_SEC = 0.5
 #: How long a create refused for the quota waits for one of this pool's sandboxes to end before it asks again: the
@@ -77,8 +72,6 @@ _QUOTA_RETRY_SEC = 10.0
 WAIT_LOG_EVERY_SEC = 60.0
 #: How many more keys an attempt tries when the service says the one it holds is spent.
 _MAX_SPENT_KEYS = 8
-_PRIORITY_TIERS = {0: 0, 1: 0, 2: 1, 3: 1, 4: 2}
-_DEFAULT_PRIORITY = 2
 
 
 class NoRunnerTemplate(LookupError):
@@ -92,17 +85,6 @@ class PoolClosed(RuntimeError):
 class AcquireTimedOut(SandboxUnavailable):
     """The test's own timeout passed while it waited for a slot or for room in the grant's quota, before any sandbox
     was made for it; the message names what it waited for and what held it."""
-
-
-def sandbox_priority(priority: int | None) -> int:
-    """The ``agent-sandbox.io/priority`` tier of a test priority: 0 and 1 map to 0, 2 and 3 to 1, 4 to 2.
-
-    A test without a priority is the lowest tier's neighbour, the default exploration priority.
-    """
-    tier = _PRIORITY_TIERS.get(_DEFAULT_PRIORITY if priority is None else priority)
-    if tier is None:
-        raise ValueError(f"a test priority is 0 to 4, got {priority!r}")
-    return tier
 
 
 @dataclass(frozen=True)
@@ -136,16 +118,15 @@ class PoolLimits:
 
 @dataclass(frozen=True)
 class AttemptTag:
-    """Which attempt of which request a sandbox is for, the nodes it must avoid and the test's own metadata."""
+    """Which attempt of which request a sandbox is for, and the nodes it must avoid."""
 
     request_id: str
     attempt: int
     avoid_nodes: tuple[str, ...] = ()
-    meta: Mapping[str, object] | None = None
 
 
 class SandboxPool:
-    """Creates, re-attaches and closes the authoritative sandboxes of one run.
+    """Creates and closes the authoritative sandboxes of one run.
 
     Args:
         provider: The ``sandbox`` socket implementation.
@@ -227,7 +208,7 @@ class SandboxPool:
         """
         template = self.template_for(gpu_count)
         lifetime = int(timeout_sec + self._slack)
-        metadata = self._metadata(tag.request_id, tag.attempt, tag.avoid_nodes, tag.meta or {})
+        metadata = self._metadata(tag)
         wait = _Wait(f"test {tag.request_id} attempt {tag.attempt}", max(0.0, float(timeout_sec)))
         self._take_slot(stop, wait=wait)
         try:
@@ -244,26 +225,6 @@ class SandboxPool:
                 self._give_slot()
             raise PoolClosed("the sandbox pool closed while the sandbox was being created")
         log.info("%s: sandbox %s is running after %.0fs", wait.label, sandbox.sandbox_id, wait.elapsed())
-        return self._adopt(sandbox)
-
-    def reattach(
-        self, sandbox_id: str, *, stop: threading.Event | None = None, timeout_sec: float | None = None
-    ) -> RunnerSandbox:
-        """Connect to a sandbox an earlier process created; it takes a slot like any other test.
-
-        ``timeout_sec`` bounds the wait for the slot (``None``: no bound); the wait logs as :meth:`acquire`'s does.
-
-        Raises:
-            SandboxGone: The sandbox no longer exists (the slot is given back).
-            AcquireTimedOut: No slot came free within ``timeout_sec``.
-        """
-        budget = float("inf") if timeout_sec is None else max(0.0, float(timeout_sec))
-        self._take_slot(stop, reattaching=sandbox_id, wait=_Wait(f"sandbox {sandbox_id} (re-attaching)", budget))
-        try:
-            sandbox = self._provider.connect(sandbox_id, role=MEASUREMENT_ROLE)
-        except BaseException:
-            self._give_slot()
-            raise
         return self._adopt(sandbox)
 
     def release(self, runner: RunnerSandbox) -> None:
@@ -322,21 +283,10 @@ class SandboxPool:
         """The metadata that makes a sandbox this run's: carried by every create, required by every find."""
         return {RUN_ID_KEY: self._run_id}
 
-    def _metadata(
-        self, request_id: str, attempt: int, avoid_nodes: tuple[str, ...], meta: Mapping[str, object]
-    ) -> dict[str, str]:
-        metadata = {
-            IDEMPOTENCY_KEY: self.idempotency_key(request_id, attempt),
-            PRIORITY_KEY: str(sandbox_priority(_priority_of(meta))),
-            REQUEST_ID_KEY: request_id,
-            **self._scope(),
-        }
-        if avoid_nodes:
-            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(avoid_nodes)))
-        for key, field_name in ((PURPOSE_KEY, "purpose"), (BRANCH_ID_KEY, "branch_id")):
-            value = meta.get(field_name)
-            if value:
-                metadata[key] = str(value)
+    def _metadata(self, tag: AttemptTag) -> dict[str, str]:
+        metadata = {IDEMPOTENCY_KEY: self.idempotency_key(tag.request_id, tag.attempt), **self._scope()}
+        if tag.avoid_nodes:
+            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(tag.avoid_nodes)))
         return metadata
 
     def _create(
@@ -354,7 +304,7 @@ class SandboxPool:
         runs out (:class:`AcquireTimedOut`). The create's own wait for the sandbox to run is the lesser of the pool's
         ``request_timeout_sec`` and what is left of ``wait``. A sandbox the service deleted at its pending limit is asked
         for again by the provider itself, under ``<key>:p1``, ``<key>:p2`` and so on within that wait; the sandbox
-        carries this run's and this request's metadata whatever its key, which is how a sweep or a restart finds it.
+        carries this run's metadata whatever its key, which is how the pool's close finds it.
         """
         base = metadata[IDEMPOTENCY_KEY]
         spent = 0
@@ -418,11 +368,10 @@ class SandboxPool:
                     return
                 self._cond.wait(min(left, _SLOT_POLL_SEC))
 
-    def _take_slot(self, stop: threading.Event | None, *, wait: _Wait, reattaching: str | None = None) -> None:
+    def _take_slot(self, stop: threading.Event | None, *, wait: _Wait) -> None:
         """Wait until fewer than ``max_parallel_tests`` sandboxes are running, then take one of the slots.
 
-        Sandboxes this pool does not hold count too (a measurement a previous process of the run left behind keeps
-        its cards busy until it is re-attached or ends); ``reattaching`` is the one sandbox that is about to be held.
+        Sandboxes of the run that this pool does not hold count too: one keeps its cards busy until it ends.
         The wait logs when it begins and while it lasts, and ends with :class:`AcquireTimedOut` once ``wait`` runs out.
         """
         waiting: _Ticker | None = None
@@ -430,7 +379,7 @@ class SandboxPool:
             with self._cond:
                 if self._closed or (stop is not None and stop.is_set()):
                     raise PoolClosed("the sandbox pool is closed or the run is stopping")
-            others = self._untracked(reattaching)
+            others = self._untracked()
             with self._cond:
                 if self._claims + others < self._max:
                     self._claims += 1
@@ -446,16 +395,15 @@ class SandboxPool:
                     raise AcquireTimedOut(wait.gave_up("a sandbox slot", held))
                 self._cond.wait(min(_SLOT_POLL_SEC, max(wait.left(), 0.0)))
 
-    def _untracked(self, reattaching: str | None) -> int:
+    def _untracked(self) -> int:
         """How many running ``measurement`` sandboxes of this run this pool does not hold."""
         running = {info.sandbox_id for info in self._provider.find(self._scope(), role=MEASUREMENT_ROLE)}
         with self._cond:
             running.difference_update(self._held)
-        running.discard(reattaching or "")
         return len(running)
 
     def _give_slot(self) -> None:
-        """Give back the slot of a create or re-attach whose sandbox the pool will not hold."""
+        """Give back the slot of a create whose sandbox the pool will not hold."""
         with self._cond:
             self._claims = max(0, self._claims - 1)
             self._cond.notify_all()
@@ -566,8 +514,3 @@ class _Ticker:
             detail,
             max(wait.left(), 0.0),
         )
-
-
-def _priority_of(meta: Mapping[str, object]) -> int | None:
-    value = meta.get("priority")
-    return None if value is None else int(value)  # type: ignore[call-overload]

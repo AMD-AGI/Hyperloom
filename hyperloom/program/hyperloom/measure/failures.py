@@ -99,7 +99,7 @@ FRAMEWORK_VERSION_MISMATCH = "framework_version_mismatch"
 #: or on a local host every card held by a process outside the toolbox. Retried like any infrastructure failure.
 RUNNER_START_TIMEOUT = "runner_start_timeout"
 
-#: A listed result file whose every copy out of the sandbox received another byte count than the signed manifest lists
+#: A listed result file whose copy out of the sandbox received another byte count than the signed manifest lists
 #: (``hyperloom.measure.hosted_copy``); the detail names the path and both sizes. The platform's file API ended the
 #: transfer early, so neither the candidate nor the node is to blame: ``hyperloom.toolbox.attempts`` retries
 #: it in a new sandbox after a wait and does not hold it against the node. A download whose sizes all match and then
