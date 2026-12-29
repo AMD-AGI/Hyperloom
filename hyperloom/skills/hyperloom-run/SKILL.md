@@ -74,7 +74,7 @@ This section owns the container of every demo. With `HYPERLOOM_RUN_MODE` unset o
   cards for SGLang; for ATOM, the `hyperloom-qwen3-14b-fp8-12h` demo's ATOM section
   picks the image. The framework comes from the image: never install one inside the
   container.
-  - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
+  - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101`
   - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
   - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 - **Before `docker run`** in place of a failed or abandoned run, run the GPU probe of

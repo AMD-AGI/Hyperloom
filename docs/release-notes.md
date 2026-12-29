@@ -159,6 +159,13 @@ it.
 
 ### Changed
 
+- **The validated vLLM stack is 0.36.0 (ROCm 10.1 docker image and source build).** The recommended image is
+  `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101` (docs, examples and the installer hint), and the bare-metal
+  defaults are `VLLM_VERSION=0.36.0` with `VLLM_SOURCE_REF` at the `v0.36.0` release commit. vLLM 0.36.0 publishes
+  only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel route still stops before any change. The bare-metal source route now
+  stops on Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
+  `v0.36.0-rocm101`, and use Python >= 3.11, < 3.15 for a source build. 0.36.0 removed no vLLM server argument.
+
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
   unchanged. `hyperloom run` no longer rewrites the command line it hands over: the session command's own default is
