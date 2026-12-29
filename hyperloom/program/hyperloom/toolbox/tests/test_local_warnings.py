@@ -20,7 +20,7 @@ import pytest
 
 from hyperloom.contracts.measurement import Validity
 from hyperloom.measure.tests.hosted_fixtures import spec_context
-from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
+from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.measure.tests.warnings_runner_entry import WARNINGS
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.contracts.blackboard import Role, Writer
@@ -30,7 +30,7 @@ from hyperloom.toolbox.local_hosted import LocalOptions, LocalSession, build_loc
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.tests.test_local_hosted import _require_tool_checkout
+from hyperloom.toolbox.tests.test_local_hosted import _stage_for_runners
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 
@@ -50,9 +50,7 @@ def _runner_python(tmp_path: Path) -> str:
 async def test_the_warnings_run_grid_wrote_are_on_the_stored_result_and_an_edited_list_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     session = tmp_path / "session"
     freeze_base_at(session, commit)
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
@@ -63,7 +61,6 @@ async def test_the_warnings_run_grid_wrote_are_on_the_stored_result_and_an_edite
         spec_context(tmp_path, blob_root=str(session / "hosted" / "blobs")),
         options=LocalOptions(
             policy=QueuePolicy(per_branch_k=2, global_concurrency=64),
-            runner_envs={"INFERENCEX_REPO": str(repo)},
             python=_runner_python(tmp_path),
             poll_interval_sec=0.1,
             timeout_sec=120,

@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 LIBRARY = """\
@@ -66,13 +65,3 @@ def stock_checkout(root: Path, *, library: str = LIBRARY, client: str = CLIENT) 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return root
-
-
-def stock_repo(path: Path) -> str:
-    """A git repository of the stock tree, the way a runner fetches it by hash; returns its commit."""
-    stock_checkout(path)
-    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
-        subprocess.run(["git", *args], cwd=path, check=True, env={**env, "PATH": "/usr/bin:/bin"})
-    done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, check=True, capture_output=True, text=True)
-    return done.stdout.strip()

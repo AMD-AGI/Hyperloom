@@ -84,9 +84,6 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     launched.write_bytes(b"")
     monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
     monkeypatch.setattr(local_hosted, "host_hf_env", dict)
-    # The same for the host's tool repositories, which a local runner's template carries when the host sets them.
-    for name in local_hosted.HOST_TOOL_REPO_ENVS:
-        monkeypatch.delenv(name, raising=False)
     made: list[LocalHostedToolbox] = []
 
     async def make(

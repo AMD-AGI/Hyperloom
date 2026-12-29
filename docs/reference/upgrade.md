@@ -332,6 +332,7 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
+| `ensure_inferencex`, `fill_inferencex_store`, `INFERENCEX_STORE`, `TOOL_CHECKOUTS_DIR` (`hyperloom.measure.runner.tools`); `host_tool_repos`, `HOST_TOOL_REPO_ENVS` (`hyperloom.toolbox.local_hosted`); `inference_suite.staged_inferencex_commit` | removed; `inference_suite.inferencex_root` is the InferenceX of a staging |
 
 `python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
 prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
@@ -555,6 +556,31 @@ Nothing reads these. Drop them from launchers, `.env` and `kernel-agent.env`:
 
 `HYPERLOOM_AGENTX` is still read, but no longer chooses the workload; see
 [`hyperloom-multibranch` and `--judge-interval-sec` are removed](#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+### Recommended: a test fetches no InferenceX, and `INFERENCEX_REPO` is read by `install.sh` alone
+
+1.3.0 checked the InferenceX commit of each test's sheet out into the test's own scratch, from
+`<runner cache>/tools/InferenceX.git` when the session had filled it and from `INFERENCEX_REPO` or upstream otherwise.
+No round ran that checkout: a round runs the InferenceX client of the inference_suite staging the session publishes
+into the runner cache. The checkout and the store are gone.
+
+* No test reads `INFERENCEX_REPO`, and a test no longer ends as `runner_start_failed: git fetch failed` where the
+  repository cannot be reached. `install.sh` still fetches the pinned commit from it when it stages the client, so
+  keep it where the installer needs a mirror. The session's publish of the staging into the runner cache is
+  unchanged.
+* `<runner cache>/tools/` is no longer written or read: delete it. The WARNING `the runner cache's InferenceX store
+  was not filled` at a session's start is gone.
+* Inside a test, `INFERENCEX_PATH`, and `benchmark.inferencex_path` in the point YAML a round writes into its run
+  directory, name the InferenceX of that staging, `<runner cache>/inference-suite/<key>/inferencex/<commit>/`, where
+  they named the test's checkout. It holds what a round runs, not the repository: the `infx` package's client, eval
+  task, result aggregation and recorded acceptance lengths, `configs/amd-master.yaml` and the AgentX client
+  environment, laid out as the repository's `inferencex-e2e/` is. An operator's benchmark script
+  (`--benchmark-scripts-dir`) that reads another file below `$INFERENCEX_PATH`, such as
+  `inferencex-e2e/benchmarks/*.sh`, no longer finds it: read it from a checkout of your own.
+* A confined test no longer reads the directory `INFERENCEX_REPO` names.
+
+A test's sheet still names the InferenceX commit (`tools.inferencex.commit`) and its signed result still records it
+(`runner.inferencex_commit`), so a sheet's fingerprint is the one 1.3.0 computed.
 
 ### Recommended: check that `amd-smi` reports ECC counts
 

@@ -127,7 +127,6 @@ from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "DEFAULT_JIT_STORE",
-    "HOST_TOOL_REPO_ENVS",
     "JIT_STORE_ENV",
     "LocalHostedToolbox",
     "LocalOptions",
@@ -137,7 +136,6 @@ __all__ = [
     "SHARE_CARDS_ENV",
     "build_local_toolbox",
     "hide_checkout",
-    "host_tool_repos",
     "hub_cache",
     "runner_cache_dir",
     "runner_plan",
@@ -150,13 +148,9 @@ SHARE_CARDS_ENV = "HYPERLOOM_SHARE_MEASUREMENT_CARDS"
 #: The shared compiled-code cache below this host's temporary directory when neither the options nor the environment
 #: name one, followed by ``-<uid>``: each account on the host keeps its own.
 DEFAULT_JIT_STORE = "hyperloom-jit-store"
-#: The variables that name where a runner clones the tools its tests run (InferenceX) from. A local runner starts from an
-#: emptied environment, so :func:`host_tool_repos` carries them from this host's.
-HOST_TOOL_REPO_ENVS: Final = ("INFERENCEX_REPO",)
 #: The runner template's variables naming what a confined runner reads: the framework snapshot, the staged rule pack,
 #: the compiled-code store, the runner cache (the suite staging), the native build store and its trust
-#: file, a local InferenceX repository, and the session's snapshot of the operator's checkout, which each test copies
-#: (never the checkout itself).
+#: file, and the session's snapshot of the operator's checkout, which each test copies (never the checkout itself).
 RUNNER_READS: Final = (
     SNAPSHOT_ENV,
     USER_TREE_ENV,
@@ -165,7 +159,6 @@ RUNNER_READS: Final = (
     RUNNER_CACHE_ENV,
     BUILD_STORE_ENV,
     BUILD_TRUST_ENV,
-    *HOST_TOOL_REPO_ENVS,
 )
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
@@ -390,8 +383,7 @@ class LocalOptions:
     """What :func:`build_local_toolbox` may be told besides the session, the blackboard, acceptance and the spec.
 
     ``policy`` is the quota and priority policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
-    ``runner_envs`` add to the launch variables the runner template carries (for example ``INFERENCEX_REPO``) and win
-    over the same name in the host's ``INFERENCEX_REPO``, which the template carries when set.
+    ``runner_envs`` add to the launch variables the runner template carries and win over the same name there.
     ``archive`` is the result archive, a directory archive below ``session_dir`` when omitted. ``python`` is the interpreter the
     runner and the measurement run with. ``timeout_sec`` is the timeout of one attempt, ``boot_budget_sec`` how long, at
     least, its server may take to be ready (``TestCall.boot_budget_sec``; ``None`` for the default share of the timeout),
@@ -487,17 +479,6 @@ def aiter_builds_missing(runner_envs: Mapping[str, str]) -> str | None:
     if runner_envs.get(JIT_CACHE_ENV, "").strip():
         return None
     return f"no JIT store ({JIT_STORE_ENV}) gives its tests an aiter JIT directory to build the touched modules in"
-
-
-def host_tool_repos(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The variables of :data:`HOST_TOOL_REPO_ENVS` that ``environ`` (this process's by default) sets to a value.
-
-    A local runner does not inherit the host's environment, yet it clones InferenceX from the repository these name:
-    without them a session whose commit exists only in a local mirror fails at the runner's start. Hosted (sandbox)
-    runners get theirs from their own template and never from here.
-    """
-    source = os.environ if environ is None else environ
-    return {name: source[name] for name in HOST_TOOL_REPO_ENVS if source.get(name, "").strip()}
 
 
 def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
@@ -626,7 +607,7 @@ def runner_plan(
 ) -> RunnerPlan:
     """What a confined runner of the session at ``session_dir`` reads besides its toolchain (its launcher's
     interpreter's, this process's), its own tree and its key: the interpreter ``python`` its template starts it with,
-    the trees its template's variables ``envs`` name (:data:`RUNNER_READS`; a repository named by URL names none), the
+    the trees its template's variables ``envs`` name (:data:`RUNNER_READS`), the
     session's model and what its entries link to (:func:`_model_trees`), and this host's Hugging Face hub cache
     (:func:`hub_cache` of this process's environment), and the shared tuned tables the framework snapshot
     was taken from (:func:`_snapshot_source`), which each test hashes to show it changed none of them, read-only as
@@ -711,8 +692,8 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
 
 def _runner_template(session: LocalSession, options: LocalOptions, variables: Mapping[str, str]) -> LocalTemplate:
     """The runner template: ``variables``, the host's Hugging Face settings
-    (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
-    (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
+    (:func:`~hyperloom.measure.local_templates.host_hf_env`) and its checkpoint prefetch switch
+    (:func:`~hyperloom.measure.local_templates.host_prefetch_env`),
     ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to
     ``variables``, never replace them: without ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner cannot import torch on
     an image whose ROCm libraries are not in the loader's path."""
@@ -720,7 +701,6 @@ def _runner_template(session: LocalSession, options: LocalOptions, variables: Ma
         **variables,
         **host_hf_env(),
         **host_prefetch_env(),
-        **host_tool_repos(),
         **(options.runner_envs or {}),
     }
     template = local_runner_template(f"runner-{session.tp}", gpus=session.tp, python=options.python, envs=envs)

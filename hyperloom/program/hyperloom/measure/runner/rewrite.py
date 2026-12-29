@@ -37,8 +37,9 @@ def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Placement:
-    """What this sandbox puts into a sheet's YAML: the placed attachments, the pid directory, the InferenceX checkout,
-    the device mask, the rebuilt framework, if any, this sandbox's ``PATH`` and what the server's process inherits.
+    """What this sandbox puts into a sheet's YAML: the placed attachments, the pid directory, the InferenceX of the
+    runner's own staging (``None`` for a sheet that names no staging), the device mask, the rebuilt framework, if any,
+    this sandbox's ``PATH`` and what the server's process inherits.
     ``quality_reference`` is where a scriptable point that establishes its quality reference writes it.
 
     ``path`` replaces the ``PATH`` a sheet's server variables name. The sheet was rendered on the host, which put its
@@ -50,7 +51,7 @@ class Placement:
 
     placed: dict[str, Path]
     pid_dir: Path
-    inferencex_path: Path
+    inferencex_path: Path | None
     visible_devices: str | None
     farm: Farm | None
     inherited: Mapping[str, str]
@@ -62,9 +63,9 @@ def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path
     """Write the rewritten YAML to ``out_path``.
 
     Attachment placeholders name the placed files, the device mask is this sandbox's, a ``PATH`` the server variables
-    name is this sandbox's, the server's pid files go to ``pid_dir``, the benchmark client comes from the runner's own
-    InferenceX checkout, and the rebuilt framework, when there is one, is first on the server's import path and its
-    executables first on the server's ``PATH``.
+    name is this sandbox's, the server's pid files go to ``pid_dir``, the InferenceX is the one of the runner's own
+    staging, never one the sheet names, and the rebuilt framework, when there is one, is first on the server's import
+    path and its executables first on the server's ``PATH``.
     """
     config = yaml.safe_load(substitute(yaml_text, placement.placed)) or {}
     config = _without_device_masks(config)
@@ -78,7 +79,10 @@ def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path
         envs[QUALITY_REF_WRITE_ENV] = str(placement.quality_reference)
     if isinstance(bench.get("server_lifecycle"), dict):
         bench["server_lifecycle"]["pid_dir"] = str(placement.pid_dir)
-    bench["inferencex_path"] = str(placement.inferencex_path)
+    if placement.inferencex_path is None:
+        bench.pop("inferencex_path", None)
+    else:
+        bench["inferencex_path"] = str(placement.inferencex_path)
     out_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_UTF8)
     if placement.farm is not None:
         place_farm(out_path, placement.farm, placement.inherited)

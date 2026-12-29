@@ -26,7 +26,7 @@ from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, Tes
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.repro_fixtures import case_attachment
-from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
+from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.measure.hosted_spec import MAX_ATTACHMENT_BYTES
@@ -41,7 +41,7 @@ from hyperloom.toolbox.local_hosted import (
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.tests.test_local_hosted import _require_tool_checkout
+from hyperloom.toolbox.tests.test_local_hosted import _stage_for_runners
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 _BASE_URL = "http://127.0.0.1:8123"
@@ -59,9 +59,7 @@ def _runner_python(tmp_path: Path) -> str:
 
 
 class _Rig:
-    def __init__(
-        self, tmp_path: Path, blackboard: LocalBlackboard, commit: str, repo: Path, timeout_sec: int, **envs: str
-    ) -> None:
+    def __init__(self, tmp_path: Path, blackboard: LocalBlackboard, commit: str, timeout_sec: int, **envs: str) -> None:
         session = tmp_path / "session"
         freeze_base_at(session, commit)
         self.session = session
@@ -73,7 +71,6 @@ class _Rig:
             self.spec,
             options=LocalOptions(
                 policy=QueuePolicy(per_branch_k=2, global_concurrency=64),
-                runner_envs={"INFERENCEX_REPO": str(repo)},
                 python=_runner_python(tmp_path),
                 poll_interval_sec=0.1,
                 timeout_sec=timeout_sec,
@@ -90,21 +87,14 @@ class _Rig:
 
 
 @pytest.fixture
-def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
-    return repo, commit
-
-
-@pytest.fixture
-async def rigs(tmp_path: Path, checkout: tuple[Path, str]) -> AsyncIterator[Callable[..., Awaitable[_Rig]]]:
+async def rigs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Callable[..., Awaitable[_Rig]]]:
     """Builds started rigs (``_Rig``'s ``timeout_sec`` and ``envs``), each closed after the test."""
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     started: list[_Rig] = []
 
     async def build(timeout_sec: int = 120, **envs: str) -> _Rig:
         blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-        rig = _Rig(tmp_path, blackboard, checkout[1], checkout[0], timeout_sec, **envs)
+        rig = _Rig(tmp_path, blackboard, commit, timeout_sec, **envs)
         await rig.toolbox.start()
         started.append(rig)
         return rig
