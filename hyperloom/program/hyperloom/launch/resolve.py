@@ -41,7 +41,7 @@ from inference_suite.contracts import BaseLaunch, BaseLaunchError, SourceKind, W
 
 _HTTP_OK = 200
 _QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
-_QWEN35_HYBRID_OVERRIDE_GFX = ("gfx1100", "gfx1201")
+_QWEN35_HYBRID_OVERRIDE_GFX = ("gfx1100", "gfx1151", "gfx1201")
 
 
 def _read_user_file(location: str, framework: str) -> UserFile:
@@ -133,12 +133,11 @@ def _frozen_form(base: BaseLaunch) -> BaseLaunch:
 
 
 def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
-    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1100 and gfx1201 default launch.
+    """Keep radix caching enabled on the RDNA SGLang defaults for Qwen3.5 hybrids.
 
-    Limited to the architectures of the default table's RDNA SGLang row (``recipe/defaults/table.yaml``, Triton
-    attention), where a Qwen3.5 hybrid with radix cache and the overlap schedule selects SGLang's Mamba
-    ``extra_buffer`` strategy and fails to start. Whether Instinct launches need it has not been checked, so an
-    architecture added to that row has to be added to ``_QWEN35_HYBRID_OVERRIDE_GFX`` too.
+    Overlap scheduling can select Mamba's ``extra_buffer`` strategy, which older SGLang builds reject on
+    ROCm. Apply the same scheduling policy to both RDNA Triton rows without changing their memory or graph
+    settings.
     """
     if (
         base.source.kind is not SourceKind.DEFAULT_TABLE
@@ -155,7 +154,7 @@ def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
         warnings=(
             *base.warnings,
             f"Qwen3.5 hybrid on {base.query.gfx}: using --disable-overlap-schedule to keep radix cache enabled "
-            "without selecting the unsupported Mamba extra_buffer strategy on ROCm",
+            "without relying on Mamba extra_buffer support on ROCm",
         ),
     )
 
