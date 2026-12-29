@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 import zipfile
 from fnmatch import fnmatchcase
@@ -201,18 +202,41 @@ _ENGINE_DIR = "hyperloom/campaign/"
 _BYTECODE = (".pyc", ".pyo")
 
 
+def _engine_files() -> list[str]:
+    """The engine's files, each by its path from the checkout's root.
+
+    Where the checkout is a git repository (a clone, or a worktree of one, whose ``.git`` is a file) they are the
+    files git tracks below the engine's folder: the build copies whatever lies in that folder, so a file somebody
+    left there untracked (a settings file, a dossier the engine wrote when it was run from the clone) is in the
+    wheel, and only git's list tells it from the engine's own. Raises ``OSError`` or ``CalledProcessError`` when
+    git cannot say. Where the checkout is no repository (a tree unpacked from an sdist or an archive) there is no
+    such list, and they are the files the folder holds."""
+    if (_REPO_ROOT / ".git").exists():
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", _ENGINE_DIR.rstrip("/")],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            encoding=_ENCODING,
+            errors="surrogateescape",
+            check=True,
+        )
+        return [name for name in listed.stdout.split("\0") if name]
+    return [path.relative_to(_REPO_ROOT).as_posix() for path in (_REPO_ROOT / _ENGINE_DIR).rglob("*") if path.is_file()]
+
+
 def _check_engine_is_whole(cfg: dict, names: list[str]) -> list[str]:
-    """The wheel carries the engine as the checkout has it: every file of its folder that is neither in a package
-    packages.find excludes (its tests) nor Python's bytecode, and no other entry below that folder. An engine with
-    a file missing fails in a session, long after the build; one with a file too many ships what a stale build
-    tree held."""
+    """The wheel carries the engine as the checkout has it tracked: every file git tracks below its folder (in a
+    tree that is no repository: every file of that folder) that is neither in a package packages.find excludes
+    (its tests) nor Python's bytecode, and no other entry below that folder. An engine with a file missing fails
+    in a session, long after the build; one with a file too many ships what a stale build tree held, or what was
+    left untracked in the clone's folder."""
     patterns = _excluded_package_patterns(cfg)
-    expected = {
-        path.relative_to(_REPO_ROOT).as_posix()
-        for path in (_REPO_ROOT / _ENGINE_DIR).rglob("*")
-        if path.is_file() and not path.name.endswith(_BYTECODE)
-    }
-    expected = {name for name in expected if not _in_excluded_package(name, patterns)}
+    try:
+        found = _engine_files()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        why = (getattr(exc, "stderr", None) or str(exc)).strip()
+        return [f"git could not list the engine's tracked files, so the wheel's engine is not checked: {why}"]
+    expected = {name for name in found if not name.endswith(_BYTECODE) and not _in_excluded_package(name, patterns)}
     shipped = {name for name in names if name.startswith(_ENGINE_DIR) and not name.endswith("/")}
     errors = []
     if missing := sorted(expected - shipped):

@@ -6,6 +6,8 @@ checks: shipped with its script, self-contained, no inline scripts."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -101,27 +103,119 @@ def test_declared_data_is_looked_for_in_the_folder_that_holds_the_package(tree: 
     ]
 
 
-def test_the_engine_is_in_the_wheel_as_the_checkout_has_it_less_its_tests_and_bytecode(tree: Path) -> None:
-    """The engine is files the build copies, which no declaration names: a wheel that lacks one of them, or holds
-    one the checkout does not, is told by the file. Its tests are what packages.find excludes, wherever they are."""
-    config = _config(["hyperloom/program"], {})
-    config["tool"]["setuptools"]["packages"]["find"]["exclude"] = ["*.tests", "*.tests.*"]
-    carried = ["arbor/__main__.py", "docs/hosts.md", ".claude/skills/dossier/SKILL.md"]
-    left_out = ["arbor/tests/test_loop.py", "arbor/tests/data/session.json", "arbor/__pycache__/loop.cpython-311.pyc"]
-    for name in (*carried, *left_out):
-        path = tree / check._ENGINE_DIR / name
+_CARRIED = ["arbor/__main__.py", "docs/hosts.md", ".claude/skills/dossier/SKILL.md"]
+_LEFT_OUT = ["arbor/tests/test_loop.py", "arbor/tests/data/session.json", "arbor/__pycache__/loop.cpython-311.pyc"]
+#: What somebody can leave in a clone's engine folder: a settings file, and a dossier the engine wrote there.
+_UNTRACKED = [".claude/settings.local.json", "docs/dossier/model/summary.md"]
+_WHOLE = [check._ENGINE_DIR + name for name in _CARRIED]
+
+
+def _git(repo: Path, *args: str) -> None:
+    """Run git in ``repo``, away from whatever repository the test run itself is in."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, env=env)
+
+
+def _write(root: Path, names: list[str]) -> None:
+    for name in names:
+        path = root / check._ENGINE_DIR / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("", encoding="utf-8")
-    whole = [check._ENGINE_DIR + name for name in carried]
 
-    assert check._check_engine_is_whole(config, [*whole, "hyperloom/cli/main.py", check._ENGINE_DIR]) == []
-    assert check._check_engine_is_whole(config, whole[:2]) == [
-        f"the wheel lacks 1 of the engine's files, e.g. ['{whole[2]}']"
+
+@pytest.fixture
+def engine(tree: Path) -> dict:
+    """The tree's engine folder with the files a wheel carries and the ones it leaves out, and the build's config."""
+    _write(tree, [*_CARRIED, *_LEFT_OUT])
+    config = _config(["hyperloom/program"], {})
+    config["tool"]["setuptools"]["packages"]["find"]["exclude"] = ["*.tests", "*.tests.*"]
+    return config
+
+
+@pytest.fixture
+def clone(tree: Path, engine: dict) -> Path:
+    """The tree as a git repository that tracks every file of the engine but its bytecode."""
+    _git(tree, "init", "-q")
+    _git(tree, "add", "--", *(check._ENGINE_DIR + name for name in (*_CARRIED, *_LEFT_OUT[:2])))
+    return tree
+
+
+def test_the_engine_is_in_the_wheel_as_the_checkout_has_it_less_its_tests_and_bytecode(
+    clone: Path, engine: dict
+) -> None:
+    """The engine is files the build copies, which no declaration names: a wheel that lacks one of them, or holds
+    one the checkout does not track, is told by the file. Its tests are what packages.find excludes, wherever they
+    are."""
+    assert check._check_engine_is_whole(engine, [*_WHOLE, "hyperloom/cli/main.py", check._ENGINE_DIR]) == []
+    assert check._check_engine_is_whole(engine, _WHOLE[:2]) == [
+        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[2]}']"
     ]
-    [extra] = check._check_engine_is_whole(config, [*whole, *(check._ENGINE_DIR + name for name in left_out[:2])])
+    [extra] = check._check_engine_is_whole(engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _LEFT_OUT[:2])])
     assert extra.startswith(f"the wheel has 2 entries below {check._ENGINE_DIR} that are not the engine's")
-    [stale] = check._check_engine_is_whole(config, [*whole, check._ENGINE_DIR + "arbor/gone.py"])
+    [stale] = check._check_engine_is_whole(engine, [*_WHOLE, check._ENGINE_DIR + "arbor/gone.py"])
     assert "arbor/gone.py" in stale
+
+
+def test_a_file_git_does_not_track_in_the_engine_s_folder_is_not_the_engine_s(clone: Path, engine: dict) -> None:
+    """The build copies whatever lies in the folder, so a file left there untracked is in the wheel. The folder's
+    own listing would count it as expected; git's list does not, and the check names it."""
+    _write(clone, _UNTRACKED)
+    stray = sorted(check._ENGINE_DIR + name for name in _UNTRACKED)
+
+    assert check._check_engine_is_whole(engine, [*_WHOLE, *stray]) == [
+        f"the wheel has 2 entries below {check._ENGINE_DIR} that are not the engine's, e.g. {stray}"
+    ]
+    assert check._check_engine_is_whole(engine, _WHOLE) == [], "left out of the wheel, an untracked file is nothing"
+
+
+def test_a_tracked_file_that_is_gone_from_the_folder_is_still_the_engine_s(clone: Path, engine: dict) -> None:
+    """What git tracks is the engine, also where the working tree lost a file: the wheel built there lacks it."""
+    (clone / _WHOLE[1]).unlink()
+
+    assert check._check_engine_is_whole(engine, [_WHOLE[0], _WHOLE[2]]) == [
+        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[1]}']"
+    ]
+
+
+def test_in_a_worktree_the_engine_is_what_git_tracks_there(
+    clone: Path, engine: dict, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worktree's ``.git`` is a file that names the repository, not a folder: it is a repository all the same."""
+    _git(clone, "commit", "-q", "-m", "the engine")
+    worktree = tmp_path_factory.mktemp("worktrees") / "second"
+    _git(clone, "worktree", "add", "-q", "--detach", str(worktree))
+    monkeypatch.setattr(check, "_REPO_ROOT", worktree)
+    _write(worktree, _UNTRACKED[:1])
+
+    assert (worktree / ".git").is_file()
+    assert check._check_engine_is_whole(engine, _WHOLE) == []
+    [extra] = check._check_engine_is_whole(engine, [*_WHOLE, check._ENGINE_DIR + _UNTRACKED[0]])
+    assert _UNTRACKED[0] in extra
+
+
+def test_in_a_tree_that_is_no_repository_the_engine_is_the_folder_s_files(tree: Path, engine: dict) -> None:
+    """A tree unpacked from an sdist or an archive has no list of tracked files: there the engine is the files the
+    folder holds, less its tests and bytecode, and a file somebody added there cannot be told from them."""
+    assert not (tree / ".git").exists()
+    assert check._check_engine_is_whole(engine, _WHOLE) == []
+    assert check._check_engine_is_whole(engine, _WHOLE[:2]) == [
+        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[2]}']"
+    ]
+    _write(tree, _UNTRACKED)
+    assert check._check_engine_is_whole(engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _UNTRACKED)]) == []
+
+
+def test_a_repository_git_cannot_list_fails_the_check_and_is_not_read_as_a_plain_folder(
+    tree: Path, engine: dict
+) -> None:
+    """Where the tree says it is a repository and git cannot list it, falling back to the folder's listing would
+    pass the very file the list is asked for: the check says that it could not be made."""
+    (tree / ".git").write_text(f"gitdir: {tree / 'gone'}\n", encoding="utf-8")
+
+    [error] = check._check_engine_is_whole(engine, _WHOLE)
+    assert error.startswith("git could not list the engine's tracked files, so the wheel's engine is not checked: ")
+    assert "not a git repository" in error
 
 
 def test_a_package_in_none_of_the_folders_is_an_error_by_its_name(tree: Path) -> None:
