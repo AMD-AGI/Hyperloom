@@ -76,8 +76,6 @@ def test_a_width_absent_from_the_record_is_vllms_default(tmp_path: Path) -> None
     """``--data-parallel-size 1`` is a default, so vLLM never records it."""
     config = tmp_path / "bench.yaml"
     config.write_text("benchmark: {}\n", encoding="utf-8")
-    evidence = build_launch_evidence(
-        RequestedLaunch(config, "vllm"), actual_server_log=_log(tmp_path), slot=tmp_path / "slot"
-    )
+    evidence = build_launch_evidence(RequestedLaunch(config, "vllm"), actual_server_log=_log(tmp_path))
     assert evidence["observed_model_binding"]["tp"] == "8"
     assert evidence["observed_model_binding"]["dp"] == "1"

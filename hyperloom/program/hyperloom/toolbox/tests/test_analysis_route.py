@@ -17,7 +17,6 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.measure.round_marks import ROLE_WARMUP
-from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 from hyperloom.measure.runner.rounds import ROUNDS_FILE, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
 from hyperloom.rounds.grid.grid_base import variant_slot
@@ -572,15 +571,12 @@ def _run_dir(round_dir: Path, kv_metrics: str | None) -> Path:
 
 def _land_rounds(landed: Path, measured: str | None, warmup: str | None, *, listed: bool) -> None:
     """A held test's rounds as ``run_grid`` lays them out below ``landed``: the warm-up round in its own slot, then the
-    measured round in the test's slot after a warm-up run nested in it, each run_dir holding ``warmup`` or ``measured``
-    as its ``kv_metrics.json``; ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
+    measured round in the test's slot, each run_dir holding ``warmup`` or ``measured`` as its ``kv_metrics.json``;
+    ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
     held_warmup = _run_dir(variant_slot(landed, ROLE_WARMUP), warmup)
-    slot = variant_slot(landed, "test")
-    nested_warmup = _run_dir(slot / WARMUP_ROUND_DIR, warmup)
     rounds = (
         RoundOutcome(0, "warmup", held_warmup, 0),
-        RoundOutcome(0, "warmup", nested_warmup.parent, 0),
-        RoundOutcome(0, "measure", _run_dir(slot, measured), 0),
+        RoundOutcome(0, "measure", _run_dir(variant_slot(landed, "test"), measured), 0),
     )
     if listed:
         write_rounds(landed, TestOutcome(0, "", "", rounds, SandboxFacts(sandbox_id="s")))
@@ -617,9 +613,8 @@ async def test_an_agentx_point_is_weighted_by_the_prompt_tokens_its_baselines_se
     stack: Stack, tmp_path: Path, listed: bool
 ) -> None:
     """95% of the prompt tokens the baseline's server looked up in its measured round were in its prefix cache: a
-    request's prefill computed 7600 of its 152000. The warm-up rounds' counts (none of 1000 hit, in the held warm-up's
-    slot and in the warm-up run nested in the test's slot) are not the measurement's, whether the runner listed the
-    rounds or only the layout says which is which."""
+    request's prefill computed 7600 of its 152000. The warm-up round's counts (none of 1000 hit, in the held warm-up's
+    slot) are not the measurement's, whether the runner listed the rounds or only the layout says which is which."""
     await _with_baseline(
         stack, tmp_path, AGENTX_READING, _kv_metrics(1000.0, 950.0), _kv_metrics(1000.0, 0.0), listed=listed
     )

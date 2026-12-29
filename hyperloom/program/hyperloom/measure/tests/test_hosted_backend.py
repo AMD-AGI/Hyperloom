@@ -131,12 +131,6 @@ def test_rounds_come_from_the_runners_rounds_file_when_it_lists_one(tmp_path, r)
     assert outcome.rounds[0].output_dir.name == REPORT_DIR
 
 
-def test_without_a_rounds_file_a_report_in_the_warmup_directory_is_not_a_measuring_round(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_warmup="true")
-    assert [(x.phase, x.output_dir.name) for x in outcome.rounds] == [("measure", REPORT_DIR)]
-    assert "warmup_round" not in outcome.rounds[0].output_dir.parts
-
-
 def test_the_runner_reports_progress_and_on_output_is_called(tmp_path, r) -> None:
     heard: list[int] = []
     call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.3), on_output=lambda: heard.append(1))

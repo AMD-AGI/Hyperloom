@@ -17,8 +17,7 @@ over the measured phase of each measuring round the baseline tests landed (the `
 inference_suite run_dir: vLLM's ``prefix_cache_queries`` and ``prefix_cache_hits`` counters, or SGLang's
 ``prompt_tokens_total`` and ``cached_tokens_total``, as SGLang looks every prompt token up). The measuring rounds are
 the ones the runner's ``rounds.json`` lists in the ``measure`` phase; a test landed without that list is read from the
-grid's layout, every run_dir of a variant slot other than a held test's warm-up and evaluation slots (a warm-up run
-nested in a slot sits a level further down, in ``warmup_round/``, and is not one of the slot's run_dirs). A baseline
+grid's layout, every run_dir of a variant slot other than a held test's warm-up and evaluation slots. A baseline
 whose rounds record no such split (neither engine's pair, or one counter of a pair alone) is weighted by the mean prompt
 tokens per request, which counts the cached prefix as prefill work, and the source says so. A baseline without these
 figures gives no lengths, and the mix stays degraded: a length is never guessed.

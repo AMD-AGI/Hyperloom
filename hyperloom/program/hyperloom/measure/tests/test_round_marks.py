@@ -38,7 +38,6 @@ from hyperloom.measure.round_marks import (
     stalled_in_profile_window,
 )
 from hyperloom.rounds.grid.grid_base import grid_run_dirs, variant_slot
-from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 from hyperloom.rounds.suite.rounds import _next_run_dir
 from inference_suite.contracts import FailedStep, ReadyStamp, RunLayout
 from inference_suite.profile.inject import START_PROFILE_PATH, STOP_PROFILE_PATH
@@ -49,11 +48,10 @@ T0 = 1_000.0
 WINDOW = (T0, T0 + 300.0)
 
 
-def _run_dir(root: Path, variant: str, *, below: str | None = None) -> Path:
+def _run_dir(root: Path, variant: str) -> Path:
     """The next run_dir a round of the grid's first variant, named ``variant``, runs in, as ``run_grid`` and the round
-    make it: in the variant's slot, or in the slot's warmup directory ``below`` names."""
-    slot = variant_slot(root, variant)
-    run_dir = _next_run_dir(slot if below is None else slot / below)
+    make it, in the variant's slot."""
+    run_dir = _next_run_dir(variant_slot(root, variant))
     run_dir.mkdir(parents=True)
     return run_dir
 
@@ -111,7 +109,7 @@ def test_the_runs_of_a_round_are_read_in_the_order_they_were_ready_from_their_st
     tmp_path: Path,
 ) -> None:
     _write_run(
-        _run_dir(tmp_path, "test", below=WARMUP_ROUND_DIR),
+        _run_dir(tmp_path, "warmup"),
         T0 + 90.0,
         82.0,
         marks={"eval": T0 + 120.0},
@@ -133,25 +131,16 @@ def test_the_runs_of_a_round_are_read_in_the_order_they_were_ready_from_their_st
         None,
         T0 + 200.0,
     )
-    assert warmup.directory == tmp_path / "variant_00_test" / "warmup_round" / "suite_run_0"
+    assert warmup.directory == tmp_path / "variant_00_warmup" / "suite_run_0"
     assert measured.directory == tmp_path / "variant_00_test" / "suite_run_0"
 
 
 def test_a_round_on_disk_as_run_grid_leaves_it_is_split_into_its_phases_not_left_as_one(tmp_path: Path) -> None:
-    _write_run(_run_dir(tmp_path, "test", below=WARMUP_ROUND_DIR), T0 + 90.0, 82.0, ended=T0 + 150.0)
-    _write_run(_run_dir(tmp_path, "test"), T0 + 160.0, 0.0, marks={"eval": T0 + 250.0}, ended=T0 + 280.0)
+    _write_run(_run_dir(tmp_path, "test"), T0 + 90.0, 82.0, marks={"eval": T0 + 250.0}, ended=T0 + 280.0)
 
     phases = _phases(round_boundaries(WINDOW, _read(tmp_path), _shape()))
 
-    assert [name for name, _ in phases] == [
-        "round_setup",
-        "server_boot",
-        "warmup",
-        "round_collect",
-        "measured",
-        "accuracy_eval",
-        "teardown",
-    ]
+    assert [name for name, _ in phases] == ["round_setup", "server_boot", "measured", "accuracy_eval", "teardown"]
 
 
 def test_a_run_an_earlier_round_left_in_the_same_slot_is_not_this_rounds(tmp_path: Path) -> None:

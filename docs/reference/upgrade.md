@@ -332,6 +332,7 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
+| `hyperloom.rounds.suite.held_test`; `GridLaunch.held`, `.port`, `.ready_server_log`, `.measured_cold`, `.caller_holds_server`, `.discards_a_warmup` (`hyperloom.rounds.grid.grid_runner`); `GridRound.held`, `.port` and `WARMUP_ROUND_DIR` (`hyperloom.rounds.grid.grid_base`); `SuiteRound.evaluates`, `.port` (`hyperloom.rounds.suite.rounds`); the `slot` argument of `hyperloom.rounds.workload.launch_evidence.build_launch_evidence` | removed; `run_grid` runs a variant as one round. A test's warm-up stays a round of its own, in the slot `variant_00_warmup` |
 
 `python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
 prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
