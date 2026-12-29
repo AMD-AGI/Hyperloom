@@ -208,6 +208,36 @@ async def test_a_retry_after_cards_a_process_outside_the_test_held_waits_and_car
     assert reported == [] and executor.clock.waits == [60.0]
 
 
+class _AsksTheRunner(_SucceedsAfter):
+    """Notes in ``began``, as each attempt begins, when ``runner`` says the attempt under way began."""
+
+    runner: AttemptRunner
+    began: list[float | None]
+
+    async def run(self, job: TestJob) -> TestResult:
+        self.began.append(self.runner.attempt_start(""))
+        return await super().run(job)
+
+
+async def test_the_runner_says_when_the_attempt_under_way_began_and_when_the_retry_it_waits_for_begins() -> None:
+    executor, waited = _AsksTheRunner((FOREIGN_REASON,)), []
+    executor.began = []
+
+    async def waiting(seconds: float) -> None:
+        waited.append(runner.attempt_start(""))
+        await executor.clock.sleep(seconds)
+
+    backoff = InfraBackoff(INFRA_BACKOFF_SECONDS, clock=executor.clock, sleep=waiting)
+    runner, _ = _runner(executor, backoff=backoff)
+    executor.runner = runner
+
+    await runner.run(_job())
+
+    assert executor.began == [1000.0, 1060.0], "each attempt from when it began"
+    assert waited == [1060.0], "a retry that waits from when its wait ends"
+    assert runner.attempt_start("") is None, "nothing once the attempts have ended"
+
+
 async def test_a_success_after_a_node_held_failure_ran_away_from_that_node() -> None:
     executor = _SucceedsAfter((PORT_REASON,))
     runner, reported = _runner(executor, backoff=_backoff(executor.clock))

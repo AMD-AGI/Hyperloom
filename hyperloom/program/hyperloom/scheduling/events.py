@@ -39,7 +39,6 @@ them: the toolbox loads the round library, which importing the session must not.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -305,15 +304,18 @@ class IntegrationProfiler:
         return outcome
 
     async def stop(self) -> None:
-        """Cancel the running profile, which takes its PROFILE test back; its analysis goes with the integration
-        branch's withdrawal."""
+        """Cancel the running profile, which takes its PROFILE test back, and return once it has ended; its analysis
+        goes with the integration branch's withdrawal. The profile's cancellation is its end and is not raised, an
+        error it ended on is; a cancellation of the caller that arrives meanwhile is raised too, and the profile then
+        ends on its own."""
 
         if self._task is None:
             return
         task, self._task = self._task, None
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await asyncio.wait([task])
+        if not task.cancelled():
+            task.result()
 
     async def _profile(self, head: str, moved_from: str, baseline: Awaitable[object] | None = None) -> ProfileOutcome:
         before = self._shares or await self._records.op_shares(moved_from)

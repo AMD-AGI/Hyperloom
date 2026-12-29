@@ -19,6 +19,7 @@ on the build this toolbox ran, and :attr:`~hyperloom.contracts.measurement.Build
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import statistics
 from collections.abc import Awaitable, Callable, Iterable
@@ -359,18 +360,34 @@ class PendingBuilds:
             )
 
 
-def median_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
-    """The median wall time of the finished tests of ``kind`` the submit log holds; 0 when it holds none."""
+def _wall_times(entries: Iterable[LogEntry]) -> dict[str, list[float]]:
+    """The wall times of the finished tests the submit log holds, by the kind their request names."""
 
-    seconds = []
+    seconds: dict[str, list[float]] = {}
     for entry in entries:
         result = (entry.outcome or {}).get(_RESULT)
-        if entry.request.get("kind") != kind.value or not isinstance(result, dict):
+        if not isinstance(result, dict):
             continue
         started, finished = result.get("started_at"), result.get("finished_at")
         if isinstance(started, (int, float)) and isinstance(finished, (int, float)) and finished >= started:
-            seconds.append(float(finished) - float(started))
+            seconds.setdefault(str(entry.request.get("kind")), []).append(float(finished) - float(started))
+    return seconds
+
+
+def median_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
+    """The median wall time of the finished tests of ``kind`` the submit log holds; 0 when it holds none."""
+
+    seconds = _wall_times(entries).get(kind.value)
     return float(statistics.median(seconds)) if seconds else 0.0
+
+
+def longest_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
+    """The longest wall time of the finished tests of ``kind`` the submit log holds, of its finished tests of any kind
+    when it holds none of ``kind``; 0 when no test has finished. Half the tests of a kind outrun the median one, and
+    none so far has outrun this."""
+
+    seconds = _wall_times(entries)
+    return max(seconds.get(kind.value) or itertools.chain.from_iterable(seconds.values()), default=0.0)
 
 
 def build_failure_result(request_id: str, end: BuildEnd, builds: tuple[BuildCharge, ...]) -> TestResult:
@@ -393,5 +410,6 @@ __all__ = [
     "BuildNeed",
     "PendingBuilds",
     "build_failure_result",
+    "longest_test_seconds",
     "median_test_seconds",
 ]

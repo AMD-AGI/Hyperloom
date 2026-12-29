@@ -19,6 +19,7 @@ from hyperloom.contracts.measurement import (
     Purpose,
     TestKind,
     TestRequest,
+    TestResult,
     Validity,
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
@@ -35,7 +36,8 @@ from hyperloom.contracts.toolbox import (
 )
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring, MemoryBlackboard
 from hyperloom.toolbox.tests.fake_builds import FakeBuild, FakeBuildDriver, FakeBuildEnd
-from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig
+from hyperloom.toolbox.attempts import TestJob
+from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig, Fate
 from hyperloom.toolbox.queue import QueuePolicy
 
 #: Every code a refusal may carry.
@@ -336,6 +338,7 @@ async def test_a_queued_test_that_still_fits_when_its_turn_comes_starts() -> Non
 
 MINUTE = 60.0
 _ACCURACY = {"kind": TestKind.ACCURACY, "purpose": Purpose.ACCURACY, "accuracy": True}
+_PROFILE = {"kind": TestKind.PROFILE, "purpose": Purpose.PROFILE}
 
 
 async def _finished(box: FakeToolbox, minutes: float, **request: object) -> None:
@@ -345,39 +348,111 @@ async def _finished(box: FakeToolbox, minutes: float, **request: object) -> None
     await box.drain()
 
 
-async def _profile_behind_a_long_test(minutes_to_deadline: float) -> tuple[FakeToolbox, MemoryBlackboard, str]:
-    """A profile of b1, its deadline ``minutes_to_deadline`` away, whose turn has come while an accuracy test that has
-    just started runs; eight slots, and tests and profiles have taken 20 min, an accuracy test 25."""
+async def _eight_slots(*test_minutes: float) -> tuple[FakeToolbox, MemoryBlackboard]:
+    """A toolbox of eight slots in which a profile took 20 min and one test each of ``test_minutes``; it holds every
+    attempt from here on."""
     box, _, blackboard = _rig(autorun=False, max_parallel_tests=8)
-    await _finished(box, 20)
-    await _finished(box, 20, kind=TestKind.PROFILE, purpose=Purpose.PROFILE)
-    await _finished(box, 25, **_ACCURACY)
+    await _finished(box, 20, **_PROFILE)
+    for minutes in test_minutes:
+        await _finished(box, minutes)
     box.executor.gate.clear()
-    deadline = {"b1": box.now + minutes_to_deadline * MINUTE}
-    await box.set_policy(QueuePolicy(per_branch_k=8, global_concurrency=8, branch_deadline=deadline))
-    await box.submit_test(_request(**_ACCURACY, server_args="--long"))
-    profile = await box.submit_test(_request(kind=TestKind.PROFILE, purpose=Purpose.PROFILE, server_args="--next"))
-    return box, blackboard, profile
+    return box, blackboard
 
 
-async def test_a_profile_that_would_end_past_its_deadline_after_the_running_tests_is_withdrawn_and_holds_no_slot() -> (
-    None
-):
-    """Begun as the running test ends, in 25 min, a profile accepted 40 min before its branch's deadline would end
-    5 min late. The queue is not held for it, so the seven tests behind it start beside the running one."""
-    box, blackboard, profile = await _profile_behind_a_long_test(40)
-    behind = [await box.submit_test(_request(server_args=f"--behind {index}")) for index in range(7)]
+def _b1_ends_in(box: FakeToolbox, minutes: float) -> QueuePolicy:
+    """Eight tests of a branch at once, and b1's deadline ``minutes`` from now."""
+    return QueuePolicy(per_branch_k=8, global_concurrency=8, branch_deadline={"b1": box.now + minutes * MINUTE})
 
+
+async def _profile_and_seven_tests(box: FakeToolbox) -> tuple[str, list[str]]:
+    """Submit a profile of b1, whose turn comes at once, and seven tests of b1 behind it; their ids."""
+    profile = await box.submit_test(_request(**_PROFILE, server_args="--next"))
+    return profile, [await box.submit_test(_request(server_args=f"--behind {index}")) for index in range(7)]
+
+
+async def _withdrawn_for_its_deadline(box: FakeToolbox, blackboard: MemoryBlackboard, profile: str) -> str:
+    """Why ``profile`` was withdrawn, once the eight tests that run beside each other have ended measured."""
     assert (await box.queue_state()).running_by_branch == {"b1": 8}, "the seven tests start beside the running one"
     await box.drain()
-    withdrawn = _withdrawals(blackboard)[profile]
-    assert withdrawn.startswith(f"{RejectionCode.TEST_AFTER_DEADLINE}: one test (1200 s) would end 300 s after")
-    assert withdrawn.endswith("begun once the running tests have ended (expected to end in 1500 s)")
-    assert profile not in box.results and all(box.results[test].validity is Validity.SUCCEEDED for test in behind)
+    assert profile not in box.results and len(box.withdrawn) == 1
+    assert all(result.validity is Validity.SUCCEEDED for result in box.results.values())
+    return _withdrawals(blackboard)[profile]
+
+
+@pytest.mark.parametrize(
+    ("test_minutes", "running", "minutes_to_deadline", "expected"),
+    [((20, 20, 25), {}, 40, 1500), ((20,), _ACCURACY, 39, 1200)],
+    ids=["a_test_as_the_longest_of_its_kind", "a_test_of_a_kind_without_history_as_the_longest_test"],
+)
+async def test_a_profile_that_would_end_past_its_deadline_after_the_running_tests_is_withdrawn_and_holds_no_slot(
+    test_minutes: tuple[float, ...], running: dict[str, object], minutes_to_deadline: float, expected: int
+) -> None:
+    """A profile takes 20 min. The test that has just started is expected to take as long as the longest finished test
+    of its kind, not the median one, which half the tests outrun; of a kind no test of which has finished, as long as
+    the longest test of any kind. Begun at that end, the profile would end past its branch's deadline: the queue is not
+    held for it, so the seven tests behind it start beside the running one."""
+    box, blackboard = await _eight_slots(*test_minutes)
+    await box.submit_test(_request(**running, server_args="--running"))
+    await box.set_policy(_b1_ends_in(box, minutes_to_deadline))
+    profile, _ = await _profile_and_seven_tests(box)
+
+    withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
+
+    assert withdrawn.startswith(f"{RejectionCode.TEST_AFTER_DEADLINE}: one test (1200 s) would end")
+    assert withdrawn.endswith(f"begun once the running tests have ended (expected to end in {expected} s)")
+
+
+async def test_a_test_in_an_infrastructure_retry_is_expected_to_end_a_whole_test_after_its_retry_began(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first attempt failed for the infrastructure after 5 min and the retry has just begun: it is expected to take
+    the 20 min a test takes from there, not the 15 min left of a test begun with the first attempt."""
+    box, blackboard = await _eight_slots(20)
+    run, retried = box.executor.run, asyncio.Event()
+
+    async def held_at_its_retry(job: TestJob) -> TestResult:
+        if job.attempt > 1:
+            box.executor.gate.clear()
+            retried.set()
+        return await run(job)
+
+    monkeypatch.setattr(box.executor, "run", held_at_its_retry)
+    box.script(lambda request: "--retried" in request.delta.config.server_args, [Fate.INFRA])
+    box.executor.config = replace(box.config, attempt_seconds=5 * MINUTE)
+    box.executor.gate.set()
+    await box.submit_test(_request(server_args="--retried"))
+    await asyncio.wait_for(retried.wait(), 5)
+    await box.set_policy(_b1_ends_in(box, 39))
+    profile, _ = await _profile_and_seven_tests(box)
+
+    withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
+
+    assert withdrawn.endswith("(expected to end in 1200 s)")
+
+
+async def test_a_hold_is_given_up_once_a_running_test_has_outrun_every_test_of_its_kind() -> None:
+    """Tests and profiles took 20 min, so a profile 41 min before its deadline holds the queue behind a test that has
+    just started. That test still runs when the scheduler next sets the policy 20 min later: nothing says when it ends,
+    so it is expected to take as long again, the profile is withdrawn, and the seven tests behind it start in time."""
+    box, blackboard = await _eight_slots(20)
+    await box.submit_test(_request(server_args="--running"))
+    policy = _b1_ends_in(box, 41)
+    await box.set_policy(policy)
+    profile, _ = await _profile_and_seven_tests(box)
+    assert (await box.queue_state()).running_by_branch == {"b1": 1}, "the queue is held for the profile"
+
+    box.executor.now += 20 * MINUTE + 5
+    await box.set_policy(policy)
+
+    withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
+    assert withdrawn.endswith("(expected to end in 1200 s)")
 
 
 async def test_a_profile_that_ends_by_its_deadline_after_the_running_tests_holds_the_queue_and_runs() -> None:
-    box, blackboard, profile = await _profile_behind_a_long_test(45)
+    box, blackboard = await _eight_slots(20, 20, 25)
+    await box.submit_test(_request(server_args="--running"))
+    await box.set_policy(_b1_ends_in(box, 45))
+    profile = await box.submit_test(_request(**_PROFILE, server_args="--next"))
 
     state = await box.queue_state()
     assert (state.running_by_branch, state.queued_by_branch, state.idle_test_slots) == ({"b1": 1}, {"b1": 1}, 0)

@@ -345,6 +345,8 @@ class Explorer:
         if not seconds:
             return
         await self._events.stop_profiling()
+        # Taking the profile back took clock time, and the wait ends by waits_end all the same.
+        seconds = min(seconds, waits_end(window) - self._clock.now())
         try:
             await self._clock.wait_for(self._integrator.finish_round(), seconds)
         except asyncio.TimeoutError:

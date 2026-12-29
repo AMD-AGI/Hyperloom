@@ -333,9 +333,15 @@ it.
   trace, and beside another test's server it took the host to its memory limit. PRELUDE lasts longer by the root
   profile, which runs before or after the baseline tests and not beside them. In EXPLORE every profile a branch asks for
   keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
-  session runs fewer tests the more profiles its branches ask for. A profile that would end past its branch's deadline
-  when started as those tests end, each expected to take the median test of its kind, keeps no slot empty: it is
-  withdrawn at its turn as `test_after_deadline`. A test that waits out an infrastructure retry still
+  session runs fewer tests the more profiles its branches ask for. The queue is held for a profile only while it is
+  expected to end by its branch's deadline when started as those tests end; one that is not is withdrawn at its turn
+  as `test_after_deadline`, and the tests behind it start. A running test is expected to take as long as the longest
+  test of its kind so far (of any kind, while none of its kind has finished), from the start of its current attempt,
+  and one that has run longer than that to take as long again. The queue looks again with every tick of EXPLORE, so a
+  hold taken behind a test that then runs longer than any before it is given up at the next look. It remains an
+  expectation: after such a test, a queued test that takes longer than the profile, by more than the time the profile
+  had to spare, is withdrawn too, and a profile of whose kind no test has finished is not checked against the
+  deadline. A test that waits out an infrastructure retry still
   counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
   profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
   `judge_prompt` version in `policy_versions` changes. When EXPLORE ends, the integration head's profile is taken back

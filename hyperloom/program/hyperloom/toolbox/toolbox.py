@@ -75,6 +75,7 @@ from hyperloom.toolbox.pending_builds import (
     BuildNeed,
     PendingBuilds,
     build_failure_result,
+    longest_test_seconds,
     median_test_seconds,
 )
 from hyperloom.toolbox.quarantine import Quarantine
@@ -721,8 +722,14 @@ class RealToolbox:
 
     def _pump(self) -> None:
         """Start every test the queue hands out. The queue stays held for a test that waits at its turn for the running
-        tests to end only while one run of it, begun at their expected end, ends by its branch's deadline: one that
-        would not is withdrawn now, so the tests behind it start beside the running ones."""
+        tests to end only while one run of it, begun at their expected end (:meth:`_running_seconds_left`), ends by its
+        branch's deadline: one that would not is withdrawn now, so the tests behind it start beside the running ones.
+
+        That end is an expectation, so every call looks at the hold again, and the scheduler that gives a branch its
+        deadline sets the policy, which calls this, with every tick of EXPLORE. A hold taken behind a test that then
+        outruns every finished test is given up at the next look unless that test may take as long again; a test behind
+        it that takes longer than the test the queue was held for, by more than the time the hold had to spare, has
+        missed its own deadline by then. A held test of whose kind none has finished is not checked, as at its submit."""
         if self._closed:
             return
         while (item := self._queue.take(self._parallel_limit())) is not None:
@@ -748,15 +755,19 @@ class RealToolbox:
         return False
 
     def _running_seconds_left(self) -> float:
-        """The seconds until the running tests are expected to have ended: each a median test of its kind after it
-        started, and none for one that has run longer or whose kind no test has finished."""
+        """The seconds until the running tests are expected to have ended, none of them sooner than the submit log gives
+        reason to: each takes the longest finished test of its kind (:func:`longest_test_seconds`) from when its
+        attempt under way began, or the retry it waits for begins, and one that has outrun that takes as long again
+        from now, as nothing says when it ends. 0 before any test has finished."""
         entries, now = self._log.entries(), self._clock()
-        ends = [
-            item.started_at + median_test_seconds(entries, item.request.kind)
-            for item in self._queue.items()
-            if item.state is State.RUNNING and item.started_at is not None
-        ]
-        return max(0.0, max(ends, default=now) - now)
+        left = 0.0
+        for item in self._queue.items():
+            if item.state is State.RUNNING:
+                began = self._runner.attempt_start(item.request_id)
+                longest = longest_test_seconds(entries, item.request.kind)
+                end = (now if began is None else began) + longest
+                left = max(left, end - now if end > now else longest)
+        return left
 
     async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
         try:
