@@ -29,7 +29,6 @@ def _clean_framework_env(monkeypatch):
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
         "FLYDSL_ROOT",
-        "FLYDSL_EXTRA_SOURCE_DIRS",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -181,24 +180,6 @@ class TestEveryKernelSourcePackageIsDiscoverable:
         monkeypatch.setattr(fp, "_DEFAULT_SOURCE_ROOTS", ())
         monkeypatch.setattr(fp, "resolve_flydsl_source_roots", lambda: ())
         assert fp.resolve_kernel_search_roots() == (f"{installed}/",)
-
-
-class TestFlydslExtraSourceDirs:
-    def test_lists_only_roots_that_exist(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("FLYDSL_ROOT", str(tmp_path / "missing"))
-        assert fp.flydsl_extra_source_dirs() == ""
-
-        real = tmp_path / "flydsl"
-        real.mkdir()
-        monkeypatch.setenv("FLYDSL_ROOT", str(real))
-        assert fp.flydsl_extra_source_dirs() == str(real)
-
-    def test_preserves_an_operator_supplied_value(self, monkeypatch, tmp_path):
-        real = tmp_path / "flydsl"
-        real.mkdir()
-        monkeypatch.setenv("FLYDSL_ROOT", str(real))
-        monkeypatch.setenv("FLYDSL_EXTRA_SOURCE_DIRS", "/custom/dir")
-        assert fp.flydsl_extra_source_dirs() == f"/custom/dir:{real}"
 
 
 class TestProbeFrameworkSourceRootsForEnv:

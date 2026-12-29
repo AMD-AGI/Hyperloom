@@ -178,7 +178,7 @@ def test_unset_env_dropped_when_not_in_extra_envs(monkeypatch, tmp_path):
     assert "KEEP" not in envs
 
 
-# ── FLYDSL_EXTRA_SOURCE_DIRS is asked for, and never clobbers a set value ────
+# ── FLYDSL_EXTRA_SOURCE_DIRS is the operator's to set ────────────────────────
 
 
 def _flydsl_env(monkeypatch, tmp_path, **kwargs):
@@ -194,43 +194,24 @@ def _flydsl_env(monkeypatch, tmp_path, **kwargs):
     )
     kwargs.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape()))
     res = we.materialize_config_with_envs(src, tmp_path / "out", **kwargs)
-    return yaml.safe_load(res.read_text())["benchmark"]["envs"], str(root)
+    return yaml.safe_load(res.read_text())["benchmark"]["envs"]
 
 
-def test_an_ordinary_benchmark_is_not_given_the_flydsl_source_dirs(monkeypatch, tmp_path):
-    # Widening FlyDSL's JIT cache key recompiles kernels, so a baseline, explore or sweep run that patched nothing
-    # must not pay for it.
-    envs, _root = _flydsl_env(monkeypatch, tmp_path)
+def test_a_benchmark_is_not_given_the_flydsl_source_dirs(monkeypatch, tmp_path):
+    # Widening FlyDSL's JIT cache key recompiles kernels, which a round that named no source dirs must not pay for.
+    envs = _flydsl_env(monkeypatch, tmp_path)
 
     assert "FLYDSL_EXTRA_SOURCE_DIRS" not in envs
 
 
-def test_the_run_that_applied_a_flydsl_patch_asks_for_the_source_dirs(monkeypatch, tmp_path):
-    envs, root = _flydsl_env(
-        monkeypatch, tmp_path, options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True)
-    )
-
-    # A host with its own FlyDSL install contributes further roots, so the configured one being named is what matters,
-    # not the whole list.
-    assert root in envs["FLYDSL_EXTRA_SOURCE_DIRS"].split(":")
-
-
-def test_an_explicitly_configured_value_is_never_clobbered(monkeypatch, tmp_path):
-    # The injection used to be the last writer of all, so it overwrote both the YAML base and an extra_envs value the
-    # caller had threaded in on purpose.
-    from_yaml, _root = _flydsl_env(
-        monkeypatch,
-        tmp_path,
-        yaml_envs={"FLYDSL_EXTRA_SOURCE_DIRS": "/operator/yaml"},
-        options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True),
-    )
+def test_an_explicitly_configured_value_reaches_the_point_as_written(monkeypatch, tmp_path):
+    from_yaml = _flydsl_env(monkeypatch, tmp_path, yaml_envs={"FLYDSL_EXTRA_SOURCE_DIRS": "/operator/yaml"})
     assert from_yaml["FLYDSL_EXTRA_SOURCE_DIRS"] == "/operator/yaml"
 
-    from_extra, _root2 = _flydsl_env(
+    from_extra = _flydsl_env(
         monkeypatch,
         tmp_path / "second",
         launch=we.LaunchLayer(extra_envs={"FLYDSL_EXTRA_SOURCE_DIRS": "/operator/extra"}),
-        options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True),
     )
     assert from_extra["FLYDSL_EXTRA_SOURCE_DIRS"] == "/operator/extra"
 
