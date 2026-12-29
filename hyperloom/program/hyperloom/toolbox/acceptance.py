@@ -264,7 +264,7 @@ def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
             )
 
 
-def _no_live_profile(request: TestRequest, recipe_digest: str) -> str | None:
+def _no_live_profile(recipe_digest: str) -> str | None:
     return None
 
 
@@ -345,10 +345,10 @@ class Acceptance:
         setup: AcceptanceSetup,
         *,
         is_accepted: Callable[[str], bool],
-        live_profile: Callable[[TestRequest, str], str | None] = _no_live_profile,
+        live_profile: Callable[[str], str | None] = _no_live_profile,
     ) -> None:
-        """``live_profile`` answers, for a PROFILE request and the digest of the recipe it measures, the id of a profile
-        of the same recipe that is queued, running or measured, or ``None``; the toolbox reads it from its submit log."""
+        """``live_profile`` answers, for the digest of the recipe a PROFILE request measures, the id of a profile of
+        the same recipe that is queued, running or measured, or ``None``; the toolbox reads it from its submit log."""
         self._repo = setup.repo
         self._planner = setup.planner
         self._image = setup.active_image_digest
@@ -435,7 +435,7 @@ class Acceptance:
 
         if request.kind is not TestKind.PROFILE:
             return
-        existing = self._live_profile(request, recipe_digest)
+        existing = self._live_profile(recipe_digest)
         if existing is not None:
             raise RequestRejected(
                 f"the recipe of commit {request.parent_commit} already has a profile, request {existing}, queued, "
