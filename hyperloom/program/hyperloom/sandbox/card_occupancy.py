@@ -143,19 +143,20 @@ CARD_GUARD_ENV = "HYPERLOOM_CARD_GUARD"
 METHOD_PID_MATCH = "pid-match"
 METHOD_CENSUS = "census"
 METHOD_CENSUS_FDINFO = "census+fdinfo"
+_MIB = 1 << 20
 #: Memory on a card the kernel lists and no process this reader sees holds, up to which, for each holder of the card, it
 #: is not a foreign holder's: what a process allocates between the two reads, what the driver keeps for itself, and how far
 #: the kernel's figure for a holder drifts from what its files say. It also bounds how far a holder may be from the figure
 #: of the process of the test it pairs with.
-UNACCOUNTED_VRAM_TOLERANCE = 512 << 20
+UNACCOUNTED_VRAM_TOLERANCE = 512 * _MIB
 #: Memory on a card for each queue of a holder that the kernel lists for the holder and its files do not say: the area
 #: the runtime allocates with a queue for the driver to save the queue's running waves in. It is 177 MiB on an MI300X
 #: (the ``cwsr_size`` times ``num_xcc`` of the GPU's topology node, where the driver states them).
-QUEUE_CONTEXT_VRAM = 192 << 20
+QUEUE_CONTEXT_VRAM = 192 * _MIB
 #: Memory on a card up to which a holder has almost none: what a process keeps that opened the GPU and initialised the
 #: runtime (a server's launcher beside its schedulers lists a few MiB and no queue). While a test runs such a holder does
 #: not make a card crowded unless it has queues: a process that runs work on the card is counted however little it holds.
-NEGLIGIBLE_VRAM = 32 << 20
+NEGLIGIBLE_VRAM = 32 * _MIB
 #: Memory on a card up to which a holder beside a test's process may be that test's launcher, while the test runs and only
 #: on the card where its launcher holds memory: a server's launcher that initialised its first card, which the kernel lists
 #: with about 0.7 GiB there once that card's rank has its memory. A holder with more is a second resident.
