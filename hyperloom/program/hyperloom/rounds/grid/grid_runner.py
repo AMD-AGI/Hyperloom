@@ -9,7 +9,6 @@ Every round runs on inference_suite with the base launch its session froze (:fun
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from dataclasses import dataclass
@@ -35,7 +34,7 @@ from ..workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from ..workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
 from ..subprocess_kill import composed_benchmark_timeout_sec
 from ..benchmark_result import round_succeeded
-from ..suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
+from ..suite.held_test import HeldPass, HeldTest, RoundPurpose
 from ..suite.rounds import SuiteRoundRefused, suite_route
 from ..workload.launch_evidence import (
     RequestedLaunch,
@@ -113,12 +112,9 @@ class GridRecipe:
 class GridLaunch:
     """How a grid's round is launched: the server it runs on, and what the round is for.
 
-    Without ``server_lifecycle`` and ``held`` the grid holds the variant's server: a variant whose point warms up
-    (:func:`..suite.held_test.warms_up`) is tested on one server, a discarded bench and then the measured one, and any
-    other variant in one round on a server of its own; ``measured_cold`` makes that the one round, for a caller whose
-    measurement must start on a server nothing ran on. ``port`` is the port a server the grid holds answers on,
-    whatever the variant's point names; without it a variant's test takes a free port, and a variant measured in one
-    round the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and the
+    Without ``server_lifecycle`` and ``held`` the variant is one round on a server of its own, which the grid stops
+    after it. ``port`` is the port that server answers on, whatever the variant's point names; without it the round
+    takes the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and the
     variant is the one round the other fields describe. With ``held`` the caller holds a test, and the variant is that
     round of it: the test says how the round holds the server, which seed its load draws and whether it evaluates, and
     whether the row's launch evidence records a reused server; the caller stops the server.
@@ -134,17 +130,6 @@ class GridLaunch:
     evaluation_only: bool = False  # the round only evaluates (its caller sets EVAL_ONLY): a clean exit is its success
     held: HeldPass | None = None
     port: int | None = None
-    measured_cold: bool = False
-
-    @property
-    def caller_holds_server(self) -> bool:
-        """Whether the grid's caller, not the grid, holds and stops the server its rounds run on."""
-        return self.server_lifecycle is not None or self.held is not None
-
-    @property
-    def discards_a_warmup(self) -> bool:
-        """Whether the grid tests a variant whose point warms up with a discarded bench before the measured one."""
-        return not self.caller_holds_server and not self.measured_cold
 
 
 def stopped_by_the_run(returncode: int | None) -> StoppedByTheRun | None:
@@ -283,11 +268,7 @@ def _variant_cap_or_abort(at: _VariantSlot, cfg_path: Path) -> float:
 
 async def _prepare_variant_rounds(run: _GridRun, at: _VariantSlot) -> _VariantRounds:
     cfg_path = await _variant_yaml_or_abort(run, at)
-    return _VariantRounds(
-        cfg_path,
-        run.launch.discards_a_warmup and warms_up(cfg_path),
-        _variant_cap_or_abort(at, cfg_path),
-    )
+    return _VariantRounds(cfg_path, _variant_cap_or_abort(at, cfg_path))
 
 
 async def _run_warmup_round(at: _VariantSlot, rounds: _VariantRounds, test: HeldTest) -> float | None:
@@ -354,16 +335,13 @@ def _warmup_throughput(at: _VariantSlot, pass_: _BenchmarkPass, test: HeldTest) 
     )
 
 
-async def _run_measured_round(
-    run: _GridRun, at: _VariantSlot, rounds: _VariantRounds, test: HeldTest | None
-) -> _BenchmarkPass:
-    """Run the variant's measured round: as the round of the test its launch holds, on ``test``'s server when the
-    variant warmed one up, else as its launch says.
+async def _run_measured_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> _BenchmarkPass:
+    """Run the variant's measured round: as the round of the test its launch holds, else as its launch says.
 
     The server the round leaves in the variant's slot is stopped; the server of a test the launch holds is left to
     the launch's caller.
     """
-    held = run.launch.held or (None if test is None else HeldPass(test, RoundPurpose.MEASURE))
+    held = run.launch.held
     started_unix = time.time()
     try:
         proc = await _run_round(
@@ -382,15 +360,15 @@ async def _run_measured_round(
             ),
         )
     finally:
-        round_survivors = _stop_variant_server(run, at, test)
+        round_survivors = _stop_variant_server(run, at)
     return _BenchmarkPass(proc, started_unix, round_survivors, in_held_test=held is not None)
 
 
-def _stop_variant_server(run: _GridRun, at: _VariantSlot, test: HeldTest | None) -> tuple[int, ...]:
-    """Stop the server the variant's rounds left up, unless its launch's caller holds it; the pids that survived."""
+def _stop_variant_server(run: _GridRun, at: _VariantSlot) -> tuple[int, ...]:
+    """Stop the server the variant's round left up, unless its launch's caller holds it; the pids that survived."""
     if run.launch.held is not None:
         return ()
-    return tuple(teardown_variant_server(at.path)) if test is None else test.stop()
+    return tuple(teardown_variant_server(at.path))
 
 
 def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
@@ -413,14 +391,6 @@ def _refuse_reaped_round(at: _VariantSlot, round_: _BenchmarkPass) -> None:
     if stopped is not None:
         attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / SERVER_LOG, round_.server_survivors)
         _abort_on_round_stop(stopped, attempt, round_label="measured")
-
-
-def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> list[str]:
-    warnings = list(measurement.pop("nonfatal_warnings", []) or [])
-    if measured.warmup_tput is not None:
-        warnings.append("run_grid_warmup_discarded_first")
-        warnings.append(f"warmup_round_tput:{float(measured.warmup_tput):.1f}")
-    return warnings
 
 
 def _abort_on_failed_round(at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
@@ -454,7 +424,7 @@ def _abort_on_failed_round(at: _VariantSlot, outcome: _VariantOutcome) -> NoRetu
 
 def _variant_row(run: _GridRun, at: _VariantSlot, measured: _MeasuredVariant) -> VariantResult:
     measurement = record_round(measured.round.proc.run_dir)
-    outcome = _VariantOutcome(measured, measurement, _round_warnings(measurement, measured))
+    outcome = _VariantOutcome(measured, measurement, list(measurement.pop("nonfatal_warnings", []) or []))
     # A boot round that measured a load is a measured row; one that only booted (an inference_suite round with no
     # workload completes without a measurement), or only evaluated, is an unmeasured row.
     unmeasured = run.launch.lifecycle_boot_only or run.launch.evaluation_only
@@ -489,14 +459,10 @@ async def _measure_variant(run: _GridRun, at: _VariantSlot) -> VariantResult:
     # below publishes the cap the variant's rounds were held to, and every row built above publishes
     # none, because no round of the variant was ever granted time.
     at = at._replace(benchmark_timeout_sec=rounds.benchmark_timeout_sec)
-    with contextlib.ExitStack() as server:
-        # A variant that warms up is tested on one server, which leaving this block stops however its rounds ended.
-        test = server.enter_context(HeldTest(at.path, port=run.launch.port)) if rounds.warms_up else None
-        warmup_tput = None if test is None else await _run_warmup_round(at, rounds, test)
-        log.info("grid_runner: variant %s", at.variant.name)
-        round_ = await _run_measured_round(run, at, rounds, test)
+    log.info("grid_runner: variant %s", at.variant.name)
+    round_ = await _run_measured_round(run, at, rounds)
     _refuse_reaped_round(at, round_)
-    return _variant_row(run, at, _MeasuredVariant(rounds, round_, warmup_tput))
+    return _variant_row(run, at, _MeasuredVariant(rounds, round_))
 
 
 async def run_grid(
