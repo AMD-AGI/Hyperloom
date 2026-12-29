@@ -11,10 +11,12 @@ sending ruppell's code. ruppell exists because, on the stack it was built on (RO
 graph-replayed kernel to the code that captured it. Upstream is now closing that
 gap from both ends:
 
-- **rocprofiler-sdk** (develop docs, 1.4.x; ROCm 10.0.0 release notes) puts a
-  `graph_exec_id` and a `graph_node_id` on every kernel-dispatch and memory-copy
-  record from a graph launch. The node id is the dispatch's 0-based position
-  within its `hipGraphLaunch`: the same join ruppell makes by position. It is
+- **rocprofiler-sdk** (ROCm 10.0 to 10.2, and `develop` on 2026-12-29): `rocprofv3`
+  writes a `graph_exec_id` and a `graph_node_id` for every kernel dispatch and
+  memory copy of a graph launch. It counts them itself (`graph_stack.cpp`): the
+  dispatch record the SDK gives a tool such as ruppell has neither. The node id is
+  the dispatch's 0-based position within its `hipGraphLaunch`: the same join
+  ruppell makes by position. It is
   stable across launches only under conditions the docs list (below).
   ([using rocprofv3](https://rocm.docs.amd.com/projects/rocprofiler-sdk/en/develop/how-to/using-rocprofv3.html))
 - **Kineto** froze on 2026-09-24 and was archived on 2026-09-30 while it is
@@ -31,7 +33,7 @@ gap from both ends:
   names or shapes), and do not cover ROCm
   ([tutorial](https://docs.pytorch.org/tutorials/advanced/cuda_graph_annotations_tutorial.html)).
 
-So the identity half of ruppell's join is arriving in the SDK, and the
+So the identity half of ruppell's join is in `rocprofv3`'s output, not in the SDK's records, and the
 annotation half is arriving in PyTorch, by hand and not yet for ROCm. What ruppell can
 add upstream is its evidence and the parts those efforts do not have yet:
 automatic attribution (every op and module, with shapes), a check that refuses a
@@ -43,7 +45,7 @@ gates) belong to vLLM and TraceLens, not to PyTorch or the profiler.
 
 | ruppell piece | target | verdict | why |
 | --- | --- | --- | --- |
-| Graph identity on ROCm dispatch records | rocprofiler-sdk | **done upstream** (SDK develop, ROCm 10.0) | `graph_exec_id` / `graph_node_id`, plus a `graph_launch` record per launch with its `kernel_dispatch_count` (`--hip-graph-trace`). Nothing to send; two pieces of feedback below |
+| Graph identity on ROCm dispatch records | rocprofiler-sdk | **can: feature request** | `rocprofv3`'s output has `graph_exec_id` / `graph_node_id` since ROCm 10.0, plus a `graph_launch` record per launch with its `kernel_dispatch_count` (`--hip-graph-trace`); the SDK's own dispatch record has neither. Two pieces of feedback below |
 | Its stability conditions | rocprofiler-sdk | **can: feature request** | the node id names the same node only with segmented scheduling, `AMD_DIRECT_DISPATCH=1`, one launching thread and no `hipGraphExecUpdate`; packets written by another thread get zero ids, "Consumers cannot distinguish missing-attribution rows from genuinely non-graph rows" (SDK docs). A per-dispatch flag for "graph launch, not attributed", or a per-launch check, would let a consumer refuse instead of guess |
 | The mis-correlated replay (a graph's second-queue kernels tagged with a neighbouring `hipEventRecordWithFlags` call's id, 4 kernels once in 17,503 replays) | rocprofiler-sdk | **can: bug report** | seen with SDK 1.3.2 under vLLM serving; ruppell repairs it at analysis (`RUPPELL_WA_REPLAY_RECORRELATION`, [`workarounds.md`](workarounds.md)). Reproduce on the SDK's develop branch first; it may be the same thread limitation as above |
 | Capture-time attribution of replayed kernels: every captured launch tagged with the module and aten op on the stack, shapes included | PyTorch profiler | **can, partly: as an RFC and a prototype, not ruppell's code** | `mark_kernels` already joins capture-time labels to replayed kernels. The extension is to record the `RecordFunction` stack (op name, input shapes, module) for every captured node when `enable_annotations=True`, so every kernel is attributed without manual labels, and to join on ROCm through the SDK's node id. ruppell shows the join holds at serving scale: 40,126 of 40,126 replays joined per rank, 99.99% of GPU time attributed (vLLM serving DeepSeek V4.1 Flash). ruppell's own implementation lives outside PyTorch (its own SDK tool, module hooks, a separate `RecordFunction` library), so it is evidence and a reference, not a patch |
