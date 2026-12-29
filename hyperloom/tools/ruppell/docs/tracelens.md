@@ -22,6 +22,8 @@ torch --process N` one rank (`python/ruppell/export/torch_profiler.py`):
 - each kernel names the module that launched it, by class and inside the one
   around it, in `args.module` (`Qwen3MLP.RowParallelLinear`), the same for every
   layer;
+- copies and fills are `gpu_memcpy` and `gpu_memset` events: the copies a
+  DMA engine ran, and what HIP ran as a kernel of its own (`__amd_rocclr_copyBuffer`);
 - each engine step becomes two ranges with one name and one `External id`,
   as `record_function` makes them: a CPU `user_annotation` over the step's
   host window, on the thread that launched its work (TraceLens finds steps
