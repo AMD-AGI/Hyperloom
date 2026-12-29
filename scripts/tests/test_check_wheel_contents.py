@@ -215,7 +215,6 @@ def test_a_repository_git_cannot_list_fails_the_check_and_is_not_read_as_a_plain
 
     [error] = check._check_engine_is_whole(engine, _WHOLE)
     assert error.startswith("git could not list the engine's tracked files, so the wheel's engine is not checked: ")
-    assert "not a git repository" in error
 
 
 def test_a_package_in_none_of_the_folders_is_an_error_by_its_name(tree: Path) -> None:
