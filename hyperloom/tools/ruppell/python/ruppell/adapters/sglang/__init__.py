@@ -237,7 +237,8 @@ def step_fields(batch: Any, draft_tokens: int = 0) -> dict:
     spec = draft_tokens if not batch.spec_algorithm.is_none() else 0
     tokens, ctx, extending = _tokens_and_context(batch, reqs, mode, spec)
     order = sorted(range(len(reqs)), key=lambda i: rids[i])
-    decoding = [tokens[i] == 1 + spec for i in order]
+    # a batch that only extends decodes nothing: one token is what the prefix cache left of a prompt
+    decoding = [tokens[i] == 1 + spec and (mode.is_mixed() or not extending) for i in order]
     kind = _step_kind(decoding)
     spec_rows = spec * sum(1 for d in decoding if d)
     fp = hashlib.blake2b(

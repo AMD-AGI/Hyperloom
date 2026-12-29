@@ -125,7 +125,8 @@ def step_fields(so: Any) -> dict:
     for rid, n in zip(getattr(cached, "req_ids", []), getattr(cached, "num_computed_tokens", [])):
         computed[rid] = int(n)
     order = sorted(sched)
-    decoding = [sched[r] == 1 + spec.get(r, 0) for r in order]
+    new = {r.req_id for r in so.scheduled_new_reqs}  # may have one token left of its prompt, and decodes nothing
+    decoding = [r not in new and sched[r] == 1 + spec.get(r, 0) for r in order]
     if not order:
         kind = "empty"
     elif all(decoding):

@@ -268,6 +268,8 @@ def main():
     assert dec["kind"] == "decode" and dec["rows"] == 2 and dec["context_lengths"] == [121, 501], dec
     swapped = step_fields(batch("DECODE", ["b", "a"], ext=[20, 500], seq=[501, 121]))
     assert swapped["fingerprint"] == dec["fingerprint"] and swapped["context_lengths"] == dec["context_lengths"]
+    cached = step_fields(batch("EXTEND", ["a"], ext=[1], pre=[499]))  # all but one token of the prompt was cached
+    assert cached["kind"] == "prefill", cached
     mix = step_fields(batch("MIXED", ["a", "c"], ext=[1, 300], pre=[120, 0]))
     assert mix["kind"] == "mixed" and mix["rows"] == 301 and mix["context_lengths"] == [121, 300], mix
     nolens = step_fields(batch("DECODE", ["a"], seq=None))  # spec-v2 overlap: seq_lens_cpu unset
