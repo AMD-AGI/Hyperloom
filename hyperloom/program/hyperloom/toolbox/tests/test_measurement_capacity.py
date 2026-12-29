@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -120,17 +119,6 @@ async def test_leaked_cards_shrink_usable_and_are_written_once_per_new_set(
     events = await _gpu_events(blackboard)
     assert sorted(e.gpu_ids for e in events) == [(1,), (3, 5)]
     assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 5)
-
-
-async def test_a_local_toolbox_is_one_node_and_counts_its_failures_without_quarantining_it(
-    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO, logger="hyperloom.toolbox.toolbox")
-    await toolbox._node_failed(NODE, "infra failure")
-    await toolbox._node_failed(NODE, "unclear failure")
-    await toolbox._node_failed(NODE, "unclear failure")
-    assert f"node {NODE} not quarantined: single node (3 failures counted; latest: unclear failure)" in caplog.text
-    assert await blackboard.quarantined() == ()
 
 
 async def test_a_refused_write_is_retried_and_the_cards_are_not_marked_reported(

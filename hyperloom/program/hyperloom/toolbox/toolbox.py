@@ -166,7 +166,6 @@ class RealToolbox:
         )
         self._runner = AttemptRunner(
             executor,
-            on_node_failure=self._node_failed,
             max_infra_retries=tuning.max_infra_retries,
             backoff=InfraBackoff(
                 tuning.infra_backoff_seconds, self._latest_retry_start, clock=tuning.clock, sleep=tuning.sleep
@@ -835,15 +834,6 @@ class RealToolbox:
         else:
             return
         self._log.settle(entry.request_id)
-
-    # --- node failures -------------------------------------------------------------------------------------------
-
-    async def _node_failed(self, node: str, reason: str) -> None:
-        """Count and log a failure held against ``node``, which stays in service: every test runs on this machine's one
-        node."""
-
-        failures = self._quarantine.count_failure(node)
-        logger.info("node %s not quarantined: single node (%d failures counted; latest: %s)", node, failures, reason)
 
     async def _tick_loop(self) -> None:
         while True:
