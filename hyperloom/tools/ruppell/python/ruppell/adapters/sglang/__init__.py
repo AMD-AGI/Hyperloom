@@ -47,6 +47,8 @@ already imported. There it wraps:
 - startup requests: SGLang's HTTP warmup is a real request, so the main process tags it
   (`rid` `ruppell-warmup-<n>`), and a batch of only warmup or health-check requests is a
   named step (`server_warmup`, `health_check`), not an engine step.
+- `sglang.srt.utils.custom_op`: SGLang's own ops (`sglang::outplace_all_reduce`) go through
+  PyTorch's dispatcher, as under the PyTorch profiler, so the CPU op tree has them.
 - every wrapped scheduler method runs in a scope `scheduler.<method>`, so the
   framework's own work (input preparation, copies, sampling) is attributed; module
   scopes nest inside it.
@@ -103,6 +105,7 @@ MODEL_RUNNER = "sglang.srt.model_executor.model_runner"
 DECODE_RUNNER = "sglang.srt.model_executor.runner.decode_cuda_graph_runner"
 PREFILL_RUNNER = "sglang.srt.model_executor.runner.prefill_cuda_graph_runner"
 BREAKABLE = "sglang.srt.model_executor.runner_backend_utils.breakable_cuda_graph.breakable_cuda_graph"
+CUSTOM_OP = "sglang.srt.utils.custom_op"
 NAMED_BASE = 1 << 40
 WARMUP_RID = "ruppell-warmup-"
 HEALTH_RID = "HEALTH_CHECK"  # sglang.srt.constants.HEALTH_CHECK_RID_PREFIX
@@ -630,6 +633,9 @@ def patch_model_side() -> List[str]:
     problems = _check(R, RUNNER_EXPECTED) or _patch_graph_side()
     if problems:
         return problems
+    # from v0.5.23 on SGLang calls its own ops past PyTorch's dispatcher, where the CPU op tree sees them, unless
+    # it is profiled
+    importlib.import_module(CUSTOM_OP)._profiling = lambda: True
 
     orig_load = R.load_model
     orig_cg = R.init_cuda_graphs

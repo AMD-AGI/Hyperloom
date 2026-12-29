@@ -76,6 +76,8 @@ class CustomAllReduceV2:
     def custom_all_reduce(self, input): return input
 """
 
+CUSTOM_OP = "def _profiling(): return False"
+
 REQUESTS = """
 def post(url, *args, **kwargs):
     return kwargs.get("json")
@@ -90,6 +92,8 @@ print("patched", getattr(s.Scheduler, "_ruppell_patched", False))
 s.Scheduler().init_model_worker()
 import sglang.srt.model_executor.model_runner as mr
 print("model_side", a._state["model_side"])
+import sglang.srt.utils.custom_op as ops
+print("ops dispatched", ops._profiling())
 import sglang.srt.model_executor.runner.decode_cuda_graph_runner as d
 print("decode", getattr(d.DecodeCudaGraphRunner, "_ruppell_patched", False))
 import sglang.srt.entrypoints.http_server as h
@@ -124,6 +128,7 @@ def fake_sglang(root, scheduler_src):
     )
     write(root, "sglang/srt/entrypoints/http_server.py", HTTP)
     write(root, "sglang/srt/distributed/device_communicators/custom_all_reduce_v2.py", COMM)
+    write(root, "sglang/srt/utils/custom_op.py", CUSTOM_OP)
     with open(os.path.join(root, "requests.py"), "w") as f:
         f.write(textwrap.dedent(REQUESTS))
 
@@ -210,6 +215,7 @@ def main():
         for want in (
             "patched True",
             "model_side True",
+            "ops dispatched True",
             "decode True",
             "warmup ruppell-warmup-",
             "other None",
