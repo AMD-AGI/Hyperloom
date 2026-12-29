@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``start_analysis`` and the kind check on a toolbox built by the real local factory, over real HTTP (CPU only)."""
+"""``start_analysis`` on a toolbox built by the real local factory, over real HTTP (CPU only), and the kinds its
+backend runs."""
 
 from __future__ import annotations
 
@@ -14,15 +15,15 @@ from typing import Any
 
 import pytest
 
-from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestResult, Validity
+from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.mcp.server import McpServer
 from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.toolbox.acceptance import AcceptanceSetup, check_kind
+from hyperloom.toolbox.acceptance import AcceptanceSetup, backend_kind
 from hyperloom.toolbox.tests.fake import FakeToolbox
 from hyperloom.toolbox.local_hosted import (
     LocalHostedToolbox,
@@ -40,16 +41,7 @@ from hyperloom.toolbox.tests.test_analysis_route import SHARES, Stack, _Analysis
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.tools import op_shares as op_shares_module
 
-#: Every code a refusal may carry.
-_CODES = {code.value for code in RejectionCode}
-
 LOCATION = "tests/p1/attempt-1/trace"
-_ATTACHMENT = AttachmentRef("case", "file", "a" * 64)
-
-
-def _attachments_of(kind: TestKind) -> tuple[AttachmentRef, ...]:
-    """A repro request must carry its case."""
-    return (_ATTACHMENT,) if kind is TestKind.REPRO else ()
 
 
 @dataclass
@@ -213,19 +205,6 @@ async def test_the_fake_toolbox_still_accepts_a_profile_test() -> None:
 
 
 @pytest.mark.parametrize("kind", list(TestKind))
-def test_the_kinds_come_from_the_backend_and_a_sweep_is_a_test(kind: TestKind) -> None:
+def test_the_local_backend_runs_every_kind_and_a_sweep_is_a_test(kind: TestKind) -> None:
     assert sorted(SUPPORTED_KINDS) == ["accuracy", "profile", "repro", "test"]
-    request = req(
-        kind=kind, purpose=Purpose.EXPLORE, accuracy=kind is TestKind.ACCURACY, attachments=_attachments_of(kind)
-    )
-    check_kind(request, SUPPORTED_KINDS)
-    check_kind(request, None)  # a builder that models every kind accepts every kind
-
-
-def test_a_backend_that_runs_fewer_kinds_refuses_the_rest_before_anything_is_queued() -> None:
-    request = req(kind=TestKind.REPRO, purpose=Purpose.REPRO, attachments=(_ATTACHMENT,))
-
-    with pytest.raises(RequestRejected) as error:
-        check_kind(request, ("test", "accuracy", "profile"))
-
-    assert error.value.code == "unsupported_kind" and "unsupported_kind" in _CODES
+    assert backend_kind(kind) in SUPPORTED_KINDS

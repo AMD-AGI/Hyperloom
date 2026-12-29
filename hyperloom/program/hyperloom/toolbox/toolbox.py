@@ -57,7 +57,7 @@ from hyperloom.contracts.toolbox import (
 )
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.toolbox.analysis import ANALYSIS_TOOLS, AnalysisAsk, analysis_request
-from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup, check_kind
+from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.attachments import store_attachment
 from hyperloom.toolbox.attempts import (
     DEFAULT_MAX_INFRA_RETRIES,
@@ -181,7 +181,7 @@ class RealToolbox:
             ),
         )
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
-        self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
+        self._tools, self._repo = tools, acceptance.repo
         self._closed = False
         self._tool_jobs: dict[str, list[str]] = {}
         self._kernel_variables = KernelVariables()
@@ -256,7 +256,6 @@ class RealToolbox:
 
     async def submit_test(self, request: TestRequest) -> str:
         self._raise_failure()
-        check_kind(request, self._kinds)
         async with self._lock:
             request = self._acceptance.with_required_accuracy(request)
             prepared = await self._acceptance.prepare(request)
@@ -424,7 +423,6 @@ class RealToolbox:
         may start, not whether it may run.
         """
 
-        check_kind(request, self._kinds)
         async with self._lock:
             await self._acceptance.prepare(self._acceptance.with_required_accuracy(request))
 

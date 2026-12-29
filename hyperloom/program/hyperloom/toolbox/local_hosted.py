@@ -50,7 +50,6 @@ from hyperloom.measure.hosted import FILES_ROOT, HostedConfig, HostedMeasurement
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.live_log import last_output_below
-from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.framework.base import (
     SESSION_SNAPSHOT_DIR,
     SNAPSHOT_ENV,
@@ -814,11 +813,6 @@ def _local_tools(
     return (trace_tool(), *tuners)
 
 
-def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
-    """``acceptance`` that refuses, before queueing, the kinds the local backend does not run."""
-    return replace(acceptance, supported_kinds=SUPPORTED_KINDS)
-
-
 def build_local_toolbox(
     session: LocalSession,
     blackboard: LocalBlackboard,
@@ -887,7 +881,7 @@ def build_local_toolbox(
     toolbox = LocalHostedToolbox(
         session_stores(blackboard, directory, session.run_id, native.driver if native else None),
         executor,
-        _accepting_local_kinds(acceptance),
+        acceptance,
         tools=session_tools(
             _kept_tools(_local_tools(leases, options, native, directory), acceptance), blackboard, directory
         ),
