@@ -37,7 +37,6 @@ from inference_suite.contracts import FailedStep
 from ..workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
 from ..failed_step import failed_step_error_class
 from ..round_stops import AGENTX_EARLY_STOP_RETURNCODE, STOPPED_BY_FAILED_STEP
-from ..subprocess_kill import sync_agentx_phase_wait
 from ..suite.held_test import HeldPass, HeldRound
 from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, point_server
 from ..suite.rounds import run_suite_round
@@ -94,7 +93,6 @@ def sync_benchmark_timeout(config_path: Path, timeout_sec: float) -> None:
         bench["server_lifecycle"]["server_ready_timeout_s"] = timeout_sec
     envs = bench.setdefault("envs", {})
     envs["PYTHONUNBUFFERED"] = "1"
-    sync_agentx_phase_wait(envs, timeout_sec)
     config_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
 
