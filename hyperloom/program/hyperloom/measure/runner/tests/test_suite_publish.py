@@ -7,15 +7,12 @@ it."""
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 
 import pytest
 
 import inference_suite
-from inference_suite.staging import MANIFEST_FILE, StagedTool, StagingManifest
 from hyperloom.measure.runner import suite_publish
-from hyperloom.measure.runner.tools import ToolError
 from hyperloom.measure.runner.suite_publish import (
     SuitePublishError,
     publish_own_inference_suite,
@@ -92,57 +89,3 @@ def test_a_failed_publish_is_an_error_naming_its_staging_missing_line(tmp_path, 
 
     with pytest.raises(SuitePublishError, match="exited 1: staging_missing: the interpreter build is pinned at abc"):
         publish_own_inference_suite(tmp_path)
-
-
-_PIN = "c" * 40
-
-
-def _published_staging(cache: Path, tools: dict[str, str]) -> None:
-    """The staging the fake publish names, as a real publish leaves it: with its manifest."""
-    staging = cache / "inference-suite" / "k"
-    staging.mkdir(parents=True)
-    manifest = StagingManifest({name: StagedTool(commit, {"f": "0" * 64}) for name, commit in tools.items()})
-    (staging / MANIFEST_FILE).write_bytes(manifest.to_bytes())
-
-
-def test_each_publish_fills_the_runner_caches_inferencex_store_with_the_stagings_commit(tmp_path, monkeypatch):
-    _own_source(tmp_path, monkeypatch)
-    cache = tmp_path / "cache"
-    _published_staging(cache, {"inferencex": _PIN})
-    filled = []
-    monkeypatch.setattr(suite_publish, "fill_inferencex_store", lambda root, commit: filled.append((root, commit)))
-
-    publish_own_inference_suite(cache)
-    publish_own_inference_suite(cache)
-
-    assert filled == [(cache, _PIN), (cache, _PIN)]
-
-
-def test_a_store_that_cannot_be_filled_is_a_warning_and_the_publish_goes_on(tmp_path, monkeypatch, caplog):
-    _own_source(tmp_path, monkeypatch)
-    cache = tmp_path / "cache"
-    _published_staging(cache, {"inferencex": _PIN})
-
-    def unreachable(root, commit):
-        raise ToolError(f"InferenceX {commit} was not fetched")
-
-    monkeypatch.setattr(suite_publish, "fill_inferencex_store", unreachable)
-
-    with caplog.at_level(logging.WARNING, logger=suite_publish.__name__):
-        assert publish_own_inference_suite(cache) == cache / "inference-suite" / "k"
-
-    (record,) = caplog.records
-    assert record.levelno == logging.WARNING
-    assert "InferenceX store was not filled, so each test fetches InferenceX from INFERENCEX_REPO or upstream: " in (
-        record.getMessage()
-    )
-    assert f"InferenceX {_PIN} was not fetched" in record.getMessage()
-
-
-def test_a_staging_without_inferencex_fills_nothing(tmp_path, monkeypatch):
-    _own_source(tmp_path, monkeypatch)
-    cache = tmp_path / "cache"
-    _published_staging(cache, {"other": _PIN})
-    monkeypatch.setattr(suite_publish, "fill_inferencex_store", lambda root, commit: pytest.fail("filled"))
-
-    assert publish_own_inference_suite(cache) == cache / "inference-suite" / "k"

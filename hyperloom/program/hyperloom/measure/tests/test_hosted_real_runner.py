@@ -8,10 +8,8 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
-import subprocess
 import sys
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +23,7 @@ from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_logs import PREFIX
 from hyperloom.measure.local_templates import launch_env
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
-from hyperloom.measure.runner.tools import INFERENCEX_STORE, TOOL_CHECKOUTS_DIR
+from hyperloom.measure.runner.tools import INFERENCE_SUITE_DIR
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch, stage_into
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, HOSTED_RESULT_REJECTED_RC, HOSTED_SPEC_REJECTED_RC
 from hyperloom.measure.socket import SessionFacts
@@ -34,6 +32,7 @@ from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.measure.tests.hosted_fixtures import Rig, make_call, make_rig
 from hyperloom.measure.tests.rule_pack_fixtures import identity_of, other_pack
 from hyperloom.sandbox.local import LocalTemplate
+from inference_suite import inferencex_root, staging_key
 
 REAL_RUNNER = (*IDLE_CARDS_PYTHON, "-m", "hyperloom.measure.tests.real_runner_entry")
 #: The shipped command line, with the sandbox's own directories: the local sandbox maps nothing, it only sets the root.
@@ -50,26 +49,9 @@ MARKER = b"MARKED = True\n"
 PYYAML_VERSION = importlib.metadata.version("PyYAML")
 
 
-def _git_repo(path: Path) -> str:
-    """A tiny repository with the file the runner checks for in an InferenceX checkout; returns its commit."""
-    (path / "benchmarks").mkdir(parents=True)
-    (path / "benchmarks" / "benchmark_lib.sh").write_text("# stand-in\n")
-    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
-        subprocess.run(["git", *args], cwd=path, check=True, env={**env, "PATH": "/usr/bin:/bin"})
-    return _head(path)
-
-
-def _head(repo: Path) -> str:
-    done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True)
-    return done.stdout.strip()
-
-
 def _call(tmp: Path, **overrides: Any):
-    """A call whose frozen base is measured with the rig's InferenceX repository, the commit its sheet then names."""
-    base = base_launch()
-    base = replace(base, client=replace(base.client, commit=_head(tmp / "inferencex")))
-    return make_call(tmp, session_facts=SessionFacts(staging=STAGING, base_launch=base), **overrides)
+    """A call that carries the fixture base and the staging the rig's runner cache holds."""
+    return make_call(tmp, session_facts=SessionFacts(staging=STAGING, base_launch=base_launch()), **overrides)
 
 
 class _Environment:
@@ -100,8 +82,6 @@ class _Environment:
 
 def _rigs(tmp_path: Path, command: tuple[str, ...]):
     """A factory of rigs over the runner ``command``: ``envs`` are added to the template's, ``config`` to the backend's."""
-    repo = tmp_path / "inferencex"
-    _git_repo(repo)
     runner_cache = stage_into(tmp_path / "runner-cache").parents[1]
     built: list[Rig] = []
 
@@ -113,7 +93,7 @@ def _rigs(tmp_path: Path, command: tuple[str, ...]):
             gpus=1,
             sealed=True,
             signing=True,
-            envs={**launch_env(), "INFERENCEX_REPO": str(repo), CACHE_ENV: str(runner_cache), **(envs or {})},
+            envs={**launch_env(), CACHE_ENV: str(runner_cache), **(envs or {})},
         )
         r = make_rig(
             tmp_path,
@@ -169,15 +149,43 @@ def test_the_shipped_runner_flow_produces_a_result_the_backend_accepts(real, tmp
     seen = json.loads((call.output_dir / "point_seen.json").read_text())
     envs = seen["benchmark"]["envs"]
     assert envs["ROCR_VISIBLE_DEVICES"] == "0", "the rewritten point carries this sandbox's cards"
-    inferencex = seen["benchmark"]["inferencex_path"]
-    assert inferencex.endswith("InferenceX-" + _head(tmp_path / "inferencex"))
-    assert not inferencex.startswith(str(tmp_path / "runner-cache")), "the test runs its own tree"
-    assert not (tmp_path / "runner-cache" / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE).exists(), (
-        "the sandbox never writes the runner cache"
-    )
+    staged = inferencex_root(tmp_path / "runner-cache" / INFERENCE_SUITE_DIR / staging_key())
+    assert seen["benchmark"]["inferencex_path"] == str(staged), "the test runs the InferenceX of its runner's staging"
     assert [x.phase for x in outcome.rounds] == ["measure"]
     assert outcome.rounds[0].output_dir == call.output_dir / "suite_run_0"
     assert (outcome.sandbox.gpu_ids, outcome.sandbox.node_name) == ((0,), "node-a")
+
+
+def _entries(root: Path) -> dict[str, tuple[int, int, str]]:
+    """Every entry below ``root`` by relative path: its mode, when it was last written and, for a file, its sha256."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        status = path.lstat()
+        content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else ""
+        found[str(path.relative_to(root))] = (status.st_mode, status.st_mtime_ns, content)
+    return found
+
+
+def test_a_test_leaves_the_runner_cache_as_it_found_it(real, tmp_path) -> None:
+    """The cache is every test's of this host: what one test wrote there, the next would run."""
+    r = real()
+    before = _entries(tmp_path / "runner-cache")
+    assert before, "the rig publishes a staging there"
+
+    outcome = r.backend.run_test(_call(tmp_path, point=_point(tmp_path), timeout_sec=120))
+
+    assert outcome.returncode == 0, outcome.stderr
+    assert _entries(tmp_path / "runner-cache") == before
+
+
+def test_a_test_runs_where_the_inferencex_repository_cannot_be_reached(real, tmp_path) -> None:
+    """A test fetches nothing: it runs the InferenceX the published staging holds."""
+    r = real(envs={"INFERENCEX_REPO": str(tmp_path / "unreachable")})
+
+    outcome = r.backend.run_test(_call(tmp_path, point=_point(tmp_path), timeout_sec=120))
+
+    assert outcome.returncode == 0, outcome.stderr
+    assert r.backend.journal.latest("req-1").extra["verified"] is True
 
 
 def test_a_rebuilt_framework_is_what_the_server_would_import(real, tmp_path) -> None:

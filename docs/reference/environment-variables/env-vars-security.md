@@ -168,7 +168,7 @@ Each sandbox writes its own `fs/` (`/in`, `/out`, `/work`), a private
 removes it; it reads its toolchain, its interpreter, the model and what its entries link to (each link's target
 itself, never the directory it is in; a hub snapshot's repository `blobs`), the Hugging Face hub cache, and the trees
 its template names (the framework snapshot, the staged rule pack, the compiled-code store, the runner cache, the native
-build store and trust file, a local InferenceX repository); the app's credential locations those show are
+build store and trust file); the app's credential locations those show are
 masked, and a sandbox one of whose read paths is itself a credential location (a home, a login file) runs as before
 with a WARNING. So does one whose model links to or below a credential location, or into a
 hidden entry of a home (`~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.netrc`), where no mask could hide the logins;

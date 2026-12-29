@@ -25,16 +25,15 @@ from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_NUM_PROMPTS, E
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, load_pack
 from hyperloom.contracts.measurement import FailureClass, TestResult, Validity
 from hyperloom.measure.archive import DirResultArchive
-from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.framework.base import FRAMEWORK_BASE_FILE, SNAPSHOT_ENV, load_snapshot, take_snapshot
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, MeasurementJournal, Record
 from hyperloom.measure import live_log
 from hyperloom.measure.live_log import last_output
-from hyperloom.measure.runner.tools import ToolError, ensure_inferencex
+from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.framework_fixtures import make_framework
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.rule_pack_fixtures import identity_of, other_pack, reading_pack  # noqa: F401
-from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
+from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.local import LocalSandboxProvider
@@ -53,7 +52,6 @@ from hyperloom.toolbox.local_hosted import (
     _runner_template,
     build_local_toolbox,
     hide_checkout,
-    host_tool_repos,
     hub_cache,
     max_parallel_tests,
     runner_plan,
@@ -90,10 +88,10 @@ def test_runner_envs_add_to_the_launch_variables_rather_than_replace_them(tmp_pa
     image whose ROCm libraries are not in the loader's path; a runner given ``runner_envs`` keeps them, and the process
     sees them."""
     launched = {"ROCM_PATH": "/opt/rocm", "LD_LIBRARY_PATH": "/opt/rocm/lib"}
-    options = LocalOptions(runner_envs={"INFERENCEX_REPO": "/repo", "ROCM_PATH": "/opt/rocm-own"})
+    options = LocalOptions(runner_envs={"HL_TEST_ADDED": "/added", "ROCM_PATH": "/opt/rocm-own"})
     template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options, launched)
     assert template.envs["LD_LIBRARY_PATH"] == "/opt/rocm/lib"
-    assert template.envs["INFERENCEX_REPO"] == "/repo"
+    assert template.envs["HL_TEST_ADDED"] == "/added"
     assert template.envs["ROCM_PATH"] == "/opt/rocm-own", "runner_envs win over the launch value"
     probe = ("/bin/sh", "-c", 'printf "%s|%s" "$ROCM_PATH" "$LD_LIBRARY_PATH" > "$HYPERLOOM_SANDBOX_ROOT/out/env"')
     provider = LocalSandboxProvider([replace(template, command=probe)], gpus=(0,), base_dir=tmp_path / "sandboxes")
@@ -103,29 +101,6 @@ def test_runner_envs_add_to_the_launch_variables_rather_than_replace_them(tmp_pa
     finally:
         sandbox.kill()
     assert seen == b"/opt/rocm-own|/opt/rocm/lib"
-
-
-def test_the_host_tool_repositories_reach_the_runner_template(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A local runner starts from an emptied environment, so the repository it clones InferenceX from is carried from
-    the host's."""
-    monkeypatch.setenv("INFERENCEX_REPO", "/mirrors/inferencex.git")
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions(), {})
-    assert template.envs["INFERENCEX_REPO"] == "/mirrors/inferencex.git"
-
-
-def test_runner_envs_win_over_the_host_tool_repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("INFERENCEX_REPO", "/mirrors/inferencex.git")
-    options = LocalOptions(runner_envs={"INFERENCEX_REPO": "/explicit/inferencex"})
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options, {})
-    assert template.envs["INFERENCEX_REPO"] == "/explicit/inferencex"
-
-
-def test_a_host_tool_repository_that_is_not_set_is_not_in_the_runner_template(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("INFERENCEX_REPO", "  ")
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions(), {})
-    assert "INFERENCEX_REPO" not in template.envs, "a blank value is absent, not empty"
 
 
 def test_the_host_hugging_face_settings_reach_the_runner_template(
@@ -185,12 +160,6 @@ def test_a_measured_runner_is_named_the_base_builds_executables(tmp_path: Path) 
     assert BASE_BINS_ENV not in template.envs, "a branch's own sandbox is not a measured runner"
 
 
-def test_only_the_named_tool_repositories_are_taken_from_the_host() -> None:
-    environ = {"INFERENCEX_REPO": "/a", "OTHER_REPO": "/b", "GITHUB_TOKEN": "t", "INFERENCEX_REF": "main"}
-    assert host_tool_repos(environ) == {"INFERENCEX_REPO": "/a"}
-    assert host_tool_repos({}) == {}
-
-
 def _wait_for_file(sandbox: Any, path: str, limit_sec: float = 30) -> bytes:
     end = time.monotonic() + limit_sec
     while True:
@@ -216,7 +185,7 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A confined runner reads its interpreter, the trees its template's variables name, the model with what its links
-    point into, and the hub cache; a repository named by URL and the image's own settings name nothing it binds."""
+    point into, and the hub cache; the image's own settings name nothing it binds."""
     session, blobs, hf = tmp_path / "session", tmp_path / "hf" / "hub" / "models--m" / "blobs", tmp_path / "hf"
     model = hf / "hub" / "models--m" / "snapshots" / "abc"
     model.mkdir(parents=True)
@@ -230,7 +199,6 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
         "HYPERLOOM_RUNNER_CACHE": "/runner-cache",
         "HYPERLOOM_BUILD_STORE": "/stores/build",
         "HYPERLOOM_BUILD_TRUST": "/stores/trust.json",
-        "INFERENCEX_REPO": "file:///mirrors/inferencex.git",
         "ROCM_PATH": "/opt/rocm",
     }
     _app_environ(monkeypatch, {"HF_HOME": str(hf)})
@@ -244,7 +212,6 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
         Path("/runner-cache"),
         Path("/stores/build"),
         Path("/stores/trust.json"),
-        Path("/mirrors/inferencex.git"),
         model,
         blobs,
         hf / "hub",
@@ -252,21 +219,20 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
     assert plan.app_only == (session,)
 
 
-def test_a_repository_named_by_a_file_url_is_bound_at_the_directory_its_runner_fetches_from(
+def test_a_tree_named_by_a_file_url_is_bound_at_the_directory_the_url_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A ``file://`` URL's ``%`` escapes are decoded for the bind as the runner decodes them for its fetch: a mirror
-    whose path has a space is bound where the runner looks for it, not at the escaped name."""
-    mirror = tmp_path / "my mirrors" / "inferencex.git"
-    mirror.mkdir(parents=True)
-    url = mirror.as_uri()
+    """A ``file://`` URL's ``%`` escapes are decoded for the bind: a store whose path has a space is bound where it
+    is, not at the escaped name."""
+    store = tmp_path / "my stores" / "build"
+    store.mkdir(parents=True)
+    url = store.as_uri()
     assert "%20" in url
     _app_environ(monkeypatch, {})
 
-    plan = runner_plan(tmp_path / "session", None, {"INFERENCEX_REPO": url}, "/usr/bin/python3")
+    plan = runner_plan(tmp_path / "session", None, {"HYPERLOOM_BUILD_STORE": url}, "/usr/bin/python3")
 
-    assert mirror in plan.readable
-    assert runner_tools._local_directory(url) == str(mirror.resolve())
+    assert store in plan.readable
 
 
 def test_a_model_entry_linking_out_of_the_hub_binds_what_it_links_to_and_never_the_directory_it_is_in(
@@ -712,23 +678,17 @@ def test_a_runner_reads_the_shared_tables_its_framework_snapshot_was_taken_from_
     assert configs not in none.readable
 
 
-def _require_tool_checkout(repo: Path, commit: str, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The precondition of the end-to-end test: the runner can check the stand-in repository out as it runs it, finds
-    a staging that verifies in this host's runner cache, and this install pins it.
+#: The commit the end-to-end tests pin this install's InferenceX client at and freeze their base at.
+_PIN = "0" * 40
 
-    The runner fetches the tools by hash under an empty home, like a sandbox. Where that fails (no usable ``git``, a
-    refused local fetch) the test would otherwise show only ``measurement_failed``, so it fails here and says why.
-    """
-    monkeypatch.setenv("INFERENCEX_REPO", str(repo))
+
+def _stage_for_runners(home: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The precondition of the end-to-end tests: an empty home, like a sandbox's, a staging that verifies in this
+    host's runner cache, and this install pinned at the commit returned."""
     monkeypatch.setenv("HOME", str(home))
     stage_runner_cache(home.parent, monkeypatch)
-    pin_inferencex_at(commit, monkeypatch)
-    try:
-        ensure_inferencex(commit, home / "cache", home / "store")
-    except ToolError as error:
-        pytest.fail(
-            f"this machine cannot check the stand-in InferenceX repository out, so no runner can start: {error}"
-        )
+    pin_inferencex_at(_PIN, monkeypatch)
+    return _PIN
 
 
 #: The fixed workload a round's suite config is built from; a point without it fails as ``yaml_build_error``.
@@ -758,13 +718,13 @@ async def test_a_runner_that_cannot_start_says_why_and_leaves_no_log_traceback(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The runner fails before it writes ``out/files``: the result carries its message and saving logs stays quiet."""
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    pin_inferencex_at(commit, monkeypatch)
+    pin_inferencex_at(_PIN, monkeypatch)
+    unpublished = tmp_path / "runner-cache"
+    unpublished.mkdir()
+    monkeypatch.setenv(CACHE_ENV, str(unpublished))
     session = tmp_path / "session"
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    envs = {"INFERENCEX_REPO": str(repo) + "-missing"}
-    toolbox = _toolbox_of(blackboard, tmp_path, session, commit, runner_envs=envs, max_infra_retries=0)
+    toolbox = _toolbox_of(blackboard, tmp_path, session, _PIN, max_infra_retries=0)
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
@@ -775,12 +735,12 @@ async def test_a_runner_that_cannot_start_says_why_and_leaves_no_log_traceback(
         result = TestResult.from_document(entry.outcome["result"])
         assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
         assert result.failure_reason and "runner_start_failed" in result.failure_reason
-        assert "git fetch failed" in result.failure_reason, result.failure_reason
+        assert "no published staging" in result.failure_reason, result.failure_reason
         assert result.sandbox and f"(sandbox {result.sandbox.sandbox_id} on node " in result.failure_reason
         journal = [json.loads(line) for line in (session / "hosted" / "measurements.jsonl").read_text().splitlines()]
         status = [line["runner_status"] for line in journal if line["state"] == "finished"]
         assert [s["error_class"] for s in status] == ["runner_start_failed"], journal
-        assert "git fetch failed" in status[0]["message"], "the runner's own message is in the journal line"
+        assert "no published staging" in status[0]["message"], "the runner's own message is in the journal line"
         assert "could not be saved" not in caplog.text, "a runner with no out/files has no logs: that is not a warning"
     finally:
         await toolbox.close()
@@ -860,14 +820,10 @@ async def test_the_toolbox_s_test_sandboxes_run_in_bubblewrap_where_it_can_sandb
 async def test_the_factory_builds_a_toolbox_that_runs_a_test_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     session = tmp_path / "session"
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox_of(
-        blackboard, tmp_path, session, commit, runner_envs={"INFERENCEX_REPO": str(repo)}, max_infra_retries=0
-    )
+    toolbox = _toolbox_of(blackboard, tmp_path, session, commit, max_infra_retries=0)
     try:
         assert toolbox._queue.policy.global_concurrency == 8, "the policy is held to 8 / TP"
         await toolbox.start()
@@ -893,21 +849,11 @@ async def test_the_factory_builds_a_toolbox_that_runs_a_test_end_to_end(
 async def test_every_test_of_the_session_reads_private_copies_of_the_tables_the_toolbox_snapshotted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     configs = make_framework(tmp_path)
     session = tmp_path / "session"
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox_of(
-        blackboard,
-        tmp_path,
-        session,
-        commit,
-        runner_envs={"INFERENCEX_REPO": str(repo)},
-        framework_configs=str(configs),
-        max_infra_retries=0,
-    )
+    toolbox = _toolbox_of(blackboard, tmp_path, session, commit, framework_configs=str(configs), max_infra_retries=0)
     try:
         snapshot = load_snapshot(session / "framework")
         assert snapshot.source == configs and "AITER_CONFIG_GEMM" in snapshot.variables
@@ -947,16 +893,12 @@ async def test_every_test_of_a_session_runs_with_the_rule_pack_the_session_names
 ) -> None:
     """The runner starts from an emptied environment: the pack reaches it through the template, its signed manifest
     states the digest it read, and the backend accepted the result only because that is the session's."""
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     named = other_pack(tmp_path)
     reading_pack(named)
     session = tmp_path / "session"
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox_of(
-        blackboard, tmp_path, session, commit, runner_envs={"INFERENCEX_REPO": str(repo)}, max_infra_retries=0
-    )
+    toolbox = _toolbox_of(blackboard, tmp_path, session, commit, max_infra_retries=0)
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
@@ -975,14 +917,12 @@ async def test_a_result_of_a_runner_that_read_another_pack_than_the_session_is_n
 ) -> None:
     """The template is told another pack than the one the session read (here through ``runner_envs``): the runner
     states what it read, and the toolbox refuses to take a result of other facts as the session's."""
-    repo = tmp_path / "inferencex"
-    commit = _git_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
+    commit = _stage_for_runners(tmp_path / "home", monkeypatch)
     other = other_pack(tmp_path)
     reading_pack(None)
     session = tmp_path / "session"
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    envs = {"INFERENCEX_REPO": str(repo), PACK_ENV: str(other)}
+    envs = {PACK_ENV: str(other)}
     toolbox = _toolbox_of(blackboard, tmp_path, session, commit, runner_envs=envs, max_infra_retries=0)
     try:
         await toolbox.start()

@@ -102,14 +102,7 @@ from hyperloom.measure.runner.rewrite import Placement, rewrite_config
 from hyperloom.measure.runner.rounds import write_rounds
 from hyperloom.measure.runner.service import Progress, RunnerFailure, join_notes, wait_for_file, write_status
 from hyperloom.measure.runner.cache_layout import CACHE_ENV, DEFAULT_CACHE_DIR
-from hyperloom.measure.runner.tools import (
-    INFERENCEX_STORE,
-    TOOL_CHECKOUTS_DIR,
-    StagingMismatch,
-    ToolError,
-    ensure_inference_suite,
-    ensure_inferencex,
-)
+from hyperloom.measure.runner.tools import StagingMismatch, ToolError, ensure_inference_suite
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
@@ -136,7 +129,6 @@ class _Context:
     in_dir: Path
     out_dir: Path
     work: Path
-    cache: Path
     environ: MutableMapping[str, str]
     started: float
     #: Watches the visible cards for a process that is not this sandbox's; the signed result states what it saw.
@@ -290,14 +282,18 @@ def _surface_sha256(points: list[Path], spec: MeasurementSpec, farm: Farm | None
     return extract_surface(config).sha256
 
 
-def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Farm | None]:
-    """Tools, attachments, farm and the rewritten YAML; returns the point path and the InferenceX checkout."""
+def _staged_inferencex(ctx: _Context) -> Path | None:
+    """The InferenceX of the staging this runner runs the sheet on (:func:`_prepare`); ``None`` for a sheet that
+    names no staging."""
+    tool_cache = ctx.environ.get(TOOL_CACHE_ENV) if ctx.staging is not None else None
+    return inferencex_root(Path(tool_cache)) if tool_cache else None
+
+
+def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Farm | None]:
+    """Tools, attachments, farm and the rewritten YAML; returns the point paths and the farm."""
     try:
-        runner_cache = Path(ctx.environ.get(CACHE_ENV) or DEFAULT_CACHE_DIR)
-        inferencex = ensure_inferencex(
-            spec.tools.inferencex, ctx.cache, runner_cache / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE
-        )
         if spec.tools.staging is not None:
+            runner_cache = Path(ctx.environ.get(CACHE_ENV) or DEFAULT_CACHE_DIR)
             staged = ensure_inference_suite(runner_cache, spec.tools.staging)
             ctx.environ[TOOL_CACHE_ENV], ctx.staging = str(staged.tool_cache), staged.normalised
     except StagingMismatch as exc:
@@ -322,7 +318,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         placement = Placement(
             placed=placed,
             pid_dir=ctx.work / "pids",
-            inferencex_path=inferencex,
+            inferencex_path=_staged_inferencex(ctx),
             visible_devices=ctx.environ.get(ROCR_VISIBLE_DEVICES_ENV),
             farm=farm,
             path=ctx.environ.get("PATH"),
@@ -341,7 +337,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         raise RunnerFailure(FRAMEWORK_VERSION_MISMATCH, str(exc)) from exc
     except (AttachmentError, FarmError, NativeLayError, UserTreeError, ValueError) as exc:
         raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
-    return points, inferencex, farm
+    return points, farm
 
 
 def _prepend_base_bins(environ: MutableMapping[str, str]) -> None:
@@ -364,8 +360,9 @@ def _case_attachments(spec: MeasurementSpec) -> tuple[AttachmentRef, ...]:
     return tuple(AttachmentRef(a.id, a.kind, a.blob.removeprefix("sha256:")) for a in spec.attachments)  # type: ignore[arg-type]
 
 
-def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: Path, progress: Progress) -> TestCall:
+def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], progress: Progress) -> TestCall:
     p = spec.procedure
+    inferencex = _staged_inferencex(ctx)
     remaining = p.deadline_unix - time.time() if p.deadline_unix else p.timeout_sec
     try:
         rounds = RoundPlan(warmup_rounds=p.warmup_rounds, measure_rounds=p.measure_rounds)
@@ -388,7 +385,10 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         env_overrides=dict(spec.process_env),
         unset_envs=spec.unset_envs,
         session_facts=SessionFacts(
-            inferencex_path=str(inferencex), staging=ctx.staging, base_launch=p.base_launch, server_pins=p.server_pins
+            inferencex_path=None if inferencex is None else str(inferencex),
+            staging=ctx.staging,
+            base_launch=p.base_launch,
+            server_pins=p.server_pins,
         ),
         attachments=_case_attachments(spec),
         phases=ctx.phases,
@@ -404,13 +404,12 @@ def _less_spent(call: TestCall, spec: MeasurementSpec, spent: float) -> TestCall
 
 def _datasets_needed(ctx: _Context, spec: MeasurementSpec) -> DatasetsNeeded:
     """The datasets the test loads through ``datasets`` (``datasets_cache``), named through this runner's staging."""
-    tool_cache = ctx.environ.get(TOOL_CACHE_ENV) if ctx.staging is not None else None
     base = spec.procedure.base_launch
     return datasets_needed(
         (point.yaml for point in spec.config),
         base_client_env=dict(base.client.env) if base is not None and base.client is not None else {},
         accuracy=spec.procedure.accuracy,
-        staged_root=inferencex_root(Path(tool_cache)) if tool_cache else None,
+        staged_root=_staged_inferencex(ctx),
     )
 
 
@@ -631,7 +630,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     changed = align_platform_env(ctx.environ, spec.platform_env)
     progress.phase("preparing")
     ctx.phases.begin(ENV_REBUILD)
-    points, inferencex, farm = _prepare(ctx, spec)
+    points, farm = _prepare(ctx, spec)
     surface = _surface_sha256(points, spec, farm)
     _build_image_own_once()
     session = _jit_session(ctx, spec, points, farm, facts)
@@ -640,7 +639,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     with local_datasets_cache(
         ctx.environ, ctx.work, lambda: _datasets_needed(ctx, spec), ctx.notes, sheet_env=spec.process_env
     ) as tree:
-        call = _call(ctx, spec, points, inferencex, progress)
+        call = _call(ctx, spec, points, progress)
         if tree is not None:
             call = _less_spent(call, spec, time.monotonic() - linking)
         call = _own_directories(ctx, call, session, farm, arch)
@@ -717,7 +716,7 @@ def run(
         write_status(out_dir, state=_FAILED, error_class=failure.error_class, message=str(failure))
         return failure.exit_code
     watch = CardWatch(_visible(environ), own_sandbox_processes(environ), guard)
-    ctx = _Context(in_dir, out_dir, work, scratch / "cache", environ, time.time(), watch)
+    ctx = _Context(in_dir, out_dir, work, environ, time.time(), watch)
     _begin_phases(ctx)
     with Progress(out_dir, files_dir=ctx.files) as progress:
         try:
