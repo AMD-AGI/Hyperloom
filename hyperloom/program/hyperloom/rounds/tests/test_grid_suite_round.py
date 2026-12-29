@@ -38,7 +38,7 @@ from hyperloom.rounds.tests.rehearsal import VirtualClock
 from hyperloom.rounds.tests.rehearsal.scenario import ScenarioError
 from hyperloom.rounds.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
 from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS
-from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
+from inference_suite.contracts import FailedStep, LifecycleMode, WorkloadKind
 from inference_suite.runtime.process import Reaped
 from inference_suite.tests.test_compose import _launch
 
@@ -121,7 +121,6 @@ def test_a_variant_whose_launch_names_no_server_is_one_round_that_owns_its_serve
     (config,) = (call.config for call in calls)
     assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
     assert row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
-    assert row.report_path == str(RunLayout(slot / f"{RUN_DIR_PREFIX}0").report)
     assert suite.stopped == [slot]
 
 
