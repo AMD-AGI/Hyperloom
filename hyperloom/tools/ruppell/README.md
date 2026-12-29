@@ -108,7 +108,7 @@ As of 2026-10, from ruppell's measurements and the tools' documentation:
 | | ROCm |
 | --- | --- |
 | Records through | ROCm profiler SDK |
-| Tested on | MI350X, MI355X; ROCm 7.0.2 to 7.2.4, and 10.0.0 |
+| Tested on | MI300X, MI350X, MI355X; ROCm 7.0.2 to 7.2.4, 10.0.0 and 10.1.0 |
 | Outside it | the launch says so and asks first (`--allow-untested` or `RUPPELL_ALLOW_UNTESTED=1` skips the question); the tool does not register under another major version of the SDK |
 | Independent check | `rocprofv3`, in the same process |
 

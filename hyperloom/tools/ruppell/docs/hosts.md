@@ -94,10 +94,10 @@ environment `run` gives a command with the one `env` describes, variable for var
 ## Failing safe
 
 - **`supported`:** `true` when the platform is one ruppell has been run on (`versions.RUN_ON`: ROCm 7.0.2
-  to 7.2.4 and 10.0.0 on MI350X and MI355X), `false` outside it, and `null` when the
+  to 7.2.4, 10.0.0 and 10.1.0 on MI300X, MI350X and MI355X), `false` outside it, and `null` when the
   version is not known before launch.
   - **`supported.run_on`** names the ranges (`ranges`, each with `from` and `to`, ends included) and the
-    releases run inside them. ROCm 10.0.0 is one release: nothing later in ROCm 10 has been run.
+    releases run inside them. Nothing later than 10.1.0 in ROCm 10 has been run, nor a release between the two.
   - **Outside it, somebody confirms before anything is traced.** `ruppell run` and `ruppell env` always say
     that the version is one ruppell has not been run on. On a terminal they ask, and wait for the answer.
     - **`--allow-untested`, or `RUPPELL_ALLOW_UNTESTED=1` in the launch's environment,** skips the

@@ -64,7 +64,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
   - a whole-run viewer, across ranks and runs. It shows each kernel's op
     and inputs, a replay's ops at capture, and device activity rows.
 - **A built-in check (the witness):** against `rocprofv3` in the same process.
-- **Platform:** ROCm on MI350X and MI355X (ROCm 7.0.2 to 7.2.4, and 10.0.0).
+- **Platform:** ROCm on MI300X, MI350X and MI355X (ROCm 7.0.2 to 7.2.4, 10.0.0 and 10.1.0).
 
 ## Limitations
 
