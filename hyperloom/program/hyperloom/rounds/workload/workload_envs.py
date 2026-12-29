@@ -28,7 +28,7 @@ from typing import Any, ClassVar, Mapping, NamedTuple
 
 import yaml
 
-from hyperloom.common.benchmark_config import DATASET_PATH_ENV, BenchmarkPoint, is_agentx_mode
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV, DATASET_PATH_ENV, BenchmarkPoint, is_agentx_mode
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -644,6 +644,13 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
 
 
+def _pin_client_command(envs: dict[str, Any]) -> None:
+    # The round measures with the operator's client command from the YAML; explicit extra_envs win.
+    command = os.environ.get(CLIENT_COMMAND_ENV, "").strip()
+    if command and CLIENT_COMMAND_ENV not in envs:
+        envs[CLIENT_COMMAND_ENV] = command
+
+
 def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flydsl_source_dirs: bool) -> None:
     envs = bench["envs"]
     # FlyDSL folds only same-directory helpers into its JIT cache key, so a patched
@@ -951,6 +958,7 @@ def materialize_config_with_envs(
     _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path)
     _pin_accuracy_eval_envs(envs)
+    _pin_client_command(envs)
     _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
     _fill_platform_envs(bench, base)
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)

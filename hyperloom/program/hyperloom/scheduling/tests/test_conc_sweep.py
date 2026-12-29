@@ -179,6 +179,13 @@ def test_a_dataset_sweep_test_is_not_lengthened_by_the_session_as_its_executor_l
     assert plan.test_points(dataset) == 1
 
 
+def test_a_session_its_client_command_measured_sweeps_nothing(tmp_path: Path, inferencex_base: None):
+    client = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, client_command="/opt/bench/client"))
+
+    assert final.sweep_plan(_layout(tmp_path), _settings(client)) == final.CLIENT_MEASURED
+    assert client.final_sweep_concs == () and WORKLOAD.final_sweep_concs == (8, 32)
+
+
 def test_the_operators_points_replace_the_recipes(tmp_path: Path, inferencex_base: None):
     plan = final.sweep_plan(_layout(tmp_path), _settings(concs=(2,)))
 

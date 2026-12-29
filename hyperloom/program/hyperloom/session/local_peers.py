@@ -44,7 +44,7 @@ from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, NamedTuple
 
-from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
+from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, CLIENT_COMMAND_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import model_name_env, names, native_component
@@ -258,27 +258,31 @@ class MeasurementHost:
 
 
 def _source_reads(workload: Workload, toolbox: Path) -> Mapping[str, str] | None:
-    """The checkout's host reads, or the files behind nested links in a model package.
+    """The checkout's host reads, or the files behind nested links in a model package and what the client command
+    reads (:meth:`~hyperloom.session.settings.InferenceXShape.host_reads`); ``None`` when there are none.
 
     A confined runner already binds the model's top-level links. A parameter archive can itself be a link
     into a separate store; bind the individual file through the same path checks as the operator's inputs.
     """
     if workload.operator is not None:
         return workload.operator.host_reads()
-    if not workload.uses_user_tree:
-        return None
-    from hyperloom.session.image import hold_user_tree
+    reads = {} if workload.inferencex is None else workload.inferencex.host_reads()
+    if workload.uses_user_tree:
+        from hyperloom.session.image import hold_user_tree
 
-    tree = hold_user_tree(toolbox, "--model package")
-    return {str((tree.path / name).resolve()): name for name in tree.linked if (tree.path / name).is_symlink()}
+        tree = hold_user_tree(toolbox, "--model package")
+        links = (name for name in tree.linked if (tree.path / name).is_symlink())
+        reads.update({str((tree.path / name).resolve()): name for name in links})
+    return reads or None
 
 
 def workload_environment(workload: Workload) -> Mapping[str, str]:
-    """The workload as the process environment carries it to the config renderer, which the toolbox
-    renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs: the
-    model resolved to the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt dataset it names; an AgentX one carries
-    :data:`AGENTX_ENV` instead; a scriptable one of the script its framework ships the model's registry name. The
-    shape the points run at reaches the renderer as :func:`workload_shape`."""
+    """The workload as the process environment carries it to the config renderer, which the toolbox renders the
+    canonical measurement and every test's points with, and to the kernel tuning the toolbox runs: the model resolved
+    to the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt
+    dataset and the client command it names; an AgentX one carries :data:`AGENTX_ENV` instead; a scriptable one of
+    the script its framework ships the model's registry name. The shape the points run at reaches the renderer as
+    :func:`workload_shape`."""
 
     shape = workload.inferencex
     if workload.scriptable is not None:
@@ -287,7 +291,8 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     elif shape is None:
         workload_specific = {AGENTX_ENV: "1"}
     else:
-        workload_specific = {DATASET_PATH_ENV: shape.dataset} if shape.dataset else {}
+        named = {DATASET_PATH_ENV: shape.dataset, CLIENT_COMMAND_ENV: shape.client_command}
+        workload_specific = {name: value for name, value in named.items() if value}
     return {
         "FRAMEWORK": workload.framework,
         "MODEL_PATH": resolve_serving_model_path(workload.model),
@@ -333,21 +338,23 @@ def attempt_timeout_sec(workload: Workload) -> int:
 
 
 def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) -> None:
-    """Export :func:`workload_environment` into this process, and remove a ``DATASET_PATH`` the workload does not name:
-    a leg resumed in another shell sends what the first leg sent. For an AgentX workload, also write its AgentX
-    benchmark (:func:`~hyperloom.launch.agentx_benchmark.write_agentx_benchmark`) to :data:`BENCHMARK_FILE` in
-    ``toolbox_dir`` and name it in ``HYPERLOOM_BENCHMARK_CONFIG``: the canonical measurement is rendered from it. The
-    benchmark serves at the workload's EP and names ``image``, the image the session runs on, as its image, and none
-    when that is a stack's identity, which no registry serves. It pins the model's directory when the model is one,
-    which the command line names by its resolved path. A workload of the operator's own script names what that script
-    runs (:func:`~hyperloom.session.image.export_operator`) first."""
+    """Export :func:`workload_environment` into this process, and remove a ``DATASET_PATH`` or
+    ``HYPERLOOM_CLIENT_COMMAND`` the workload does not name: a leg resumed in another shell sends what the first leg
+    sent. For an AgentX workload, also write its AgentX benchmark
+    (:func:`~hyperloom.launch.agentx_benchmark.write_agentx_benchmark`) to :data:`BENCHMARK_FILE` in ``toolbox_dir``
+    and name it in ``HYPERLOOM_BENCHMARK_CONFIG``: the canonical measurement is rendered from it. The benchmark serves
+    at the workload's EP and names ``image``, the image the session runs on, as its image, and none when that is a
+    stack's identity, which no registry serves. It pins the model's directory when the model is one, which the command
+    line names by its resolved path. A workload of the operator's own script names what that script runs
+    (:func:`~hyperloom.session.image.export_operator`) first."""
 
     if workload.operator is not None:
         export_operator(workload.operator, workload.framework, toolbox_dir)
     exported = workload_environment(workload)
     os.environ.update(exported)
-    if DATASET_PATH_ENV not in exported:
-        os.environ.pop(DATASET_PATH_ENV, None)
+    for name in (DATASET_PATH_ENV, CLIENT_COMMAND_ENV):
+        if name not in exported:
+            os.environ.pop(name, None)
     if not workload.agentx:
         return
     from hyperloom.measure.pins import ImageSource
@@ -641,12 +648,13 @@ def _toolbox(
 
 def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None:
     """How acceptance reads the golden acceptance of a draft a candidate turns on: from the staged InferenceX, for the
-    model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
-    prompt dataset, whose prompts are real."""
+    model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload, for one that sends a prompt
+    dataset, whose prompts are real, and for one its client command measures with prompts of its own."""
 
     from hyperloom.rounds.golden_lookup import session_golden_lookup
 
-    if workload.inferencex is None or workload.inferencex.dataset:
+    shape = workload.inferencex
+    if shape is None or shape.dataset or shape.client_command:
         return None
     return session_golden_lookup(toolbox_dir, workload.framework)
 

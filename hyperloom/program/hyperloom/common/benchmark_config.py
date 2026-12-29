@@ -21,6 +21,8 @@ BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
 DATASET_PATH_ENV = "DATASET_PATH"
 #: The switch the round library and the measurement renderer read an AgentX workload from (:func:`agentx_enabled`).
 AGENTX_ENV = "HYPERLOOM_AGENTX"
+#: A point's operator command line that measures a fixed round in place of InferenceX's client.
+CLIENT_COMMAND_ENV = "HYPERLOOM_CLIENT_COMMAND"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
