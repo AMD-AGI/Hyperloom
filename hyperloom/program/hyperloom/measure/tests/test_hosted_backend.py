@@ -20,7 +20,6 @@ from hyperloom.measure import hosted_copy, signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
 from hyperloom.measure.hosted import HostedMeasurementBackend, HostedStartError
-from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, STATE_SUBMITTED
 from hyperloom.measure.hosted_logs import INDEX_FILE, PREFIX
 from hyperloom.measure.manifest import encode_manifest
@@ -36,8 +35,8 @@ from hyperloom.measure.tests.bundle_factory import DEFAULT_FILES, manifest_docum
 from hyperloom.measure.tests.fake_runner import REPORT_PATH, ROUND_DIR, ROUND_LINK, ROUND_TREE
 from hyperloom.measure.tests.hosted_fixtures import (
     HOSTNAME,
-    Crash,
     Rig,
+    killed_in,
     make_call,
     make_rig,
     point_yaml,
@@ -572,62 +571,48 @@ def test_a_card_count_without_a_runner_template_is_a_refused_sheet(tmp_path, r) 
     assert r.backend.journal.records() == []
 
 
-# -- resume ---------------------------------------------------------------------------------------------------------
+# -- a session taken up again by a new process ----------------------------------------------------------------------
 
 
-def _crash_mid_wait(rig_: Rig, call):
-    backend = rig_.another_backend()
-    backend._pool.release = lambda runner: None  # a dead process closes nothing
+@pytest.mark.parametrize(("step", "left"), [("_upload_blobs", STATE_SUBMITTED), ("_wait", STATE_SENT)])
+def test_a_test_a_killed_process_left_is_measured_again_as_the_next_attempt_in_a_new_sandbox(
+    tmp_path, rig, step, left
+) -> None:
+    """The process that takes the session up knows none of the sandboxes the killed one made. The line that one left
+    is closed before a sandbox is asked for, so the request's newest line never names the sandbox that was left while
+    the new attempt waits for its own: the live log of a running test is read from the sandbox that line names."""
+    killed = rig()
+    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_throughput=1234.0))
+    killed_in(killed, step, call)
+    unfinished = killed.backend.journal.latest("req-1")
+    assert (unfinished.state, unfinished.attempt) == (left, 1)
+    taken_up = rig()
+    newest_at_create: list[tuple[str, int]] = []
+    real_create = taken_up.provider.create
 
-    def die(attempt):
-        raise Crash
+    def create(*args, **kwargs):
+        newest = taken_up.backend.journal.latest("req-1")
+        newest_at_create.append((newest.state, newest.attempt))
+        return real_create(*args, **kwargs)
 
-    backend._wait = die
-    with pytest.raises(Crash):
-        backend.run_test(call)
-    return backend
-
-
-def test_a_restarted_application_reattaches_instead_of_measuring_twice(tmp_path, r) -> None:
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.5, fake_throughput=1234.0))
-    _crash_mid_wait(r, call)
-    submitted = r.backend.journal.latest("req-1")
-    assert submitted.state == STATE_SENT
-    created: list[str] = []
-    real_create = r.provider.create
-    r.provider.create = lambda *a, **k: created.append("x") or real_create(*a, **k)
-    resumed = r.another_backend().run_test(call)
-    assert resumed.returncode == 0 and created == [], "the sandbox that was already measuring was re-used"
-    assert resumed.sandbox.sandbox_id == submitted.sandbox_id
-    record = r.backend.journal.latest("req-1")
-    assert (record.state, record.attempt) == (STATE_FINISHED, 1) and record.extra["verified"] is True
-    report = call.output_dir / REPORT_PATH
-    assert json.loads(report.read_text())["fixed"]["output_throughput"] == 1234.0
+    taken_up.provider.create = create
+    outcome = taken_up.backend.run_test(call)
+    assert outcome.returncode == 0 and outcome.sandbox.sandbox_id != unfinished.sandbox_id
+    assert newest_at_create == [(STATE_FINISHED, 1)], "one new sandbox, asked for after the left line was closed"
+    lines = taken_up.backend.journal.records()
+    assert [(x.attempt, x.state) for x in lines if x.attempt == 2] == [
+        (2, STATE_SUBMITTED),
+        (2, STATE_SENT),
+        (2, STATE_FINISHED),
+    ]
+    closed = [x for x in lines if (x.attempt, x.state) == (1, STATE_FINISHED)]
+    assert len(closed) == 1 and closed[0].sandbox_id == unfinished.sandbox_id
+    assert closed[0].extra["verdict"] == "runner_lost" and "verified" not in closed[0].extra
+    assert lines[-1].extra["verified"] is True and lines[-1].sandbox_id == outcome.sandbox.sandbox_id
+    assert json.loads((call.output_dir / REPORT_PATH).read_text())["fixed"]["output_throughput"] == 1234.0
 
 
-def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, r) -> None:
-    """A session taken up again after its process died withdraws the tests it left: the sandbox still measuring is
-    closed and gives its slot back when the withdrawal reaches the test after it re-attached (before it, in
-    ``test_hosted_withdraw``)."""
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
-    _crash_mid_wait(r, call)
-    left = r.backend.journal.latest("req-1")
-    assert left.sandbox_id in {info.sandbox_id for info in r.provider.find({}, role="measurement")}
-    backend = r.another_backend()
-    result: list = []
-    worker = threading.Thread(target=lambda: result.append(backend.run_test(call)))
-    worker.start()
-    try:
-        deadline = time.monotonic() + 20
-        while backend._pool.active == 0 and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert backend._pool.active == 1, "the restarted application re-attached to the sandbox"
-        backend.withdraw("req-1")
-    finally:
-        worker.join(30)
-    assert not worker.is_alive() and result[0].returncode == RUN_CANCELLED_RETURNCODE
-    assert left.sandbox_id not in {info.sandbox_id for info in r.provider.find({}, role="measurement")}
-    assert backend._pool.active == 0
+# -- the next attempt -----------------------------------------------------------------------------------------------
 
 
 def test_an_attempt_that_finds_no_slot_for_its_sandbox_ends_with_the_reason(tmp_path, r) -> None:
@@ -641,94 +626,12 @@ def test_an_attempt_that_finds_no_slot_for_its_sandbox_ends_with_the_reason(tmp_
     assert outcome.failure_reason == SANDBOX_ACQUIRE_TIMEOUT
 
 
-def test_a_restart_that_finds_no_slot_for_its_sandbox_ends_the_attempt_with_the_reason(tmp_path, r) -> None:
-    """The re-attach waits for a slot no longer than the test's timeout; the sandbox it could not hold is closed."""
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"), timeout_sec=1)
-    _crash_mid_wait(r, call)
-    submitted = r.backend.journal.latest("req-1")
-    other = r.provider.create(
-        runner_template().name, role="measurement", timeout_sec=60, metadata={"hyperloom.run-id": r.config.run_id}
-    )  # a sandbox of the run that nobody holds: it takes the only slot
-    started = time.monotonic()
-    outcome = r.another_backend(max_parallel_tests=1).run_test(call)
-    assert time.monotonic() - started < 10
-    assert outcome.returncode == HOSTED_INFRA_FAILURE_RC
-    assert outcome.failure_reason == SANDBOX_ACQUIRE_TIMEOUT and "a sandbox slot" in outcome.stderr
-    record = r.backend.journal.latest("req-1")
-    assert (record.state, record.attempt, record.sandbox_id) == (STATE_FINISHED, 1, submitted.sandbox_id)
-    assert record.extra["verdict"] == SANDBOX_ACQUIRE_TIMEOUT
-    running = {info.sandbox_id for info in r.provider.find({}, role="measurement")}
-    assert submitted.sandbox_id not in running and other.sandbox_id in running
-
-
-def test_a_restart_before_the_sheet_was_sent_sends_it_to_the_sandbox_that_waits(tmp_path, r) -> None:
-    """The application died after journalling the sandbox and before ``READY`` was written: nothing would ever start."""
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_throughput=777.0))
-    dying = r.another_backend()
-    dying._pool.release = lambda runner: None
-
-    def die(handle, spec):
-        raise Crash
-
-    dying._upload_blobs = die
-    with pytest.raises(Crash):
-        dying.run_test(call)
-    assert r.backend.journal.latest("req-1").state == STATE_SUBMITTED
-    created: list[str] = []
-    real_create = r.provider.create
-    r.provider.create = lambda *a, **k: created.append("x") or real_create(*a, **k)
-    resumed = r.another_backend().run_test(call)
-    assert resumed.returncode == 0 and created == [], "the waiting sandbox was used, not a second one"
-    assert [x.state for x in r.backend.journal.records()] == [STATE_SUBMITTED, STATE_SENT, STATE_FINISHED]
-    report = call.output_dir / REPORT_PATH
-    assert json.loads(report.read_text())["fixed"]["output_throughput"] == 777.0
-
-
-def test_a_restart_after_the_sandbox_is_gone_measures_again_as_the_next_attempt(tmp_path, r) -> None:
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.2))
-    _crash_mid_wait(r, call)
-    first = r.backend.journal.latest("req-1")
-    r.provider.connect(first.sandbox_id, role="measurement").kill()
-    resumed = r.another_backend().run_test(call)
-    assert resumed.returncode == 0
-    assert resumed.sandbox.sandbox_id != first.sandbox_id
-    attempts = [(x.attempt, x.state) for x in r.backend.journal.records()]
-    assert attempts == [
-        (1, STATE_SUBMITTED),
-        (1, STATE_SENT),
-        (1, STATE_FINISHED),
-        (2, STATE_SUBMITTED),
-        (2, STATE_SENT),
-        (2, STATE_FINISHED),
-    ]
-    assert r.backend.journal.records()[2].extra["verdict"] == "runner_lost"
-    assert r.backend.journal.latest("req-1").sandbox_id == resumed.sandbox.sandbox_id
-
-
 def test_a_second_call_for_a_finished_request_is_the_next_attempt(tmp_path, r) -> None:
     _run(r, tmp_path, "again", fake_mode="node_fault")
     call = make_call(tmp_path, "again", point=point_yaml(tmp_path, "again2.yaml"))
     assert r.backend.run_test(call).returncode == 0
     keys = [x.attempt for x in r.backend.journal.records() if x.state == STATE_SUBMITTED]
     assert keys == [1, 2], "the tool layer's infrastructure retry is a new sandbox with the next idempotency key"
-
-
-def test_a_resumed_landing_that_already_happened_is_not_a_conflict(tmp_path, r) -> None:
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.3))
-    crashed = r.another_backend()
-    crashed._pool.release = lambda runner: None
-    real_decided = crashed._decided
-
-    def die_after_landing(*args):
-        raise Crash
-
-    crashed._decided = die_after_landing
-    with pytest.raises(Crash):
-        crashed.run_test(call)
-    assert (call.output_dir / "server.log").exists(), "the files landed before the crash"
-    assert real_decided is not None
-    resumed = r.another_backend().run_test(call)
-    assert resumed.returncode == 0 and resumed.failure_class is None
 
 
 # -- the sheet ------------------------------------------------------------------------------------------------------

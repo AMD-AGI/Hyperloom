@@ -252,7 +252,7 @@ class Executor(Protocol):
 
         Cancelling the task that awaits :meth:`run` does not do this: the measurement runs in a worker thread no cancel
         reaches, so a withdrawn test would keep its cards to the end. The toolbox calls it for a test it withdraws while
-        it runs, never when it only closes (a restart re-attaches to what is still measuring).
+        it runs, never when it only closes (the test stays in the submit log, and the next start runs it).
         """
 
 

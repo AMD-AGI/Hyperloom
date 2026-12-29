@@ -240,15 +240,6 @@ def test_waiting_for_a_slot_ends_at_the_tests_timeout_naming_what_holds_the_slot
     assert any("req-s attempt 1 waits for a sandbox slot" in r.getMessage() for r in caplog.records)
 
 
-def test_a_reattach_waits_for_its_slot_no_longer_than_it_is_told(provider) -> None:
-    survivor = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
-    provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)  # holds the only slot
-    pool = _pool(provider, max_parallel_tests=1)
-    with pytest.raises(AcquireTimedOut, match="a sandbox slot"):
-        pool.reattach(survivor.sandbox_id, timeout_sec=0.3)
-    assert pool.active == 0
-
-
 def test_a_create_that_waits_for_its_sandbox_says_so_while_it_waits(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -361,18 +352,14 @@ def test_waiting_for_a_slot_ends_when_the_run_stops_or_the_pool_closes(provider)
         _acquire(pool, "late")
 
 
-def test_a_sandbox_a_previous_process_left_running_keeps_its_slot_until_it_is_reattached_or_ends(provider) -> None:
-    survivor = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
+def test_a_sandbox_of_the_run_that_the_pool_does_not_hold_keeps_its_slot_while_it_runs(provider) -> None:
+    provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
     pool = _pool(provider, max_parallel_tests=1)
     stop = threading.Event()
     threading.Timer(0.3, stop.set).start()
     with pytest.raises(PoolClosed):
         _acquire(pool, "new", stop=stop)
     assert len(provider.live) == 1, "no second sandbox was created next to the one still measuring"
-    again = pool.reattach(survivor.sandbox_id)
-    assert again.sandbox_id == survivor.sandbox_id and pool.active == 1
-    pool.release(again)
-    assert _acquire(pool, "new").sandbox_id != survivor.sandbox_id
 
 
 def test_a_slot_frees_when_the_sandbox_that_held_it_ends(provider) -> None:
@@ -467,19 +454,6 @@ def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot
         pool.acquire(3, AttemptTag("r", 1), timeout_sec=10)
     assert pool.active == 1
     pool.release(held)
-
-
-def test_reattach_takes_a_slot_and_a_gone_sandbox_gives_it_back(provider) -> None:
-    pool = _pool(provider, max_parallel_tests=1)
-    first = _acquire(pool)
-    pool.release(first)
-    provider.live[first.sandbox_id] = first.handle
-    again = pool.reattach(first.sandbox_id)
-    assert again.sandbox_id == first.sandbox_id and pool.active == 1
-    pool.release(again)
-    with pytest.raises(SandboxGone):
-        pool.reattach("sbx-unknown")
-    assert pool.active == 0
 
 
 # -- over the local sandbox provider --------------------------------------------------------------------------------

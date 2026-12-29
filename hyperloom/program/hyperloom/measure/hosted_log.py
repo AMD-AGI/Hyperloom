@@ -5,10 +5,10 @@
 
 A line is appended, and flushed to disk, before the backend depends on what it says: ``submitted`` before anything is
 written into the sandbox, ``sent`` once the sheet and the ``READY`` marker are in, ``finished`` once the outcome is
-decided. After a restart the newest line of a request tells whether a sandbox may still be measuring it (``sent``:
-re-attach and wait; ``submitted``: re-attach and send the sheet again, it may never have arrived) or the attempt is over
-(``finished``: the next call is the next attempt). The sheet bytes of every attempt are kept beside the journal so a
-re-attached attempt is verified against exactly the sheet that was sent.
+decided. The newest line of a request tells whether an attempt of it runs (``submitted``, ``sent``: the sandbox the
+line names holds its live files) or is over (``finished``); the next call for the request is its next attempt, and
+closes a line an attempt that never reached its end left. The sheet bytes of every attempt are kept beside the journal
+so an accepted result is verified again against exactly the sheet that was sent.
 
 A failed attempt's ``finished`` line also keeps what was said about the failure, since a runner sandbox's ``/out`` goes
 with the sandbox: the runner's own ``status.json`` (only its ``state``, ``error_class`` and ``message``), or that it was
@@ -100,8 +100,8 @@ _PRIVATE_MODE = 0o600
 class MeasurementJournal:
     """An append-only journal plus the sheets of every attempt, under one directory.
 
-    Below shared storage the journal is ``664`` and the directories ``2775``: a restarted application re-attaches to
-    the sandboxes it lists, and its account may be another one of the group. Anywhere else the journal stays
+    Below shared storage the journal is ``664`` and the directories ``2775``: a process that takes the session up
+    again appends to it, and its account may be another one of the group. Anywhere else the journal stays
     owner-only (``600``): it names sandboxes and keeps runner failures, and no other account needs to read it."""
 
     def __init__(self, directory: Path) -> None:

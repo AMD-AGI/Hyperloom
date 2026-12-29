@@ -63,7 +63,7 @@ class Rig:
         return str(self.backend.journal.latest(request_id).extra["archive"])
 
     def another_backend(self, **overrides: Any) -> HostedMeasurementBackend:
-        """A second backend over the same session directory and provider: what a restarted application looks like."""
+        """A second backend over the same session directory and provider, its configuration changed by ``overrides``."""
         config = HostedConfig(**{**self.config.__dict__, **overrides})
         backend = HostedMeasurementBackend(self.provider, config, sleep=lambda _: None)
         backend.start()
@@ -137,3 +137,24 @@ def rigs(tmp: Path) -> Iterator[Callable[..., Rig]]:
 
 class Crash(BaseException):
     """What a killed application process looks like to the code under test: it unwinds without cleaning up."""
+
+
+def killed_in(rig: Rig, step: str, call: TestCall) -> None:
+    """Run ``call`` on ``rig``'s backend as a process that is killed in the backend's ``step``: it unwinds there,
+    journals no end of the attempt and closes nothing, so the sandbox it made is left running.
+
+    A rig made after it over the same directory is the process that takes the session up: its provider knows none of
+    the sandboxes this one made.
+    """
+    backend = rig.backend
+    backend._pool.release = lambda runner: None  # type: ignore[method-assign]
+
+    def die(*args: object) -> None:
+        raise Crash
+
+    setattr(backend, step, die)
+    try:
+        backend.run_test(call)
+    except Crash:
+        return
+    raise AssertionError(f"the test ended without reaching {step}")

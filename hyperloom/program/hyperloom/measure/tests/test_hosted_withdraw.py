@@ -18,9 +18,9 @@ import pytest
 
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.hosted import HostedMeasurementBackend
-from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
+from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.socket import TestOutcome
-from hyperloom.measure.tests.hosted_fixtures import Crash, Rig, make_call, point_yaml, rigs
+from hyperloom.measure.tests.hosted_fixtures import Rig, killed_in, make_call, point_yaml, rigs
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_a_withdrawn_running_test_closes_its_sandbox_and_frees_its_card(rig, tmp
     assert outcomes[0].returncode == RUN_CANCELLED_RETURNCODE and outcomes[0].failure_class is None
     assert r.provider.pool.free_cards() == (0,), "the card is back in the pool"
     assert _running(r) == 0
-    assert r.backend.journal.latest("req-1").state == STATE_FINISHED, "a restart does not re-attach to it"
+    assert r.backend.journal.latest("req-1").state == STATE_FINISHED, "its line is closed: it no longer runs"
 
 
 def test_a_test_that_starts_after_its_withdrawal_makes_no_sandbox(rig, tmp_path) -> None:
@@ -112,25 +112,27 @@ def test_a_test_waiting_for_a_slot_leaves_the_wait_when_it_is_withdrawn(rig, tmp
     _joined(holder)
 
 
-def test_a_withdrawn_test_that_would_re_attach_closes_the_sandbox_an_earlier_process_left(rig, tmp_path) -> None:
-    r = rig(gpus=1)
+@pytest.mark.parametrize("step", ["_upload_blobs", "_wait"])
+def test_a_test_a_killed_process_left_that_is_withdrawn_starts_no_sandbox_and_its_line_is_closed(
+    rig, tmp_path, step
+) -> None:
+    """A session taken up again after its process was killed withdraws the tests that process left. One whose thread
+    starts after its withdrawal makes no sandbox in the new process, and the line the killed process left is closed: a
+    test that is over is never read as one that still runs."""
+    killed = rig(gpus=1)
     call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
-    dying = r.another_backend()
-    dying._pool.release = lambda runner: None  # a dead process closes nothing
-
-    def die(attempt):
-        raise Crash
-
-    dying._wait = die  # type: ignore[method-assign]
-    with pytest.raises(Crash):
-        dying.run_test(call)
-    assert r.backend.journal.latest("req-1").state == STATE_SENT and r.provider.pool.free_cards() == ()
-    restarted = r.another_backend()
-    restarted.withdraw("req-1")  # the withdrawal reaches the test before it re-attached
-    outcome = restarted.run_test(call)
-    assert outcome.returncode == RUN_CANCELLED_RETURNCODE
-    assert _running(r) == 0 and r.provider.pool.free_cards() == (0,), "the left sandbox is closed, its card is back"
-    assert restarted.journal.latest("req-1").state == STATE_FINISHED, "and a later start does not re-attach to it"
+    killed_in(killed, step, call)
+    assert killed.backend.journal.latest("req-1").state != STATE_FINISHED
+    taken_up = rig(gpus=1)
+    made: list[str] = []
+    real_create = taken_up.provider.create
+    taken_up.provider.create = lambda *a, **k: made.append("sandbox") or real_create(*a, **k)  # type: ignore[method-assign]
+    taken_up.backend.withdraw("req-1")
+    outcome = taken_up.backend.run_test(call)
+    assert outcome.returncode == RUN_CANCELLED_RETURNCODE and outcome.failure_class is None
+    assert made == [] and taken_up.provider.pool.free_cards() == (0,)
+    newest = taken_up.backend.journal.latest("req-1")
+    assert (newest.state, newest.attempt) == (STATE_FINISHED, 1)
 
 
 def test_a_stopped_test_that_finds_its_sandbox_closed_under_it_ends_as_stopped_not_as_a_lost_runner(

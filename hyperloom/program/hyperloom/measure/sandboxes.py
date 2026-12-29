@@ -126,7 +126,7 @@ class AttemptTag:
 
 
 class SandboxPool:
-    """Creates, re-attaches and closes the authoritative sandboxes of one run.
+    """Creates and closes the authoritative sandboxes of one run.
 
     Args:
         provider: The ``sandbox`` socket implementation.
@@ -225,26 +225,6 @@ class SandboxPool:
                 self._give_slot()
             raise PoolClosed("the sandbox pool closed while the sandbox was being created")
         log.info("%s: sandbox %s is running after %.0fs", wait.label, sandbox.sandbox_id, wait.elapsed())
-        return self._adopt(sandbox)
-
-    def reattach(
-        self, sandbox_id: str, *, stop: threading.Event | None = None, timeout_sec: float | None = None
-    ) -> RunnerSandbox:
-        """Connect to a sandbox an earlier process created; it takes a slot like any other test.
-
-        ``timeout_sec`` bounds the wait for the slot (``None``: no bound); the wait logs as :meth:`acquire`'s does.
-
-        Raises:
-            SandboxGone: The sandbox no longer exists (the slot is given back).
-            AcquireTimedOut: No slot came free within ``timeout_sec``.
-        """
-        budget = float("inf") if timeout_sec is None else max(0.0, float(timeout_sec))
-        self._take_slot(stop, reattaching=sandbox_id, wait=_Wait(f"sandbox {sandbox_id} (re-attaching)", budget))
-        try:
-            sandbox = self._provider.connect(sandbox_id, role=MEASUREMENT_ROLE)
-        except BaseException:
-            self._give_slot()
-            raise
         return self._adopt(sandbox)
 
     def release(self, runner: RunnerSandbox) -> None:
@@ -388,11 +368,10 @@ class SandboxPool:
                     return
                 self._cond.wait(min(left, _SLOT_POLL_SEC))
 
-    def _take_slot(self, stop: threading.Event | None, *, wait: _Wait, reattaching: str | None = None) -> None:
+    def _take_slot(self, stop: threading.Event | None, *, wait: _Wait) -> None:
         """Wait until fewer than ``max_parallel_tests`` sandboxes are running, then take one of the slots.
 
-        Sandboxes this pool does not hold count too (a measurement a previous process of the run left behind keeps
-        its cards busy until it is re-attached or ends); ``reattaching`` is the one sandbox that is about to be held.
+        Sandboxes of the run that this pool does not hold count too: one keeps its cards busy until it ends.
         The wait logs when it begins and while it lasts, and ends with :class:`AcquireTimedOut` once ``wait`` runs out.
         """
         waiting: _Ticker | None = None
@@ -400,7 +379,7 @@ class SandboxPool:
             with self._cond:
                 if self._closed or (stop is not None and stop.is_set()):
                     raise PoolClosed("the sandbox pool is closed or the run is stopping")
-            others = self._untracked(reattaching)
+            others = self._untracked()
             with self._cond:
                 if self._claims + others < self._max:
                     self._claims += 1
@@ -416,16 +395,15 @@ class SandboxPool:
                     raise AcquireTimedOut(wait.gave_up("a sandbox slot", held))
                 self._cond.wait(min(_SLOT_POLL_SEC, max(wait.left(), 0.0)))
 
-    def _untracked(self, reattaching: str | None) -> int:
+    def _untracked(self) -> int:
         """How many running ``measurement`` sandboxes of this run this pool does not hold."""
         running = {info.sandbox_id for info in self._provider.find(self._scope(), role=MEASUREMENT_ROLE)}
         with self._cond:
             running.difference_update(self._held)
-        running.discard(reattaching or "")
         return len(running)
 
     def _give_slot(self) -> None:
-        """Give back the slot of a create or re-attach whose sandbox the pool will not hold."""
+        """Give back the slot of a create whose sandbox the pool will not hold."""
         with self._cond:
             self._claims = max(0, self._claims - 1)
             self._cond.notify_all()

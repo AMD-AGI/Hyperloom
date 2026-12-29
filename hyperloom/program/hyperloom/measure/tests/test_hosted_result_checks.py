@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where a hosted result is refused rather than accepted: an unreadable signed manifest, a re-attach whose saved sheet
-is unusable or whose earlier landing left other bytes, and verifying an accepted result again from the journal."""
+"""Where a hosted result is refused rather than accepted: an unreadable signed manifest, an output directory that
+already holds a listed file, and verifying an accepted result again from the journal."""
 
 from __future__ import annotations
 
@@ -14,32 +14,17 @@ import pytest
 from hyperloom.measure import signing
 from hyperloom.measure.bundle import RecordedBundle, RejectReason, ResultRejected
 from hyperloom.measure.hosted import HostedMeasurementBackend
-from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
 from hyperloom.measure.manifest import encode_manifest
-from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, HOSTED_SPEC_REJECTED_RC
+from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.bundle_factory import DEFAULT_FILES, manifest_document, spec_document
 from hyperloom.measure.tests.fake_runner import REPORT_PATH
-from hyperloom.measure.tests.hosted_fixtures import Crash, Rig, make_call, make_rig, point_yaml, rigs
+from hyperloom.measure.tests.hosted_fixtures import Rig, make_call, make_rig, point_yaml, rigs
 
 
 @pytest.fixture
 def rig(tmp_path: Path):
     yield from rigs(tmp_path)
-
-
-def _crashed(rig_: Rig, call, **dying) -> None:
-    """Run ``call`` on a second backend that dies where ``dying`` says, leaving its sandbox up, as a killed process."""
-    backend = rig_.another_backend()
-    backend._pool.release = lambda runner: None  # a dead process closes nothing
-
-    def die(*args):
-        raise Crash
-
-    for name in dying:
-        setattr(backend, name, die)
-    with pytest.raises(Crash):
-        backend.run_test(call)
 
 
 def _accepted(rig_: Rig, tmp: Path):
@@ -81,39 +66,23 @@ def test_a_manifest_that_cannot_be_read_is_a_refused_result_not_a_read_failure_t
     assert raised.value.reason is reject
 
 
-# -- a re-attached attempt -----------------------------------------------------------------------------------------
+# -- the landing ---------------------------------------------------------------------------------------------------
 
 
-def test_a_restart_whose_saved_sheet_is_unusable_refuses_the_attempt_and_journals_its_end(rig, tmp_path) -> None:
-    """Without the ``finished`` line the attempt stays ``sent`` and every later start re-attaches to it again."""
+def test_a_landing_never_replaces_a_file_already_in_the_output_directory(rig, tmp_path) -> None:
+    """An attempt lands in a directory of its own. A listed name that is taken there is not replaced: the attempt ends
+    as a read failure, which is retried, and nothing is accepted."""
     r = rig()
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
-    _crashed(r, call, _wait=True)
-    assert r.backend.journal.latest("req-1").state == STATE_SENT
-    r.backend.journal.save_spec("req-1", 1, b"{ not a sheet")
-    outcome = r.another_backend().run_test(call)
-    assert outcome.returncode == HOSTED_SPEC_REJECTED_RC and outcome.failure_reason == "resume_failed"
-    assert "the journalled sheet is unusable" in outcome.stderr, outcome.stderr
-    record = r.backend.journal.latest("req-1")
-    assert (record.state, record.attempt) == (STATE_FINISHED, 1)
-    assert record.extra["verdict"] == "resume_failed" and "verified" not in record.extra
-    assert not (call.output_dir / REPORT_PATH).exists()
-
-
-def test_a_resumed_landing_over_other_bytes_is_not_accepted(rig, tmp_path) -> None:
-    """Files already in place count as an earlier landing of this result only when every one matches its hash."""
-    r = rig()
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.05))
-    _crashed(r, call, _decided=True)
-    landed = call.output_dir / "server.log"
-    assert landed.exists(), "the files landed before the crash"
-    other = b"x" * len(landed.read_bytes())  # same size, other bytes
-    landed.write_bytes(other)
-    outcome = r.another_backend().run_test(call)
+    call = make_call(tmp_path)
+    taken = call.output_dir / "server.log"
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"left from before\n")
+    outcome = r.backend.run_test(call)
     assert outcome.returncode == HOSTED_INFRA_FAILURE_RC and outcome.failure_reason == "result_read_failed"
     record = r.backend.journal.latest("req-1")
     assert record.extra["verdict"] == "result_read_failed" and "verified" not in record.extra
-    assert landed.read_bytes() == other, "the bytes already there were not replaced"
+    assert taken.read_bytes() == b"left from before\n"
+    assert not (call.output_dir / REPORT_PATH).exists(), "none of the result's files landed"
 
 
 # -- verifying an accepted result again ----------------------------------------------------------------------------
