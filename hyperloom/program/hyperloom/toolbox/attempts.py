@@ -60,6 +60,7 @@ from hyperloom.measure.failures import (
     PROFILER_HUNG,
     PROFILER_SNAPSHOT_FAILED,
     PROFILE_REFUSED,
+    PROFILE_TRACE_CUT,
     RESULT_DOWNLOAD_INCOMPLETE,
     RUNNER_LOST,
     RUNNER_START_FAILED,
@@ -113,6 +114,7 @@ UNRETRIED_INFRA_REASONS: frozenset[str] = frozenset(
         PROFILE_REFUSED,
         FRAMEWORK_VERSION_MISMATCH,
         OUTPUT_TOO_LARGE,
+        PROFILE_TRACE_CUT,
     }
 )
 #: Infrastructure failures a fresh sandbox likely repeats but may not, retried once only and not held against the node:

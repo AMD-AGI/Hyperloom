@@ -50,17 +50,16 @@ def test_wrap_server_argv_wraps_llamacpp_and_refuses_missing_binary(
     argv = ("llama-server", "-m", "/models/qwen.gguf", "--port", "8080")
 
     wrapped = wrap_server_argv(argv, Framework.LLAMACPP, layout, rocprof_bin="/opt/rocm/bin/rocprofv3")
-    assert wrapped[:7] == (
+    assert wrapped[:6] == (
         "/opt/rocm/bin/rocprofv3",
         "--kernel-trace",
         "--output-format",
         "csv",
-        "json",
         "--output-directory",
         str(layout.profile_rocprof_trace),
     )
-    assert wrapped[7] == "--"
-    assert wrapped[8:] == argv
+    assert wrapped[6] == "--"
+    assert wrapped[7:] == argv
 
     # Non-wrapper frameworks are returned unchanged.
     assert wrap_server_argv(argv, Framework.VLLM, layout, rocprof_bin="/opt/rocm/bin/rocprofv3") == argv
@@ -202,3 +201,52 @@ def test_fixed_window_skips_http_requests_for_wrapper_profiler(tmp_path: Path, m
     written = json.loads(RunLayout(tmp_path).profile_capture.read_text(encoding="utf-8"))
     assert written["window_open_unix"] == capture.window_open_unix
     assert written["window_open_boottime_ns"] == capture.window_open_boottime_ns
+
+
+def test_server_release_drains_single_sigterm_longer_than_five_seconds(tmp_path: Path) -> None:
+    """A rocprofv3-wrapped server flushing for >5 s after SIGTERM must finish cleanly on one SIGTERM."""
+    import sys
+
+    from inference_suite.contracts.config import Deadlines, LifecycleMode
+    from inference_suite.runtime.process import spawn
+    from inference_suite.runtime.server import ServerLaunch, ServerLifecycle
+
+    marker = tmp_path / "flushed.txt"
+    ready = tmp_path / "ready.txt"
+    script = (
+        "import pathlib, signal, sys, time\n"
+        f"ready = pathlib.Path({str(ready)!r})\n"
+        f"marker = pathlib.Path({str(marker)!r})\n"
+        "terms = 0\n"
+        "def on_term(_sig, _frame):\n"
+        "    global terms\n"
+        "    terms += 1\n"
+        "    if terms > 1:\n"
+        "        sys.exit(99)\n"
+        "signal.signal(signal.SIGTERM, on_term)\n"
+        "ready.write_text('ready', encoding='utf-8')\n"
+        "while terms == 0:\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(5.5)\n"
+        "marker.write_text(f'terms={terms}', encoding='utf-8')\n"
+        "sys.exit(0)\n"
+    )
+    cfg = SimpleNamespace(
+        paths=SimpleNamespace(run_dir=str(tmp_path)),
+        lifecycle=SimpleNamespace(mode=LifecycleMode.OWN, pid_dir=None),
+        server=SimpleNamespace(host="127.0.0.1", port=18080, served_model_name="m", model_path="/m"),
+        deadlines=Deadlines(boot_sec=60.0, round_sec=60.0, eval_sec=60.0, silence_sec=60.0),
+    )
+    launch = ServerLaunch((sys.executable, "-c", script), {}, Framework.LLAMACPP.name, "digest")
+    lifecycle = ServerLifecycle(cfg, launch, PhaseClock(()), lambda: False)
+    lifecycle._spawned = spawn(launch.argv, {}, tmp_path / "server.log")
+
+    deadline = __import__("time").monotonic() + 5.0
+    while not ready.exists() and __import__("time").monotonic() < deadline:
+        __import__("time").sleep(0.05)
+    assert ready.exists()
+
+    released = lifecycle.release(drain_timeout_sec=15.0)
+    assert released.teardown is None
+    assert released.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "terms=1"

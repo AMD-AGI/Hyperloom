@@ -94,6 +94,7 @@ from inference_suite.profile.agentx_window import AgentxWindow
 from inference_suite.profile.fixed_window import FixedWindow
 from inference_suite.profile.inject import (
     WindowCapture,
+    PROFILE_STOP_TIMEOUT_SEC,
     admin_key,
     is_wrapper_profiler,
     make_trace_dirs,
@@ -560,7 +561,12 @@ class _Round:
         finally:
             # The AgentX dataset cache is gigabytes, and the run_dir is signed whole against a size cap.
             shutil.rmtree(self.layout.aiperf_dataset_cache, ignore_errors=True)
-            released = lifecycle.release()
+            drain_sec = (
+                PROFILE_STOP_TIMEOUT_SEC
+                if self.capture is not None and is_wrapper_profiler(Framework(launch.framework.name))
+                else 0.0
+            )
+            released = lifecycle.release(drain_timeout_sec=drain_sec)
             server = self.config.server
             reused = self.config.lifecycle.mode.finds_server
             self.server = ServerFacts(server.host, server.port, server.served_model_name, reused, released.log_range)

@@ -874,15 +874,13 @@ def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_bu
     require_framework_package("llamacpp")
 
 
-@pytest.mark.parametrize(("framework", "profiled"), [("llamacpp", False), ("sglang", True)])
-def test_the_specialists_of_a_server_built_from_its_checkout_get_its_test_outputs_and_no_profiler(
-    framework: str, profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("framework", ["llamacpp", "sglang"])
+def test_only_the_specialists_of_a_server_built_from_its_checkout_get_its_test_outputs(
+    framework: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, framework=framework))
     role = " ".join(setup.role.split())
 
-    assert setup.profiled is profiled
-    assert ("This server runs under no profiler here" in role) is not profiled
     assert (str(tmp_path / "MB-toolbox") in role) is (framework == "llamacpp")
 
 

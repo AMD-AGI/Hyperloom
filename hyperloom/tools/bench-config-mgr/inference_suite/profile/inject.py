@@ -49,7 +49,8 @@ from inference_suite.runtime.watch import Stop
 START_PROFILE_PATH = "/start_profile"
 STOP_PROFILE_PATH = "/stop_profile"
 #: ``/stop_profile`` answers once the trace is written, and a large capture serializes for minutes.
-_CONTROL_TIMEOUT_SEC = 600.0
+PROFILE_STOP_TIMEOUT_SEC = 600.0
+_CONTROL_TIMEOUT_SEC = PROFILE_STOP_TIMEOUT_SEC
 #: A loopback request routed through the host's proxy would never reach the server.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 #: What a request the server refused or never answered raises.
@@ -129,7 +130,6 @@ def wrap_server_argv(
         "--kernel-trace",
         "--output-format",
         "csv",
-        "json",
         "--output-directory",
         str(trace_dir),
         "--",
