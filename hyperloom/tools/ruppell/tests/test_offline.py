@@ -561,5 +561,32 @@ def main():
         print("offline tests: OK")
 
 
+def kernels_beside_their_step():
+    """Two kernels a step holds although their times on the GPU do not say so: one on a queue that a start-up step's
+    markers ran on, after its step's end, and a step's first, whose start is written before the begin marker's."""
+    import numpy as np
+    from ruppell.engine import DISPATCH_DT, analyze_run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = os.path.join(tmp, "run", "host-1")
+        make(proc, rank=0, engine=True, side_late=True)
+        path = os.path.join(proc, "dispatch.bin")
+        d = np.fromfile(path, DISPATCH_DT)
+        first = np.nonzero(d["kernel_id"] == 1)[0]
+        d["start"][first[2]] = d["start"][first[2] - 1] - 430
+        start_up = d[:2].copy()  # its two markers, on the late side kernels' queue
+        start_up["kernel_id"], start_up["queue_id"], start_up["dispatch_id"] = 6, 2, 0
+        start_up["ext"] = [MARK | (1 << 42) | 1, MARK | (1 << 42) | 2]
+        start_up["start"], start_up["end"] = [2000, 3000], [2100, 3100]
+        np.concatenate([start_up, d]).tofile(path)
+        with open(os.path.join(proc, "steps.tsv"), "a") as f:
+            f.write(f'{1 << 40}\t1900\t{{"_cpu": 1}}\n{1 << 40}\t2900\t{{"_cpu": 2}}\n')
+        a = analyze_run(os.path.join(tmp, "run"))["analyses"][0]
+    assert a.report["steps"]["every_kernel_after_first_engine_step_in_one_step"], a.report["steps"]
+    kernel = a.proc.d["kernel_id"]
+    assert a.step[kernel == 1].tolist() == a.step[kernel == 5].tolist() == [0, 1, 2, 3, 4], a.step
+
+
 if __name__ == "__main__":
     main()
+    kernels_beside_their_step()
