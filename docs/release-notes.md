@@ -159,6 +159,13 @@ it.
 
 ### Changed
 
+- **The validated SGLang stack is 1.0.1.** The recommended images are `lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x` and
+  `-mi35x` (docs and the installer hint; these tags carry no date), and a bare-metal install defaults to `SGLANG_REF`
+  at the `v1.0.1` release commit with `SGLANG_PRETEND_VERSION=1.0.1`. Upgrade note: move from
+  `v1.0.0-rocm10-*-20261206` to `v1.0.1-rocm10-*`. 1.0.1 removed no SGLang server argument; it deprecates
+  `--max-loaded-loras`, `--max-loras-per-batch`, `--lora-eviction-policy` and `--kda-dwdp-size` for
+  `--max-host-loras`, `--max-device-loras`, `--device-lora-eviction-policy` and `--dense-dwdp-size`.
+
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
   unchanged. `hyperloom run` no longer rewrites the command line it hands over: the session command's own default is
