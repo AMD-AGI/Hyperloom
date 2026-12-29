@@ -9,7 +9,6 @@ import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from hyperloom_common.proctree import STOP_GATE_POLL_SECONDS, TERM_GRACE_SEC
 
@@ -147,12 +146,6 @@ def resolve_boot_budget_sec() -> float | None:
     return value
 
 
-def sync_agentx_phase_wait(envs: dict[str, Any], timeout_sec: float) -> None:
-    """Move an exported ``AGENTX_PHASE_WAIT_TIMEOUT_S`` to the cap; the client accepts only an unsigned integer."""
-    if "AGENTX_PHASE_WAIT_TIMEOUT_S" in envs:
-        envs["AGENTX_PHASE_WAIT_TIMEOUT_S"] = str(math.ceil(timeout_sec))
-
-
 class AgentxCheckpointMissed(Exception):
     """The round's checkpoint median trailed its reference by more than the allowed drop."""
 
@@ -165,5 +158,4 @@ __all__ = [
     "composed_benchmark_timeout_sec",
     "default_benchmark_timeout_sec",
     "resolve_benchmark_timeouts",
-    "sync_agentx_phase_wait",
 ]

@@ -36,7 +36,6 @@ from inference_suite.contracts import FailedStep
 from ..workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
 from ..failed_step import failed_step_error_class
 from ..round_stops import AGENTX_EARLY_STOP_RETURNCODE, STOPPED_BY_FAILED_STEP
-from ..subprocess_kill import sync_agentx_phase_wait
 from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, point_server
 from ..suite.rounds import run_suite_round
 
@@ -89,7 +88,6 @@ def sync_benchmark_timeout(config_path: Path, timeout_sec: float) -> None:
         bench["server_lifecycle"]["server_ready_timeout_s"] = timeout_sec
     envs = bench.setdefault("envs", {})
     envs["PYTHONUNBUFFERED"] = "1"
-    sync_agentx_phase_wait(envs, timeout_sec)
     config_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
 
@@ -195,45 +193,17 @@ class VariantResult:
 
     name: str
     status: str
-    valid_measurement: bool | None = None
-    diagnostic_only: bool | None = None
-    workload_identity: str | None = None
     output_throughput: float | None = None
-    request_throughput: float | None = None
-    total_token_throughput: float | None = None
-    completed_requests: int | None = None
-    duration_seconds: float | None = None
-    ttft_mean_ms: float | None = None
-    e2el_mean_ms: float | None = None
-    gpu_power_avg_w: float | None = None
-    gpu_power_by_gpu_w: dict[str, float] | None = None
-    tpot_mean_ms: float | None = None
-    input_throughput: float | None = None
-    tpot_p90_ms: float | None = None
-    intvty_p90: float | None = None
-    intvty_p50: float | None = None
-    intvty_p50_checkpoint: float | None = None
-    request_error_rate: float | None = None
     workspace: str | None = None
-    report_path: str | None = None
-    raw_result_path: str | None = None
-    reported_success: bool | None = None
     returncode: int | None = None
     nonfatal_warnings: list[str] = field(default_factory=list)
     error: str | None = None
     # Short failure-classification tag; empty for successes.
     error_class: str = ""
     note: str = ""
-    # Wall-clock seconds the round consumed.
-    runtime_sec: float | None = None
     server_log_path: str | None = None
     launch_evidence: dict[str, Any] = field(default_factory=dict)
     launch_evidence_path: str | None = None
-    # Hard cap this run was held to, published by whoever granted it; None when no run was granted one.
-    # Readers report this number rather than deriving their own, which would describe a different run.
-    granted_cap_sec: float | None = None
-    # Last, so callers that pass the earlier fields by position keep their bindings.
-    tpot_p50_ms: float | None = None
 
 
 class RoundError(NamedTuple):

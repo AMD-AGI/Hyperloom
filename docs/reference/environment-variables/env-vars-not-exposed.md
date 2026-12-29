@@ -18,7 +18,7 @@ agents and tools), which reads them back. Do not set them by hand:
 `HYPERLOOM_SETUP_ENV_AUTHORITATIVE`, `HYPERLOOM_CLIENT_TOKENIZER_MODE`,
 `HYPERLOOM_REAP_MARK`, `HYPERLOOM_SPECIALIST_MCP_TOKEN`, `HYPERLOOM_AGENT_PROCESS`, `HYPERLOOM_USER_TREE`,
 `HYPERLOOM_ROCR_AUTOFILL`, `HYPERLOOM_RUN_PHASE`, `HYPERLOOM_VLLM_IMAGE_SOURCE` (set by `install.sh`), `DSH_HOME`,
-`DSH_SYSTEM_PROMPT`, `AGENTX_PHASE_WAIT_TIMEOUT_S` (held to the benchmark cap).
+`DSH_SYSTEM_PROMPT`.
 
 Three of them carry state a session or its measurement backend owns:
 

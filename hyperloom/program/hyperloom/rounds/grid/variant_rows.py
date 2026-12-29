@@ -12,8 +12,6 @@ from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
 from hyperloom_common.secret_values import redact_secret_values
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, TPOT_P50_MS, constraint_fields
-from inference_suite.contracts import RunLayout
 
 from ..benchmark_result import served_complete_protocol
 from .grid_base import GridVariant, SuiteRoundExit, VariantResult
@@ -30,16 +28,10 @@ class _VariantAborted(Exception):
 
 
 class _VariantSlot(NamedTuple):
-    """The variant, the directory its rounds write to, and the time they are granted.
-
-    The cap is ``None`` until the variant's config has been composed, because until then nobody
-    has seen the env the rounds will run under: a slot still holding ``None`` names a
-    variant whose rounds never started, and was granted nothing.
-    """
+    """The variant and the directory its rounds write to."""
 
     variant: GridVariant
     path: Path
-    benchmark_timeout_sec: float | None = None
 
 
 class _VariantFailure(NamedTuple):
@@ -115,7 +107,6 @@ def _abort_variant(at: _VariantSlot, failure: _VariantFailure, **fields: Any) ->
             status="failed",
             error=failure.recorded if failure.error is None else failure.error,
             error_class=failure.error_class,
-            granted_cap_sec=at.benchmark_timeout_sec,
             **fields,
         )
     )
@@ -173,9 +164,6 @@ def _kept_nonzero_exit(at: _VariantSlot, outcome: _VariantOutcome) -> str | None
             at,
             _VariantFailure("round_nonzero_after_valid_measurement", nonzero_error),
             workspace=str(workspace),
-            report_path=str(RunLayout(workspace).report),
-            raw_result_path=measurement.get("raw_result_path"),
-            reported_success=measurement.get("reported_success"),
             returncode=returncode,
             nonfatal_warnings=outcome.warnings,
             server_log_path=None,
@@ -204,30 +192,11 @@ def _measured_row(at: _VariantSlot, outcome: _VariantOutcome) -> VariantResult:
         name=at.variant.name,
         status="succeeded",
         output_throughput=measurement.get("output_throughput"),
-        request_throughput=measurement.get("request_throughput"),
-        total_token_throughput=measurement.get("total_token_throughput"),
-        completed_requests=measurement.get("completed_requests"),
-        duration_seconds=measurement.get("duration_seconds"),
-        ttft_mean_ms=measurement.get("ttft_mean_ms"),
-        **constraint_fields(measurement),
-        tpot_mean_ms=measurement.get("tpot_mean_ms"),
-        input_throughput=measurement.get("input_throughput"),
-        tpot_p50_ms=measurement.get(TPOT_P50_MS),
-        tpot_p90_ms=measurement.get("tpot_p90_ms"),
-        intvty_p90=measurement.get("e2e_norm_intvty_p90"),
-        intvty_p50=measurement.get("e2e_norm_intvty_p50"),
-        intvty_p50_checkpoint=measurement.get(GRADED_INTVTY_P50_CHECKPOINT),
-        request_error_rate=measurement.get("request_error_rate"),
         workspace=str(workspace),
-        report_path=str(RunLayout(workspace).report),
-        raw_result_path=measurement.get("raw_result_path"),
-        reported_success=measurement.get("reported_success"),
         returncode=outcome.measured.round.proc.returncode,
         nonfatal_warnings=outcome.warnings,
         error=nonzero_kept_error,
         server_log_path=None,
-        runtime_sec=round(max(0.0, time.time() - outcome.measured.round.started_unix), 2),
-        granted_cap_sec=at.benchmark_timeout_sec,
     )
     log.info("grid_runner: variant %s tput=%.1f tok/s", at.variant.name, row.output_throughput or 0.0)
     return row

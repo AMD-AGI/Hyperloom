@@ -5,54 +5,30 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.common.perf_metric import TPOT_P50_MS
-from hyperloom.rounds.grid.grid_base import GridVariant
-from hyperloom.rounds.grid.variant_rows import _measured_row, _VariantOutcome, _VariantSlot
-
-# The session's anchor: a full round's measurement, as baseline promotion and current_best hold it.
-_ANCHOR = {
-    "output_throughput": 183.44,
-    "input_throughput": 25801.36,
-    "total_throughput": 25984.80,
-    "e2e_norm_intvty_p90": 22.56,
-    "e2e_norm_intvty_p50": 56.55,
-    "duration_seconds": 924.98,
-    "request_error_rate": 0.0,
-    TPOT_P50_MS: 20.0,
-}
+from hyperloom.common.perf_metric import TPOT_P50_MS, decode_speed_of
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
+from hyperloom.rounds.tests.test_round_measurement import _agentx, _agentx_result
+from inference_suite.contracts import RunLayout
+from inference_suite.contracts.report import AGENTX_LATENCY_KEYS
 
 
-def _round_measurement(*, intvty_p50: float, tpot_p50_ms: float) -> dict:
-    # What the grid runner reads off the round's report (``round_measurement``), TPOT percentiles included.
-    return {
-        "output_throughput": _ANCHOR["output_throughput"],
-        "input_throughput": _ANCHOR["input_throughput"],
-        "total_token_throughput": _ANCHOR["total_throughput"],
-        "completed_requests": 400,
-        "requested_requests": 400,
-        "duration_seconds": _ANCHOR["duration_seconds"],
-        "e2e_norm_intvty_p90": _ANCHOR["e2e_norm_intvty_p90"],
-        "e2e_norm_intvty_p50": intvty_p50,
-        "tpot_mean_ms": tpot_p50_ms,
-        "tpot_p50_ms": tpot_p50_ms,
-        "tpot_p90_ms": tpot_p50_ms * 1.5,
-        "request_error_rate": 0.0,
-    }
+def _round_measurement(tmp_path: Path, *, tpot_p50_sec: float) -> dict:
+    """What a grader reads off the run_dir of an AgentX round whose report states a median TPOT of ``tpot_p50_sec``."""
+    latency = {**dict.fromkeys(AGENTX_LATENCY_KEYS), "tpot_p50": tpot_p50_sec}
+    layout = RunLayout(tmp_path / "run")
+    layout.report.parent.mkdir(parents=True, exist_ok=True)
+    report = _agentx(_agentx_result(latency_seconds=latency))
+    layout.report.write_text(json.dumps(report.to_document()), encoding="utf-8")
+    return extract_benchmark_measurement(layout.root)
 
 
-def _grid_row(tmp_path: Path, measurement: dict):
-    variant = GridVariant(name="v1")
-    proc = SimpleNamespace(run_dir=tmp_path / "run", returncode=0, detail="")
-    measured = SimpleNamespace(round=SimpleNamespace(proc=proc, started_unix=0.0))
-    return variant, _measured_row(_VariantSlot(variant, tmp_path), _VariantOutcome(measured, measurement, []))
+def test_the_rounds_measurement_carries_the_round_s_p50_tpot(tmp_path):
+    measurement = _round_measurement(tmp_path, tpot_p50_sec=0.021)
 
-
-def test_the_grid_row_carries_the_round_s_p50_tpot(tmp_path):
-    _, row = _grid_row(tmp_path, _round_measurement(intvty_p50=60.0, tpot_p50_ms=21.0))
-
-    assert row.tpot_p50_ms == pytest.approx(21.0)
+    assert measurement[TPOT_P50_MS] == pytest.approx(21.0)
+    assert decode_speed_of(measurement) == pytest.approx(1000.0 / 21.0)
