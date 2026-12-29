@@ -70,7 +70,7 @@ ruppell records where the answers are:
 | Kernel | How it is attributed |
 | --- | --- |
 | Launched eagerly | The scope active on the launching thread is pushed as the external correlation id, which the collector stamps on the dispatch. |
-| Replayed from a graph | Capture runs the program's Python, so every launch made while capturing is recorded with its scope. A replay's dispatches are joined to those launches by position. The positions follow the order the runtime enqueues the graph in: the capture's on one stream, and depth-first across streams (a whole branch before the next), rebuilt from the streams and events recorded during capture. Each replayed kernel is checked against its captured launch by name, and a graph whose replays fit no order is refused, with the reason. |
+| Replayed from a graph | Capture runs the program's Python, so every launch made while capturing is recorded with its scope. A replay's dispatches are joined to those launches by position. The positions follow the order the runtime enqueues the graph in: the capture's on one stream, and across streams depth-first (a whole branch before the next) or, under HIP's classic executor, level by level, rebuilt from the streams and events recorded during capture. Each replayed kernel is checked against its captured launch by name, and a graph whose replays fit no order is refused, with the reason. |
 | Any | A step is the GPU time between two marker kernels (`step_begin`, `step_end`) on the program's stream. Kernels are assigned by GPU timestamps, so a CPU running ahead does not matter. |
 
 ### Three layers

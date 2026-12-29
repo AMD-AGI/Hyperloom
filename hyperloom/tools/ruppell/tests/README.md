@@ -28,7 +28,7 @@ that build or run torch code (`test_cpu_op_args_offline.py`, `test_hooks_compile
 | File | What |
 | --- | --- |
 | `test_offline.py` | analysis and Chrome export on synthetic records: graph join, refusal on a changed replay sequence, steps, overlap lanes, flow structure |
-| `test_multistream_offline.py` | graphs captured across streams, joined in the runtime's depth-first order |
+| `test_multistream_offline.py` | graphs captured across streams, joined in the runtime's order: depth-first, or level by level |
 | `test_copies_offline.py`, `test_ranges_offline.py`, `test_collectives_offline.py`, `test_nccl_plugin_offline.py`, `test_rccl_channel_events_offline.py` | memory copies, ROCTX ranges, collective calls, the NCCL/RCCL profiler plugin, and `ruppell run`'s choice of RCCL channel events |
 | `test_db_offline.py` | the run database: every source's table through it equals its reader's; one worker against one per process; rebuild rules and the lock; the SQL views and the `db`/`sql` CLI; the rules; the witness in SQL against the Python witness, field for field |
 | `test_birdeye_offline.py` | birdeye, ruppell's basic built-in report |

@@ -8,7 +8,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
 - **Scope attribution.** Every kernel, eager or replayed from a graph, gets the scope that launched
   it: module path, op, shape.
 - **Graph replays joined to their capture.**
-  - **By position,** multi-stream graphs included (the runtime's depth-first order).
+  - **By position,** multi-stream graphs included (the runtime's depth-first order, or the classic executor's, level by level).
   - **Checked:** each replayed kernel is matched to its captured launch by name. A replay that fits no
     order is refused, with the reason.
 - **Steps on the GPU timeline.** A marker kernel marks each step boundary, and kernels are assigned

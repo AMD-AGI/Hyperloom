@@ -65,6 +65,14 @@ def _depth_first(parents: List[set]) -> List[int]:
     return out + [j for j in range(n) if not done[j]]
 
 
+def _by_level(parents: List[set]) -> List[int]:
+    """The order of HIP's classic executor (DEBUG_HIP_GRAPH_CLASSIC_PATH=1, ROCm 10.1): all branches, level by level."""
+    level: List[int] = []
+    for ps in parents:
+        level.append(1 + max((level[p] for p in ps), default=0))
+    return sorted(range(len(level)), key=level.__getitem__)
+
+
 @dataclasses.dataclass
 class _Replays:
     """A process's replayed dispatches, in the order of (correlation id, dispatch id) and grouped by replay:
@@ -475,7 +483,7 @@ class GraphJoin:
     def _capture_orders(self, cap):
         """The orders to join a capture's operations in, and the number of streams it used (None:
         not recorded). On one stream, or in older records without streams, the capture's order.
-        Across streams, depth-first first (_depth_first), then the capture's. The graph is rebuilt
+        Across streams, depth-first first (_depth_first), then the capture's, then _by_level. The graph is rebuilt
         from each operation's stream and the events that link streams: operations on a stream are
         a chain, and a stream that waits on an event recorded on a captured stream joins the
         capture after the event's operations. An operation on a stream that never joined the
@@ -508,6 +516,7 @@ class GraphJoin:
             dfs = [captured[j] for j in _depth_first(parents)]
             if dfs != captured:
                 orders.insert(0, ("depth-first", dfs))
+            orders.append(("by level", [captured[j] for j in _by_level(parents)]))
         if len(keep) < len(ops):
             # Launches on a stream the rebuilt graph never linked: a stream outside the capture, or a link
             # this tool did not see. Every launch in the capture's order comes first, as in older records.
