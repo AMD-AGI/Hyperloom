@@ -155,7 +155,8 @@ def _patch_head(url: str) -> str | None:
 
 #: How long one git command may take to read a release's tag from its repository.
 TAG_TIMEOUT_S = 30.0
-#: How often a release's tag is read from its repository before a failure to read it stands, and the wait in between.
+#: How often a release's tag is read from its repository before a failure to read it stands, and the wait in between;
+#: a read that ran out of :data:`TAG_TIMEOUT_S` stands at once.
 TAG_ATTEMPTS = 3
 TAG_PAUSE_S = 2.0
 #: What git says of a repository that asks who is reading, as GitHub does of one that does not exist or is not public.
@@ -175,6 +176,10 @@ class _NoUpstream(Exception):
     """Why a release names no upstream commit, as its install, its repository and this host settle it."""
 
 
+class _Unanswered(_NoUpstream):
+    """A git command that read a release's tag ran out of its time."""
+
+
 #: Each release by its package's path and version.
 _RELEASES: dict[tuple[Path, str], _Release] = {}
 _RELEASE_LOCK = threading.Lock()
@@ -183,8 +188,10 @@ _RELEASE_LOCK = threading.Lock()
 def _release(package: PackageBase) -> _Release:
     """What is settled of the install ``package``, whose version names no commit (``0.35.0+rocm101``): the upstream
     of the checkout it is installed in place from (:func:`_in_place_upstream`), else the one the tag of its version
-    names (:func:`_tagged_upstream`), else why it has none, which is logged. Settled once for the process and under a
-    lock, so a session's specialists ask the repository once between them, whatever it answered."""
+    names (:func:`_tagged_upstream`), else why it has none, which is logged. An install that cannot be read has none
+    either, and the error is the reason: a file of it or its checkout's git that fails or runs out of its time, a
+    listing of the checkout that is no text. Settled once for the process and under a lock, so a session's specialists
+    ask the repository once between them, whatever it answered."""
     key = (package.path, package.dist_version or "")
     with _RELEASE_LOCK:
         if key not in _RELEASES:
@@ -193,6 +200,10 @@ def _release(package: PackageBase) -> _Release:
                 found = _Release(_in_place_upstream(layout, package) or _tagged_upstream(layout, package))
             except _NoUpstream as none:
                 found = _Release(None, f"its version names none, and {none}")
+            except (OSError, UnicodeDecodeError, subprocess.SubprocessError) as error:
+                unread = f"{type(error).__name__}: {error}"
+                found = _Release(None, f"its version names none, and its install cannot be read ({unread})")
+            if found.upstream is None:
                 logger.warning("%s names no upstream commit: %s", package.path, found.why)
             _RELEASES[key] = found
         return _RELEASES[key]
@@ -344,14 +355,19 @@ def _tag_tree(repo: str, tag: str) -> tuple[str, dict[str, str]] | None:
     """The commit the tag ``tag`` of the repository ``repo`` names and the blob of every regular file its tree holds,
     by path; ``None`` when ``repo`` has no such tag (:func:`_read_tag`). A read that fails is made again from its
     start after :data:`TAG_PAUSE_S`, :data:`TAG_ATTEMPTS` reads in all: what git says does not tell a network that
-    failed for a moment from a repository that refuses, and the caller keeps the outcome for the process.
+    failed for a moment from a repository that refuses, and the caller keeps the outcome for the process. A read whose
+    git command ran out of its time is not made again: a host that does not answer would hold the session's start
+    that long for every read.
 
     Raises:
+        _Unanswered: A read ran out of its time.
         _NoUpstream: Every read failed; why the last one did is the reason.
     """
     for _read in range(TAG_ATTEMPTS - 1):
         try:
             return _read_tag(repo, tag)
+        except _Unanswered:
+            raise
         except _NoUpstream as failed:
             logger.info("tag %s of %s is read again in %.0f s: %s", tag, repo, TAG_PAUSE_S, failed)
             time.sleep(TAG_PAUSE_S)
@@ -386,15 +402,15 @@ def _upstream_git(cwd: Path, repo: str, *args: str) -> str:
     question to a terminal.
 
     Raises:
-        _NoUpstream: It could not run on this host, took longer than :data:`TAG_TIMEOUT_S`, or failed: what git said
-            is the reason.
+        _Unanswered: It took longer than :data:`TAG_TIMEOUT_S`.
+        _NoUpstream: It could not run on this host, or failed: what git said is the reason.
     """
     env = git_env(GIT_ALLOW_PROTOCOL=urllib.parse.urlsplit(repo).scheme, GIT_TERMINAL_PROMPT="0")
     argv, limit = git_argv(*args), TAG_TIMEOUT_S
     try:
         done = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=limit, check=False)
     except subprocess.TimeoutExpired as error:
-        raise _NoUpstream(f"git {args[0]} of {repo} did not finish in {limit:.0f} s") from error
+        raise _Unanswered(f"git {args[0]} of {repo} did not finish in {limit:.0f} s") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise _NoUpstream(f"git {args[0]} of {repo} did not run on this host: {error}") from error
     if done.returncode != 0:

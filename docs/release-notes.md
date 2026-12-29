@@ -439,8 +439,13 @@ it.
   place from, else the commit of the tag `v<version>` in its upstream repository, each only when the source files
   that commit holds of the package, and of aiter's `csrc` and `hsa`, are installed unchanged (aiter's tuned tables,
   the `.csv` files below `aiter/configs`, aside). The tag is read once per component by `git ls-remote` and
-  `git fetch` over https, up to three times with 30 s allowed for each command; on a host that cannot reach it the
-  session goes on as before, and a `WARNING`, `<package path> names no upstream commit: ...`, says why. A
+  `git fetch` over https, with 30 s allowed for each command. A read that fails at once (a name that does not
+  resolve, a refused connection) is made again, up to three reads 2 s apart; one whose command runs into the 30 s is
+  not, so a host that does not answer delays the session's start by 30 s, or by up to a minute when only the fetch
+  hangs. The read takes a proxy from the environment (`https_proxy` and the like) and checks the server against the
+  system's certificate store; git's own configuration (`http.proxy`, `http.sslCAInfo`) and the `GIT_*` variables
+  (`GIT_SSL_CAINFO`) are not read. On a host that cannot reach the repository the session goes on as before, and a
+  `WARNING`, `<package path> names no upstream commit: ...`, says why. A
   `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
   [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 

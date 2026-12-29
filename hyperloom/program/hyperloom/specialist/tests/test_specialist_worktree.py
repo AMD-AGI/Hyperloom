@@ -762,6 +762,32 @@ def test_a_release_whose_repository_is_slower_than_the_time_it_is_given_names_no
     assert asked == [(VLLM, "v0.35.0")]
 
 
+def timing_out(monkeypatch, command):
+    """Have every run of ``git <command>`` take longer than the time it is given; returns the runs."""
+    run, runs = subprocess.run, []
+
+    def slow(argv, *args, **kwargs):
+        if command not in argv:
+            return run(argv, *args, **kwargs)
+        runs.append(argv)
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    return runs
+
+
+@pytest.mark.parametrize("unanswered", ["ls-remote", "fetch"])
+def test_a_release_whose_git_command_runs_out_of_its_time_is_not_read_again(monkeypatch, release, caplog, unanswered):
+    package, upstream, _commit = release
+    answering(monkeypatch, upstream)
+    runs = timing_out(monkeypatch, unanswered)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert f"git {unanswered} of {upstream.as_uri()} did not finish in 30 s" in caplog.text
+    assert len(runs) == 1
+
+
 @pytest.mark.parametrize("lacking", ["a scratch directory", "git"])
 def test_a_release_whose_tag_cannot_be_read_on_this_host_names_no_upstream_and_raises_nothing(
     tmp_path, monkeypatch, release, caplog, lacking

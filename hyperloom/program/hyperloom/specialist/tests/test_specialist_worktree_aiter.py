@@ -12,7 +12,7 @@ import pytest
 from hyperloom.measure.compile import PackageBase, UnsupportedComponentError
 from hyperloom.specialist import upstream as upstream_module
 from hyperloom.specialist import worktree as worktree_module
-from hyperloom.specialist.tests.test_specialist_worktree import answering, tagged_upstream
+from hyperloom.specialist.tests.test_specialist_worktree import answering, tagged_upstream, timing_out
 from hyperloom.specialist.worktree import SourceBase, Upstream, installed_upstream
 
 KERNEL, HEADER = b"__global__ void k() {}\n", b"#pragma once\n"
@@ -309,6 +309,56 @@ def test_a_release_in_an_environment_inside_another_repository_does_not_take_tha
 
     assert installed_upstream(installed) is None
     assert asked == []
+
+
+def _in_a_repository_tracking_a_name_that_is_no_text(tmp_path, monkeypatch):
+    """A release wheel in an environment inside a project's repository, which tracks a file whose name is no UTF-8."""
+    project = tmp_path / "project"
+    _write(project / "README.md")
+    os.close(os.open(os.fsencode(project / "caf") + b"\xe9.txt", os.O_CREAT | os.O_WRONLY))
+    _git(project, "init", "--quiet")
+    _git(project, "add", "--all")
+    _git(project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--no-gpg-sign", "-m", "project")
+    site = project / ".venv" / "site-packages"
+    return _aiter_install(site, site, RELEASE), "UnicodeDecodeError"
+
+
+def _in_place_from_a_checkout_whose_git_runs_out_of_its_time(tmp_path, monkeypatch):
+    """A release installed in place from its checkout, where git reads the listing and then no longer answers."""
+    developed, _commit = _develop_install(tmp_path / "aiter-checkout")
+    timing_out(monkeypatch, "rev-parse")
+    return replace(developed, dist_version=RELEASE), "TimeoutExpired"
+
+
+def _with_an_install_mode_that_is_no_file(tmp_path, monkeypatch):
+    """A release wheel whose ``install_mode``, which says where its csrc lies, is a directory."""
+    site = tmp_path / "site-packages"
+    installed = _release_install(site, site)
+    (installed.path / "install_mode").mkdir()
+    tagged_upstream(tmp_path / "upstream", RELEASED, f"v{RELEASE}")
+    return installed, "install_mode"
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        _in_a_repository_tracking_a_name_that_is_no_text,
+        _in_place_from_a_checkout_whose_git_runs_out_of_its_time,
+        _with_an_install_mode_that_is_no_file,
+    ],
+)
+def test_a_release_whose_install_cannot_be_read_names_no_upstream_says_why_and_raises_nothing(
+    tmp_path, monkeypatch, caplog, unreadable
+):
+    answering(monkeypatch, tmp_path / "upstream")
+    installed, why = unreadable(tmp_path, monkeypatch)
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(installed) is None
+    assert f"{installed.path} names no upstream commit: " in caplog.text and why in caplog.text
+    with pytest.raises(UnsupportedComponentError, match=f"aiter {RELEASE} at .* names no upstream commit.*{why}"):
+        SourceBase(tmp_path / "source").build(["aiter"])
 
 
 def test_an_aiter_without_meta_trees_lays_out_its_package_alone(tmp_path, monkeypatch):
