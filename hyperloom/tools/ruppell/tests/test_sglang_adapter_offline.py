@@ -7,11 +7,13 @@
 A fake `sglang` package with the scheduler's, model runner's and graph runners'
 signatures at the pin (v0.5.22): the scheduler is patched when imported, the model
 side when the scheduler builds its worker, and a scheduler whose signatures differ is
-left alone. Step fields from fake ScheduleBatches: kinds, context lengths, the
+left alone. A batch's step marker on the forward's stream, on the schedulers up to v1.0.0 and
+the later ones. Step fields from fake ScheduleBatches: kinds, context lengths, the
 fingerprint's independence of request order, and the startup requests' names. The
 server warmup's request gets its id only on the warmup thread.
 """
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -175,6 +177,31 @@ def batch(mode, rids, ext=None, pre=None, seq=None, spec=None):
     )
 
 
+def marker_streams():
+    import ruppell
+    from ruppell.adapters import sglang as adapter
+
+    begun = []
+    ruppell.step_begin = lambda sid, stream=None, **fields: begun.append(stream)
+    adapter._scope = lambda name: contextlib.nullcontext()
+    adapter._state.update(mode=adapter.ACTIVE, draft_tokens=0)
+    later = SCHEDULER.replace("    def launch_batch_sample_if_needed(self, batch_result, cur_batch): pass\n", "")
+    for source, attributes, want in (
+        (SCHEDULER, {"enable_overlap": True}, "forward"),
+        (SCHEDULER, {"enable_overlap": False}, None),  # the current stream
+        (later, {}, "forward"),
+    ):
+        module = {}
+        exec(source, module)
+        adapter.patch_scheduler(NS(**module))
+        scheduler = module["Scheduler"]()
+        scheduler.__dict__.update(attributes, forward_stream="forward")
+        adapter._state["open"] = None
+        scheduler.run_batch(batch("DECODE", ["a"]))
+        assert begun == [want], (attributes, begun)
+        begun.clear()
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         good = os.path.join(tmp, "good")
@@ -209,6 +236,7 @@ def main():
         del os.environ["RUPPELL_OUT"]
 
     sys.path.insert(0, PY)
+    marker_streams()
     from ruppell.adapters.sglang import attention_dp, held_fields, startup_kind, step_fields
 
     # what the scheduler holds beside the batch it runs: its queue, and its running batch's requests that

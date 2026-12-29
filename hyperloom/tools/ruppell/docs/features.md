@@ -40,7 +40,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
   - vLLM's v2 model runner, with graphs or the compiled path (`-O2`). Steps are annotated in vLLM's own format.
     The tool stays out of the API server (`RUPPELL_TRACE_API_SERVER=1` traces it);
   - SGLang's scheduler and model runner (`RUPPELL_SGLANG=1`), with its CUDA graphs and breakable prefill
-    graphs, target and drafter apart (pinned to v0.5.22);
+    graphs, target and drafter apart (v0.5.22 to v1.0.1);
   - DLRM on TorchRec;
   - `torch.compile`'d programs (Inductor): a scope per `record_function` region and per call of a compiled
     program; after the run, `python -m ruppell.adapters.inductor.join RUN` gives each kernel its op.

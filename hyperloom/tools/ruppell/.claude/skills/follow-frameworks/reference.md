@@ -239,7 +239,7 @@ SGLang's `@scheduler_stage_method` decorator.
 | 7 | `Scheduler.get_next_batch_to_run(self, running_batch, last_batch)` (decorated) | `:570`, `:614-631` | `:3766` (now returns `NextBatchPlan`, not read) | ok | refuse |
 | 8 | `Scheduler.run_batch(self, batch, ...)` (decorated; SGLang's own `scheduler.run_batch` span) | `:571`, `:633-653` | `:4489-4490` | ok | refuse |
 | 9 | `Scheduler.process_batch_result(self, batch, result)` | `:572`, `:659-661` | `:4921` | ok | refuse |
-| 10 | `Scheduler.launch_batch_sample_if_needed(self, batch_result, cur_batch)` | `:573`, `:655-657` | `:4883` | ok | refuse |
+| 10 | `Scheduler.launch_batch_sample_if_needed(self, batch_result, cur_batch)` | `patch_scheduler` | `:4883` | gone after v1.0.0: sampling is part of `run_batch` | wrapped only where it exists |
 | 11 | `Scheduler.on_idle(self)` (decorated) | `:574`, `:663-665` | `:5072` | ok | refuse |
 | 12 | `Scheduler.release_host_resources(self)` (graceful-exit flush) | `:575`, `:667-669` | `:1876` | ok | refuse |
 | 13 | overlap loop order: `process_batch_result(N-1)` → `get_next_batch_to_run` → `run_batch` → `on_idle` → `launch_batch_sample_if_needed` | step-open logic `:614-665` | `event_loop_overlap` `:1975` | main `:2153-2209`, same order | **Not checked**: a reordering silently moves step boundaries |
@@ -271,7 +271,7 @@ SGLang's `@scheduler_stage_method` decorator.
 | 34 | `ScheduleBatch.seq_lens_cpu` (unset under spec-v2 overlap: fallback below) | `:196-198` | `:2516` | `:2073` |
 | 35 | `Req.rid`, `.origin_input_ids`, `.output_ids` | `:186`, `:198` | `:1058`, `:1060`, `:1070` | `:489-501` |
 | 36 | `Scheduler.waiting_queue` (truthiness) | `:621` | `scheduler.py:1291` (a list) | main `:1384` `IndexedReqList` with `__len__`: ok |
-| 37 | `Scheduler.enable_overlap`, `.forward_stream` (`getattr`) | `:579-582` | `:495`; `forward_stream` used `:1185`, `:1660` (its assignment site was not found statically; probably dynamic) | ok |
+| 37 | `Scheduler.enable_overlap`, `.forward_stream` (`getattr`) | `:579-582` | `:495`; `forward_stream` used `:1185`, `:1660` (its assignment site was not found statically; probably dynamic) | `enable_overlap` gone after v1.0.0: both loops run on `forward_stream` |
 | 38 | `ModelRunner.is_draft_worker` | `:532`, `:552` | `:358` | `:401` |
 | 39 | `ModelRunner.model` | `:537` | `:1302` | |
 | 40 | `ModelRunner.model_config.model_path` | `:438` | `configs/model_config.py:515` | |

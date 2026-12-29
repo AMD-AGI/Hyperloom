@@ -169,7 +169,7 @@ run's `run.json` records it.
 | `RUPPELL_VLLM` | off | `1`: the vLLM adapter: engine steps, module scopes, graph keys ([`docs/adapting-frameworks.md`](docs/adapting-frameworks.md)) |
 | `RUPPELL_VLLM_COMPILED` | on | Scopes inside vLLM's compiled path (`-O2`); while on, it sets `VLLM_DISABLE_COMPILE_CACHE=1` unless set. `0`: off |
 | `RUPPELL_TUNING` | off | A JSON file: pins run-time autotuning to the choices it records, so traced and untraced servers, and every rank, run the same kernels (with `RUPPELL_VLLM=1`) |
-| `RUPPELL_SGLANG` | off | `1`: the SGLang adapter (v0.5.22) |
+| `RUPPELL_SGLANG` | off | `1`: the SGLang adapter (v0.5.22 to v1.0.1) |
 | `RUPPELL_SGLANG_SIGTERM_FLUSH` | on | Each traced SGLang scheduler handles a SIGTERM of its own (a host's SIGTERM to the server's process group): its last flush, marked complete, then the signal's own action. `0`: SIGTERM left to SGLang, whose scheduler then dies before its graceful exit and its records read incomplete |
 | `RUPPELL_FAIL_OPEN` | off | `1`: an adapter that finds no runtime loaded runs its process untraced, said once on stderr, instead of failing it; for a host that would rather profile without ruppell than fail (`ruppell.init` returns `off`) |
 | `RUPPELL_ALLOW_UNTESTED` | off | `1`: `ruppell run` and `ruppell env` trace on a platform version ruppell has not been run on without asking, as `--allow-untested` does; for a host that launches from a job and cannot change the command line ([`docs/hosts.md`](docs/hosts.md)) |

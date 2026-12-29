@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """The SGLang adapter: steps, scopes and graph keys from inside SGLang's scheduler and model
-runner, with no change to SGLang. Pinned to SGLang v0.5.22; the facts below were observed on it.
+runner, with no change to SGLang. For SGLang v0.5.22 to v1.0.1; the facts below were observed on v0.5.22.
 
 SGLang loads it as a general plugin (entry point `sglang.srt.plugins`) in every process
 that calls `load_plugins()`: the main (HTTP) process, one scheduler per TP rank, the
@@ -39,8 +39,8 @@ already imported. There it wraps:
   runs alone, and the requests already decoding wait for it). With the step's own they
   are the requests in flight on this scheduler, which is what a load client counts. A step stays
   open until the next batch's `run_batch`, the loop's `on_idle`, or a named step: under
-  the overlap loop (the default) batch N's sampling is launched after `run_batch`
-  returns, and the last batch before idle has its result processed in an iteration that
+  the overlap loop (the default) batch N's sampling can be launched after `run_batch`
+  returns (up to v1.0.0), and the last batch before idle has its result processed in an iteration that
   runs no batch, so closing any earlier would leave that work between steps. Batch N-1's
   result processing lands in step N, in its own scope. The overlap loop runs the forward
   on the scheduler's `forward_stream`, so the step's markers go there.
@@ -694,16 +694,15 @@ SCHEDULER_EXPECTED = {
     "get_next_batch_to_run": [SELF_ARG, "running_batch", "last_batch"],
     "run_batch": [SELF_ARG, "batch"],
     "process_batch_result": [SELF_ARG, "batch", "result"],
-    "launch_batch_sample_if_needed": [SELF_ARG, "batch_result", "cur_batch"],
     "on_idle": [SELF_ARG],
     "release_host_resources": [SELF_ARG],
 }
 
 
 def _forward_stream(scheduler: Any) -> Any:
-    """The stream the batch's forward runs on: the scheduler's forward_stream under the overlap
-    loop, else the current stream (None)."""
-    return getattr(scheduler, "forward_stream", None) if getattr(scheduler, "enable_overlap", False) else None
+    """The stream the batch's forward runs on: the scheduler's forward_stream, but the current stream (None)
+    without overlap up to v1.0.0. A later scheduler has no `enable_overlap`: both its loops run on forward_stream."""
+    return scheduler.forward_stream if getattr(scheduler, "enable_overlap", True) else None
 
 
 def _draft_tokens() -> int:
@@ -798,10 +797,6 @@ def patch_scheduler(mod: Any) -> None:
         with _scope("scheduler.run_batch"):
             return orig["run_batch"](self, batch, *args, **kwargs)
 
-    def launch_batch_sample_if_needed(self, batch_result, cur_batch, *args, **kwargs):
-        with _scope("scheduler.launch_batch_sample"):
-            return orig["launch_batch_sample_if_needed"](self, batch_result, cur_batch, *args, **kwargs)
-
     def process_batch_result(self, batch, result, *args, **kwargs):
         with _scope("scheduler.process_batch_result"):
             return orig["process_batch_result"](self, batch, result, *args, **kwargs)
@@ -817,10 +812,17 @@ def patch_scheduler(mod: Any) -> None:
     S.init_model_worker = init_model_worker
     S.get_next_batch_to_run = get_next_batch_to_run
     S.run_batch = run_batch
-    S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
     S.process_batch_result = process_batch_result
     S.on_idle = on_idle
     S.release_host_resources = release_host_resources
+    delayed_sample = getattr(S, "launch_batch_sample_if_needed", None)
+    if delayed_sample is not None:  # up to v1.0.0; later ones sample inside run_batch
+
+        def launch_batch_sample_if_needed(self, *args, **kwargs):
+            with _scope("scheduler.launch_batch_sample"):
+                return delayed_sample(self, *args, **kwargs)
+
+        S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
     S._ruppell_patched = True
     _log(f"patched {SCHEDULER}.Scheduler")
 
