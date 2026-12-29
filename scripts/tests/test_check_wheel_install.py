@@ -134,6 +134,7 @@ def test_an_engine_that_does_not_answer_for_itself_fails(
 
 _OK = "OK made-1.0-py3-none-any.whl: installed, the copy finds the engine it carries, and that engine starts\n"
 _FAIL = "FAIL made-1.0-py3-none-any.whl: 1 problem(s)\n  - "
+_NOT_INSTALLED = _FAIL + "pip could not install the wheel, with what it requires, into an empty folder\n"
 
 
 @pytest.mark.parametrize(
@@ -141,12 +142,7 @@ _FAIL = "FAIL made-1.0-py3-none-any.whl: 1 problem(s)\n  - "
     [
         (_FINDS, _STARTS, (), (0, _OK)),
         (_FINDS, "import made_requirement\n" + _STARTS, ("made-requirement>=1",), (0, _OK)),
-        (
-            _FINDS,
-            _STARTS,
-            (_NOBODY_HAS,),
-            (1, _FAIL + "pip could not install the wheel, with what it requires, into an empty folder\n"),
-        ),
+        (_FINDS, _STARTS, (_NOBODY_HAS,), (1, _NOT_INSTALLED)),
         (_FINDS_NONE, _STARTS, (), (1, _FAIL + "the installed copy finds no engine: ")),
     ],
     ids=[
@@ -181,3 +177,18 @@ def test_the_check_ends_with_0_for_a_right_wheel_and_with_1_for_any_other(
     assert check.main() == code
     out = capsys.readouterr()
     assert said in out.out + out.err
+
+
+def test_a_file_pip_cannot_install_is_wrong_in_the_check_s_own_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whatever pip says of a file it cannot install, the check's line for it is its own. The file has a wheel's
+    name and is no archive; pip is told to ask no index, as in the cases above."""
+    pytest.importorskip("pip")
+    no_wheel = tmp_path / "made-1.0-py3-none-any.whl"
+    no_wheel.write_text("no archive", encoding="utf-8")
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setattr(sys, "argv", ["check_wheel_install.py", str(no_wheel)])
+
+    assert check.main() == 1
+    assert _NOT_INSTALLED in capsys.readouterr().err

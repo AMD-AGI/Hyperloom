@@ -111,10 +111,12 @@ _WHOLE = [check._ENGINE_DIR + name for name in _CARRIED]
 
 
 def _git(repo: Path, *args: str) -> None:
-    """Run git in ``repo``, away from whatever repository the test run itself is in."""
+    """Run git in ``repo``, away from whatever repository the test run itself is in, and with no hook: a hooks
+    folder of whoever runs the tests is theirs for their own repositories."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
-    subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, env=env)
+    no_hooks = ["-c", f"core.hooksPath={os.devnull}"]
+    subprocess.run(["git", "-C", str(repo), *identity, *no_hooks, *args], check=True, capture_output=True, env=env)
 
 
 def _write(root: Path, names: list[str]) -> None:
@@ -137,7 +139,8 @@ def engine(tree: Path) -> dict:
 def clone(tree: Path, engine: dict) -> Path:
     """The tree as a git repository that tracks every file of the engine but its bytecode."""
     _git(tree, "init", "-q")
-    _git(tree, "add", "--", *(check._ENGINE_DIR + name for name in (*_CARRIED, *_LEFT_OUT[:2])))
+    # ``-f``: whatever the ignore file of whoever runs the tests names, these are tracked.
+    _git(tree, "add", "-f", "--", *(check._ENGINE_DIR + name for name in (*_CARRIED, *_LEFT_OUT[:2])))
     return tree
 
 

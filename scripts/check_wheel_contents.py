@@ -5,7 +5,9 @@
 
 Complements ``test_packaging_lint.py``: that module lints the declarations
 against the source tree, this one opens the real artifact. Checks are derived
-from ``pyproject.toml`` rather than hardcoded, so the list cannot rot.
+from ``pyproject.toml`` rather than hardcoded, so the list cannot rot. One is
+of what no declaration names: the engine's folder, which is held to the files
+the checkout tracks.
 
 Usage: python scripts/check_wheel_contents.py dist/*.whl
 """
