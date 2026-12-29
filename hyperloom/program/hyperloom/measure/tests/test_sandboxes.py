@@ -22,7 +22,6 @@ from hyperloom.measure.sandboxes import (
     PoolClosed,
     PoolLimits,
     SandboxPool,
-    sandbox_priority,
 )
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import (
@@ -124,7 +123,7 @@ def _pool(provider, **kwargs) -> SandboxPool:
 
 def _acquire(pool: SandboxPool, request_id: str = "req-1", attempt: int = 1, **kwargs):
     kwargs.setdefault("timeout_sec", 100)
-    tag = AttemptTag(request_id, attempt, kwargs.pop("avoid_nodes", ()), kwargs.pop("meta", None))
+    tag = AttemptTag(request_id, attempt, kwargs.pop("avoid_nodes", ()))
     return pool.acquire(1, tag, **kwargs)
 
 
@@ -315,7 +314,8 @@ def test_a_spent_idempotency_key_is_replaced_by_the_next_key_of_the_attempt(prov
     keys = [call["metadata"][IDEMPOTENCY_KEY] for call in provider.calls]
     assert keys == ["run-1:req-1:1", "run-1:req-1:1:r1", "run-1:req-1:1:r2"]
     assert runner.metadata[IDEMPOTENCY_KEY] == "run-1:req-1:1:r2"
-    assert provider.calls[-1]["metadata"]["hyperloom.request-id"] == "req-1", "only the key changes"
+    rest = [{k: v for k, v in call["metadata"].items() if k != IDEMPOTENCY_KEY} for call in provider.calls]
+    assert rest == [_THIS_RUN] * 3, "only the key changes"
 
 
 def test_a_create_that_finds_every_key_spent_is_gone_and_gives_the_slot_back(provider) -> None:
@@ -443,14 +443,7 @@ def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_
 
 def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_design(provider) -> None:
     pool = _pool(provider, timeout_slack_sec=900, request_timeout_sec=3000)
-    _acquire(
-        pool,
-        "req-7",
-        attempt=3,
-        avoid_nodes=("n2", "n1", "n2"),
-        meta={"priority": 3, "purpose": "confirm", "branch_id": "b9"},
-        timeout_sec=600,
-    )
+    _acquire(pool, "req-7", attempt=3, avoid_nodes=("n2", "n1", "n2"), timeout_sec=600)
     call = provider.calls[0]
     assert call["template"] == "runner-1" and call["role"] == "measurement"
     assert call["timeout_sec"] == 1500, "the test's timeout plus the slack"
@@ -462,10 +455,6 @@ def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_desig
         "agent-sandbox.io/idempotency-key": "run-1:req-7:3",
         "hyperloom.run-id": "run-1",
         "agent-sandbox.io/avoid-nodes": "n1,n2",
-        "agent-sandbox.io/priority": "1",
-        "hyperloom.request-id": "req-7",
-        "hyperloom.purpose": "confirm",
-        "hyperloom.branch-id": "b9",
     }
 
 
@@ -478,16 +467,6 @@ def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot
         pool.acquire(3, AttemptTag("r", 1), timeout_sec=10)
     assert pool.active == 1
     pool.release(held)
-
-
-@pytest.mark.parametrize(("priority", "tier"), [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (None, 1)])
-def test_test_priorities_map_to_the_three_claw_tiers(priority, tier) -> None:
-    assert sandbox_priority(priority) == tier
-
-
-def test_a_priority_outside_the_range_is_an_error_not_a_guess() -> None:
-    with pytest.raises(ValueError, match="0 to 4"):
-        sandbox_priority(5)
 
 
 def test_reattach_takes_a_slot_and_a_gone_sandbox_gives_it_back(provider) -> None:

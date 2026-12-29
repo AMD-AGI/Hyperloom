@@ -31,7 +31,6 @@ from hyperloom.sandbox.socket import (
     AVOID_NODES_KEY,
     IDEMPOTENCY_KEY,
     NODE_NAME_KEY,
-    PRIORITY_KEY,
     SAME_NODE_KEY,
     SIGNING_PUBLIC_KEY,
     CreateOptions,
@@ -58,16 +57,12 @@ __all__ = [
     "RunnerSandbox",
     "SandboxPool",
     "WAIT_LOG_EVERY_SEC",
-    "sandbox_priority",
 ]
 
 MEASUREMENT_ROLE: Role = "measurement"
 DEFAULT_MAX_PARALLEL_TESTS = 8
 DEFAULT_RUNNER_START_TIMEOUT_SEC = 3600
 DEFAULT_TIMEOUT_SLACK_SEC = 900
-REQUEST_ID_KEY = "hyperloom.request-id"
-PURPOSE_KEY = "hyperloom.purpose"
-BRANCH_ID_KEY = "hyperloom.branch-id"
 RUN_ID_KEY = "hyperloom.run-id"
 _SLOT_POLL_SEC = 0.5
 #: How long a create refused for the quota waits for one of this pool's sandboxes to end before it asks again: the
@@ -77,8 +72,6 @@ _QUOTA_RETRY_SEC = 10.0
 WAIT_LOG_EVERY_SEC = 60.0
 #: How many more keys an attempt tries when the service says the one it holds is spent.
 _MAX_SPENT_KEYS = 8
-_PRIORITY_TIERS = {0: 0, 1: 0, 2: 1, 3: 1, 4: 2}
-_DEFAULT_PRIORITY = 2
 
 
 class NoRunnerTemplate(LookupError):
@@ -92,17 +85,6 @@ class PoolClosed(RuntimeError):
 class AcquireTimedOut(SandboxUnavailable):
     """The test's own timeout passed while it waited for a slot or for room in the grant's quota, before any sandbox
     was made for it; the message names what it waited for and what held it."""
-
-
-def sandbox_priority(priority: int | None) -> int:
-    """The ``agent-sandbox.io/priority`` tier of a test priority: 0 and 1 map to 0, 2 and 3 to 1, 4 to 2.
-
-    A test without a priority is the lowest tier's neighbour, the default exploration priority.
-    """
-    tier = _PRIORITY_TIERS.get(_DEFAULT_PRIORITY if priority is None else priority)
-    if tier is None:
-        raise ValueError(f"a test priority is 0 to 4, got {priority!r}")
-    return tier
 
 
 @dataclass(frozen=True)
@@ -136,12 +118,11 @@ class PoolLimits:
 
 @dataclass(frozen=True)
 class AttemptTag:
-    """Which attempt of which request a sandbox is for, the nodes it must avoid and the test's own metadata."""
+    """Which attempt of which request a sandbox is for, and the nodes it must avoid."""
 
     request_id: str
     attempt: int
     avoid_nodes: tuple[str, ...] = ()
-    meta: Mapping[str, object] | None = None
 
 
 class SandboxPool:
@@ -227,7 +208,7 @@ class SandboxPool:
         """
         template = self.template_for(gpu_count)
         lifetime = int(timeout_sec + self._slack)
-        metadata = self._metadata(tag.request_id, tag.attempt, tag.avoid_nodes, tag.meta or {})
+        metadata = self._metadata(tag)
         wait = _Wait(f"test {tag.request_id} attempt {tag.attempt}", max(0.0, float(timeout_sec)))
         self._take_slot(stop, wait=wait)
         try:
@@ -322,21 +303,10 @@ class SandboxPool:
         """The metadata that makes a sandbox this run's: carried by every create, required by every find."""
         return {RUN_ID_KEY: self._run_id}
 
-    def _metadata(
-        self, request_id: str, attempt: int, avoid_nodes: tuple[str, ...], meta: Mapping[str, object]
-    ) -> dict[str, str]:
-        metadata = {
-            IDEMPOTENCY_KEY: self.idempotency_key(request_id, attempt),
-            PRIORITY_KEY: str(sandbox_priority(_priority_of(meta))),
-            REQUEST_ID_KEY: request_id,
-            **self._scope(),
-        }
-        if avoid_nodes:
-            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(avoid_nodes)))
-        for key, field_name in ((PURPOSE_KEY, "purpose"), (BRANCH_ID_KEY, "branch_id")):
-            value = meta.get(field_name)
-            if value:
-                metadata[key] = str(value)
+    def _metadata(self, tag: AttemptTag) -> dict[str, str]:
+        metadata = {IDEMPOTENCY_KEY: self.idempotency_key(tag.request_id, tag.attempt), **self._scope()}
+        if tag.avoid_nodes:
+            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(tag.avoid_nodes)))
         return metadata
 
     def _create(
@@ -354,7 +324,7 @@ class SandboxPool:
         runs out (:class:`AcquireTimedOut`). The create's own wait for the sandbox to run is the lesser of the pool's
         ``request_timeout_sec`` and what is left of ``wait``. A sandbox the service deleted at its pending limit is asked
         for again by the provider itself, under ``<key>:p1``, ``<key>:p2`` and so on within that wait; the sandbox
-        carries this run's and this request's metadata whatever its key, which is how a sweep or a restart finds it.
+        carries this run's metadata whatever its key, which is how the pool's close finds it.
         """
         base = metadata[IDEMPOTENCY_KEY]
         spent = 0
@@ -566,8 +536,3 @@ class _Ticker:
             detail,
             max(wait.left(), 0.0),
         )
-
-
-def _priority_of(meta: Mapping[str, object]) -> int | None:
-    value = meta.get("priority")
-    return None if value is None else int(value)  # type: ignore[call-overload]

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
+from hyperloom.measure.hosted import HostedMeasurementBackend
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
 from hyperloom.measure.socket import TestOutcome
 from hyperloom.measure.tests.hosted_fixtures import Crash, Rig, make_call, point_yaml, rigs
@@ -130,6 +131,30 @@ def test_a_withdrawn_test_that_would_re_attach_closes_the_sandbox_an_earlier_pro
     assert outcome.returncode == RUN_CANCELLED_RETURNCODE
     assert _running(r) == 0 and r.provider.pool.free_cards() == (0,), "the left sandbox is closed, its card is back"
     assert restarted.journal.latest("req-1").state == STATE_FINISHED, "and a later start does not re-attach to it"
+
+
+def test_a_stopped_test_that_finds_its_sandbox_closed_under_it_ends_as_stopped_not_as_a_lost_runner(
+    rig, tmp_path
+) -> None:
+    """Closing the backend tells every test to stop and then closes its sandbox, so a test may find the sandbox gone
+    before it reads the stop: it was stopped, and is taken up by the next start, not retried as a lost runner."""
+    r = rig(gpus=1)
+    done: list[str] = []
+
+    def stop_then_close(seconds: float) -> None:
+        """Between two polls: the test is told to stop, and its sandbox is closed before it polls again."""
+        if not done:
+            done.append("once")
+            backend.withdraw("req-1")
+            (running,) = r.provider.find({}, role="measurement")
+            r.provider.connect(running.sandbox_id, role="measurement").kill()
+
+    backend = HostedMeasurementBackend(r.provider, r.config, sleep=stop_then_close)
+    backend.start()
+    outcome = backend.run_test(make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang")))
+    assert done and outcome.returncode == RUN_CANCELLED_RETURNCODE and outcome.failure_class is None
+    assert _running(r) == 0 and r.provider.pool.free_cards() == (0,)
+    assert backend.journal.latest("req-1").state == STATE_FINISHED
 
 
 def test_closing_the_backend_still_ends_a_running_test(rig, tmp_path) -> None:

@@ -126,7 +126,6 @@ BACKEND_NAME = "hosted"
 READY_PATH, SPEC_PATH = "/in/READY", "/in/spec.json"
 STATUS_PATH, PROGRESS_PATH = f"/out/{STATUS_FILE}", f"/out/{PROGRESS_FILE}"
 MANIFEST_PATH, SIGNATURE_PATH, FILES_ROOT = "/out/manifest.json", "/out/manifest.sig", "/out/files"
-_LOSS_POLLS = 3
 #: The steps of a landing, marked on the attempt's timeline when each ends. The journal line of the attempt's end says how
 #: long each took (``landing_sec``): all of them are file system work below the session directory, and a slow landing
 #: is told apart only by its steps. What ``result_landing`` holds beyond them is that journal line and its event.
@@ -448,7 +447,7 @@ class HostedMeasurementBackend:
         try:
             return self._pool.acquire(
                 gpus,
-                AttemptTag(call.task_id, number, tuple(call.avoid_nodes), _meta_of(call)),
+                AttemptTag(call.task_id, number, tuple(call.avoid_nodes)),
                 timeout_sec=call.timeout_sec,
                 stop=stop,
             )
@@ -572,7 +571,6 @@ class HostedMeasurementBackend:
         call, config = attempt.call, self._config
         handle = _handle(attempt.runner)
         last_output = 0.0
-        unreachable_since: float | None = None
         silence = PreReadySilence(self._clock(), config.pre_ready_silence_sec)
         while True:
             exited = None
@@ -582,10 +580,9 @@ class HostedMeasurementBackend:
                 exited = _startup_exit(handle)
                 status = _read_status(handle)
                 last_output = self._report_progress(handle, attempt, last_output, silence)
-                unreachable_since = None
             except (SandboxGone, SandboxUnavailable):
-                unreachable_since = unreachable_since or self._clock()
-                if self._clock() - unreachable_since >= _LOSS_POLLS * config.poll_interval_sec:
+                # The sandbox of a test that was told to stop may be closed under it: that is the stop, read below.
+                if not attempt.stop.is_set():
                     return self._lost(call, attempt.runner, "the sandbox could not be read")
                 status = None
             if status is not None:
@@ -1031,11 +1028,6 @@ def _end_fields(outcome: TestOutcome, finished_unix: float, extra: Mapping[str, 
         "finished_unix": finished_unix,
         **extra,
     }
-
-
-def _meta_of(call: TestCall) -> dict[str, object]:
-    meta = call.meta
-    return {"priority": meta.priority, "purpose": meta.purpose, "branch_id": meta.branch_id}
 
 
 def _facts_of(runner: RunnerSandbox, result: ResultManifest | None) -> SandboxFacts:
