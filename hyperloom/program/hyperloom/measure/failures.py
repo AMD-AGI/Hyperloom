@@ -190,11 +190,7 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: (``hyperloom.toolbox.attempts`` ends the test with it at once). The reason is ``<this>: <the server log's
 #: last line>`` when the log has one. A stall before the window opened, or after it closed, stays ``server_stalled``, and
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
-#: A server whose window's closing ``/stop_profile`` timed out while the replay client was still running, and whose
-#: client then failed (``FailedStep.CLIENT_FAILED``), is taken to have hung the same way, long enough to fail the
-#: replay: the same failure, with the reason ``<this>: <the request that timed out>``, unless the logs name a failure
-#: a candidate is known to cause. A request sent after the client had ended, or one the server refused, places no hang
-#: before the client's failure and leaves the verdict to the logs.
+#: A client that failed for a hung profiler is the same failure: ``round_marks._stop_timed_out_under_the_client``.
 PROFILER_HUNG = "profiler_hung"
 
 #: The server of a profile round died while the round's profile window was open (``FailedStep.SERVER_DIED``), and its

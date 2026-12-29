@@ -294,7 +294,9 @@ class Explorer:
     async def run(self, window: ExploreWindow) -> SessionStopReason:
         """Explore until the deadline or the judge's soft stop, then end exploration, in this order: the specialist
         branches stop and their tests are withdrawn, a merge waiting for its confirm gets :func:`confirm_seconds` on
-        the cards that freed, then its regression set runs, and the integrator is stopped, all before this returns.
+        the cards that freed, then its regression set runs, and the integrator is stopped, all before this returns. The
+        integration head's profile is taken back before that confirm is waited for: no test starts beside a running
+        profile, and only the loop that has ended reads what a profile of the head finds.
 
         The user branches open before the opening judge call; the opening batch opens nothing more when that call
         asks for the soft stop or answers only once EXPLORE is over, and opens one branch when it fails and no
@@ -342,6 +344,7 @@ class Explorer:
         seconds = confirm_seconds(window, ended, self._clock.now())
         if not seconds:
             return
+        await self._events.stop_profiling()
         try:
             await self._clock.wait_for(self._integrator.finish_round(), seconds)
         except asyncio.TimeoutError:

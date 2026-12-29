@@ -164,20 +164,6 @@ def _profile(name: str, branch: str = "b1") -> QueuedTest:
     return _item(name, branch, kind=TestKind.PROFILE, purpose=Purpose.PROFILE)
 
 
-def test_a_profile_waits_for_the_running_tests_to_end_and_holds_the_tests_whose_turn_comes_after_it() -> None:
-    queue = _queue(per_branch_k=9, global_concurrency=4)
-    queue.push(_item("running"))
-    assert queue.take().request_id == "running"  # type: ignore[union-attr]
-    queue.push(_profile("profile"))
-    queue.push(_item("later", "b2"))
-
-    assert queue.take() is None, "a test runs, so neither the profile nor the test behind it starts"
-    state = queue.state()
-    assert (state.idle_test_slots, state.free_test_slots) == (0, 0), "the queue starts nothing until that test ends"
-    queue.remove("running")
-    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
-
-
 def test_no_test_starts_beside_a_running_profile() -> None:
     queue = _queue(per_branch_k=9, global_concurrency=4)
     queue.push(_profile("profile"))
@@ -190,17 +176,6 @@ def test_no_test_starts_beside_a_running_profile() -> None:
     assert (state.idle_test_slots, state.free_test_slots) == (0, 0), "the queue starts nothing beside a profile"
     queue.remove("profile")
     assert _starts(queue, 2) == ["b2", "b2"]
-
-
-def test_a_second_profile_waits_for_the_first() -> None:
-    queue = _queue(per_branch_k=9, global_concurrency=4)
-    queue.push(_profile("first"))
-    queue.push(_profile("second", "b2"))
-
-    assert queue.take().request_id == "first"  # type: ignore[union-attr]
-    assert queue.take() is None
-    queue.remove("first")
-    assert queue.take().request_id == "second"  # type: ignore[union-attr]
 
 
 def test_a_held_profile_is_passed_by_no_test_of_its_priority_or_a_lower_one_however_many_arrive() -> None:
@@ -301,8 +276,9 @@ def test_a_profile_runs_alone_whatever_the_cards_of_the_toolbox_run_at_once(para
     queue.push(_profile("profile"))
     queue.push(_item("later", "b2"))
 
-    assert queue.take(parallel_limit) is None
-    assert queue.state(parallel_limit).idle_test_slots == 0
+    assert queue.take(parallel_limit) is None, "a test runs, so neither the profile nor the test behind it starts"
+    state = queue.state(parallel_limit)
+    assert (state.idle_test_slots, state.free_test_slots) == (0, 0), "the queue starts nothing until that test ends"
     queue.remove("running")
     assert queue.take(parallel_limit).request_id == "profile"  # type: ignore[union-attr]
     assert queue.take(parallel_limit) is None

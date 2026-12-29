@@ -179,10 +179,11 @@ override in `MB-integration/MB-merges.jsonl`.
 EXPLORE ends when the time FINAL and CLOSE need is all that is left before the
 deadline (`--max-hours`), when the GPU hours or LLM dollars run out
 (`--max-gpu-hours`, `--max-llm-usd`), when the judge stops the session, or on a
-stop signal. Every specialist branch is then stopped and its tests withdrawn; a
-merge whose first reading already gained is given the time of one test to confirm
-and land. A session left with fewer usable cards than one test needs ends EXPLORE
-too and skips FINAL (`no_measurement_cards`).
+stop signal. Every specialist branch is then stopped and its tests withdrawn, and
+a profile of the integration head still running is taken back; a merge whose
+first reading already gained is given the time of one test to confirm and land.
+A session left with fewer usable cards than one test needs ends EXPLORE too and
+skips FINAL (`no_measurement_cards`).
 
 ## FINAL
 

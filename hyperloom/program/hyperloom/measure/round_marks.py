@@ -312,6 +312,12 @@ def _stop_timed_out_under_the_client(layout: RunLayout) -> str | None:
     """The ``/stop_profile`` that timed out while the client of the round was still running, as the capture states it;
     ``None`` when the round's files show none.
 
+    It is the rule for a client that failed for a hung profiler: a round whose client failed
+    (``FailedStep.CLIENT_FAILED``) after such a request is :data:`~hyperloom.measure.failures.PROFILER_HUNG`, its
+    server taken to have hung as one that stalled with the window open does, long enough to fail the replay, unless the
+    logs name a failure a candidate is known to cause. The reason quotes the request: the server log went on after the
+    silence, and its last line names nothing.
+
     An AgentX window that ran its whole duration closes, and sends the request, under the running client; one still open
     when ``finished`` is marked (the replay ended, or the client exited) closes then, after it. So ``profile_close``
     before ``finished`` shows that the client was still running when the request was sent. It does not show why the
@@ -348,14 +354,9 @@ def _stop_answered(layout: RunLayout) -> bool:
 
 def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
     """``None`` unless the round in ``run_dir``, which failed at ``step``, failed for a server its profiler hung; then the
-    line that states it, ``""`` when there is none.
-
-    A round ended ``server_stalled`` while its profile window was open (:func:`stalled_in_profile_window`) states it in
-    the last line of its server log. A round whose client failed (``client_failed``) states it in the window's
-    ``/stop_profile`` when that timed out under the running client (:func:`_stop_timed_out_under_the_client`): the
-    server gave the request no answer for its whole wait while the client ran, and the client failed after it was
-    sent; the server log went on after the silence and its last line names nothing.
-    """
+    line that states it, ``""`` when there is none: the last line of the server log of a round ended ``server_stalled``
+    while its profile window was open (:func:`stalled_in_profile_window`), and for a round whose client failed the
+    request :func:`_stop_timed_out_under_the_client` finds."""
     if step is FailedStep.CLIENT_FAILED:
         return _stop_timed_out_under_the_client(RunLayout(run_dir))
     if step is not FailedStep.SERVER_STALLED or not stalled_in_profile_window(run_dir):

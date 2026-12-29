@@ -128,7 +128,7 @@ bottleneck_moved: the profile of the integration head taken after it moved found
 share fell by more than {BOTTLENECK_SHIFT_PP} percentage points: branches still speeding up the previous largest op
 have less to gain, and a branch you open now without a focus is briefed from the new profile as above.
 The integration branch's profile_running is true while that profile runs: its PROFILE test holds one of the
-integration branch's K slots, so merge tests wait for it while that K is 1; size the integration branch's K with it.
+integration branch's K slots, and every test waits for a running profile, the merge tests too, whatever that K.
 The integration branch's K is bounded by max_parallel_tests, not by max_k_per_branch.
 A profile of the integration head starts only after a merge moved it as integration_moved says, and none is tried
 again: raising the integration branch's K starts none, so a head whose analysis left no op shares stays without them

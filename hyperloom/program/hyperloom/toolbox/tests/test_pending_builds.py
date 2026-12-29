@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -331,6 +332,57 @@ async def test_a_queued_test_that_still_fits_when_its_turn_comes_starts() -> Non
     box.executor.gate.set()
     await box.drain()
     assert box.results[request_id].validity is Validity.SUCCEEDED and _withdrawals(blackboard) == {}
+
+
+MINUTE = 60.0
+_ACCURACY = {"kind": TestKind.ACCURACY, "purpose": Purpose.ACCURACY, "accuracy": True}
+
+
+async def _finished(box: FakeToolbox, minutes: float, **request: object) -> None:
+    """A test of ``request`` that took ``minutes`` and has ended, in the log ``box`` reads how long a test takes from."""
+    box.executor.config = replace(box.config, attempt_seconds=minutes * MINUTE)
+    await box.submit_test(_request(**request))
+    await box.drain()
+
+
+async def _profile_behind_a_long_test(minutes_to_deadline: float) -> tuple[FakeToolbox, MemoryBlackboard, str]:
+    """A profile of b1, its deadline ``minutes_to_deadline`` away, whose turn has come while an accuracy test that has
+    just started runs; eight slots, and tests and profiles have taken 20 min, an accuracy test 25."""
+    box, _, blackboard = _rig(autorun=False, max_parallel_tests=8)
+    await _finished(box, 20)
+    await _finished(box, 20, kind=TestKind.PROFILE, purpose=Purpose.PROFILE)
+    await _finished(box, 25, **_ACCURACY)
+    box.executor.gate.clear()
+    deadline = {"b1": box.now + minutes_to_deadline * MINUTE}
+    await box.set_policy(QueuePolicy(per_branch_k=8, global_concurrency=8, branch_deadline=deadline))
+    await box.submit_test(_request(**_ACCURACY, server_args="--long"))
+    profile = await box.submit_test(_request(kind=TestKind.PROFILE, purpose=Purpose.PROFILE, server_args="--next"))
+    return box, blackboard, profile
+
+
+async def test_a_profile_that_would_end_past_its_deadline_after_the_running_tests_is_withdrawn_and_holds_no_slot() -> (
+    None
+):
+    """Begun as the running test ends, in 25 min, a profile accepted 40 min before its branch's deadline would end
+    5 min late. The queue is not held for it, so the seven tests behind it start beside the running one."""
+    box, blackboard, profile = await _profile_behind_a_long_test(40)
+    behind = [await box.submit_test(_request(server_args=f"--behind {index}")) for index in range(7)]
+
+    assert (await box.queue_state()).running_by_branch == {"b1": 8}, "the seven tests start beside the running one"
+    await box.drain()
+    withdrawn = _withdrawals(blackboard)[profile]
+    assert withdrawn.startswith(f"{RejectionCode.TEST_AFTER_DEADLINE}: one test (1200 s) would end 300 s after")
+    assert withdrawn.endswith("begun once the running tests have ended (expected to end in 1500 s)")
+    assert profile not in box.results and all(box.results[test].validity is Validity.SUCCEEDED for test in behind)
+
+
+async def test_a_profile_that_ends_by_its_deadline_after_the_running_tests_holds_the_queue_and_runs() -> None:
+    box, blackboard, profile = await _profile_behind_a_long_test(45)
+
+    state = await box.queue_state()
+    assert (state.running_by_branch, state.queued_by_branch, state.idle_test_slots) == ({"b1": 1}, {"b1": 1}, 0)
+    await box.drain()
+    assert box.results[profile].validity is Validity.SUCCEEDED and _withdrawals(blackboard) == {}
 
 
 # --- a restart while a test waits for its build ------------------------------------------------------------------------

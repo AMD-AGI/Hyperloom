@@ -263,7 +263,7 @@ class RealToolbox:
             self._queue.check_branch_listed(request)
             self._queue.check_backpressure(request)
             needs = self._builds.plan(request, prepared.environment)
-            self._check_deadline(request, needs)
+            self._check_deadline(request, needs, self._clock())
             if request.purpose is Purpose.BASELINE:
                 await self._record_measured_on()
             priority = self._queue.policy.priority_of(request)
@@ -303,11 +303,13 @@ class RealToolbox:
             return None
         return branch_end - median_test_seconds(self._log.entries(), request.kind)
 
-    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
+    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...], start: float) -> None:
+        """Refuse ``request`` when its builds ``needs`` and one run of its kind, begun at ``start``, would end past its
+        branch's deadline."""
         deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
         if deadline:
             test_seconds = median_test_seconds(self._log.entries(), request.kind)
-            self._builds.check_deadline(needs, deadline, test_seconds, self._clock())
+            self._builds.check_deadline(needs, deadline, test_seconds, start)
 
     async def cancel(self, request_id: str) -> CancelOutcome:
         entry = self._log.get(request_id)
@@ -718,18 +720,43 @@ class RealToolbox:
         return None
 
     def _pump(self) -> None:
+        """Start every test the queue hands out. The queue stays held for a test that waits at its turn for the running
+        tests to end only while one run of it, begun at their expected end, ends by its branch's deadline: one that
+        would not is withdrawn now, so the tests behind it start beside the running ones."""
         if self._closed:
             return
         while (item := self._queue.take(self._parallel_limit())) is not None:
-            try:  # it waited for cards, or its deadline came forward, since it was admitted; its builds are ready
-                self._check_deadline(item.request, ())
-            except RequestRejected as late:
-                self._queue.remove(item.request_id)
-                self._builds.forget(item.request_id)
-                self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, str(late)))
-                continue
-            item.started_at = self._clock()
-            self._tasks[item.request_id] = self._spawn(self._run(item))
+            # It waited for cards, or its deadline came forward, since it was admitted; its builds are ready.
+            if not self._withdraw_if_late(item, 0.0):
+                item.started_at = self._clock()
+                self._tasks[item.request_id] = self._spawn(self._run(item))
+        held = self._queue.waits_alone()
+        if held is not None and self._withdraw_if_late(held, self._running_seconds_left()):
+            self._pump()
+
+    def _withdraw_if_late(self, item: QueuedTest, wait: float) -> bool:
+        """Withdraw ``item`` unstarted when one run of it, begun ``wait`` seconds from now, would end past its branch's
+        deadline; whether it was withdrawn."""
+        try:
+            self._check_deadline(item.request, (), self._clock() + wait)
+        except RequestRejected as late:
+            after = f", begun once the running tests have ended (expected to end in {wait:.0f} s)" if wait else ""
+            self._queue.remove(item.request_id)
+            self._builds.forget(item.request_id)
+            self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, f"{late}{after}"))
+            return True
+        return False
+
+    def _running_seconds_left(self) -> float:
+        """The seconds until the running tests are expected to have ended: each a median test of its kind after it
+        started, and none for one that has run longer or whose kind no test has finished."""
+        entries, now = self._log.entries(), self._clock()
+        ends = [
+            item.started_at + median_test_seconds(entries, item.request.kind)
+            for item in self._queue.items()
+            if item.state is State.RUNNING and item.started_at is not None
+        ]
+        return max(0.0, max(ends, default=now) - now)
 
     async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
         try:

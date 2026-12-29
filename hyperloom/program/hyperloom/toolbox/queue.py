@@ -62,7 +62,8 @@ class QueuePolicy:
     ``BranchTask.deadline`` and brings forward when EXPLORE's end is pulled earlier; a test whose native builds, if any,
     and one run of its kind would end past it is refused as ``build_after_deadline``, or ``test_after_deadline`` when
     it needs no build; a queued test that one run would take past it when its turn comes is withdrawn unstarted as
-    ``test_after_deadline``. No entry, or 0, means no check.
+    ``test_after_deadline``, the run of a test that waits at its turn for the running tests to end
+    (:meth:`WorkQueue.waits_alone`) counted from their expected end. No entry, or 0, means no check.
 
     ``listed_branches_only`` makes ``branch_k`` the list of branches that may submit at all: a request of a branch
     not in it is refused as ``branch_stopped`` (the scheduler gives every running branch a K and takes it away when it
@@ -300,14 +301,23 @@ class WorkQueue:
             if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
         ]
 
+    def waits_alone(self) -> QueuedTest | None:
+        """The test whose turn it is, when it runs alone (:func:`runs_alone`) and waits for the running tests to end:
+        the queue starts nothing until it has started. ``None`` when no test runs, when one that runs alone does, and
+        when the turn is that of a test that starts beside the others."""
+
+        running, ready = self._running(), self._ready()
+        if not running or not ready or any(runs_alone(item.request) for item in running):
+            return None
+        first = self._turns.first(ready)
+        return first if runs_alone(first.request) else None
+
     def _idle_slots(self, parallel_limit: int | None) -> int:
         """How many more tests the queue would start beside those running: none beside one that runs alone, and none
         while the test whose turn it is runs alone and waits for them to end."""
 
-        running, ready = self._running(), self._ready()
-        if any(runs_alone(item.request) for item in running):
-            return 0
-        if running and ready and runs_alone(self._turns.first(ready).request):
+        running = self._running()
+        if any(runs_alone(item.request) for item in running) or self.waits_alone() is not None:
             return 0
         cap = self.policy.global_concurrency
         return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(running)

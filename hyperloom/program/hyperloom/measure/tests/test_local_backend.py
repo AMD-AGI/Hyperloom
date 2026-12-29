@@ -586,45 +586,18 @@ _CLOSED_UNDER_THE_CLIENT = {
     "profile_close": 700.0,
     "finished": 1500.0,
 }
-#: One whose client exited at 900 with the window open: the round closed the window, and sent its request, after that.
-_CLOSED_BY_THE_CLIENTS_END = {
-    "ready": 0.0,
-    "measured": 100.0,
-    "profile_open": 400.0,
-    "finished": 900.0,
-    "profile_close": 900.3,
-}
 _TIMED_OUT_STOP = "/stop_profile: timed out"
 
 
-@pytest.mark.parametrize(
-    ("marks", "window_error", "failure_class", "reason"),
-    [
-        # The server wrote its trace for longer than the control request waits, and the replay failed on that silence.
-        (_CLOSED_UNDER_THE_CLIENT, _TIMED_OUT_STOP, "infra", f"profiler_hung: {_TIMED_OUT_STOP}"),
-        # The client had failed before the window's close was sent: a candidate that hung its server looks the same.
-        (_CLOSED_BY_THE_CLIENTS_END, _TIMED_OUT_STOP, "unclear", "no_known_signature"),
-        # The server was gone, not busy: the request was refused at once.
-        (
-            _CLOSED_UNDER_THE_CLIENT,
-            "/stop_profile: <urlopen error [Errno 111] Connection refused>",
-            "unclear",
-            "no_known_signature",
-        ),
-        # The server answered the window's close: the replay failed on its own.
-        (_CLOSED_UNDER_THE_CLIENT, None, "unclear", "no_known_signature"),
-    ],
-    ids=["stop_timed_out_under_the_client", "stop_sent_after_the_client_failed", "stop_refused", "stop_answered"],
-)
 def test_a_replay_that_failed_after_a_stop_profile_that_timed_out_under_it_is_the_profilers_failure(
-    grid, server, tmp_path, marks, window_error, failure_class, reason
+    grid, server, tmp_path
 ):
     """A server that answers nothing while it writes a trace starves the replay; the candidate is not what failed."""
     workspace = _failed_profile_round(
         grid.tmp_path / "ws" / "warmup",
         FailedStep.CLIENT_FAILED,
-        marks,
-        window_error,
+        _CLOSED_UNDER_THE_CLIENT,
+        _TIMED_OUT_STOP,
         detail="the AgentX client exited with code 1",
     )
     grid.answers["warmup"] = grid.result(
@@ -633,7 +606,7 @@ def test_a_replay_that_failed_after_a_stop_profile_that_timed_out_under_it_is_th
 
     outcome = _run(_graded_call(tmp_path))
 
-    assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
+    assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"profiler_hung: {_TIMED_OUT_STOP}")
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -61,6 +62,8 @@ from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.scheduling.candidates import MERGE_INFRA_RETRIES, NOT_STACKABLE_ANSWERS, Candidates
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionKind, DecisionLog
+from hyperloom.scheduling.events import IntegrationProfiler
+from hyperloom.scheduling.explore import EXPLORE_TICK_SECONDS, ExploreWindow
 from hyperloom.scheduling.integrator import (
     ADOPTING_LEAD,
     ALREADY_ON_HEAD,
@@ -97,6 +100,7 @@ from hyperloom.rulegate.power import (
 )
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, Workload
+from hyperloom.scheduling.tests.loop_doubles import QuietEvents, doubled_loop
 from hyperloom.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
     MAIN_POINT,
@@ -111,6 +115,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
     recipe_effect,
     session_gate,
 )
+from hyperloom.scheduling.tests.test_branches import NOW
 from hyperloom.tests.fakes import quick_polls  # noqa: F401
 from hyperloom.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, TestJob
 from hyperloom.toolbox.tests.fake_model import Fate
@@ -2008,6 +2013,61 @@ async def test_a_commit_found_while_the_rounds_end_gets_no_merge_test(
     assert await asyncio.wait_for(merging, WAIT_SECONDS) == ()
     await asyncio.wait_for(finishing[0], WAIT_SECONDS)
     assert len(bench.merge_tests()) == 1
+
+
+class _HeadProfile(QuietEvents):
+    """The session's events with a profile of the integration head: stopping it takes its PROFILE test back."""
+
+    def __init__(self, profiler: IntegrationProfiler) -> None:
+        self._profiler = profiler
+
+    async def stop_profiling(self) -> None:
+        await self._profiler.stop()
+
+
+async def test_a_merge_whose_confirm_waits_behind_the_head_s_profile_when_explore_ends_still_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The head's profile, queued while the merge test ran, starts as that test ends, before the gate asks for the
+    confirm, and no test starts beside a running profile. EXPLORE takes the profile back before it gives the confirm
+    its time, so the confirm runs in that time and the merge lands."""
+
+    bench = await _bench(tmp_path / "bench", tags=("c1",))
+    loop = doubled_loop(tmp_path / "loop")
+    session_tests = SessionTests(bench.toolbox, loop.time.clock)
+    profiler = IntegrationProfiler(bench.toolbox, session_tests, bench.handle(Role.OBSERVER), loop.time.clock)
+    loop.explorer._integrator = bench.integrator  # type: ignore[assignment]
+    loop.explorer._events = _HeadProfile(profiler)  # type: ignore[assignment]
+    merge_test_ends = _hold(bench, monkeypatch, lambda test: test.purpose is Purpose.INTEGRATION)
+    _hold(bench, monkeypatch, lambda test: test.kind is TestKind.PROFILE)
+    run = bench.toolbox.executor.run
+
+    async def on_a_clock_that_stands(job: TestJob) -> TestResult:
+        """The bench's round works in real time, which the virtual clock cannot see: the clock stands from the
+        confirm's start, so what the round does with it takes no clock time."""
+
+        if job.request.purpose is Purpose.CONFIRM:
+            loop.time.hold()
+        return await run(job)
+
+    monkeypatch.setattr(bench.toolbox.executor, "run", on_a_clock_that_stands)
+    window = ExploreWindow(
+        bench.root, bench.root, NOW + EXPLORE_TICK_SECONDS, NOW + 3600.0, 600.0, math.inf, math.inf, (), ()
+    )
+    loop.time.hold()
+    exploring = asyncio.ensure_future(loop.explorer.run(window))
+    await _until(lambda: bool(bench.merge_tests()))
+    profiler.start(bench.root, bench.root)
+    await _until(lambda: any(test.kind is TestKind.PROFILE for test in bench.toolbox.requests.values()))
+    merge_test_ends.set()
+    await _until(lambda: bool(_confirms(bench)))
+    assert profiler.running and not bench.toolbox.results.keys() & _confirms(bench).keys()
+    loop.time.release()
+
+    await asyncio.wait_for(exploring, WAIT_SECONDS)
+
+    assert await bench.outcome("c1") is MergeOutcome.MERGED, "the confirm ran in the time EXPLORE gave it"
+    assert await bench.repo.head(INTEGRATION_BRANCH) != bench.root
 
 
 #: ``d1`` and ``e1``, each made on a branch of its own off the root, gain 2% and 1% on it, and 4% together.

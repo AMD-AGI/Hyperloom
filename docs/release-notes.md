@@ -333,13 +333,17 @@ it.
   trace, and beside another test's server it took the host to its memory limit. PRELUDE lasts longer by the root
   profile, which runs before or after the baseline tests and not beside them. In EXPLORE every profile a branch asks for
   keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
-  session runs fewer tests the more profiles its branches ask for. A test that waits out an infrastructure retry still
+  session runs fewer tests the more profiles its branches ask for. A profile that would end past its branch's deadline
+  when started as those tests end, each expected to take the median test of its kind, keeps no slot empty: it is
+  withdrawn at its turn as `test_after_deadline`. A test that waits out an infrastructure retry still
   counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
   profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
-  `judge_prompt` version in `policy_versions` changes. A profile whose `/stop_profile` timed out under the running
-  replay, and whose replay client then failed, now ends as the infrastructure failure
-  `profiler_hung: /stop_profile: timed out`, which is not retried. Before, it read as an unclear `no_known_signature`,
-  the profile ran again and failed the same way, and the profiled commit was recorded `candidate_failed`.
+  `judge_prompt` version in `policy_versions` changes. When EXPLORE ends, the integration head's profile is taken back
+  before a merge waiting for its confirm gets its time, so the confirm does not wait behind the profile. A profile
+  whose `/stop_profile` timed out under the running replay, and whose replay client then failed, now ends as the
+  infrastructure failure `profiler_hung: /stop_profile: timed out`, which is not retried. Before, it read as an
+  unclear `no_known_signature`, the profile ran again and failed the same way, and the profiled commit was recorded
+  `candidate_failed`.
 
 ### Removed
 
