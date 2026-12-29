@@ -63,7 +63,7 @@ from hyperloom.scheduling.final import (
     sweep_curve,
 )
 from hyperloom.scheduling.final_nodes import Anchor
-from hyperloom.scheduling.final_root import COLD_STARTS, RootStart
+from hyperloom.scheduling.final_root import COLD_START, RootBeside, RootStart
 from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
 from hyperloom.scheduling.leg_watch import LegWatch
 from hyperloom.session.clock import Clock
@@ -354,7 +354,7 @@ class Bench:
 
         records = FinalRecords(self.tmp_path / FINAL_DIR, node)
         records.begin(STATE)
-        records.write(COLD_STARTS[0], self.root, RootStart(BASELINE_VALUE), None)
+        records.write(COLD_START, self.root, RootStart(BASELINE_VALUE), None)
 
     def fail(self, tag: str, fate: Fate, kind: TestKind | None = None) -> None:
         """Every FINAL test of ``tag``'s commit (of ``kind`` when given) ends in ``fate``."""
@@ -1125,39 +1125,35 @@ def _recorded_at(candidates: FinalCandidates, value: float) -> FinalCandidates:
     return replace(candidates, integration=replace(candidates.integration, recorded_value=value))
 
 
-async def test_a_baseline_measured_low_as_the_session_opened_does_not_raise_the_gain_and_is_warned_about(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_a_baseline_measured_low_as_the_session_opened_does_not_raise_the_gain(tmp_path: Path) -> None:
     bench = await _opened_low(tmp_path)
 
     choice = await bench.selector().select(_recorded_at(bench.candidates(both=False), 1100.0))
 
     [check] = choice.checks
-    assert choice.chosen == check.candidate and choice.root is not None
+    assert choice.chosen == check.candidate
+    assert choice.root == RootBeside(BASELINE_VALUE, pytest.approx(ROOT_BESIDE), pytest.approx(ROOT_BESIDE))
     assert check.gain_pct == pytest.approx((1100.0 / ROOT_BESIDE - 1.0) * 100.0), "over the root beside it, not 10 %"
     assert check.baseline_gain_pct == pytest.approx(10.0)
-    assert choice.root.value == pytest.approx(ROOT_BESIDE) and choice.root.baseline == BASELINE_VALUE
-    assert choice.root.baseline_off_pct == pytest.approx((BASELINE_VALUE / ROOT_BESIDE - 1.0) * 100.0)
-    assert len(bench.root_starts()) == 2, (
-        "the first is off the baseline, and the second says it is the baseline that is"
-    )
-    assert "7.4% below the root" in choice.root.warning and choice.root.warning in caplog.text
-    assert {(test.kind, test.accuracy) for test in bench.root_starts().values()} == {(TestKind.TEST, True)}
+    [start] = bench.root_starts().values()
+    assert (start.kind, start.accuracy) == (TestKind.TEST, True)
 
 
-async def test_a_root_that_reads_its_baseline_beside_the_candidates_is_started_once_and_warns_of_nothing(
-    tmp_path: Path,
-) -> None:
-    bench = await Bench(tmp_path).build(CURVES)
+async def test_a_root_measured_low_beside_the_candidates_does_not_raise_the_gain(tmp_path: Path) -> None:
+    curves = dict(CURVES)
+    bench = await Bench(tmp_path).build(curves)
+    curves[frozenset()] = {MAIN_POINT: BASELINE_VALUE * 0.9}
 
     choice = await bench.selector().select(bench.candidates())
 
-    assert len(bench.root_starts()) == 1 and choice.root is not None
-    assert (choice.root.value, choice.root.warning) == (pytest.approx(BASELINE_VALUE), "")
+    assert choice.root == RootBeside(BASELINE_VALUE, pytest.approx(BASELINE_VALUE * 0.9), BASELINE_VALUE)
     assert [check.gain_pct for check in choice.checks] == [pytest.approx(4.0), pytest.approx(6.0)]
+    assert len(bench.root_starts()) == 1
 
 
-async def test_a_root_that_cannot_be_measured_leaves_the_gain_unsaid_and_the_choice_as_it_is(tmp_path: Path) -> None:
+async def test_a_root_that_cannot_be_measured_leaves_the_gain_unsaid_and_the_choice_as_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     bench.commits["root"] = bench.root
     bench.fail("root", Fate.MEASUREMENT)
@@ -1167,8 +1163,8 @@ async def test_a_root_that_cannot_be_measured_leaves_the_gain_unsaid_and_the_cho
     [check] = choice.checks
     assert choice.chosen == check.candidate and choice.root is not None and choice.root.value is None
     assert (check.gain_pct, check.baseline_gain_pct) == (None, pytest.approx(4.0))
-    assert "was not measured beside the candidates" in choice.root.warning
-    assert "measurement_failed" in choice.root.warning and len(bench.root_starts()) == 3
+    assert "measurement_failed" in choice.root.error and len(bench.root_starts()) == 1
+    assert f"the root was not measured beside the candidates: {choice.root.error}" in caplog.text
 
 
 async def test_a_candidate_that_is_the_root_is_what_the_other_one_s_gain_is_over(tmp_path: Path) -> None:
@@ -1183,7 +1179,6 @@ async def test_a_candidate_that_is_the_root_is_what_the_other_one_s_gain_is_over
     assert choice.root is not None and choice.root.value == of_root.curve[CONC] == pytest.approx(1020.0)
     assert (of_root.gain_pct, of_branch.gain_pct) == (pytest.approx(0.0), pytest.approx((1060 / 1020 - 1) * 100))
     assert [test.kind for test in bench.root_starts().values()].count(TestKind.TEST) == 1, "its reproduction alone"
-    assert "no two tests of the root agree" in choice.root.warning, "one test alone says the baseline is off"
 
 
 @pytest.mark.parametrize(
@@ -1204,5 +1199,5 @@ async def test_a_candidate_that_is_the_root_and_that_the_gate_refuses_is_nothing
 
     choice = await bench.selector().select(replace(bench.candidates(), integration=root))
 
-    assert choice.root is not None and choice.root.value is None and says in choice.root.warning
+    assert choice.root is not None and choice.root.reference is None and says in choice.root.error
     assert [check.gain_pct for check in choice.checks] == [None, None]

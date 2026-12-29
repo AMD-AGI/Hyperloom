@@ -706,8 +706,8 @@ When the session ends, report:
   `run_*.log` (a resume, `final-only` or sweep log has none);
 - `stop_reason`, `error` and whether the stop was clean;
 - the final selection from `MB-report.md`: the chosen commit and its gain (`gain %`), which
-  is over the root FINAL measured beside it, with the `Warning:` line above the table when
-  there is one, or why none was chosen;
+  is over the higher of the root FINAL measured beside it and the baseline, with the
+  `Warning:` line above the table when there is one, or why none was chosen;
 - unless the sweep was off, the `status` in `MB-reports/conc_sweep_summary.json`; for
   the points it did not reach, see [Concurrency sweep points left](#concurrency-sweep-points-left).
 

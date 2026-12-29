@@ -152,21 +152,18 @@ it.
 
 ### Changed
 
-- **FINAL measures the root beside its candidates, and the gain it reports is over that value.** **Breaking** for a
-  reader of `gain_pct` (see
-  [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-root-measured-in-final)).
+- **FINAL measures the root again beside its candidates, and the gain it reports is over the higher of that value and
+  the baseline.** **Breaking** for a reader of `gain_pct` (see
+  [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-higher-of-two-root-values)).
   The gain was over the baseline PRELUDE measured hours earlier, so a baseline that was measured too low was reported
-  as a gain. FINAL now cold-starts the root in the same queue as its candidates: once when that reads what the
-  baseline does, within 2% or the session's bar where that is higher, otherwise until two starts agree, three at
-  most. When the baseline is off that value by more, `MB-report.md` and the log carry a warning. The gain over the
-  baseline is still reported, beside it. FINAL takes one root test longer, and up to three where the baseline is off or
-  a root test fails; an AgentX test at the default trace window takes 75 to 90 minutes.
+  as a gain. FINAL now cold-starts the root once, in the same queue as its candidates, and `MB-report.md` gives both
+  values. The gain over the baseline is still reported, beside it. FINAL takes one root test longer; an AgentX test at
+  the default trace window takes 75 to 90 minutes.
 
-- **The Recipe KB is given the gain FINAL measured beside the root.** CLOSE wrote the gain over PRELUDE's baseline, so
-  one that was measured too low raised the gain of the record, and an AgentX champion is chosen by its gain. An
-  AgentX record's `candidate_interactivity` and `baseline_interactivity` are FINAL's pair as well. When FINAL could
-  not measure the root (`root_not_measured`), or no two tests of it agree, or its only one does not agree with
-  the baseline (`root_not_confirmed`), nothing is written. A record an earlier session wrote keeps its gain.
+- **The Recipe KB is given the gain FINAL reports.** CLOSE wrote the gain over PRELUDE's baseline, so one that was
+  measured too low raised the gain of the record, and an AgentX champion is chosen by its gain. An AgentX record's
+  `candidate_interactivity` and `baseline_interactivity` are the two values that gain compares. When FINAL could not
+  measure the root, nothing is written (`root_not_measured`). A record an earlier session wrote keeps its gain.
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is

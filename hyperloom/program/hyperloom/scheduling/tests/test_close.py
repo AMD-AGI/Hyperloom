@@ -74,7 +74,7 @@ from hyperloom.scheduling.exports import (
     step_lines,
 )
 from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
-from hyperloom.scheduling.final_root import root_beside
+from hyperloom.scheduling.final_root import RootStart, root_beside
 from hyperloom.scheduling.integrator import (
     ADOPTING_LEAD,
     SUPERSEDED,
@@ -332,7 +332,7 @@ async def test_the_recipe_kb_gets_the_gain_final_measured_beside_the_root(
 ) -> None:
     """The session recorded the commit at 1041 over a baseline of 1000, 4.1 %; FINAL read 1060 beside a root of 1040."""
 
-    choice = dataclasses.replace(CHOICE, root=root_beside((1040.0, 1040.0), 1000.0, 2.0))
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(1040.0), 1000.0))
     store = FakeRecipeStore()
 
     closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
@@ -344,18 +344,21 @@ async def test_the_recipe_kb_gets_the_gain_final_measured_beside_the_root(
     assert store.knowledge["validated_e2e_gain"] == pytest.approx((1060 / 1040 - 1) * 100)
 
 
-@pytest.mark.parametrize(
-    ("starts", "reason"),
-    [((), "root_not_measured"), ((950.0,), "root_not_confirmed"), ((900.0, 1100.0, 950.0), "root_not_confirmed")],
-)
-async def test_a_gain_over_a_root_final_could_not_measure_or_confirm_is_not_written_to_the_recipe_kb(
-    layout: SessionLayout,
-    blackboard: LocalBlackboard,
-    final: FinalRecipe,
-    starts: tuple[float, ...],
-    reason: str,
+async def test_a_root_measured_low_beside_the_commit_does_not_raise_the_gain_of_the_recipe_kb(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
 ) -> None:
-    choice = dataclasses.replace(CHOICE, root=root_beside(starts, 1000.0, 2.0, "cards lost"))
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(900.0), 1000.0))
+    store = FakeRecipeStore()
+
+    await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(REASON, choice, "", HARD_STOP)
+
+    assert store.knowledge is not None and store.knowledge["validated_e2e_gain"] == pytest.approx(6.0)
+
+
+async def test_a_gain_beside_which_final_could_not_measure_the_root_is_not_written_to_the_recipe_kb(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(error="cards lost"), 1000.0))
     store = FakeRecipeStore()
 
     closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
@@ -364,7 +367,7 @@ async def test_a_gain_over_a_root_final_could_not_measure_or_confirm_is_not_writ
 
     assert closed.exports is not None
     written = closed.exports.kb_write_back
-    assert (written.status, written.reason) == ("skipped", reason)
+    assert (written.status, written.reason) == ("skipped", "root_not_measured")
     assert (store.knowledge, store.promoted) == (None, None)
 
 
@@ -804,50 +807,36 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
 
 
 @pytest.mark.parametrize(
-    ("values", "says"),
+    ("start", "says"),
     [
-        (None, ["Gains are over the session's baseline: the root is the one candidate."]),
+        (None, "Gains are over the session's baseline: the root is the one candidate."),
         (
-            (1000.0,),
-            [
-                "Gains are over the root measured beside the candidates: 1000.00 (1 test); the session's baseline is "
-                "1000.00 (+0.0%)."
-            ],
+            RootStart(1100.0),
+            "Gains are over 1100.00, the higher of the root measured beside the candidates (1100.00) and the session's "
+            "baseline (1000.00).",
         ),
         (
-            (1100.0, 1100.0),
-            [
-                (
-                    "Gains are over the root measured beside the candidates: 1100.00 (2 tests); the session's baseline is "
-                    "1000.00 (-9.1%)."
-                ),
-                (
-                    "Warning: the session's baseline (1000.00) is 9.1% below the root as it was measured beside the "
-                    "candidates (1100.00): every gain recorded over that baseline before FINAL is too high"
-                ),
-            ],
+            RootStart(900.0),
+            "Gains are over 1000.00, the higher of the root measured beside the candidates (900.00) and the session's "
+            "baseline (1000.00).",
         ),
         (
-            (),
-            [
-                "Warning: the root was not measured beside the candidates (cards lost), so no gain over it is reported: "
-                "the one over the session's baseline is not checked"
-            ],
+            RootStart(error="cards lost"),
+            "Warning: the root was not measured beside the candidates (cards lost), so only the gain over the session's "
+            "baseline is reported.",
         ),
     ],
-    ids=["the-root-alone", "agrees", "off", "not-measured"],
+    ids=["the-root-alone", "baseline-low", "root-low", "not-measured"],
 )
-def test_the_report_says_what_its_gains_are_over_and_warns_when_the_baseline_is_off(
-    values: tuple[float, ...] | None, says: list[str]
-) -> None:
-    root = None if values is None else root_beside(values, 1000.0, 2.0, "cards lost")
+def test_the_report_says_what_its_gains_are_over(start: RootStart | None, says: str) -> None:
+    root = None if start is None else root_beside(start, 1000.0)
     final = dataclasses.replace(CHOICE, root=root)
     report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()
 
     at = lines.index(f"Reason: {final.reason}") + 1
-    assert lines[at : lines.index("", at)] == says
+    assert lines[at : lines.index("", at)] == [says]
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

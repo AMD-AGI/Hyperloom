@@ -20,7 +20,7 @@ import pytest
 from hyperloom.contracts.gate import RegressionOutcome
 from hyperloom.contracts.measurement import FailureClass, TestKind, TestRequest, TestResult, Validity
 from hyperloom.scheduling.final import FinalCandidates, FinalSelector
-from hyperloom.scheduling.final_root import COLD_STARTS
+from hyperloom.scheduling.final_root import COLD_START
 from hyperloom.scheduling.final_steps import (
     CHECKS_DIR,
     CHOSEN_FILE,
@@ -287,7 +287,7 @@ async def test_records_that_cannot_be_written_do_not_end_final(
     choice = await _selector(bench).select(_candidates(bench))
 
     assert choice.chosen is not None
-    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, COLD_STARTS[0], CHOSEN_FILE))
+    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, COLD_START, CHOSEN_FILE))
 
 
 def _window(bench: Bench, seconds: float, tests_at_once: int = 1) -> FinalWindow:
@@ -493,14 +493,14 @@ async def test_the_root_s_cold_start_is_a_step_that_is_left_for_want_of_time_and
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     await _cut_with_its_sweep_under_way(bench)
-    [ended] = _final(bench).rglob(f"{COLD_STARTS[0].name}.json")
+    [ended] = _final(bench).rglob(f"{COLD_START.name}.json")
     kept = ended.read_text()
     ended.unlink()
     asked = len(bench.root_starts())
 
     with pytest.raises(FinalUnfinished) as unfinished:
         await _selector(bench).select(_candidates(bench), _window(bench, 0.5 * TEST_SECONDS))
-    assert unfinished.value.left["root"] == (COLD_STARTS[0].name,) and len(bench.root_starts()) == asked
+    assert unfinished.value.left["root"] == (COLD_START.name,) and len(bench.root_starts()) == asked
 
     ended.write_text(kept)
     choice = await _selector(bench).select(_candidates(bench))
@@ -509,24 +509,14 @@ async def test_the_root_s_cold_start_is_a_step_that_is_left_for_want_of_time_and
     assert choice.root is not None and choice.root.value == 1000.0
 
 
-async def test_a_root_that_never_measures_is_started_three_times_over_all_legs_and_final_chooses(
-    tmp_path: Path,
-) -> None:
-    """No leg holds three cold starts in a row: the ones that failed in an earlier leg count."""
-
+async def test_a_root_that_did_not_measure_in_an_earlier_leg_is_not_started_again(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     bench.commits["root"] = bench.root
     bench.fail("root", Fate.MEASUREMENT)
-    choice, legs = None, 0
-    while choice is None and legs < 8:
-        legs, before = legs + 1, len(bench.root_starts())
-        window = FinalWindow(
-            2.5 * TEST_SECONDS, lambda before=before: (len(bench.root_starts()) - before) * TEST_SECONDS, TEST_SECONDS
-        )
-        try:
-            choice = await _selector(bench).select(_candidates(bench), window)
-        except FinalUnfinished:
-            assert window.progressed, "each leg leaves the next one less to do"
+    await _cut_with_its_sweep_under_way(bench)
+    assert len(bench.root_starts()) == 1
 
-    assert choice is not None and choice.chosen is not None and legs > 1 and len(bench.root_starts()) == 3
-    assert choice.root is not None and choice.root.value is None and "measurement_failed" in choice.root.warning
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert choice.chosen is not None and len(bench.root_starts()) == 1
+    assert choice.root is not None and choice.root.value is None and "measurement_failed" in choice.root.error

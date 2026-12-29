@@ -988,7 +988,7 @@ esac
   ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
   ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
   reads the integration head without that merge. FINAL starts no step of its validation that would end later than that
-  moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, each
+  moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the
   cold start of the root one, the sweep one for each of its concurrencies, the regression set one for every run it has still to make. An AgentX reproduction
   that needs a third test checks the window again before starting it. If it does not fit, FINAL keeps the first two
   and leaves the third: the next leg on the same node, against the same record, runs that test alone. The steps
@@ -1118,7 +1118,7 @@ reported. When FINAL chose nothing the session stays handed over (exit 75), and 
 FINAL chose once CLOSE has run, apart from `--max-hours` and `--max-gpu-hours`; `conc-sweep SESSION_DIR` runs the same
 sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
 session's own. The commit FINAL chose is swept only when it is not the root and its reproduction gained over the
-root FINAL measured beside it (over the baseline where that gave no value); when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
+higher of the root FINAL measured beside it and the baseline (over the baseline where the root gave no value); when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
 the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with an
 empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
 The points are `--conc-sweep-concs C1,C2,...` when given, else every

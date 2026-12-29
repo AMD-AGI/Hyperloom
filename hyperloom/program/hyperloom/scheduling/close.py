@@ -174,16 +174,19 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
 
 
 def _root_lines(root: RootBeside | None) -> list[str]:
-    """What the gains are over: the root as FINAL measured it beside the candidates, and the session's baseline."""
+    """What the gains are over: the higher of the root as FINAL measured it and the session's baseline."""
 
     if root is None:
         return ["Gains are over the session's baseline: the root is the one candidate."]
-    lines = [f"Warning: {root.warning}"] if root.warning else []
-    if root.value is None:
-        return lines
-    tests = f"{len(root.values)} test{'s' if len(root.values) > 1 else ''}"
-    said = f"Gains are over the root measured beside the candidates: {root.value:.2f} ({tests})"
-    return [f"{said}; the session's baseline is {root.baseline:.2f} ({_pct(root.baseline_off_pct)}%).", *lines]
+    if root.value is None or root.reference is None:
+        return [
+            f"Warning: the root was not measured beside the candidates ({root.error or 'no reason given'}), so only the "
+            "gain over the session's baseline is reported."
+        ]
+    return [
+        f"Gains are over {root.reference:.2f}, the higher of the root measured beside the candidates "
+        f"({root.value:.2f}) and the session's baseline ({root.baseline:.2f})."
+    ]
 
 
 def _pct(value: float | None) -> str:

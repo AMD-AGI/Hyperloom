@@ -489,28 +489,27 @@ against. Both are null unless the session's baseline was measured more than once
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
 unknown keys must accept both.
 
-### Required: a reader of a session's final gain reads it over the root measured in FINAL
+### Required: a reader of a session's final gain reads it over the higher of two root values
 
-FINAL measures the root again beside its candidates, and the gain it reports is over that value and no longer over
-the session's baseline:
+FINAL measures the root again beside its candidates, and the gain it reports is over that value or the session's
+baseline, whichever is higher, and no longer over the baseline alone:
 
 * `gain_pct` of `outcome.final` in `MB-reports/session_breakdown.json`, and of `final.checks[]` in `MB-report.json`,
   is that gain. The gain over the baseline, which `gain_pct` was, is in the new `baseline_gain_pct` beside it. When
   the root could not be measured in FINAL, `gain_pct` is null. When the root is FINAL's only candidate, it is over
   the baseline, as before.
 * `outcome.final` gains `root_value`, what the root measured there, and `final` of `MB-report.json` gains `root`: the
-  baseline, each cold start of the root, their median, how far the baseline is off it, and the warning where that is
-  too far. A reader that refuses unknown keys must accept these.
-* FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the lines above the table
-  say what the root measured and carry the warning.
+  baseline, that value, the higher of the two (`reference`), and in `error` why the root was not measured. A reader
+  that refuses unknown keys must accept these.
+* FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the line above the table
+  gives both root values.
 * The gain CLOSE writes to the Recipe KB is that gain, and an AgentX record's `candidate_interactivity` and
   `baseline_interactivity` are the two values it compares. The write-back is skipped when the root could not be
-  measured (`root_not_measured`), and when no two tests of the root agree, or its only one does not agree with
-  the baseline (`root_not_confirmed`): `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md`
-  carry the reason. `confirmed` of `final.root` in `MB-report.json` is false in both cases.
+  measured (`root_not_measured`): `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry
+  the reason.
 
-FINAL takes one test of the root longer, and up to three where the baseline is off or a test of the root fails. In a
-session that runs in legs, each such test is a step of its own, which a leg that has no time for it leaves to the next.
+FINAL takes one test of the root longer. In a session that runs in legs, that test is a step of its own, which a leg
+that has no time for it leaves to the next.
 
 ### Recommended: a declared correctness fix counts on its repro cases alone
 

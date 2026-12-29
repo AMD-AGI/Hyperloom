@@ -304,8 +304,9 @@ class SessionEnding:
     """How the session ended, for the breakdown's ``outcome``: the reason it stopped, its status, the furthest phase it
     entered, when it stopped everything (clock seconds; ``None`` before it has), and FINAL's reproduced value of the
     commit it chose on the session's metric with that value's gain in percent, ``None`` when FINAL chose none. The gain
-    is over ``final_root_value``, the root as FINAL measured it beside that commit, and ``final_baseline_gain_pct`` is
-    the one over the session's baseline; the root is ``None`` where FINAL did not measure it."""
+    is over the higher of ``final_root_value``, the root as FINAL measured it beside that commit, and the session's
+    baseline, and ``final_baseline_gain_pct`` is the one over the baseline alone; the root is ``None`` where FINAL did
+    not measure it."""
 
     stop_reason: str
     status: str

@@ -22,9 +22,9 @@ within the same tolerance. That holds a head recorded on another node, and the i
 again on its node, to what the commit gained where it was judged. A candidate whose value was recorded on another
 node is not held to the rule's speed gates that compare its cold start with that value: they would compare two
 nodes. The rule's gates against the root's baseline are this node's, and hold it. Every other refusal still holds
-each back, as dropped or failed requests do. The root is cold-started beside the candidates
-(:mod:`~hyperloom.scheduling.final_root`), and every check records its reproduction's gain over that value and over
-the root's PRELUDE baseline, what that reproduction measured against the commit's record as it is carried here, what
+each back, as dropped or failed requests do. The root is cold-started once beside the candidates
+(:mod:`~hyperloom.scheduling.final_root`), and every check records its reproduction's gain over the higher of that
+value and the root's PRELUDE baseline, the one over the baseline alone, what that reproduction measured against the commit's record as it is carried here, what
 refused it and, for a reproduction that was not held to them, the speed refusals it was not held to; a FINAL that chooses nothing
 names each candidate's reason. FINAL waits for every validation test it started, past its reserve and the session's
 deadline if need be. In a leg that is told when its time is over it starts no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
@@ -36,7 +36,7 @@ other operating point, so its candidates are not swept, and the choice's reason 
 After CLOSE, :class:`ConcSweep` sweeps the root and the commit FINAL chose over the concurrencies the InferenceX arm
 of the session's frozen base publishes, or the operator's ``--conc-sweep-concs`` for a base no InferenceX arm gave,
 with the workload's CONC among them. The commit FINAL chose is swept only when it is not the root and its
-reproduction gained over the root measured beside it; otherwise, when FINAL chose the root, chose nothing or chose a commit that did
+reproduction gained; otherwise, when FINAL chose the root, chose nothing or chose a commit that did
 not gain, the root alone is swept, and the report's optimized arm says ``no_optimization``. A session that closed
 with no FINAL has no baseline to sweep and is not swept. Both arms are submitted at once, so they run side by side
 where the session runs two tests at once. An
@@ -113,12 +113,10 @@ from hyperloom.scheduling.conc_sweep.rows import (
 from hyperloom.scheduling.explore import integration_row
 from hyperloom.scheduling.final_nodes import Anchor, session_anchor
 from hyperloom.scheduling.final_root import (
-    COLD_STARTS,
+    COLD_START,
     ROOT_LABEL,
     RootBeside,
     RootStart,
-    cold_started,
-    drift_bar,
     root_beside,
 )
 from hyperloom.scheduling.final_steps import (
@@ -196,9 +194,8 @@ class FinalCandidate:
 
 @dataclass(frozen=True)
 class FinalCandidates:
-    """The candidates, ``baseline_value``, the baseline of the primary metric the session recorded for its root,
-    ``root_commit``, and ``bar_pct``, the smallest gain the rule keeps on that metric. ``state`` names what the session
-    held when they were chosen
+    """The candidates, and ``baseline_value``, the baseline of the primary metric the session recorded for its root,
+    ``root_commit``. ``state`` names what the session held when they were chosen
     (:func:`~hyperloom.scheduling.final_steps.session_state`): a FINAL that carries on an earlier one's validation
     does so only over the same state."""
 
@@ -207,7 +204,6 @@ class FinalCandidates:
     baseline_value: float
     state: str
     root_commit: str
-    bar_pct: float = 0.0
 
     @property
     def each(self) -> tuple[FinalCandidate, ...]:
@@ -255,9 +251,7 @@ async def choose_candidates(
     node, carried = anchor.nodes.get(head), anchor.carried.get(head)
     candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, node, carried)
     best = await _best_of_its_own(ranked, head, repo)
-    baseline = anchor.baseline
-    bar = baseline.threshold_pct.get(metric, 0.0)
-    return FinalCandidates(candidate, best, baseline.values[metric], session_state(progress), root, bar)
+    return FinalCandidates(candidate, best, anchor.baseline.values[metric], session_state(progress), root)
 
 
 async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metric: str) -> FinalCandidates:
@@ -295,7 +289,7 @@ class CandidateCheck:
     ``carried`` names those that reproduced on it and on the root alike, the root's defects it still carries. ``note``
     says what the choice's reason should carry about a sweep that failed, which leaves the candidate compared at the
     primary conc alone.
-    ``gain_pct`` is its reproduction's gain over the root FINAL measured beside it (:attr:`FinalChoice.root`),
+    ``gain_pct`` is its reproduction's gain over the root's ``reference`` (:attr:`FinalChoice.root`),
     ``baseline_gain_pct`` the one over the session's baseline, and ``reproduction_pct`` how far that
     reproduction measured from the commit's record as it is carried to FINAL's node, each ``None`` when none was
     judged; ``refused_by`` is what kept the reproduction from holding, and ``waived`` the speed refusals it was not
@@ -500,15 +494,15 @@ class FinalSelector:
         await asyncio.to_thread(self._records.begin, candidates.state)
         baseline = candidates.baseline_value
         validated = [asyncio.ensure_future(self._validated(each, baseline, window)) for each in candidates.each]
-        started = asyncio.ensure_future(self._root_starts(candidates, window))
+        started = asyncio.ensure_future(self._root_beside(candidates, window))
         await together(started, *validated)
         if window is not None and window.left:
             raise FinalUnfinished(window.left)
         checks = tuple(filter(None, (check.result() for check in validated)))
         root = started.result() or self._root_among(checks, candidates)
         if root is not None:
-            if root.warning:
-                logger.warning("final: %s", root.warning)
+            if root.reference is None:
+                logger.warning("final: the root was not measured beside the candidates: %s", root.error)
             checks = tuple(self._over_root(check, root) for check in checks)
         choice = replace(pick_final(checks, self._metric, self._workload.conc), root=root)
         await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
@@ -516,17 +510,20 @@ class FinalSelector:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
 
-    async def _root_starts(self, candidates: FinalCandidates, window: FinalWindow | None) -> RootBeside | None:
+    async def _root_beside(self, candidates: FinalCandidates, window: FinalWindow | None) -> RootBeside | None:
         """The root cold-started beside ``candidates``; ``None`` where a candidate is the root, and when ``window``
-        left a start of it."""
+        left its start."""
 
         if any(candidate.root for candidate in candidates.each):
             return None
         baseline = candidates.baseline_value
         root = FinalCandidate(ROOT_LABEL, INTEGRATION_BRANCH, candidates.root_commit, baseline, root=True)
         run = partial(self._root_start, root.commit)
-        start = partial(self._step, candidate=root, run=run, window=window)
-        return await cold_started(start, baseline, drift_bar(candidates.bar_pct))
+        try:
+            started = await self._step(COLD_START, root, run, window)
+        except (TestWithdrawn, RequestRejected) as exc:
+            started = RootStart(error=str(exc))
+        return None if started is None else root_beside(started, baseline)
 
     async def _root_start(self, root: str) -> RootStart:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, root)
@@ -543,12 +540,12 @@ class FinalSelector:
         if own is None or len(checks) < 2:
             return None
         sound = own.reproduced and own.accuracy_passed
-        values, error = ((own.curve[self._workload.conc],), "") if sound else ((), own.refusal)
-        return root_beside(values, candidates.baseline_value, drift_bar(candidates.bar_pct), error)
+        start = RootStart(own.curve[self._workload.conc]) if sound else RootStart(error=own.refusal)
+        return root_beside(start, candidates.baseline_value)
 
     def _over_root(self, check: CandidateCheck, root: RootBeside) -> CandidateCheck:
         value = check.curve.get(self._workload.conc)
-        return replace(check, gain_pct=None if root.value is None else gain_pct(value, root.value))
+        return replace(check, gain_pct=None if root.reference is None else gain_pct(value, root.reference))
 
     async def _validated(
         self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
@@ -642,7 +639,7 @@ class FinalSelector:
         if step is _REPRODUCTION:
             tiebroken = isinstance(completed, _Reproduction) and completed.tiebroken
             return StepTime.in_turn(TIEBREAK_TESTS if tiebroken else 1, test_seconds)
-        if step in COLD_STARTS:
+        if step is COLD_START:
             return StepTime.in_turn(1, test_seconds)
         if step is _SWEEP:
             return StepTime.in_turn(len(self._workload.final_sweep_concs), test_seconds)
@@ -811,8 +808,8 @@ class FrozenBaseUnusable(ValueError):
 
 
 def _gaining_commit(choice: FinalChoice) -> str | None:
-    """The commit ``choice`` chose when it is not the root and its reproduction gained: over the root measured
-    beside it, or over the baseline where that was not measured."""
+    """The commit ``choice`` chose when it is not the root and its reproduction gained, over the baseline
+    alone where the root was not measured beside it."""
     check = choice.chosen_check
     if check is None or check.candidate.root:
         return None
