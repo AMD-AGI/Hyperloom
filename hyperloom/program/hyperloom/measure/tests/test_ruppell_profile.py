@@ -103,6 +103,7 @@ def test_an_agentx_replay_is_sampled_over_a_long_window_unless_its_point_names_o
 ):
     _rounds(grid, monkeypatch, {"status": "failed", "returncode": 1, "error": "the server exited"}, None)
     profile = point(agentx=asked)
+    own = yaml.safe_load(profile.read_text())["benchmark"]
     outcome = _run(_call(tmp_path, profile, kind="profile"))
 
     bench, second = (config["benchmark"] for config in grid.configs)
@@ -111,9 +112,7 @@ def test_an_agentx_replay_is_sampled_over_a_long_window_unless_its_point_names_o
     window = bench["profiler"]["torch_profiler"]
     assert (window["num_steps"], envs.get("RUPPELL_DETAIL"), envs.get("RUPPELL_DETAIL_KINDS")) == (steps, *sample)
     assert window["detailed_annotations"] is False, "it is what turns SGLang's capture profile on"
-    assert second == yaml.safe_load(profile.read_text())["benchmark"], (
-        "the PyTorch profiler gets the point's own window"
-    )
+    assert second == own, "the PyTorch profiler gets the point's own window"
     assert outcome.notes == (BY_PYTORCH + "the server exited",)
 
 
@@ -139,10 +138,11 @@ def test_where_ruppell_cannot_be_used_the_pytorch_profiler_takes_the_profile(
 ):
     _rounds(grid, monkeypatch, None)
     profile = point(**envs)
+    own = yaml.safe_load(profile.read_text())
 
     outcome = _run(_call(tmp_path, profile, kind="profile"))
 
-    assert grid.configs == [yaml.safe_load(profile.read_text())], "one server, launched from the point as it is"
+    assert grid.configs == [own], "one server, launched from the point as it is"
     assert (outcome.returncode, outcome.notes) == (0, (BY_PYTORCH + why,))
 
 
@@ -180,9 +180,10 @@ def test_an_attempt_that_failed_is_followed_by_one_with_the_pytorch_profiler(
 
     _rounds(grid, monkeypatch, left, None)
     profile = point()
+    own = yaml.safe_load(profile.read_text())
     outcome = _run(_call(tmp_path, profile, kind="profile"))
 
-    assert len(grid.configs) == 2 and grid.configs[1] == yaml.safe_load(profile.read_text())
+    assert len(grid.configs) == 2 and grid.configs[1] == own
     assert (outcome.returncode, outcome.notes) == (0, (BY_PYTORCH + why,))
     assert (tmp_path / "out" / "ruppell_attempt.log").read_text() == "Segmentation fault\n"
     assert not (tmp_path / "ws" / "test" / "half_written.json").exists(), "the bundle carries one attempt's round"
@@ -242,7 +243,8 @@ def test_a_framework_ruppell_does_not_know_or_an_operator_who_says_so_gets_the_p
         monkeypatch.setenv(ruppell_profile.PROFILER_ENV, setting)
     _rounds(grid, monkeypatch, None)
     profile = point(framework)
+    own = yaml.safe_load(profile.read_text())
 
     outcome = _run(_call(tmp_path, profile, kind="profile"))
 
-    assert grid.configs == [yaml.safe_load(profile.read_text())] and outcome.notes == ()
+    assert grid.configs == [own] and outcome.notes == ()
