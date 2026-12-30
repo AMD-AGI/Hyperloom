@@ -130,6 +130,18 @@ def test_one_point_per_concurrency_with_run_eval_and_launch_from_the_request(can
     assert "--max-running-requests 77" in envs["EXTRA_SGLANG_ARGS"]
 
 
+def test_a_point_is_named_by_its_place_and_level_and_the_profile_point_by_its_kind(canonical, blobs, tmp_path):
+    env = environment(blobs, tmp_path)
+
+    points = generate_points(env, canonical, tmp_path / "points", concurrency=(8, 64))
+    profile = generate_profile_point(env, canonical, tmp_path / "profile")
+
+    assert points == (tmp_path / "points" / "point-0-c8.yaml", tmp_path / "points" / "point-1-c64.yaml")
+    assert profile == (tmp_path / "profile" / "point-profile.yaml",)
+    assert sorted(p.name for p in (tmp_path / "points").iterdir()) == ["point-0-c8.yaml", "point-1-c64.yaml"]
+    assert [p.name for p in (tmp_path / "profile").iterdir()] == ["point-profile.yaml"]
+
+
 def test_run_eval_follows_the_request_and_concurrency_defaults_to_the_primary_point(canonical, blobs, tmp_path):
     (point,) = generate_points(environment(blobs, tmp_path), canonical, tmp_path / "points")
 
@@ -519,6 +531,27 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
         args = load(point)["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"].split()
         assert [args[i + 1] for i, token in enumerate(args) if token == "--cuda-graph-max-bs"] == [graphs]
         assert "--enable-torch-compile" in args
+
+
+def test_a_profile_point_on_a_frozen_base_leaves_out_what_the_recipe_restates_of_the_base(tmp_path, model, blobs):
+    base = replace(agentx_base(), args=("--tp", "2", "--cuda-graph-max-bs", "32"))
+    canonical = default_canonical(
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        frozen_base=base,
+        shape=WorkloadShape(),
+    )
+    restated = RecipeDelta(config=ConfigDelta(server_args="--cuda-graph-max-bs 32 --enable-torch-compile"))
+    changed = RecipeDelta(config=ConfigDelta(server_args="--enable-torch-compile"))
+
+    (point,) = generate_profile_point(environment(blobs, tmp_path, delta=restated), canonical, tmp_path / "restated")
+    (other,) = generate_profile_point(environment(blobs, tmp_path, delta=changed), canonical, tmp_path / "changed")
+
+    args = load(point)["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert args == load(other)["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert "--enable-torch-compile" in args.split()
 
 
 def test_a_point_seeded_at_another_concurrency_holds_the_sessions_pinned_flags():
