@@ -73,6 +73,18 @@ def test_a_table_that_makes_modules_stale_raises_the_watchdog_of_both_carriers(i
     assert note is not None and f"raised to {seconds}s" in note and "module_gemm_a8w8_blockscale_bpreshuffle" in note
 
 
+def test_the_note_of_a_raised_watchdog_is_these_words(image, tmp_path: Path) -> None:
+    point = _point(tmp_path, "point.yaml", args="--tp 4", **_tuned(tmp_path))
+
+    note = raise_rebuild_watchdog(_call(tmp_path, point), None, {})
+
+    assert note == (
+        "sglang's watchdog raised to 1500s: the patch, the tuned tables or the build variables make 2 aiter module(s) "
+        "stale (module_deepgemm_opus, module_gemm_a8w8_blockscale_bpreshuffle), which the server rebuilds at its first "
+        "prefill"
+    )
+
+
 def test_the_estimate_is_the_builds_plus_the_margin() -> None:
     assert rebuild_watchdog_sec(["m"]) == MODULE_BUILD_LIMIT_SEC + rebuild_watchdog.WATCHDOG_MARGIN_SEC
     assert rebuild_watchdog_sec(["m"]) > 300, "longer than sglang's default watchdog"
