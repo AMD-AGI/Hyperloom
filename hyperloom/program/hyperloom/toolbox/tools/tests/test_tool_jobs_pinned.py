@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +260,26 @@ async def test_a_branch_that_asked_twice_and_leaves_is_the_last_to_leave(tmp_pat
 
     assert cancelled and await runner.wait(job) is JobStatus.CANCELLED
     assert sink.pointers == [], "no branch is left to send the result to"
+
+
+async def test_a_branch_whose_push_the_inbox_did_not_take_is_pushed_to_again_when_another_branch_joins(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sink = RecordingSink(refuse=1)
+    runner = ToolJobs([ScriptedTool()], sink, tmp_path / RESULTS, push_attempts=1, push_delay_seconds=0)
+
+    with caplog.at_level(logging.WARNING):
+        job = runner.submit(request("a"))
+        ended = await runner.wait(job)
+    undelivered = list(sink.pointers)
+    await runner.join(job, "b")
+
+    assert ended is JobStatus.SUCCEEDED and undelivered == []
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"pushing the result of job {job} failed (attempt 1)"),
+        ("ERROR", f"job {job} ended but its result could not be pushed"),
+    ]
+    assert [pointer.branch for pointer in sink.pointers] == ["a", "b"]
 
 
 async def test_the_job_a_restarted_runner_adopted_is_over_and_its_own_result_is_not_in_memory(tmp_path: Path) -> None:

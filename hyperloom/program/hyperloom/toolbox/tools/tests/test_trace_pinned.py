@@ -298,6 +298,32 @@ def test_a_share_table_that_cannot_be_read_gives_no_shares_and_is_logged(
     assert [record.getMessage() for record in caplog.records] == ["op shares not read: kernel_shares.csv is unreadable"]
 
 
+def test_a_share_table_that_is_not_there_gives_no_shares_and_nothing_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        shares = read_op_shares({KERNEL_SHARES_KEY: str(tmp_path / "nowhere" / "kernel_shares.csv")})
+
+    assert shares == {} and caplog.records == []
+
+
+def test_a_point_that_names_no_lengths_is_weighted_by_the_measured_ones_the_request_carries(tmp_path: Path) -> None:
+    measured = {
+        "split_conc": "64",
+        "measured_isl": "7600",
+        "measured_osl": "100",
+        "measured_lengths_source": "the AgentX baseline's computed prompt tokens per request",
+    }
+    profile = probe.write_profile(tmp_path)
+
+    weighted = _digested({"trace_input": str(profile), **IDS, **measured}, tmp_path)
+    unweighted = _digested({"trace_input": str(profile), **IDS, "split_conc": "64"}, tmp_path / "other")
+
+    assert weighted["workload_hints"] == measured and list(weighted["workload_hints"]) == list(measured)
+    assert not weighted["window_degraded_reason"] and set(weighted["phase_fractions"]) == {"prefill", "decode"}
+    assert unweighted["workload_hints"] == {"split_conc": "64"} and unweighted["window_degraded_reason"]
+
+
 def test_the_lengths_a_baseline_measured_and_what_they_are_are_spelled_like_this() -> None:
     split = baseline_lengths(READING, PrefixCacheReading(1000.0, 950.0))
     unsplit = baseline_lengths(READING, None)
