@@ -52,7 +52,7 @@ class SheetBuilds:
         Raises:
             NativeLayError: The sheet names none, or the store's entry is missing or is not the named build.
         """
-        return self._proven(root_id, lambda outputs: [path for path in outputs if path.parts[:1] != (import_name,)])
+        return self._proven(root_id, lambda path: path.parts[:1] == (import_name,))
 
     def executable_record(self, root_id: str) -> BuildRecord:
         """The proven ready record the sheet names for the executable root ``root_id``: it made at least one output and
@@ -61,7 +61,7 @@ class SheetBuilds:
         Raises:
             NativeLayError: As :meth:`record`.
         """
-        record = self._proven(root_id, lambda outputs: [])
+        record = self._proven(root_id, lambda path: True)
         plain = [output.path for output in record.outputs if output.mode != EXECUTABLE]
         if not record.outputs or plain:
             what = f"outputs that are not executables: {plain[:3]}" if plain else "no output"
@@ -75,9 +75,10 @@ class SheetBuilds:
         Raises:
             NativeLayError: As :meth:`record`.
         """
-        return self._proven(root_id, lambda outputs: [path for path in outputs if not _module_file(path)])
+        return self._proven(root_id, lambda path: len(path.parts) == 1 and path.suffix == _MODULE_SUFFIX)
 
-    def _proven(self, root_id: str, outside: Callable[[list[PurePosixPath]], list[PurePosixPath]]) -> BuildRecord:
+    def _proven(self, root_id: str, in_place: Callable[[PurePosixPath], bool]) -> BuildRecord:
+        """The record the sheet names for ``root_id``, proven, each of its outputs at a path ``in_place`` accepts."""
         named = self._named.get(root_id)
         if named is None:
             raise NativeLayError(f"{root_id}: a runtime root whose build the sheet does not name")
@@ -85,7 +86,7 @@ class SheetBuilds:
             record = self._store.read(self._inputs_of(named).inputs)
         except BuildRefused as exc:
             raise NativeLayError(f"{root_id}: the stored build {named.key} is refused: {exc}") from None
-        problem = self._problem(record, named, outside)
+        problem = self._problem(record, named, in_place)
         if problem:
             raise NativeLayError(f"{root_id}: the stored build {named.key} {problem}")
         return record  # type: ignore[return-value]  # _problem refused None
@@ -113,12 +114,7 @@ class SheetBuilds:
         finally:
             os.close(root_fd)
 
-    def _problem(
-        self,
-        record: BuildRecord | None,
-        named: BuildRef,
-        outside: Callable[[list[PurePosixPath]], list[PurePosixPath]],
-    ) -> str:
+    def _problem(self, record: BuildRecord | None, named: BuildRef, in_place: Callable[[PurePosixPath], bool]) -> str:
         if record is None or record.status != READY:
             return "is not a ready build"
         if record.key != named.key or record.inputs.component != named.root_id:
@@ -127,14 +123,10 @@ class SheetBuilds:
             return f"was built for {record.inputs.image_digest}, not {self._image}"
         if manifest_sha256(record) != named.manifest_sha256:
             return f"has the manifest {manifest_sha256(record)}, not {named.manifest_sha256}"
-        stray = outside([PurePosixPath(output.path) for output in record.outputs])
+        stray = [output.path for output in record.outputs if not in_place(PurePosixPath(output.path))]
         if stray:
-            return f"has outputs outside its place: {[path.as_posix() for path in stray[:3]]}"
+            return f"has outputs outside its place: {stray[:3]}"
         return ""
-
-
-def _module_file(path: PurePosixPath) -> bool:
-    return len(path.parts) == 1 and path.suffix == _MODULE_SUFFIX
 
 
 def sheet_builds(named: tuple[BuildRef, ...], store: BuildStore | None, image_digest: str) -> SheetBuilds | None:

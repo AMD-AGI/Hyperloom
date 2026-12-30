@@ -9,6 +9,7 @@ found them."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -297,6 +298,40 @@ def test_a_network_check_that_gave_no_answer_in_time_is_transient(
     assert own_network_problem(found) == NoIsolation(
         (f"bubblewrap (0.9.0 {tmp_path}/bwrap) with a network of its own: no answer in 0.5 s",), transient=True
     )
+
+
+def test_a_bubblewrap_that_cannot_be_started_gives_no_network_of_its_own_and_that_is_final(tmp_path: Path) -> None:
+    found = BwrapIsolation(BwrapProbe(str(tmp_path / "no-bwrap"), (0, 9, 0), ()))
+
+    problem = _OWN_NETWORK_PROBLEM(found)
+
+    assert problem is not None and not problem.transient
+    assert problem.why.startswith(f"bubblewrap (0.9.0 {tmp_path}/no-bwrap) with a network of its own: [Errno 2] ")
+
+
+@pytest.mark.parametrize(("cpus", "missing"), [("", "nice"), ("0", "taskset, nice")], ids=["any-cpu", "pinned"])
+def test_a_host_without_the_tools_a_compile_runs_under_compiles_nothing(
+    monkeypatch: pytest.MonkeyPatch, cpus: str, missing: str
+) -> None:
+    monkeypatch.setattr(isolated.shutil, "which", lambda name: None)
+
+    with pytest.raises(BuildInfraError) as refused:
+        isolated.ChildInterpreter(cpus=cpus).command(Path("work"))
+
+    assert str(refused.value) == f"{missing} is not on PATH, and a compile runs under it; nothing was compiled"
+
+
+def test_the_child_runs_at_the_lowest_priority_pinned_to_the_build_cpus_under_an_isolated_interpreter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(isolated.shutil, "which", lambda name: f"/usr/bin/{name}")
+    child = isolated.ChildInterpreter("/image/python3", cpus="0-3,8")
+
+    pinned, free = child.command(Path("the-work")), isolated.ChildInterpreter("/image/python3").command(Path("w"))
+
+    assert pinned[:9] == ["/usr/bin/taskset", "-c", "0-3,8", "/usr/bin/nice", "-n", "19", "/image/python3", "-I", "-c"]
+    assert pinned[10:] == [os.pathsep.join(map(str, child.roots)), "the-work"]
+    assert free[:5] == ["/usr/bin/nice", "-n", "19", "/image/python3", "-I"]
 
 
 def test_a_real_bubblewrap_gives_a_sandbox_a_network_of_its_own() -> None:

@@ -14,15 +14,16 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native import isolated
-from hyperloom.measure.runner.native.builder import plan
+from hyperloom.measure.runner.native.builder import lay_tree, plan
 from hyperloom.measure.runner.native.isolated import SOURCE_ROOT, IsolatedBuilds, Isolation
-from hyperloom.measure.runner.native.planning import Planned
+from hyperloom.measure.runner.native.planning import Lay
 from hyperloom.measure.runner.native.tests._bwrap_compile import bwrap_compile_isolation
 from hyperloom.measure.runner.native.tests._native import COMPONENT, KERNEL, Bench
 
@@ -91,11 +92,11 @@ class _ForksASleeper:
 
 
 class _Planner:
-    def __init__(self, planned: Planned) -> None:
-        self._planned = planned
+    def __init__(self, lay: Lay) -> None:
+        self._lay = lay
 
-    def planned(self, inputs: object) -> Planned:
-        return self._planned
+    def planned(self, inputs: object) -> Lay:
+        return self._lay
 
 
 def test_a_build_child_past_its_time_is_infra_and_every_process_it_started_is_killed(
@@ -106,7 +107,7 @@ def test_a_build_child_past_its_time_is_infra_and_every_process_it_started_is_ki
     request = bench.request(bench.patch({KERNEL: "int kernel(void) { return 2; }\n"}))
     inputs, root = plan(request, bench.blobs)
     runner = IsolatedBuilds(
-        _Planner(Planned(request, root)),  # type: ignore[arg-type]
+        _Planner(partial(lay_tree, request, root)),  # type: ignore[arg-type]
         bench.blobs,
         Isolation((), None),
         {COMPONENT: "unused:factory"},
@@ -179,7 +180,7 @@ async def test_under_bubblewrap_a_build_child_past_its_time_is_killed_with_its_w
     inputs, root = plan(request, bench.blobs)
     token = f"hl-compile-sleeper-{uuid.uuid4().hex}"
     runner = IsolatedBuilds(
-        _Planner(Planned(request, root)),  # type: ignore[arg-type]
+        _Planner(partial(lay_tree, request, root)),  # type: ignore[arg-type]
         bench.blobs,
         sandbox,
         {COMPONENT: "unused:factory"},
