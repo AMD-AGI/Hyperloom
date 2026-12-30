@@ -15,8 +15,9 @@ well, so CPU use extends the silence only up to :data:`PRE_READY_BUSY_SILENCE_SE
 reads keep growing is making progress, which a spin does not: that restarts the silence like a log line, and only the
 boot budget bounds it. A server that neither writes, grows nor uses CPU for the pre-ready silence limit is hung.
 
-A GPU fault ends a boot whatever else its processes do: the rank that faulted never answers, and the others wait for it
-with a busy CPU. The boot has :data:`GPU_FAULT_GRACE_SEC` after the fault to exit by itself or to be ready after all.
+A GPU fault ends a boot whatever else its processes do. HIP aborts the rank that faulted, and the server exits once it
+notices. Where the runtime does not tell HIP of the fault, that rank never answers and the others wait for it with a
+busy CPU, so the boot has :data:`GPU_FAULT_GRACE_SEC` after the fault to exit by itself or to be ready after all.
 """
 
 from __future__ import annotations
@@ -276,8 +277,7 @@ class ServerWatch:
 
     def before_ready(self, now: float, exit_code: int | None) -> Stop | None:
         if exit_code is not None:
-            detail = self._death(f"the server exited with code {exit_code} before it was ready")
-            return Stop(FailedStep.SERVER_EXITED_BEFORE_READY, detail)
+            return self._exited(now, exit_code)
         boot = self._boot_sec(now)
         if boot >= self._deadlines.boot_sec:
             return Stop(FailedStep.SERVER_BOOT_TIMEOUT, f"not ready after {boot:.1f}s of boot, aiter builds excluded")
@@ -296,6 +296,17 @@ class ServerWatch:
                 FailedStep.SERVER_SILENT_BEFORE_READY, f"{detail} while its processes stayed busy, which may be a spin"
             )
         return None
+
+    def _exited(self, now: float, exit_code: int) -> Stop:
+        """The stop of a boot whose server exited: for the GPU fault its log reports, when it reports one."""
+        # The server may have written its last lines after this poll read the log.
+        self.advance(now)
+        fault = self._gpu_fault
+        if fault is not None:
+            detail = f"exited with code {exit_code} {now - fault.at:.1f}s after a GPU fault: {fault.line}"
+            return Stop(FailedStep.SERVER_GPU_FAULT, detail)
+        detail = self._death(f"the server exited with code {exit_code} before it was ready")
+        return Stop(FailedStep.SERVER_EXITED_BEFORE_READY, detail)
 
     def faulted(self, now: float) -> Stop | None:
         """The stop of a boot whose log reported a GPU fault :data:`GPU_FAULT_GRACE_SEC` ago or longer. A poll asks once

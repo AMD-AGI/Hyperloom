@@ -682,36 +682,25 @@ def test_a_boot_timeout_step_yields_to_a_cause_its_log_names_as_its_return_code_
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, IMPORT_ERROR_REASON)
 
 
-def test_a_boot_stopped_for_a_gpu_fault_is_named_by_the_line_that_reports_it() -> None:
-    line = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
-    verdict = classify_test_failure(
-        returncode=1,
-        evidence=FailureEvidence(
-            logs=(f"world_size=4 rank=3\n{line}\n",), step_failure=StepFailure(FailedStep.SERVER_GPU_FAULT)
-        ),
-    )
-    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"hip_runtime_error: {line}")
-    assert decides_test(verdict)
-
-
-@pytest.mark.parametrize("logs", [(), ("world_size=4 rank=3\nstill waiting for rank 3\n",)], ids=["none", "outgrown"])
-def test_a_boot_stopped_for_a_gpu_fault_its_logs_no_longer_hold_is_named_by_the_stop(tmp_path, logs) -> None:
+@pytest.mark.parametrize(
+    "logs", [(), ("still waiting for rank 3\n",), (IMPORT_ERROR_LOG,)], ids=["none", "outgrown", "other"]
+)
+def test_a_boot_a_gpu_fault_ended_is_unclear_and_settles_the_test_whatever_its_logs_say(tmp_path, logs) -> None:
+    """A faulty card and a candidate's kernel end alike, so the test runs again elsewhere, not once more on this card."""
     status = "HSA_STATUS_ERROR_MEMORY_FAULT"
     log = tmp_path / "server.log"
     log.write_text(f"{'[rank 3] ' * 400}Warning: Queue error - {status}\n", encoding="utf-8")
     boot = ServerWatch(log, 0, Deadlines(boot_sec=3600, round_sec=7200, eval_sec=600, silence_sec=1800), now=0.0)
     boot.advance(0.0)
-    stop = boot.faulted(GPU_FAULT_GRACE_SEC)
-
-    verdict = classify_test_failure(
-        returncode=1, evidence=FailureEvidence(logs=logs, step_failure=StepFailure(stop.step, stop.detail))
-    )
-
-    assert (verdict.failure_class, verdict.failure_reason) == (
-        FailureClass.CANDIDATE,
-        f"hip_runtime_error: {stop.detail}",
-    )
-    assert status in verdict.failure_reason and decides_test(verdict)
+    for stop in (boot.faulted(GPU_FAULT_GRACE_SEC), boot.before_ready(GPU_FAULT_GRACE_SEC, -6)):
+        verdict = classify_test_failure(
+            returncode=1, evidence=FailureEvidence(logs=logs, step_failure=StepFailure(stop.step, stop.detail))
+        )
+        assert (verdict.failure_class, verdict.failure_reason) == (
+            FailureClass.UNCLEAR,
+            f"server_gpu_fault: {stop.detail}",
+        )
+        assert status in verdict.failure_reason and decides_test(verdict)
 
 
 def test_a_hub_refusal_still_beats_the_step() -> None:

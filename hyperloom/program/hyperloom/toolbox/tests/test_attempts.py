@@ -711,6 +711,18 @@ async def test_a_profile_whose_server_refused_to_start_profiling_is_not_retried_
     assert reported == [], "the image's server, not the node, refused"
 
 
+async def test_a_boot_a_gpu_fault_ended_is_rerun_once_on_another_node_and_then_fails_the_candidate() -> None:
+    fault = "exited with code -6 0.2s after a GPU fault: Memory access fault by GPU node-2"
+    executor = _ClassifyingExecutor("", StepFailure(FailedStep.SERVER_GPU_FAULT, fault))
+    runner, _ = _runner(executor)
+
+    result = await runner.run(_job())
+
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",)]
+    assert result.validity is Validity.CANDIDATE_FAILED
+    assert result.failure_reason == f"server_gpu_fault: {fault}"
+
+
 async def test_a_profile_whose_server_stalled_outside_its_window_is_still_rerun_once() -> None:
     result, executor, _ = await _profile("", StepFailure(FailedStep.SERVER_STALLED, _SILENT))
 

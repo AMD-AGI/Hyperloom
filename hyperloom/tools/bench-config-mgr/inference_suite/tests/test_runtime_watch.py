@@ -209,13 +209,13 @@ def test_a_boot_without_a_cpu_reader_says_so(tmp_path):
 
 def _boot_after(tmp_path: Path, line: str, until: float, later: str = "") -> Stop | None:
     """Watch a boot that logs ``line`` at 50 s and whose other ranks then keep using CPU, logging ``later`` at every
-    poll when it is given; the first stop."""
+    later poll when it is given; the first stop."""
     log = tmp_path / "server.log"
     log.write_text("world_size=4 rank=0\n", encoding="utf-8")
     server_watch = ServerWatch(log, 0, _LONG_BOOT, now=0.0, readers=BootReaders(_Cpu(*_busy(3.0, reads=800))))
     for now in range(10, int(until) + 1, 10):
         with log.open("a", encoding="utf-8") as fh:
-            fh.write(f"{line}\n" if now == 50 else later)
+            fh.write(f"{line}\n" if now == 50 else later if now > 50 else "")
         server_watch.advance(now)
         stop = server_watch.before_ready(now, None) or server_watch.faulted(now)
         if stop is not None:
@@ -224,13 +224,15 @@ def _boot_after(tmp_path: Path, line: str, until: float, later: str = "") -> Sto
 
 
 _MEMORY_FAULT = "Warning: Queue error - HSA_STATUS_ERROR_MEMORY_FAULT"
+_MEMORY_FAULT_ABORT = "Memory access fault by GPU node-2 (Agent handle: 0x3b0a) on address 0x1234000. Reason: Unknown."
 
 
-@pytest.mark.parametrize("later", ["", "still waiting for rank 3\n"])
+@pytest.mark.parametrize("later", ["", "still waiting for rank 3\n", f"{_MEMORY_FAULT}\n"])
 @pytest.mark.parametrize(
     "line",
     [
         _MEMORY_FAULT,
+        _MEMORY_FAULT_ABORT,
         (
             ":0:rocdevice.cpp :3020: 22 us:  Callback: Queue 0x7f2b aborting with error : "
             "HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: The agent attempted to access memory beyond the largest "
@@ -251,11 +253,23 @@ def test_a_failed_hsa_call_is_no_gpu_fault(tmp_path):
     assert _boot_after(tmp_path, line, until=1000.0) is None
 
 
-def test_a_server_that_exits_within_the_grace_of_a_gpu_fault_is_reported_as_exited(tmp_path):
-    server_watch, _ = _watch(tmp_path, f"{_MEMORY_FAULT}\n")
+def test_a_server_that_exits_after_a_gpu_fault_is_named_by_the_fault(tmp_path):
+    server_watch, _ = _watch(tmp_path, f"{_MEMORY_FAULT}\nRuntimeError: Engine core initialization failed\n")
     server_watch.advance(0.0)
     assert server_watch.before_ready(20.0, None) is None
-    assert server_watch.before_ready(20.0, 1).step is FailedStep.SERVER_EXITED_BEFORE_READY
+    assert server_watch.before_ready(20.0, 1) == Stop(
+        FailedStep.SERVER_GPU_FAULT, f"exited with code 1 20.0s after a GPU fault: {_MEMORY_FAULT}"
+    )
+
+
+def test_a_gpu_fault_logged_between_a_poll_s_read_and_its_exit_check_names_the_exit(tmp_path):
+    server_watch, log = _watch(tmp_path, "loading\n")
+    server_watch.advance(0.0)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(f"{_MEMORY_FAULT_ABORT}\n")
+    assert server_watch.before_ready(0.0, -6) == Stop(
+        FailedStep.SERVER_GPU_FAULT, f"exited with code -6 0.0s after a GPU fault: {_MEMORY_FAULT_ABORT}"
+    )
 
 
 def test_the_grace_of_a_gpu_fault_is_no_gate_checked_before_a_poll_looks_for_a_ready_server(tmp_path):

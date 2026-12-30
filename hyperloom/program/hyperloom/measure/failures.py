@@ -11,10 +11,10 @@ logs, so the reason is where it reads that line. The classes drive different fol
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
 * ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run
   (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, it did not become ready
-  within its boot limit, or, when no signature in the logs names another cause, it stayed up and reports it could not
-  prepare the model (``server_model_failed``) or its boot was stopped for a GPU fault (``server_gpu_fault``); record a
-  negative result;
-* ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
+  within its boot limit, or it stayed up and reports it could not prepare the model (``server_model_failed``, when no
+  signature in the logs names another cause); record a negative result;
+* ``unclear``: non-zero with no known signature, a stalled server, a boot a GPU fault ended (the card's or the
+  candidate's: ``server_gpu_fault``), or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
   profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
   nor is one that left the window's close unanswered while its replay client failed: :data:`PROFILER_STOP_TIMED_OUT`,
@@ -278,6 +278,10 @@ PORT_IN_USE_REASON = "port_in_use"
 SERVER_BOOT_TIMEOUT_REASON = "server_boot_timeout"
 #: The server went quiet while serving (``FailedStep.SERVER_STALLED``): a hang or a slow candidate end alike.
 SERVER_STALLED_REASON = "server_stalled"
+#: A GPU fault ended the server's boot (``FailedStep.SERVER_GPU_FAULT``): a faulty card and a candidate's kernel end
+#: alike, and only a rerun on another node tells them apart. The reason is ``<this>: <the round's failure detail>``,
+#: which quotes the line that reports the fault.
+SERVER_GPU_FAULT_REASON = FailedStep.SERVER_GPU_FAULT.value
 #: The server stayed up and reports it could not prepare the candidate's model (``FailedStep.SERVER_MODEL_FAILED``).
 SERVER_MODEL_FAILED_REASON = FailedStep.SERVER_MODEL_FAILED.value
 #: The serving interpreter could not report its framework (``FailedStep.FRAMEWORK_VERSION_UNKNOWN``) in a test that
@@ -296,6 +300,7 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
     FailedStep.TEARDOWN_INCOMPLETE: (FailureClass.INFRA, FailedStep.TEARDOWN_INCOMPLETE.value),
+    FailedStep.SERVER_GPU_FAULT: (FailureClass.UNCLEAR, SERVER_GPU_FAULT_REASON),
     FailedStep.SERVER_STALLED: (FailureClass.UNCLEAR, SERVER_STALLED_REASON),
     FailedStep.PROFILE_REFUSED: (FailureClass.INFRA, PROFILE_REFUSED),
 }
@@ -305,17 +310,10 @@ _DETAILED_STEPS = frozenset(
         FailedStep.FLAG_UNKNOWN,
         FailedStep.GOLDEN_OWNED_TOUCHED,
         FailedStep.PINNED_ARG_CHANGED,
+        FailedStep.SERVER_GPU_FAULT,
         FailedStep.PROFILE_REFUSED,
     }
 )
-#: The steps that fail the candidate when no signature in the logs names another cause, with the reason each gives; the
-#: reason quotes the report's ``failure_detail``, as ``<reason>: <detail>``. A boot stopped for a GPU fault
-#: (``FailedStep.SERVER_GPU_FAULT``) is one: its detail holds the line that reports the fault, which the tail of a log
-#: that went on growing may no longer hold.
-_UNNAMED_STEP_REASONS: dict[FailedStep, str] = {
-    FailedStep.SERVER_MODEL_FAILED: SERVER_MODEL_FAILED_REASON,
-    FailedStep.SERVER_GPU_FAULT: HIP_RUNTIME_ERROR,
-}
 #: The two causes an unclear failure names when its log carries them; the reason is ``<prefix>: <the log's line>``.
 #: A failure the log only calls a crashed evaluation names the refused request too, when the log carries one.
 LM_EVAL_BAD_REQUEST_REASON = "lm_eval_http_400"
@@ -345,6 +343,7 @@ _DECISIVE_REASONS = frozenset(
         LM_EVAL_BAD_REQUEST_REASON,
         PYTHON_EXCEPTION_REASON,
         SERVER_BOOT_TIMEOUT_REASON,
+        SERVER_GPU_FAULT_REASON,
         AGENTX_CONTEXT_OVERFLOW,
         CANDIDATE_CODE_ERROR,
         FailedStep.PINNED_ARG_CHANGED.value,
@@ -636,13 +635,11 @@ def _hf_cache_refusal(parts: list[str]) -> str | None:
 def _from_unnamed_logs(text: str, unrun: str, reported: StepFailure | None) -> FailureClassification:
     """A failure no signature in the logs names. A server that stayed up and reports it could not prepare the model it
     was given (``server_model_failed``, a program it cannot compile, say) failed on the candidate, and the reason quotes
-    the server's error; so did one whose boot was stopped for a GPU fault (``server_gpu_fault``), and the reason quotes
-    the line that reported it. Anything else is unclear, named by what the runner recorded of a round that never ran,
-    else by the line of the log that says what happened when there is one."""
-    reason = _UNNAMED_STEP_REASONS.get(reported.step) if reported is not None else None
-    if reason is not None:
+    the server's error. Anything else is unclear, named by what the runner recorded of a round that never ran, else by
+    the line of the log that says what happened when there is one."""
+    if reported is not None and reported.step is FailedStep.SERVER_MODEL_FAILED:
         detail = log_causes.one_line(reported.detail)
-        return _candidate(f"{reason}: {detail}" if detail else reason)
+        return _candidate(f"{SERVER_MODEL_FAILED_REASON}: {detail}" if detail else SERVER_MODEL_FAILED_REASON)
     if unrun:
         return _unclear(" ".join(unrun.split())[:LOG_LINE_CHARS])
     for reason, cause in (

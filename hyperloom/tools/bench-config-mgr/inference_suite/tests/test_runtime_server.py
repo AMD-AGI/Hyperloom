@@ -61,6 +61,9 @@ _FAKE_SERVER = textwrap.dedent(
     GPU_FAULT = "%s"
     if behaviour == "faulted":
         print(GPU_FAULT, flush=True)
+    if behaviour == "aborted":
+        print(GPU_FAULT, flush=True)
+        os.abort()
     if behaviour in ("silent", "faulted"):
         time.sleep(600)
 
@@ -422,6 +425,14 @@ def test_a_boot_not_ready_when_the_grace_of_its_gpu_fault_ends_is_stopped_for_th
     assert _gone(rig.worker_pid())
 
 
+def test_a_server_that_aborts_on_a_gpu_fault_ends_its_boot_at_once_for_the_fault(tmp_path):
+    rig = _Rig(tmp_path, "aborted")
+    stopped = rig.lifecycle(rig.config("r1")).acquire()
+    assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_GPU_FAULT
+    assert stopped.detail.startswith("exited with code -6 ") and stopped.detail.endswith(_GPU_FAULT_LINE)
+    assert _gone(rig.worker_pid())
+
+
 def test_a_server_found_ready_at_the_poll_the_grace_of_its_gpu_fault_ends_on_is_ready(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "GPU_FAULT_GRACE_SEC", 0.0)
     rig = _Rig(tmp_path, "recovered")
@@ -494,11 +505,12 @@ def test_a_server_runs_on_the_cpus_its_config_names(tmp_path):
         lifecycle.release()
 
 
-def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps(tmp_path):
+def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps_and_end_at_a_gpu_fault(tmp_path):
     # A rank that faults the GPU makes ROCr dump its GPU memory into the cwd: 154 GiB per rank of one large model.
+    # With dumps off, HIP leaves such a rank running unless it is told to abort it.
     rig = _Rig(tmp_path)
-    asks_for_dumps = replace(rig.launch, env={**rig.launch.env, "HSA_DISABLE_COREDUMP_ON_EXCEPTION": "0"})
-    lifecycle = rig.lifecycle(rig.config("r1"), launch=asks_for_dumps)
+    asked = {"HSA_DISABLE_COREDUMP_ON_EXCEPTION": "0", "HIP_SKIP_ABORT_ON_GPU_ERROR": "1"}
+    lifecycle = rig.lifecycle(rig.config("r1"), launch=replace(rig.launch, env={**rig.launch.env, **asked}))
     assert isinstance(lifecycle.acquire(), Server)
     try:
         limits = Path(f"/proc/{rig.worker_pid()}/limits").read_text(encoding="utf-8")
@@ -507,7 +519,7 @@ def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps(tmp_path):
         lifecycle.release()
     core = next(line for line in limits.splitlines() if line.startswith("Max core file size"))
     assert core.split()[4:6] == ["0", "0"], core
-    assert b"HSA_DISABLE_COREDUMP_ON_EXCEPTION=1" in environ
+    assert b"HSA_DISABLE_COREDUMP_ON_EXCEPTION=1" in environ and b"HIP_SKIP_ABORT_ON_GPU_ERROR=0" in environ
 
 
 def test_an_unpinned_child_runs_no_python_between_fork_and_exec(tmp_path, monkeypatch):

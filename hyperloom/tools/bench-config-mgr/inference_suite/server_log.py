@@ -89,18 +89,20 @@ READY_MARKERS: tuple[str, ...] = (
     '{"event":"ready"',
 )
 
-#: The statuses ROCr reports for a wave that faulted. ROCr suspends the queue it ran on, so work on that queue never
-#: completes. A failed HSA call reports other statuses (``HSA_STATUS_ERROR_OUT_OF_RESOURCES``), which a server may survive.
+#: What reports a wave that faulted: ROCr's status for it, or the line HIP prints before it aborts the process for a
+#: memory fault. ROCr suspends the queue the wave ran on, so work on that queue never completes. A failed HSA call
+#: reports other statuses (``HSA_STATUS_ERROR_OUT_OF_RESOURCES``), which a server may survive.
 _GPU_FAULT = re.compile(
     r"\bHSA_STATUS_ERROR_(?:MEMORY_FAULT|MEMORY_APERTURE_VIOLATION|EXCEPTION|ILLEGAL_INSTRUCTION)\b"
+    r"|\bMemory access fault by GPU node\b"
 )
-#: How much of the line that reports a GPU fault is kept, and how much of that may come before the status.
+#: How much of the line that reports a GPU fault is kept, and how much of that may come before the words that report it.
 _GPU_FAULT_MAX_CHARS = 240
 _GPU_FAULT_LEAD_CHARS = 120
 
 
 def _gpu_fault_excerpt(line: str) -> str | None:
-    """``line`` when it reports a GPU fault, cut to the part around the status when it is longer than
+    """``line`` when it reports a GPU fault, cut to the part around the words that report it when it is longer than
     :data:`_GPU_FAULT_MAX_CHARS`; ``None`` when it reports none."""
     text = line.strip()
     found = _GPU_FAULT.search(text)

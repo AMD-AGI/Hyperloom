@@ -512,9 +512,12 @@ it.
   [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 - **A server that hits a GPU fault while it boots no longer holds its cards until the boot timeout.** The rank that
   faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, for example) never answered, the others waited for it with a busy CPU, and
-  the round ended about an hour later as `server_boot_timeout`. The round now ends 300 s after the fault, as
-  `server_gpu_fault`, and quotes the line that reports it; its test fails as the candidate's `hip_runtime_error` even
-  when the log has outgrown that line.
+  the round ended about an hour later as `server_boot_timeout`. Every process a round starts now runs with
+  `HIP_SKIP_ABORT_ON_GPU_ERROR=0`, whatever the launch sets, so HIP aborts the rank and the server exits; a server that
+  is neither ready nor gone 300 s after its log reports a fault is stopped. The round ends as `server_gpu_fault`, which
+  quotes the line that reports the fault, and its test is run once more, on another node where there is one: a second
+  failure is the candidate's. A rank that faults no longer leaves a Python traceback, and a server that logs only
+  `Memory access fault by GPU node` as it dies while serving fails as `hip_runtime_error`.
 
 ## Hyperloom 1.3.0 release
 
