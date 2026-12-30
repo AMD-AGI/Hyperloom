@@ -242,8 +242,8 @@ def _start_analysis_schema(served: Sequence[str]) -> dict[str, Any]:
     The commit is the branch head, read by the server; a request that names a commit or a branch is refused by the
     schema. With nothing served ``tool`` has no ``enum``, so a call reaches the toolbox's own refusal by name.
     """
-    needing = TRACE_TOOL if TRACE_TOOL in served else ""
-    profile_note = f"required for {needing}, checked by the server" if needing else "checked by the server"
+    checked = "checked by the server"
+    profile_note = f"required for {TRACE_TOOL}, {checked}" if TRACE_TOOL in served else checked
     tool: dict[str, Any] = {"type": _STRING, "description": f"One of: {', '.join(served) or 'none served here'}."}
     if served:
         tool["enum"] = list(served)

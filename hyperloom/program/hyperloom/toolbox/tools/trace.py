@@ -220,28 +220,26 @@ def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[
     the copies.
     """
     moved: dict[str, str] = {}
-
-    def land(text: Any) -> Any:
-        if not isinstance(text, str) or not text.startswith(str(scratch) + "/"):
-            return text
-        source = Path(text).resolve()
-        if not source.is_relative_to(scratch.resolve()):
-            return text
-        if text not in moved:
-            moved[text] = text
-            if source.is_file() and ":" not in source.name:
-                target = workdir / source.relative_to(scratch.resolve())
-                make_shared_dirs(target.parent)  # the job's directory: a later leg, maybe another account, reads it
-                copy_shared_file(source, target)
-                moved[text] = str(target)
-        return moved[text]
+    prefix, root = str(scratch) + "/", scratch.resolve()
 
     def walk(value: Any) -> Any:
         if isinstance(value, Mapping):
             return {k: walk(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [walk(v) for v in value]
-        return land(value)
+        if not isinstance(value, str) or not value.startswith(prefix):
+            return value
+        source = Path(value).resolve()
+        if not source.is_relative_to(root):
+            return value
+        if value not in moved:
+            moved[value] = value
+            if source.is_file() and ":" not in source.name:
+                target = workdir / source.relative_to(root)
+                make_shared_dirs(target.parent)  # the job's directory: a later leg, maybe another account, reads it
+                copy_shared_file(source, target)
+                moved[value] = str(target)
+        return moved[value]
 
     return walk(result)
 
