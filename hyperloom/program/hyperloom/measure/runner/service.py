@@ -13,7 +13,7 @@ from typing import Any
 
 from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
 
-from hyperloom.measure.boot_watch import server_ready
+from hyperloom.measure.boot_watch import SERVER_READY_KEY, server_ready
 from hyperloom.measure.failures import (
     FOREIGN_PROCESS_ON_CARD,
     NODE_FAULT,
@@ -23,7 +23,6 @@ from hyperloom.measure.failures import (
     SPEC_REJECTED,
 )
 from hyperloom.measure.live_log import last_output
-from hyperloom.measure.boot_watch import SERVER_READY_KEY
 
 __all__ = [
     "EXIT_CODES",
@@ -119,7 +118,7 @@ class Progress:
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {"phase": "starting", "last_output_unix": None}
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._thread = threading.Thread(target=self._refresh, name="hl-progress", daemon=True)
         self._ready = False
 
     def phase(self, name: str) -> None:
@@ -145,17 +144,15 @@ class Progress:
         live = {} if found is None else {"last_log_age_sec": found[0], "last_line": found[1]}
         return {**live, SERVER_READY_KEY: self._ready}
 
-    def __enter__(self) -> Progress:
-        def refresh() -> None:
-            while not self._stop.wait(self._refresh_sec):
-                self.flush()
+    def _refresh(self) -> None:
+        while not self._stop.wait(self._refresh_sec):
+            self.flush()
 
+    def __enter__(self) -> Progress:
         self.flush()
-        self._thread = threading.Thread(target=refresh, name="hl-progress", daemon=True)
         self._thread.start()
         return self
 
     def __exit__(self, *exc: object) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=self._refresh_sec + 1)
+        self._thread.join(timeout=self._refresh_sec + 1)
