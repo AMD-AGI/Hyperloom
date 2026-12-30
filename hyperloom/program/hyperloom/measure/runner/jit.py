@@ -107,6 +107,13 @@ _JIT = "jit"
 #: Where below aiter's package the image keeps FlyDSL's compiled launches of aiter's own kernels: aiter points FlyDSL there
 #: when nothing else names a directory (``aiter/__init__.py``).
 _FLYDSL_PREBUILT = (_JIT, "flydsl_cache")
+#: How a note names the cache of each kind.
+_CACHE_OF = {
+    TRITON.name: "Triton's cache",
+    FLYDSL.name: "FlyDSL's cache",
+    AITER_JIT.name: "aiter's caches",
+    AITER_CPP.name: "aiter's caches",
+}
 _NEEDS_JIT_DIR = (
     "the patch changes aiter's csrc or hsa, which is measured only by building the modules it touches in the test's own "
     "aiter JIT directory, and this runner cannot give one: {why}"
@@ -215,19 +222,20 @@ def server_environments(
 def server_aiter(
     servers: tuple[Mapping[str, str], ...],
     farm: Farm | None,
-    environ: Mapping[str, str],
+    around: Surroundings,
     python: str,
-    cwd: Path,
     gfx_arch: str | None,
 ) -> ServerAiter | None:
-    """The aiter the servers with the environments ``servers`` import through ``python`` (looked up from ``cwd``), with
-    the modules of the image that are stale for them; ``None`` when ``python`` has no aiter.
+    """The aiter the servers with the environments ``servers`` import through ``python``, with the modules of the
+    image that are stale for them; ``None`` when ``python`` has no aiter.
 
-    ``environ`` is what the servers inherit, before the sheet's own variables: the environment the image's prebuilt
-    modules stand for. ``gfx_arch`` is the card's architecture, when known (``GPU_ARCHS`` naming it makes nothing stale).
+    The runner's environment (``around.environ``) is what the servers inherit, before the sheet's own variables: the
+    environment the image's prebuilt modules stand for. ``gfx_arch`` is the card's architecture, when known
+    (``GPU_ARCHS`` naming it makes nothing stale).
     """
+    environ = around.environ
     try:
-        image = locate_package(AITER_PACKAGE, python, cwd)
+        image = locate_package(AITER_PACKAGE, python, around.private_root.parent)
     except FarmError:
         return None
     package = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else image
@@ -261,13 +269,13 @@ def jit_setup(
         raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
     configs = [load_point(path) for path in points]
     servers = tuple(server_environments(configs, around.environ, spec.unset_envs, spec.process_env))
-    python, cwd = server_python(configs[0]), around.private_root.parent
+    python = server_python(configs[0])
     if not root or arch is None:
         if root:
             around.notes.append("jit cache: the GPU architecture is not known, so the compiled-code cache is not used")
-        return JitSetup(None, server_aiter(servers, farm, around.environ, python, cwd, arch))
+        return JitSetup(None, server_aiter(servers, farm, around, python, arch))
     modules = _module_build(spec, around)
-    aiter = server_aiter(servers, farm, around.environ, python, cwd, arch)
+    aiter = server_aiter(servers, farm, around, python, arch)
     machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
     test = _Test(spec, machine, servers, farm, python, around, aiter, modules)
     plans, disabled = _plans(test, {*spec.process_env, *map(str, server_environment(configs[0]))})
@@ -324,7 +332,7 @@ def _plans(test: _Test, sheet_sets: Collection[str]) -> tuple[list[KindPlan], di
     plans: list[KindPlan] = []
     if TRITON.name not in disabled:
         uncovered = _patched_files(test.spec.environment.roots)
-        plans.append(_plan(test, TRITON, triton_key(test.machine), "Triton's cache", uncovered))
+        plans.append(_plan(test, TRITON, triton_key(test.machine), uncovered))
     if FLYDSL.name not in disabled:
         flydsl = _flydsl_plan(test)
         if isinstance(flydsl, str):
@@ -341,10 +349,8 @@ def _plans(test: _Test, sheet_sets: Collection[str]) -> tuple[list[KindPlan], di
     return plans, disabled
 
 
-def _plan(
-    test: _Test, kind: CacheKind, key: str, whose: str, uncovered: list[tuple[str, str, str]], **own: Any
-) -> KindPlan:
-    """The plan of ``kind`` under ``key`` (``whose`` names its cache), with what only that kind has (``own``).
+def _plan(test: _Test, kind: CacheKind, key: str, uncovered: list[tuple[str, str, str]], **own: Any) -> KindPlan:
+    """The plan of ``kind`` under ``key``, with what only that kind has (``own``).
 
     Patched code ``key`` does not cover (``uncovered``: a file of a framework, aiter, Triton or FlyDSL package) runs in
     the server and can write files that other tests would then load, so what the test adds goes under a key of its own
@@ -354,7 +360,7 @@ def _plan(
     names it: a test that carries one reads the cache and adds nothing.
     """
     if any(attachment.kind == _DIRECTORY for attachment in test.spec.attachments):
-        reason = f"the test carries patched code that the key of {whose} does not cover"
+        reason = f"the test carries patched code that the key of {_CACHE_OF[kind.name]} does not cover"
         return KindPlan(kind, key, read_only=reason, **own)
     return KindPlan(kind, key, extended=extended_key(key, uncovered) if uncovered else None, **own)
 
@@ -389,7 +395,7 @@ def _flydsl_plan(test: _Test) -> KindPlan | str:
         if flydsl_covers(root.import_name, e.path)
     ]
     key = flydsl_key(test.machine, tree_identity(covered, ()), test.servers)
-    return _plan(test, FLYDSL, key, "FlyDSL's cache", _patched_files(roots), prebuilt=prebuilt)
+    return _plan(test, FLYDSL, key, _patched_files(roots), prebuilt=prebuilt)
 
 
 def _aiter_plans(test: _Test, kinds: list[CacheKind]) -> list[KindPlan] | str:
@@ -414,9 +420,7 @@ def _aiter_plans(test: _Test, kinds: list[CacheKind]) -> list[KindPlan] | str:
         return touched
     given = _given(test, aiter, environment, touched.names)
     modules = {"prebuilt": aiter.package / _JIT, "touched": touched.names, "given": given}
-    return [
-        _plan(test, kind, key, "aiter's caches", uncovered, **(modules if kind is AITER_JIT else {})) for kind in kinds
-    ]
+    return [_plan(test, kind, key, uncovered, **(modules if kind is AITER_JIT else {})) for kind in kinds]
 
 
 def _build_environment(environment: Mapping[str, str], farm: Farm | None) -> dict[str, str]:

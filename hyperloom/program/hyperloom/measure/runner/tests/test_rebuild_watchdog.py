@@ -22,7 +22,7 @@ from inference_suite.server_log import CKTILE_MODULE_BUILD_LIMIT_SEC, MODULE_BUI
 from hyperloom.measure.farm import load_point
 from hyperloom.measure.runner import jit as runner_jit
 from hyperloom.measure.runner import rebuild_watchdog, run
-from hyperloom.measure.runner.jit import JitSetup, server_aiter, server_environments
+from hyperloom.measure.runner.jit import JitSetup, Surroundings, server_aiter, server_environments
 from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog, rebuild_watchdog_sec
 from hyperloom.measure.socket import TestCall
 
@@ -52,9 +52,9 @@ class _Session:
 def _setup(tmp_path: Path, points, environ=None, session=None, gfx_arch: str | None = None) -> JitSetup:
     """What the runner reads for a test of ``points`` before it starts: the image's aiter as their servers, which
     inherit ``environ``, see it on the card ``gfx_arch``, and the test's ``session``."""
-    environ = environ or {}
-    servers = tuple(server_environments([load_point(point) for point in points], environ, (), {}))
-    return JitSetup(session, server_aiter(servers, None, environ, "python3", tmp_path, gfx_arch))
+    around = Surroundings(environ or {}, tmp_path / "jit", tmp_path / "staging", lambda blob: b"", [])
+    servers = tuple(server_environments([load_point(point) for point in points], around.environ, (), {}))
+    return JitSetup(session, server_aiter(servers, None, around, "python3", gfx_arch))
 
 
 def _raise(tmp_path: Path, *points: Path, environ=None, built=(), gfx_arch: str | None = None) -> str | None:

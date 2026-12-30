@@ -27,7 +27,7 @@ from hyperloom.rounds.tests.test_aiter_serving_once import VARIABLE as SERVING_V
 from hyperloom.measure import local
 from hyperloom.measure.farm import Farm, load_point
 from hyperloom.measure.runner import run as run_module
-from hyperloom.measure.runner.jit import JitSetup, server_aiter, server_environments
+from hyperloom.measure.runner.jit import JitSetup, Surroundings, server_aiter, server_environments
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.own_jit import OWN_AITER_JIT_DIR, own_aiter_jit
 from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtures
@@ -148,9 +148,9 @@ def test_a_jit_directory_a_points_server_environment_names_is_left_as_it_is(imag
     plain = _point(tmp_path, "plain.yaml", {"TP": 1})
 
     def own(point: Path, farm: Farm | None, environ: dict[str, str], directory: Path) -> dict[str, str]:
+        around = Surroundings(environ, tmp_path / "jit", tmp_path / "staging", lambda blob: b"", [])
         servers = tuple(server_environments([load_point(point)], environ, (), {}))
-        aiter = server_aiter(servers, farm, environ, "python3", tmp_path, None)
-        return own_aiter_jit(JitSetup(None, aiter), directory)
+        return own_aiter_jit(JitSetup(None, server_aiter(servers, farm, around, "python3", None)), directory)
 
     assert own(named, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {}
     assert own(plain, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {"AITER_JIT_DIR": str(tmp_path / OWN_AITER_JIT_DIR)}
