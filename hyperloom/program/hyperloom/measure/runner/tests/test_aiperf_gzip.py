@@ -11,8 +11,8 @@ import os
 import pytest
 from pathlib import Path
 
-from hyperloom.measure.runner import aiperf_gzip
-from hyperloom.measure.runner.aiperf_gzip import AIPERF_DIAGNOSTICS, gzip_aiperf_diagnostics, gzip_in_place
+from hyperloom.measure.runner import output
+from hyperloom.measure.runner.output import AIPERF_DIAGNOSTICS, gzip_aiperf_diagnostics, gzip_in_place
 from inference_suite.telemetry.kv_poll import server_metrics_exports
 
 _ARTIFACTS = Path("client") / "aiperf_artifacts"
@@ -127,12 +127,12 @@ def test_a_failed_write_keeps_the_export_and_leaves_no_partial_gzip(tmp_path, mo
         sink.write(source.read(length))
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(aiperf_gzip.shutil, "copyfileobj", disk_full)
+    monkeypatch.setattr(output.shutil, "copyfileobj", disk_full)
     with pytest.raises(OSError):
-        aiperf_gzip.gzip_in_place(export)
+        output.gzip_in_place(export)
     assert export.read_bytes() == b"x" * (3 << 20)
     assert not export.with_name(export.name + ".gz").exists()
 
-    assert aiperf_gzip.gzip_aiperf_diagnostics(tmp_path) == []
+    assert output.gzip_aiperf_diagnostics(tmp_path) == []
     assert export.read_bytes() == b"x" * (3 << 20)
     assert sorted(p.name for p in export.parent.iterdir()) == ["server_metrics_export.json"]

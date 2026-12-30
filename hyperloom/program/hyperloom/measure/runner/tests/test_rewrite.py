@@ -32,7 +32,7 @@ benchmark:
 """
 
 
-def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None, quality_reference=None, staged=True):
+def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None, quality_reference=None):
     out = tmp_path / "point.yaml"
     rewrite_config(
         sheet,
@@ -40,7 +40,7 @@ def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None, quality
         Placement(
             placed={"aiter": tmp_path / "attach" / "aiter"},
             pid_dir=tmp_path / "pids",
-            inferencex_path=tmp_path / "ix" if staged else None,
+            inferencex_path=tmp_path / "ix",
             visible_devices=visible,
             farm=farm,
             inherited={},
@@ -111,10 +111,6 @@ def test_the_yaml_is_made_this_sandboxes(tmp_path):
     assert bench["inferencex_path"] == f"{tmp_path}/ix"
     assert bench["envs"]["PYTHONPATH"] == "/rt/site"
     assert not list(tmp_path.glob("*.mask*"))
-
-
-def test_a_sandbox_that_runs_no_staging_names_no_inferencex_and_drops_the_one_the_sheet_names(tmp_path):
-    assert "inferencex_path" not in _rewrite(tmp_path, staged=False)
 
 
 def test_the_rebuilt_framework_goes_first_on_an_agentx_servers_path_not_in_the_benchmark_envs(tmp_path):

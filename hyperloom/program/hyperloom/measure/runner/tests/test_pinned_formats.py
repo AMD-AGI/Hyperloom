@@ -28,9 +28,9 @@ from hyperloom.measure.farm import Farm
 from hyperloom.measure.runner import __main__ as command_line
 from hyperloom.measure.runner import import_origin_hook
 from hyperloom.measure.runner import run as runner
-from hyperloom.measure.runner.aiperf_gzip import gzip_in_place
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.runner.import_outcome import install_import_watch
+from hyperloom.measure.runner.output import TRACE_FIT_FILE, fit_traces, gzip_in_place
 from hyperloom.measure.runner.rewrite import Placement, rewrite_config
 from hyperloom.measure.runner.rounds import write_rounds
 from hyperloom.measure.runner.service import Progress, write_status
@@ -48,7 +48,6 @@ from hyperloom.measure.runner.tests.test_run import (  # noqa: F401 - fixtures
     env,
     key,
 )
-from hyperloom.measure.runner.trace_fit import TRACE_FIT_FILE, fit_traces
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
 from hyperloom.measure.spec import MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.tests.bundle_factory import REQUEST_ID, STAGING
