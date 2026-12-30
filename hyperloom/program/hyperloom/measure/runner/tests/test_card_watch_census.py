@@ -114,23 +114,6 @@ def test_memory_no_process_of_the_pod_accounts_for_is_caught_while_the_server_is
     assert "3.0 GiB on card 5 that no process this container sees accounts for" in str(refused.value)
 
 
-@pytest.mark.parametrize(("hidden", "state"), [(0, CARD_CLEAN), (1 << 30, CARD_FOREIGN)])
-def test_what_the_kernel_lists_for_a_servers_queues_is_not_foreign_and_memory_beyond_it_is(
-    pod: KernelTree, hidden: int, state: str
-) -> None:
-    """A server first seen with four queues: the kernel lists 177 MiB for each that no file of the server says."""
-    in_files = 16 << 30
-    pod.holds(1_700_000, CARD, vram=in_files + 4 * (177 << 20) + hidden, queues=4)
-    pod.process(6_000)
-    pod.renders(6_000, CARD, kib=in_files >> 10)
-    watch = _watch(pod, CardGuard.ENFORCE)
-
-    watch.check(DURING_TEST)
-
-    statement = watch.statement()
-    assert statement is not None and statement.state == state
-
-
 def test_a_look_that_could_not_set_the_memory_against_the_pods_processes_says_the_weaker_method(
     pod: KernelTree,
 ) -> None:

@@ -69,9 +69,9 @@ initialised the GPU, is not counted; nor is one with almost no memory and a queu
 more on another of the cards read, such as a rank of a server copying to a peer card: it is that card's holder, counted
 there. Memory on a card that no process the container sees accounts for is foreign as well
 (:mod:`hyperloom.sandbox.drm_fdinfo`) when it is more than the tolerance for each holder of more than almost no memory
-on the card (once on a card with none) and :data:`QUEUE_VRAM` for each queue of those: the kernel lists each holder's
-memory off what its files say, mostly by its queues, so a card whose holders are all the test's own is not reported for
-their summed drift. The allowance passes no holder the crowded rule refuses: every
+on the card (once on a card with none): the kernel lists each holder's memory a few hundred MiB off what its files say,
+so a card whose holders are all the test's own is not reported for their summed drift, a server and a probe served
+beside it each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
 holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above, takes a
 launcher's place, or is such a small context of a process that holds another card read. Processes that only opened the interface hold nothing and are not counted.
 """
@@ -145,9 +145,6 @@ METHOD_CENSUS_FDINFO = "census+fdinfo"
 #: the kernel's figure for a holder drifts from what its files say. It also bounds how far a holder may be from the figure
 #: of the process of the test it pairs with.
 UNACCOUNTED_VRAM_TOLERANCE = 512 << 20
-#: Memory the kernel lists for each queue of a process and the process's files leave out, whatever else it holds: 177.3 MiB
-#: measured on MI300X (what the kernel keeps to save the waves of a queue has that size). It comes on top of the tolerance.
-QUEUE_VRAM = 186_646_528  # 178 MiB
 #: Memory on a card up to which a holder has almost none: what a process keeps that opened the GPU and initialised the
 #: runtime (a server's launcher beside its schedulers lists a few MiB and no queue). While a test runs such a holder does
 #: not make a card crowded unless it has queues: a process that runs work on the card is counted however little it holds.
@@ -301,11 +298,10 @@ class CardReading:
     def _excess_on(self, card: int) -> bool:
         """Whether more memory on ``card`` is unaccounted for than its holders' figures may drift: the tolerance
         (:data:`UNACCOUNTED_VRAM_TOLERANCE`) for each holder of more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on
-        the card, and once on a card with none, and :data:`QUEUE_VRAM` for each queue of those holders. A holder beyond
-        the test's own still counts as crowded on its own (:meth:`_crowded`)."""
-        queues = [holder.queues for holder in self.holders if holder.card == card and holder.vram > NEGLIGIBLE_VRAM]
-        drift = UNACCOUNTED_VRAM_TOLERANCE * max(1, len(queues)) + QUEUE_VRAM * sum(queues)
-        return self.unaccounted.get(card, 0) > drift
+        the card, and once on a card with none, as the kernel lists each holder's memory a few hundred MiB off what its
+        files say. A holder beyond the test's own still counts as crowded on its own (:meth:`_crowded`)."""
+        holders = sum(1 for holder in self.holders if holder.card == card and holder.vram > NEGLIGIBLE_VRAM)
+        return self.unaccounted.get(card, 0) > UNACCOUNTED_VRAM_TOLERANCE * max(1, holders)
 
     def _crowded(self, own: OwnProcesses) -> tuple[Intrusion, ...]:
         """Cards with a holder of memory that is not the test's own. The kernel's ids cannot be matched, so the holders of

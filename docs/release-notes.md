@@ -1839,9 +1839,6 @@ guide](reference/upgrade.md#upgrading-from-121) for migration steps.
   reported those processes as outliving it, so their cards were held in quarantine. A pass after the window now
   signals what it found before anything is named unseen; a tree that keeps forking still ends as unseen.
 
-- **A test of vLLM v0.36.0 is no longer ended as `foreign_process_on_card` for the queues of its own server.** The card
-  guard now allows for the memory the kernel lists for each queue of a process, 178 MiB, and the process's files leave out.
-
 - **A tensor-parallel test is no longer ended as `foreign_process_on_card` for a sibling rank's context on its card.**
   Each rank of a TP server keeps a small context (about 2 MiB) on its peers' cards, and a look that caught one with a
   queue there counted it as a second holder of that card: a vLLM TP4 MiniMax round was ended this way twice, about 21
