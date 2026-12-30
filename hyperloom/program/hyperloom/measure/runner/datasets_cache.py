@@ -52,7 +52,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom.rounds.agentx_workload import agentx_trace
-from hyperloom.common.benchmark_config import is_agentx
+from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.failures import DISK_FULL, HF_CACHE_PERMISSION, is_disk_full
 from hyperloom.measure.runner.service import RunnerFailure
 from inference_suite import CLIENT_SITE_PACKAGES, GSM8K_TASK
@@ -139,15 +139,21 @@ def _cache_dir_name(repo: str) -> str | None:
     return "___".join([*parts[:-1], last.lower()])
 
 
-def _loader_registry(staged_root: Path) -> Mapping[str, str]:
-    """Each public dataset the staged AgentX client knows, by the Hub repository it loads; empty when unreadable."""
-    path = staged_root / CLIENT_SITE_PACKAGES / _LOADER_REGISTRY
+def _staged_mapping(path: Path, what: str) -> Mapping[str, object]:
+    """The mapping the staged YAML file ``path`` holds; empty when it holds none or, with a warning naming it as
+    ``what``, when it cannot be read."""
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        log.warning("the AgentX client's loader registry %s is unreadable: %s", path, exc)
+        log.warning("%s %s is unreadable: %s", what, path, exc)
         return {}
-    loaders = document.get(_PUBLIC_LOADERS) if isinstance(document, Mapping) else None
+    return document if isinstance(document, Mapping) else {}
+
+
+def _loader_registry(staged_root: Path) -> Mapping[str, str]:
+    """Each public dataset the staged AgentX client knows, by the Hub repository it loads; empty when unreadable."""
+    path = staged_root / CLIENT_SITE_PACKAGES / _LOADER_REGISTRY
+    loaders = _staged_mapping(path, "the AgentX client's loader registry").get(_PUBLIC_LOADERS)
     if not isinstance(loaders, Mapping):
         return {}
     registry = {}
@@ -161,30 +167,8 @@ def _loader_registry(staged_root: Path) -> Mapping[str, str]:
 
 def _eval_dataset(staged_root: Path) -> str | None:
     """The Hub repository the staged GSM8K task loads (its ``dataset_path``); ``None`` when it names none."""
-    path = staged_root / GSM8K_TASK
-    try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        log.warning("the staged GSM8K task %s is unreadable: %s", path, exc)
-        return None
-    named = document.get("dataset_path") if isinstance(document, Mapping) else None
+    named = _staged_mapping(staged_root / GSM8K_TASK, "the staged GSM8K task").get("dataset_path")
     return (named.strip() or None) if isinstance(named, str) else None
-
-
-def _benchmark(point_yaml: str) -> Mapping[str, object]:
-    try:
-        document = yaml.safe_load(point_yaml)
-    except yaml.YAMLError:
-        return {}
-    bench = document.get("benchmark") if isinstance(document, Mapping) else None
-    return bench if isinstance(bench, Mapping) else {}
-
-
-def _point_envs(bench: Mapping[str, object]) -> dict[str, str]:
-    envs = bench.get("envs")
-    if not isinstance(envs, Mapping):
-        return {}
-    return {str(name): str(value) for name, value in envs.items() if value is not None}
 
 
 def datasets_needed(
@@ -192,15 +176,17 @@ def datasets_needed(
 ) -> DatasetsNeeded:
     """The datasets a test of the point YAMLs ``points`` loads: each AgentX point's trace corpus as the staged client's
     loader registry names its repository, and the staged GSM8K task's dataset when the test runs accuracy. A corpus the
-    registry does not name, or any corpus with no staging, is unresolved."""
+    registry does not name, or any corpus with no staging, is unresolved. The points are a sheet's, which the runner
+    has read before (a YAML that is no point raises as it does there)."""
     registry: Mapping[str, str] | None = None
     repos: list[str] = []
     unresolved: list[str] = []
-    for point in points:
-        bench = _benchmark(point)
-        if not is_agentx(bench):
+    for text in points:
+        point = BenchmarkPoint.from_document(yaml.safe_load(text))
+        if not point.agentx:
             continue
-        trace = (agentx_trace(_point_envs(bench), base_client_env) or "").strip()
+        envs = {str(name): str(value) for name, value in point.envs.items() if value is not None}
+        trace = (agentx_trace(envs, base_client_env) or "").strip()
         if not trace:
             continue
         if registry is None:

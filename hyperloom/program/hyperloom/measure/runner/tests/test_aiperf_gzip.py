@@ -11,8 +11,8 @@ import os
 import pytest
 from pathlib import Path
 
-from hyperloom.measure.runner import aiperf_gzip
-from hyperloom.measure.runner.aiperf_gzip import AIPERF_DIAGNOSTICS, gzip_aiperf_diagnostics, gzip_in_place
+from hyperloom.measure.runner import output
+from hyperloom.measure.runner.output import AIPERF_DIAGNOSTICS, gzip_aiperf_diagnostics, gzip_in_place
 from inference_suite.telemetry.kv_poll import server_metrics_exports
 
 _ARTIFACTS = Path("client") / "aiperf_artifacts"
@@ -80,6 +80,25 @@ def test_a_link_is_neither_followed_nor_replaced(tmp_path: Path) -> None:
     assert not (files / "server_metrics_export.json.gz").exists()
 
 
+def test_a_link_named_itself_a_file_that_is_not_there_and_an_output_that_is_a_link_are_left_alone(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    export = real / "server_metrics_export.json"
+    export.write_text("{}")
+    (tmp_path / "link.json").symlink_to(export)
+    (tmp_path / "files").symlink_to(real, target_is_directory=True)
+
+    assert gzip_in_place(tmp_path / "link.json") is False
+    assert gzip_in_place(tmp_path / "gone.json") is False
+    assert gzip_aiperf_diagnostics(tmp_path / "files") == []
+
+    assert export.read_text() == "{}"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["files", "link.json", "real"]
+    assert [path.name for path in real.iterdir()] == ["server_metrics_export.json"]
+
+
 def test_an_existing_gzip_is_not_overwritten_and_the_export_is_kept(tmp_path: Path) -> None:
     export = tmp_path / "server_metrics_export.json"
     export.write_text("{}")
@@ -108,12 +127,12 @@ def test_a_failed_write_keeps_the_export_and_leaves_no_partial_gzip(tmp_path, mo
         sink.write(source.read(length))
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(aiperf_gzip.shutil, "copyfileobj", disk_full)
+    monkeypatch.setattr(output.shutil, "copyfileobj", disk_full)
     with pytest.raises(OSError):
-        aiperf_gzip.gzip_in_place(export)
+        output.gzip_in_place(export)
     assert export.read_bytes() == b"x" * (3 << 20)
     assert not export.with_name(export.name + ".gz").exists()
 
-    assert aiperf_gzip.gzip_aiperf_diagnostics(tmp_path) == []
+    assert output.gzip_aiperf_diagnostics(tmp_path) == []
     assert export.read_bytes() == b"x" * (3 << 20)
     assert sorted(p.name for p in export.parent.iterdir()) == ["server_metrics_export.json"]

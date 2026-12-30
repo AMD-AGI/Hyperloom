@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.runner.inventory import OutputRejected, inventory
-from hyperloom.measure.runner.trace_fit import TRACE_FIT_FILE, fit_failed_output, fit_traces
+from hyperloom.measure.runner.output import TRACE_FIT_FILE, OutputRejected, fit_failed_output, fit_traces, inventory
 
 _RANKS = 4
 _EVENT = b'{"ph": "X", "name": "gemm_a8w8_blockscale_bpreshuffle", "ts": 1, "dur": 2},\n'
