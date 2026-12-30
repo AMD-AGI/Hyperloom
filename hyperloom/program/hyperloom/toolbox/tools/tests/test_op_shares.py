@@ -8,8 +8,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 
 from hyperloom.contracts.blackboard.records import MAX_OP_SHARES
+from hyperloom.toolbox.tools import trace
 from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom.toolbox.tools.op_shares import KERNEL_SHARES_KEY
@@ -27,15 +29,17 @@ def _report(tmp_path: Path, shares: dict[str, float]) -> dict[str, str]:
 
 
 async def _trace_pointer(tmp_path: Path, result: dict, params: dict) -> Any:
+    """The pointer of a ``trace`` job whose digest is ``result``."""
+
     async def handler(payload: dict, *, session_dir: Path) -> dict:
         return result
 
-    tool = trace_tool()
-    tool._handler = handler
     sink = RecordingSink()
-    jobs = ToolJobs([tool], sink, tmp_path / "jobs", push_delay_seconds=0)
-    job = jobs.submit(ToolRequest("trace", "b1", {"trace_input": "/t", **params}), job_id="j1")
-    assert await jobs.wait(job) is JobStatus.SUCCEEDED
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(trace, "trace_handler", handler)
+        jobs = ToolJobs([trace_tool()], sink, tmp_path / "jobs", push_delay_seconds=0)
+        job = jobs.submit(ToolRequest("trace", "b1", {"trace_input": "/t", **params}), job_id="j1")
+        assert await jobs.wait(job) is JobStatus.SUCCEEDED
     return sink.pointers[0]
 
 
@@ -98,7 +102,9 @@ async def test_another_tool_keeps_the_pointer_defaults_even_beside_a_table(tmp_p
     assert (pointer.commit_id, pointer.profile_request_id, dict(pointer.op_shares)) == ("", "", {})
 
 
-async def test_trace_runs_on_local_disk_and_copies_back_only_what_is_read(tmp_path: Path) -> None:
+async def test_trace_runs_on_local_disk_and_copies_back_only_what_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     seen: dict[str, Path] = {}
 
     async def handler(payload: dict, *, session_dir: Path) -> dict:
@@ -109,10 +115,9 @@ async def test_trace_runs_on_local_disk_and_copies_back_only_what_is_read(tmp_pa
         report = _report(out, {"gemm": 60.0})
         return {"status": "ok", **report, "split": str(out / "merged.trace_iteration_0:4.json.gz")}
 
-    tool = trace_tool()
-    tool._handler = handler
+    monkeypatch.setattr(trace, "trace_handler", handler)
     sink = RecordingSink()
-    jobs = ToolJobs([tool], sink, tmp_path / "jobs", push_delay_seconds=0)
+    jobs = ToolJobs([trace_tool()], sink, tmp_path / "jobs", push_delay_seconds=0)
     job = jobs.submit(ToolRequest("trace", "b1", {"trace_input": "/t", "commit_id": "c9"}), job_id="j1")
     assert await jobs.wait(job) is JobStatus.SUCCEEDED
     workdir = tmp_path / "jobs" / "j1"

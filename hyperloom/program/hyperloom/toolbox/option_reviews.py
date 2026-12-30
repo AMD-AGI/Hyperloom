@@ -96,40 +96,40 @@ class ReviewStanding:
         return not self.remaining
 
 
-@dataclass(frozen=True)
-class _Verdict:
-    verdict: OptionVerdict
-    note: str
+def _taken(inventory: OptionInventory, entries: Sequence[ReviewEntry]) -> list[ReviewEntry]:
+    """``entries`` as a review keeps them: each under its option's own name, its note one line.
+
+    Raises:
+        ReviewRefused: An entry names no option of the server or one the launch sets, or its note is empty or longer
+            than ``NOTE_CHARS`` characters; the message names each such entry with its reason.
+    """
+    taken, problems = [], []
+    for entry in entries:
+        option, note = inventory.option(entry.option), " ".join(entry.note.split())
+        if option is None:
+            problems.append(f"{entry.option}: the server lists no such option")
+        elif option.set_by_base:
+            problems.append(f"{entry.option}: the launch sets it, so it is not one to review")
+        elif not note:
+            problems.append(f"{entry.option}: the note is empty")
+        elif len(note) > NOTE_CHARS:
+            problems.append(f"{entry.option}: the note has {len(note)} characters, {NOTE_CHARS} at most")
+        else:
+            taken.append(ReviewEntry(option.name, entry.verdict, note))
+    if problems:
+        raise ReviewRefused("; ".join(problems))
+    return taken
 
 
-def _one_line(note: str) -> str:
-    return " ".join(note.split())
-
-
-def _problem(inventory: OptionInventory, entry: ReviewEntry) -> str | None:
-    """Why ``entry`` cannot be taken; ``None`` when it can."""
-    option = inventory.option(entry.option)
-    if option is None:
-        return f"{entry.option}: the server lists no such option"
-    if option.set_by_base:
-        return f"{entry.option}: the launch sets it, so it is not one to review"
-    note = _one_line(entry.note)
-    if not note:
-        return f"{entry.option}: the note is empty"
-    if len(note) > NOTE_CHARS:
-        return f"{entry.option}: the note has {len(note)} characters, {NOTE_CHARS} at most"
-    return None
-
-
-def _shared_notes(verdicts: Mapping[str, _Verdict]) -> list[str]:
-    """Why the review ``verdicts`` cannot stand: each note two or more of its options share, in any case, with
-    those options; the first few of them when there are many."""
+def _shared_notes(review: Mapping[str, ReviewEntry]) -> list[str]:
+    """Why ``review`` cannot stand: each note two or more of its options share, in any case, with those options;
+    the first few of them when there are many."""
     holders: dict[str, list[str]] = {}
-    for name, kept in verdicts.items():
+    for name, kept in review.items():
         holders.setdefault(kept.note.casefold(), []).append(name)
     shared = [names for names in holders.values() if len(names) > 1]
     problems = [
-        f'the note "{verdicts[names[0]].note}" is given to {len(names)} options '
+        f'the note "{review[names[0]].note}" is given to {len(names)} options '
         f"({', '.join(names[:_FIRST_NAMED])}{' ...' if len(names) > _FIRST_NAMED else ''}): a note says what you "
         "read about its own option"
         for names in shared[:_FIRST_NAMED]
@@ -144,15 +144,9 @@ def _changes_arguments(delta: RecipeDelta) -> bool:
     return replace(delta.config, envs={}, unset_envs=()) != ConfigDelta()
 
 
-def _standing(inventory: OptionInventory, verdicts: Mapping[str, _Verdict]) -> ReviewStanding:
-    unset = [option.name for option in inventory.unset]
-    remaining = tuple(name for name in unset if name not in verdicts)
-    candidates = tuple(name for name in unset if name in verdicts and verdicts[name].verdict is OptionVerdict.CANDIDATE)
-    return ReviewStanding(len(unset), len(unset) - len(remaining), remaining, candidates)
-
-
 class OptionReviews:
-    """The branches' reviews, kept in ``directory`` (the toolbox's), of the session's option ``inventory``."""
+    """The branches' reviews, kept in ``directory`` (the toolbox's), of the session's option ``inventory``. A
+    branch's review is its verdicts by the name of the option each is on."""
 
     def __init__(self, directory: Path, inventory: OptionInventory) -> None:
         self._directory = directory
@@ -164,35 +158,32 @@ class OptionReviews:
         where the review stands.
 
         Raises:
-            ReviewRefused: An entry names no option of the server or one the launch sets, carries no verdict, or its
-                note is empty or longer than a line of ``NOTE_CHARS`` characters; or the review would hold one note
-                for two options.
+            ReviewRefused: An entry names no option of the server or one the launch sets, or its note is empty or
+                longer than a line of ``NOTE_CHARS`` characters; or the review would hold one note for two options.
+                Nothing of the call is kept.
         """
-        inventory = self._inventory
-        problems = [problem for entry in entries if (problem := _problem(inventory, entry)) is not None]
-        if problems:
-            raise ReviewRefused("; ".join(problems))
+        taken = _taken(self._inventory, entries)
         with self._writing:
-            verdicts = self._verdicts(branch)
-            for entry in entries:
-                option = inventory.option(entry.option)
-                assert option is not None  # _problem refused the others
-                verdicts[option.name] = _Verdict(entry.verdict, _one_line(entry.note))
-            shared = _shared_notes(verdicts)
+            review = self._review(branch) | {entry.option: entry for entry in taken}
+            shared = _shared_notes(review)
             if shared:
                 raise ReviewRefused("; ".join(shared))
             document = {
                 "schema": _SCHEMA,
-                "reviews": {
-                    name: {"verdict": kept.verdict.value, "note": kept.note} for name, kept in verdicts.items()
-                },
+                "reviews": {name: {"verdict": kept.verdict.value, "note": kept.note} for name, kept in review.items()},
             }
             atomic_write_json(self._path(branch), document)
-        return _standing(inventory, verdicts)
+        return self._standing(review)
 
     def standing(self, branch: str) -> ReviewStanding:
         """Where ``branch``'s review stands."""
-        return _standing(self._inventory, self._verdicts(branch))
+        return self._standing(self._review(branch))
+
+    def _standing(self, review: Mapping[str, ReviewEntry]) -> ReviewStanding:
+        unset = [option.name for option in self._inventory.unset]
+        remaining = tuple(name for name in unset if name not in review)
+        candidates = tuple(name for name in unset if name in review and review[name].verdict is OptionVerdict.CANDIDATE)
+        return ReviewStanding(len(unset), len(unset) - len(remaining), remaining, candidates)
 
     def check(self, request: TestRequest) -> None:
         """Refuse ``request``, one a specialist submits, when it is a test that sets the environment variable the
@@ -227,11 +218,12 @@ class OptionReviews:
     def _path(self, branch: str) -> Path:
         return self._directory / _REVIEWS_DIR / f"{fs_safe_id(branch)}.json"
 
-    def _verdicts(self, branch: str) -> dict[str, _Verdict]:
+    def _review(self, branch: str) -> dict[str, ReviewEntry]:
         try:
             document = json.loads(self._path(branch).read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
         return {
-            name: _Verdict(OptionVerdict(kept["verdict"]), kept["note"]) for name, kept in document["reviews"].items()
+            name: ReviewEntry(name, OptionVerdict(kept["verdict"]), kept["note"])
+            for name, kept in document["reviews"].items()
         }

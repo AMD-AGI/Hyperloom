@@ -32,19 +32,12 @@ _GZIP_SUFFIX = ".gz"
 _TOP = 20
 
 
-@dataclass(frozen=True)
-class _Profiler:
-    name: str
-    scope: str
-
-
-#: The profiler that left each table, by the table's file name.
+#: The profiler that left each table and what its times cover, by the table's file name.
 _PROFILERS = {
-    HAL_TRACE: _Profiler(
-        "Loom HAL", "HAL times cover the whole server lifetime, not separate prefill and decode windows"
-    ),
-    KERNEL_DISPATCHES: _Profiler(
-        "rocprofv3", "Kernel times cover the measured window, not separate prefill and decode windows"
+    HAL_TRACE: ("Loom HAL", "HAL times cover the whole server lifetime, not separate prefill and decode windows"),
+    KERNEL_DISPATCHES: (
+        "rocprofv3",
+        "Kernel times cover the measured window, not separate prefill and decode windows",
     ),
 }
 
@@ -57,7 +50,7 @@ class _Row:
 
 
 def _read(path: Path) -> dict[str, Any]:
-    opener = gzip.open if path.suffix == ".gz" else open
+    opener = gzip.open if path.suffix == _GZIP_SUFFIX else open
     try:
         with opener(path, "rb") as stream:
             data = json.load(stream)
@@ -121,7 +114,7 @@ def dispatch_digest(source: Path, out: Path, workload: Workload | None, card: Gp
     path = _table_file(source)
     if path is None:
         return None
-    profiler = _PROFILERS[path.name.removesuffix(_GZIP_SUFFIX)]
+    profiler, scope = _PROFILERS[path.name.removesuffix(_GZIP_SUFFIX)]
     data = _read(path)
     rows = _ranked(data["dispatches"])
     total = sum(row.ms for row in rows)
@@ -129,7 +122,7 @@ def dispatch_digest(source: Path, out: Path, workload: Workload | None, card: Gp
         raise TraceInputError(_INVALID, "no positive dispatch time")
     out.mkdir(parents=True, exist_ok=True)
     table, markdown = out / "dispatches.csv", out / "digest.md"
-    lines = [f"{profiler.name}: {total:.3f} ms summed dispatch time (not wall time). {profiler.scope}."]
+    lines = [f"{profiler}: {total:.3f} ms summed dispatch time (not wall time). {scope}."]
     if reference := _memory_reference(data.get("dense_geometry"), workload, card):
         lines.append(reference)
     with table.open("w", newline="", encoding="utf-8") as handle:
@@ -148,5 +141,5 @@ def dispatch_digest(source: Path, out: Path, workload: Workload | None, card: Gp
         "digest_md_path": str(markdown),
         "ops_csv_path": str(table),
         "dispatch_ms": total,
-        OWN_DEGRADED_KEY: profiler.scope,
+        OWN_DEGRADED_KEY: scope,
     }
