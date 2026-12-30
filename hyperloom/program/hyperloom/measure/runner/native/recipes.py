@@ -15,8 +15,9 @@ The llama.cpp recipe builds no Python extension and needs no torch: its prefligh
 the operator pinned (:attr:`CommitSource.PINNED_CHECKOUT`), whose commit the build key names: the server, and
 ``test-backend-ops``, which times a change of its kernels one operation at a time before a test.
 
-:data:`RECIPE_FACTORIES` names every recipe's factory as the build runner's child imports it; :func:`native_recipes`
-makes them all, the llama.cpp one with the operator's own CMake arguments and dependency directory.
+:data:`RECIPE_FACTORIES` names every recipe's factory as the build runner's child imports it (:func:`recipe_made_by`);
+:func:`native_recipes` makes them all, the llama.cpp one with the operator's own CMake arguments and dependency
+directory.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ __all__ = [
     "confined_environment",
     "llamacpp_recipe",
     "native_recipes",
+    "recipe_made_by",
     "rocm_variables",
     "runner_preflight",
     "sgl_kernel_recipe",
@@ -88,7 +90,7 @@ _LLAMACPP_BUILD = "build"
 _LLAMACPP_TARGETS = ("llama-server", "test-backend-ops")
 _LLAMACPP_MAX_JOBS = 32
 _LLAMACPP_DISK_GB = 10.0
-#: Static, so no shared library has to sit beside the executables (the harvest takes no symlink). Nothing is fetched
+#: Static, so no shared library has to sit beside the executables (an output that is a symlink is refused). Nothing is fetched
 #: (the compile may have no network): no FetchContent, no prebuilt web UI, which the build would download. The commit
 #: and build number are given, since the copied tree's ``.git`` may be unreadable to the compile's user. The tests
 #: are configured only so that ``test-backend-ops`` is a target; no other test is built. Position independent: where
@@ -301,13 +303,16 @@ RECIPE_FACTORIES: Mapping[str, str] = {
 }
 
 
+def recipe_made_by(factory: str) -> NativeRecipe:
+    """The recipe the factory ``module:function`` makes: how the build runner's child gets a recipe by name."""
+    module, _, name = factory.partition(":")
+    return getattr(importlib.import_module(module), name)()
+
+
 def native_recipes(cmake_args: Sequence[str] = (), reads: Sequence[Path] = ()) -> dict[str, NativeRecipe]:
     """Every component's recipe, by component, made by its factory in :data:`RECIPE_FACTORIES`; llama.cpp's
     configures with ``cmake_args`` after its own arguments, and its sandboxed compile reads ``reads``."""
-    recipes: dict[str, NativeRecipe] = {}
-    for component, factory in RECIPE_FACTORIES.items():
-        module, _, name = factory.partition(":")
-        recipes[component] = getattr(importlib.import_module(module), name)()
+    recipes = {component: recipe_made_by(factory) for component, factory in RECIPE_FACTORIES.items()}
     recipes[_LLAMACPP] = replace(recipes[_LLAMACPP], configure_args=tuple(cmake_args), reads=tuple(reads))
     return recipes
 
@@ -318,14 +323,10 @@ def rocm_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     return dict.fromkeys(_ROCM_ROOT_SET, rocm_root(environ))
 
 
-def _hip_clang(root: str) -> str:
-    return f"{root}/llvm/bin/clang++"
-
-
-def _llamacpp_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+def _llamacpp_variables() -> dict[str, str]:
     """The ROCm root (:func:`rocm_variables`) and, as ``HIPCXX``, its clang, which CMake compiles HIP with."""
-    variables = rocm_variables(environ)
-    return {**variables, "HIPCXX": _hip_clang(variables["ROCM_PATH"])}
+    variables = rocm_variables()
+    return {**variables, "HIPCXX": f"{variables['ROCM_PATH']}/llvm/bin/clang++"}
 
 
 def _llamacpp_preflight(scratch: Path, gfx_arch: str) -> Preflight:

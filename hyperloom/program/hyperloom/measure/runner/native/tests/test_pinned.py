@@ -350,7 +350,7 @@ def test_the_tree_of_a_module_build_names_the_image_directories_its_links_point_
     work.mkdir()
     assert built is not None
 
-    laid = planner.planned(built.inputs).lay(blobs, work)
+    laid = planner.planned(built.inputs)(blobs, work)
 
     tree = work / "tree"
     core = tree / "site" / "aiter" / "jit" / "core.py"

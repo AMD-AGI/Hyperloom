@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import stat
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -16,11 +17,11 @@ from hyperloom.measure.compile import PatchApplyError
 from hyperloom.measure.jit.native.needs import EnvEntry
 from hyperloom.measure.tests._recipes import COMMIT
 from hyperloom.measure.runner.native import builder as builder_module
-from hyperloom.measure.runner.native.builder import BuildRequest, lay_tree, plan, tree_dir
+from hyperloom.measure.runner.native.builder import BuildRequest, lay_tree, plan, tree_dir, write_new
 from hyperloom.measure.jit.native.record import FAILED, LOG_NAME, READY, RECORD_FILES
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native.isolated import IsolatedBuilds, Isolation
-from hyperloom.measure.runner.native.planning import Planned
+from hyperloom.measure.runner.native.planning import Lay
 from hyperloom.measure.runner.native.recipes import CommitSource
 from hyperloom.measure.runner.native.tests import _native as native_bench
 from hyperloom.measure.runner.native.tests._native import (
@@ -197,11 +198,11 @@ def _with_steps(request: BuildRequest, *steps: tuple[str, ...]) -> BuildRequest:
 
 
 class _Planner:
-    def __init__(self, planned: Planned) -> None:
-        self._planned = planned
+    def __init__(self, lay: Lay) -> None:
+        self._lay = lay
 
-    def planned(self, inputs: object) -> Planned:
-        return self._planned
+    def planned(self, inputs: object) -> Lay:
+        return self._lay
 
 
 def test_the_build_child_runs_the_steps_in_order_with_the_arch_the_jobs_and_the_commit_filled(
@@ -213,7 +214,7 @@ def test_the_build_child_runs_the_steps_in_order_with_the_arch_the_jobs_and_the_
     request = replace(request, recipe=replace(request.recipe, configure_args=("-DX={gfx} y", "-DZ=1")))
     inputs, root = plan(request, bench.blobs)
     runner = IsolatedBuilds(
-        _Planner(Planned(request, root)),  # type: ignore[arg-type]
+        _Planner(partial(lay_tree, request, root)),  # type: ignore[arg-type]
         bench.blobs,
         Isolation((), None),
         {COMPONENT: f"{native_bench.__name__}:{stepped_recipe.__name__}"},
@@ -355,6 +356,19 @@ def test_the_changed_files_are_laid_for_their_owner_alone_over_whatever_was_ther
     assert (bench.upstream / KERNEL).read_text() == BASE_SOURCE
     assert laid.laid == {"src/kernel.c", "src/link.c", "tools/gen.sh"}
     assert (laid.tracked, laid.image_root, laid.upstream_ref) == (bench.upstream / "native", bench.image, COMMIT)
+
+
+def test_a_file_laid_for_a_compile_is_written_new_never_over_a_file_or_through_a_link(tmp_path: Path) -> None:
+    target, link = tmp_path / "job.json", tmp_path / "link.json"
+    link.symlink_to(tmp_path / "elsewhere.json")
+
+    write_new(target, b"{}")
+
+    assert (target.read_bytes(), stat.S_IMODE(target.stat().st_mode)) == (b"{}", 0o600)
+    for there in (target, link):
+        with pytest.raises(FileExistsError):
+            write_new(there, b"other")
+    assert target.read_bytes() == b"{}" and not (tmp_path / "elsewhere.json").exists()
 
 
 @pytest.mark.parametrize("image_file", ["absent", "link", "executable", "other-size"])

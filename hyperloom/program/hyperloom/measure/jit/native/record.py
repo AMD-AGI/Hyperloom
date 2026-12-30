@@ -12,12 +12,11 @@ same key gets the same ``compile_error`` without a rebuild.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from hyperloom.measure.docs import Reader, parse_json_object, relative_path, string_map
+from hyperloom.measure.docs import SHA256_RE, Reader, parse_json_object, relative_path, string_map
 from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.native.key import BuildInputs
 
@@ -36,8 +35,6 @@ LOG_NAME = "log.txt"
 #: wrote it: a reader compares it with the environment the outputs will run under.
 COMPILE_ENV_PREFIX = "env_"
 EXECUTABLE, PLAIN = "0755", "0644"
-_HEX = re.compile(r"[0-9a-f]{64}")
-_OUTPUTS = "outputs"
 
 
 @dataclass(frozen=True)
@@ -55,7 +52,7 @@ class OutputFile:
         reader = Reader(value, path)
         output = cls(
             relative_path(reader.raw("path"), reader.at("path")),
-            str(reader.text("sha256", pattern=_HEX)),
+            str(reader.text("sha256", pattern=SHA256_RE)),
             int(reader.integer("size", minimum=0) or 0),
             str(reader.choice("mode", (EXECUTABLE, PLAIN))),
         )
@@ -83,7 +80,7 @@ class BuildRecord:
             "key": self.key,
             "inputs": self.inputs.document(),
             "status": self.status,
-            _OUTPUTS: [output.document() for output in self.outputs],
+            "outputs": [output.document() for output in self.outputs],
             "toolchain": dict(self.toolchain),
             "built_at": self.built_at,
             "build_seconds": self.build_seconds,
@@ -100,10 +97,10 @@ class BuildRecord:
         reader = Reader(parse_json_object(raw, what="build record"), "record")
         reader.choice("schema", (RECORD_SCHEMA,))
         record = cls(
-            key=str(reader.text("key", pattern=_HEX)),
+            key=str(reader.text("key", pattern=SHA256_RE)),
             inputs=reader.section("inputs", BuildInputs.from_document),
             status=str(reader.choice("status", (READY, FAILED))),
-            outputs=reader.sequence(_OUTPUTS, OutputFile.from_document),
+            outputs=reader.sequence("outputs", OutputFile.from_document),
             toolchain=reader.section("toolchain", string_map),
             built_at=str(reader.text("built_at")),
             build_seconds=float(reader.number("build_seconds", minimum=0) or 0.0),
