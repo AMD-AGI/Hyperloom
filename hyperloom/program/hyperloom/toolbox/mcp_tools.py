@@ -43,7 +43,6 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import (
     TUNABLEOP_ENABLED_ENV,
     TUNABLEOP_TABLE_ENV,
@@ -69,6 +68,7 @@ from hyperloom.contracts.toolbox import (
     BranchSlots,
     SpecialistGrant,
     Backpressure,
+    RejectionCode,
     RequestRejected,
     TestProgress,
     Toolbox,
@@ -589,7 +589,7 @@ def reply_inbox(blackboards: BlackboardFor) -> ReplyAnnotator:
     return annotate
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(eq=False)
 class _SpecialistTools:
     """The handlers of the specialist tools of one session. Each takes the branch from the caller's token, and every
     call to the toolbox is made on ``home``, the loop the toolbox runs its tests on (:func:`on_home_loop`)."""
