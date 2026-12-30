@@ -56,6 +56,7 @@ from hyperloom.measure.runner.native.tests._native import (
     executable_recipe,
     image_root,
     stepped_recipe,
+    unready_recipe,
     upstream_tree,
 )
 from hyperloom.measure.tests._native_llamacpp import git, llama_checkout
@@ -118,6 +119,21 @@ def test_a_host_that_cannot_isolate_the_compile_fails_the_build_as_the_machines_
 
     assert (outcome.status, outcome.record) == (BuildStatus.INFRA, None)
     assert "no tier (a stand-in)" in outcome.detail
+    assert bench.store.read(outcome.inputs) is None
+
+
+def test_a_build_child_that_fails_its_preflight_fails_the_build_as_the_machines_and_stores_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        recipes_module.RECIPE_FACTORIES, COMPONENT, f"{native_bench.__name__}:{unready_recipe.__name__}"
+    )
+    session = _session(bench)
+
+    outcome = session.build(_stack(bench.patch({KERNEL: "int kernel(void) { return 8; }\n"})))
+
+    assert (outcome.status, outcome.record) == (BuildStatus.INFRA, None)
+    assert outcome.detail == "the build runner failed: the builder failed its preflight: preflight_disk: 1 GB free"
     assert bench.store.read(outcome.inputs) is None
 
 

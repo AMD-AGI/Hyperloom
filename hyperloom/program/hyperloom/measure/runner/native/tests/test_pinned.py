@@ -325,7 +325,9 @@ def test_the_compile_of_a_module_build_is_handed_its_plan_and_the_variables_it_w
         f"env_{FRAMEWORK_PYTHON_ENV}": os.path.realpath(sys.executable),
         "isolation": "none",
     }
-    assert [output.path for output in staged.outputs] == [f"{standin.MODULE}.so"]
+    (output,) = staged.outputs
+    built = (scratch / "work" / "blobs" / output.sha256).read_bytes()
+    assert (output.path, built) == (f"{standin.MODULE}.so", standin.built("gfx950", standin.IMAGE_KERNEL, "0"))
     job = json.loads((scratch / "work" / JOB_FILE).read_text(encoding="utf-8"))
     assert job["environment"] == {"ENABLE_CK": "0", FRAMEWORK_PYTHON_ENV: os.path.realpath(sys.executable)}
     assert (job["tracked"], job["image_root"], job["laid"], job["upstream_ref"]) == (
@@ -335,6 +337,31 @@ def test_the_compile_of_a_module_build_is_handed_its_plan_and_the_variables_it_w
         "",
     )
     assert (job["factory"], job["configure_args"]) == (standin.FACTORY, [])
+
+
+def test_the_tree_of_a_module_build_names_the_image_directories_its_links_point_into(
+    tmp_path: Path, aiter: Path
+) -> None:
+    """A sandboxed compile reads the farm's untouched files through its links, so it is told where they point."""
+    planner, blobs, modules = _module_plan(tmp_path, {})
+    image = (EnvRoot("aiter", "aiter", "amd-aiter", standin.VERSION, ()),)
+    built = modules(image, read_config(aiter / "jit" / "optCompilerConfig.json"), {standin.MODULE})
+    work = tmp_path / "work"
+    work.mkdir()
+    assert built is not None
+
+    laid = planner.planned(built.inputs).lay(blobs, work)
+
+    tree = work / "tree"
+    core = tree / "site" / "aiter" / "jit" / "core.py"
+    assert core.is_symlink() and laid.linked
+    assert any(Path(os.path.realpath(core)).is_relative_to(path) for path in laid.linked)
+    assert (laid.tracked, laid.image_root, laid.laid, laid.upstream_ref) == (
+        tree,
+        tree / "site" / "aiter" / "jit",
+        frozenset(),
+        "",
+    )
 
 
 def test_a_module_build_whose_image_or_tree_cannot_be_read_is_the_machines_failure(

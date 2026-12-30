@@ -9,13 +9,22 @@ import contextlib
 import random
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from hyperloom.common.outside_facts import kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import BackendOpsError
-from hyperloom.measure.runner.native.knob_sweep import SweepError, SweepHooks, SweepTiming, plan_sweep, run_sweep
+from hyperloom.measure.runner.native.knob_sweep import (
+    SweepError,
+    SweepHooks,
+    SweepPlan,
+    SweepTiming,
+    plan_sweep,
+    run_sweep,
+)
 from hyperloom.measure.runner.native.session import BuildStatus
 from hyperloom.measure.runner.native.session_builds import TreeBuild
 
@@ -52,6 +61,7 @@ class _Fakes:
         self.holds = 0
         self.jitter = random.Random(7)
         self.checked: list[list[str]] = []
+        self.checked_builds: list[str] = []
         self.verdict = "OK"
 
     def build(self, patch: bytes) -> TreeBuild:
@@ -82,6 +92,7 @@ class _Fakes:
 
     def check(self, executable: Path, cases: Path, names: Sequence[str], env: Mapping[str, str]) -> dict[str, str]:
         self.checked.append(list(names))
+        self.checked_builds.append(executable.parent.name)
         return dict.fromkeys(names, self.verdict)
 
 
@@ -119,6 +130,7 @@ def test_a_value_faster_beyond_the_noise_wins_its_key_and_only_its_key(tmp_path:
     assert rows[("type=Q8_0,ncols=1", "2")]["verdict"] == "slower"
     assert result.document["no_winner"] == ["type=Q8_0,ncols=1", "type=Q8_0,ncols=3"]
     assert fakes.checked == [["Q8_0_2_64x128"]]
+    assert fakes.checked_builds == ["bin-4"], "a winner is checked on the build that forces its value"
     assert fakes.holds == 1 + 5 + 1
     case_line = (tmp_path / "work" / "cases.txt").read_text().splitlines()[0]
     assert case_line == "2 0 64 1 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 1 1 1 0 0 0 0 Q8_0_1_64x128"
@@ -288,6 +300,40 @@ def test_the_sweeps_answer_for_a_seeded_benchmark_is_this_document_and_this_patc
         "2 0 64 2 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 2 1 1 0 0 0 0 Q8_0_2_64x128\n"
         "2 0 64 3 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 3 1 1 0 0 0 0 Q8_0_3_64x128\n"
     )
+
+
+def test_two_values_that_win_different_keys_are_each_checked_on_their_own_build(tmp_path: Path) -> None:
+    fakes = _Fakes(tmp_path, {("2", "4"): 0.8, ("3", "2"): 0.7})
+
+    result = _sweep(tmp_path, fakes)
+
+    assert result.document["winners"] == {"type=Q8_0,ncols=2": "4", "type=Q8_0,ncols=3": "2"}
+    assert (fakes.checked_builds, fakes.checked) == (["bin-2", "bin-4"], [["Q8_0_3_64x128"], ["Q8_0_2_64x128"]])
+    assert fakes.holds == 1 + 5 + 2, "each value's check holds the GPU once"
+
+
+def test_a_case_is_named_by_its_key_in_characters_the_benchmark_takes(tmp_path: Path) -> None:
+    """A key's values may hold a character a case name may not (a blank here): the name has an underscore there."""
+    knob = replace(kernel_knobs()["mmvq_nwarps_rdna3"], axes=(("type", ("Q8_0",)), ("ncols", (" 2",))))
+    plan = SweepPlan("spaced", knob, (("Q8_0", " 2"),), ("4",), ((64, 128),), 3, 1)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    timed: list[list[str]] = []
+
+    def time(executable: Path, cases: Path, names: Sequence[str], env: Mapping[str, str]) -> dict[str, float]:
+        timed.append(list(names))
+        return dict.fromkeys(names, 100.0)
+
+    hooks = SweepHooks(
+        build=lambda patch: TreeBuild(BuildStatus.BUILT, key="k", bin=bin_dir),
+        hold=lambda: contextlib.nullcontext({}),
+        time=time,
+        check=lambda executable, cases, names, env: dict.fromkeys(names, "OK"),
+    )
+    run_sweep(plan, _source, tmp_path / "work", hooks)
+
+    assert set(map(tuple, timed)) == {("Q8_0__2_64x128",)}
+    assert (tmp_path / "work" / "cases.txt").read_text().split()[-1] == "Q8_0__2_64x128"
 
 
 def test_the_sweep_fails_when_the_pinned_commit_does_not_build(tmp_path: Path) -> None:

@@ -106,18 +106,42 @@ def test_a_record_that_is_a_link_is_refused_unread(shop: Shop) -> None:
     assert caught.value.reason is Refusal.RECORD_INVALID
 
 
-def test_a_signed_record_outside_the_schema_is_refused(shop: Shop) -> None:
+@pytest.mark.parametrize(
+    ("changed", "says"),
+    [
+        (
+            {"schema": "hyperloom.native-build-record/v0"},
+            "record.schema: must be one of hyperloom.native-build-record/v1",
+        ),
+        ({"key": "K" * 64}, "record.key: does not match [0-9a-f]{64}"),
+        ({"status": "built"}, "record.status: must be one of ready, failed"),
+        ({"inputs": {**INPUTS.document(), "gfx": ""}}, "record.inputs: record.inputs.gfx: expected a non-empty string"),
+        (
+            {"outputs": [{"path": "../kernel.so", "sha256": SHA, "size": 1, "mode": "0755"}]},
+            "record.outputs[0].path: must be a relative path without '..', '.' or empty segments",
+        ),
+        (
+            {"outputs": [{"path": "kernel.so", "sha256": "short", "size": 1, "mode": "0755"}]},
+            "record.outputs[0].sha256: does not match [0-9a-f]{64}",
+        ),
+        (
+            {"outputs": [{"path": "kernel.so", "sha256": SHA, "size": 1, "mode": "0777"}]},
+            "record.outputs[0].mode: must be one of 0755, 0644",
+        ),
+        ({"build_seconds": -1}, "record.build_seconds: must be at least 0"),
+        ({"toolchain": {"compiler": 1}}, "record.toolchain.compiler: expected a string"),
+        ({"extra": 1}, "record: unknown key 'extra'"),
+    ],
+    ids=["schema", "key", "status", "inputs", "path", "sha256", "mode", "seconds", "toolchain", "unknown-field"],
+)
+def test_a_signed_record_outside_the_schema_is_refused(shop: Shop, changed: dict[str, object], says: str) -> None:
     entry = shop.store.entry_dir(INPUTS)
     entry.mkdir(parents=True)
-    raw = json.dumps({"schema": "hyperloom.native-build-record/v0"}).encode()
+    raw = json.dumps({**shop.record().document(), **changed}).encode()
     (entry / MANIFEST).write_bytes(raw)
     (entry / SIGNATURE).write_bytes(Signer(shop.key).sign(raw))
 
-    _refused(
-        Refusal.RECORD_INVALID,
-        "record.schema: must be one of hyperloom.native-build-record/v1",
-        lambda: shop.store.read(INPUTS),
-    )
+    _refused(Refusal.RECORD_INVALID, says, lambda: shop.store.read(INPUTS))
 
 
 def test_a_signature_that_is_not_text_is_refused_as_a_bad_signature(shop: Shop) -> None:

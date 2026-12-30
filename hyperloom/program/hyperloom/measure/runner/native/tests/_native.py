@@ -131,6 +131,11 @@ def executable_recipe() -> NativeRecipe:
     )
 
 
+def unready_recipe() -> NativeRecipe:
+    """The stand-in recipe on a machine that fails its preflight (what a build runner's child imports by name)."""
+    return fake_recipe(CountingPreflight("preflight_disk: 1 GB free"))
+
+
 #: A step that prints the CPUs the compile may run on and its priority.
 AFFINITY_STEP = ("{python}", "-c", "import os; print('cpus', sorted(os.sched_getaffinity(0)), 'nice', os.nice(0))")
 

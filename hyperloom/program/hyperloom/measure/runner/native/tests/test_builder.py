@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import stat
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,8 +13,10 @@ import pytest
 
 from hyperloom.measure import fsafe
 from hyperloom.measure.compile import PatchApplyError
+from hyperloom.measure.jit.native.needs import EnvEntry
+from hyperloom.measure.tests._recipes import COMMIT
 from hyperloom.measure.runner.native import builder as builder_module
-from hyperloom.measure.runner.native.builder import BuildRequest, plan, tree_dir
+from hyperloom.measure.runner.native.builder import BuildRequest, lay_tree, plan, tree_dir
 from hyperloom.measure.jit.native.record import FAILED, LOG_NAME, READY, RECORD_FILES
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native.isolated import IsolatedBuilds, Isolation
@@ -329,6 +332,29 @@ def test_a_file_the_stack_removes_is_not_in_the_tree_the_compile_builds(bench: B
 
     assert staged.status == READY, staged.failure
     assert (bench.upstream / extra).is_file(), "the upstream checkout is never changed"
+
+
+def test_the_changed_files_are_laid_for_their_owner_alone_over_whatever_was_there(bench: Bench, tmp_path: Path) -> None:
+    """A changed file is written new: the upstream file is not written through, and a link there is not followed."""
+    request = bench.request()
+    (bench.upstream / "native/src/link.c").symlink_to(bench.upstream / KERNEL)
+    source, script = bench.blobs.put(PATCHED.encode()), bench.blobs.put(b"#!/bin/sh\n")
+    entries = (
+        EnvEntry("src/kernel.c", "upsert", source, "0644"),
+        EnvEntry("src/link.c", "upsert", source, "0644"),
+        EnvEntry("tools/gen.sh", "upsert", script, "0755"),
+    )
+    root = replace(plan(request, bench.blobs)[1], entries=entries)
+
+    laid = lay_tree(request, root, bench.blobs, tmp_path / "scratch")
+
+    tree = tree_dir(tmp_path / "scratch")
+    modes = {entry.path: stat.S_IMODE((tree / entry.path).lstat().st_mode) for entry in entries}
+    assert modes == {"src/kernel.c": 0o600, "src/link.c": 0o600, "tools/gen.sh": 0o700}
+    assert (tree / "src/link.c").read_text() == PATCHED and not (tree / "src/link.c").is_symlink()
+    assert (bench.upstream / KERNEL).read_text() == BASE_SOURCE
+    assert laid.laid == {"src/kernel.c", "src/link.c", "tools/gen.sh"}
+    assert (laid.tracked, laid.image_root, laid.upstream_ref) == (bench.upstream / "native", bench.image, COMMIT)
 
 
 @pytest.mark.parametrize("image_file", ["absent", "link", "executable", "other-size"])

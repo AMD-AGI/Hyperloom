@@ -24,6 +24,7 @@ from hyperloom.measure.runner.native.recipes import (
     sgl_kernel_recipe,
     vllm_recipe,
 )
+from hyperloom.measure.runner.native.tests import _native as native_bench
 from hyperloom.build_runtime.build_actions import BuildResult
 from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild
 
@@ -160,6 +161,16 @@ def test_every_factory_makes_its_components_recipe() -> None:
 
     assert set(made) == set(RECIPE_FACTORIES) == {"sgl_kernel", "vllm", "llamacpp"}
     assert {component: recipe.component for component, recipe in made.items()} == {c: c for c in made}
+
+
+def test_a_components_recipe_is_the_one_its_factory_makes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stand-in recipe reaches the session and the build child alike by pointing the component's factory at it."""
+    monkeypatch.setitem(RECIPE_FACTORIES, "llamacpp", f"{native_bench.__name__}:{native_bench.stepped_recipe.__name__}")
+
+    made = native_recipes(("-DX=1",), (Path("/dep"),))
+
+    assert made["llamacpp"] == replace(native_bench.stepped_recipe(), configure_args=("-DX=1",), reads=(Path("/dep"),))
+    assert made["vllm"] == vllm_recipe()
 
 
 def test_the_llamacpp_build_is_position_independent() -> None:

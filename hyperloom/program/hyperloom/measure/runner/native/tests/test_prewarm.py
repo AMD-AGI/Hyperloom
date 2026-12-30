@@ -12,6 +12,7 @@ import logging
 import os
 import stat
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -582,6 +583,39 @@ def test_a_test_that_starts_while_a_module_is_installed_links_none_or_the_whole_
     assert report.built == (standin.MODULE, BLOCKSCALE) and len(seen) == 2
     assert all(found in (None, whole) for found in seen), "a test linked a half-written module"
     assert (package / "jit" / f"{standin.MODULE}.so").read_bytes() == whole
+
+
+@pytest.mark.parametrize(
+    ("skip", "level", "said"),
+    [
+        (frozenset(), logging.INFO, f"aiter prewarm installed {standin.MODULE}, {BLOCKSCALE}"),
+        (
+            frozenset({BLOCKSCALE}),
+            logging.WARNING,
+            "aiter prewarm installed nothing; the launch builds at its first prefill: PrewarmError: the build made no "
+            f"{BLOCKSCALE}",
+        ),
+    ],
+    ids=["installed", "failed"],
+)
+def test_the_prewarm_says_what_it_installed_or_why_nothing_and_how_long_it_took(
+    tmp_path, caplog, skip: frozenset[str], level: int, said: str
+) -> None:
+    package = image(tmp_path / "image")
+    stand_in = StandIn(skip=skip)
+
+    def builder(_package: Path, modules: frozenset[str], scratch: Path) -> Mapping[str, Path]:
+        time.sleep(0.05)
+        return stand_in(_package, modules, scratch)
+
+    caplog.set_level(logging.INFO, logger=prewarm.logger.name)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
+
+    last = caplog.records[-1]
+    assert (last.levelno, last.getMessage()) == (level, said)
+    assert 0.05 <= report.seconds < 60 and report.seconds == round(report.seconds, 3)
+    nothing = prewarm.prewarm(image(tmp_path / "full", missing=()), stand_in, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
+    assert caplog.records[-1] is last and nothing.built == (), "a prewarm with nothing to build says nothing"
 
 
 def test_the_build_says_what_it_builds_for_which_card_and_how_long_before_it_starts(tmp_path, caplog) -> None:
