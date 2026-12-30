@@ -6,6 +6,8 @@ checkout are moved onto a copy of it."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from hyperloom.measure.user_tree import (
     load_snapshot,
     relocate,
     session_tree,
+    stage_snapshot,
 )
 
 FILES = {
@@ -70,6 +73,70 @@ def test_a_snapshot_is_named_by_what_it_holds(tmp_path: Path) -> None:
     carried = snapshot(checkout, tmp_path / "carried")
 
     assert first.sha256 == again.sha256 != carried.sha256
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(document: object) -> bytes:
+    return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+
+
+def test_the_manifest_of_a_snapshot_lists_its_files_by_hash_and_its_own_hash_names_the_snapshot(tmp_path: Path) -> None:
+    checkout = operator_checkout(tmp_path, {"run.py": "import model\n", "model/_C.so": "tracked binary\n"})
+    (checkout / "link.py").symlink_to("run.py")
+    git(checkout, "add", "link.py")
+    git(checkout, "commit", "-q", "-m", "link")
+    (checkout / "model" / "_version.py").write_text("version = '1'\n")
+
+    tree = snapshot(checkout, tmp_path / "session" / "user-tree")
+
+    manifest = {
+        "origin": str(checkout.resolve()),
+        "repo_url": REMOTE,
+        "ref": git(checkout, "rev-parse", "HEAD"),
+        "files": [
+            {"path": "link.py", "sha256": _sha256(b"run.py"), "linked": False},
+            {"path": "model/_C.so", "sha256": _sha256(b"tracked binary\n"), "linked": True},
+            {"path": "model/_version.py", "sha256": _sha256(b"version = '1'\n"), "linked": True},
+            {"path": "run.py", "sha256": _sha256(b"import model\n"), "linked": False},
+        ],
+    }
+    assert (tree.directory / "manifest.json").read_bytes() == _canonical(manifest)
+    assert tree.sha256 == _sha256(_canonical(manifest))
+    assert os.readlink(tree.path / "link.py") == "run.py"
+
+
+def test_a_snapshot_pins_an_external_file_by_what_it_is_and_is_named_without_when_it_was_last_checked(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "model.py").write_text("x = 1\n")
+    weights = tmp_path / "store" / "weights.bin"
+    weights.parent.mkdir()
+    weights.write_bytes(b"weights")
+    (package / "weights.bin").symlink_to(weights)
+
+    with stage_snapshot(package, tmp_path / "user-tree", "loom://package") as writer:
+        writer.copy("model.py", linked=False)
+        writer.link_external("weights.bin")
+    tree = load_snapshot(tmp_path / "user-tree")
+
+    info = weights.stat()
+    external = {"target": str(weights.resolve()), "inode": info.st_ino, "size": 7}
+    files = [
+        {"path": "model.py", "sha256": _sha256(b"x = 1\n"), "linked": False},
+        {"path": "weights.bin", "external": external, "sha256": _sha256(b"weights"), "linked": True},
+    ]
+    pinned = {"origin": str(package), "repo_url": "loom://package", "ref": _sha256(_canonical(files)), "files": files}
+    verified = {"weights.bin": [info.st_mtime_ns, info.st_ctime_ns]}
+    assert (tmp_path / "user-tree" / "manifest.json").read_bytes() == _canonical({**pinned, "verified": verified})
+    assert (tree.ref, tree.sha256) == (pinned["ref"], _sha256(_canonical(pinned)))
+    assert (tree.copied, tree.linked) == (("model.py",), ("weights.bin",))
+    assert os.readlink(tree.path / "weights.bin") == str(weights.resolve())
+    assert not list(tmp_path.glob(".user-tree.*")), "the staging area is gone once the snapshot is published"
 
 
 @pytest.mark.parametrize("where", ["run.py", "lib/ops.py"])

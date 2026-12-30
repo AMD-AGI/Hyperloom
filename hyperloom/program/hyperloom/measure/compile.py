@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple, Protocol, TypeVar
+from typing import NamedTuple, Protocol
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import (
@@ -380,28 +380,9 @@ class PlacedPath(NamedTuple):
     relative: str
 
 
-_Placed = TypeVar("_Placed")
-
-
-def _safe_parts(path: str, patch: str) -> tuple[str, ...]:
-    parts = PurePosixPath(path).parts
-    if path.startswith("/") or ".." in parts:
-        raise PatchApplyError(f"{patch}: unsafe path {path!r}")
-    return parts
-
-
-def _package_path(path: str, prefix: str, patch: str) -> str:
-    parts = _safe_parts(path, patch)
-    prefix_parts = PurePosixPath(prefix).parts
-    if parts[: len(prefix_parts)] != prefix_parts or len(parts) == len(prefix_parts):
-        raise PatchApplyError(
-            f"{patch}: {path!r} is outside the installed package ({prefix}/); a runner cannot apply it to the image"
-        )
-    return str(PurePosixPath(*parts[len(prefix_parts) :]))
-
-
 def _place(path: str, layout: ComponentLayoutSpec, patch: str) -> PlacedPath:
-    _safe_parts(path, patch)
+    if path.startswith("/") or ".." in PurePosixPath(path).parts:
+        raise PatchApplyError(f"{patch}: unsafe path {path!r}")
     refused = layout.refused_by(path)
     if refused and layout.source_base == TREE_BASE:
         raise PatchApplyError(f"{patch}: {path!r} is a fixed input ({refused}) of the {layout.import_name} snapshot")
@@ -421,12 +402,15 @@ def _place(path: str, layout: ComponentLayoutSpec, patch: str) -> PlacedPath:
     return PlacedPath(path, section.base, relative)
 
 
-def _scan_patch(text: str, patch: str, place: Callable[[str], _Placed]) -> list[_Placed]:
-    targets: list[_Placed] = []
+def layout_targets(text: str, layout: ComponentLayoutSpec, patch: str) -> list[PlacedPath]:
+    """The files a git patch reads or writes, each placed by ``layout`` and named once; refuses a file outside its
+    sections, one it cannot measure, by path, and a patch that cannot be applied faithfully."""
+
+    targets: list[PlacedPath] = []
     for line in text.splitlines():
         header = _DIFF_HEADER.match(line)
         if header:
-            targets += [place(header["old"]), place(header["new"])]
+            targets += [_place(header["old"], layout, patch), _place(header["new"], layout, patch)]
         elif line.startswith(("GIT binary patch", "Binary files ")):
             raise PatchApplyError(f"{patch}: binary patches are not supported")
         elif line.startswith("diff --git "):
@@ -439,21 +423,16 @@ def _scan_patch(text: str, patch: str, place: Callable[[str], _Placed]) -> list[
 
 
 def patch_targets(text: str, prefix: str, patch: str) -> list[str]:
-    """The package-relative files a git patch reads or writes; refuses what cannot be applied faithfully."""
+    """The files below the directory ``prefix`` a git patch reads or writes, relative to it and each named once;
+    refuses a file outside it and a patch that cannot be applied faithfully."""
 
-    return _scan_patch(text, patch, lambda path: _package_path(path, prefix, patch))
-
-
-def layout_targets(text: str, layout: ComponentLayoutSpec, patch: str) -> list[PlacedPath]:
-    """The files a git patch reads or writes, each placed by ``layout``; refuses a file outside its sections and one it
-    cannot measure, by path."""
-
-    return _scan_patch(text, patch, lambda path: _place(path, layout, patch))
+    placed = layout_targets(text, ComponentLayoutSpec.single(prefix, prefix), patch)
+    return list(dict.fromkeys(target.relative for target in placed))
 
 
-def _git_apply(tree: Path, patch_file: Path, strip: int, patch: str) -> None:
+def _git_apply(tree: Path, patch_file: Path, patch: str) -> None:
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(tree.parent), "LC_ALL": "C"}
-    cmd = ["git", "apply", f"-p{strip}", "--whitespace=nowarn", str(patch_file)]
+    cmd = ["git", "apply", "-p1", "--whitespace=nowarn", str(patch_file)]
     try:
         done = subprocess.run(
             cmd, cwd=tree, env=env, capture_output=True, text=True, timeout=_GIT_APPLY_TIMEOUT_SEC, check=False
@@ -518,10 +497,21 @@ def _entries(
     return {base: tuple(found) for base, found in entries.items()}
 
 
-def _apply_stack(
+#: The id suffix of a root over a base other than the package: ``aiter.meta`` is the root of aiter's meta directory.
+_ROOT_SUFFIX = {META_BASE: ".meta"}
+#: The kind of the root over the base a component is found by.
+_SOURCE_ROOT_KIND = {TREE_BASE: TREE_ROOT}
+
+
+def apply_component_stack(
     component: ComponentPatches, layout: ComponentLayoutSpec, bases: Mapping[str, PackageBase], blobs: BlobStore
-) -> dict[str, tuple[EnvEntry, ...]]:
-    """Apply the component's patches, each to the upstream paths it names, over copies of the files they touch."""
+) -> tuple[EnvRoot, ...]:
+    """Apply the component's patches in order, each to the upstream paths it names, over copies of the files they
+    touch; each root is what ended up different in one base.
+
+    The root over the base the component is found by (its package, or the snapshot of a tree) comes first and is always
+    there; a root over another base is there when a patch changed it.
+    """
 
     with tempfile.TemporaryDirectory(prefix="hl-compile-") as scratch:
         tree = Path(scratch) / "tree"
@@ -533,26 +523,8 @@ def _apply_stack(
                 _stage(bases, tree, placed, staged)
             patch_file = Path(scratch) / "current.patch"
             patch_file.write_bytes(data)
-            _git_apply(tree, patch_file, 1, ref.path)
-        return _entries(bases, tree, staged, blobs)
-
-
-#: The id suffix of a root over a base other than the package: ``aiter.meta`` is the root of aiter's meta directory.
-_ROOT_SUFFIX = {META_BASE: ".meta"}
-#: The kind of the root over the base a component is found by.
-_SOURCE_ROOT_KIND = {TREE_BASE: TREE_ROOT}
-
-
-def apply_component_stack(
-    component: ComponentPatches, layout: ComponentLayoutSpec, bases: Mapping[str, PackageBase], blobs: BlobStore
-) -> tuple[EnvRoot, ...]:
-    """Lay the component's patches over copies of the files they touch; each root is what ended up different in one base.
-
-    The root over the base the component is found by (its package, or the snapshot of a tree) comes first and is always
-    there; a root over another base is there when a patch changed it.
-    """
-
-    entries = _apply_stack(component, layout, bases, blobs)
+            _git_apply(tree, patch_file, ref.path)
+        entries = _entries(bases, tree, staged, blobs)
     source = layout.source_base
     package = bases[source]
     roots = [

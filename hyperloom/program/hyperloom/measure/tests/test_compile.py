@@ -30,6 +30,7 @@ from hyperloom.measure.compile import (
     PatchApplyError,
     UnsupportedComponentError,
     locate_installed_package,
+    patch_targets,
 )
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.attachments import place_attachments, substitute
@@ -132,6 +133,38 @@ def test_patches_that_cannot_be_applied_faithfully_are_refused(blobs, base, data
 
     with pytest.raises(PatchApplyError, match=message):
         compile_with(recipe, RecipeDelta(), blobs, base)
+
+
+def test_the_targets_of_a_patch_are_the_files_below_the_prefix_it_reads_or_writes_each_named_once(tmp_path):
+    before = {f"{PREFIX}/a.py": "a\n", f"{PREFIX}/srt/old.py": "x = 1\n"}
+    after = {f"{PREFIX}/a.py": "b\n", f"{PREFIX}/srt/old.py": None, f"{PREFIX}/srt/new.py": "y = 2\n"}
+    text = git_patch(tmp_path / "p", before, after).decode()
+
+    assert patch_targets(text, PREFIX, "x.patch") == ["a.py", "srt/new.py", "srt/old.py"]
+    assert patch_targets(text, "", "x.patch") == [f"{PREFIX}/{path}" for path in ("a.py", "srt/new.py", "srt/old.py")]
+    assert patch_targets("diff --git a/pkg//a.py b/pkg/a.py\n", "pkg", "x.patch") == ["a.py"]
+
+
+@pytest.mark.parametrize(
+    ("text", "prefix", "message"),
+    [
+        (
+            "diff --git a/python/sglang/a.py b/python/sglang/a.py\n",
+            "python/other",
+            r"x\.patch: 'python/sglang/a\.py' is outside the installed package \(python/other/\); "
+            "a runner cannot apply it to the image",
+        ),
+        ("diff --git a/pkg b/pkg\n", "pkg", r"x\.patch: 'pkg' is outside the installed package \(pkg/\)"),
+        ("diff --git a/pkg/../x.py b/pkg/../x.py\n", "pkg", r"x\.patch: unsafe path 'pkg/\.\./x\.py'"),
+        ("diff --git a//etc/x b//etc/x\n", "", r"x\.patch: unsafe path '/etc/x'"),
+        ("diff --git a/pkg/a b.py b/pkg/a b.py\n", "pkg", r"x\.patch: cannot read the file names of 'diff --git "),
+        ("--- a/x\n+++ b/x\n", "pkg", r"x\.patch: not a git patch \(no 'diff --git' header\)"),
+    ],
+    ids=["another-package", "the-prefix-itself", "dot-dot", "absolute", "a-name-with-a-space", "no-header"],
+)
+def test_a_patch_whose_targets_cannot_be_named_below_the_prefix_is_refused(text, prefix, message):
+    with pytest.raises(PatchApplyError, match=message):
+        patch_targets(text, prefix, "x.patch")
 
 
 def test_a_patch_blob_that_is_missing_or_tampered_is_refused(tmp_path, blobs, base):
