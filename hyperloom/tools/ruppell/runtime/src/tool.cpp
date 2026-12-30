@@ -107,7 +107,7 @@ std::atomic<uint64_t> n_dispatch{0}, n_api{0}, n_cap{0}, n_kernels{0}, n_drops{0
 // longest call, and the first and last record times (for records per second)
 std::atomic<uint64_t> cb_total_ns{0}, cb_max_ns{0}, first_ts{0}, last_ts{0};
 std::atomic<uint64_t> n_push_fail{0};
-std::atomic<uint64_t> n_queued{0};  // kernels launched while dispatch tracing was on: each will be a record
+std::atomic<uint64_t> n_queued{0};  // kernels launched while dispatch tracing was on, counted when windowed()
 
 std::thread*             clock_thread = nullptr;
 std::mutex&              m_clock      = *new std::mutex();
@@ -141,6 +141,14 @@ check(rocprofiler_status_t s, const char* what)
     if(s == ROCPROFILER_STATUS_SUCCESS) return true;
     std::fprintf(stderr, "[ruppell] %s failed: %s\n", what, rocprofiler_get_status_string(s));
     return false;
+}
+
+// Whether a server's own profile window decides what is recorded: its trace must hold every kernel of it.
+bool
+windowed()
+{
+    static const char* on = std::getenv("RUPPELL_TORCH_PROFILER");
+    return on && *on == '1';
 }
 
 // Flush the SDK's buffers (through on_buffer). False when a flush failed: what the buffers held
@@ -895,8 +903,9 @@ tool_init(rocprofiler_client_finalize_t fini_func, void*)
         rocprofiler_tracing_operation_t queued = ROCPROFILER_KERNEL_DISPATCH_ENQUEUE;
         auto count = [](rocprofiler_callback_tracing_record_t r, rocprofiler_user_data_t*, void*)
         { n_queued += r.phase == ROCPROFILER_CALLBACK_PHASE_ENTER; };
-        check(rocprofiler_configure_callback_tracing_service(ctx_disp, ROCPROFILER_CALLBACK_TRACING_KERNEL_DISPATCH,
-                                                             &queued, 1, count, nullptr), "kernel queue callbacks");
+        if(windowed()) check(rocprofiler_configure_callback_tracing_service(ctx_disp,
+                                 ROCPROFILER_CALLBACK_TRACING_KERNEL_DISPATCH, &queued, 1, count, nullptr),
+                             "kernel queue callbacks");
         // memory copies on the DMA engines, in the dispatch context: switched with kernel
         // detail, and tagged with the same external correlation (scopes, markers)
         if(!env_off("RUPPELL_COPIES") && (f_copies = open_out("copies.bin", "wb")) != nullptr)
@@ -1140,8 +1149,7 @@ ruppell_detail(int on)
     rocprofiler_status_t st = on ? rocprofiler_start_context(ctx_disp) : rocprofiler_stop_context(ctx_disp);
     if(st != ROCPROFILER_STATUS_SUCCESS) return -2;
     // recording for a server's own profile window: outside it nothing reads the HIP calls either
-    static const char* windowed = std::getenv("RUPPELL_TORCH_PROFILER");
-    if(windowed && *windowed == '1') st = on ? rocprofiler_start_context(ctx_buf) : rocprofiler_stop_context(ctx_buf);
+    if(windowed()) st = on ? rocprofiler_start_context(ctx_buf) : rocprofiler_stop_context(ctx_buf);
     if(st != ROCPROFILER_STATUS_SUCCESS) return -2;
     detail_on = on ? 1 : 0;
     ++n_detail_toggles;
@@ -1268,7 +1276,7 @@ ruppell_step_cpu(uint64_t step, uint64_t kind)
 // process that may be killed before the SDK finalizes (a server's worker at
 // shutdown). The files stay open; the finalizer rewrites meta.json.
 // The SDK writes a kernel's record in a thread of its own once the kernel has ended, up to seconds later and in no
-// order, and has no call that waits for it. -2 also when some have not come within a minute.
+// order, and has no call that waits for it: for a server's own window, -2 also when some have not come in a minute.
 int
 ruppell_flush()
 {

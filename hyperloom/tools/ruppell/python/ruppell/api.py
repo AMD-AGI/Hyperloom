@@ -616,7 +616,7 @@ def lower_device_rate_for_ranks(ranks: int, environ: Optional[Dict[str, str]] = 
 def flush(complete: bool = False) -> bool:
     """Write out everything recorded so far, for a process that may be killed
     before the profiler finalizes (a server's worker at shutdown).
-    Returns whether the record of every kernel launched so far is written.
+    Returns whether that worked; with RUPPELL_TORCH_PROFILER=1, for every kernel launched so far.
 
     complete: the caller records nothing more (a worker shutting down). The
     device's work is waited for, and once the flush has returned the records
