@@ -11,7 +11,8 @@ sandbox, and :class:`~.attempts.AttemptRunner` decides when to ask for it.
 A result is reported as succeeded only when the backend's journal says its bundle was verified, archived and was made by
 the sandbox the outcome names. An end that is not a measurement (a rejected sheet or result) is a
 :class:`~.attempts.MeasurementRefused`; a stop is a cancellation, so the test stays in the submit log and runs on the
-next start.
+next start. What the landed rounds and the signed manifest say of a test, and whether a recorded result still says
+the same, is :mod:`~hyperloom.toolbox.evidence`.
 """
 
 from __future__ import annotations
@@ -20,53 +21,48 @@ import asyncio
 import functools
 import hashlib
 import logging
-import math
 import re
 import subprocess
-import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
-
 from hyperloom.common.benchmark_config import read_benchmark_point
-from hyperloom.common.outside_facts import ENV_CONC
+from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.contracts.measurement import (
-    RoundPhase,
-    CARD_FOREIGN,
-    CARD_UNKNOWN,
-    CARD_UNOBSERVABLE,
     AccuracyValue,
     AgentxCheckpointRuling,
     FailureClass,
-    JitCacheState,
     PhaseTiming,
+    Purpose,
+    RoundPhase,
     RoundValue,
     SandboxFacts,
-    Purpose,
     TestKind,
     TestRequest,
     TestResult,
     Validity,
 )
+from hyperloom.contracts.toolbox import WorkloadKind
+from hyperloom.frameworks.framework_registry import native_component
+from hyperloom.launch.frozen_base import BaseLaunchMismatch, frozen_base
+from hyperloom.launch.server_pins import read_server_pins
 from hyperloom.measure.agentx_requests import read_round_classes
-from hyperloom.measure.fake_gain import PREFIX_CACHE_OFF_ERROR_CLASS, RoundUnreadable, baseline_prefix_cache_refusal
-from hyperloom.measure.failures import Disposition, classify_test_failure
 from hyperloom.measure.archive import ArchiveError
 from hyperloom.measure.boot_watch import boot_seconds
+from hyperloom.measure.bundle import ResultRejected
 from hyperloom.measure.checkpoint import read_ruling
-from hyperloom.measure.bundle import RecordedBundle, ResultRejected
-from hyperloom.measure.hosted import HostedMeasurementBackend, Reverified
-from hyperloom.frameworks.framework_registry import native_component
-from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, Record
+from hyperloom.measure.failures import Disposition, classify_test_failure
+from hyperloom.measure.fake_gain import PREFIX_CACHE_OFF_ERROR_CLASS, RoundUnreadable, baseline_prefix_cache_refusal
+from hyperloom.measure.hosted import HostedMeasurementBackend
+from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import RESULT_READ, account
 from hyperloom.measure.points import AcceptedMeasurement
-from hyperloom.measure.profile_traces import PROFILE_DIR, has_step_traces, has_traces, is_trace_file
-from hyperloom.measure.repro import REPRO_DIR, VERDICT_FILE, ReproError, read_verdict
+from hyperloom.measure.profile_traces import PROFILE_DIR, has_step_traces, has_traces
+from hyperloom.measure.repro import ReproError, read_verdict
 from hyperloom.measure.socket import (
     MeasurementTimeout,
     RoundOutcome,
@@ -76,14 +72,7 @@ from hyperloom.measure.socket import (
     TestMeta,
     TestOutcome,
 )
-from hyperloom.rounds.round_folder import is_round_folder
 from hyperloom.rounds.suite.rounds import staged_tool_cache
-from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
-from hyperloom.launch.server_pins import read_server_pins
-from hyperloom.launch.frozen_base import BaseLaunchMismatch, frozen_base
-from hyperloom.contracts.gate import ResultUnverified
-from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.rulegate.power import round_power_metrics
 from hyperloom.toolbox.acceptance import backend_kind
 from hyperloom.toolbox.attempts import (
     UNMEASURED_KINDS,
@@ -91,11 +80,13 @@ from hyperloom.toolbox.attempts import (
     TestJob,
     carries_request_classes,
 )
-from hyperloom.toolbox.reverify import (
-    first_hash_difference,
-    first_request_classes_difference,
-    first_value_difference,
-    first_warning_difference,
+from hyperloom.toolbox.evidence import (
+    concurrencies_of,
+    first_difference,
+    jit_cache_states,
+    nonfatal_warnings,
+    round_values,
+    scores,
 )
 from hyperloom.toolbox.merge_smoke import MERGE_SMOKE, SMOKE_NOT_RUN, MergeSmoke, SmokeNotRun
 from hyperloom.toolbox.table_hits import read_table_hits, runtime_findings
@@ -121,7 +112,6 @@ TEST_SILENCE_TIMEOUT_SEC = 600.0
 OUTPUTS_DIR = "tests"
 _MANIFEST = "manifest.json"
 _SWEEP = "conc_sweep"
-_UTF8 = "utf-8"
 #: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
 #: none either: its script warms itself up before the runs it times, and a warmup round would load the model again.
 _NO_WARMUP = RoundPlan(warmup_rounds=0)
@@ -218,9 +208,8 @@ class HostedExecutor:
         self._smoked: set[str] = set()
 
     async def run(self, job: TestJob) -> TestResult:
-        request = job.request
+        request, accepted = job.request, job.environment
         request_id = request.request_id or ""
-        accepted = job.environment
         if not isinstance(accepted, AcceptedMeasurement):
             raise MeasurementRefused(
                 f"the hosted executor needs the accepted measurement, got {type(accepted).__name__}"
@@ -228,16 +217,17 @@ class HostedExecutor:
         smoked = await self._merge_smoke(request_id, accepted)
         if smoked is not None:
             return smoked
-        call = self._call(job, accepted, self._output_dir(request_id))
+        call = self._call(job, accepted)
         started = self._clock()
         try:
             outcome = await asyncio.to_thread(self._backend.run_test, call)
         except subprocess.TimeoutExpired as expired:
             return self._timed_out(request_id, started, expired)
         result = self._result(request, accepted, call, outcome, _Span(started, self._clock()))
-        result = await self._with_table_hits(result, accepted, call)
-        result = await self._with_timing_lines(result, call)
-        return await self._with_request_classes(result, request, outcome, call)
+        if result.validity is not Validity.SUCCEEDED:
+            return result
+        component = native_component(self._session_facts.base_launch.framework)
+        return replace(result, **await asyncio.to_thread(self._log_readings, request, call, outcome, component))
 
     async def _merge_smoke(self, request_id: str, accepted: AcceptedMeasurement) -> TestResult | None:
         """The attempt's result when the merge smoke ends it before a sandbox is asked for, else ``None``.
@@ -253,26 +243,23 @@ class HostedExecutor:
             error = await asyncio.to_thread(smoke.check, accepted.environment, accepted.points)
         except SmokeNotRun as exc:
             log.warning("test %s: the merge smoke could not run: %s", request_id, exc)
-            return TestResult(
-                request_id=request_id,
-                validity=Validity.MEASUREMENT_FAILED,
-                failure_class=FailureClass.INFRA,
-                failure_reason=f"{SMOKE_NOT_RUN}: {exc}",
-                started_at=started,
-                finished_at=self._clock(),
-            )
+            return self._unmeasured(request_id, FailureClass.INFRA, f"{SMOKE_NOT_RUN}: {exc}", started)
         if error is not None:
             log.info("test %s: the merge smoke failed, no sandbox is asked for: %s", request_id, error)
-            return TestResult(
-                request_id=request_id,
-                validity=Validity.CANDIDATE_FAILED,
-                failure_class=FailureClass.CANDIDATE,
-                failure_reason=f"{MERGE_SMOKE}: {error}",
-                started_at=started,
-                finished_at=self._clock(),
-            )
+            return self._unmeasured(request_id, FailureClass.CANDIDATE, f"{MERGE_SMOKE}: {error}", started)
         self._smoked.add(request_id)
         return None
+
+    def _unmeasured(self, request_id: str, failure: FailureClass, reason: str, started: float) -> TestResult:
+        """The result of an attempt that began at ``started`` and failed before any sandbox was asked for."""
+        return TestResult(
+            request_id=request_id,
+            validity=_validity_of(failure),
+            failure_class=failure,
+            failure_reason=reason,
+            started_at=started,
+            finished_at=self._clock(),
+        )
 
     @functools.cached_property
     def _session_facts(self) -> SessionFacts:
@@ -290,23 +277,10 @@ class HostedExecutor:
     # -- verifying a recorded result again -------------------------------------------------------------------------
 
     def difference(self, result: TestResult) -> str | None:
-        """Why ``result`` does not follow from its archived bundle, or ``None`` when it does (blocking).
-
-        The bundle is verified again from what acceptance journalled, its rounds and accuracy are derived again, and
-        every recorded field is compared. Raises what the backend raises for a bundle that does not verify.
-        """
-        if not result.manifest_sha256 or not result.signing_key_fingerprint:
-            return "manifest_sha256: the record names no bundle"
-        recorded = RecordedBundle(result.manifest_sha256, result.signing_key_fingerprint)
-        with tempfile.TemporaryDirectory(prefix="reverify-") as scratch:
-            landed = Path(scratch) / "bundle"
-            derived = self._backend.reverify(result.request_id, recorded, landed)
-            return (
-                _unlike_bundle(result, derived, landed)
-                or _unlike_classes(result, derived, landed)
-                or _unlike_checkpoint(result, landed)
-                or _unlike_jit_cache(result, derived)
-            )
+        """Why ``result`` does not follow from its archived bundle, or ``None`` when it does (blocking): the first
+        recorded field the bundle, verified again, does not support. Raises what the backend raises for a bundle that
+        does not verify."""
+        return first_difference(self._backend, result)
 
     async def reverify(self, result: TestResult) -> None:
         """Raise :class:`ResultUnverified` naming why ``result`` does not follow from its archived bundle, or why the
@@ -327,26 +301,26 @@ class HostedExecutor:
 
     # -- the call --------------------------------------------------------------------------------------------------
 
-    def _output_dir(self, request_id: str) -> Path:
-        """Where this attempt lands: a directory of its own, named by the number the backend's journal gives it."""
-        attempt = self._backend.journal.next_attempt(request_id)
-        return self._session / OUTPUTS_DIR / request_id / f"attempt-{attempt}"
-
-    def _call(self, job: TestJob, accepted: AcceptedMeasurement, output_dir: Path) -> TestCall:
+    def _call(self, job: TestJob, accepted: AcceptedMeasurement) -> TestCall:
+        """The call of this attempt, which lands in a directory of its own, named by the number the backend's journal
+        gives it."""
         request = job.request
+        request_id = request.request_id or ""
+        attempt = self._backend.journal.next_attempt(request_id)
+        unwarmed = request.kind in UNMEASURED_KINDS or self._workload is WorkloadKind.SCRIPTABLE
         return TestCall(
             points=accepted.points,
             environment=accepted.environment,
-            output_dir=output_dir,
+            output_dir=self._session / OUTPUTS_DIR / request_id / f"attempt-{attempt}",
             timeout_sec=self._timeout * _servers_booted(accepted.points),
             boot_budget_sec=self._boot_budget,
             silence_timeout_sec=TEST_SILENCE_TIMEOUT_SEC,
             cwd=str(self._session),
-            task_id=request.request_id or "",
+            task_id=request_id,
             kind=backend_kind(request.kind),  # type: ignore[arg-type]
             prep=_SWEEP if request.kind is TestKind.SWEEP or len(accepted.points) > 1 else "grid",
             accuracy=request.accuracy,
-            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan(),
+            rounds=_NO_WARMUP if unwarmed else RoundPlan(),
             meta=TestMeta(
                 purpose=request.purpose.value,
                 priority=job.priority,
@@ -360,107 +334,91 @@ class HostedExecutor:
             session_facts=self._session_facts,
         )
 
-    def _unwarmed(self, request: TestRequest) -> bool:
-        return request.kind in UNMEASURED_KINDS or self._workload is WorkloadKind.SCRIPTABLE
-
     # -- the outcome -----------------------------------------------------------------------------------------------
 
     def _result(
         self, request: TestRequest, accepted: AcceptedMeasurement, call: TestCall, outcome: TestOutcome, span: _Span
     ) -> TestResult:
         request_id = request.request_id or ""
-        failure = _failure_class_of(outcome)
+        failure = None if outcome.failure_class is None else FailureClass(outcome.failure_class)
         if failure is None:
             _refuse_unless_measured(outcome)
-        facts = _facts_of(outcome)
-        record = self._record_of(request_id, outcome)
-        audit = self._audit(request_id, record, call) if record is not None else {}
+        facts = replace(outcome.sandbox, backend=outcome.sandbox.backend or "hosted")
+        audit = self._audit(request_id, call, outcome)
         if failure is None and not audit:
             raise MeasurementRefused("the result is not recorded as a verified bundle of this sandbox")
         refusal = self._cacheless_baseline(request, outcome) if failure is None else ""
         if refusal:
             failure = FailureClass.CANDIDATE
         finished = self._clock()
-        rounds, accuracy = _measured_values(request, accepted, outcome) if failure is None else ((), ())
-        location = self._profile_location(call) if failure is None and request.kind is TestKind.PROFILE else ""
-        verdict = _landed_verdict(call) if failure is None and request.kind is TestKind.REPRO else ""
+        measured = self._measured(request, accepted, call, outcome) if failure is None else {}
         # What the attempt's directory holds counts only when a verified bundle landed it: an attempt that ended without
         # one holds at most the host's saved copy of its runner's files, which is never a sample, a ruling or a check.
-        landed = Path(call.output_dir) if audit else None
-        started = span.started
-        gpu_seconds = max(0.0, finished - started) * facts.gpu_count
+        landed = call.output_dir if audit else None
         return TestResult(
             request_id=request_id,
             validity=_validity_of(failure),
             failure_class=failure,
             failure_reason=refusal or _failure_reason(outcome, failure),
-            rounds=rounds,
-            accuracy=accuracy,
             sandbox=facts,
-            output_dir=_relative(call.output_dir, self._session),
-            started_at=started,
+            output_dir=call.output_dir.relative_to(self._session).as_posix(),
+            started_at=span.started,
             finished_at=finished,
-            gpu_seconds=gpu_seconds,
-            profile_location=location,
-            repro_verdict=verdict,
-            nonfatal_warnings=(
-                *_warnings_of(outcome.rounds),
-                *_card_warnings(facts.card_occupancy, facts.card_occupancy_reason),
-                *outcome.notes,
-            )
-            if failure is None
-            else (),
+            gpu_seconds=max(0.0, finished - span.started) * facts.gpu_count,
             # A landed bundle's stamps are a sample whether the test succeeded or not.
             cold_start_seconds=boot_seconds(landed) if landed is not None else None,
             agentx_checkpoint=_ruling(request_id, call, landed),
+            **measured,
             **_phase_fields(outcome.phases, span, finished, facts.gpu_count),
             **audit,
         )
 
-    async def _with_table_hits(self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall) -> TestResult:
-        """``result`` with how much of each kernel table its recipe loads the test's server hit; a failed test has none.
+    def _measured(
+        self, request: TestRequest, accepted: AcceptedMeasurement, call: TestCall, outcome: TestOutcome
+    ) -> dict[str, Any]:
+        """The ``TestResult`` fields only a test that did not fail has: its rounds and scores, where a profile's traces
+        are, a repro's verdict, and its warnings."""
+        rounds, accuracy = _measured_values(request, accepted, outcome)
+        cards = outcome.sandbox
+        return {
+            "rounds": rounds,
+            "accuracy": accuracy,
+            "profile_location": self._profile_location(call) if request.kind is TestKind.PROFILE else "",
+            "repro_verdict": _landed_verdict(call) if request.kind is TestKind.REPRO else "",
+            "nonfatal_warnings": nonfatal_warnings(
+                outcome.rounds, cards.card_occupancy, cards.card_occupancy_reason, outcome.notes
+            ),
+        }
 
-        The logs are read in a worker thread: a server log of a long test is large.
-        """
-        if result.validity is not Validity.SUCCEEDED:
-            return result
-        hits = await asyncio.to_thread(read_table_hits, accepted.environment, accepted.points, Path(call.output_dir))
-        return replace(result, table_hits=hits, runtime_findings=runtime_findings(hits))
-
-    async def _with_timing_lines(self, result: TestResult, call: TestCall) -> TestResult:
-        """``result`` with the last lines the test's server logs time its requests with, which its specialist cannot
-        open the logs for; a failed test has none. Read in a worker thread, as the table hits are."""
-        if result.validity is not Validity.SUCCEEDED:
-            return result
-        component = native_component(self._session_facts.base_launch.framework)
-        lines = await asyncio.to_thread(read_test_timing_lines, component, Path(call.output_dir))
-        return replace(result, timing_lines=lines)
-
-    async def _with_request_classes(
-        self, result: TestResult, request: TestRequest, outcome: TestOutcome, call: TestCall
-    ) -> TestResult:
-        """``result`` with, for each measured round of an AgentX test, how many of its requests the client marked failed
-        by class and where the round's per-request export is; any other result has none.
-
-        The exports are read in a worker thread: one holds a line for every request of a round.
-        """
-        if not carries_request_classes(self._workload, request, result.validity):
-            return result
-        concurrencies = _concurrencies_of(call.points)
-        classes = await asyncio.to_thread(read_round_classes, outcome.rounds, Path(call.output_dir), concurrencies)
-        return replace(result, request_classes=classes)
+    def _log_readings(
+        self, request: TestRequest, call: TestCall, outcome: TestOutcome, component: str | None
+    ) -> dict[str, Any]:
+        """The ``TestResult`` fields read from the logs a succeeded test landed (blocking: a server log of a long test
+        is large, and a round's export holds a line for every request): how much of each kernel table its recipe loads
+        the server hit, the last lines the server logs time its requests with, for a server built from
+        ``component``'s checkout, and, for each measured round of an AgentX test, how many of its requests the client
+        marked failed by class."""
+        landed = call.output_dir
+        hits = read_table_hits(call.environment, call.points, landed)
+        readings: dict[str, Any] = {
+            "table_hits": hits,
+            "runtime_findings": runtime_findings(hits),
+            "timing_lines": read_test_timing_lines(component, landed),
+        }
+        if carries_request_classes(self._workload, request, Validity.SUCCEEDED):
+            readings["request_classes"] = read_round_classes(outcome.rounds, landed, concurrencies_of(call.points))
+        return readings
 
     def _profile_location(self, call: TestCall) -> str:
         """Where the landed traces of a profile test are, relative to the session; a profile with none is no result, and
         neither is one whose traces are all CUDA-graph capture sidecars: its profiler never recorded a serving step, so
         no analysis of it can give op shares."""
-        directory = Path(call.output_dir) / PROFILE_DIR
-        location = _relative(directory, self._session)
-        if not location or not has_traces(directory):
+        directory = call.output_dir / PROFILE_DIR
+        if not has_traces(directory):
             raise MeasurementRefused("the verified profile result holds no trace file")
         if not has_step_traces(directory):
             raise MeasurementRefused(PROFILE_WITHOUT_STEPS)
-        return location
+        return directory.relative_to(self._session).as_posix()
 
     def _cacheless_baseline(self, request: TestRequest, outcome: TestOutcome) -> str:
         """Why an AgentX baseline measured with the prefix cache off is refused, or ``""`` (main's #1884).
@@ -498,17 +456,16 @@ class HostedExecutor:
             **_phase_fields(phases, _Span(started, finished), finished, 0),
         )
 
-    def _record_of(self, request_id: str, outcome: TestOutcome) -> Record | None:
+    def _audit(self, request_id: str, call: TestCall, outcome: TestOutcome) -> dict[str, Any]:
+        """The ``TestResult`` fields the journal supports of a verified, archived bundle: its hash and signing key, and
+        from the archived manifest its fingerprints and cache states. Empty unless the journal's newest line of the
+        request is the finished one of the outcome's sandbox and of this attempt's directory, and says that."""
         record = self._backend.journal.latest(request_id)
-        if record is None or record.state != STATE_FINISHED:
-            return None
-        return record if record.sandbox_id == outcome.sandbox.sandbox_id else None
-
-    def _audit(self, request_id: str, record: Record, call: TestCall) -> dict[str, Any]:
-        """What the journal says about a verified, archived bundle; empty when it does not say that."""
+        if record is None or record.state != STATE_FINISHED or record.sandbox_id != outcome.sandbox.sandbox_id:
+            return {}
         extra = record.extra
         manifest_sha = extra.get("manifest_sha256")
-        if extra.get("verified") is not True or not manifest_sha or Path(record.output_dir) != Path(call.output_dir):
+        if extra.get("verified") is not True or not manifest_sha or Path(record.output_dir) != call.output_dir:
             return {}
         fields: dict[str, Any] = {
             "manifest_sha256": manifest_sha,
@@ -516,8 +473,11 @@ class HostedExecutor:
         }
         manifest = _archived_manifest(str(extra.get("archive") or ""), manifest_sha)
         if manifest is not None:
-            fields.update(spec_fingerprint=manifest.spec_fingerprint, surface_sha256=manifest.surface_sha256)
-            fields["jit_cache"] = _jit_cache_states(manifest)
+            fields.update(
+                spec_fingerprint=manifest.spec_fingerprint,
+                surface_sha256=manifest.surface_sha256,
+                jit_cache=jit_cache_states(manifest),
+            )
         return fields
 
 
@@ -535,61 +495,6 @@ def _one_line(text: str) -> str:
     return _CONTROL_CHARS.sub(" ", text.strip())[:_REASON_DETAIL_CHARS]
 
 
-def _unlike_bundle(result: TestResult, derived: Reverified, landed: Path) -> str | None:
-    """The first field of ``result`` that the verified bundle does not support.
-
-    The warnings are checked on every path: a result that did not succeed records none, any other lists those of the
-    bundle's rounds, the one its signed card occupancy asks for and its runner's signed notes, whatever kind of test it
-    was.
-    """
-    difference = _unlike_values(result, derived, landed)
-    if difference:
-        return difference
-    if result.validity is not Validity.SUCCEEDED:
-        return first_warning_difference(result, ())
-    occupancy = derived.manifest.runner.card_occupancy
-    card = _card_warnings(occupancy.state, occupancy.reason) if occupancy else ()
-    return first_warning_difference(result, (*_warnings_of(derived.rounds), *card, *derived.manifest.notes))
-
-
-def _unlike_classes(result: TestResult, derived: Reverified, landed: Path) -> str | None:
-    """The first field of the request classes ``result`` records that the verified bundle's exports do not support.
-
-    A record that holds none, as every one written before the classes existed, is not checked: it makes no claim.
-    """
-    if not result.request_classes:
-        return None
-    concurrencies = tuple(_concurrency_in(text) for text in derived.point_yaml)
-    return first_request_classes_difference(result, read_round_classes(derived.rounds, landed, concurrencies))
-
-
-def _unlike_checkpoint(result: TestResult, landed: Path) -> str | None:
-    """Why the AgentX checkpoint ruling ``result`` records is not the one the verified bundle holds.
-
-    A record that holds none is not checked: it makes no claim.
-    """
-    recorded = result.agentx_checkpoint
-    if recorded is None:
-        return None
-    held = read_ruling(landed)
-    return None if held == recorded else f"agentx_checkpoint: recorded {recorded}, the bundle holds {held}"
-
-
-def _unlike_jit_cache(result: TestResult, derived: Reverified) -> str | None:
-    """Why the compiled-code cache states ``result`` records are not the ones the verified bundle signs; a record that
-    holds none is not checked: it makes no claim."""
-    if not result.jit_cache:
-        return None
-    held = _jit_cache_states(derived.manifest)
-    return None if held == result.jit_cache else f"jit_cache: recorded {result.jit_cache}, the bundle signs {held}"
-
-
-def _jit_cache_states(manifest: ResultManifest) -> tuple[JitCacheState, ...]:
-    """The state of each kind of compiled-code cache the signed ``manifest`` states; none when it used none."""
-    signed = manifest.jit_cache
-    return tuple(JitCacheState(kind.kind, kind.state) for kind in signed.kinds) if signed is not None else ()
-
-
 def _ruling(request_id: str, call: TestCall, landed: Path | None) -> AgentxCheckpointRuling | None:
     """The ruling the AgentX checkpoint made on the measured round, read from the verified bundle that ``landed``; a test
     that carried no checkpoint has none, and one that holds none (its window never closed, or no bundle landed) is
@@ -605,70 +510,6 @@ def _ruling(request_id: str, call: TestCall, landed: Path | None) -> AgentxCheck
     return ruling
 
 
-def _unlike_values(result: TestResult, derived: Reverified, landed: Path) -> str | None:
-    difference = first_hash_difference(result, derived.manifest)
-    if difference or result.validity is not Validity.SUCCEEDED:
-        return difference or _unmeasured_difference(result)
-    if derived.manifest.outcome.returncode != 0:
-        return (
-            f"validity: recorded succeeded, the bundle's outcome has return code {derived.manifest.outcome.returncode}"
-        )
-    if result.profile_location:
-        return _profile_difference(result, derived.manifest)
-    if result.repro_verdict or _lists_verdict(derived.manifest):
-        return _repro_difference(result, derived.manifest, landed)
-    values = _round_values_at(derived.rounds, tuple(_concurrency_in(text) for text in derived.point_yaml))
-    return first_value_difference(result, values, _scores_of(derived.rounds))
-
-
-def _profile_difference(result: TestResult, manifest: ResultManifest) -> str | None:
-    """A profile result holds no measured value and names the traces the signed manifest lists."""
-    if result.rounds or result.accuracy:
-        return "rounds: a profile result records no measured value"
-    expected = f"{result.output_dir}/{PROFILE_DIR}"
-    if result.profile_location != expected:
-        return f"profile_location: recorded {result.profile_location!r}, the bundle's traces are at {expected!r}"
-    if not any(f.path.startswith(f"{PROFILE_DIR}/") and is_trace_file(f.path) for f in manifest.files):
-        return "profile_location: the bundle lists no trace file"
-    return None
-
-
-def _lists_verdict(manifest: ResultManifest) -> bool:
-    return any(f.path == f"{REPRO_DIR}/{VERDICT_FILE}" for f in manifest.files)
-
-
-def _repro_difference(result: TestResult, manifest: ResultManifest, landed: Path) -> str | None:
-    """A repro result holds no measured value and says what the signed verdict file says, no more and no less."""
-    if result.rounds or result.accuracy:
-        return "rounds: a repro result records no measured value"
-    if not _lists_verdict(manifest):
-        return "repro_verdict: the bundle lists no verdict file"
-    try:
-        signed = read_verdict(landed)
-    except ReproError as exc:
-        return f"repro_verdict: {exc}"
-    if result.repro_verdict != signed:
-        return f"repro_verdict: recorded {result.repro_verdict!r}, the bundle says {signed!r}"
-    return None
-
-
-def _unmeasured_difference(result: TestResult) -> str | None:
-    """A result that is not a success holds no measured value; one that does was not made by the runner."""
-    if result.rounds:
-        return "rounds: a result that did not succeed records measured rounds"
-    return "accuracy: a result that did not succeed records scores" if result.accuracy else None
-
-
-# -- mapping helpers -----------------------------------------------------------------------------------------------
-
-
-def _failure_class_of(outcome: TestOutcome) -> FailureClass | None:
-    """The outcome's failure class, ``None`` for a success; an end that is neither raises."""
-    if outcome.failure_class is not None:
-        return FailureClass(getattr(outcome.failure_class, "value", outcome.failure_class))
-    return None
-
-
 def _measured_values(
     request: TestRequest, accepted: AcceptedMeasurement, outcome: TestOutcome
 ) -> tuple[tuple[RoundValue, ...], tuple[AccuracyValue, ...]]:
@@ -680,16 +521,32 @@ def _measured_values(
     """
     if request.kind in UNMEASURED_KINDS:
         return (), ()
-    rounds = _round_values(outcome.rounds, accepted.points)
+    rounds = round_values(outcome.rounds, concurrencies_of(accepted.points))
     if not any(r.phase == RoundPhase.MEASURE for r in rounds):
         raise MeasurementRefused("the verified result holds no readable measured round")
     return rounds, _accuracy_values(outcome.rounds, wanted=request.accuracy)
 
 
+def _accuracy_values(rounds: tuple[RoundOutcome, ...], *, wanted: bool) -> tuple[AccuracyValue, ...]:
+    """The scores of the accuracy rounds, in round order; none for a request that asked for none.
+
+    A request that asked for accuracy and got no round, or a round with no score, is not a result: a test that
+    "succeeds" without the number it was run for would be read as a pass of the accuracy gate.
+    """
+    if not wanted:
+        return ()
+    evaluated = [r for r in rounds if r.phase == RoundPhase.ACCURACY]
+    if not evaluated:
+        raise MeasurementRefused("the request asked for accuracy but the verified result has no accuracy round")
+    if any(not r.accuracy for r in evaluated):
+        raise MeasurementRefused("the verified result's accuracy round holds no accuracy score")
+    return scores(evaluated)
+
+
 def _landed_verdict(call: TestCall) -> str:
     """The verdict of a repro test, read from the files its verified bundle landed; none is no result."""
     try:
-        return read_verdict(Path(call.output_dir))
+        return read_verdict(call.output_dir)
     except ReproError as exc:
         raise MeasurementRefused(f"the verified repro result holds no verdict: {exc}") from None
 
@@ -735,17 +592,6 @@ def _validity_of(failure: FailureClass | None) -> Validity:
     return Validity.MEASUREMENT_FAILED if failure is FailureClass.INFRA else Validity.CANDIDATE_FAILED
 
 
-def _facts_of(outcome: TestOutcome) -> SandboxFacts:
-    return replace(outcome.sandbox, backend=outcome.sandbox.backend or "hosted")
-
-
-def _relative(path: Path, session: Path) -> str:
-    try:
-        return Path(path).relative_to(session).as_posix()
-    except ValueError:
-        return ""
-
-
 def _archived_manifest(location: str, manifest_sha256: str) -> ResultManifest | None:
     """The manifest in the archive, taken only when its bytes hash to the verified ``manifest_sha256``."""
     if not location:
@@ -765,122 +611,3 @@ def _servers_booted(points: tuple[Path, ...]) -> int:
     one it is given."""
     cold = len(points) > 1 and read_benchmark_point(points[0]).sends_prompt_dataset
     return len(points) if cold else 1
-
-
-def _concurrency_of(point: Path) -> int | None:
-    try:
-        return _concurrency_in(Path(point).read_text(encoding=_UTF8))
-    except OSError:
-        return None
-
-
-def _concurrencies_of(points: tuple[Path, ...]) -> tuple[int | None, ...]:
-    return tuple(_concurrency_of(point) for point in points)
-
-
-def _concurrency_in(text: str) -> int | None:
-    try:
-        document = yaml.safe_load(text) or {}
-        value = int(str(document["benchmark"]["envs"][ENV_CONC]))
-    except (ValueError, KeyError, TypeError, yaml.YAMLError):
-        return None
-    return value if value >= 1 else None
-
-
-def _metrics_of(measurement: Mapping[str, Any]) -> dict[str, float]:
-    return {
-        key: float(value)
-        for key, value in measurement.items()
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    }
-
-
-def _warnings_of(rounds: tuple[RoundOutcome, ...]) -> tuple[str, ...]:
-    """The warnings ``run_grid`` wrote for the rounds of this test, in round order, as written."""
-    return tuple(warning for r in rounds for warning in r.nonfatal_warnings)
-
-
-def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
-    """The warning of a result whose cards were not shown to be the test's alone: ``foreign`` is a result that was kept
-    although a process outside the test was seen on its cards (its reason says who and when; a runner whose guard
-    observes keeps every such result, one that enforces only one with a holder first seen after a test that completed),
-    ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
-    whose runner's view of the machine refused the look and was kept (observing).
-    The same text is derived again from the signed manifest when the result is verified again."""
-    if state == CARD_FOREIGN:
-        return (
-            f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {reason}",
-        )
-    if state == CARD_UNKNOWN:
-        return (f"card_occupancy_unknown, the test's cards were not shown to be free of other processes: {reason}",)
-    if state == CARD_UNOBSERVABLE:
-        return (
-            f"card_occupancy_unobservable, the runner's view of the machine refused it a look at its cards: {reason}",
-        )
-    return ()
-
-
-def _scores_of(rounds: tuple[RoundOutcome, ...]) -> tuple[AccuracyValue, ...]:
-    return tuple(value for r in rounds if r.phase == RoundPhase.ACCURACY for value in r.accuracy)
-
-
-def _accuracy_values(rounds: tuple[RoundOutcome, ...], *, wanted: bool) -> tuple[AccuracyValue, ...]:
-    """The scores of the accuracy rounds, in round order.
-
-    A request that asked for accuracy and got no round, or a round with no score, is not a result: a test that
-    "succeeds" without the number it was run for would be read as a pass of the accuracy gate.
-    """
-    evaluated = [r for r in rounds if r.phase == RoundPhase.ACCURACY]
-    if not wanted:
-        return ()
-    if not evaluated:
-        raise MeasurementRefused("the request asked for accuracy but the verified result has no accuracy round")
-    if any(not r.accuracy for r in evaluated):
-        raise MeasurementRefused("the verified result's accuracy round holds no accuracy score")
-    return tuple(value for r in evaluated for value in r.accuracy)
-
-
-def _round_values(rounds: tuple[RoundOutcome, ...], points: tuple[Path, ...]) -> tuple[RoundValue, ...]:
-    """One value per warmup or measured round whose report is readable and valid; the metric names are the report's."""
-    return _round_values_at(rounds, _concurrencies_of(points))
-
-
-def _round_values_at(rounds: tuple[RoundOutcome, ...], concurrencies: tuple[int | None, ...]) -> tuple[RoundValue, ...]:
-    """:func:`_round_values` for a sheet whose points' concurrencies are already known, in order."""
-    values = []
-    for item in rounds:
-        if item.phase not in (RoundPhase.WARMUP, RoundPhase.MEASURE):
-            continue
-        concurrency = concurrencies[item.point] if item.point < len(concurrencies) else None
-        value = _round_value(item.phase, Path(item.output_dir), concurrency)
-        if value is not None:
-            values.append(value)
-    return tuple(values)
-
-
-def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
-    """A run_dir's measurement from its report; ``None`` when the round left no readable one."""
-    if not is_round_folder(round_dir):
-        return None
-    try:
-        return extract_benchmark_measurement(round_dir)
-    except (OSError, ValueError):
-        return None
-
-
-def _round_value(phase: RoundPhase, round_dir: Path, concurrency: int | None) -> RoundValue | None:
-    """The value of the round that landed in ``round_dir``, its metrics the measurement's finite numbers and the two a
-    power budget reads (:func:`round_power_metrics`); ``None`` when its report is missing or invalid."""
-    measurement = _round_measurement(round_dir)
-    if measurement is None or not measurement.get("valid_measurement"):
-        return None
-    completed = measurement.get("completed_requests")
-    requested = measurement.get("requested_requests")
-    failed = requested - completed if isinstance(requested, int) and isinstance(completed, int) else None
-    return RoundValue(
-        phase,
-        concurrency,
-        {**_metrics_of(measurement), **round_power_metrics(measurement)},
-        completed_requests=completed if isinstance(completed, int) else None,
-        failed_requests=max(0, failed) if failed is not None else None,
-    )

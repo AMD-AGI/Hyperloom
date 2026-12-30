@@ -11,7 +11,7 @@ conditions. The point is where the server's environment is made.
 from __future__ import annotations
 
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
@@ -31,6 +31,7 @@ class HitLoggingConflict(RecipeError):
     """A recipe launches with ``AITER_LOG_TUNED_CONFIG`` at a value other than the one every measured point has."""
 
 
+@dataclass(frozen=True)
 class _HitLogging:
     """What ``accept_measurement`` compiles with: ``compiler``'s environments, each asking its server for aiter's hits.
 
@@ -39,15 +40,10 @@ class _HitLogging:
     them. ``accept_measurement`` calls ``compile`` and nothing else of its compiler.
     """
 
-    def __init__(self, compiler: EnvironmentCompiler) -> None:
-        self._compiler = compiler
-
-    @property
-    def compiler(self) -> EnvironmentCompiler:
-        return self._compiler
+    compiler: EnvironmentCompiler
 
     def compile(self, recipe: Recipe, action: RecipeDelta) -> CompiledEnvironment:
-        environment = self._compiler.compile(recipe, action)
+        environment = self.compiler.compile(recipe, action)
         own = environment.recipe.launch.envs.get(AITER_LOG_TUNED_CONFIG_ENV)
         if own is not None and own != HIT_LOGGING_ON:
             raise HitLoggingConflict(
@@ -59,36 +55,30 @@ class _HitLogging:
         return replace(environment, envs={**environment.envs, AITER_LOG_TUNED_CONFIG_ENV: HIT_LOGGING_ON})
 
 
+@dataclass(frozen=True)
 class HostedPlanner:
     """Compiles with ``compiler`` and renders each request's points under ``points_root``, one directory per request,
-    held to ``canonical``. The returned :class:`AcceptedMeasurement` travels with the queued test to the executor."""
+    held to ``canonical``; a scriptable session's points run the gate its ``quality`` reference gives each request.
+    The returned :class:`AcceptedMeasurement` travels with the queued test to the executor."""
 
-    def __init__(
-        self,
-        compiler: EnvironmentCompiler,
-        canonical: CanonicalMeasurement,
-        points_root: Path,
-        quality: QualityReference | None = None,
-    ) -> None:
-        self._compiler = _HitLogging(compiler)
-        self._canonical = canonical
-        self._root = points_root
-        self._quality = quality
+    compiler: EnvironmentCompiler
+    canonical: CanonicalMeasurement
+    points_root: Path
+    quality: QualityReference | None = None
 
     def with_native(self, plan: NativePlan, modules: ModulePlan | None = None) -> HostedPlanner:
         """This planner compiling with ``plan``, so a stack that changes native sources needs a build instead of being
         refused, and with ``modules``, so aiter's touched modules are built on CPU before the test; the compile cache
         starts empty, since a native stack compiles differently."""
-        compiler = replace(self._compiler.compiler, native=plan, modules=modules)
-        return HostedPlanner(compiler, self._canonical, self._root, self._quality)
+        return replace(self, compiler=replace(self.compiler, native=plan, modules=modules))
 
     def plan(self, request: TestRequest, parent: Recipe) -> AcceptedMeasurement:
         """``request`` accepted on the canonical measurement; a concurrency sweep's test seeds each level with the
         recipe's launch there, any other test every level with the session's own."""
-        out_dir = self._root / uuid.uuid4().hex
-        canonical = self._canonical
+        canonical = self.canonical
         if not (request.kind is TestKind.SWEEP and request.purpose is Purpose.HEALTH):
             canonical = canonical.seeded_by_session()
-        if self._quality is not None:
-            canonical = replace(canonical, quality=self._quality.gate(request))
-        return accept_measurement(request, parent, self._compiler, canonical, out_dir)  # type: ignore[arg-type]
+        if self.quality is not None:
+            canonical = replace(canonical, quality=self.quality.gate(request))
+        out_dir = self.points_root / uuid.uuid4().hex
+        return accept_measurement(request, parent, _HitLogging(self.compiler), canonical, out_dir)  # type: ignore[arg-type]

@@ -34,7 +34,9 @@ import io
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -93,15 +95,18 @@ class _Table:
     artifact: KernelArtifact
     env: str
     rows: tuple[Mapping[str, str], ...]
-    #: The positions of the rows of each shape, so a hit line is looked up and not searched for.
-    by_shape: Mapping[tuple[str, ...], tuple[int, ...]]
 
-    @classmethod
-    def of(cls, artifact: KernelArtifact, env: str, rows: tuple[Mapping[str, str], ...]) -> _Table:
+    @cached_property
+    def by_shape(self) -> Mapping[tuple[str, ...], list[int]]:
+        """The positions of the rows of each shape, so a hit line is looked up and not searched for."""
         shapes: dict[tuple[str, ...], list[int]] = {}
-        for position, row in enumerate(rows):
+        for position, row in enumerate(self.rows):
             shapes.setdefault(tuple(row.get(column, "") for column in _SHAPE), []).append(position)
-        return cls(artifact, env, rows, {shape: tuple(positions) for shape, positions in shapes.items()})
+        return shapes
+
+    def hits(self, status: str, **found: Any) -> TableHits:
+        """The entry of the table with ``status``, and with what the logs ``found`` of it."""
+        return TableHits(self.env, self.artifact.target, self.artifact.sha256, status, rows=len(self.rows), **found)
 
     def hit_by(self, printed: Mapping[str, str], path: str) -> list[int]:
         """The rows of the table that a hit line of ``path`` printing ``printed`` says aiter resolved the lookup in."""
@@ -174,6 +179,7 @@ def _missing_groups(pattern: re.Pattern[str]) -> list[str]:
 
 
 def _unobserved(artifact: KernelArtifact, env: str, reason: str, rows: int | None = None) -> TableHits:
+    """The entry of a table that is not read as one whose hits the logs name, with why."""
     return TableHits(env, artifact.target, artifact.sha256, TABLE_NOT_OBSERVABLE, rows=rows, reason=reason)
 
 
@@ -191,7 +197,7 @@ def _load(artifact: KernelArtifact, blob_root: Path) -> _Table | TableHits:
     if not set(_SHAPE) <= set(header):
         return _unobserved(artifact, env, _WHY_NO_SHAPE.format(columns="/".join(_SHAPE)), rows=len(body))
     rows = tuple({name: cell(value) for name, value in zip(header, record, strict=False)} for record in body)
-    return _Table.of(artifact, env, rows)
+    return _Table(artifact, env, rows)
 
 
 def server_logs(output_dir: Path) -> list[Path]:
@@ -266,32 +272,14 @@ def _count(line: str, tables: Sequence[_Table], scan: _Scan) -> None:
 
 def _verdict(table: _Table, scan: _Scan) -> TableHits:
     """What the scan says of ``table``: a hit is a fact, a miss is one only when nothing could have hidden a hit."""
-    artifact, tally = table.artifact, scan.tallies[table.artifact.ref]
+    tally = scan.tallies[table.artifact.ref]
     if tally.rows:
-        return TableHits(
-            table.env,
-            artifact.target,
-            artifact.sha256,
-            TABLE_EXERCISED,
-            rows=len(table.rows),
-            rows_hit=len(tally.rows),
-            hit_lines=tally.hit_lines,
-        )
+        return table.hits(TABLE_EXERCISED, rows_hit=len(tally.rows), hit_lines=tally.hit_lines)
     gaps = _gaps(scan)
     if gaps or not scan.hits_logged:
-        reason = "; ".join(gaps) or _WHY_NOT_LOGGED
-        return _unobserved(artifact, table.env, reason, rows=len(table.rows))
+        return table.hits(TABLE_NOT_OBSERVABLE, reason="; ".join(gaps) or _WHY_NOT_LOGGED)
     reason = _WHY_ELSEWHERE.format(count=scan.hit_lines) if scan.hit_lines else _WHY_NO_HITS
-    return TableHits(
-        table.env,
-        artifact.target,
-        artifact.sha256,
-        TABLE_NOT_EXERCISED,
-        rows=len(table.rows),
-        rows_hit=0,
-        hit_lines=0,
-        reason=reason,
-    )
+    return table.hits(TABLE_NOT_EXERCISED, rows_hit=0, hit_lines=0, reason=reason)
 
 
 def _gaps(scan: _Scan) -> list[str]:
