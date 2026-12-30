@@ -42,7 +42,6 @@ __all__ = [
     "bounded",
     "runner_status",
     "status_evidence",
-    "where",
 ]
 
 STATE_SUBMITTED = "submitted"
@@ -191,25 +190,14 @@ def runner_status(status: Mapping[str, Any]) -> dict[str, str]:
     return {STATUS_JSON: _READ, **{name: bounded(status.get(name)) for name in _STATUS_FIELDS}}
 
 
-def status_evidence(handle: Sandbox | None, path: str) -> dict[str, str]:
+def status_evidence(handle: Sandbox, path: str) -> dict[str, str]:
     """What ``path`` in the sandbox says, read once more, or why it could not be read (a sandbox already gone, say)."""
-    if handle is None:
-        return {STATUS_JSON: f"{_UNREADABLE}: the sandbox has no handle"}
     try:
-        raw = handle.read_file(path)
+        document = json.loads(handle.read_file(path).decode("utf-8"))
     except FileNotFoundError:
         return {STATUS_JSON: _MISSING}
-    except (SandboxError, OSError) as exc:
-        return {STATUS_JSON: f"{_UNREADABLE}: {type(exc).__name__}"}
-    try:
-        document = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError both are
+    except (SandboxError, OSError, ValueError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
         return {STATUS_JSON: f"{_UNREADABLE}: {type(exc).__name__}"}
     if not isinstance(document, dict):
         return {STATUS_JSON: f"{_UNREADABLE}: not a JSON object"}
     return runner_status(document)
-
-
-def where(sandbox_id: str | None, node_name: str | None) -> str:
-    """``sandbox <id> on node <name>``: where a failure happened, for the reason a reader sees first."""
-    return f"sandbox {sandbox_id or 'unknown'} on node {node_name or 'unknown'}"

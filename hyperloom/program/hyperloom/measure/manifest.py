@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from hyperloom.contracts.measurement import (
@@ -117,7 +117,6 @@ class RunnerFacts:
     @classmethod
     def parse(cls, value: Any, path: str) -> "RunnerFacts":
         r = Reader(value, path)
-        occupancy = r.optional("card_occupancy")
         facts = cls(
             sandbox_id=r.text("sandbox_id") or "",
             signing_key_fingerprint=r.text("signing_key_fingerprint", pattern=PREFIXED_SHA256_RE) or "",
@@ -131,7 +130,7 @@ class RunnerFacts:
             inferencex_commit=r.text("inferencex_commit") or "",
             gpu_ids=r.sequence("gpu_ids", _gpu_id),
             rule_pack=r.section("rule_pack", RulePackFacts.parse),
-            card_occupancy=None if occupancy is None else CardOccupancyFacts.parse(occupancy, r.at("card_occupancy")),
+            card_occupancy=_optional(r, "card_occupancy", CardOccupancyFacts.parse),
             power_settings=_optional(r, "power_settings", _power_settings),
         )
         r.done()
@@ -238,7 +237,7 @@ class JitContribution:
         return gave
 
     def to_document(self) -> dict[str, Any]:
-        return {"sha256": self.sha256, "files": self.files, "bytes": self.bytes}
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -256,7 +255,6 @@ class JitKindFacts:
     @classmethod
     def parse(cls, value: Any, path: str) -> "JitKindFacts":
         r = Reader(value, path)
-        contribution = r.optional("contribution")
         facts = cls(
             kind=r.text("kind") or "",
             key=r.text("key", pattern=SHA256_RE, optional=True),
@@ -264,22 +262,14 @@ class JitKindFacts:
             seed_files=r.integer("seed_files", minimum=0) or 0,
             seed_bytes=r.integer("seed_bytes", minimum=0) or 0,
             seed_snapshot=r.text("seed_snapshot", pattern=SHA256_RE, optional=True),
-            contribution=None if contribution is None else JitContribution.parse(contribution, r.at("contribution")),
+            contribution=_optional(r, "contribution", JitContribution.parse),
         )
         r.done()
         return facts
 
     def to_document(self) -> dict[str, Any]:
-        gave = self.contribution
-        return {
-            "kind": self.kind,
-            "key": self.key,
-            "state": self.state,
-            "seed_files": self.seed_files,
-            "seed_bytes": self.seed_bytes,
-            "seed_snapshot": self.seed_snapshot,
-            "contribution": None if gave is None else gave.to_document(),
-        }
+        """The block as a manifest states it: every field by its name, the contribution as its own document."""
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -327,7 +317,7 @@ class ManifestFile:
         return entry
 
     def to_document(self) -> dict[str, Any]:
-        return {"path": self.path, "size": self.size, "sha256": self.sha256}
+        return asdict(self)
 
 
 @dataclass(frozen=True)

@@ -6,8 +6,8 @@
 One test gets one fresh sandbox. :class:`SandboxPool` creates it through the ``sandbox`` socket with the ``measurement``
 key, never lets more tests run at once than ``max_parallel_tests``, hands back what the platform said about the sandbox
 (its signing public key, the node it landed on, whether the node could not be avoided), and closes everything on
-shutdown. Which runner template serves a card count, what the sandbox's lifetime is, what metadata it carries and what
-environment it is created with are decided here, so the backend never builds a ``create`` call itself.
+shutdown. Which runner template serves a card count, what the sandbox's lifetime is and what metadata it carries are
+decided here, so the backend never builds a ``create`` call itself.
 
 Every sandbox of a pool carries the run's id (``hyperloom.run-id``), and the pool finds and closes only sandboxes that
 carry it: a pool never ends a measurement sandbox of another run that the same key can see.
@@ -23,10 +23,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from hyperloom.measure.socket import TestCall
 from hyperloom.sandbox.socket import (
     AVOID_NODES_KEY,
     IDEMPOTENCY_KEY,
@@ -53,6 +54,7 @@ __all__ = [
     "MEASUREMENT_ROLE",
     "NoRunnerTemplate",
     "PoolClosed",
+    "PoolLimits",
     "RUN_ID_KEY",
     "RunnerSandbox",
     "SandboxPool",
@@ -72,6 +74,8 @@ _QUOTA_RETRY_SEC = 10.0
 WAIT_LOG_EVERY_SEC = 60.0
 #: How many more keys an attempt tries when the service says the one it holds is spent.
 _MAX_SPENT_KEYS = 8
+_STOPPING = "the sandbox pool is closed or the run is stopping"
+_QUOTA = "room in the grant's quota"
 
 
 class NoRunnerTemplate(LookupError):
@@ -94,12 +98,11 @@ class RunnerSandbox:
     ``public_key_pem`` is ``None`` when the platform reported no signing key; the backend decides what that means.
     """
 
+    handle: Sandbox = field(compare=False, repr=False)
     sandbox_id: str
     public_key_pem: str | None
     node_name: str | None
     same_node: bool
-    metadata: Mapping[str, str] = field(default_factory=dict, compare=False)
-    handle: Sandbox | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -114,15 +117,6 @@ class PoolLimits:
     max_parallel_tests: int = DEFAULT_MAX_PARALLEL_TESTS
     timeout_slack_sec: int = DEFAULT_TIMEOUT_SLACK_SEC
     request_timeout_sec: float = DEFAULT_RUNNER_START_TIMEOUT_SEC
-
-
-@dataclass(frozen=True)
-class AttemptTag:
-    """Which attempt of which request a sandbox is for, and the nodes it must avoid."""
-
-    request_id: str
-    attempt: int
-    avoid_nodes: tuple[str, ...] = ()
 
 
 class SandboxPool:
@@ -144,17 +138,16 @@ class SandboxPool:
         run_id: str,
         limits: PoolLimits = PoolLimits(),
     ) -> None:
-        max_parallel_tests = limits.max_parallel_tests
-        if max_parallel_tests < 1:
+        if limits.max_parallel_tests < 1:
             raise ValueError("max_parallel_tests must be at least 1")
         if not run_id:
             raise ValueError("the pool needs the run id for its idempotency keys")
         self._provider = provider
         self._templates = {int(count): name for count, name in templates.items()}
         self._run_id = run_id
-        self._max = max_parallel_tests
-        self._slack = limits.timeout_slack_sec
-        self._request_timeout = limits.request_timeout_sec
+        self._limits = limits
+        #: The metadata that makes a sandbox this run's: carried by every create, required by every find.
+        self._scope = {RUN_ID_KEY: run_id}
         self._cond = threading.Condition()
         self._held: set[str] = set()
         self._claims = 0
@@ -175,23 +168,15 @@ class SandboxPool:
             known = sorted(self._templates)
             raise NoRunnerTemplate(f"no runner template for {gpu_count} GPU(s); templates serve {known}") from None
 
-    def idempotency_key(self, request_id: str, attempt: int) -> str:
-        return f"{self._run_id}:{request_id}:{attempt}"
-
     def acquire(
-        self,
-        gpu_count: int,
-        tag: AttemptTag,
-        *,
-        timeout_sec: float,
-        stop: threading.Event | None = None,
+        self, gpu_count: int, call: TestCall, attempt: int, stop: threading.Event | None = None
     ) -> RunnerSandbox:
-        """Create the authoritative sandbox of one test attempt, after a slot is free.
+        """Create the authoritative sandbox of attempt ``attempt`` of ``call``, after a slot is free.
 
-        ``tag`` names the attempt; ``timeout_sec`` is the test's own timeout; the sandbox lives that long plus the slack.
-        ``stop`` ends the wait for a slot with :class:`PoolClosed`. The waits for a slot, for room in the quota and for
-        the sandbox to run share one deadline, ``timeout_sec`` from the call, and each logs when it begins and while it
-        lasts.
+        The sandbox lives for the test's own timeout plus the slack, carries the run's id and the attempt's idempotency
+        key (``<run>:<request>:<attempt>``), and avoids the call's ``avoid_nodes`` where the platform can. ``stop`` ends
+        the wait for a slot with :class:`PoolClosed`. The waits for a slot, for room in the quota and for the sandbox to
+        run share one deadline, the test's timeout from the call, and each logs when it begins and while it lasts.
 
         Raises:
             NoRunnerTemplate: No template serves ``gpu_count`` (checked before any slot is taken).
@@ -202,40 +187,49 @@ class SandboxPool:
                 full (``SandboxQuotaExceeded``) is not raised: the create waits for a sandbox to end and is repeated,
                 until the test is stopped (``PoolClosed``) or the deadline passes (``AcquireTimedOut``). A sandbox that
                 did not run before the deadline is the provider's ``SandboxUnavailable``.
-            SandboxGone: Every key the attempt tried was spent (the sandbox of each had ended).
+            SandboxGone: Every key the attempt tried was spent (the sandbox of each had ended), or the sandbox ended
+                before what the platform says of it was read (it is closed and the slot given back).
             SandboxCreateFailed: The platform made the sandbox and it failed before it ran; the attempt is over and
                 no other key is tried (the slot is given back).
         """
         template = self.template_for(gpu_count)
-        lifetime = int(timeout_sec + self._slack)
-        metadata = self._metadata(tag)
-        wait = _Wait(f"test {tag.request_id} attempt {tag.attempt}", max(0.0, float(timeout_sec)))
-        self._take_slot(stop, wait=wait)
+        metadata = {IDEMPOTENCY_KEY: f"{self._run_id}:{call.task_id}:{attempt}", **self._scope}
+        if call.avoid_nodes:
+            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(call.avoid_nodes)))
+        wait = _Wait(f"test {call.task_id} attempt {attempt}", max(0.0, float(call.timeout_sec)))
+        self._take_slot(stop, wait)
         try:
+            lifetime = int(call.timeout_sec + self._limits.timeout_slack_sec)
             sandbox = self._create(template, lifetime, metadata, stop, wait)
+            try:
+                with self._cond:
+                    if self._closed:  # while the create waited: nobody will release this one
+                        raise PoolClosed("the sandbox pool closed while the sandbox was being created")
+                log.info("%s: sandbox %s is running after %.0fs", wait.label, sandbox.sandbox_id, wait.elapsed())
+                told = sandbox.info().metadata
+            except BaseException:
+                self._kill(sandbox)
+                raise
         except BaseException:
             self._give_slot()
             raise
         with self._cond:
-            closed = self._closed
-        if closed:  # the pool closed while the create waited: nobody will release this one
-            try:
-                self._close_handle(sandbox)
-            finally:
-                self._give_slot()
-            raise PoolClosed("the sandbox pool closed while the sandbox was being created")
-        log.info("%s: sandbox %s is running after %.0fs", wait.label, sandbox.sandbox_id, wait.elapsed())
-        return self._adopt(sandbox)
+            self._held.add(sandbox.sandbox_id)
+        return RunnerSandbox(
+            handle=sandbox,
+            sandbox_id=sandbox.sandbox_id,
+            public_key_pem=told.get(SIGNING_PUBLIC_KEY) or None,
+            node_name=told.get(NODE_NAME_KEY) or None,
+            same_node=told.get(SAME_NODE_KEY) == "true",
+        )
 
     def release(self, runner: RunnerSandbox) -> None:
         """Close the sandbox and free its slot; calling it again changes nothing."""
         with self._cond:
-            held = runner.sandbox_id in self._held
-        if not held:
-            return
+            if runner.sandbox_id not in self._held:
+                return
         try:
-            if runner.handle is not None:
-                runner.handle.kill()
+            runner.handle.kill()
         except SandboxGone:
             pass  # already closed, which is what this asks for
         except SandboxError:
@@ -243,20 +237,19 @@ class SandboxPool:
             # one is ended by its own timeout.
             log.exception("sandbox %s could not be closed cleanly", runner.sandbox_id)
         finally:
-            self._forget(runner.sandbox_id)
-
-    def discard(self, sandbox_id: str) -> None:
-        """Close a ``measurement`` sandbox this pool does not hold, as one an earlier process left behind; a sandbox
-        that is already gone is fine."""
-        try:
-            self._provider.connect(sandbox_id, role=MEASUREMENT_ROLE).kill()
-        except SandboxGone:
-            pass  # already gone, which is fine
-        except SandboxError:
-            log.exception("sandbox %s could not be closed", sandbox_id)
+            with self._cond:
+                if runner.sandbox_id in self._held:
+                    self._held.discard(runner.sandbox_id)
+                    self._claims = max(0, self._claims - 1)
+                    self._ended += 1
+                self._cond.notify_all()
 
     def close(self) -> None:
-        """Close every ``measurement`` sandbox still running, all at once, and refuse new tests."""
+        """Close every ``measurement`` sandbox of the run still running, all at once, and refuse new tests.
+
+        A sandbox this pool does not hold, as one an earlier process left behind, is closed too; one that is already
+        gone is fine.
+        """
         with self._cond:
             self._closed = True
             self._cond.notify_all()
@@ -264,9 +257,9 @@ class SandboxPool:
         # many times over.
         closes = [
             threading.Thread(
-                target=self.discard, args=(info.sandbox_id,), name=f"hl-close-{info.sandbox_id}", daemon=True
+                target=self._discard, args=(info.sandbox_id,), name=f"hl-close-{info.sandbox_id}", daemon=True
             )
-            for info in self._provider.find(self._scope(), role=MEASUREMENT_ROLE)
+            for info in self._provider.find(self._scope, role=MEASUREMENT_ROLE)
         ]
         for close in closes:
             close.start()
@@ -279,15 +272,20 @@ class SandboxPool:
 
     # -- internals ----------------------------------------------------------------------------------------------
 
-    def _scope(self) -> dict[str, str]:
-        """The metadata that makes a sandbox this run's: carried by every create, required by every find."""
-        return {RUN_ID_KEY: self._run_id}
+    def _discard(self, sandbox_id: str) -> None:
+        try:
+            self._provider.connect(sandbox_id, role=MEASUREMENT_ROLE).kill()
+        except SandboxGone:
+            pass  # already gone, which is fine
+        except SandboxError:
+            log.exception("sandbox %s could not be closed", sandbox_id)
 
-    def _metadata(self, tag: AttemptTag) -> dict[str, str]:
-        metadata = {IDEMPOTENCY_KEY: self.idempotency_key(tag.request_id, tag.attempt), **self._scope()}
-        if tag.avoid_nodes:
-            metadata[AVOID_NODES_KEY] = ",".join(sorted(set(tag.avoid_nodes)))
-        return metadata
+    @staticmethod
+    def _kill(sandbox: Sandbox) -> None:
+        try:
+            sandbox.kill()
+        except SandboxError:
+            log.exception("sandbox %s could not be closed", sandbox.sandbox_id)
 
     def _create(
         self, template: str, lifetime: int, metadata: dict[str, str], stop: threading.Event | None, wait: _Wait
@@ -314,12 +312,10 @@ class SandboxPool:
             keyed = {**metadata, IDEMPOTENCY_KEY: f"{base}:r{spent}"} if spent else metadata
             with self._cond:
                 ended = self._ended  # taken before the create, so a sandbox that ends during it is not missed
-            create_wait = min(self._request_timeout, wait.left())
+            create_wait = min(self._limits.request_timeout_sec, wait.left())
+            if create_wait <= 0 and refused is not None:
+                raise AcquireTimedOut(wait.gave_up(_QUOTA, f"the service still refuses the create: {said}"))
             if create_wait <= 0:
-                if refused is not None:
-                    raise AcquireTimedOut(
-                        wait.gave_up("room in the grant's quota", f"the service still refuses the create: {said}")
-                    )
                 raise AcquireTimedOut(
                     wait.gave_up("its sandbox to be created", "the deadline passed before the create")
                 )
@@ -331,7 +327,7 @@ class SandboxPool:
                 create_wait,
             )
             try:
-                with wait.beating("its sandbox to run", lambda: f"template {template}"):
+                with wait.beating("its sandbox to run", f"template {template}"):
                     return self._provider.create(
                         template,
                         role=MEASUREMENT_ROLE,
@@ -344,11 +340,9 @@ class SandboxPool:
                 if spent > _MAX_SPENT_KEYS:
                     raise
             except SandboxQuotaExceeded as exc:
-                said = _one_line(str(exc))
-                if refused is None:
-                    refused = wait.begin("room in the grant's quota", f"the service refused the create: {said}")
-                else:
-                    refused.tick(f"the service refused the create: {said}")
+                said = " ".join(str(exc).split())[:300]
+                refused = refused or wait.begin(_QUOTA, f"the service refused the create: {said}")
+                refused.tick(f"the service refused the create: {said}")
                 self._await_room(stop, ended, wait)
 
     def _await_room(self, stop: threading.Event | None, ended: int, wait: _Wait) -> None:
@@ -362,91 +356,44 @@ class SandboxPool:
         with self._cond:
             while True:
                 if self._closed or (stop is not None and stop.is_set()):
-                    raise PoolClosed("the sandbox pool is closed or the run is stopping")
+                    raise PoolClosed(_STOPPING)
                 left = deadline - time.monotonic()
                 if self._ended != ended or left <= 0:
                     return
                 self._cond.wait(min(left, _SLOT_POLL_SEC))
 
-    def _take_slot(self, stop: threading.Event | None, *, wait: _Wait) -> None:
+    def _take_slot(self, stop: threading.Event | None, wait: _Wait) -> None:
         """Wait until fewer than ``max_parallel_tests`` sandboxes are running, then take one of the slots.
 
         Sandboxes of the run that this pool does not hold count too: one keeps its cards busy until it ends.
         The wait logs when it begins and while it lasts, and ends with :class:`AcquireTimedOut` once ``wait`` runs out.
         """
         waiting: _Ticker | None = None
+        limit = self._limits.max_parallel_tests
         while True:
             with self._cond:
                 if self._closed or (stop is not None and stop.is_set()):
-                    raise PoolClosed("the sandbox pool is closed or the run is stopping")
-            others = self._untracked()
+                    raise PoolClosed(_STOPPING)
+            running = {info.sandbox_id for info in self._provider.find(self._scope, role=MEASUREMENT_ROLE)}
             with self._cond:
-                if self._claims + others < self._max:
+                others = len(running - self._held)
+                if self._claims + others < limit:
                     self._claims += 1
                     if waiting is not None:
                         log.info("%s: took a sandbox slot after %.0fs", wait.label, wait.elapsed())
                     return
-                held = f"{self._claims} held by this pool and {others} running that it does not hold, of {self._max}"
-                if waiting is None:
-                    waiting = wait.begin("a sandbox slot", held)
-                else:
-                    waiting.tick(held)
+                held = f"{self._claims} held by this pool and {others} running that it does not hold, of {limit}"
+                waiting = waiting or wait.begin("a sandbox slot", held)
+                waiting.tick(held)
                 if wait.left() <= 0:
                     raise AcquireTimedOut(wait.gave_up("a sandbox slot", held))
                 self._cond.wait(min(_SLOT_POLL_SEC, max(wait.left(), 0.0)))
-
-    def _untracked(self) -> int:
-        """How many running ``measurement`` sandboxes of this run this pool does not hold."""
-        running = {info.sandbox_id for info in self._provider.find(self._scope(), role=MEASUREMENT_ROLE)}
-        with self._cond:
-            running.difference_update(self._held)
-        return len(running)
 
     def _give_slot(self) -> None:
         """Give back the slot of a create whose sandbox the pool will not hold."""
         with self._cond:
             self._claims = max(0, self._claims - 1)
             self._cond.notify_all()
-
-    def _adopt(self, sandbox: Sandbox) -> RunnerSandbox:
-        try:
-            info = sandbox.info()
-        except BaseException:
-            try:
-                self._close_handle(sandbox)
-            finally:
-                self._give_slot()
-            raise
-        metadata = dict(info.metadata)
-        with self._cond:
-            self._held.add(sandbox.sandbox_id)
-        return RunnerSandbox(
-            sandbox_id=sandbox.sandbox_id,
-            public_key_pem=metadata.get(SIGNING_PUBLIC_KEY) or None,
-            node_name=metadata.get(NODE_NAME_KEY) or None,
-            same_node=metadata.get(SAME_NODE_KEY) == "true",
-            metadata=metadata,
-            handle=sandbox,
-        )
-
-    def _forget(self, sandbox_id: str) -> None:
-        with self._cond:
-            if sandbox_id in self._held:
-                self._held.discard(sandbox_id)
-                self._claims = max(0, self._claims - 1)
-                self._ended += 1
-            self._cond.notify_all()
-
-    @staticmethod
-    def _close_handle(sandbox: Sandbox) -> None:
-        try:
-            sandbox.kill()
-        except SandboxError:
-            log.exception("sandbox %s could not be closed", sandbox.sandbox_id)
-
-
-def _one_line(text: str) -> str:
-    return " ".join(text.split())[:300]
 
 
 class _Wait:
@@ -475,14 +422,14 @@ class _Wait:
         return reason
 
     @contextmanager
-    def beating(self, what: str, detail: Callable[[], str]) -> Iterator[None]:
+    def beating(self, what: str, detail: str) -> Iterator[None]:
         """While the block runs (a call that waits inside the provider), log every :data:`WAIT_LOG_EVERY_SEC` that the
         attempt still waits for ``what``."""
         ticker, done = _Ticker(self, what), threading.Event()
 
         def beat() -> None:
             while not done.wait(WAIT_LOG_EVERY_SEC):
-                ticker.tick(detail(), force=True)
+                ticker.tick(detail, force=True)
 
         thread = threading.Thread(target=beat, name="sandbox-wait-log", daemon=True)
         thread.start()
