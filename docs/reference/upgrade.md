@@ -310,6 +310,27 @@ or its eval result. What a reader of `assessment` sees changes:
 * The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
 * An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
 
+### Required: lm-eval is staged into an environment of its own
+
+Staging installed lm-eval into the Python that ran it, over packages the serving framework needs. It is now in the tool
+cache, beside the AgentX harness.
+
+* Run `install.sh` again: a tool cache an earlier release staged has no lm-eval, so `python -m inference_suite.staging
+  check` and every round refuse it with `staging_missing`. The new environment takes about 1 GB.
+* An environment an earlier staging changed is not repaired. Start from a fresh container of the framework image, or
+  install the framework's own versions again.
+* `python -m inference_suite.staging stage` needs `--source`; without it, it only installed lm-eval.
+* The `runner` extra is removed, and `runner.lock` and `runner-cp314.lock` are deleted:
+  `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. PyYAML comes with the base
+  install and `cryptography` with the `llm` extra. Install lm-eval yourself where a script of yours imports it.
+* `hyperloom quantize` on a host without Docker needs lm-eval in the host's Python, where `install.sh` no longer puts
+  it. Without it the run ends `partial`, with no score for the quantized model. Install it there with
+  `python3 -m pip install "lm_eval[api]==0.4.13"`; see
+  [Evaluation without Docker](../how-to/quantization-quark.md#evaluation-without-docker).
+* The engine's `serving` and `serving-qwen` packs run their GSM8K check under the interpreter `LM_EVAL_PYTHON` names,
+  which a session sets to the staged one for the pack it runs. A campaign started by hand that does not set it runs
+  `python3`.
+
 ### Required: Python names removed or moved
 
 Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a

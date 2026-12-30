@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ OBJ = {
 }
 BENCH = {"status": "ok", "tput": 110.0}
 GOLDEN = "the baseline's full GSM8K (baseline_record)"
+PACKS = Path(__file__).resolve().parents[2] / "packs"
 
 
 def gate(accuracy, correctness=None):
@@ -232,7 +234,7 @@ def test_the_serving_packs_scripts_say_what_they_divided_by_and_take_the_batch_s
     import subprocess
     import sys
 
-    validator = Path(__file__).resolve().parents[2] / "packs" / "serving" / "validator"
+    validator = PACKS / "serving" / "validator"
     bench = (validator / "bench.sh").read_text()
     body = bench.split("<<'PYEOF'\n", 1)[1].split("\nPYEOF", 1)[0]  # the script's own report, as it runs it
     raw, out = tmp_path / "bench_raw.json", tmp_path / "bench_output.json"
@@ -280,6 +282,42 @@ def test_the_serving_packs_scripts_say_what_they_divided_by_and_take_the_batch_s
 
     check = (validator / "correctness.sh").read_text()
     assert "BATCH=${GSM8K_BATCH:-32}" in check and '--batch_size "$BATCH"' in check and "--batch_size 32" not in check
+
+
+CURL = """#!/bin/bash
+out=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; esac; shift; done
+if [ -n "$out" ]; then
+    echo '{"choices": [{"text": "4", "message": {"content": "4"}}]}' > "$out"; printf 200
+else
+    echo '{"data": [{"id": "served"}]}'
+fi
+"""
+LM_EVAL = """#!/bin/bash
+[ "$1 $2 $3" = "-I -m lm_eval" ] || exit 1
+echo "$*" > "$(dirname "$0")/argv"
+while [ $# -gt 0 ]; do case "$1" in --output_path) out=$2; shift ;; esac; shift; done
+echo '{"results": {"gsm8k": {"exact_match,flexible-extract": 0.95}}}' > "$out/results_1.json"
+"""
+
+
+@pytest.mark.parametrize("pack", ["serving", "serving-qwen"])
+def test_the_packs_gsm8k_runs_under_the_interpreter_the_host_names(tmp_path, host_config, monkeypatch, pack):
+    """The Python that serves need not have lm_eval: the host names one that has it, and nothing falls back to another."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name, text in {"curl": CURL, "lm-eval-python": LM_EVAL}.items():
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools), prepend=os.pathsep)
+    host_config["correctness_script"] = str(PACKS / pack / "validator" / "correctness.sh")
+    host_config["model_path"] = "/models/m"
+    host_config["server_env"]["LM_EVAL_PYTHON"] = str(tools / "lm-eval-python")
+
+    got = run_correctness(host_config, tmp_path / "iter_1")
+
+    assert (got["passed"], got["score"], got["error"]) == (True, 0.95, None)
+    assert ",tokenizer=" not in (tools / "argv").read_text(), "lm_eval alone has no transformers to load one with"
 
 
 def test_the_full_set_runs_beside_the_iterations_own_check(tmp_path, host_config, monkeypatch):

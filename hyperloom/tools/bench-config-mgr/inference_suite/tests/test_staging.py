@@ -13,7 +13,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,17 +23,8 @@ from hyperloom_common.checkout import checkout_of, import_roots, package_dir
 from hyperloom_common.shared_storage import current_umask
 from inference_suite import cli, staging
 from inference_suite.contracts import FailedStep
-from inference_suite.contracts.normalised import canonical_name
-from inference_suite.pins import (
-    INFERENCEX_CLIENT_COMMIT,
-    INFERENCEX_TOOL,
-    LM_EVAL_DISTRIBUTION,
-    LM_EVAL_REQUIREMENT,
-    LM_EVAL_VERSION,
-    LM_EVAL_WHEEL_SHA256,
-    PINNED_TOOLS,
-)
-from inference_suite.client_env import BUILD_FILE, STAGED_LOCK
+from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, PINNED_TOOLS
+from inference_suite.client_env import AGENTX_CLIENT, LM_EVAL_CLIENT, LM_EVAL_RECORD
 from inference_suite.staging import (
     AGENTX_AGGREGATOR_FILE,
     AGENTX_PYTHON,
@@ -45,6 +36,7 @@ from inference_suite.staging import (
     GSM8K_TASK,
     INFERENCEX_PROJECT_DIR,
     INFERENCEX_REQUIRED,
+    LM_EVAL_PYTHON,
     MANIFEST_FILE,
     MASTER_CONFIG,
     StagedTool,
@@ -56,7 +48,7 @@ from inference_suite.staging import (
     verify,
 )
 from inference_suite.tests import aiperf_source
-from inference_suite.tests.client_env_fakes import WHEELS, FakeClient
+from inference_suite.tests.client_env_fakes import LM_EVAL_WHEELS, WHEELS, FakeClient
 
 _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
@@ -69,7 +61,11 @@ _ROOTS = [str(root) for root in import_roots(_SUITE)]
 _SUITE_INSTALL_SH = _SUITE / "install.sh"
 _SHA = "a" * 64
 _SITE = "agentx-python/lib/python3.12/site-packages"
-_RECORDS = {f"{_SITE}/{name.replace('-', '_')}-{version}.dist-info/RECORD" for name, version in WHEELS.items()}
+_RECORDS = {
+    f"{site}/{name.replace('-', '_')}-{version}.dist-info/RECORD"
+    for site, wheels in ((_SITE, WHEELS), (LM_EVAL_CLIENT.site_packages, LM_EVAL_WHEELS))
+    for name, version in wheels.items()
+}
 _PATCHED = tuple(f"{_SITE}/{relative}" for relative, _ in aiperf_source.SOURCES)
 _REQUIREMENTS_TEXT = "agentx-harness==1.0.13\n"
 #: What a candidate's golden lookup reads from InferenceX: the curves package, the modules it imports, the master config.
@@ -122,43 +118,13 @@ def _checkout(tmp_path: Path, *, without: str | None = None) -> tuple[Path, str]
     return repo, _git(repo, "rev-parse", "HEAD").strip()
 
 
-_REAL_STAGING_STEP = staging._run_staging_step
-
-
-class _FakeInstall:
-    """Stands in for ``pip install`` into this interpreter (lm-eval), and records argv. git runs for real, so a fetch
-    reads the fixture checkout; the client environment is the fake build and wheel index of :class:`FakeClient`."""
-
-    def __init__(self, *, fail: str | None = None) -> None:
-        self.calls: list[list[str]] = []
-        self.requirements: list[str] = []
-        self.fail = fail
-
-    def __call__(self, argv: list[str], what: str) -> None:
-        if argv[0] == "git":
-            _REAL_STAGING_STEP(argv, what)
-            return
-        self.calls.append(list(argv))
-        if "--requirement" in argv:
-            self.requirements.append(Path(argv[argv.index("--requirement") + 1]).read_text())
-        if self.fail is not None and self.fail in what:
-            raise StagingError(f"{what} exited with code 1: no network")
-
-
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClient:
     return FakeClient(tmp_path, monkeypatch)
 
 
 @pytest.fixture
-def install(monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> _FakeInstall:
-    fake = _FakeInstall()
-    monkeypatch.setattr(staging, "_run_staging_step", fake)
-    return fake
-
-
-@pytest.fixture
-def staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install: _FakeInstall) -> tuple[Path, str, str]:
+def staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> tuple[Path, str, str]:
     """A tool cache staged from a fixture checkout, pinned at that checkout's commit."""
     repo, commit = _checkout(tmp_path)
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: commit})
@@ -177,7 +143,7 @@ def test_the_stage_digest_is_the_manifest_file_sha256_and_verifies_with_the_pin_
     assert report.manifest_sha256 == digest
 
 
-def test_staging_copies_the_client_the_task_the_agentx_aggregator_the_golden_curves_and_the_client_environment_only(
+def test_staging_copies_the_client_the_task_the_agentx_aggregator_the_golden_curves_and_the_client_environments_only(
     staged,
 ) -> None:
     cache, commit, digest = staged
@@ -197,8 +163,11 @@ def test_staging_copies_the_client_the_task_the_agentx_aggregator_the_golden_cur
         AGENTX_REQUIREMENTS,
         *_GOLDEN_FILES,
         AGENTX_PYTHON,
-        BUILD_FILE,
-        STAGED_LOCK,
+        AGENTX_CLIENT.build_file,
+        AGENTX_CLIENT.staged_lock,
+        LM_EVAL_PYTHON,
+        LM_EVAL_CLIENT.build_file,
+        LM_EVAL_CLIENT.staged_lock,
         *_RECORDS,
         *_PATCHED,
     }
@@ -206,11 +175,10 @@ def test_staging_copies_the_client_the_task_the_agentx_aggregator_the_golden_cur
     assert not (root / "infx/bench_serving/__pycache__").exists()
 
 
-def test_the_normalised_manifest_is_the_pinned_build_the_lock_wheels_and_this_interpreters_lm_eval(
-    staged, client: FakeClient, monkeypatch
+def test_the_normalised_manifest_is_the_pinned_build_the_lock_wheels_and_the_staged_lm_eval(
+    staged, client: FakeClient
 ) -> None:
     cache, commit, _ = staged
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: LM_EVAL_VERSION}.get)
 
     identity = inference_suite.normalised_manifest(cache)
 
@@ -219,20 +187,11 @@ def test_the_normalised_manifest_is_the_pinned_build_the_lock_wheels_and_this_in
     assert (identity.interpreter_version, identity.interpreter_sha256) == (client.build.version, client.build.sha256)
     assert {package.name: package.wheel_sha256 for package in identity.packages} == {
         **client.lock_shas(),
-        "lm-eval": LM_EVAL_WHEEL_SHA256,
+        "lm-eval": client.lm_eval_shas()["lm-eval"],
     }
 
 
-@pytest.mark.parametrize("installed", [None, "0.4.11"])
-def test_the_normalised_manifest_refuses_an_lm_eval_off_its_pin(staged, monkeypatch, installed) -> None:
-    cache, _, _ = staged
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: installed}.get)
-
-    with pytest.raises(StagingError, match=re.escape(LM_EVAL_REQUIREMENT)):
-        inference_suite.normalised_manifest(cache)
-
-
-def test_a_client_environment_that_cannot_be_installed_leaves_no_manifest(tmp_path, monkeypatch, install, client):
+def test_a_client_environment_that_cannot_be_installed_leaves_no_manifest(tmp_path, monkeypatch, client):
     repo, commit = _checkout(tmp_path)
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: commit})
     next(client.index.glob("aiohttp-*")).write_bytes(b"another aiohttp")
@@ -262,7 +221,7 @@ def test_staging_patches_the_harness_to_export_error_osl_and_the_manifest_names_
 
 
 def test_a_harness_that_cannot_be_patched_fails_the_staging_and_leaves_no_manifest(
-    tmp_path, monkeypatch, install, client: FakeClient
+    tmp_path, monkeypatch, client: FakeClient
 ):
     moved = aiperf_source.PARSER.replace("# Parsed record was invalid, return as error record", "# the branch moved")
     (client.harness / aiperf_source.PARSER_FILE).write_text(moved)
@@ -328,7 +287,7 @@ def test_a_cache_staged_at_another_commit_than_the_pin_is_staging_missing(staged
     assert report.missing == (f"{INFERENCEX_TOOL} at its pin {'b' * 40} (staged at {commit})",)
 
 
-def test_staging_refuses_a_checkout_without_the_pinned_commit(tmp_path: Path, install) -> None:
+def test_staging_refuses_a_checkout_without_the_pinned_commit(tmp_path: Path) -> None:
     repo, _ = _checkout(tmp_path)
 
     with pytest.raises(StagingError, match=f"has no commit {INFERENCEX_CLIENT_COMMIT}"):
@@ -337,7 +296,7 @@ def test_staging_refuses_a_checkout_without_the_pinned_commit(tmp_path: Path, in
 
 
 def test_staging_stages_the_pinned_commit_not_the_checkouts_edits_untracked_files_or_later_commits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client
 ) -> None:
     repo, commit = _checkout(tmp_path)
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: commit})
@@ -393,7 +352,17 @@ def test_staging_refuses_a_checkout_without_the_golden_curves(tmp_path: Path, mo
 
 @pytest.mark.parametrize(
     "required",
-    [_CLIENT, AGENTX_AGGREGATOR_FILE, AGENTX_PYTHON, *_PATCHED, GOLDEN_PACKAGE_FILE, MASTER_CONFIG, "infx/yamlio.py"],
+    [
+        _CLIENT,
+        AGENTX_AGGREGATOR_FILE,
+        AGENTX_PYTHON,
+        LM_EVAL_PYTHON,
+        LM_EVAL_RECORD,
+        *_PATCHED,
+        GOLDEN_PACKAGE_FILE,
+        MASTER_CONFIG,
+        "infx/yamlio.py",
+    ],
 )
 def test_a_manifest_at_the_pin_that_does_not_stage_a_file_a_load_runs_is_staging_missing(staged, required) -> None:
     cache, commit, _ = staged
@@ -436,11 +405,8 @@ def test_an_unreadable_manifest_is_staging_missing(tmp_path: Path) -> None:
     assert "readable staging manifest" in report.detail
 
 
-def test_check_exits_one_naming_staging_missing_then_zero_with_the_digest_once_staged(
-    staged, tmp_path, monkeypatch, capsys
-) -> None:
+def test_check_exits_one_naming_staging_missing_then_zero_with_the_digest_once_staged(staged, tmp_path, capsys) -> None:
     cache, _, digest = staged
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: LM_EVAL_VERSION}.get)
 
     assert staging.main(["check", "--tool-cache", str(tmp_path / "empty")]) == 1
     assert capsys.readouterr().err.startswith(f"{FailedStep.STAGING_MISSING.value}: ")
@@ -448,56 +414,11 @@ def test_check_exits_one_naming_staging_missing_then_zero_with_the_digest_once_s
     assert capsys.readouterr().out.strip() == digest
 
 
-@pytest.mark.parametrize("installed", [None, "0.4.11"])
-def test_check_refuses_an_intact_cache_whose_interpreter_lacks_the_pinned_lm_eval(
-    staged, monkeypatch, capsys, installed
-) -> None:
-    cache, _, _ = staged
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: installed}.get)
+def test_the_staging_command_stages_from_its_source_and_prints_the_digest(staged, tmp_path, capsys) -> None:
+    cache = tmp_path / "another"
 
-    assert staging.main(["check", "--tool-cache", str(cache)]) == 1
-    err = capsys.readouterr().err
-    assert err.startswith(f"{FailedStep.STAGING_MISSING.value}: ")
-    assert f"{sys.executable} has {LM_EVAL_DISTRIBUTION} {installed}, not {LM_EVAL_REQUIREMENT}" in err
-
-
-@pytest.mark.parametrize(("installed", "installs"), [(None, True), ("0.4.11", True), (LM_EVAL_VERSION, False)])
-def test_stage_without_a_source_installs_lm_eval_beside_an_intact_cache_and_stages_nothing(
-    staged, install, monkeypatch, capsys, installed, installs
-) -> None:
-    cache, _, digest = staged
-    install.calls.clear()
-    manifest = (cache / MANIFEST_FILE).stat().st_mtime_ns
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: installed}.get)
-
-    assert staging.main(["stage", "--tool-cache", str(cache)]) == 0
-    assert capsys.readouterr().out.strip() == digest
-    assert install.calls == ([_lm_eval_install()] if installs else [])
-    assert (cache / MANIFEST_FILE).stat().st_mtime_ns == manifest
-
-
-def test_stage_without_a_source_refuses_a_cache_that_does_not_verify_and_installs_nothing(
-    staged, install, tmp_path, capsys
-) -> None:
-    cache, _, _ = staged
-    install.calls.clear()
-    task = inferencex_root(cache) / GSM8K_TASK
-    task.write_text("edited\n")
-
-    for tool_cache, named in ((tmp_path / "empty", MANIFEST_FILE), (cache, f"{task} (changed since staging)")):
-        assert staging.main(["stage", "--tool-cache", str(tool_cache)]) == 1
-        err = capsys.readouterr().err
-        assert err.startswith(f"{FailedStep.STAGING_MISSING.value}: ") and named in err
-    assert install.calls == []
-
-
-def test_stage_from_a_source_installs_lm_eval_at_its_pin(staged, install, monkeypatch, tmp_path, capsys) -> None:
-    monkeypatch.setattr(staging, "_distribution_version", {}.get)
-    install.calls.clear()
-
-    assert staging.main(["stage", "--source", str(tmp_path / "InferenceX"), "--tool-cache", str(tmp_path / "t")]) == 0
-    assert _lm_eval_installs(install) == [_lm_eval_install()]
-    assert verify(tmp_path / "t", capsys.readouterr().out.strip()).failed_step is None
+    assert staging.main(["stage", "--source", str(tmp_path / "InferenceX"), "--tool-cache", str(cache)]) == 0
+    assert verify(cache, capsys.readouterr().out.strip()).failed_step is None
 
 
 def test_the_manifest_digest_a_host_names_is_the_one_stage_printed_and_none_without_a_manifest(
@@ -534,38 +455,7 @@ def _install_function(name: str) -> str:
     return block[: re.search(r"(?m)^\}", block).end()]
 
 
-_FAKE_PIP = f"""
-import shutil
-import sys
-from pathlib import Path
-
-site = Path(__file__).resolve().parents[1]
-with open(site / "pip.calls", "a") as calls:
-    calls.write(" ".join(sys.argv[1:]) + "\\n")
-requirement = sys.argv[sys.argv.index("--requirement") + 1] if "--requirement" in sys.argv else None
-if requirement and "{canonical_name(LM_EVAL_DISTRIBUTION)}=={LM_EVAL_VERSION}" in Path(requirement).read_text().split():
-    for old in site.glob("{LM_EVAL_DISTRIBUTION}-*.dist-info"):
-        shutil.rmtree(old)
-    dist = site / "{LM_EVAL_DISTRIBUTION}-{LM_EVAL_VERSION}.dist-info"
-    dist.mkdir()
-    (dist / "METADATA").write_text("Metadata-Version: 2.1\\nName: {LM_EVAL_DISTRIBUTION}\\nVersion: {LM_EVAL_VERSION}\\n")
-"""
-
-
-def _fake_site(tmp_path: Path, lm_eval: str) -> Path:
-    """A directory ahead of site-packages holding lm-eval at ``lm_eval`` and a ``pip`` that only records its argv and
-    installs that fake lm-eval at its pin, so the interpreter install.sh runs is never really installed into."""
-    site = tmp_path / "fake-site"
-    (site / "pip").mkdir(parents=True)
-    (site / "pip" / "__init__.py").write_text("")
-    (site / "pip" / "__main__.py").write_text(_FAKE_PIP)
-    dist = site / f"{LM_EVAL_DISTRIBUTION}-{lm_eval}.dist-info"
-    dist.mkdir()
-    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {LM_EVAL_DISTRIBUTION}\nVersion: {lm_eval}\n")
-    return site
-
-
-def _run_install_staging(cache: Path, *, check_only: int, fetch: str, site: Path) -> subprocess.CompletedProcess[str]:
+def _run_install_staging(cache: Path, *, check_only: int, fetch: str) -> subprocess.CompletedProcess[str]:
     script = f"""
 set -euo pipefail
 log() {{ echo "LOG $*"; }}
@@ -582,7 +472,7 @@ _STALE_KEYS=()
 ensure_inference_suite_staging
 echo "STALE ${{_STALE_KEYS[*]:-}}"
 """
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(site), *_ROOTS])}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(_ROOTS)}
     return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 
@@ -605,35 +495,16 @@ def test_install_leaves_a_cache_staged_at_the_pin_alone(tmp_path: Path) -> None:
     cache = tmp_path / "tools"
     cache.mkdir()
     digest = _cache_at_the_real_pin(cache)
-    site = _fake_site(tmp_path, LM_EVAL_VERSION)
 
-    done = _run_install_staging(cache, check_only=0, fetch="echo FETCHED; return 1", site=site)
+    done = _run_install_staging(cache, check_only=0, fetch="echo FETCHED; return 1")
 
     assert done.returncode == 0, done.stderr
     assert "FETCHED" not in done.stdout
     assert f"manifest sha256 {digest}" in done.stdout
-    assert not (site / "pip.calls").exists()
-
-
-def test_install_puts_the_pinned_lm_eval_beside_an_intact_cache_without_fetching(tmp_path: Path) -> None:
-    cache = tmp_path / "tools"
-    cache.mkdir()
-    digest = _cache_at_the_real_pin(cache)
-    site = _fake_site(tmp_path, "0.4.11")
-
-    done = _run_install_staging(cache, check_only=0, fetch="echo FETCHED; return 1", site=site)
-
-    assert done.returncode == 0, done.stderr
-    assert "FETCHED" not in done.stdout and "WARN" not in done.stdout
-    assert f"manifest sha256 {digest}" in done.stdout
-    assert f"--require-hashes --requirement {staging.runner_lock()}" in (site / "pip.calls").read_text()
-    assert (site / f"{LM_EVAL_DISTRIBUTION}-{LM_EVAL_VERSION}.dist-info").is_dir()
 
 
 def test_install_check_only_reports_an_unstaged_cache_as_stale(tmp_path: Path) -> None:
-    done = _run_install_staging(
-        tmp_path / "tools", check_only=1, fetch="echo FETCHED; return 1", site=_fake_site(tmp_path, LM_EVAL_VERSION)
-    )
+    done = _run_install_staging(tmp_path / "tools", check_only=1, fetch="echo FETCHED; return 1")
 
     assert done.returncode == 0, done.stderr
     assert "FETCHED" not in done.stdout
@@ -641,12 +512,7 @@ def test_install_check_only_reports_an_unstaged_cache_as_stale(tmp_path: Path) -
 
 
 def test_install_fetches_the_pinned_commit_and_warns_when_it_cannot(tmp_path: Path) -> None:
-    done = _run_install_staging(
-        tmp_path / "tools",
-        check_only=0,
-        fetch='echo "FETCHED $3"; return 1',
-        site=_fake_site(tmp_path, LM_EVAL_VERSION),
-    )
+    done = _run_install_staging(tmp_path / "tools", check_only=0, fetch='echo "FETCHED $3"; return 1')
 
     assert done.returncode == 0, done.stderr
     assert f"FETCHED {INFERENCEX_CLIENT_COMMIT}" in done.stdout
@@ -661,31 +527,11 @@ def test_install_stages_under_the_install_lock_and_installs_no_tool_checkout() -
     assert "INFERENCEX_REF" not in text
 
 
-def _lm_eval_install() -> list[str]:
-    """The argv of an lm-eval install."""
-    return [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--no-input",
-        "--disable-pip-version-check",
-        "--require-hashes",
-        "--requirement",
-        str(staging.runner_lock()),
-    ]
-
-
-def _lm_eval_installs(install: _FakeInstall) -> list[list[str]]:
-    return [call for call in install.calls if call == _lm_eval_install()]
-
-
 @pytest.fixture
-def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install: _FakeInstall) -> tuple[Path, Path]:
-    """A fixture checkout pinned, lm-eval installed at its pin, and an empty tool cache: what ``stage`` starts from."""
+def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> tuple[Path, Path]:
+    """A fixture checkout pinned and an empty tool cache: what ``stage`` starts from."""
     repo, commit = _checkout(tmp_path)
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: commit})
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: LM_EVAL_VERSION}.get)
     return repo, tmp_path / "tools"
 
 
@@ -693,19 +539,44 @@ def _stage_cli(cache: Path, *source: str) -> int:
     return cli.main(["stage", *source, "--tool-cache", str(cache)])
 
 
-def test_stage_prints_the_manifest_sha256_and_a_second_run_stages_nothing(pinned, install, capsys) -> None:
+def test_stage_runs_nothing_under_the_interpreter_that_runs_it(pinned, monkeypatch, capsys) -> None:
+    # That interpreter is the one that serves: a package installed into it can break the framework.
+    repo, cache = pinned
+    ran: list[str] = []
+    real = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda argv, **options: (ran.append(argv[0]), real(argv, **options))[1])
+
+    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
+    assert ran and sys.executable not in ran
+
+
+def test_stage_restages_a_cache_staged_before_lm_eval_was(pinned, client, monkeypatch, capsys) -> None:
+    repo, cache = pinned
+    lm_eval = (LM_EVAL_PYTHON, LM_EVAL_RECORD)
+    with monkeypatch.context() as before:
+        before.setattr(staging, "INFERENCEX_REQUIRED", tuple(p for p in INFERENCEX_REQUIRED if p not in lm_eval))
+        before.setattr(staging.client_env, "_environments", lambda: (staging.client_env.AGENTX_CLIENT,))
+        assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
+    assert not (inferencex_root(cache) / LM_EVAL_PYTHON).exists()
+    capsys.readouterr()
+
+    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
+    assert verify(cache, capsys.readouterr().out.strip()).failed_step is None
+    assert (inferencex_root(cache) / LM_EVAL_PYTHON).is_file()
+
+
+def test_stage_prints_the_manifest_sha256_and_a_second_run_stages_nothing(pinned, client, capsys) -> None:
     repo, cache = pinned
 
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
     digest = capsys.readouterr().out.strip()
     assert digest == staging.manifest_sha256(cache)
     assert verify(cache, digest).failed_step is None
-    calls = len(install.calls)
     manifest_mtime = (cache / MANIFEST_FILE).stat().st_mtime_ns
 
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
     assert capsys.readouterr().out.strip() == digest
-    assert len(install.calls) == calls
+    assert client.downloads == [client.build.url]
     assert (cache / MANIFEST_FILE).stat().st_mtime_ns == manifest_mtime
 
 
@@ -734,18 +605,17 @@ def test_stage_refuses_a_fetch_that_fails_with_staging_missing(pinned, monkeypat
     [(lambda path: path.unlink(), "absent"), (lambda path: path.write_text("edited\n"), "changed since staging")],
 )
 def test_stage_refuses_a_damaged_cache_naming_staging_missing_and_leaves_it_as_found(
-    pinned, install, capsys, damage, state
+    pinned, client, capsys, damage, state
 ) -> None:
     repo, cache = pinned
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
     capsys.readouterr()
     task = inferencex_root(cache) / GSM8K_TASK
     damage(task)
-    calls = len(install.calls)
 
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_REFUSED
     assert capsys.readouterr().err.strip() == f"{FailedStep.STAGING_MISSING.value}: {task} ({state})"
-    assert len(install.calls) == calls
+    assert client.downloads == [client.build.url]
     assert task.exists() == (state != "absent")
 
 
@@ -785,7 +655,6 @@ def test_stage_refuses_a_source_off_the_pin_with_staging_missing(pinned, monkeyp
 @pytest.mark.parametrize("source", [False, True])
 def test_stage_without_git_on_path_is_refused_with_staging_missing(pinned, tmp_path, monkeypatch, capsys, source):
     repo, cache = pinned
-    monkeypatch.setattr(staging, "_run_staging_step", _REAL_STAGING_STEP)
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
 
     assert _stage_cli(cache, *(("--source", str(repo)) if source else ())) == cli.EXIT_REFUSED
@@ -803,98 +672,6 @@ def test_stage_into_a_cache_that_cannot_be_created_is_refused_with_staging_missi
     assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_REFUSED
     err = capsys.readouterr().err
     assert err.startswith(f"{FailedStep.STAGING_MISSING.value}: ") and str(cache) in err
-
-
-@pytest.mark.parametrize(("installed", "installs"), [(None, True), ("0.4.11", True), (LM_EVAL_VERSION, False)])
-def test_stage_installs_lm_eval_at_its_pin_into_the_staging_interpreter_unless_it_is_there(
-    pinned, install, monkeypatch, capsys, installed, installs
-) -> None:
-    repo, cache = pinned
-    monkeypatch.setattr(staging, "_distribution_version", {LM_EVAL_DISTRIBUTION: installed}.get)
-
-    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
-    assert bool(_lm_eval_installs(install)) is installs
-
-
-def test_a_failed_lm_eval_install_is_refused_and_stages_nothing(pinned, monkeypatch, capsys) -> None:
-    repo, cache = pinned
-    monkeypatch.setattr(staging, "_distribution_version", {}.get)
-    monkeypatch.setattr(staging, "_run_staging_step", _FakeInstall(fail=LM_EVAL_REQUIREMENT))
-
-    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_REFUSED
-    assert LM_EVAL_REQUIREMENT in capsys.readouterr().err
-    assert not (cache / MANIFEST_FILE).exists()
-
-
-def test_the_lm_eval_pin_is_the_release_the_runner_extra_locks() -> None:
-    pyproject = (_CHECKOUT / "pyproject.toml").read_text(encoding="utf-8")
-
-    assert f'"{LM_EVAL_REQUIREMENT}",' in pyproject
-
-
-@dataclass(frozen=True)
-class _Pin:
-    """One ``name==version`` entry of a hash lock and the SHA-256 of every file it allows."""
-
-    name: str
-    version: str
-    hashes: frozenset[str]
-
-
-_PIN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)(?: \\)?")
-_HASH = re.compile(r"\s+--hash=sha256:(?P<digest>[0-9a-f]{64})(?: \\)?")
-
-
-def _parse_lock(text: str) -> list[_Pin]:
-    """The pins of a ``pip-compile --generate-hashes`` file, by their PEP 503 names."""
-    entries: list[tuple[str, str, set[str]]] = []
-    for line in text.splitlines():
-        if pin := _PIN.fullmatch(line):
-            entries.append((canonical_name(pin["name"]), pin["version"], set()))
-        elif (digest := _HASH.fullmatch(line)) and entries:
-            entries[-1][2].add(digest["digest"])
-    return [_Pin(name, version, frozenset(hashes)) for name, version, hashes in entries]
-
-
-def _locked_lm_eval(lock: Path) -> _Pin:
-    return next(pin for pin in _parse_lock(lock.read_text()) if pin.name == "lm-eval")
-
-
-def test_lm_eval_installs_from_a_requirement_file_pinning_its_whole_tree_with_hashes(
-    pinned, install, monkeypatch
-) -> None:
-    # pip before 26.1 ignores the hashes of a constraints file, so under --require-hashes every distribution the
-    # install pulls in must be a requirement carrying its own hashes.
-    repo, cache = pinned
-    monkeypatch.setattr(staging, "_distribution_version", {}.get)
-
-    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_OK
-    assert _lm_eval_installs(install) == [_lm_eval_install()]
-    (requirement,) = install.requirements
-    pins = _parse_lock(requirement)
-    assert all(pin.hashes for pin in pins)
-    locked = next(pin for pin in pins if pin.name == "lm-eval")
-    assert locked.version == LM_EVAL_VERSION and LM_EVAL_WHEEL_SHA256 in locked.hashes
-
-
-@pytest.mark.parametrize("python_version", ["3.10", "3.12", "3.14", f"{sys.version_info[0]}.{sys.version_info[1]}"])
-def test_the_runner_lock_of_a_python_is_its_own_where_one_is_shipped(python_version) -> None:
-    own = _SUITE / f"runner-cp{python_version.replace('.', '')}.lock"
-    expected = own if own.is_file() else _SUITE / "runner.lock"
-
-    assert staging._runner_lock(python_version) == expected.resolve()
-    assert _locked_lm_eval(expected).version == LM_EVAL_VERSION
-
-
-def test_lm_eval_is_refused_by_an_install_missing_the_runner_lock(pinned, install, monkeypatch, tmp_path, capsys):
-    repo, cache = pinned
-    monkeypatch.setattr(staging, "_distribution_version", {}.get)
-    monkeypatch.setattr(staging, "_LOCK_DIR", tmp_path / "site-packages")
-
-    assert _stage_cli(cache, "--source", str(repo)) == cli.EXIT_REFUSED
-    err = capsys.readouterr().err
-    assert err.startswith(f"{FailedStep.STAGING_MISSING.value}: ") and str(tmp_path / "site-packages") in err
-    assert _lm_eval_installs(install) == []
 
 
 def _run_suite_install(*args: str) -> subprocess.CompletedProcess[str]:
@@ -983,14 +760,14 @@ def test_the_client_lock_s_first_lines_are_the_ones_its_published_stagings_are_k
     # The staging's key hashes the lock's bytes, its comments included (staging_key). These two lines name a module
     # and a path. They are made again with the lock when a pin moves, and never put right to follow a move of the
     # package: that alone would give every published staging a key no host asks for.
-    lines = staging.client_env.AGENTX_LOCK.read_text(encoding="utf-8").splitlines()
+    lines = staging.client_env.AGENTX_CLIENT.lock.read_text(encoding="utf-8").splitlines()
 
     assert lines[3].startswith("#   python -m inference_suite.client_env lock --requirements ")
     assert lines[4] == "#       > src/inference_suite/agentx-client.lock"
 
 
 @pytest.fixture
-def publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install: _FakeInstall) -> tuple[Path, Path]:
+def publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> tuple[Path, Path]:
     """A fixture checkout pinned and the directory stagings are published in."""
     repo, commit = _checkout(tmp_path)
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: commit})
@@ -1052,6 +829,9 @@ def test_a_change_to_any_input_gives_a_new_key(publishing, client: FakeClient, m
     key = staging.staging_key()
     client.lock.write_text(client.lock.read_text() + "# another lock\n")
     assert staging.staging_key() != key
+    relocked = staging.staging_key()
+    client.lm_eval_lock.write_text(client.lm_eval_lock.read_text() + "# another lock\n")
+    assert staging.staging_key() != relocked, "another lm-eval lock is staged anew"
     monkeypatch.setattr(staging, "PINNED_TOOLS", {INFERENCEX_TOOL: "e" * 40})
     assert len({key, staging.staging_key()}) == 2
     moved = staging.staging_key()
@@ -1116,7 +896,8 @@ def test_a_loser_refuses_a_winner_that_is_other_software_naming_the_packages(
     monkeypatch.setattr(staging, "staging_key", lambda: "k" * 64)
     wheel = client.index / "datasets-4.8.0-py3-none-any.whl"
     wheel.write_bytes(b"datasets 4.8.0")
-    other_lock = tmp_path / "other.lock"
+    other_lock = tmp_path / "other" / client.lock.name
+    other_lock.parent.mkdir()
     other_lock.write_text(
         re.sub(
             r"datasets==\S+ --hash=sha256:\w+",
@@ -1127,7 +908,9 @@ def test_a_loser_refuses_a_winner_that_is_other_software_naming_the_packages(
 
     def other_host() -> None:
         with monkeypatch.context() as other:
-            other.setattr(staging.client_env, "AGENTX_LOCK", other_lock)
+            other.setattr(
+                staging.client_env, "AGENTX_CLIENT", replace(staging.client_env.AGENTX_CLIENT, lock=other_lock)
+            )
             staging.publish(stagings, repo)
 
     _race(monkeypatch, other_host)

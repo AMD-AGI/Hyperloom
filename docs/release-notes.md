@@ -306,8 +306,7 @@ it.
   (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
   and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
   installed again after it is updated. The inference suite's package is in
-  `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
-  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
+  `hyperloom/tools/bench-config-mgr/`. KernelForge's package is in
   `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
   `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
   session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
@@ -416,6 +415,14 @@ it.
   [Upgrade](reference/upgrade.md#recommended-remove-benchmarkspeculative_draft_limits-from-point-yamls).
 
 ### Resolved Issues
+
+- **Staging the load tools no longer changes the Python that serves.** `install.sh` and
+  `python -m inference_suite.staging stage` installed lm-eval and its whole dependency tree into the interpreter they
+  ran under, which moved packages the framework needs: with the vLLM 0.35.0 image, `vllm serve` then exited because
+  `transformers` refused the `huggingface-hub` it found. lm-eval is now staged into an environment of its own in the
+  tool cache, as the AgentX harness is, and rounds and the engine's GSM8K check run it from there. A tool cache staged
+  before is staged again once. See
+  [Upgrade](reference/upgrade.md#required-lm-eval-is-staged-into-an-environment-of-its-own).
 
 - **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel was
   installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and

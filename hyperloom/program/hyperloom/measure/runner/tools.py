@@ -436,7 +436,7 @@ class StagedSuite:
 
 def ensure_inference_suite(runner_cache: Path, expected: NormalisedManifest) -> StagedSuite:
     """The published staging of this runner's pins, ``<runner_cache>/inference-suite/<staging key>/``, once it verifies
-    and its normalised manifest, with this interpreter's lm-eval, is ``expected``, the sheet's.
+    and its normalised manifest is ``expected``, the sheet's.
 
     Raises:
         StagingMismatch: The staging is other software than the sheet's; the message names each package that differs.
