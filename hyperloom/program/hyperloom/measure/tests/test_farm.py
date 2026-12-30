@@ -7,26 +7,32 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPointError
 from hyperloom.measure.farm import (
+    BuiltRoot,
     FarmError,
     FrameworkVersionMismatch,
     build_farm,
     check_framework_versions,
+    installed_version,
     launch_environment,
+    locate_package,
     place_farm,
     prepend_pythonpath,
     server_environment,
     server_python,
     verify_farm,
 )
+from hyperloom.measure.jit.native.laying import NativeLayError
 from hyperloom.measure.spec import EnvEntry, EnvRoot
 
 INSTALLED = Path(yaml.__file__).parent
@@ -133,6 +139,48 @@ def test_a_root_is_compared_only_when_it_changes_files_and_both_versions_are_kno
 def test_a_runtime_root_is_refused_not_ignored(tmp_path):
     with pytest.raises(FarmError, match="runtime root"):
         build_farm([_root(kind="runtime")], tmp_path / "farm", python=sys.executable, read_blob=_blobs())
+
+
+def test_an_interpreter_that_cannot_be_started_is_refused_saying_what_it_was_asked(tmp_path):
+    missing = str(tmp_path / "no-python")
+
+    with pytest.raises(FarmError, match=f"^cannot ask {re.escape(missing)} where yaml is: "):
+        locate_package("yaml", missing, tmp_path)
+    with pytest.raises(FarmError, match=f"^cannot ask {re.escape(missing)} which PyYAML it has: "):
+        installed_version("PyYAML", missing, tmp_path)
+
+
+def test_an_interpreter_that_fails_is_refused_with_the_end_of_what_it_said(tmp_path):
+    failing = tmp_path / "python"
+    failing.write_text("#!/bin/sh\necho the interpreter is broken >&2\nexit 3\n")
+    failing.chmod(0o755)
+
+    with pytest.raises(FarmError) as unlocated:
+        locate_package("yaml", str(failing), tmp_path)
+    with pytest.raises(FarmError) as unversioned:
+        installed_version("PyYAML", str(failing), tmp_path)
+
+    assert str(unlocated.value) == f"{failing} cannot import yaml: the interpreter is broken"
+    assert str(unversioned.value) == f"{failing} cannot say which PyYAML it has: the interpreter is broken"
+    with pytest.raises(FarmError, match=f"^{re.escape(sys.executable)} cannot import no_such_package_hl: $"):
+        locate_package("no_such_package_hl", sys.executable, tmp_path)
+
+
+class _LostBuild:
+    """A build store whose record of a build is there and whose outputs are not."""
+
+    def fetch(self, record: object, target: Path) -> None:
+        raise NativeLayError("the build's outputs are gone from the store")
+
+
+@pytest.mark.parametrize("kind", ["runtime", "executable"])
+def test_a_build_whose_outputs_cannot_be_copied_out_of_the_store_is_refused_in_the_stores_words(tmp_path, kind):
+    built = BuiltRoot(_root(kind=kind), SimpleNamespace(outputs=()), _LostBuild())  # type: ignore[arg-type]
+
+    with pytest.raises(FarmError, match="^the build's outputs are gone from the store$") as refused:
+        build_farm([built], tmp_path / "farm", python=sys.executable, read_blob=_blobs())
+
+    assert refused.value.__cause__ is None
 
 
 def test_a_sheet_that_changes_no_framework_builds_no_farm(tmp_path):

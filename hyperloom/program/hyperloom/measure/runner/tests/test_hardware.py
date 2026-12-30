@@ -170,6 +170,14 @@ def test_ecc_counts_need_every_visible_gpu():
     assert ecc_counts([1, 9], run) is None
 
 
+def test_a_visible_card_whose_row_gives_no_ecc_counts_leaves_no_counts_for_any():
+    rows = [{"gpu": 0, "ecc": {"total_correctable_count": 1, "total_uncorrectable_count": 0}}, {"gpu": 1, "ecc": {}}]
+    run = _runner({"metric --ecc --json": json.dumps({"gpu_data": rows})})
+
+    assert ecc_counts([0], run) == {0: EccCounts(1, 0)}
+    assert ecc_counts([0, 1], run) is None
+
+
 def test_hardware_mismatches_are_named():
     facts = [GpuFacts(0, MI355X_CARD, 1400.0, "SPX/NPS1")]
 
@@ -433,6 +441,20 @@ def test_what_amd_smi_cannot_read_is_recorded_as_unread_and_a_node_it_reads_noth
         "undeclared settings that could not be read: "
         "the settings of the test's cards (amd-smi list --json exited 2: invalid choice: 'list'); "
         "the node power management settings (amd-smi node --power-management --json exited 2: invalid choice: 'node')",
+    )
+
+
+def test_cards_neither_the_power_settings_nor_the_modes_of_which_can_be_read_are_not_recorded_and_the_node_is(
+    monkeypatch,
+):
+    check = _check(monkeypatch, printed=_without("partition", _without("static --limit")))
+
+    assert check.settings == ObservedSettings((), npm="disabled", node_power_limit_w=0.0)
+    assert check.problems == ()
+    assert check.notes == (
+        "undeclared settings that could not be read: "
+        "the GPU power settings (amd-smi static --limit --json exited 2: invalid choice: 'static'); "
+        "the compute-partition mode (amd-smi partition --json exited 2: invalid choice: 'partition')",
     )
 
 

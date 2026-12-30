@@ -80,6 +80,25 @@ def test_a_link_is_neither_followed_nor_replaced(tmp_path: Path) -> None:
     assert not (files / "server_metrics_export.json.gz").exists()
 
 
+def test_a_link_named_itself_a_file_that_is_not_there_and_an_output_that_is_a_link_are_left_alone(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    export = real / "server_metrics_export.json"
+    export.write_text("{}")
+    (tmp_path / "link.json").symlink_to(export)
+    (tmp_path / "files").symlink_to(real, target_is_directory=True)
+
+    assert gzip_in_place(tmp_path / "link.json") is False
+    assert gzip_in_place(tmp_path / "gone.json") is False
+    assert gzip_aiperf_diagnostics(tmp_path / "files") == []
+
+    assert export.read_text() == "{}"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["files", "link.json", "real"]
+    assert [path.name for path in real.iterdir()] == ["server_metrics_export.json"]
+
+
 def test_an_existing_gzip_is_not_overwritten_and_the_export_is_kept(tmp_path: Path) -> None:
     export = tmp_path / "server_metrics_export.json"
     export.write_text("{}")
