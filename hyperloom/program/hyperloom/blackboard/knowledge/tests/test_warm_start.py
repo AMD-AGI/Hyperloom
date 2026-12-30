@@ -37,7 +37,7 @@ from hyperloom_common.kb_store import IDENTITY_LABELS, KBStoreError, labels_of
 from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.knowledge.recipe_kb import overlay_ref
-from hyperloom.blackboard.knowledge.recipe_writeback import FinalRecipe, knowledge_document, recipe_identity
+from hyperloom.blackboard.knowledge.recipe_writeback import BesideRoot, FinalRecipe, knowledge_document, recipe_identity
 from hyperloom.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom.contracts.blackboard.records import REPLAY_TOOL
 from hyperloom.blackboard.knowledge import warm_start
@@ -138,6 +138,7 @@ def store(snapshot: BlackboardSnapshot, tmp_path: Path) -> FakeRecipeStore:
             METRIC,
             ImageSource.DECLARED,
             LocalBlobStore(tmp_path),
+            BesideRoot(1041.0, 1000.0),
         ),
         SCOPE,
         {"version": "1", "digest": "sha256:" + "d" * 64},

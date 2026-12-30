@@ -494,19 +494,17 @@ unknown keys must accept both.
 FINAL measures the root again beside its candidates, and the gain it reports is over that value or the session's
 baseline, whichever is higher, and no longer over the baseline alone:
 
-* `gain_pct` of `outcome.final` in `MB-reports/session_breakdown.json`, and of `final.checks[]` in `MB-report.json`,
-  is that gain. The gain over the baseline, which `gain_pct` was, is in the new `baseline_gain_pct` beside it. When
-  the root could not be measured in FINAL, `gain_pct` is null. When the root is FINAL's only candidate, it is over
-  the baseline, as before.
-* `outcome.final` gains `root_value`, what the root measured there, and `final` of `MB-report.json` gains `root`: the
-  baseline, that value, the higher of the two (`reference`), and in `error` why the root was not measured. A reader
-  that refuses unknown keys must accept these.
-* FINAL's table in `MB-report.md` has the column `gain %` before `gain over baseline %`, and the line above the table
+* `gain_pct` is that gain in `outcome.final` and in `close.selection.checks[]` of `MB-reports/session_breakdown.json`,
+  and in `final.checks[]` of `MB-report.json`. When the root could not be measured in FINAL, it is null.
+* `outcome.final` gains `root_value`, what the root measured there. `close.selection` and `final` of `MB-report.json`
+  gain `root`: the baseline, that value, the higher of the two (`reference`), and in `error` why the root was not
+  measured. A reader that refuses unknown keys must accept these.
+* The column `gain over baseline %` of FINAL's table in `MB-report.md` is now `gain %`, and the line above the table
   gives both root values.
 * The gain CLOSE writes to the Recipe KB is that gain, and an AgentX record's `candidate_interactivity` and
-  `baseline_interactivity` are the two values it compares. The write-back is skipped when the root could not be
-  measured (`root_not_measured`): `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry
-  the reason.
+  `baseline_interactivity` are the two values it compares. When the root could not be measured, an InferenceX
+  record is written without `validated_e2e_gain`, and an AgentX one is not written (`root_not_measured`):
+  `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry the reason.
 
 FINAL takes one test of the root longer. In a session that runs in legs, that test is a step of its own, which a leg
 that has no time for it leaves to the next.

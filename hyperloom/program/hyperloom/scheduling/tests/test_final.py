@@ -593,6 +593,20 @@ async def test_a_remeasured_root_is_reproduced_whatever_its_speed_against_its_re
     }
 
 
+@pytest.mark.parametrize(("value", "gain"), [(1196.9, 0.0), (980.0, -2.0)], ids=["baseline-low", "root-low"])
+async def test_the_root_as_the_only_candidate_gains_nothing(tmp_path: Path, value: float, gain: float) -> None:
+    curves: Curves = {}
+    bench = await Bench(tmp_path).build(curves)
+    curves[frozenset()] = {MAIN_POINT: value}
+
+    choice = await bench.selector().select(await _root_candidates(bench))
+
+    [check] = choice.checks
+    reference = pytest.approx(max(value, BASELINE_VALUE))
+    assert choice.root == RootBeside(BASELINE_VALUE, pytest.approx(value), reference)
+    assert check.gain_pct == pytest.approx(gain)
+
+
 async def test_a_remeasured_root_refused_only_by_a_speed_gate_of_the_rule_is_reproduced(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build({})
     bench.gate = AgentXRefusingGate(bench.handle(Role.GATE), bench.toolbox, ("p90_regressed",))
@@ -1134,7 +1148,6 @@ async def test_a_baseline_measured_low_as_the_session_opened_does_not_raise_the_
     assert choice.chosen == check.candidate
     assert choice.root == RootBeside(BASELINE_VALUE, pytest.approx(ROOT_BESIDE), pytest.approx(ROOT_BESIDE))
     assert check.gain_pct == pytest.approx((1100.0 / ROOT_BESIDE - 1.0) * 100.0), "over the root beside it, not 10 %"
-    assert check.baseline_gain_pct == pytest.approx(10.0)
     [start] = bench.root_starts().values()
     assert (start.kind, start.accuracy) == (TestKind.TEST, True)
 
@@ -1162,7 +1175,7 @@ async def test_a_root_that_cannot_be_measured_leaves_the_gain_unsaid_and_the_cho
 
     [check] = choice.checks
     assert choice.chosen == check.candidate and choice.root is not None and choice.root.value is None
-    assert (check.gain_pct, check.baseline_gain_pct) == (None, pytest.approx(4.0))
+    assert check.gain_pct is None and check.curve[CONC] == pytest.approx(1040.0)
     assert "measurement_failed" in choice.root.error and len(bench.root_starts()) == 1
     assert f"the root was not measured beside the candidates: {choice.root.error}" in caplog.text
 

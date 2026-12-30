@@ -88,10 +88,10 @@ beats the scope's champion. `close.kb_write_back` in
 `MB-reports/session_breakdown.json` records the outcome: `written`, `skipped`
 with its reason, `failed`, or `disabled` under `--degraded-kb`. The gain it
 writes is over the root FINAL measured beside the commit or the baseline,
-whichever is higher (over the baseline when the root was FINAL's only candidate), and an AgentX recipe meets the champion on
-that gain. A recipe is
-skipped when it does not beat the champion (`not_better_than_champion`), when FINAL could not measure the root
-beside it, or its gate refused the root (`root_not_measured`), when it names anything as unexpressed (`incomplete_recipe`), when it is
+whichever is higher, and an AgentX recipe meets the champion on that gain. When FINAL could not measure the root, or its
+gate refused the root, an InferenceX recipe is written without its gain and an AgentX one is skipped
+(`root_not_measured`). A recipe is also
+skipped when it does not beat the champion (`not_better_than_champion`), when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit
 (`recipe_digest_mismatch`), when the record would not carry one of its launch
 envs as the recipe has it (`env_not_publishable: NAME, ...`: a name outside

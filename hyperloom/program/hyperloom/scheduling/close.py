@@ -157,17 +157,17 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
     chosen = final.chosen
     head = f"Chosen: {chosen.label} `{chosen.commit}` on {chosen.branch}" if chosen else "Chosen: none"
     header = (
-        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain % | gain over baseline % "
+        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain % "
         "| reproduced | vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
-    lines = [head, f"Reason: {final.reason}", *_root_lines(final.root), "", header, "|---" * 13 + "|"]
+    lines = [head, f"Reason: {final.reason}", *_root_lines(final.root), "", header, "|---" * 12 + "|"]
     for check in final.checks:
         candidate = check.candidate
         degraded = ", ".join(str(conc) for conc in check.degraded_concs)
         value = check.curve.get(final.primary_conc)
         lines.append(
             f"| {candidate.label} | `{candidate.commit}` | {check.eligible} | {_value(value)} | {_pct(check.gain_pct)} "
-            f"| {_pct(check.baseline_gain_pct)} | {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
+            f"| {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
             f"| {', '.join(check.waived)} | {check.regression_cases} | {degraded} | {check.error} |"
         )
     return lines
@@ -177,11 +177,11 @@ def _root_lines(root: RootBeside | None) -> list[str]:
     """What the gains are over: the higher of the root as FINAL measured it and the session's baseline."""
 
     if root is None:
-        return ["Gains are over the session's baseline: the root is the one candidate."]
+        return []
     if root.value is None or root.reference is None:
         return [
-            f"Warning: the root was not measured beside the candidates ({root.error or 'no reason given'}), so only the "
-            "gain over the session's baseline is reported."
+            f"Warning: the root was not measured beside the candidates ({root.error or 'no reason given'}), so no "
+            f"gain is reported; the session's baseline is {root.baseline:.2f}."
         ]
     return [
         f"Gains are over {root.reference:.2f}, the higher of the root measured beside the candidates "

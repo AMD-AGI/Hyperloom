@@ -157,13 +157,13 @@ it.
   [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-higher-of-two-root-values)).
   The gain was over the baseline PRELUDE measured hours earlier, so a baseline that was measured too low was reported
   as a gain. FINAL now cold-starts the root once, in the same queue as its candidates, and `MB-report.md` gives both
-  values. The gain over the baseline is still reported, beside it. FINAL takes one root test longer; an AgentX test at
-  the default trace window takes 75 to 90 minutes.
+  values. FINAL takes one root test longer; an AgentX test at the default trace window takes 75 to 90 minutes.
 
 - **The Recipe KB is given the gain FINAL reports.** CLOSE wrote the gain over PRELUDE's baseline, so one that was
   measured too low raised the gain of the record, and an AgentX champion is chosen by its gain. An AgentX record's
   `candidate_interactivity` and `baseline_interactivity` are the two values that gain compares. When FINAL could not
-  measure the root, nothing is written (`root_not_measured`). A record an earlier session wrote keeps its gain.
+  measure the root, an InferenceX record is written without its gain and an AgentX one is not written
+  (`root_not_measured`). A record an earlier session wrote keeps its gain.
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is

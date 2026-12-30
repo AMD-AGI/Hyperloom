@@ -784,7 +784,6 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
             "perf": dict.fromkeys(GRADED_AXIS_KEYS),
             "gain_pct": check.gain_pct,
             "root_value": outcome.final.root.value,
-            "baseline_gain_pct": check.baseline_gain_pct,
             "graded_on": GRADED_OUTPUT,
         },
     }
@@ -873,7 +872,6 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
         "perf": {**dict.fromkeys(GRADED_AXIS_KEYS), GRADED_INTVTY_P50: check.curve[outcome.final.primary_conc]},
         "gain_pct": check.gain_pct,
         "root_value": baseline.values[GRADED_INTVTY_P50],
-        "baseline_gain_pct": check.baseline_gain_pct,
         "graded_on": GRADED_INTVTY_P50,
     }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
@@ -1130,7 +1128,7 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     ending = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
     unmeasured = {"output_throughput": None, "perf": dict.fromkeys(GRADED_AXIS_KEYS)}
     assert (ending["status"], ending["stage_reached"], ending["baseline"]) == ("failed", "prelude", unmeasured)
-    ungained = dict.fromkeys(("gain_pct", "root_value", "baseline_gain_pct", "graded_on"))
+    ungained = dict.fromkeys(("gain_pct", "root_value", "graded_on"))
     assert ending["final"] == {**unmeasured, **ungained}
 
 

@@ -118,9 +118,10 @@ CHECK = CandidateCheck(
     True,
     True,
     gain_pct=6.0,
-    baseline_gain_pct=9.0,
 )
-CHOICE = FinalChoice(CHECK.candidate, (CHECK,), "the higher value", METRIC, 64)
+CHOICE = FinalChoice(
+    CHECK.candidate, (CHECK,), "the higher value", METRIC, 64, root=root_beside(RootStart(990.0), 1000.0)
+)
 LEFTOVER = ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope")
 BUDGET_SECONDS = 2 * 3600.0
 #: The source revision the manifest of these sessions records, which the breakdown reports the session as having run on.
@@ -317,7 +318,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     )
     assert "Chosen: integration `i1`" in markdown
     header = (
-        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain % | gain over baseline % | reproduced "
+        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain % | reproduced "
         "| vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
     assert header in markdown
@@ -355,7 +356,7 @@ async def test_a_root_measured_low_beside_the_commit_does_not_raise_the_gain_of_
     assert store.knowledge is not None and store.knowledge["validated_e2e_gain"] == pytest.approx(6.0)
 
 
-async def test_a_gain_beside_which_final_could_not_measure_the_root_is_not_written_to_the_recipe_kb(
+async def test_a_recipe_beside_which_final_could_not_measure_the_root_is_written_without_its_gain(
     layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
 ) -> None:
     choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(error="cards lost"), 1000.0))
@@ -365,10 +366,9 @@ async def test_a_gain_beside_which_final_could_not_measure_the_root_is_not_writt
         REASON, choice, "", HARD_STOP
     )
 
-    assert closed.exports is not None
-    written = closed.exports.kb_write_back
-    assert (written.status, written.reason) == ("skipped", "root_not_measured")
-    assert (store.knowledge, store.promoted) == (None, None)
+    assert closed.exports is not None and closed.exports.kb_write_back.status == "written"
+    assert store.promoted is not None and store.promoted[2] == 1041.0
+    assert store.knowledge is not None and "validated_e2e_gain" not in store.knowledge
 
 
 async def test_a_later_close_rebuilds_the_breakdown_without_a_skipped_sweep(
@@ -486,7 +486,7 @@ async def test_close_exports_a_completed_ending_with_the_gain_final_reproduced_f
     ending = (outcome["stop_reason"], outcome["status"], outcome["stage_reached"])
     assert ending == ("time_exhausted", "completed", "final")
     assert (outcome["final"]["gain_pct"], outcome["final"]["graded_on"]) == (6.0, METRIC)
-    assert (outcome["final"]["root_value"], outcome["final"]["baseline_gain_pct"]) == (None, 9.0)
+    assert outcome["final"]["root_value"] == 990.0
     metadata = breakdown["metadata"]
     times = (metadata["session"]["created_at_utc"], metadata["session"]["ended_at_utc"])
     assert times == ("2027-01-15T08:00:00Z", "2027-01-15T08:30:00Z")
@@ -776,7 +776,6 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
             True,
             regression_cases=2,
             gain_pct=4.9,
-            baseline_gain_pct=8.0,
             reproduction_pct=-0.5,
             waived=("p90_regressed",),
         ),
@@ -787,7 +786,6 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
             False,
             True,
             gain_pct=-1.2,
-            baseline_gain_pct=1.7,
             reproduction_pct=-6.4,
             refused_by=("below_reproduction_tolerance", "extra_failed_requests"),
         ),
@@ -798,18 +796,17 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()
 
-    assert "| integration | `i1` | True | 1041.00 | +4.9 | +8.0 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
+    assert "| integration | `i1` | True | 1041.00 | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
     assert (
-        "| best branch | `c7` | False | 1030.00 | -1.2 | +1.7 | False | -6.4 | below_reproduction_tolerance, "
+        "| best branch | `c7` | False | 1030.00 | -1.2 | False | -6.4 | below_reproduction_tolerance, "
         "extra_failed_requests |  | 0 |  |  |" in lines
     )
-    assert "| other | `c8` | False |  |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+    assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
 
 
 @pytest.mark.parametrize(
     ("start", "says"),
     [
-        (None, "Gains are over the session's baseline: the root is the one candidate."),
         (
             RootStart(1100.0),
             "Gains are over 1100.00, the higher of the root measured beside the candidates (1100.00) and the session's "
@@ -822,15 +819,14 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
         ),
         (
             RootStart(error="cards lost"),
-            "Warning: the root was not measured beside the candidates (cards lost), so only the gain over the session's "
-            "baseline is reported.",
+            "Warning: the root was not measured beside the candidates (cards lost), so no gain is reported; the "
+            "session's baseline is 1000.00.",
         ),
     ],
-    ids=["the-root-alone", "baseline-low", "root-low", "not-measured"],
+    ids=["baseline-low", "root-low", "not-measured"],
 )
-def test_the_report_says_what_its_gains_are_over(start: RootStart | None, says: str) -> None:
-    root = None if start is None else root_beside(start, 1000.0)
-    final = dataclasses.replace(CHOICE, root=root)
+def test_the_report_says_what_its_gains_are_over(start: RootStart, says: str) -> None:
+    final = dataclasses.replace(CHOICE, root=root_beside(start, 1000.0))
     report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()

@@ -267,7 +267,6 @@ class SessionExports:
             final_value=check.curve.get(final.primary_conc),
             final_gain_pct=check.gain_pct,
             final_root_value=None if final.root is None else final.root.value,
-            final_baseline_gain_pct=check.baseline_gain_pct,
         )
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
@@ -276,9 +275,9 @@ class SessionExports:
 
         if final is None or (check := final.chosen_check) is None:
             return None
-        chosen, beside = check.candidate, None
-        if final.root is not None:
-            beside = BesideRoot(check.curve.get(final.primary_conc), final.root.reference)
+        chosen, root, beside = check.candidate, final.root, None
+        if root is not None and root.reference is not None:
+            beside = BesideRoot(check.curve[final.primary_conc], root.reference)
         recipe = await self._repo.read_recipe(chosen.commit)
         source = await asyncio.to_thread(image_source, self._layout)
         return FinalRecipe(chosen.commit, recipe, self._metric, source, self._blobs, beside)

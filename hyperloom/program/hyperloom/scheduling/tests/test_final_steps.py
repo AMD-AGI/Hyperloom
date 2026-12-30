@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.gate import RegressionOutcome
-from hyperloom.contracts.measurement import FailureClass, TestKind, TestRequest, TestResult, Validity
+from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest, TestResult, Validity
 from hyperloom.scheduling.final import FinalCandidates, FinalSelector
 from hyperloom.scheduling.final_root import COLD_START
 from hyperloom.scheduling.final_steps import (
@@ -509,14 +509,20 @@ async def test_the_root_s_cold_start_is_a_step_that_is_left_for_want_of_time_and
     assert choice.root is not None and choice.root.value == 1000.0
 
 
-async def test_a_root_that_did_not_measure_in_an_earlier_leg_is_not_started_again(tmp_path: Path) -> None:
+async def test_a_root_that_did_not_measure_in_an_earlier_leg_is_started_again(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
-    bench.commits["root"] = bench.root
-    bench.fail("root", Fate.MEASUREMENT)
+    lost: list[str | None] = []
+
+    def first(request: TestRequest) -> bool:
+        if request.purpose is Purpose.FINAL and request.parent_commit == bench.root and not lost:
+            lost.append(request.request_id)
+        return request.request_id in lost
+
+    bench.toolbox.script(first, [Fate.MEASUREMENT])
     await _cut_with_its_sweep_under_way(bench)
-    assert len(bench.root_starts()) == 1
+    assert list(bench.root_starts()) == lost
 
     choice = await _selector(bench).select(_candidates(bench))
 
-    assert choice.chosen is not None and len(bench.root_starts()) == 1
-    assert choice.root is not None and choice.root.value is None and "measurement_failed" in choice.root.error
+    assert choice.chosen is not None and len(bench.root_starts()) == 2
+    assert choice.root is not None and choice.root.value == 1000.0

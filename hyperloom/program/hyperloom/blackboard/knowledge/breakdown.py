@@ -305,8 +305,7 @@ class SessionEnding:
     entered, when it stopped everything (clock seconds; ``None`` before it has), and FINAL's reproduced value of the
     commit it chose on the session's metric with that value's gain in percent, ``None`` when FINAL chose none. The gain
     is over the higher of ``final_root_value``, the root as FINAL measured it beside that commit, and the session's
-    baseline, and ``final_baseline_gain_pct`` is the one over the baseline alone; the root is ``None`` where FINAL did
-    not measure it."""
+    baseline; both are ``None`` where FINAL did not measure the root."""
 
     stop_reason: str
     status: str
@@ -315,7 +314,6 @@ class SessionEnding:
     final_value: float | None = None
     final_gain_pct: float | None = None
     final_root_value: float | None = None
-    final_baseline_gain_pct: float | None = None
 
 
 def _graded(values: Mapping[str, float]) -> dict[str, object]:
@@ -341,7 +339,6 @@ def session_outcome(snapshot: BlackboardSnapshot, ending: SessionEnding, metric:
             **_graded(final),
             "gain_pct": ending.final_gain_pct,
             "root_value": ending.final_root_value,
-            "baseline_gain_pct": ending.final_baseline_gain_pct,
             "graded_on": snapshot_axis(metric) if final else None,
         },
     }

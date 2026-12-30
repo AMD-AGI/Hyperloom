@@ -27,8 +27,8 @@ class RootStart:
     error: str = ""
 
 
-#: The root's cold start, a step of its own: a FINAL that a leg cut does not run it again once it ended.
-COLD_START = Step("cold-start", RootStart)
+#: The root's cold start, a step of its own: a FINAL that a leg cut does not run it again once it gave a value.
+COLD_START = Step("cold-start", RootStart, undecided=lambda start: start.value is None)
 
 
 @dataclass(frozen=True)

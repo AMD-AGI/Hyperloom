@@ -24,7 +24,7 @@ node is not held to the rule's speed gates that compare its cold start with that
 nodes. The rule's gates against the root's baseline are this node's, and hold it. Every other refusal still holds
 each back, as dropped or failed requests do. The root is cold-started once beside the candidates
 (:mod:`~hyperloom.scheduling.final_root`), and every check records its reproduction's gain over the higher of that
-value and the root's PRELUDE baseline, the one over the baseline alone, what that reproduction measured against the commit's record as it is carried here, what
+value and the root's PRELUDE baseline, what that reproduction measured against the commit's record as it is carried here, what
 refused it and, for a reproduction that was not held to them, the speed refusals it was not held to; a FINAL that chooses nothing
 names each candidate's reason. FINAL waits for every validation test it started, past its reserve and the session's
 deadline if need be. In a leg that is told when its time is over it starts no step that would end past the hand-off, and with steps left it chooses nothing: the next leg's FINAL carries it on.
@@ -289,10 +289,9 @@ class CandidateCheck:
     ``carried`` names those that reproduced on it and on the root alike, the root's defects it still carries. ``note``
     says what the choice's reason should carry about a sweep that failed, which leaves the candidate compared at the
     primary conc alone.
-    ``gain_pct`` is its reproduction's gain over the root's ``reference`` (:attr:`FinalChoice.root`),
-    ``baseline_gain_pct`` the one over the session's baseline, and ``reproduction_pct`` how far that
-    reproduction measured from the commit's record as it is carried to FINAL's node, each ``None`` when none was
-    judged; ``refused_by`` is what kept the reproduction from holding, and ``waived`` the speed refusals it was not
+    ``gain_pct`` is its reproduction's gain over the root's ``reference`` (:attr:`FinalChoice.root`), ``None`` where
+    that has none, and ``reproduction_pct`` how far that reproduction measured from the commit's record as it is
+    carried to FINAL's node, each ``None`` when none was judged; ``refused_by`` is what kept the reproduction from holding, and ``waived`` the speed refusals it was not
     held to: every one for the root's reproduction, and for a candidate whose value was recorded on another node
     those that compare its cold start with that value.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
@@ -313,7 +312,6 @@ class CandidateCheck:
     refused_by: tuple[str, ...] = ()
     waived: tuple[str, ...] = ()
     cache_states_differ: tuple[str, ...] = ()
-    baseline_gain_pct: float | None = None
 
     @property
     def eligible(self) -> bool:
@@ -342,7 +340,7 @@ class CandidateCheck:
 class FinalChoice:
     """The pick among ``checks``, made on ``metric`` at ``primary_conc`` with sweep points held to
     ``degradation_pct``; the session breakdown records it as how the final commit was chosen. ``root`` is what the
-    root measured beside them, ``None`` where the root is the one candidate: its gain is over the baseline."""
+    root measured in FINAL, ``None`` only in the report of a session that ended before FINAL measured it."""
 
     chosen: FinalCandidate | None
     checks: tuple[CandidateCheck, ...]
@@ -492,18 +490,16 @@ class FinalSelector:
         """
 
         await asyncio.to_thread(self._records.begin, candidates.state)
-        baseline = candidates.baseline_value
-        validated = [asyncio.ensure_future(self._validated(each, baseline, window)) for each in candidates.each]
+        validated = [asyncio.ensure_future(self._validated(each, window)) for each in candidates.each]
         started = asyncio.ensure_future(self._root_beside(candidates, window))
         await together(started, *validated)
         if window is not None and window.left:
             raise FinalUnfinished(window.left)
         checks = tuple(filter(None, (check.result() for check in validated)))
-        root = started.result() or self._root_among(checks, candidates)
-        if root is not None:
-            if root.reference is None:
-                logger.warning("final: the root was not measured beside the candidates: %s", root.error)
-            checks = tuple(self._over_root(check, root) for check in checks)
+        root = started.result() or self._root_among(checks, candidates.baseline_value)
+        if root.reference is None:
+            logger.warning("final: the root was not measured beside the candidates: %s", root.error)
+        checks = tuple(self._over_root(check, root) for check in checks)
         choice = replace(pick_final(checks, self._metric, self._workload.conc), root=root)
         await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
         if not self._workload.final_sweep_concs:
@@ -532,26 +528,21 @@ class FinalSelector:
         except NotMeasured as exc:
             return RootStart(error=str(exc))
 
-    def _root_among(self, checks: Sequence[CandidateCheck], candidates: FinalCandidates) -> RootBeside | None:
-        """The root by its own reproduction, where the gate let that stand, for the candidate beside it; ``None``
-        where it is the only one."""
+    def _root_among(self, checks: Sequence[CandidateCheck], baseline: float) -> RootBeside:
+        """The root by its own reproduction, where it is a candidate and the gate let that stand."""
 
-        own = next((check for check in checks if check.candidate.root), None)
-        if own is None or len(checks) < 2:
-            return None
+        own = next(check for check in checks if check.candidate.root)
         sound = own.reproduced and own.accuracy_passed
         start = RootStart(own.curve[self._workload.conc]) if sound else RootStart(error=own.refusal)
-        return root_beside(start, candidates.baseline_value)
+        return root_beside(start, baseline)
 
     def _over_root(self, check: CandidateCheck, root: RootBeside) -> CandidateCheck:
         value = check.curve.get(self._workload.conc)
         return replace(check, gain_pct=None if root.reference is None else gain_pct(value, root.reference))
 
-    async def _validated(
-        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
-    ) -> CandidateCheck | None:
+    async def _validated(self, candidate: FinalCandidate, window: FinalWindow | None) -> CandidateCheck | None:
         try:
-            return await self._check(candidate, baseline, window)
+            return await self._check(candidate, window)
         except TestWithdrawn as exc:
             return CandidateCheck(candidate, error=f"a validation test was withdrawn: {exc}")
         except RequestRejected as exc:
@@ -559,10 +550,9 @@ class FinalSelector:
         except NotMeasured as exc:
             return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
 
-    async def _check(
-        self, candidate: FinalCandidate, baseline: float, window: FinalWindow | None
-    ) -> CandidateCheck | None:
-        """``candidate``'s check, ``None`` when ``window`` left a step of it."""
+    async def _check(self, candidate: FinalCandidate, window: FinalWindow | None) -> CandidateCheck | None:
+        """``candidate``'s check, its gain still to be set (:meth:`_over_root`); ``None`` when ``window`` left a step
+        of it."""
 
         sweep = asyncio.ensure_future(self._step(_SWEEP, candidate, partial(self._sweep, candidate), window))
         record = candidate.recorded_value if candidate.carried is None else candidate.carried
@@ -574,7 +564,6 @@ class FinalSelector:
         if swept is None or reproduction is None or regressed is None:
             return None
         curve = {int(conc): value for conc, value in swept.curve.items()}  # a record read back names concs as text
-        gain = gain_pct(reproduction.value, baseline)
         return CandidateCheck(
             candidate,
             {**curve, self._workload.conc: reproduction.value},
@@ -583,8 +572,6 @@ class FinalSelector:
             regressed.passed,
             regression_cases=regressed.cases,
             carried=regressed.carried,
-            gain_pct=gain,
-            baseline_gain_pct=gain,
             reproduction_pct=reproduction.reproduction_pct,
             refused_by=reproduction.refused_by,
             waived=reproduction.waived,
@@ -810,10 +797,13 @@ class FrozenBaseUnusable(ValueError):
 def _gaining_commit(choice: FinalChoice) -> str | None:
     """The commit ``choice`` chose when it is not the root and its reproduction gained, over the baseline
     alone where the root was not measured beside it."""
-    check = choice.chosen_check
+    check, root = choice.chosen_check, choice.root
     if check is None or check.candidate.root:
         return None
-    gain = check.baseline_gain_pct if check.gain_pct is None else check.gain_pct
+    gain = check.gain_pct
+    if gain is None and root is not None:
+        curve = {int(conc): value for conc, value in check.curve.items()}  # a report read back names concs as text
+        gain = gain_pct(curve.get(choice.primary_conc), root.baseline)
     return check.candidate.commit if (gain or 0.0) > 0 else None
 
 

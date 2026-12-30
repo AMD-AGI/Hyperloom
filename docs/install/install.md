@@ -308,8 +308,9 @@ initial health check result.
 On each status check during the run, the agent reports whether the process is
 still alive and the most relevant recent log lines. When the session ends, it
 reports the stop reason and the final selection from `MB-reports/MB-report.md`:
-the chosen commit and its gain over the baseline. Secrets such as API keys,
-tokens, and custom headers must never be printed.
+the chosen commit and its gain over the root FINAL measured beside it or the
+baseline, whichever is higher. Secrets such as API keys, tokens, and custom
+headers must never be printed.
 
 ## Troubleshooting
 
