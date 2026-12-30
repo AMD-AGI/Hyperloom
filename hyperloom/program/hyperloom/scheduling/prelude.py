@@ -8,9 +8,10 @@ unexpressed what the session's frozen base launch names
 (:func:`~hyperloom.session.prelude_reader.launched_root`): the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 roofline models for the workload (:func:`roofline_ceiling`). Three
-things then run together, any of them failing ending the others: as many tests of the root as the rule gate asks for,
-from which the gate writes the baseline and its bar; a PROFILE test of the root and its trace digest in the
-toolbox (:meth:`~hyperloom.scheduling.events.IntegrationProfiler.profile_root`), which PRELUDE waits for so
+things are then started together, any of them failing ending the others: as many tests of the root as the rule gate
+asks for, from which the gate writes the baseline and its bar; a PROFILE test of the root and its trace digest in the
+toolbox (:meth:`~hyperloom.scheduling.events.IntegrationProfiler.profile_root`), which the toolbox's queue runs alone,
+before or after the other tests and never beside them, and which PRELUDE waits for so
 the opening judge call reads the root's op shares, and which a backend that cannot profile or analyse leaves as its
 decision only; and the replay of the Recipe KB's champion. An AgentX root's analysis is submitted once the baseline
 measurement has ended, since its phase windows are weighted by the lengths the baseline measured; PRELUDE waits for that
@@ -19,7 +20,7 @@ one test of this workload takes; it is FINAL's reserve.
 
 The session profile is known once the root is committed, so the Recipe KB's champions for it are read as warm-start
 leads for the specialists at once, the best of them prepared for replay on the root's image and offered to the
-integrator as the session's champion, which replays it beside the root tests and the profile, judges it once the
+integrator as the session's champion, which replays it beside the root tests, judges it once the
 baseline is anchored, and EXPLORE opens on it when it beats the baseline. Their files are in the session's blob store;
 no Recipe KB, or none of its champions in this session's scope, gives none, and a KB that cannot be read is recorded
 and gives none either. Each replay is checked against the toolbox's acceptance on the root, queueing nothing: one it
@@ -195,8 +196,8 @@ class Prelude:
 
     async def root(self, workload: Workload, base_image_digest: str) -> PreludeResult:
         """Root the session on ``base_image_digest`` and measure its baseline; raises :class:`PreludeFailed` when there
-        is none. The root tests, the root's profile and the champion's replay run together once the root is committed,
-        any of them failing ending the others."""
+        is none. The root tests, the root's profile and the champion's replay are started together once the root is
+        committed, any of them failing ending the others; the toolbox's queue runs the profile alone."""
 
         recipe = await self._launched_root(workload.framework, base_image_digest)
         opened = await self._open_root(recipe, workload)

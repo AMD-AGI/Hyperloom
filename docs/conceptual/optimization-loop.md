@@ -26,7 +26,7 @@ session hands on.
 |---|---|
 | Scheduler | Runs the phases, opens and stops branches within the session's caps, applies the judge's decisions and ends the session. |
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
-| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
+| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once; a profile test runs alone. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
 | Judge | An LLM the scheduler asks every 600 s and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
@@ -44,12 +44,13 @@ launch.
 PRELUDE roots the session and measures its baseline:
 
 1. The root recipe is committed and the integration branch is opened on it.
-2. Three things run together, and any of them failing ends the others:
+2. Three things are started together, and any of them failing ends the others:
    - the baseline: the rule gate measures the root as many times as it needs (three
      for an InferenceX workload) and sets the session's bar from the spread of
      those readings;
    - a profile test of the root, and its trace digest, so the first judge call and
-     the specialists read where the time goes;
+     the specialists read where the time goes. The toolbox runs a profile test
+     alone, so it runs before or after the baseline tests, not beside them;
    - the replay of the Recipe KB champion for the session's scope, when the KB
      has one (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)).
      The champions are also warm-start leads for the specialists.
@@ -178,10 +179,11 @@ override in `MB-integration/MB-merges.jsonl`.
 EXPLORE ends when the time FINAL and CLOSE need is all that is left before the
 deadline (`--max-hours`), when the GPU hours or LLM dollars run out
 (`--max-gpu-hours`, `--max-llm-usd`), when the judge stops the session, or on a
-stop signal. Every specialist branch is then stopped and its tests withdrawn; a
-merge whose first reading already gained is given the time of one test to confirm
-and land. A session left with fewer usable cards than one test needs ends EXPLORE
-too and skips FINAL (`no_measurement_cards`).
+stop signal. Every specialist branch is then stopped and its tests withdrawn, and
+a profile of the integration head still running is taken back; a merge whose
+first reading already gained is given the time of one test to confirm and land.
+A session left with fewer usable cards than one test needs ends EXPLORE too and
+skips FINAL (`no_measurement_cards`).
 
 ## FINAL
 

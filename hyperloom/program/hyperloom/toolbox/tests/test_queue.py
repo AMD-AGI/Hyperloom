@@ -160,6 +160,134 @@ def test_the_cards_of_the_toolbox_lower_the_global_concurrency_but_never_raise_i
     assert queue.take(parallel_limit=9) is None, "three run and the policy allows three"
 
 
+def _profile(name: str, branch: str = "b1") -> QueuedTest:
+    return _item(name, branch, kind=TestKind.PROFILE, purpose=Purpose.PROFILE)
+
+
+def test_no_test_starts_beside_a_running_profile() -> None:
+    queue = _queue(per_branch_k=9, global_concurrency=4)
+    queue.push(_profile("profile"))
+    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
+    queue.push(_item("explore", "b2"))
+    queue.push(_item("confirm", "b2", purpose=Purpose.CONFIRM, retest_of="x"))
+
+    assert queue.take() is None, "not a test of a higher priority either"
+    state = queue.state()
+    assert (state.idle_test_slots, state.free_test_slots) == (0, 0), "the queue starts nothing beside a profile"
+    queue.remove("profile")
+    assert _starts(queue, 2) == ["b2", "b2"]
+
+
+def test_a_held_profile_is_passed_by_no_test_of_its_priority_or_a_lower_one_however_many_arrive() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=4)
+    queue.push(_item("running", "b0"))
+    queue.take()
+    queue.push(_profile("profile"))
+    for index in range(6):
+        queue.push(_item(f"explore-{index}", f"b{index + 2}"))
+        assert queue.take() is None, "a test that started here would keep the profile waiting for it in turn"
+    queue.remove("running")
+
+    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
+    assert queue.take() is None
+    queue.remove("profile")
+    assert queue.take().request_id == "explore-0", "the tests it held keep their order"  # type: ignore[union-attr]
+
+
+def test_a_test_of_a_higher_priority_starts_before_a_held_profile_and_the_profile_waits_for_it_too() -> None:
+    queue = _queue(per_branch_k=9, global_concurrency=4)
+    queue.push(_item("running"))
+    queue.take()
+    queue.push(_profile("profile"))
+    queue.push(_item("confirm", purpose=Purpose.CONFIRM, retest_of="x"))
+
+    assert queue.take().request_id == "confirm", "the hold begins when the profile's own turn comes"  # type: ignore[union-attr]
+    queue.remove("running")
+    assert queue.take() is None
+    queue.remove("confirm")
+    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
+
+
+def test_a_profile_its_branch_k_keeps_waiting_holds_nothing() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=4)
+    queue.push(_item("running"))
+    queue.take()
+    queue.push(_profile("profile"))
+    queue.push(_item("other", "b2"))
+
+    assert queue.take().request_id == "other", "b1's K is full, so its profile's turn has not come"  # type: ignore[union-attr]
+
+
+def test_a_held_profile_costs_its_branch_no_turn_until_it_starts() -> None:
+    """However often the queue is asked while it holds the profile, the profile's branch has taken one turn."""
+    queue = _queue(per_branch_k=1, global_concurrency=4)
+    for name in ("b3-0", "b3-1"):
+        queue.push(_item(name, "b3", priority=3))
+        assert queue.take().request_id == name  # type: ignore[union-attr]
+        queue.remove(name)
+    queue.push(_item("running", "b0"))
+    queue.take()
+    queue.push(_profile("profile"))
+    for _ in range(3):
+        assert queue.take() is None
+        queue.state()
+    queue.remove("running")
+    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
+    queue.remove("profile")
+    queue.push(_item("b1-next", "b1", priority=3))
+    queue.push(_item("b3-next", "b3", priority=3))
+
+    assert _starts(queue, 2) == ["b1", "b3"], "b1 stands where b3 does, which took its turns before, and queued first"
+
+
+def test_a_held_profile_that_is_withdrawn_lets_the_tests_behind_it_start_at_once() -> None:
+    queue = _queue(per_branch_k=9, global_concurrency=4)
+    queue.push(_item("running"))
+    queue.take()
+    queue.push(_profile("profile"))
+    queue.push(_item("later", "b2"))
+    assert queue.take() is None
+
+    queue.remove("profile")
+
+    assert queue.take().request_id == "later"  # type: ignore[union-attr]
+    assert queue.state().idle_test_slots == 2
+
+
+def test_a_profile_waiting_for_its_builds_holds_nothing_until_they_are_ready() -> None:
+    queue = _queue(per_branch_k=9, global_concurrency=4)
+    queue.push(_item("running"))
+    queue.take()
+    queue.push(_pending("profile", kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
+    queue.push(_item("later", "b2"))
+    queue.push(_item("last", "b2"))
+
+    assert queue.state().idle_test_slots == 3
+    assert queue.take().request_id == "later"  # type: ignore[union-attr]
+    queue.release("profile", 1.0)
+    assert queue.take() is None, "its builds are ready and its turn has come"
+
+
+@pytest.mark.parametrize("parallel_limit", [None, 2, 9])
+def test_a_profile_runs_alone_whatever_the_cards_of_the_toolbox_run_at_once(parallel_limit: int | None) -> None:
+    queue = _queue(per_branch_k=9, global_concurrency=4)
+    queue.push(_item("running"))
+    assert queue.take(parallel_limit).request_id == "running"  # type: ignore[union-attr]
+    queue.push(_profile("profile"))
+    queue.push(_item("later", "b2"))
+
+    assert queue.take(parallel_limit) is None, "a test runs, so neither the profile nor the test behind it starts"
+    state = queue.state(parallel_limit)
+    assert (state.idle_test_slots, state.free_test_slots) == (0, 0), "the queue starts nothing until that test ends"
+    queue.remove("running")
+    assert queue.take(parallel_limit).request_id == "profile"  # type: ignore[union-attr]
+    assert queue.take(parallel_limit) is None
+    state = queue.state(parallel_limit)
+    assert (state.idle_test_slots, state.free_test_slots) == (0, 0)
+    queue.remove("profile")
+    assert queue.take(parallel_limit).request_id == "later"  # type: ignore[union-attr]
+
+
 def test_a_branch_never_runs_more_than_k() -> None:
     queue = _queue(per_branch_k=2, global_concurrency=9)
     for name in "abcd":
