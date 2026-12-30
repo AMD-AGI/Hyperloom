@@ -121,6 +121,32 @@ def test_a_missing_kernel_in_a_module_this_test_built_from_its_table_is_the_cand
     assert refined["failure_reason"].startswith(f"{KERNEL_NOT_BUILT}: {BPRESHUFFLE} was built by this test")
 
 
+def test_the_reasons_of_a_refined_outcome_are_these_words(tmp_path) -> None:
+    built = refine_outcome(UNCLEAR, None, _builds(started={BPRESHUFFLE}, missing=MISSING))
+    names = [f"module_{n}" for n in range(7)]
+    plan = KindPlan(AITER_JIT, "a" * 64, touched=frozenset(names))
+    stale = JitCacheSession(
+        DirJitStore(tmp_path / "store"), [plan], private_root=tmp_path / "private", staging=tmp_path / "out"
+    )
+    stale.seed()
+    for name in names:
+        (Path(stale.environment()["AITER_JIT_DIR"]) / f"{name}.so").write_bytes(b"a file no log says was built")
+
+    assert built["failure_reason"] == (
+        f"kernel_not_built: {BPRESHUFFLE} was built by this test from its tuned table, which names kernel "
+        "'a8w8_blockscale_bpreshuffle_1x128' that the build did not make"
+    )
+    assert refine_outcome(SUCCEEDED, stale, _builds())["failure_reason"] == (
+        "stale_aiter_module: module_0, module_1, module_2, module_3, module_4 and 2 more ran as the image built it"
+    )
+    assert (COMPILE_ERROR, STALE_MODULE, STALE_JIT_MODULE, KERNEL_NOT_BUILT) == (
+        "compile_error",
+        "stale_aiter_module",
+        "stale_jit_module",
+        "kernel_not_built",
+    )
+
+
 def test_a_module_whose_build_failed_was_not_built_from_the_table_the_test_runs() -> None:
     refined = refine_outcome(UNCLEAR, None, _builds({BPRESHUFFLE: EXCERPT}, started={BPRESHUFFLE}, missing=MISSING))
 

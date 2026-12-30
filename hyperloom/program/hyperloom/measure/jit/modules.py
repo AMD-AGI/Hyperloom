@@ -206,16 +206,21 @@ class _Inputs:
     hsa_modules: frozenset[str]
 
 
-def _inputs(entry: Any) -> _Inputs:
+def _inputs(entry: Any) -> _Inputs | None:
+    """What the module of ``entry`` is built from; ``None`` for an entry that cannot be expanded (it is no mapping, or
+    names a path by an expression that is only known at run time)."""
     if not isinstance(entry, Mapping):
-        raise _Unexpandable
-    sources = tuple(_path_of(_literal(source)) for source in _list(entry.get("srcs", [])))
-    includes = tuple(_path_of(_literal(path)) for path in _list(entry.get("extra_include", []))) + _DEFAULT_INCLUDES
-    commands = [command for command in _list(entry.get("blob_gen_cmd", "")) if command not in ("", "''", '""')]
-    generators = [_script_of(command) for command in commands]
+        return None
+    try:
+        sources = tuple(_path_of(_literal(source)) for source in _list(entry.get("srcs", [])))
+        includes = tuple(_path_of(_literal(path)) for path in _list(entry.get("extra_include", [])))
+        commands = [command for command in _list(entry.get("blob_gen_cmd", "")) if command not in ("", "''", '""')]
+        generators = [_script_of(command) for command in commands]
+    except _Unexpandable:
+        return None
     return _Inputs(
         sources,
-        includes,
+        includes + _DEFAULT_INCLUDES,
         tuple(script for script, _ in generators),
         frozenset(name for _, modules in generators for name in modules),
     )
@@ -274,13 +279,9 @@ def _hsa_touched(inputs: _Inputs, patched: Collection[str], known: frozenset[str
     return False
 
 
-def _entry_touched(
-    entry: Mapping[str, Any], closure: _Closure, patched: Collection[str], known_hsa: frozenset[str]
-) -> bool:
-    try:
-        inputs = _inputs(entry)
-    except _Unexpandable:
-        return True
+def _entry_touched(inputs: _Inputs, closure: _Closure, patched: Collection[str], known_hsa: frozenset[str]) -> bool:
+    """Whether a patch to the paths ``patched`` reaches what a module is built from (``inputs``); ``known_hsa`` are the
+    modules any entry's ``hsa/codegen.py`` command names."""
     reached = closure.of(inputs) if any(_under(path, AITER_META_MARKER_DIR) for path in patched) else set()
     scripts = [(script, posixpath.dirname(script)) for script in inputs.scripts if script != _CODEGEN]
     return (
@@ -289,16 +290,6 @@ def _entry_touched(
         or any(path == script or _under(path, directory) for path in patched for script, directory in scripts)
         or _hsa_touched(inputs, patched, known_hsa)
     )
-
-
-def _hsa_names(config: Mapping[str, Any]) -> frozenset[str]:
-    names: set[str] = set()
-    for entry in config.values():
-        try:
-            names |= _inputs(entry).hsa_modules
-        except _Unexpandable:
-            continue
-    return frozenset(names)
 
 
 def _entry_of(name: str, config: Mapping[str, Any]) -> str | None:
@@ -325,12 +316,16 @@ def touched_modules(
     """The modules a patch to the meta directory (``patched`` paths, below it) and to the module config (``before`` the
     image's, ``after`` the test's) touches, with ``tree`` the sources the test builds from."""
     paths = sorted(set(patched))
-    closure, known_hsa = _Closure(tree, paths), _hsa_names(after)
-    keys = {
-        key
-        for key, entry in after.items()
-        if entry != before.get(key) or (paths and _entry_touched(entry, closure, paths, known_hsa))
-    }
+    keys = {key for key, entry in after.items() if entry != before.get(key)}
+    if paths:
+        built_from = {key: _inputs(entry) for key, entry in after.items()}
+        known_hsa = frozenset().union(*(inputs.hsa_modules for inputs in built_from.values() if inputs is not None))
+        closure = _Closure(tree, paths)
+        keys |= {
+            key
+            for key, inputs in built_from.items()
+            if inputs is None or _entry_touched(inputs, closure, paths, known_hsa)
+        }
     return touched_entries(keys, after, prebuilt)
 
 
@@ -365,9 +360,8 @@ def build_env_names(package: Path, meta: Path, config: Mapping[str, Any], module
     for name in modules:
         owner = _entry_of(name, config)
         entries.update(config if owner is None else (owner,))
-        try:
-            inputs = _inputs(config[name])
-        except (KeyError, _Unexpandable):
+        inputs = _inputs(config.get(name))
+        if inputs is None:
             places.update(_ALL_GENERATORS)
             continue
         places.update(inputs.sources)

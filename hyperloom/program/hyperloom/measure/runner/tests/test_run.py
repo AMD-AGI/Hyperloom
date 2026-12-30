@@ -34,6 +34,7 @@ from hyperloom.common.image_names import IMAGE_DIGEST_VAR
 from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner import run as runner
+from hyperloom.measure.runner.jit import JitSetup
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts, check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
@@ -1117,7 +1118,7 @@ def test_the_runner_tells_the_rounds_verdict_whether_its_farm_changed_the_framew
     farm = Farm(site=tmp_path / "farm" / "site", packages=("sglang",)) if laid else None
     call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
-    assert runner._own_directories(context, call, None, farm, None).framework_changed is laid
+    assert runner._own_directories(context, call, JitSetup(None, None), farm).framework_changed is laid
 
 
 def test_the_runner_tells_the_rounds_verdict_which_python_files_its_farm_laid(tmp_path, monkeypatch):
@@ -1139,7 +1140,7 @@ def test_the_runner_tells_the_rounds_verdict_which_python_files_its_farm_laid(tm
     farm = Farm(site=tmp_path / "farm" / "site", packages=("sglang",), roots=(root,))
     call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
-    laid = runner._own_directories(context, call, None, farm, None)
+    laid = runner._own_directories(context, call, JitSetup(None, None), farm)
 
     assert laid.patched_sources == {"sglang/srt/layers/rotary_embedding.py"}
 

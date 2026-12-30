@@ -78,7 +78,6 @@ from hyperloom.measure.farm import (
 from hyperloom.measure.jit.native.config import store_from_environment
 from hyperloom.measure.jit.native.laying import NativeLayError, sheet_builds
 from hyperloom.measure.jit.native.needs import TREE_ROOT
-from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.measure.manifest import RESULT_SCHEMA, encode_manifest, manifest_notes
 from hyperloom.measure.phases import (
@@ -94,13 +93,7 @@ from hyperloom.measure.runner.cache_layout import CACHE_ENV, DEFAULT_CACHE_DIR
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
 from hyperloom.measure.runner.datasets_cache import DatasetsNeeded, datasets_needed, local_datasets_cache
 from hyperloom.measure.runner.import_outcome import clear_import_notes, install_import_watch, refine_imports
-from hyperloom.measure.runner.jit import (
-    STAGING_DIR,
-    Surroundings,
-    build_session,
-    card_arch,
-    server_builds,
-)
+from hyperloom.measure.runner.jit import STAGING_DIR, JitSetup, Surroundings, jit_setup, server_builds
 from hyperloom.measure.runner.jit_outcome import refine_outcome
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.output import drop_agentx_runtime, signed_files
@@ -399,33 +392,29 @@ def _drop_compile_dir(ctx: _Context) -> None:
         shutil.rmtree(ctx.compile, ignore_errors=True)
 
 
-def _jit_session(
-    ctx: _Context, spec: MeasurementSpec, points: list[Path], farm: Farm | None, facts
-) -> JitCacheSession | None:
-    """The test's use of the shared compiled-code cache, or ``None`` when none is configured (``measure.runner.jit``);
-    its private directories lie in the test's compile directory and its staged contribution in the output."""
+def _jit_session(ctx: _Context, spec: MeasurementSpec, points: list[Path], farm: Farm | None, facts) -> JitSetup:
+    """What the test's servers compile with (``measure.runner.jit``): its use of the shared compiled-code cache, when
+    one is configured, and the aiter modules of the image that are stale for it. The cache's private directories lie in
+    the test's compile directory and its staged contribution in the output."""
     compile_dir = _compile_dir(ctx, spec.request_id)
     around = Surroundings(ctx.environ, compile_dir / "jit", ctx.out_dir / STAGING_DIR, ctx.read_blob, ctx.notes)
-    return build_session(spec, points, farm, facts[0] if facts else None, around)
+    return jit_setup(spec, points, farm, facts[0] if facts else None, around)
 
 
-def _own_directories(
-    ctx: _Context, call: TestCall, session: JitCacheSession | None, farm: Farm | None, gfx_arch: str | None
-) -> TestCall:
+def _own_directories(ctx: _Context, call: TestCall, jit: JitSetup, farm: Farm | None) -> TestCall:
     """``call`` with the test's compiled-code cache, the tables its farm patches and, when the cache gives aiter no JIT
     directory, one of the test's own in its compile directory, so nothing the server builds lands in the image. A point
     that rebuilds stale aiter modules at its first prefill gets a watchdog that waits for the builds
     (``rebuild_watchdog``)."""
     call = dataclasses.replace(
         call,
-        jit=session,
+        jit=jit.session,
         tables_patch=patched_configs(farm),
         framework_changed=farm is not None,
         patched_sources=patched_sources(farm),
     )
-    own = own_aiter_jit(call, farm, ctx.environ, _compile_dir(ctx, call.task_id) / OWN_AITER_JIT_DIR, gfx_arch)
-    built = session.built_by_server if session is not None else frozenset()
-    raised = raise_rebuild_watchdog(call, farm, ctx.environ, built, gfx_arch)
+    own = own_aiter_jit(jit, _compile_dir(ctx, call.task_id) / OWN_AITER_JIT_DIR)
+    raised = raise_rebuild_watchdog(call.points, jit.rebuilt)
     if raised is not None:
         ctx.notes.append(raised)
     return dataclasses.replace(call, env_overrides={**call.env_overrides, **own})
@@ -612,8 +601,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     points, farm = _prepare(ctx, spec)
     surface = _surface_sha256(points, spec, farm)
     _build_image_own_once()
-    session = _jit_session(ctx, spec, points, farm, facts)
-    arch = card_arch(spec, facts[0] if facts else None)
+    jit = _jit_session(ctx, spec, points, farm, facts)
     linking = time.monotonic()
     with local_datasets_cache(
         ctx.environ, ctx.work, lambda: _datasets_needed(ctx, spec), ctx.notes, sheet_env=spec.process_env
@@ -621,7 +609,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
         call = _call(ctx, spec, points, progress)
         if tree is not None:
             call = _less_spent(call, spec, time.monotonic() - linking)
-        call = _own_directories(ctx, call, session, farm, arch)
+        call = _own_directories(ctx, call, jit, farm)
         clear_import_notes(farm)
         ctx.cards.check(BEFORE_TEST)
         ctx.cards.enforce_guard()
@@ -643,12 +631,12 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     files, fitted = signed_files(ctx.files, spec.outputs.max_total_bytes, failed=failed)
     ctx.notes.extend(fitted)
     builds = server_builds(ctx.files)
-    report = None if session is None else session.report(builds)
+    report = None if jit.session is None else jit.session.report(builds)
     if report is not None:
         ctx.notes.extend(report.notes)
     timing = {"phases": manifest_document(ctx.phases.finish())}
     result = {
-        "outcome": refine_imports(refine_outcome(document, session, builds), farm, ctx.files),
+        "outcome": refine_imports(refine_outcome(document, jit.session, builds), farm, ctx.files),
         "spec_sha256": spec_sha256(raw),
         "surface_sha256": surface,
         "platform_env_changed": list(changed),

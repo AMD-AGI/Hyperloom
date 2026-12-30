@@ -1,12 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The runner's side of the shared compiled-code cache: from the instruction sheet to a session.
+"""The runner's side of the shared compiled-code cache: from the instruction sheet to what the test's servers compile with.
 
 The sheet fixes what the compilers build from: the image, the GPU, the patch laid over the framework, the tuned tables
-and the environment of the server. This module reads those facts, asks :mod:`hyperloom.measure.jit.key` for the key of
-each kind and hands the backend a :class:`~hyperloom.measure.jit.session.JitCacheSession`. Nothing here is a reason
-for a test to fail: a fact that cannot be read switches the kind that needs it off, with a note, and the test builds cold.
+and the environment of the server. :func:`jit_setup` reads those facts once for the test: the environment of each
+point's server, the aiter those servers import with the prebuilt modules of the image they may not be given
+(:class:`ServerAiter`), and, where a cache is configured, the key of each kind (:mod:`hyperloom.measure.jit.key`) and
+the :class:`~hyperloom.measure.jit.session.JitCacheSession` the backend seeds and harvests. The test's own aiter JIT
+directory (``own_jit``) and the watchdog of a server that rebuilds modules (``rebuild_watchdog``) are decided from the
+same facts, so the three never disagree on which modules are stale.
+
+Nothing of the cache is a reason for a test to fail: a fact that cannot be read switches the kind that needs it off,
+with a note, and the test builds cold. The one refusal is a test that patches aiter's ``csrc`` or ``hsa`` and cannot be
+given a JIT directory of its own, because the image's prebuilt modules would be what it measures.
 
 ``HYPERLOOM_JIT_CACHE`` names the store the runner reads directly, on the store's own machine (the local toolbox).
 Without it there is no cache.
@@ -16,17 +23,15 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-
+from typing import Any
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
-from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
-from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -36,6 +41,8 @@ from hyperloom.measure.farm import (
     server_environment,
     server_python,
 )
+from hyperloom.measure.framework.table_modules import file_identity, stale_table_modules
+from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.jit.builds import BuildLog, scan_builds, server_logs
 from hyperloom.measure.jit.key import (
     AITER_PACKAGE,
@@ -52,9 +59,7 @@ from hyperloom.measure.jit.key import (
     triton_key,
     without_card_arch,
 )
-from hyperloom.measure.jit_kinds import AITER_CPP, AITER_JIT, FLYDSL, TRITON, CacheKind
 from hyperloom.measure.jit.modules import (
-    CONFIG_FILE,
     SourceTree,
     Touched,
     build_env_names,
@@ -71,32 +76,44 @@ from hyperloom.measure.jit.native.needs import PACKAGE_ROOT
 from hyperloom.measure.jit.native.record import COMPILE_ENV_PREFIX, BuildRecord
 from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import GivenModules, JitCacheSession, KindPlan, files_below
-from hyperloom.measure.framework.table_modules import file_identity, stale_table_modules
 from hyperloom.measure.jit.store import DirJitStore
+from hyperloom.measure.jit_kinds import AITER_CPP, AITER_JIT, FLYDSL, TRITON, CacheKind
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 
 __all__ = [
     "JIT_CACHE_ENV",
     "STAGING_DIR",
+    "JitSetup",
+    "ServerAiter",
     "Surroundings",
-    "build_session",
     "card_arch",
     "interpreter_identity",
+    "jit_setup",
+    "server_aiter",
     "server_builds",
+    "server_environments",
 ]
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
 STAGING_DIR = "jit-cache"
-_PYTHONPATH, _FRAMEWORK_PYTHON = "PYTHONPATH", FRAMEWORK_PYTHON_ENV
+_PYTHONPATH = "PYTHONPATH"
 _DIRECTORY = "dir"
-_UTF8 = "utf-8"
 _MODULE_SUFFIX = ".so"
+#: The directory of the aiter package that holds its builder, its module config and its prebuilt modules.
+_JIT = "jit"
 #: Where below aiter's package the image keeps FlyDSL's compiled launches of aiter's own kernels: aiter points FlyDSL there
 #: when nothing else names a directory (``aiter/__init__.py``).
-_JIT = "jit"
 _FLYDSL_PREBUILT = (_JIT, "flydsl_cache")
+#: How a note names the cache of each kind.
+_CACHE_OF = {
+    TRITON.name: "Triton's cache",
+    FLYDSL.name: "FlyDSL's cache",
+    AITER_JIT.name: "aiter's caches",
+    AITER_CPP.name: "aiter's caches",
+}
 _NEEDS_JIT_DIR = (
     "the patch changes aiter's csrc or hsa, which is measured only by building the modules it touches in the test's own "
     "aiter JIT directory, and this runner cannot give one: {why}"
@@ -116,20 +133,48 @@ class Surroundings:
 
 
 @dataclass(frozen=True)
-class _Inputs:
-    """The facts the keys are made of, read once."""
+class ServerAiter:
+    """The aiter the test's servers import, and the prebuilt modules of the image they may not be given.
 
-    spec: MeasurementSpec
-    machine: Machine
-    environment: Mapping[str, str]
-    sheet_environment: Mapping[str, str]
-    farm: Farm | None
-    python: str
-    around: Surroundings
-    #: The environment of the server of each point: what the tuned tables of that point resolve under.
-    servers: tuple[Mapping[str, str], ...] = ()
-    #: The CPU build of aiter's touched modules the sheet names, proven.
-    modules: _ModuleBuild | None = None
+    ``servers`` is the environment of each point's server, ``image`` the aiter package the image ships and ``package``
+    the one the servers import: the farm's when it rebuilds aiter, else the image's. ``config`` is the module config of
+    ``package``, ``None`` when it cannot be read. ``stale`` are its entries whose module a server would build otherwise
+    than the image's prebuilt one: its tuned tables differ from the image's
+    (:func:`~hyperloom.measure.framework.table_modules.stale_table_modules`), it sets a build variable the entry reads
+    otherwise than the runner has it (:func:`~hyperloom.measure.jit.modules.env_touched_entries`), or hyperloom's
+    prewarm built the module under other variables (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`). None is
+    stale when the config cannot be read: the image's modules are then what the server would have loaded anyway.
+    """
+
+    servers: tuple[Mapping[str, str], ...]
+    image: Path
+    package: Path
+    config: Mapping[str, Any] | None
+    stale: frozenset[str]
+
+    def stale_prebuilt(self) -> frozenset[str]:
+        """The stale entries with the image's prebuilt modules that follow them: the names a JIT directory of the test
+        must not link from the image."""
+        if not self.stale:
+            return frozenset()
+        return touched_entries(self.stale, self.config or {}, prebuilt_names(self.image)).names
+
+
+@dataclass(frozen=True)
+class JitSetup:
+    """What one test's servers compile with: its use of the shared cache (``None`` when none is configured or usable)
+    and the aiter they import (``None`` when the server's interpreter has none)."""
+
+    session: JitCacheSession | None
+    aiter: ServerAiter | None
+
+    @property
+    def rebuilt(self) -> frozenset[str]:
+        """The aiter modules a server of the test builds when it first calls them: the entries its tuned tables or
+        build variables make stale, and the modules the patch touches that no CPU build gives the test."""
+        stale = self.aiter.stale if self.aiter is not None else frozenset()
+        built = self.session.built_by_server if self.session is not None else frozenset()
+        return stale | built
 
 
 @dataclass(frozen=True)
@@ -140,6 +185,21 @@ class _ModuleBuild:
     lay: Callable[[Path], None]
 
 
+@dataclass(frozen=True)
+class _Test:
+    """The facts the plans of a test's kinds are made of, read once."""
+
+    spec: MeasurementSpec
+    machine: Machine
+    servers: tuple[Mapping[str, str], ...]
+    farm: Farm | None
+    python: str
+    around: Surroundings
+    aiter: ServerAiter | None
+    #: The CPU build of aiter's touched modules the sheet names, proven.
+    modules: _ModuleBuild | None
+
+
 def card_arch(spec: MeasurementSpec, gpu: GpuFacts | None) -> str | None:
     """The architecture of the card the test runs on: the one the card reports, else that of the sheet's card."""
     if gpu is not None:
@@ -147,39 +207,88 @@ def card_arch(spec: MeasurementSpec, gpu: GpuFacts | None) -> str | None:
     return spec.hardware.card.gfx if spec.hardware.card is not None else None
 
 
-def build_session(
+def server_environments(
+    configs: Iterable[Mapping[str, Any]], environ: Mapping[str, str], unset: Collection[str], sheet: Mapping[str, str]
+) -> list[dict[str, str]]:
+    """The environment the server of each point (``configs``, the points' YAML) is launched with: ``environ`` without
+    what the sheet unsets, then the sheet's process variables (``sheet``), then the point's own server environment."""
+    inherited = {name: value for name, value in environ.items() if name not in unset}
+    return [
+        {**inherited, **sheet, **{str(name): str(value) for name, value in server_environment(config).items()}}
+        for config in configs
+    ]
+
+
+def server_aiter(
+    servers: tuple[Mapping[str, str], ...],
+    farm: Farm | None,
+    around: Surroundings,
+    python: str,
+    gfx_arch: str | None,
+) -> ServerAiter | None:
+    """The aiter the servers with the environments ``servers`` import through ``python``, with the modules of the
+    image that are stale for them; ``None`` when ``python`` has no aiter.
+
+    The runner's environment (``around.environ``) is what the servers inherit, before the sheet's own variables: the
+    environment the image's prebuilt modules stand for. ``gfx_arch`` is the card's architecture, when known
+    (``GPU_ARCHS`` naming it makes nothing stale).
+    """
+    environ = around.environ
+    try:
+        image = locate_package(AITER_PACKAGE, python, around.private_root.parent)
+    except FarmError:
+        return None
+    package = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else image
+    try:
+        config = read_config(config_path(package))
+    except (OSError, ValueError):
+        return ServerAiter(servers, image, package, None, frozenset())
+    stale = (
+        stale_table_modules(config, image, package, servers)
+        | env_touched_entries(config, servers, environ, gfx_arch)
+        | unlike_prewarmed(image / _JIT, servers, gfx_arch)
+    )
+    return ServerAiter(servers, image, package, config, stale)
+
+
+def jit_setup(
     spec: MeasurementSpec, points: list[Path], farm: Farm | None, gpu: GpuFacts | None, around: Surroundings
-) -> JitCacheSession | None:
-    """The session of this test, or ``None`` when no cache is configured or none of its kinds can be used.
+) -> JitSetup:
+    """What this test's servers compile with; its session is ``None`` when no cache is configured or the card's
+    architecture is not known (a note says so when a cache is configured).
 
     A test that patches aiter's ``csrc`` or ``hsa`` cannot run without the aiter kind: the image's prebuilt modules would
-    be what runs. It is refused (``preflight_mismatch``) when this runner cannot give the test its own JIT directory.
+    be what runs. It is refused (``preflight_mismatch``) when this runner cannot give the test its own JIT directory,
+    unless the test rebuilds every module itself (``AITER_REBUILD``).
     """
     needs_jit_dir = patches_aiter_sources(spec.environment.roots)
     root = around.environ.get(JIT_CACHE_ENV, "").strip()
     arch = card_arch(spec, gpu)
-    if not root or arch is None:
+    if needs_jit_dir and (not root or arch is None):
         why = f"{JIT_CACHE_ENV} is not set" if not root else "the GPU architecture is not known"
-        if needs_jit_dir:
-            raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
+        raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
+    configs = [load_point(path) for path in points]
+    servers = tuple(server_environments(configs, around.environ, spec.unset_envs, spec.process_env))
+    python = server_python(configs[0])
+    if not root or arch is None:
         if root:
             around.notes.append("jit cache: the GPU architecture is not known, so the compiled-code cache is not used")
-        return None
-    config = load_point(points[0])
-    sheet = _sheet_environment(spec, config)
-    inherited = {name: value for name, value in around.environ.items() if name not in spec.unset_envs}
-    environment = {**inherited, **sheet}
-    servers = (environment, *({**inherited, **_sheet_environment(spec, load_point(path))} for path in points[1:]))
+        return JitSetup(None, server_aiter(servers, farm, around, python, arch))
+    modules = _module_build(spec, around)
+    aiter = server_aiter(servers, farm, around, python, arch)
     machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
-    python = server_python(config)
-    inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
-    plans, disabled = _plans(inputs)
-    if needs_jit_dir:
-        _require_jit_dir(plans, disabled, environment)
-    if not plans and not disabled:
-        return None
-    return JitCacheSession(
-        DirJitStore(Path(root)), plans, private_root=around.private_root, staging=around.staging, disabled=disabled
+    test = _Test(spec, machine, servers, farm, python, around, aiter, modules)
+    plans, disabled = _plans(test, {*spec.process_env, *map(str, server_environment(configs[0]))})
+    if (
+        needs_jit_dir
+        and not any(plan.kind is AITER_JIT for plan in plans)
+        and not build_surface((), servers[0], {}).rebuild
+    ):
+        raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled[AITER_JIT.name]))
+    store = DirJitStore(Path(root))
+    return JitSetup(
+        JitCacheSession(store, plans, private_root=around.private_root, staging=around.staging, disabled=disabled),
+        aiter,
     )
 
 
@@ -212,65 +321,48 @@ def _fetch(builds: SheetBuilds, record: BuildRecord, directory: Path) -> None:
         raise ValueError(str(exc)) from None
 
 
-def _sheet_environment(spec: MeasurementSpec, config: Mapping) -> dict[str, str]:
-    """What the sheet sets in the server of the point whose YAML is ``config``."""
-    declared = {str(name): str(value) for name, value in server_environment(config).items()}
-    return {**spec.process_env, **declared}
-
-
-def _require_jit_dir(plans: list[KindPlan], disabled: Mapping[str, str], environment: Mapping[str, str]) -> None:
-    """Refuse unless the aiter kind has a plan, or the test rebuilds every module itself (``AITER_REBUILD``)."""
-    if any(plan.kind is AITER_JIT for plan in plans) or build_surface((), environment, {}).rebuild:
-        return
-    raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled.get(AITER_JIT.name, "it has no plan")))
-
-
-def _plans(inputs: _Inputs) -> tuple[list[KindPlan], dict[str, str]]:
+def _plans(test: _Test, sheet_sets: Collection[str]) -> tuple[list[KindPlan], dict[str, str]]:
+    """The plan of each kind the test uses, and why each of the others is not used. ``sheet_sets`` are the variables the
+    sheet sets in the first point's server: a kind whose directory it names itself keeps that directory."""
+    disabled = {
+        kind.name: f"the sheet sets {kind.env_var} itself"
+        for kind in (TRITON, AITER_JIT, AITER_CPP, FLYDSL)
+        if kind.env_var in sheet_sets
+    }
     plans: list[KindPlan] = []
-    disabled: dict[str, str] = {}
-    for kind in (TRITON, AITER_JIT, AITER_CPP, FLYDSL):
-        if kind.env_var in inputs.sheet_environment:
-            disabled[kind.name] = f"the sheet sets {kind.env_var} itself"
     if TRITON.name not in disabled:
-        key = triton_key(inputs.machine)
-        read_only, extended = _patched_read_only(
-            inputs, "Triton's cache", key, _patched_files(inputs.spec.environment.roots)
-        )
-        plans.append(KindPlan(TRITON, key, read_only=read_only, extended=extended))
+        uncovered = _patched_files(test.spec.environment.roots)
+        plans.append(_plan(test, TRITON, triton_key(test.machine), uncovered))
     if FLYDSL.name not in disabled:
-        flydsl = _flydsl_plan(inputs)
+        flydsl = _flydsl_plan(test)
         if isinstance(flydsl, str):
             disabled[FLYDSL.name] = flydsl
         else:
             plans.append(flydsl)
     aiter_kinds = [kind for kind in (AITER_JIT, AITER_CPP) if kind.name not in disabled]
     if aiter_kinds:
-        found = _aiter_plans(inputs, aiter_kinds)
+        found = _aiter_plans(test, aiter_kinds)
         if isinstance(found, str):
-            disabled.update({kind.name: found for kind in aiter_kinds})
+            disabled.update(dict.fromkeys((kind.name for kind in aiter_kinds), found))
         else:
             plans.extend(found)
     return plans, disabled
 
 
-def _directory_attachments(spec: MeasurementSpec) -> list[str]:
-    """The attachments that are directories: unlike a table, a directory can hold code the server runs."""
-    return [attachment.id for attachment in spec.attachments if attachment.kind == _DIRECTORY]
+def _plan(test: _Test, kind: CacheKind, key: str, uncovered: list[tuple[str, str, str]], **own: Any) -> KindPlan:
+    """The plan of ``kind`` under ``key``, with what only that kind has (``own``).
 
-
-def _patched_read_only(
-    inputs: _Inputs, whose: str, key: str, uncovered: list[tuple[str, str, str]]
-) -> tuple[str | None, str | None]:
-    """Why this test may use the cache of ``key`` (``whose`` names it) but not add to it, and the extended key it adds to
-    instead: patched code ``key`` does not cover (``uncovered``: a file of a framework, aiter, Triton or FlyDSL package)
-    runs in the server and can write files that other tests would then load, so what this test adds goes under a key of
-    its own patch tree (:func:`~hyperloom.measure.jit.key.extended_key`), which only a test carrying the same files reads.
-    A file the sheet deletes (blob ``""``) is part of the tree too: a test that deletes one ``key`` does not cover adds
-    under its tree's key, never under ``key``. A directory attachment can hold code too, and no key names it: a test that
-    carries one adds nothing."""
-    if _directory_attachments(inputs.spec):
-        return f"the test carries patched code that the key of {whose} does not cover", None
-    return None, extended_key(key, uncovered) if uncovered else None
+    Patched code ``key`` does not cover (``uncovered``: a file of a framework, aiter, Triton or FlyDSL package) runs in
+    the server and can write files that other tests would then load, so what the test adds goes under a key of its own
+    patch tree (:func:`~hyperloom.measure.jit.key.extended_key`), which only a test carrying the same files reads. A
+    file the sheet deletes (blob ``""``) is part of the tree too: a test that deletes one ``key`` does not cover adds
+    under its tree's key, never under ``key``. A directory attachment can hold code too (unlike a table), and no key
+    names it: a test that carries one reads the cache and adds nothing.
+    """
+    if any(attachment.kind == _DIRECTORY for attachment in test.spec.attachments):
+        reason = f"the test carries patched code that the key of {_CACHE_OF[kind.name]} does not cover"
+        return KindPlan(kind, key, read_only=reason, **own)
+    return KindPlan(kind, key, extended=extended_key(key, uncovered) if uncovered else None, **own)
 
 
 def _patched_files(roots: Iterable[EnvRoot]) -> list[tuple[str, str, str]]:
@@ -278,173 +370,57 @@ def _patched_files(roots: Iterable[EnvRoot]) -> list[tuple[str, str, str]]:
     return [(root.import_name, e.path, e.blob or "") for root in roots for e in root.entries]
 
 
-def _flydsl_plan(inputs: _Inputs) -> KindPlan | str:
+def _flydsl_plan(test: _Test) -> KindPlan | str:
     """FlyDSL's kind: keyed by the machine, the patches to what a launch is built from and the FlyDSL variables of every
-    server, and read only for a test that runs any patched code, as for Triton: a launch is stored as a pickle, which runs
-    code when it is loaded, so only a test whose server runs the image's own code may add one. The image's prebuilt
-    launches of aiter's kernels are linked into the test's directory, which the redirected cache would hide.
+    server. A launch is stored as a pickle, which runs code when it is loaded, so a test that runs any patched code adds
+    its launches under a key of its own, as for Triton. The image's prebuilt launches of aiter's kernels are linked into
+    the test's directory, which the redirected cache would hide.
 
     The reason the kind is not used when the image ships prebuilt launches none of which is in a layout the kind admits
     (a FlyDSL release whose layout this version does not know): redirecting the cache would hide them from the server, and
     nothing it compiled would be stored either, so aiter's own directory is left in place."""
-    prebuilt = _flydsl_prebuilt(inputs)
-    shipped = files_below(prebuilt) if prebuilt is not None else []
-    if shipped and not any(FLYDSL.admits(relative) for relative in shipped):
+    shipped = None if test.aiter is None else test.aiter.image.joinpath(*_FLYDSL_PREBUILT)
+    prebuilt = shipped if shipped is not None and shipped.is_dir() else None
+    launches = files_below(prebuilt) if prebuilt is not None else []
+    if launches and not any(FLYDSL.admits(relative) for relative in launches):
         return (
-            f"none of the {len(shipped)} files of aiter's prebuilt FlyDSL launches (jit/flydsl_cache) is in a layout "
+            f"none of the {len(launches)} files of aiter's prebuilt FlyDSL launches (jit/flydsl_cache) is in a layout "
             f"this runner knows (FlyDSL 0.4.x or 0.5.x), so {FLYDSL.env_var} is left to aiter's default"
         )
-    environment = inputs.spec.environment
+    roots = test.spec.environment.roots
     covered = [
         (root.import_name, e.path, e.op, e.blob or "", e.mode or "")
-        for root in environment.roots
+        for root in roots
         for e in root.entries
         if flydsl_covers(root.import_name, e.path)
     ]
-    key = flydsl_key(inputs.machine, tree_identity(covered, ()), inputs.servers or (inputs.environment,))
-    read_only, extended = _patched_read_only(inputs, "FlyDSL's cache", key, _patched_files(environment.roots))
-    return KindPlan(FLYDSL, key, prebuilt, read_only, extended=extended)
+    key = flydsl_key(test.machine, tree_identity(covered, ()), test.servers)
+    return _plan(test, FLYDSL, key, _patched_files(roots), prebuilt=prebuilt)
 
 
-def _flydsl_prebuilt(inputs: _Inputs) -> Path | None:
-    """The image's directory of FlyDSL launches aiter ships, ``None`` when aiter cannot be found or ships none."""
-    try:
-        base = locate_package(AITER_PACKAGE, inputs.python, inputs.around.private_root.parent)
-    except FarmError:
-        return None
-    found = base.joinpath(*_FLYDSL_PREBUILT)
-    return found if found.is_dir() else None
-
-
-def _aiter_plans(inputs: _Inputs, kinds: list[CacheKind]) -> list[KindPlan] | str:
+def _aiter_plans(test: _Test, kinds: list[CacheKind]) -> list[KindPlan] | str:
     """The plans of the aiter kinds, or the reason they cannot be used."""
-    try:
-        base = locate_package(AITER_PACKAGE, inputs.python, inputs.around.private_root.parent)
-    except FarmError:
+    aiter, farm = test.aiter, test.farm
+    if aiter is None:
         return "aiter cannot be imported by the server's interpreter"
-    farm = inputs.farm
-    effective = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else base
     meta_dirs = [farm.aiter_meta] if farm is not None and farm.meta_patched and farm.aiter_meta else []
-    names = scan_env_names([effective, base], meta_dirs)
+    names = scan_env_names([aiter.package, aiter.image], meta_dirs)
     if not names:
         return "no aiter build path was found in the package"
-    environment = _build_environment(inputs.environment, farm)
-    surface = build_surface({*names, _PYTHONPATH, _FRAMEWORK_PYTHON}, environment, _table_content(names, environment))
+    environment = _build_environment(test.servers[0], farm)
+    surface = build_surface(
+        {*names, _PYTHONPATH, FRAMEWORK_PYTHON_ENV}, environment, _table_content(names, environment)
+    )
     if surface.rebuild:
         return f"{REBUILD_VARIABLE} is set, so the test rebuilds what the cache would give"
-    tree = _tree(inputs, names)
-    key = aiter_key(inputs.machine, tree.identity, surface)
-    read_only, extended = _patched_read_only(inputs, "aiter's caches", key, tree.uncovered)
-    touched = _touched(inputs, base, effective)
+    identity, uncovered = _tree(test, names)
+    key = aiter_key(test.machine, identity, surface)
+    touched = _touched(test, aiter)
     if isinstance(touched, str):
         return touched
-    given = _given(inputs, environment, (base, effective), touched.names)
-    return [
-        KindPlan(kind, key, effective / _JIT, read_only, touched.names, given, extended)
-        if kind is AITER_JIT
-        else KindPlan(kind, key, None, read_only, extended=extended)
-        for kind in kinds
-    ]
-
-
-def _given(
-    inputs: _Inputs, environment: Mapping[str, str], packages: tuple[Path, Path], touched: frozenset[str]
-) -> GivenModules | None:
-    """The touched modules the sheet's CPU build made that this server may load: built for this GPU, under the variables
-    this server's build of them would read, from tables none of its variables change. Whatever is left out the server
-    builds. ``packages`` are the image's aiter package and the one the test runs."""
-    built = inputs.modules
-    if built is None:
-        return None
-    base, effective = packages
-    names = frozenset(PurePosixPath(o.path).name.removesuffix(_MODULE_SUFFIX) for o in built.record.outputs) & touched
-    try:
-        config = read_config(config_path(effective))
-    except (OSError, ValueError):
-        config = {}
-    meta = _meta_dir(inputs.farm, base)
-    read = build_surface(build_env_names(effective, meta, config, names), environment, {}).environment
-    problem = _build_differs(built.record, inputs.machine.gfx_arch, read, inputs.python)
-    if problem is not None:
-        inputs.around.notes.append(f"jit cache: the CPU build of aiter's modules is not used: {problem}")
-        return None
-    try:
-        tabled = stale_table_modules(config, effective, effective, inputs.servers) if config else names
-    except (OSError, ValueError):
-        tabled = names
-    if names & tabled:
-        inputs.around.notes.append(
-            f"jit cache: {', '.join(sorted(names & tabled))} not taken from their CPU build: the server's tuned tables differ"
-        )
-    names -= tabled
-    return GivenModules(names, built.lay) if names else None
-
-
-def _meta_dir(farm: Farm | None, base: Path) -> Path:
-    """The meta directory the test's aiter builds from: the farm's copy, else the image's."""
-    return farm.aiter_meta if farm is not None and farm.aiter_meta else image_aiter_meta(base)
-
-
-def interpreter_identity(python: str) -> str:
-    """The interpreter ``python`` names, as the file it runs: the same Python, torch and HIP build on both sides of a
-    CPU build of aiter's modules is the same file in the same image."""
-    return os.path.realpath(shutil.which(python) or python)
-
-
-def _build_differs(record: BuildRecord, gfx_arch: str, read: Mapping[str, str], python: str) -> str | None:
-    """How the CPU build's target, interpreter and variables differ from what this server's build would have, ``None``
-    when not. ``read`` is the server's value of each variable the build of the modules reads (``build_env_names``)."""
-    if record.inputs.gfx_arch != gfx_arch:
-        return f"it was built for {record.inputs.gfx_arch} and this GPU is {gfx_arch}"
-    built = {
-        name.removeprefix(COMPILE_ENV_PREFIX): value
-        for name, value in record.toolchain.items()
-        if name.startswith(COMPILE_ENV_PREFIX)
-    }
-    # The import path is the image's on both sides; what a patch could change on it is in the farm.
-    server = without_card_arch({k: v for k, v in read.items() if k != _PYTHONPATH}, gfx_arch)
-    server[_FRAMEWORK_PYTHON] = interpreter_identity(python)
-    differing = sorted(name for name in set(built) | set(server) if built.get(name) != server.get(name))
-    if differing:
-        return f"the server's {', '.join(differing)} differ from its build's"
-    return None
-
-
-def _touched(inputs: _Inputs, base: Path, effective: Path) -> Touched | str:
-    """The prebuilt modules the sheet's patch to aiter's sources, its tuned tables or its build variables make stale, or
-    why that cannot be told. A table reaches the server through a variable it sets or through a patched aiter package (its
-    ``configs``); a build variable is one a module's config entry reads, which the server sets to another value than the
-    runner has (``env_touched_entries``), or one the build of a module hyperloom's prewarm installed read, which the server
-    sets otherwise than that build had it (``unlike_prewarmed``)."""
-    roots = inputs.spec.environment.roots
-    patched = [entry.path for root in roots if root.import_name == AITER_META_WHEEL_DIR for entry in root.entries]
-    config_patched = any(
-        entry.path == f"jit/{CONFIG_FILE}"
-        for root in roots
-        if root.import_name == AITER_PACKAGE
-        for entry in root.entries
-    )
-    tables = effective != base or any(
-        name.startswith(AITER_VARIABLE_PREFIX) and value.strip()
-        for server in inputs.servers
-        for name, value in server.items()
-    )
-    try:
-        before, after = read_config(config_path(base)), read_config(config_path(effective))
-    except (OSError, ValueError) as exc:
-        if not patched and not config_patched and not tables:
-            return Touched()
-        return f"the module config of aiter cannot be read ({type(exc).__name__}), so which modules the patch or the tables touch is not known"
-    arch = inputs.machine.gfx_arch
-    variables = env_touched_entries(after, inputs.servers, inputs.around.environ, arch) | unlike_prewarmed(
-        base / _JIT, inputs.servers, arch
-    )
-    if not patched and not config_patched and not tables and not variables:
-        return Touched()
-    stale = stale_table_modules(after, base, effective, inputs.servers) if tables else frozenset()
-    prebuilt = prebuilt_names(base)
-    found = touched_modules(before, after, SourceTree(_meta_dir(inputs.farm, base)), patched, prebuilt)
-    return found | touched_entries(stale | variables, after, prebuilt)
+    given = _given(test, aiter, environment, touched.names)
+    modules = {"prebuilt": aiter.package / _JIT, "touched": touched.names, "given": given}
+    return [_plan(test, kind, key, uncovered, **(modules if kind is AITER_JIT else {})) for kind in kinds]
 
 
 def _build_environment(environment: Mapping[str, str], farm: Farm | None) -> dict[str, str]:
@@ -469,44 +445,121 @@ def _table_content(names: Iterable[str], environment: Mapping[str, str]) -> dict
     return content
 
 
-@dataclass(frozen=True)
-class _Tree:
-    """The identity of the aiter source tree a test builds from, and the patched files of other packages that it does not
-    cover (they cannot change the build, but the code in them runs in the server and can write into the cache)."""
+def _tree(test: _Test, names: frozenset[str]) -> tuple[str, list[tuple[str, str, str]]]:
+    """The identity of the aiter source tree the test builds from, and the patched files of other packages that it does
+    not cover, deleted files among them (blob ``""``), each as (package, path, blob).
 
-    identity: str
-    uncovered: list[tuple[str, str, str]]
-
-
-def _tree(inputs: _Inputs, names: frozenset[str]) -> _Tree:
-    environment = inputs.spec.environment
-    aiter_roots = [root for root in environment.roots if root.import_name == AITER_PACKAGE]
-    meta_roots = [root for root in environment.roots if root.import_name == AITER_META_WHEEL_DIR]
-    overlay = [(e.path, e.op, e.blob or "", e.mode or "") for root in aiter_roots for e in root.entries]
-    overlay += [(root.id, e.path, e.op, e.blob or "", e.mode or "") for root in meta_roots for e in root.entries]
-    others = [root for root in environment.roots if root.import_name not in (AITER_PACKAGE, AITER_META_WHEEL_DIR)]
-    touching, uncovered = _framework_patches(others, names, inputs.around.read_blob)
-    return _Tree(tree_identity(overlay, touching), uncovered)
-
-
-def _framework_patches(
-    roots: Iterable[EnvRoot], names: frozenset[str], read_blob: Callable[[str], bytes]
-) -> tuple[list[tuple[str, ...]], list[tuple[str, str, str]]]:
-    """The patched files of other packages that can change what aiter builds from inside the server, which join the key,
-    and the rest, which do not, deleted files among them (blob ``""``); each as (package, path, blob)."""
+    The identity holds every entry the sheet lays over the aiter package and its meta directory, and the patched files
+    of other packages that can change what aiter builds from inside the server
+    (:func:`~hyperloom.measure.jit.key.touches_build_surface`). The rest cannot change the build, but the code in them
+    runs in the server and can write into the cache.
+    """
+    overlay: list[tuple[str, ...]] = []
     touching: list[tuple[str, ...]] = []
-    other: list[tuple[str, str, str]] = []
-    for root in roots:
+    uncovered: list[tuple[str, str, str]] = []
+    for root in test.spec.environment.roots:
         for entry in root.entries:
-            if entry.op != "upsert" or entry.blob is None:
-                other.append((root.import_name, entry.path, entry.blob or ""))
-                continue
-            text = read_blob(entry.blob).decode(_UTF8, errors="replace")
-            if touches_build_surface(text, names):
+            laid = (entry.path, entry.op, entry.blob or "", entry.mode or "")
+            if root.import_name == AITER_PACKAGE:
+                overlay.append(laid)
+            elif root.import_name == AITER_META_WHEEL_DIR:
+                overlay.append((root.id, *laid))
+            elif entry.op == "upsert" and entry.blob is not None and _touches_build(test, entry.blob, names):
                 touching.append((root.import_name, entry.path, entry.blob))
             else:
-                other.append((root.import_name, entry.path, entry.blob))
-    return touching, other
+                uncovered.append((root.import_name, entry.path, entry.blob or ""))
+    return tree_identity(overlay, touching), uncovered
+
+
+def _touches_build(test: _Test, blob: str, names: frozenset[str]) -> bool:
+    return touches_build_surface(test.around.read_blob(blob).decode("utf-8", errors="replace"), names)
+
+
+def _touched(test: _Test, aiter: ServerAiter) -> Touched | str:
+    """The prebuilt modules the sheet's patch to aiter's sources or module config makes stale, with the ones the
+    servers' tuned tables or build variables do (``aiter.stale``), or why that cannot be told. A table reaches the
+    server through a variable it sets or through a rebuilt aiter package (its ``configs``); such a package is also how
+    a patched module config reaches it."""
+    patched = [
+        entry.path
+        for root in test.spec.environment.roots
+        if root.import_name == AITER_META_WHEEL_DIR
+        for entry in root.entries
+    ]
+    try:
+        before = read_config(config_path(aiter.image))
+        after = before if aiter.package == aiter.image else read_config(config_path(aiter.package))
+    except (OSError, ValueError) as exc:
+        tables = aiter.package != aiter.image or any(
+            name.startswith(AITER_VARIABLE_PREFIX) and value.strip()
+            for server in test.servers
+            for name, value in server.items()
+        )
+        if not patched and not tables:
+            return Touched()
+        return f"the module config of aiter cannot be read ({type(exc).__name__}), so which modules the patch or the tables touch is not known"
+    prebuilt = prebuilt_names(aiter.image)
+    found = touched_modules(before, after, SourceTree(_meta_dir(test.farm, aiter.image)), patched, prebuilt)
+    return found | touched_entries(aiter.stale, after, prebuilt)
+
+
+def _meta_dir(farm: Farm | None, image: Path) -> Path:
+    """The meta directory the test's aiter builds from: the farm's copy, else the image's."""
+    return farm.aiter_meta if farm is not None and farm.aiter_meta else image_aiter_meta(image)
+
+
+def _given(
+    test: _Test, aiter: ServerAiter, environment: Mapping[str, str], touched: frozenset[str]
+) -> GivenModules | None:
+    """The touched modules the sheet's CPU build made that this server may load: built for this GPU, under the variables
+    this server's build of them would read, from tables none of its variables change. Whatever is left out the server
+    builds."""
+    built = test.modules
+    if built is None:
+        return None
+    names = frozenset(PurePosixPath(o.path).name.removesuffix(_MODULE_SUFFIX) for o in built.record.outputs) & touched
+    config = aiter.config or {}
+    variables = build_env_names(aiter.package, _meta_dir(test.farm, aiter.image), config, names)
+    read = build_surface(variables, environment, {}).environment
+    problem = _build_differs(built.record, test.machine.gfx_arch, read, test.python)
+    if problem is not None:
+        test.around.notes.append(f"jit cache: the CPU build of aiter's modules is not used: {problem}")
+        return None
+    try:
+        tabled = stale_table_modules(config, aiter.package, aiter.package, test.servers) if config else names
+    except (OSError, ValueError):
+        tabled = names
+    if names & tabled:
+        test.around.notes.append(
+            f"jit cache: {', '.join(sorted(names & tabled))} not taken from their CPU build: the server's tuned tables differ"
+        )
+    names -= tabled
+    return GivenModules(names, built.lay) if names else None
+
+
+def interpreter_identity(python: str) -> str:
+    """The interpreter ``python`` names, as the file it runs: the same Python, torch and HIP build on both sides of a
+    CPU build of aiter's modules is the same file in the same image."""
+    return os.path.realpath(shutil.which(python) or python)
+
+
+def _build_differs(record: BuildRecord, gfx_arch: str, read: Mapping[str, str], python: str) -> str | None:
+    """How the CPU build's target, interpreter and variables differ from what this server's build would have, ``None``
+    when not. ``read`` is the server's value of each variable the build of the modules reads (``build_env_names``)."""
+    if record.inputs.gfx_arch != gfx_arch:
+        return f"it was built for {record.inputs.gfx_arch} and this GPU is {gfx_arch}"
+    built = {
+        name.removeprefix(COMPILE_ENV_PREFIX): value
+        for name, value in record.toolchain.items()
+        if name.startswith(COMPILE_ENV_PREFIX)
+    }
+    # The import path is the image's on both sides; what a patch could change on it is in the farm.
+    server = without_card_arch({k: v for k, v in read.items() if k != _PYTHONPATH}, gfx_arch)
+    server[FRAMEWORK_PYTHON_ENV] = interpreter_identity(python)
+    differing = sorted(name for name in set(built) | set(server) if built.get(name) != server.get(name))
+    if differing:
+        return f"the server's {', '.join(differing)} differ from its build's"
+    return None
 
 
 def server_builds(files: Path) -> BuildLog:

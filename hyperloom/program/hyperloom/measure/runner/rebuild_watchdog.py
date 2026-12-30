@@ -22,7 +22,7 @@ The flag is added after the surface and the cache key were taken: how long the w
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +30,8 @@ import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.frameworks.framework_registry import FRAMEWORKS
-from hyperloom.measure.farm import Farm, FarmError, locate_package, server_python
-from hyperloom.measure.jit.key import AITER_PACKAGE
+from hyperloom.measure.farm import load_point
 from inference_suite.server_log import module_build_limit_sec
-from hyperloom.measure.runner.own_jit import point_configs, server_environments, stale_entries
-from hyperloom.measure.socket import TestCall
 
 __all__ = ["WATCHDOG_MARGIN_SEC", "raise_rebuild_watchdog", "rebuild_watchdog_sec"]
 
@@ -52,30 +49,17 @@ def rebuild_watchdog_sec(modules: Collection[str]) -> int:
     return sum(module_build_limit_sec(name) for name in modules) + WATCHDOG_MARGIN_SEC
 
 
-def raise_rebuild_watchdog(
-    call: TestCall,
-    farm: Farm | None,
-    environ: Mapping[str, str],
-    built: Collection[str] = (),
-    gfx_arch: str | None = None,
-) -> str | None:
-    """Give every sglang point of ``call`` a ``--watchdog-timeout`` that covers rebuilding the modules its tuned tables or
-    build variables make stale, and ``built`` (the modules the test's patch touches that its server builds, the
-    compiled-code cache's), keeping a longer one its launch sets, rewriting the point files in place. A note of what was
-    raised, else ``None``.
-
-    ``environ`` is what the servers inherit, before the sheet's overrides; ``gfx_arch`` the card's architecture, when known.
+def raise_rebuild_watchdog(points: Iterable[Path], modules: Collection[str]) -> str | None:
+    """Give every sglang point of ``points`` a ``--watchdog-timeout`` that covers rebuilding ``modules``, the aiter
+    modules the test's servers build at their first call (:attr:`~hyperloom.measure.runner.jit.JitSetup.rebuilt`),
+    keeping a longer one its launch sets, rewriting the point files in place. A note of what was raised, else ``None``.
     """
-    configs = point_configs(call)
-    if not configs:
-        return None
-    stale = _stale_modules(call, configs, environ, farm, gfx_arch)
-    modules = stale | set(built)
     if not modules:
         return None
     seconds = rebuild_watchdog_sec(modules)
     raised = 0
-    for point, config in zip(call.points, configs):
+    for point in points:
+        config = load_point(Path(point))
         if _with_watchdog(config, seconds):
             Path(point).write_text(yaml.safe_dump(config, sort_keys=False), encoding=_UTF8)
             raised += 1
@@ -86,21 +70,6 @@ def raise_rebuild_watchdog(
         f"{len(modules)} aiter module(s) stale ({', '.join(sorted(modules))}), which the server rebuilds at its first "
         "prefill"
     )
-
-
-def _stale_modules(
-    call: TestCall, configs: list[dict], environ: Mapping[str, str], farm: Farm | None, gfx_arch: str | None
-) -> frozenset[str]:
-    """The module config entries the servers' tuned tables, or the build variables they set otherwise than ``environ``
-    (or than the prewarm built a module of the image under), make stale, as the aiter they import resolves them (the
-    farm's, when it rebuilds aiter); none when the image has no aiter or its module config cannot be read."""
-    servers = server_environments(call, configs, environ)
-    try:
-        image = locate_package(AITER_PACKAGE, server_python(configs[0]), Path(call.cwd))
-    except FarmError:
-        return frozenset()
-    package = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else image
-    return stale_entries(package, image, servers, environ, gfx_arch)[1]
 
 
 def _with_watchdog(config: dict[str, Any], seconds: int) -> bool:

@@ -34,7 +34,7 @@ import hashlib
 import os
 import shutil
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -132,23 +132,18 @@ class Snapshot:
     def parse(cls, raw: bytes) -> "Snapshot":
         """Read a snapshot strictly: unknown keys, an unknown kind, a path its kind does not admit are all refusals."""
         try:
-            return cls._parse(raw)
+            r = Reader(parse_json_object(raw, what="snapshot"), "snapshot")
+            if r.text("schema") != SNAPSHOT_SCHEMA:
+                raise DocumentError(f"snapshot.schema: expected {SNAPSHOT_SCHEMA}")
+            kind = kind_named(r.text("kind") or "")
+            key = r.text("key", pattern=SHA256_RE) or ""
+            parent = r.text("parent", pattern=SHA256_RE, optional=True)
+            snapshot = cls(kind.name, key, parent, _parse_files(r.raw("files"), kind))
+            r.done()
+            if snapshot.total_bytes > MAX_SNAPSHOT_BYTES:
+                raise DocumentError("snapshot.files: more bytes than a snapshot may hold")
         except (DocumentError, KeyError) as exc:
             raise SnapshotInvalid(f"the snapshot is not valid: {exc}") from None
-
-    @classmethod
-    def _parse(cls, raw: bytes) -> "Snapshot":
-        r = Reader(parse_json_object(raw, what="snapshot"), "snapshot")
-        if r.text("schema") != SNAPSHOT_SCHEMA:
-            raise DocumentError(f"snapshot.schema: expected {SNAPSHOT_SCHEMA}")
-        kind = kind_named(r.text("kind") or "")
-        key = r.text("key", pattern=SHA256_RE) or ""
-        parent = r.text("parent", pattern=SHA256_RE, optional=True)
-        files = _parse_files(r.raw("files"), kind)
-        r.done()
-        snapshot = cls(kind.name, key, parent, files)
-        if snapshot.total_bytes > MAX_SNAPSHOT_BYTES:
-            raise DocumentError("snapshot.files: more bytes than a snapshot may hold")
         return snapshot
 
 
@@ -172,36 +167,43 @@ class Fetched:
     stored snapshot was dropped."""
 
     snapshot: Snapshot | None
-    files: int = 0
     bytes: int = 0
     problems: tuple[str, ...] = ()
+
+    @property
+    def files(self) -> int:
+        return 0 if self.snapshot is None else len(self.snapshot.files)
+
+
+@contextlib.contextmanager
+def _opened(directory: Path, problem: str) -> Iterator[int]:
+    """A descriptor of ``directory`` for the block; one that is not there, or is no plain directory, is a
+    :class:`SnapshotInvalid` that starts with ``problem``."""
+    try:
+        root_fd = fsafe.open_root(directory)
+    except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
+        raise SnapshotInvalid(f"{problem}: {exc}") from None
+    try:
+        yield root_fd
+    finally:
+        os.close(root_fd)
 
 
 def read_staged_snapshot(staging: Path) -> tuple[Snapshot, str]:
     """The snapshot a test staged in ``staging/manifest.json`` and the hash of its bytes; the file is read symlink-proof."""
-    try:
-        root_fd = fsafe.open_root(staging)
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-        raise SnapshotInvalid(f"the staged contribution cannot be read: {exc}") from None
-    try:
+    with _opened(staging, "the staged contribution cannot be read") as root_fd:
         raw = read_bounded(root_fd, MANIFEST_NAME)
-    finally:
-        os.close(root_fd)
     return Snapshot.parse(raw), hashlib.sha256(raw).hexdigest()
 
 
 def read_bounded(root_fd: int, rel: str) -> bytes:
+    """The bytes of the regular file ``rel`` below ``root_fd``, which may be no larger than a snapshot list."""
     try:
         fd = fsafe.open_beneath(root_fd, rel)
     except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
         raise SnapshotInvalid(f"{rel} cannot be read: {exc}") from None
     try:
-        raw = os.read(fd, MAX_MANIFEST_BYTES + 1)
-        while len(raw) <= MAX_MANIFEST_BYTES:
-            more = os.read(fd, MAX_MANIFEST_BYTES + 1 - len(raw))
-            if not more:
-                break
-            raw += more
+        raw = b"".join(fsafe.stream(fd, MAX_MANIFEST_BYTES))
     finally:
         os.close(fd)
     if len(raw) > MAX_MANIFEST_BYTES:
@@ -232,8 +234,8 @@ class DirJitStore:
             except SnapshotInvalid as exc:
                 problems.append(f"{kind.name} snapshot {snapshot.sha256()[:12]}: {exc}")
                 continue
-            return Fetched(snapshot, len(snapshot.files), size, tuple(problems))
-        return Fetched(None, 0, 0, tuple(problems))
+            return Fetched(snapshot, size, tuple(problems))
+        return Fetched(None, problems=tuple(problems))
 
     def _generations(self, kind: CacheKind, key: str) -> tuple[list[Snapshot], list[str]]:
         directory = self._root / SNAPSHOTS_DIR / kind.name / key
@@ -261,14 +263,8 @@ class DirJitStore:
         stem = path.name.removesuffix(".json")
         if path.name == stem or not SHA256_RE.fullmatch(stem):
             raise SnapshotInvalid("the name is not a snapshot hash")
-        try:
-            root_fd = fsafe.open_root(path.parent)
-        except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-            raise SnapshotInvalid(f"cannot be read: {exc}") from None
-        try:
+        with _opened(path.parent, "cannot be read") as root_fd:
             raw = read_bounded(root_fd, path.name)
-        finally:
-            os.close(root_fd)
         if hashlib.sha256(raw).hexdigest() != stem:
             raise SnapshotInvalid("the list does not hash to its name")
         snapshot = Snapshot.parse(raw)
@@ -279,29 +275,27 @@ class DirJitStore:
         return snapshot
 
     def _copy_snapshot(self, snapshot: Snapshot, dest: Path) -> int:
-        """Copy every file; on a failure the files this call made are removed again, so no half snapshot is left."""
-        try:
-            root_fd = fsafe.open_root(self._root)
-        except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-            raise SnapshotInvalid(f"the store cannot be read: {exc}") from None
+        """Copy every file, then write ``dest`` into each copy that names the directory it was written in (every file
+        was verified against its hash before, so what is rewritten is the stored bytes and nothing else). On a failure
+        the files this call made are removed again, so no half snapshot is left."""
+        kind = kind_named(snapshot.kind)
         made: list[Path] = []
-        total = 0
-        try:
-            for relative, stored in snapshot.files.items():
-                target = dest / relative
-                if not target.parent.exists():
-                    os.makedirs(target.parent, mode=0o700, exist_ok=True)
-                copy_blob(root_fd, stored, target)
-                made.append(target)
-                total += stored.size
-            _localise(snapshot, Path(dest))
-        except BaseException:
-            for path in made:
-                path.unlink(missing_ok=True)
-            raise
-        finally:
-            os.close(root_fd)
-        return total
+        with _opened(self._root, "the store cannot be read") as root_fd:
+            try:
+                for relative, stored in snapshot.files.items():
+                    target = dest / relative
+                    if not target.parent.exists():
+                        os.makedirs(target.parent, mode=0o700, exist_ok=True)
+                    copy_blob(root_fd, stored, target)
+                    made.append(target)
+                for relative in snapshot.files:
+                    if kind.locates(relative):
+                        _localise(relative, dest, kind)
+            except BaseException:
+                for path in made:
+                    path.unlink(missing_ok=True)
+                raise
+        return snapshot.total_bytes
 
     def listing(self, kind: CacheKind, key: str, sha256: str) -> Mapping[str, StoredFile] | None:
         """The files of the stored snapshot ``sha256`` (a contribution's parent), or ``None`` when it is not stored or does
@@ -356,11 +350,11 @@ class DirJitStore:
         copy is replaced by the staged bytes, which are checked against the same hash before they are stored."""
         if not final.is_file():
             return False
-        if final.stat().st_size != stored.size and not staged:
+        if staged:
+            return file_sha256(final) == stored.sha256
+        if final.stat().st_size != stored.size:
             raise SnapshotInvalid(f"{relative}: the stored blob is not {stored.size} bytes")
-        if not staged:
-            return True
-        return file_sha256(final) == stored.sha256
+        return True
 
     def _store_snapshot(self, snapshot: Snapshot, name: str) -> None:
         directory = self._root / SNAPSHOTS_DIR / snapshot.kind / snapshot.key
@@ -382,32 +376,20 @@ class DirJitStore:
 
 
 def file_sha256(path: Path) -> str | None:
+    """The hash of the regular file at ``path``, read symlink-proof; ``None`` when it is not one."""
     try:
-        root_fd = fsafe.open_root(path.parent)
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry):
+        with _opened(path.parent, "") as root_fd:
+            fd = fsafe.open_beneath(root_fd, path.name)
+    except (SnapshotInvalid, fsafe.MissingEntry, fsafe.UnsafeEntry):
         return None
-    try:
-        fd = fsafe.open_beneath(root_fd, path.name)
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry):
-        return None
-    finally:
-        os.close(root_fd)
     try:
         return fsafe.sha256_and_size(fd)[0]
     finally:
         os.close(fd)
 
 
-def _localise(snapshot: Snapshot, dest: Path) -> None:
-    """Write the directory ``dest`` into each copied file that names the directory it was written in. Every file was
-    verified against its hash before this runs, so what is rewritten is the stored bytes and nothing else."""
-    kind = kind_named(snapshot.kind)
-    for relative in snapshot.files:
-        if kind.locates(relative):
-            _rewrite(relative, dest, kind)
-
-
-def _rewrite(relative: str, dest: Path, kind: CacheKind) -> None:
+def _localise(relative: str, dest: Path, kind: CacheKind) -> None:
+    """Write the directory ``dest`` into the copied file ``relative``, which names the directory it was written in."""
     descriptor = os.open(dest / relative, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     with os.fdopen(descriptor, "r+b") as handle:
         raw = handle.read(MAX_LOCATED_BYTES + 1)

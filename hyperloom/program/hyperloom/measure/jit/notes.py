@@ -15,12 +15,20 @@ Everything is clipped, and what does not fit in the budget is counted, never sil
 
 from __future__ import annotations
 
-__all__ = ["LISTED", "SessionNotes"]
+from collections.abc import Sequence
 
-#: How many file names a tally names; the rest are counted.
+__all__ = ["LISTED", "SessionNotes", "listed"]
+
+#: How many names a note names; the rest are counted.
 LISTED = 3
 _BUDGET = 1200
 _LONGEST = 300
+
+
+def listed(names: Sequence[str]) -> str:
+    """The first few of ``names``, and how many more there are."""
+    more = len(names) - LISTED
+    return ", ".join(names[:LISTED]) + (f", and {more} more" if more > 0 else "")
 
 
 class SessionNotes:
@@ -47,10 +55,8 @@ class SessionNotes:
 
 
 def _tally_line(kind: str, what: str, names: list[str]) -> str:
-    unlisted = len(names) - LISTED
-    listed = ", ".join(names[:LISTED]) + (f", and {unlisted} more" if unlisted > 0 else "")
     noun = "file" if len(names) == 1 else "files"
-    return _clip(f"jit cache: {kind}: {len(names)} {noun} {what} ({listed})")
+    return _clip(f"jit cache: {kind}: {len(names)} {noun} {what} ({listed(names)})")
 
 
 def _clip(text: str) -> str:

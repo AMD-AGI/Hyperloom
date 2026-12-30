@@ -18,7 +18,6 @@ import json
 
 import pytest
 
-from hyperloom.measure.runner import rebuild_watchdog
 from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtures
     CORE,
     Rig,
@@ -93,13 +92,10 @@ def test_a_variable_no_entry_and_no_code_names_changes_nothing(image) -> None:
 @pytest.mark.parametrize(
     ("value", "touched"), [("native", False), (GFX, False), ("gfx942", True), (f"gfx942;{GFX}", True)]
 )
-def test_gpu_archs_naming_the_card_makes_no_module_stale_and_any_other_value_does(
-    image, monkeypatch, value, touched
-) -> None:
+def test_gpu_archs_naming_the_card_makes_no_module_stale_and_any_other_value_does(image, value, touched) -> None:
     """The CPU build's check (``_build_differs``) takes ``native`` and the card's architecture for the unset variable, so
     the check of the modules the variable touches does too: ``module_opus`` reads it, the image's was built for the card.
-    The watchdog finds the stale modules by itself too, from the same aiter."""
-    monkeypatch.setattr(rebuild_watchdog, "locate_package", image._locate)
+    The watchdog waits for the same stale modules."""
     _, status, _ = image.run("arch", _arm(image, envs={"GPU_ARCHS": value}))
 
     message = status["message"]

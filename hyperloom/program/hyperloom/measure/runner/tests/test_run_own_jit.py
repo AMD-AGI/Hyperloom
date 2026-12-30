@@ -11,7 +11,6 @@ farm and no session, so without this its build would be written into the image's
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import os
@@ -26,8 +25,9 @@ from hyperloom.rounds.tests.test_aiter_serving_once import GFX as SERVING_GFX
 from hyperloom.rounds.tests.test_aiter_serving_once import MODULE as SERVING_MODULE
 from hyperloom.rounds.tests.test_aiter_serving_once import VARIABLE as SERVING_VARIABLE
 from hyperloom.measure import local
-from hyperloom.measure.farm import Farm
+from hyperloom.measure.farm import Farm, load_point
 from hyperloom.measure.runner import run as run_module
+from hyperloom.measure.runner.jit import JitSetup, Surroundings, server_aiter, server_environments
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.own_jit import OWN_AITER_JIT_DIR, own_aiter_jit
 from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtures
@@ -47,7 +47,6 @@ from hyperloom.measure.runner.tests.test_run_jit_tables import (  # noqa: F401 -
     image,
 )
 from hyperloom.measure.runner.tests.test_run_jit_variables import ARCH_FLAG, FLAG, GFX, VARIABLE
-from hyperloom.measure.socket import TestCall
 from hyperloom.rounds.aiter_serving_once import ServingPreflight
 
 BUILT = b"\x7fELF built by the test"
@@ -145,25 +144,26 @@ def test_a_test_the_cache_gives_a_jit_directory_gets_no_second_one(image, monkey
 
 
 def test_a_jit_directory_a_points_server_environment_names_is_left_as_it_is(image, tmp_path) -> None:
-    point = tmp_path / "point.yaml"
-    point.write_text(yaml.safe_dump({"benchmark": {"envs": {"AITER_JIT_DIR": "/elsewhere"}}}), encoding="utf-8")
-    call = TestCall(points=(point,), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
+    named = _point(tmp_path, "point.yaml", {"AITER_JIT_DIR": "/elsewhere"})
+    plain = _point(tmp_path, "plain.yaml", {"TP": 1})
 
-    assert own_aiter_jit(call, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {}
-    plain = dataclasses.replace(call, points=(_plain_point(tmp_path),))
-    assert own_aiter_jit(plain, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {
-        "AITER_JIT_DIR": str(tmp_path / OWN_AITER_JIT_DIR)
-    }
-    assert own_aiter_jit(plain, None, {"AITER_JIT_DIR": "/inherited"}, tmp_path / "other") == {}
+    def own(point: Path, farm: Farm | None, environ: dict[str, str], directory: Path) -> dict[str, str]:
+        around = Surroundings(environ, tmp_path / "jit", tmp_path / "staging", lambda blob: b"", [])
+        servers = tuple(server_environments([load_point(point)], environ, (), {}))
+        return own_aiter_jit(JitSetup(None, server_aiter(servers, farm, around, "python3", None)), directory)
+
+    assert own(named, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {}
+    assert own(plain, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {"AITER_JIT_DIR": str(tmp_path / OWN_AITER_JIT_DIR)}
+    assert own(plain, None, {"AITER_JIT_DIR": "/inherited"}, tmp_path / "other") == {}
     rebuilt = Farm(tmp_path / "farm" / "site", ("aiter",))
-    assert own_aiter_jit(plain, rebuilt, {}, tmp_path / "farm_test") == {}, "the farm's jit is the test's own"
+    assert own(plain, rebuilt, {}, tmp_path / "farm_test") == {}, "the farm's jit is the test's own"
     other = Farm(tmp_path / "farm" / "site", ("sglang",))
-    assert own_aiter_jit(plain, other, {}, tmp_path / "sglang_test") != {}, "the server imports the image's aiter"
+    assert own(plain, other, {}, tmp_path / "sglang_test") != {}, "the server imports the image's aiter"
 
 
-def _plain_point(tmp_path: Path) -> Path:
-    point = tmp_path / "plain.yaml"
-    point.write_text(yaml.safe_dump({"benchmark": {"envs": {"TP": 1}}}), encoding="utf-8")
+def _point(tmp_path: Path, name: str, envs: dict) -> Path:
+    point = tmp_path / name
+    point.write_text(yaml.safe_dump({"benchmark": {"envs": envs}}), encoding="utf-8")
     return point
 
 

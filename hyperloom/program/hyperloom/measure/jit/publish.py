@@ -21,7 +21,7 @@ import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from hyperloom.measure.jit_kinds import kind_named
+from hyperloom.measure.jit_kinds import HIT, kind_named
 from hyperloom.measure.jit.store import (
     BLOBS_DIR,
     MANIFEST_NAME,
@@ -40,8 +40,6 @@ log = logging.getLogger(__name__)
 
 #: Where the runner stages its contributions, below the sandbox's output directory.
 STAGING_PATH = "/out/jit-cache"
-#: The state a signed result states for a kind its test found in the cache.
-_HIT = "hit"
 
 
 class PublishTally:
@@ -71,7 +69,7 @@ class PublishTally:
         if not published:
             return
         results = archived()
-        if not results or any(kind.state == _HIT for facts in results for kind in facts.kinds):
+        if not results or any(kind.state == HIT for facts in results for kind in facts.kinds):
             return
         log.warning(
             "jit cache: this process published %d contribution(s) to %s and none of the session's %d archived test "
@@ -109,12 +107,14 @@ def _publish_kind(
     staged = Path(tempfile.mkdtemp(prefix=f"{kind}-", dir=scratch))
     source = f"{STAGING_PATH}/{kind}"
     (staged / BLOBS_DIR).mkdir()
-    _sized(handle, source, MANIFEST_NAME, None)
+    _require_file(_listing(handle, source).get(MANIFEST_NAME), MANIFEST_NAME, None)
     raw = handle.read_file(f"{source}/{MANIFEST_NAME}")
     if len(raw) > MAX_MANIFEST_BYTES:
         raise JitStoreError("the staged list is larger than a snapshot list may be")
     (staged / MANIFEST_NAME).write_bytes(raw)
-    snapshot = _verified_snapshot(staged, signed.sha256)
+    snapshot, actual = read_staged_snapshot(staged)
+    if actual != signed.sha256:
+        raise JitStoreError("the staged list is not the one the result signed")
     staged_by_runner = _staged_by_runner(store, snapshot, facts.key or snapshot.key)
     wanted = {
         entry.sha256: entry.size
@@ -124,7 +124,7 @@ def _publish_kind(
     if wanted:
         blobs = _listing(handle, f"{source}/{BLOBS_DIR}")
         for sha256, size in sorted(wanted.items()):
-            _sized_entry(blobs.get(sha256), sha256, size)
+            _require_file(blobs.get(sha256), sha256, size)
             if handle.copy_out(f"{source}/{BLOBS_DIR}/{sha256}", staged / BLOBS_DIR / sha256) != size:
                 raise JitStoreError(f"the staged blob {sha256[:12]} did not come over as {size} bytes")
     store.publish(staged, signed.sha256)
@@ -134,13 +134,9 @@ def _listing(handle: Sandbox, directory: str) -> dict[str, DirEntry]:
     return {entry.name: entry for entry in handle.list_entries(directory)}
 
 
-def _sized(handle: Sandbox, directory: str, name: str, size: int | None) -> None:
-    """Refuse ``name`` below ``directory`` unless the sandbox lists it as a regular file (of ``size`` bytes, when given;
-    else within the bound of a snapshot list)."""
-    _sized_entry(_listing(handle, directory).get(name), name, size)
-
-
-def _sized_entry(entry: DirEntry | None, shown: str, size: int | None) -> None:
+def _require_file(entry: DirEntry | None, shown: str, size: int | None) -> None:
+    """Refuse what the sandbox lists as ``entry`` unless it is a regular file (of ``size`` bytes, when given; else
+    within the bound of a snapshot list)."""
     if entry is None or entry.kind != "file":
         raise JitStoreError(f"the staged {shown[:12]} is not a regular file")
     wrong = entry.size > MAX_MANIFEST_BYTES if size is None else entry.size != size
@@ -160,10 +156,3 @@ def _staged_by_runner(store: DirJitStore, snapshot: Snapshot, found: str) -> fro
     if parent is None:
         return frozenset()
     return frozenset(relative for relative, entry in snapshot.files.items() if parent.get(relative) != entry)
-
-
-def _verified_snapshot(staged: Path, signed_sha256: str) -> Snapshot:
-    snapshot, actual = read_staged_snapshot(staged)
-    if actual != signed_sha256:
-        raise JitStoreError("the staged list is not the one the result signed")
-    return snapshot
