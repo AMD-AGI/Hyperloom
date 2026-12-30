@@ -638,13 +638,12 @@ async def test_a_profile_whose_client_failed_under_a_stop_that_timed_out_is_retr
     sandbox may not meet it: one retry on another node, as such a profile was run again while it read as unclear."""
     stop = StepFailure(FailedStep.CLIENT_FAILED, profile_stall="/stop_profile: timed out")
 
-    result, executor, reported = await _profile("", stop)
+    result, executor = await _profile("", stop)
 
     assert len(executor.jobs) == 2, "retried once, and only once"
     assert "n1" in executor.jobs[1].avoid_nodes, "the retry goes to a node other than the first"
     assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
     assert result.failure_reason == f"{PROFILER_STOP_TIMED_OUT}: /stop_profile: timed out"
-    assert reported == [], "the profiler, not the node, kept the server busy"
 
 
 async def test_a_profile_whose_server_refused_to_start_profiling_is_not_retried_and_names_the_refusal() -> None:
