@@ -167,8 +167,8 @@ it.
   AgentX included, now runs its server under ruppell, which names the module of a kernel of a graph replay
   too. Where ruppell cannot be used, the profile is taken with the PyTorch profiler as before, and the result's
   warnings say why; `HYPERLOOM_PROFILER=pytorch` asks for that profiler. The default profile of an AgentX replay is a
-  sample over a longer window, and its digest gives no timeline and no coverage. Under the PyTorch profiler a replayed
-  kernel no longer gets the module of an eager kernel of its name. See
+  sample over a longer window, and its digest gives no timeline and its coverage phase by phase. Under the
+  PyTorch profiler a replayed kernel no longer gets the module of an eager kernel of its name. See
   [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
 
 - **FINAL measures the root again beside its candidates, and the gain it reports is over the higher of that value and

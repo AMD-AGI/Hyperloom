@@ -142,6 +142,7 @@ class Phase:
     batch_sizes: Mapping[int, int]
     kernel_ms: float
     rows: tuple[OpRow, ...]
+    coverage: Coverage | None = None  # in a trace that holds a sample of the steps
 
     @property
     def step_gpu_ms(self) -> float:
@@ -245,6 +246,7 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
     steps = read_steps(raw)
     windows = step_windows(events, steps, launch_times(raw))
     stepped = [e for name in PHASES for e in windows.events[name]] if steps else windows.unstepped
+    sampled = any(step.unrecorded_us for step in steps)  # more of one phase than of another: no sum over phases holds
     phases = {}
     for name, members in (dict(windows.events) if steps else {WHOLE: windows.unstepped}).items():
         kept = split_in_order(members).kept
@@ -255,8 +257,8 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
                 batch_sizes=dict(sorted(windows.batch_sizes.get(name, Counter()).items())),
                 kernel_ms=math.fsum(e.duration for e in kept) / _US_PER_MS,
                 rows=op_rows(kept, card),
+                coverage=_coverage(members, members, launches) if sampled else None,
             )
-    sampled = any(step.unrecorded_us for step in steps)  # more of one phase than of another, and these add up all
     coverage = None if sampled else _coverage(events, stepped if steps else [], launches)
     wave = tuple(phase_window(phase, windows, lambda: events) for phase in WAVE_PHASES) if steps else ()
     return TraceDigest(
@@ -265,7 +267,7 @@ def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | Non
         phases=phases,
         timeline=None if sampled else timeline(split_in_order(stepped).kept),
         coverage=coverage,
-        warnings=_warnings(coverage, steps, captured=folder is not None or not launched.notes),
+        warnings=_warnings(coverage, phases, steps, captured=folder is not None or not launched.notes),
         gemm_shapes=_gemm_shapes(row for phase in phases.values() for row in phase.rows),
         wave=wave,
         mix=graded_mix(wave, workload) if wave else GradedMix({}, (), "the trace annotates no serving step", ""),
@@ -295,10 +297,11 @@ def _coverage(events: list[GpuEvent], stepped: list[GpuEvent], launches: set[int
     )
 
 
-def _warnings(coverage: Coverage | None, steps: list[Step], *, captured: bool) -> tuple[HealthWarning, ...]:
+def _warnings(
+    coverage: Coverage | None, phases: Mapping[str, Phase], steps: list[Step], *, captured: bool
+) -> tuple[HealthWarning, ...]:
     found = []
-    stepped = bool(steps)
-    if any(step.draft for step in steps):
+    if any(step.draft or step.verify for step in steps):
         found.append(
             HealthWarning(
                 "speculative_decoding",
@@ -306,14 +309,21 @@ def _warnings(coverage: Coverage | None, steps: list[Step], *, captured: bool) -
                 "the tokens a step accepts are not modelled",
             )
         )
-    if not stepped:
+    if not steps:
         found.append(
             HealthWarning(
                 "no_step_annotations", "the trace annotates no serving step: one window, no prefill/decode split"
             )
         )
-    if coverage is None:
-        return tuple(found)
+    covered = {"": coverage} if coverage else {f"{name} ": phase.coverage for name, phase in phases.items()}
+    for name, shares in covered.items():
+        found += _label_warnings(name, shares, bool(steps), captured)
+    return tuple(found)
+
+
+def _label_warnings(phase: str, coverage: Coverage, stepped: bool, captured: bool) -> list[HealthWarning]:
+    """What ``coverage`` says is missing, of the kernel time of ``phase`` or of the whole trace (``""``)."""
+    found = []
     if coverage.graph_replayed and not captured:
         found.append(
             HealthWarning(
@@ -326,9 +336,9 @@ def _warnings(coverage: Coverage | None, steps: list[Step], *, captured: bool) -
         value = getattr(coverage, name)
         if checked.get(name, True) and value < floor:
             found.append(
-                HealthWarning(f"low_{name}", f"{name} covers {value:.0%} of the kernel time, under {floor:.0%}")
+                HealthWarning(f"low_{name}", f"{name} covers {value:.0%} of the {phase}kernel time, under {floor:.0%}")
             )
-    return tuple(found)
+    return found
 
 
 def _row_fields(phase: str, row: OpRow) -> dict[str, Any]:
@@ -364,6 +374,7 @@ def _summary(digest: TraceDigest) -> dict[str, Any]:
                 "batch_sizes": phase.batch_sizes,
                 "kernel_ms": round(phase.kernel_ms, 3),
                 "step_gpu_ms": round(phase.step_gpu_ms, 3),
+                **({"coverage": asdict(phase.coverage)} if phase.coverage else {}),
             }
             for name, phase in digest.phases.items()
         },
@@ -386,7 +397,7 @@ def _markdown(digest: TraceDigest) -> str:
         f"compute {line.compute_ms / span:.1%}, exposed communication {line.exposed_comm_ms / span:.1%}, "
         f"exposed memcpy {line.exposed_memcpy_ms / span:.1%}"
         if line
-        else "- The trace holds a sample of the steps, so its timeline and its coverage are not given",
+        else "- The trace holds a sample of the steps, so its timeline is not given",
         *(
             f"- {name} {phase.steps} steps, {phase.step_gpu_ms:.2f} ms GPU per step"
             for name, phase in digest.phases.items()

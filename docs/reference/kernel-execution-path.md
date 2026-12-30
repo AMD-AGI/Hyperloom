@@ -62,8 +62,9 @@ with `hl_trace/` (the digest) beneath it.
   Executive Summary and the top of each table, for a model to read). No row
   names a source file; the agent that rewrites a kernel locates its source.
   A trace that holds a sample of the steps, as ruppell's of an AgentX replay
-  does, holds more of one phase than of another: its timeline and its coverage,
-  which add up all phases, are not given.
+  does, holds more of one phase than of another. Its timeline, which adds up
+  all phases, is not given, and its coverage is given phase by phase, in
+  `trace_digest.json` with each phase.
 - **Coverage warnings.** The digest measures the share of kernel time it could
   place in a step (`stepped`), of the graph-replayed time it could label
   (`graph_labelled`), give shapes

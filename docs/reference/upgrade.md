@@ -500,8 +500,9 @@ kernel too, and with the PyTorch profiler where ruppell cannot be used; the resu
   and nothing says so: uninstall it. `hyperloom.measure.second_tracer` is removed.
 * The `trace` tool's result no longer has `module_shares_path`, `tracer_status`, `tracer_check_ok` and
   `tracer_decode_attributed_share`. Each row of `ops.csv` names its kernel's module.
-* The default profile of an AgentX replay holds a sample of its steps, so its digest gives no timeline and no coverage:
-  `coverage` in the tool's result and `timeline` and `coverage` in `trace_digest.json` are null.
+* The default profile of an AgentX replay holds a sample of its steps, so its digest gives no timeline, and its coverage
+  phase by phase: `coverage` in the tool's result and `timeline` and `coverage` in `trace_digest.json` are null, and each
+  of that file's `phases` has a `coverage` of its own.
 * Under the PyTorch profiler a replayed kernel with no capture trace, as every one of vLLM's, no longer gets the module
   and op of an eager kernel of its name: it has its name only.
 

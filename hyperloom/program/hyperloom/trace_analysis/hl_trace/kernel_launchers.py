@@ -46,6 +46,8 @@ from .steps import Step, read_steps, step_index
 
 #: The host call that launches a captured graph; the kernels of one replay share its correlation id.
 GRAPH_LAUNCH = "hipGraphLaunch"
+#: The host op ruppell gives a replayed kernel whose launcher it does not know; the frames around the replay are no launcher.
+UNATTRIBUTED = "unattributed"
 _LAUNCH_CALL = re.compile(r"hip\w*LaunchKernel")
 _MODULE = re.compile(rf"^{re.escape(MODULE_FRAME)}(.+?)(?:_\d+)?$")
 #: A graph-capture trace of one batch size: ``..._bs_64[_variant]_rank0.json.gz`` (SGLang) or ``bs_64_q_1_rank0.json.gz``
@@ -178,7 +180,7 @@ def _host_ops(raw: list[Any]) -> dict[int, tuple[str, tuple[str, ...]]]:
     for event in raw:
         if isinstance(event, dict) and event.get("cat") == "cpu_op":
             external = _int_arg(event, "External id")
-            if external is not None:
+            if external is not None and event.get("name") != UNATTRIBUTED:
                 ops.setdefault(external, (str(event.get("name", "")), _inputs(event)))
     return ops
 
@@ -217,7 +219,7 @@ def read_window(raw: list[Any]) -> TraceWindow:
     steps = read_steps(raw)
     starts = [step.start for step in steps]
     replays = tuple(Replay(c, _batch_size(steps, starts, calls[c])) for c in sorted(graphs))
-    eager = {c: call for c, call in calls.items() if c not in graphs}
+    eager = {c: call for c, call in calls.items() if not str(call.get("name")).startswith(GRAPH_LAUNCH)}
     return TraceWindow(_eager_labels(raw, events, eager), replays)
 
 

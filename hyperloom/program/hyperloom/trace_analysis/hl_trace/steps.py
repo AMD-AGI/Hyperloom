@@ -51,9 +51,8 @@ _UNKNOWN = -1
 
 @dataclass(frozen=True)
 class Step:
-    """One forward step: its span on the host, its phase, its batch size, its prompt tokens (0 when unknown), whether it
-    is a speculative draft for the target step it precedes, its time on the GPU where the trace
-    says it, and how long after it the GPU was not recorded."""
+    """One forward step: its span on the host, its phase, its batch size, its prompt tokens (0 when unknown) and whether it
+    is a speculative draft for the target step it precedes."""
 
     start: float
     end: float
@@ -61,8 +60,9 @@ class Step:
     batch_size: int
     tokens: int
     draft: bool = False
-    gpu_us: float | None = None
-    unrecorded_us: float = 0.0
+    verify: bool = False  # whether it verifies drafts
+    gpu_us: float | None = None  # where the trace says it
+    unrecorded_us: float = 0.0  # after it, on the GPU
 
 
 class _StepKind(NamedTuple):
@@ -72,6 +72,7 @@ class _StepKind(NamedTuple):
     batch_size: int
     tokens: int
     draft: bool = False
+    verify: bool = False  # whether it verifies drafts
 
 
 def _number(pattern: re.Pattern[str], text: str) -> int:
@@ -88,7 +89,7 @@ def _sglang(mode: str, rest: str) -> _StepKind:
         return _StepKind(PREFILL if prefill else DECODE, _number(_BS, rest), prefill, draft=True)
     tokens = _number(_TOKENS, rest) or _number(_CONTEXT_TOKENS, rest)
     phase = PREFILL if mode in _SGLANG_PREFILL else MIXED if mode == "MIXED" else DECODE
-    return _StepKind(phase, _number(_BS, rest), tokens if phase != DECODE else 0)
+    return _StepKind(phase, _number(_BS, rest), tokens if phase != DECODE else 0, verify=mode == "VERIFY")
 
 
 def _vllm(found: re.Match[str]) -> _StepKind:
