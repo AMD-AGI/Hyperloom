@@ -529,20 +529,16 @@ def _named_by_logs(
     """
     if _PORT_IN_USE.search(text):
         return _infra(PORT_IN_USE_REASON)
-    full = log_causes.disk_full(text)
-    if full:
-        # Before the signatures: a full disk breaks whatever was writing, and the traceback it leaves can match one.
-        return _infra(f"{DISK_FULL}: {full}")
-    refused_cache = _hf_cache_refusal(parts)
-    if refused_cache:
-        # Before the signatures: the evaluation that could not take the lock dies on it with a Python exception.
-        return _infra(f"{HF_CACHE_PERMISSION}: {refused_cache}")
-    stalled_fetch = log_causes.git_fetch_timeout(text)
-    if stalled_fetch:
-        return _infra(f"{GIT_FETCH_TIMEOUT}: {stalled_fetch}")
-    hang = log_causes.jit_build_timeout(text)
-    if hang:
-        return _infra(f"{JIT_BUILD_TIMEOUT}: {hang}")
+    for kind, cause in (
+        # Before the signatures: a full disk breaks whatever was writing, and the traceback it leaves can match one;
+        # the evaluation that could not take a cache's lock dies on it with a Python exception.
+        (DISK_FULL, log_causes.disk_full(text)),
+        (HF_CACHE_PERMISSION, _hf_cache_refusal(parts)),
+        (GIT_FETCH_TIMEOUT, log_causes.git_fetch_timeout(text)),
+        (JIT_BUILD_TIMEOUT, log_causes.jit_build_timeout(text)),
+    ):
+        if cause:
+            return _infra(f"{kind}: {cause}")
     signature = classify_failure(text)
     if signature.kind == RESOURCE_CONSTRAINT:
         capacity = log_causes.engine_capacity(text)

@@ -28,7 +28,7 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO
 
 from hyperloom.common.outside_facts import (
     AIPERF_ERROR_CLASS_KEY,
@@ -64,13 +64,12 @@ _UNSPLIT = (
 )
 
 
-class _Line(NamedTuple):
-    """One request of the export: whether it is a profiling one, its error (``None`` when the client counted it
-    successful) and the output token count of a failed request (``None`` when the line holds none)."""
-
-    profiling: bool
-    error: Mapping[str, object] | None
-    output_tokens: int | None
+def _output_tokens(payload: Mapping[str, object]) -> int | None:
+    """The output token count the line of a failed request carries; ``None`` when it holds none."""
+    metrics = payload.get(AIPERF_METRICS_KEY)
+    entry = metrics.get(ERROR_OSL_METRIC) if isinstance(metrics, Mapping) else None
+    value = entry.get("value") if isinstance(entry, Mapping) else entry
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 @dataclass
@@ -84,14 +83,41 @@ class _Tally:
     short: int = 0
     unreadable: int = 0
 
-    @property
-    def failed(self) -> int:
-        return self.transport + self.no_content
+    def add(self, raw: bytes | None) -> None:
+        """Count the request one line of the export holds.
 
-    @property
-    def split(self) -> int:
-        """The no-content failures whose output token count the export gave."""
-        return self.empty + self.short
+        A line that is no request record (``None`` stands for one too long to be one) is unreadable, and a request of
+        another phase than profiling counts in nothing. A request the client counted failed carries an error: the
+        client's verdict that the reply held nothing to use is ``no content``, told empty from short when the line
+        carries the output token count, and any other error is ``transport``.
+        """
+        try:
+            payload = None if raw is None else json.loads(raw)
+        except (ValueError, RecursionError):
+            payload = None
+        metadata = payload.get(AIPERF_METADATA_KEY) if isinstance(payload, dict) else None
+        error = payload.get(AIPERF_ERROR_KEY) if isinstance(metadata, dict) else None
+        if (
+            not isinstance(metadata, dict)
+            or not isinstance(payload.get(AIPERF_METRICS_KEY), dict)
+            or not (error is None or isinstance(error, dict))
+        ):
+            self.unreadable += 1
+            return
+        if metadata.get(AIPERF_PHASE_KEY) not in (None, AIPERF_PROFILING_PHASE):
+            return
+        self.total += 1
+        if not error:
+            return
+        if error.get(AIPERF_ERROR_CLASS_KEY) != AIPERF_INVALID_REPLY_ERROR:
+            self.transport += 1
+            return
+        self.no_content += 1
+        tokens = _output_tokens(payload)
+        if tokens == 0:
+            self.empty += 1
+        elif tokens is not None:
+            self.short += 1
 
 
 def export_files(round_dir: Path) -> list[Path]:
@@ -101,52 +127,6 @@ def export_files(round_dir: Path) -> list[Path]:
     for pattern in _EXPORT_PATTERNS:
         found.extend(path for path in sorted(Path(round_dir).glob(pattern)) if path.is_file())
     return found
-
-
-def _output_tokens(payload: Mapping[str, object]) -> int | None:
-    metrics = payload.get(AIPERF_METRICS_KEY)
-    entry = metrics.get(ERROR_OSL_METRIC) if isinstance(metrics, Mapping) else None
-    value = entry.get("value") if isinstance(entry, Mapping) else entry
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-
-
-def _parse(raw: bytes) -> _Line | None:
-    """The request a line holds, or ``None`` when the line is not one."""
-    try:
-        payload = json.loads(raw)
-    except (ValueError, RecursionError):
-        return None
-    metadata = payload.get(AIPERF_METADATA_KEY) if isinstance(payload, dict) else None
-    if not isinstance(metadata, dict) or not isinstance(payload.get(AIPERF_METRICS_KEY), dict):
-        return None
-    error = payload.get(AIPERF_ERROR_KEY)
-    if error in (None, {}):
-        error = None
-    elif not isinstance(error, dict):
-        return None
-    phase = metadata.get(AIPERF_PHASE_KEY)
-    return _Line(phase is None or phase == AIPERF_PROFILING_PHASE, error, _output_tokens(payload))
-
-
-def _add(tally: _Tally, raw: bytes | None) -> None:
-    line = None if raw is None else _parse(raw)
-    if line is None:
-        tally.unreadable += 1
-    elif line.profiling:
-        tally.total += 1
-        if line.error is not None:
-            _add_failed(tally, line.error, line.output_tokens)
-
-
-def _add_failed(tally: _Tally, error: Mapping[str, object], output_tokens: int | None) -> None:
-    if error.get(AIPERF_ERROR_CLASS_KEY) != AIPERF_INVALID_REPLY_ERROR:
-        tally.transport += 1
-        return
-    tally.no_content += 1
-    if output_tokens == 0:
-        tally.empty += 1
-    elif output_tokens is not None:
-        tally.short += 1
 
 
 def _lines(handle: BinaryIO) -> Iterator[bytes | None]:
@@ -164,7 +144,7 @@ def _tally(path: Path) -> _Tally:
     tally = _Tally()
     with path.open("rb") as handle:
         for raw in _lines(handle):
-            _add(tally, raw)
+            tally.add(raw)
     return tally
 
 
@@ -180,11 +160,12 @@ def _classes(tally: _Tally, point: int, concurrency: int | None, export: str) ->
         return _refusal(point, concurrency, _NO_REQUESTS, export)
     counts = {
         "requests_total": tally.total,
-        "failed_total": tally.failed,
+        "failed_total": tally.transport + tally.no_content,
         "failed_transport": tally.transport,
         "failed_no_content": tally.no_content,
     }
-    unsplit = tally.no_content - tally.split
+    # The no-content failures whose output token count the export did not give.
+    unsplit = tally.no_content - tally.empty - tally.short
     if unsplit:
         reason = _UNSPLIT.format(count=unsplit, no_content=tally.no_content)
         return RequestClasses(point, export, concurrency, **counts, reason=reason)

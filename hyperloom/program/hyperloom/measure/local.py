@@ -79,15 +79,8 @@ from hyperloom.measure.phases import (
 )
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
-from hyperloom.measure.round_marks import (
-    ROLE_BOOT,
-    ROLE_EVAL,
-    ROLE_MEASURE,
-    ROLE_WARMUP,
-    RoundShape,
-    read_runs,
-    round_boundaries,
-)
+from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP, RoundShape
+from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.measure.second_tracer import SecondTracer
 from hyperloom.measure.socket import MeasurementTimeout, SessionFacts, TestCall, TestOutcome
 from hyperloom.rounds.grid.grid_base import GridVariant, grid_run_dirs
