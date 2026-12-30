@@ -230,8 +230,7 @@ class QueueState:
     concurrency lowered to what the cards and sandboxes the leases leave run, whatever waits; 0 while a lease holds
     cards the running tests were started under, and from a toolbox that reports no queue. A profile runs alone: both
     ``free_test_slots`` and ``idle_test_slots`` are 0 while one runs, and while one waits at its turn for the running
-    tests to end. ``queued_behind_alone`` is how many of the queued tests would start now did no test run alone: they
-    wait for that test, and the rest (:attr:`queued_for_cards`) for a card or for their branch's K.
+    tests to end.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -244,7 +243,6 @@ class QueueState:
     free_slots_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_test_slots: int = 0
     idle_test_slots: int = 0
-    queued_behind_alone: int = 0
 
     def slots_of(self, branch: str) -> BranchSlots:
         return BranchSlots(
@@ -254,10 +252,6 @@ class QueueState:
     @property
     def queued(self) -> int:
         return sum(self.queued_by_priority.values())
-
-    @property
-    def queued_for_cards(self) -> int:
-        return self.queued - self.queued_behind_alone
 
     @property
     def running(self) -> int:

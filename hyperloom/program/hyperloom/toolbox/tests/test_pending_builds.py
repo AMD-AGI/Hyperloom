@@ -19,7 +19,6 @@ from hyperloom.contracts.measurement import (
     Purpose,
     TestKind,
     TestRequest,
-    TestResult,
     Validity,
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
@@ -37,7 +36,6 @@ from hyperloom.contracts.toolbox import (
 )
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring, MemoryBlackboard
 from hyperloom.toolbox.tests.fake_builds import FakeBuild, FakeBuildDriver, FakeBuildEnd
-from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig, Fate
 from hyperloom.toolbox.queue import QueuePolicy
 
@@ -402,34 +400,6 @@ async def test_a_profile_that_would_end_past_its_deadline_after_the_running_test
 
     assert withdrawn.startswith(f"{RejectionCode.TEST_AFTER_DEADLINE}: one test (1200 s) would end")
     assert withdrawn.endswith(f"begun once the running tests have ended (expected to end in {expected} s)")
-
-
-async def test_a_test_in_an_infrastructure_retry_is_expected_to_end_a_whole_test_after_its_retry_began(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The first attempt failed for the infrastructure after 5 min and the retry has just begun: it is expected to take
-    the 20 min a test takes from there, not the 15 min left of a test begun with the first attempt."""
-    box, blackboard = await _eight_slots(20)
-    run, retried = box.executor.run, asyncio.Event()
-
-    async def held_at_its_retry(job: TestJob) -> TestResult:
-        if job.attempt > 1:
-            box.executor.gate.clear()
-            retried.set()
-        return await run(job)
-
-    monkeypatch.setattr(box.executor, "run", held_at_its_retry)
-    box.script(lambda request: "--retried" in request.delta.config.server_args, [Fate.INFRA])
-    box.executor.config = replace(box.config, attempt_seconds=5 * MINUTE)
-    box.executor.gate.set()
-    await box.submit_test(_request(server_args="--retried"))
-    await asyncio.wait_for(retried.wait(), 5)
-    await box.set_policy(_b1_ends_in(box, 39))
-    profile, _ = await _profile_and_seven_tests(box)
-
-    withdrawn = await _withdrawn_for_its_deadline(box, blackboard, profile)
-
-    assert withdrawn.endswith("(expected to end in 1200 s)")
 
 
 async def test_a_hold_is_given_up_once_a_running_test_has_outrun_every_test_of_its_kind() -> None:

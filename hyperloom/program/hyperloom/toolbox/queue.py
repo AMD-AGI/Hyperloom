@@ -328,15 +328,11 @@ class WorkQueue:
         """How many more tests the queue would start beside those running: none beside one that runs alone, and none
         while the test whose turn it is runs alone and waits for them to end."""
 
-        if any(runs_alone(item.request) for item in self._running()) or self.waits_alone() is not None:
+        running = self._running()
+        if any(runs_alone(item.request) for item in running) or self.waits_alone() is not None:
             return 0
-        return self._open_slots(parallel_limit)
-
-    def _open_slots(self, parallel_limit: int | None) -> int:
-        """The slots the global concurrency, lowered to ``parallel_limit``, leaves beside the running tests."""
-
         cap = self.policy.global_concurrency
-        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(self._running())
+        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(running)
 
     def _startable(self) -> int:
         """How many queued tests would start given the slots: the exempt ones, and of each branch as many as its K
@@ -405,8 +401,7 @@ class WorkQueue:
         branches = sorted(
             {*self.policy.branch_k, *(self.policy.open_branches or ()), *(item.branch for item in self.items())}
         )
-        idle, startable = self._idle_slots(parallel_limit), self._startable()
-        kept_empty = max(0, self._open_slots(parallel_limit)) - max(0, idle)
+        idle = self._idle_slots(parallel_limit)
         return QueueState(
             by_priority,
             counts[State.RUNNING],
@@ -415,7 +410,6 @@ class WorkQueue:
             pending_build_by_branch=counts[State.PENDING_BUILD],
             k_by_branch={branch: self.policy.k_for(branch) for branch in branches},
             free_slots_by_branch={branch: self._free_slots(branch) for branch in branches},
-            free_test_slots=max(0, idle - startable),
+            free_test_slots=max(0, idle - self._startable()),
             idle_test_slots=max(0, idle),
-            queued_behind_alone=min(kept_empty, startable),
         )

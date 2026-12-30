@@ -759,18 +759,17 @@ class RealToolbox:
 
     def _running_seconds_left(self) -> float:
         """The seconds until the running tests are expected to have ended, none of them sooner than the submit log gives
-        reason to: each takes the longest finished test of its kind (:func:`longest_test_seconds`) from when its
-        attempt under way began, or the retry it waits for begins, and one that has outrun that takes as long again
-        from now, as nothing says when it ends. One whose outcome the log holds has ended and takes no more time: it
-        keeps its slot only until that outcome is written. 0 before any test has finished."""
+        reason to: each takes the longest finished test of its kind (:func:`longest_test_seconds`) from when it
+        started, and one that has outrun that takes as long again from now, as nothing says when it ends. One whose
+        outcome the log holds has ended and takes no more time: it keeps its slot only until that outcome is written.
+        0 before any test has succeeded."""
         entries, now = self._log.entries(), self._clock()
         left = 0.0
         for item in self._queue.items():
             entry = self._log.get(item.request_id)
-            if item.state is State.RUNNING and (entry is None or entry.waiting):
-                began = self._runner.attempt_start(item.request_id)
+            if item.started_at is not None and (entry is None or entry.waiting):
                 longest = longest_test_seconds(entries, item.request.kind)
-                end = (now if began is None else began) + longest
+                end = item.started_at + longest
                 left = max(left, end - now if end > now else longest)
         return left
 

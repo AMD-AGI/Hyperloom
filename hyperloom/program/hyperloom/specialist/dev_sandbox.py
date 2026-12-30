@@ -401,7 +401,7 @@ class DevLeases:
         held = self._touch(branch)
         task = None
         if self._limits.shared:
-            queued = (await self._toolbox.queue_state()).queued_for_cards
+            queued = (await self._toolbox.queue_state()).queued
             if self._held.get(branch) is not held:
                 raise DevRefused(_NO_LEASE, "your dev sandbox ended")
             if held.forge is not None and (held.busy() or held.commands):
@@ -517,7 +517,7 @@ class DevLeases:
         if not self._held:
             return
         state = await self._toolbox.queue_state()
-        queued = state.queued_for_cards
+        queued = state.queued
         now = self._clock()
         for branch, held in list(self._held.items()):
             # Ending an earlier lease awaits, and a release or reclaim meanwhile may have ended this one.
@@ -666,7 +666,7 @@ class DevLeases:
                 "cooldown", f"your last dev sandbox ended {since / MINUTE:.0f} min ago; {left:.0f} min left"
             )
         state = await self._toolbox.queue_state()
-        if state.queued_for_cards:
+        if state.queued:
             raise DevRefused("tests_waiting", "tests are waiting for cards; submit your test instead")
         if branch in self._slots:
             raise DevRefused("lease_exists", "you hold a dev sandbox already; use it or release it")

@@ -178,27 +178,6 @@ def test_no_test_starts_beside_a_running_profile() -> None:
     assert _starts(queue, 2) == ["b2", "b2"]
 
 
-def test_the_tests_a_profile_keeps_from_starting_do_not_count_as_waiting_for_cards() -> None:
-    queue = _queue(per_branch_k=9, global_concurrency=4)
-    queue.push(_item("running"))
-    queue.take()
-    queue.push(_profile("profile"))
-    for index in range(5):
-        queue.push(_item(f"later-{index}", "b2"))
-    assert queue.take() is None
-
-    state = queue.state()
-    assert (state.queued, state.queued_for_cards) == (6, 3), "three slots are free for the profile and two tests"
-    queue.remove("running")
-    assert queue.take().request_id == "profile"  # type: ignore[union-attr]
-    state = queue.state()
-    assert (state.queued, state.queued_for_cards) == (5, 2), "three of the five would run beside the profile"
-    queue.remove("profile")
-    assert _starts(queue, 4) == ["b2", "b2", "b2", "b2"]
-    state = queue.state()
-    assert (state.queued, state.queued_for_cards) == (1, 1), "with no profile every queued test waits for a card"
-
-
 def test_a_held_profile_is_passed_by_no_test_of_its_priority_or_a_lower_one_however_many_arrive() -> None:
     queue = _queue(per_branch_k=1, global_concurrency=4)
     queue.push(_item("running", "b0"))

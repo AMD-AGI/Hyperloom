@@ -389,12 +389,10 @@ def median_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
 
 def longest_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
     """The longest wall time of the tests of ``kind`` that succeeded, of those of any kind when none of ``kind`` did;
-    0 when no test has finished. Half the tests of a kind outrun the median one, and no test that measured has outrun
-    this; one that stalled or ran into its timeout says nothing of how long a test takes, and counts only while no
-    test of the log has succeeded."""
+    0 when no test has succeeded. Half the tests of a kind outrun the median one, and no test that measured has outrun
+    this; one that stalled or ran into its timeout says nothing of how long a test takes."""
 
-    finished = _finished_tests(entries)
-    measured = [test for test in finished if test.succeeded] or finished
+    measured = [test for test in _finished_tests(entries) if test.succeeded]
     of_kind = [test.seconds for test in measured if test.kind == kind.value]
     return max(of_kind or [test.seconds for test in measured], default=0.0)
 

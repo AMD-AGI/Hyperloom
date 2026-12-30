@@ -379,24 +379,8 @@ class AttemptRunner:
         self._on_node_failure = on_node_failure
         self._max_infra_retries = max_infra_retries
         self._backoff = backoff
-        self._attempt_starts: dict[str, float] = {}
-
-    def attempt_start(self, request_id: str) -> float | None:
-        """When the attempt of ``request_id`` under way began, or when the retry it waits for begins, on the clock of
-        the backoff; ``None`` for a request none of whose attempts is under way."""
-        return self._attempt_starts.get(request_id)
-
-    def _begins(self, request: TestRequest, start: float) -> None:
-        self._attempt_starts[request.request_id or ""] = start
 
     async def run(self, job: TestJob) -> TestResult:
-        """The single result of the request's attempts; :meth:`attempt_start` answers for it until they have ended."""
-        try:
-            return await self._attempts(job)
-        finally:
-            self._attempt_starts.pop(job.request.request_id or "", None)
-
-    async def _attempts(self, job: TestJob) -> TestResult:
         attempts: list[Attempt] = []
         infra_retries, reran = 0, False
         last: TestResult | None = None
@@ -411,7 +395,6 @@ class AttemptRunner:
                     attempts[-1].failure_class.value if attempts[-1].failure_class else "a failure",
                     attempts[-1].failure_reason or "no reason given",
                 )
-            self._begins(job.request, self._backoff.clock())
             try:
                 result = await self._executor.run(attempt_job)
             except MeasurementRefused as error:
@@ -461,7 +444,6 @@ class AttemptRunner:
         wait = self._backoff.before(retry, request)
         if wait > 0:
             log.info("test %s: infrastructure retry %d waits %.0f s first", request.request_id, retry, wait)
-            self._begins(request, self._backoff.clock() + wait)
             await self._backoff.sleep(wait)
 
     async def _succeeded(self, job: TestJob, result: TestResult, attempts: list[Attempt]) -> TestResult:
