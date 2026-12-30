@@ -145,12 +145,12 @@ class TestTheChartFollowsTheGradedAxis:
     ):
         """The row a measure round becomes carries both pairs, so either chart draws it rather than dropping it."""
         from hyperloom.contracts.measurement import RoundValue, TestResult, Validity
-        from hyperloom.scheduling import final
+        from hyperloom.scheduling.conc_sweep import rows
         from hyperloom.scheduling.conc_sweep import plot
 
         metrics = {"output_throughput": 183.44, "total_token_throughput": 25984.8, "e2e_norm_intvty_p90": 447.2}
         result = TestResult(request_id="t1", validity=Validity.SUCCEEDED, rounds=(RoundValue("measure", 8, metrics),))
-        (point,) = final.points_of("optimized", (8,), result)
+        (point,) = rows.points_of("optimized", (8,), result)
         xs, ys, concs = plot._arm_series([point], 4.0, plot._axes_for_metric(metric, tp_eff=4.0))
         assert (xs, ys, concs) == (*expected, [8.0])
 

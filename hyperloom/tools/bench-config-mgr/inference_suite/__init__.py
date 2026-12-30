@@ -23,7 +23,7 @@ names the staged tools it runs by :func:`manifest_sha256`, the digest of the too
 stagings by :func:`normalised_manifest`, a :class:`NormalisedManifest` that leaves every path out, and a host that
 shares stagings finds the one of its pins under :func:`staging_key` (``python -m inference_suite publish``). ``install.sh
 <tool-cache-dir>``, shipped in this package, is the published entry point that stages those tools for a runner or a
-local setup: it runs ``python -m inference_suite stage`` under ``$PYTHON``, the interpreter rounds run under, prints
+local setup: it runs ``python -m inference_suite stage`` under ``$PYTHON``, installs nothing into it, prints
 the manifest's sha256, stages nothing into a cache that already verifies, and exits 2 with ``staging_missing`` on a
 damaged cache or a failed staging. A runner that runs
 the round in another process runs ``python -m inference_suite run``, which exits :data:`EXIT_REFUSED` when it refuses
@@ -33,8 +33,8 @@ on under ``ROCR_VISIBLE_DEVICES``; :func:`runner_owned` names the flags and envi
 layer a host hands it may set. The AgentX client staging installs is patched to export the output token count of a
 reply it found nothing in under :data:`ERROR_OSL_METRIC` on that request's export line, and to log the error of a
 warmup request that aborts the replay after :data:`WARMUP_ERROR_PREFIX` on the line of its warmup abort. That client's
-site-packages lie at :data:`CLIENT_SITE_PACKAGES` below a staged root, and the evaluation's task is :data:`GSM8K_TASK`
-below the staged InferenceX.
+site-packages lie at :data:`CLIENT_SITE_PACKAGES` below a staged root, the evaluation's task is :data:`GSM8K_TASK`
+below the staged InferenceX, and the interpreter that has the pinned lm-eval is :data:`LM_EVAL_PYTHON` below it.
 
 A caller measuring a server outside a round as a fixed round does builds each pass with :func:`client_argv` under
 :func:`fixed_client_env`, the discarded :func:`warmup_pass` before the measured one, and reads a figure of the measured
@@ -62,7 +62,7 @@ from inference_suite.contracts.base_launch import LaunchQuery
 from inference_suite.framework_probe import FrameworkProbeError, native_executable, native_help
 from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
-from inference_suite.golden_lookup import GoldenLookupError, candidate_golden
+from inference_suite.golden_lookup import GoldenLookupError, candidate_golden, gsm8k_floor
 from inference_suite.load.fixed import (
     ClientPass,
     ClientTarget,
@@ -94,6 +94,7 @@ from inference_suite.contracts.normalised import NormalisedManifest
 from inference_suite.staging import (
     CLIENT_FILE,
     GSM8K_TASK,
+    LM_EVAL_PYTHON,
     StagingError,
     inferencex_root,
     manifest_sha256,
@@ -119,6 +120,7 @@ __all__ = [
     "INFERENCEX_CLIENT_COMMIT",
     "INFERENCEX_REPO",
     "InferencexCommitRefused",
+    "LM_EVAL_PYTHON",
     "LaunchQuery",
     "Miss",
     "NormalisedManifest",
@@ -139,6 +141,7 @@ __all__ = [
     "fetch_response",
     "fetch_sources",
     "find_profile_export",
+    "gsm8k_floor",
     "help_options",
     "inferencex_root",
     "manifest_sha256",

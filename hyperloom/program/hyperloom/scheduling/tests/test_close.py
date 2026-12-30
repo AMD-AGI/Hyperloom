@@ -17,7 +17,7 @@ import json
 import os
 import time
 from collections.abc import Collection
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,9 @@ from hyperloom.scheduling.exports import (
     SessionExports,
     step_lines,
 )
-from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
+from hyperloom.scheduling.final import CandidateCheck, FinalChoice
+from hyperloom.scheduling.final_candidates import FinalCandidate
+from hyperloom.scheduling.final_root import RootStart, root_beside
 from hyperloom.scheduling.integrator import (
     ADOPTING_LEAD,
     SUPERSEDED,
@@ -111,9 +113,16 @@ LONG_AGO = 1_700_000_000.0
 AGENT_ARGV = ("claude", "-p")
 #: FINAL's check of the integration head: it reproduced 1060 at the primary conc, 6% over the root's 1000.
 CHECK = CandidateCheck(
-    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0), {64: 1060.0}, True, True, True, gain_pct=6.0
+    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0),
+    {64: 1060.0},
+    True,
+    True,
+    True,
+    gain_pct=6.0,
 )
-CHOICE = FinalChoice(CHECK.candidate, (CHECK,), "the higher value", METRIC, 64)
+CHOICE = FinalChoice(
+    CHECK.candidate, (CHECK,), "the higher value", METRIC, 64, root=root_beside(RootStart(990.0), 1000.0)
+)
 LEFTOVER = ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope")
 BUDGET_SECONDS = 2 * 3600.0
 #: The source revision the manifest of these sessions records, which the breakdown reports the session as having run on.
@@ -310,14 +319,57 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     )
     assert "Chosen: integration `i1`" in markdown
     header = (
-        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain over baseline % | reproduced | vs its record % "
-        "| refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
+        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain % | reproduced "
+        "| vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown
     assert f"Lesson standings: {knowledge['lesson_standings']['status']}" in markdown
     assert all(line in markdown.splitlines() for line in step_lines(report.exports.knowledge_steps()))
     assert len(step_lines(report.exports.knowledge_steps())) == len(knowledge)
+
+
+async def test_the_recipe_kb_gets_the_gain_final_measured_beside_the_root(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    """The session recorded the commit at 1041 over a baseline of 1000, 4.1 %; FINAL read 1060 beside a root of 1040."""
+
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(1040.0), 1000.0))
+    store = FakeRecipeStore()
+
+    closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
+        REASON, choice, "", HARD_STOP
+    )
+
+    assert closed.exports is not None and closed.exports.kb_write_back.status == "written"
+    assert store.knowledge is not None and store.promoted is not None and store.promoted[2] == 1041.0
+    assert store.knowledge["validated_e2e_gain"] == pytest.approx((1060 / 1040 - 1) * 100)
+
+
+async def test_a_root_measured_low_beside_the_commit_does_not_raise_the_gain_of_the_recipe_kb(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(900.0), 1000.0))
+    store = FakeRecipeStore()
+
+    await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(REASON, choice, "", HARD_STOP)
+
+    assert store.knowledge is not None and store.knowledge["validated_e2e_gain"] == pytest.approx(6.0)
+
+
+async def test_a_recipe_beside_which_final_could_not_measure_the_root_is_written_without_its_gain(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    choice = dataclasses.replace(CHOICE, root=root_beside(RootStart(error="cards lost"), 1000.0))
+    store = FakeRecipeStore()
+
+    closed = await _closer(layout, blackboard, _clean(), final, RemoteRecipeClient(store)).close(
+        REASON, choice, "", HARD_STOP
+    )
+
+    assert closed.exports is not None and closed.exports.kb_write_back.status == "written"
+    assert store.promoted is not None and store.promoted[2] == 1041.0
+    assert store.knowledge is not None and "validated_e2e_gain" not in store.knowledge
 
 
 async def test_a_later_close_rebuilds_the_breakdown_without_a_skipped_sweep(
@@ -435,6 +487,7 @@ async def test_close_exports_a_completed_ending_with_the_gain_final_reproduced_f
     ending = (outcome["stop_reason"], outcome["status"], outcome["stage_reached"])
     assert ending == ("time_exhausted", "completed", "final")
     assert (outcome["final"]["gain_pct"], outcome["final"]["graded_on"]) == (6.0, METRIC)
+    assert outcome["final"]["root_value"] == 990.0
     metadata = breakdown["metadata"]
     times = (metadata["session"]["created_at_utc"], metadata["session"]["ended_at_utc"])
     assert times == ("2027-01-15T08:00:00Z", "2027-01-15T08:30:00Z")
@@ -750,6 +803,56 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
         "extra_failed_requests |  | 0 |  |  |" in lines
     )
     assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+
+
+@pytest.mark.parametrize(
+    ("start", "says"),
+    [
+        (
+            RootStart(1100.0),
+            "Gains are over 1100.00, the higher of the root measured beside the candidates (1100.00) and the session's "
+            "baseline (1000.00).",
+        ),
+        (
+            RootStart(900.0),
+            "Gains are over 1000.00, the higher of the root measured beside the candidates (900.00) and the session's "
+            "baseline (1000.00).",
+        ),
+        (
+            RootStart(error="cards lost"),
+            "Warning: the root was not measured beside the candidates (cards lost), so no gain is reported; the "
+            "session's baseline is 1000.00.",
+        ),
+    ],
+    ids=["baseline-low", "root-low", "not-measured"],
+)
+def test_the_report_says_what_its_gains_are_over(start: RootStart, says: str) -> None:
+    final = dataclasses.replace(CHOICE, root=root_beside(start, 1000.0))
+    report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
+
+    lines = report_markdown(report, "s", ISOLATION).splitlines()
+
+    at = lines.index(f"Reason: {final.reason}") + 1
+    assert lines[at : lines.index("", at)] == [says]
+
+
+def test_the_report_of_an_agentx_final_gives_each_accuracy_score_and_the_error_rate_gate_apart_from_it() -> None:
+    held = CandidateCheck(
+        FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 41.0),
+        accuracy_reason="GSM8K accuracy 0.880 is below the floor 0.90",
+        error_rate_passed=True,
+    )
+    passed = replace(held, accuracy_score=0.934, accuracy_reason="", error_rate_passed=False)
+    final = FinalChoice(None, (held, passed, replace(held, error="cut")), "none", METRIC, 64, root_accuracy=0.951)
+    report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
+
+    said = [line for line in report_markdown(report, "s", ISOLATION).splitlines() if "GSM8K" in line]
+
+    assert said == [
+        "- root: GSM8K accuracy 0.951 in PRELUDE",
+        "- integration: GSM8K accuracy 0.880 is below the floor 0.90; request error rate gate passed",
+        "- integration: GSM8K accuracy 0.934 passed; request error rate gate failed",
+    ]
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

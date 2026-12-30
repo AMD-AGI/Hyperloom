@@ -44,6 +44,7 @@ from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteC
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
 from inference_suite.contracts.report import FailedStep, LogRange
 from inference_suite.frameworks import Framework, PrepareStatus, framework_facts
+from inference_suite.golden import real_acceptance
 from inference_suite.runtime.gpus import await_free_gpus
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import (
@@ -199,9 +200,13 @@ def inherited_env(server: ServerConfig) -> dict[str, str]:
 
 
 def server_process_env(server: ServerConfig, framework: Framework, env: Mapping[str, str]) -> dict[str, str]:
-    """Make the server environment with its launch settings winning over the allowed host variables."""
+    """Make the server environment with its launch settings winning over the allowed host variables, whose acceptance
+    simulation a server that accepts for real is not given."""
     excluded = framework_facts(framework).gpu_assignment_excludes
-    return {name: value for name, value in {**inherited_env(server), **env}.items() if name not in excluded}
+    inherited = inherited_env(server)
+    if server.real_acceptance:
+        _, inherited = real_acceptance((), inherited)
+    return {name: value for name, value in {**inherited, **env}.items() if name not in excluded}
 
 
 class ServerLifecycle:
@@ -238,10 +243,10 @@ class ServerLifecycle:
             return self._reuse()
         return self._boot()
 
-    def release(self) -> Released:
+    def release(self, *, drain_timeout_sec: float = 0.0) -> Released:
         """Tear down an own round's server, or copy a boot or reuse round's stretch of the live log into the run_dir."""
         if self._spawned is not None and self.mode is LifecycleMode.OWN:
-            self._teardown_stop = self._teardown()
+            self._teardown_stop = self._teardown(drain_timeout_sec=drain_timeout_sec)
         own_log = self.mode in (LifecycleMode.OWN, LifecycleMode.EXTERNAL)
         return Released(None if own_log else self._copy_log(), self._teardown_stop, self._returncode)
 
@@ -364,11 +369,25 @@ class ServerLifecycle:
                     return Stop(FailedStep.SERVER_MODEL_FAILED, "; ".join(failed).replace(model, ""))
             time.sleep(POLL_SEC)
 
-    def _teardown(self) -> Stop | None:
+    def _drain_single_sigterm(self, spawned: Spawned, timeout_sec: float) -> None:
+        """Send one SIGTERM to the wrapped server process and wait up to ``timeout_sec`` (or a gate stop) so a wrapper
+        profiler such as rocprofv3 can finish flushing its trace before the process-group reap runs."""
+        if timeout_sec <= 0.0 or spawned.proc.poll() is not None:
+            return
+        spawned.proc.terminate()
+        deadline = time.monotonic() + timeout_sec
+        while spawned.proc.poll() is None:
+            now = time.monotonic()
+            if now >= deadline or self._gate.check(now) is not None:
+                return
+            time.sleep(min(POLL_SEC, max(0.0, deadline - now)))
+
+    def _teardown(self, *, drain_timeout_sec: float = 0.0) -> Stop | None:
         spawned, self._spawned = self._spawned, None
         if spawned is None:
             return None
         self._clock.mark(Phase.TEARDOWN)
+        self._drain_single_sigterm(spawned, drain_timeout_sec)
         reaped = spawned.reap()
         self._returncode = spawned.proc.returncode
         return _settle_pidfile(self._pidfile, reaped)

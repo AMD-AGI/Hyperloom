@@ -143,6 +143,15 @@ async def test_a_directory_in_the_options_is_where_the_host_publishes_and_the_ru
     assert JIT_CACHE_ENV not in branch_env, "the agent's own sandboxes are not told where the cache is"
 
 
+async def test_a_store_below_a_directory_that_does_not_exist_is_made_with_its_parents(tmp_path: Path) -> None:
+    store = tmp_path / "missing" / "store"
+
+    toolbox, _ = await _closing_build(tmp_path, jit_store=store)
+
+    published = toolbox.backend._config.jit_store
+    assert published is not None and published.root == store
+
+
 async def test_building_the_toolbox_prunes_a_key_no_test_has_used_for_long(tmp_path: Path) -> None:
     store = tmp_path / "store"
     idle = store / "snapshots" / AITER_JIT.name / ("e" * 64)
@@ -242,6 +251,21 @@ async def test_a_store_that_cannot_be_made_is_refused_and_the_session_refuses_ca
     (warning,) = warnings
     assert f"{blocker / 'store'} cannot be made or checked (NotADirectoryError" in warning and REFUSED_LOCAL in warning
     assert toolbox._acceptance._aiter_builds_missing == aiter_builds_missing({})
+
+
+async def test_any_os_error_in_making_the_store_starts_the_session_without_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not only a name below a file: a directory this account cannot write, which the suite cannot build as root."""
+
+    def unwritable(root: Path) -> Path:
+        raise PermissionError(13, "Permission denied", str(root))
+
+    monkeypatch.setattr("hyperloom.toolbox.jit_store.private_jit_store", unwritable)
+
+    toolbox, _ = await _closing_build(tmp_path, jit_store=tmp_path / "store")
+
+    assert toolbox.backend._config.jit_store is None
 
 
 async def test_a_store_another_account_owns_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

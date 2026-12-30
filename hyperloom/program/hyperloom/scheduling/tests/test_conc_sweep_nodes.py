@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.measurement import SandboxFacts, TestResult
-from hyperloom.scheduling import final
+from hyperloom.scheduling.conc_sweep.rows import kept_arms
 from hyperloom.scheduling.tests.test_conc_sweep import (  # noqa: F401
     AGENTX,
     _layout,
@@ -167,10 +167,10 @@ def test_a_session_measured_in_a_grant_s_sandboxes_keeps_every_point_wherever_it
 def test_the_arms_a_run_keeps_of_one_concurrency(points: dict[str, str | None], kept: set[str]):
     rows = {arm: {"node": node} for arm, node in points.items()}
 
-    assert final.kept_arms(rows, 2, OTHER) == kept
+    assert kept_arms(rows, 2, OTHER) == kept
 
 
 def test_a_baseline_only_sweep_keeps_its_points_of_another_node():
     """One arm is a whole concurrency: its curve pairs nothing."""
 
-    assert final.kept_arms({"baseline": {"node": FIRST}}, 1, OTHER) == {"baseline"}
+    assert kept_arms({"baseline": {"node": FIRST}}, 1, OTHER) == {"baseline"}

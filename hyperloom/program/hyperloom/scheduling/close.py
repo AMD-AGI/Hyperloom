@@ -28,7 +28,8 @@ from hyperloom.blackboard.codec import encode
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.exports import CloseExports, SessionExports, step_lines
-from hyperloom.scheduling.final import FinalChoice
+from hyperloom.scheduling.final import CandidateCheck, FinalChoice
+from hyperloom.scheduling.final_root import RootBeside
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import live_processes
@@ -156,10 +157,10 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
     chosen = final.chosen
     head = f"Chosen: {chosen.label} `{chosen.commit}` on {chosen.branch}" if chosen else "Chosen: none"
     header = (
-        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain over baseline % "
+        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain % "
         "| reproduced | vs its record % | refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
-    lines = [head, f"Reason: {final.reason}", "", header, "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = [head, f"Reason: {final.reason}", *_root_lines(final.root), "", header, "|---" * 12 + "|"]
     for check in final.checks:
         candidate = check.candidate
         degraded = ", ".join(str(conc) for conc in check.degraded_concs)
@@ -169,7 +170,34 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
             f"| {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
             f"| {', '.join(check.waived)} | {check.regression_cases} | {degraded} | {check.error} |"
         )
-    return lines
+    if final.root_accuracy is None:
+        return lines
+    accuracy = [_accuracy_line(check) for check in final.checks if not check.error]
+    return [*lines, "", f"- root: GSM8K accuracy {final.root_accuracy:.3f} in PRELUDE", *accuracy]
+
+
+def _accuracy_line(check: CandidateCheck) -> str:
+    """What an AgentX candidate's accuracy test found and, apart from it, its request error rate gate."""
+
+    accuracy = check.accuracy_reason or f"GSM8K accuracy {check.accuracy_score:.3f} passed"
+    errors = "passed" if check.error_rate_passed else "failed"
+    return f"- {check.candidate.label}: {accuracy}; request error rate gate {errors}"
+
+
+def _root_lines(root: RootBeside | None) -> list[str]:
+    """What the gains are over: the higher of the root as FINAL measured it and the session's baseline."""
+
+    if root is None:
+        return []
+    if root.value is None or root.reference is None:
+        return [
+            f"Warning: the root was not measured beside the candidates ({root.error or 'no reason given'}), so no "
+            f"gain is reported; the session's baseline is {root.baseline:.2f}."
+        ]
+    return [
+        f"Gains are over {root.reference:.2f}, the higher of the root measured beside the candidates "
+        f"({root.value:.2f}) and the session's baseline ({root.baseline:.2f})."
+    ]
 
 
 def _pct(value: float | None) -> str:

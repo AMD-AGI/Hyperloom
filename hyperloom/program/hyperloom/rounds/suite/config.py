@@ -13,8 +13,9 @@ not hold -- where the round writes, its interpreter, lifecycle and telemetry -- 
 An AgentX point runs the agentx-harness replay on the launch its ``agentx.launch_overrides`` composed on the session
 base, above the base's golden layer; a profile point turns the torch profiler on for the window it asks for, its
 environment over the server environment of the framework's shipped profile configuration, as a fixed-sequence profile
-point's is. An MLPerf point (``benchmark_script`` names the MLPerf agentic client) runs the MLPerf harness against the
-round's own server, which serves under the model name the harness requests.
+point's is. One that sets ``EVAL_ONLY`` runs the eval in the replay's place, on that launch with the acceptance
+simulation taken out. An MLPerf point (``benchmark_script`` names the MLPerf agentic client) runs the MLPerf harness
+against the round's own server, which serves under the model name the harness requests.
 
 A scriptable point (xDiT, or a custom session's own benchmark and eval scripts) runs its session base's script once
 with the point's environment (:func:`scriptable_workload`); the quality gate the script writes is its eval, so it
@@ -171,6 +172,8 @@ _PROBE_MIN_SAMPLES = 128
 _PROBE_LENGTH_RATIO = 0.75
 #: The few-shot count of InferenceX's ``infx/evals/gsm8k.yaml``.
 _GSM8K_FEWSHOT = 5
+#: The output budget InferenceX gives an answer of its AgentX evals.
+_AGENTX_MAX_TOKENS_CAP = 16384
 
 #: The frameworks whose generic launcher always passes ``--max-model-len`` (sglang's leaves the context to the host).
 _LAUNCHER_CONTEXT_LENGTH = frozenset({Framework.VLLM, Framework.ATOM})
@@ -418,7 +421,7 @@ def _fixed(point: _Point) -> FixedWorkload:
     )
 
 
-def _eval(point: _Point, enabled: bool) -> EvalConfig:
+def _eval(point: _Point, enabled: bool, max_tokens_cap: int = DEFAULT_MAX_TOKENS_CAP) -> EvalConfig:
     task = point.text(ENV_EVAL_TASKS) or EvalTask.GSM8K.value
     if task != EvalTask.GSM8K.value:
         raise ConfigError(f"the point evaluates {task!r}; a round evaluates {EvalTask.GSM8K.value} only")
@@ -428,7 +431,7 @@ def _eval(point: _Point, enabled: bool) -> EvalConfig:
         num_fewshot=_GSM8K_FEWSHOT,
         concurrency=point.integer(ENV_CONC),
         limit=None if limit is None else point.integer(ENV_EVAL_LIMIT),
-        max_tokens_cap=DEFAULT_MAX_TOKENS_CAP,
+        max_tokens_cap=max_tokens_cap,
         probe=EvalProbe(enabled=True, min_samples=_PROBE_MIN_SAMPLES, length_ratio=_PROBE_LENGTH_RATIO),
     )
 
@@ -606,18 +609,19 @@ def _agentx_config(
     _check_agentx_block(_agentx_block(bench))
     _check_agentx_envs(point, base)
     point = replace(point, model=point.text(_MODEL_PATH_ENV) or point.model)
-    measures = not boot_only
+    evaluates = point.flag(ENV_EVAL_ONLY)  # alone: materializing an AgentX point turns RUN_EVAL off
+    measures = not (boot_only or evaluates)
     if measures and torch_profiler(bench).get("enabled"):
         point = replace(point, envs={**_shipped_profile_env(point.framework), **point.envs})
     if settings.server_url is not None:
         settings = _measuring_external(settings)
-    server = _agentx_server(point, bench, base, settings)
+    server = replace(_agentx_server(point, bench, base, settings), real_acceptance=evaluates)
     return SuiteConfig(
         server=profiled_server(server, bench, base) if measures else server,
         workload=WorkloadKind.AGENTX if measures else WorkloadKind.NONE,
         agentx=_agentx_workload(point, base) if measures else None,
         profile=agentx_profile(bench, point.framework) if measures else ProfileConfig(enabled=False),
-        eval=_eval(point, enabled=False),
+        eval=_eval(point, enabled=evaluates, max_tokens_cap=_AGENTX_MAX_TOKENS_CAP),
         telemetry=settings.telemetry,
         lifecycle=settings.lifecycle,
         deadlines=_deadlines(point, settings),

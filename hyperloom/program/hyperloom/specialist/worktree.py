@@ -18,8 +18,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
-import http.client
-import importlib.metadata
 import logging
 import os
 import re
@@ -28,7 +26,6 @@ import stat
 import subprocess
 import tempfile
 import threading
-import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -43,33 +40,38 @@ from hyperloom.measure.compile import (
     locate_source,
 )
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
-from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.measure.user_tree import UserTree, session_tree
 from hyperloom.contracts.sources import NativeTree, SourceRoot, laid_sections, meta_sections, source_roots
 from hyperloom_common.git_safety import (
-    NO_EXCLUDES_FILE,
-    app_git,
     check_session_repository,
-    check_shared_repository,
-    git_argv,
     git_dir_umask,
-    git_env,
     share_objects_and_refs,
     trusted_admin_dir,
 )
 from hyperloom_common.shared_storage import (
-    SHARED_CHILD_UMASK,
     SHARED_DIR_MODE,
     directory_is_shared,
     make_shared_dirs,
     parent_is_shared,
 )
 from hyperloom.repo.isolated_git import (
-    SESSION_IDENTITY,
     INIT,
-    blank_driver_programs,
-    leading_options,
-    trusting,
+)
+from hyperloom.specialist.upstream import (
+    _HEAD,
+    _QUIET,
+    _REV_PARSE,
+    SKIPPED,
+    Upstream,
+    _checkout_upstream,
+    installed_upstream,
+    unresolved_release,
+)
+from hyperloom.specialist.worktree_git import (
+    _GIT_DIR,
+    GIT_TIMEOUT_S,
+    WorktreeError,
+    _git,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,70 +93,23 @@ _EXTENSION = re.compile(r"\.(abi3|cpython-[^.]+)\.so$")
 THIRD_PARTY_COPY = "hyperloom-third-party-trees"
 _EXCLUDE = ":(exclude)"
 _DIFF_HEADER = re.compile(r'^diff --git "?a/(?P<old>.+?)"? "?b/(?P<new>.+?)"?\r?\n?$')
-#: Built files a text patch can never change.
-SKIPPED = ("__pycache__", "*.pyc", "*.pyo", "*.so", "*.a", "*.o", "*.co", "*.hsaco")
 BASE_BRANCH = "installed"
 HEAD_SUBJECT = "head "
-GIT_TIMEOUT_S = 300.0
-# The bytes must reach the patch as they are on disk.
-_FIXED_CONFIG = (
-    "-c",
-    "core.autocrlf=false",
-    "-c",
-    "core.safecrlf=false",
-    "-c",
-    "diff.noprefix=false",
-    "-c",
-    "diff.mnemonicPrefix=false",
-)
 _ADD = "add"
 _STAGE = (_ADD, "--all", "--")
 #: Paths per ``add -N``: at PATH_MAX each, 1 MiB, inside the kernel's 2 MiB for arguments.
 _ADD_BATCH = 256
 #: A repository nested in a worktree, tracked or not, is no part of a change: a diff never looks into one.
 _NO_NESTED = "--ignore-submodules=all"
-_HEAD = "HEAD"
 #: The commit the worktree's last sync made, kept apart for each worktree as ``refs/worktree/*`` is: an agent may commit
 #: its change on top, and the change is everything since.
 _SYNCED = "refs/worktree/hyperloom/synced"
-_REV_PARSE = "rev-parse"
-_GIT_DIR = ".git"
 _OWNER_DIR, _OWNER_FILE = 0o755, 0o644
 _INFO_DIR = "info"
-_QUIET = "--quiet"
 _DIFF = "diff"
 _CACHED = "--cached"
 #: A diff as the toolbox applies it, whatever colour, external diff driver or text conversion a config asks for.
 _PLAIN = ("--no-color", "--no-ext-diff", "--no-textconv")
-
-
-class WorktreeError(RuntimeError):
-    """A git command on the source base or a worktree failed."""
-
-
-#: The commit a source build's version names, as setuptools-scm writes it: ``0.5.21.dev20261008+g11b1fb21de``.
-_BUILT_FROM = re.compile(r"\+g([0-9a-f]{7,40})")
-
-
-@dataclass(frozen=True)
-class Upstream:
-    """The repository and the full commit an installed package was built from."""
-
-    repo: str
-    commit: str
-
-
-def installed_upstream(package: PackageBase) -> Upstream | None:
-    """Where ``package`` was built from: the commit its version names, resolved in the checkout it is installed from,
-    and that checkout's origin; for a wheel, which has no checkout and ships no full commit, see
-    :func:`_wheel_upstream`. ``None`` when the version names no commit or neither resolves it."""
-    named = _BUILT_FROM.search(package.dist_version or "")
-    if named is None:
-        return None
-    abbreviated = named.group(1)
-    return _checkout_upstream(package.path, abbreviated) or _wheel_upstream(
-        package.path, package.dist_name, abbreviated
-    )
 
 
 def source_upstream(layout: ComponentLayoutSpec, source: PackageBase) -> Upstream | None:
@@ -179,83 +134,6 @@ def component_upstream(component: str) -> Upstream | None:
     return source_upstream(layout, locate_source(layout))
 
 
-def _checkout_upstream(path: Path, abbreviated: str) -> Upstream | None:
-    # The image's checkout may belong to another user, and the system or global config that trusted it is not read.
-    trusted = ("-c", "safe.directory=*")
-    try:
-        commit = _git(path, *trusted, _REV_PARSE, "--verify", _QUIET, f"{abbreviated}^{{commit}}").strip()
-        repo = _git(path, *trusted, "remote", "get-url", "origin").strip()
-    except WorktreeError:
-        return None
-    return Upstream(repo, commit) if commit and repo else None
-
-
-#: A full commit standing alone in an image reference (``vllm-openai-rocm:nightly-rocm100-<commit>``), not inside a
-#: longer hex run such as a digest.
-_FULL_COMMIT = re.compile(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])")
-_GITHUB_REPO = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+")
-#: The first line of a commit's ``.patch`` on GitHub, as ``git format-patch`` writes it.
-_PATCH_FROM = re.compile(r"From (?P<commit>[0-9a-f]{40}) ")
-PATCH_TIMEOUT_S = 10.0
-_PATCH_HEAD_BYTES = 128
-
-
-#: Each wheel's upstream once resolved, by :func:`_wheel_upstream`'s arguments.
-_RESOLVED: dict[tuple[Path, str | None, str], Upstream] = {}
-
-
-def _wheel_upstream(path: Path, dist_name: str | None, abbreviated: str) -> Upstream | None:
-    """The upstream of the wheel installed at ``path``: the GitHub repository its metadata declares, at the full commit
-    the active image's reference names when it starts with ``abbreviated``, else the one that repository resolves
-    ``abbreviated`` to. Kept once resolved, as the image and the wheel stay the same for the process and the lookup is
-    a network call; one that failed is made again at the next call, as GitHub may answer it then."""
-    key = (path, dist_name, abbreviated)
-    if key in _RESOLVED:
-        return _RESOLVED[key]
-    repo = _declared_repo(path, dist_name)
-    if repo is None:
-        return None
-    commit = _image_commit(abbreviated) or _github_commit(repo, abbreviated)
-    if commit is None:
-        return None
-    _RESOLVED[key] = Upstream(repo, commit)
-    return _RESOLVED[key]
-
-
-def _declared_repo(path: Path, dist_name: str | None) -> str | None:
-    """The GitHub repository the distribution ``dist_name`` beside ``path`` declares as a project URL."""
-    if dist_name is None:
-        return None
-    found = next(iter(importlib.metadata.distributions(name=dist_name, path=[str(path.parent)])), None)
-    if found is None:
-        return None
-    declared = [entry.split(",", 1)[-1].strip().rstrip("/") for entry in found.metadata.get_all("Project-URL") or []]
-    return next((url for url in declared if _GITHUB_REPO.fullmatch(url)), None)
-
-
-def _image_commit(abbreviated: str) -> str | None:
-    try:
-        reference = active_image().ref
-    except ImagePinError:
-        return None
-    return next((commit for commit in _FULL_COMMIT.findall(reference) if commit.startswith(abbreviated)), None)
-
-
-def _github_commit(repo: str, abbreviated: str) -> str | None:
-    named = _PATCH_FROM.match(_patch_head(f"{repo}/commit/{abbreviated}.patch") or "")
-    return named["commit"] if named and named["commit"].startswith(abbreviated) else None
-
-
-def _patch_head(url: str) -> str | None:
-    """The first line of the patch at ``url``, ``None`` when it cannot be read."""
-    try:
-        with urllib.request.urlopen(url, timeout=PATCH_TIMEOUT_S) as reply:
-            return reply.readline(_PATCH_HEAD_BYTES).decode("ascii", "replace")
-    except (OSError, http.client.HTTPException) as error:
-        logger.warning("cannot read %s, so its commit stays unresolved: %s", url, error)
-        return None
-
-
 def source_unkept(component: str, recipe: Recipe) -> str:
     """Why no change to ``component``'s source can land on ``recipe``, ``""`` when one can: a component new on the
     recipe lands with the upstream commit its source came from (:func:`source_upstream`), which the rule gate
@@ -271,117 +149,18 @@ def source_unkept(component: str, recipe: Recipe) -> str:
     if source_upstream(layout, package) is not None:
         return ""
     version = package.dist_version or "(no version)"
+    release = unresolved_release(package)
+    if release:
+        return (
+            f"the recipe does not carry {component}, and the image's {component} {version} names no upstream commit:"
+            f" {release}, so the rule gate refuses a source change for lacking its upstream repository and commit"
+        )
     return (
         f"the recipe does not carry {component}, and the image's {component} {version} names no upstream commit a"
         " checkout holds, and neither the image's reference nor its declared GitHub repository resolves the abbreviated"
         " one a wheel's version names, so the rule gate refuses a source change for lacking its upstream repository and"
         " commit"
     )
-
-
-def _git(cwd: Path, *args: str, index: Path | None = None, common: Path | None = None, base: bool = False) -> str:
-    """``git <args>`` in ``cwd``.
-
-    With ``common``, ``cwd`` is a branch's worktree, which the agent writes, made from the repository whose git
-    directory is ``common``: git runs by :func:`~hyperloom_common.git_safety.app_git`, against the worktree's admin
-    directory only once it is proven the app's and ``common``'s, never against one the worktree's gitfile was pointed
-    at. Otherwise ``cwd`` is the source base or an image's checkout: every driver program its config defines is blanked
-    (:func:`~hyperloom.repo.isolated_git.blank_driver_programs`) and the tree is trusted whoever owns it
-    (``safe.directory``), as an earlier leg that made it may have been another account; when ``cwd`` holds a shared
-    repository (:func:`~hyperloom_common.git_safety.check_shared_repository`), what git reads besides objects and refs
-    must be its maker's alone, or nothing runs, and git is pinned to that git directory (``GIT_COMMON_DIR``) and runs
-    under the shared child umask, so the admin directory of a worktree it adds is the group's. With ``base``, ``cwd``
-    is the source base, which below shared storage must be such a repository
-    (:func:`~hyperloom_common.git_safety.check_session_repository`). Either way no program the config names runs. An
-    ``init`` runs under :func:`~hyperloom_common.git_safety.git_dir_umask`, any other command under this process's
-    umask, or the shared child umask there."""
-    pinned = SESSION_IDENTITY if index is None else {**SESSION_IDENTITY, "GIT_INDEX_FILE": str(index)}
-    if common is not None:
-        return _worktree_git(cwd, common, args, pinned)
-    umask = git_dir_umask() if tuple(args[: len(INIT)]) == INIT else -1
-    shared = _base_is_shared if base else _shared_git_dir
-    try:
-        if shared(cwd):
-            pinned = {**pinned, "GIT_COMMON_DIR": str(cwd / _GIT_DIR)}
-            umask = SHARED_CHILD_UMASK
-    except OSError as error:
-        raise WorktreeError(f"git in {cwd} was refused: {error}") from error
-    env = git_env(**pinned)
-    trusted = trusting(cwd)
-    try:
-        blanked = blank_driver_programs(cwd, env, *trusted, *leading_options(args))
-    except (OSError, subprocess.SubprocessError) as error:
-        raise WorktreeError(f"git config in {cwd} cannot be read to blank its filter drivers: {error}") from error
-    done = subprocess.run(
-        git_argv(*trusted, *_FIXED_CONFIG, *blanked, *args),
-        cwd=cwd,
-        env=env,
-        umask=umask,
-        capture_output=True,
-        timeout=GIT_TIMEOUT_S,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise WorktreeError(f"git {args[0]} in {cwd} exited {done.returncode}: {done.stderr.decode(errors='replace')}")
-    return done.stdout.decode()
-
-
-def _base_is_shared(cwd: Path) -> bool:
-    """Whether the source base ``cwd`` holds a shared repository, checked before git runs there as a session's
-    (:func:`~hyperloom_common.git_safety.check_session_repository`).
-
-    Raises:
-        OSError: It holds state another account could have written, or lies below shared storage and is not laid out
-            shared or has a ``.git`` that is no directory.
-    """
-    return check_session_repository(cwd / _GIT_DIR) is not None
-
-
-def _shared_git_dir(cwd: Path) -> bool:
-    """Whether ``cwd`` holds the git directory of a shared repository, checked before git runs there
-    (:func:`~hyperloom_common.git_safety.check_shared_repository`).
-
-    Raises:
-        OSError: It holds state another account could have written.
-    """
-    try:
-        info = (cwd / _GIT_DIR).lstat()
-    except FileNotFoundError:
-        return False
-    return stat.S_ISDIR(info.st_mode) and check_shared_repository(cwd / _GIT_DIR) is not None
-
-
-def _worktree_git(worktree: Path, common: Path, args: Sequence[str], pinned: Mapping[str, str]) -> str:
-    """``git <args>`` in the branch worktree ``worktree`` by ``app_git``; raises :class:`WorktreeError` when it fails
-    or is refused, the worktree's git metadata not being the app's. ``app_git`` allows no transport, so a promisor
-    remote's lazy fetch starts nothing either."""
-    env = {**pinned, "LC_ALL": "C"}
-    try:
-        admin = trusted_admin_dir(worktree, common)
-        done = app_git(worktree, *NO_EXCLUDES_FILE, *_FIXED_CONFIG, *args, timeout=GIT_TIMEOUT_S, env=env, admin=admin)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise WorktreeError(f"git {args[0]} in {worktree} was refused: {error}") from error
-    if done.returncode != 0:
-        raise WorktreeError(
-            f"git {args[0]} in {worktree} exited {done.returncode}: {done.stderr.strip()}{_blanked(worktree, common)}"
-        )
-    return done.stdout
-
-
-def _blanked(worktree: Path, common: Path) -> str:
-    """What a failed command in ``worktree`` was not allowed to run: the driver programs the repository's config names,
-    which ``app_git`` ran as empty, so a command that needs one (a required filter) fails; ``""`` when it names none."""
-    try:
-        admin = trusted_admin_dir(worktree, common)
-        pairs = blank_driver_programs(
-            worktree, git_env(GIT_COMMON_DIR=str(admin.parent.parent)), "--git-dir", str(admin)
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    keys = sorted({setting.partition("=")[0] for setting in pairs[1::2]})
-    if not keys:
-        return ""
-    return f" (the app runs no program a repository's config names; it ran these as empty: {', '.join(keys)})"
 
 
 def _write_owner_file(path: Path, text: str, umask: int) -> None:
@@ -735,14 +514,22 @@ def _ignore(root: Path, built: Sequence[str]) -> Callable[[str, list[str]], set[
 
 def _with_checkout(component: str, package: PackageBase, layout: ComponentLayoutSpec) -> Path:
     """Where ``package`` is installed, refused for a component whose meta trees the base lays out when its upstream
-    commit cannot be resolved (:func:`installed_upstream`): a recipe pins a component to a full upstream commit."""
-    if meta_sections(layout) and installed_upstream(package) is None:
+    commit cannot be resolved (:func:`installed_upstream`): a recipe pins a component to a full upstream commit. The
+    refusal says why: of a release, what its install and its repository settled, with what git said of a repository
+    that did not answer."""
+    if not meta_sections(layout) or installed_upstream(package) is not None:
+        return package.path
+    release = unresolved_release(package)
+    if release:
         raise UnsupportedComponentError(
-            f"{component} at {package.path} is installed with no git checkout that holds the commit its version "
-            f"{package.dist_version!r} names, and neither the image's reference nor its declared GitHub repository "
-            "resolves it, so no recipe can pin where its sources came from"
+            f"{component} {package.dist_version} at {package.path} names no upstream commit: {release}, so no recipe"
+            " can pin where its sources came from"
         )
-    return package.path
+    raise UnsupportedComponentError(
+        f"{component} at {package.path} is installed with no git checkout that holds the commit its version "
+        f"{package.dist_version!r} names, and neither the image's reference nor its declared GitHub repository "
+        "resolves it, so no recipe can pin where its sources came from"
+    )
 
 
 def with_optional_aiter(
@@ -750,9 +537,11 @@ def with_optional_aiter(
 ) -> _Built:
     """What ``build`` makes over a source base laid out at ``source`` from ``framework``, aiter and the ``native``
     components, or without aiter when the base refuses it: not installed in the image, or installed with an upstream
-    commit :func:`installed_upstream` cannot resolve. The session's start checked the framework, and the toolbox's
-    build preflight the native checkouts, so a refusal is aiter's. The native components come last: one may lie
-    inside the framework's tree."""
+    commit :func:`installed_upstream` cannot resolve, which of a release is also so when its repository did not
+    answer. The base is built once, so aiter then stays out for the session and every resume of it; the warning
+    carries the refusal's reason. The session's start checked the framework, and the toolbox's build preflight the
+    native checkouts, so a refusal is aiter's. The native components come last: one may lie inside the framework's
+    tree."""
     try:
         return build((framework, AITER, *native))
     except UnsupportedComponentError as refused:

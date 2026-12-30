@@ -23,7 +23,7 @@ import logging
 import statistics
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
@@ -359,18 +359,42 @@ class PendingBuilds:
             )
 
 
+class _Finished(NamedTuple):
+    """A finished test of the submit log: the kind its request names, its wall time and whether it succeeded."""
+
+    kind: object
+    seconds: float
+    succeeded: bool
+
+
+def _finished_tests(entries: Iterable[LogEntry]) -> list[_Finished]:
+    finished = []
+    for entry in entries:
+        result = (entry.outcome or {}).get(_RESULT)
+        if not isinstance(result, dict):
+            continue
+        started, ended = result.get("started_at"), result.get("finished_at")
+        if isinstance(started, (int, float)) and isinstance(ended, (int, float)) and ended >= started:
+            succeeded = result.get("validity") == Validity.SUCCEEDED.value
+            finished.append(_Finished(entry.request.get("kind"), float(ended) - float(started), succeeded))
+    return finished
+
+
 def median_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
     """The median wall time of the finished tests of ``kind`` the submit log holds; 0 when it holds none."""
 
-    seconds = []
-    for entry in entries:
-        result = (entry.outcome or {}).get(_RESULT)
-        if entry.request.get("kind") != kind.value or not isinstance(result, dict):
-            continue
-        started, finished = result.get("started_at"), result.get("finished_at")
-        if isinstance(started, (int, float)) and isinstance(finished, (int, float)) and finished >= started:
-            seconds.append(float(finished) - float(started))
+    seconds = [test.seconds for test in _finished_tests(entries) if test.kind == kind.value]
     return float(statistics.median(seconds)) if seconds else 0.0
+
+
+def longest_test_seconds(entries: Iterable[LogEntry], kind: TestKind) -> float:
+    """The longest wall time of the tests of ``kind`` that succeeded, of those of any kind when none of ``kind`` did;
+    0 when no test has succeeded. Half the tests of a kind outrun the median one, and no test that measured has outrun
+    this; one that stalled or ran into its timeout says nothing of how long a test takes."""
+
+    measured = [test for test in _finished_tests(entries) if test.succeeded]
+    of_kind = [test.seconds for test in measured if test.kind == kind.value]
+    return max(of_kind or [test.seconds for test in measured], default=0.0)
 
 
 def build_failure_result(request_id: str, end: BuildEnd, builds: tuple[BuildCharge, ...]) -> TestResult:
@@ -393,5 +417,6 @@ __all__ = [
     "BuildNeed",
     "PendingBuilds",
     "build_failure_result",
+    "longest_test_seconds",
     "median_test_seconds",
 ]

@@ -8,9 +8,11 @@ unexpressed what the session's frozen base launch names
 (:func:`~hyperloom.session.prelude_reader.launched_root`): the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 roofline models for the workload (:func:`roofline_ceiling`). Three
-things then run together, any of them failing ending the others: as many tests of the root as the rule gate asks for,
-from which the gate writes the baseline and its bar; a PROFILE test of the root and its trace digest in the
-toolbox (:meth:`~hyperloom.scheduling.events.IntegrationProfiler.profile_root`), which PRELUDE waits for so
+things are then started together, any of them failing ending the others: as many tests of the root as the rule gate
+asks for, from which the gate writes the baseline and its bar, and on AgentX its accuracy test; a PROFILE test of the
+root and its trace digest in the toolbox
+(:meth:`~hyperloom.scheduling.events.IntegrationProfiler.profile_root`), which the toolbox's queue runs alone, after
+these tests, and which PRELUDE waits for so
 the opening judge call reads the root's op shares, and which a backend that cannot profile or analyse leaves as its
 decision only; and the replay of the Recipe KB's champion. An AgentX root's analysis is submitted once the baseline
 measurement has ended, since its phase windows are weighted by the lengths the baseline measured; PRELUDE waits for that
@@ -19,7 +21,7 @@ one test of this workload takes; it is FINAL's reserve.
 
 The session profile is known once the root is committed, so the Recipe KB's champions for it are read as warm-start
 leads for the specialists at once, the best of them prepared for replay on the root's image and offered to the
-integrator as the session's champion, which replays it beside the root tests and the profile, judges it once the
+integrator as the session's champion, which replays it beside the root tests, judges it once the
 baseline is anchored, and EXPLORE opens on it when it beats the baseline. Their files are in the session's blob store;
 no Recipe KB, or none of its champions in this session's scope, gives none, and a KB that cannot be read is recorded
 and gives none either. Each replay is checked against the toolbox's acceptance on the root, queueing nothing: one it
@@ -54,7 +56,7 @@ from hyperloom.roofline.roofline_ceiling import DecodeShape, decode_ceiling_tok_
 from hyperloom.measure.compile import BlobStore
 from hyperloom.contracts.gate import NotMeasured, SessionGate
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.blackboard.records import LineageEvent, SessionProfile
+from hyperloom.contracts.blackboard.records import BaselineRecord, LineageEvent, SessionProfile
 from hyperloom.contracts.blackboard.vocab import LineageKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected
@@ -195,8 +197,8 @@ class Prelude:
 
     async def root(self, workload: Workload, base_image_digest: str) -> PreludeResult:
         """Root the session on ``base_image_digest`` and measure its baseline; raises :class:`PreludeFailed` when there
-        is none. The root tests, the root's profile and the champion's replay run together once the root is committed,
-        any of them failing ending the others."""
+        is none. The root tests, the root's profile and the champion's replay are started together once the root is
+        committed, any of them failing ending the others; the toolbox's queue runs the profile alone."""
 
         recipe = await self._launched_root(workload.framework, base_image_digest)
         opened = await self._open_root(recipe, workload)
@@ -204,7 +206,10 @@ class Prelude:
         self._decisions.record(
             Decision(DecisionKind.PRELUDE, ROOT_COMMITTED, INTEGRATION_BRANCH, {"root_commit": opened.commit})
         )
-        baseline = asyncio.ensure_future(self._measure_baseline(opened.commit))
+        # The tasks submit in the order they are made: the profile waits for the root tests, not they for the profile.
+        anchored = asyncio.ensure_future(self._anchor_baseline(opened.commit))
+        accurate = [asyncio.ensure_future(self._test_accuracy(opened.commit))] if workload.agentx else []
+        baseline = asyncio.ensure_future(self._measure_baseline(anchored, *accurate))
         # An AgentX point names no prompt and output length: its analysis waits for the lengths the baseline measures.
         lengths = baseline if workload.agentx else None
         profiled = asyncio.ensure_future(self._profile_root_commit(opened.commit, lengths))
@@ -334,32 +339,18 @@ class Prelude:
             return replace(lead, unchecked=PREFLIGHT_OUT_OF_TIME)
         return lead
 
-    async def _measure_baseline(self, root: str) -> float:
-        """Measure the baseline on ``root`` with the root tests the rule gate asks for and have it anchor them; return
-        the longest wall time, in seconds, of the root tests it anchored on. Raises :class:`PreludeFailed` when a
-        baseline test is refused, which takes back the ones accepted before it, or the baseline anchors nothing; a
-        cancelled measurement takes its root tests back. The other tests of the integration branch, the root's profile
-        and the champion's replay, are their own callers' to take back."""
+    async def _measure_baseline(self, anchored: asyncio.Task[BaselineRecord], *accurate: asyncio.Task[None]) -> float:
+        """Wait for the baseline to be ``anchored`` and, on AgentX, the root found ``accurate``, either failing ending
+        the other; return the longest wall time, in seconds, of the root tests it anchored on. A session is taken up, or
+        finished, only from the decision that follows both."""
 
-        request = integration_test_request(TestKind.TEST, Purpose.BASELINE, root)
-        request_ids: list[str] = []
-        try:
-            for _ in range(await self._gate.baseline_test_count()):
-                request_ids.append(await self._tests.submit(request))
-            baseline = await self._gate.establish_baseline(root, request_ids)
-        except RequestRejected as exc:
-            await self._withdraw(request_ids)
-            raise PreludeFailed(f"the toolbox refused the baseline test: {exc}") from exc
-        except NotMeasured as exc:
-            raise PreludeFailed(f"the baseline anchors nothing: {exc}") from exc
-        except asyncio.CancelledError:
-            await asyncio.shield(self._withdraw(request_ids))
-            raise
+        await together(anchored, *accurate)
+        baseline = anchored.result()
         records = [await self._blackboard.record(request_id) for request_id in baseline.request_ids]
         results = [record.result for record in records if record.result is not None]
         if self._quality is not None:
             await asyncio.to_thread(self._keep_quality_reference, self._quality, results)
-        longest = _longest_wall_seconds(results)
+        longest = longest_wall_seconds(results)
         self._decisions.record(
             Decision(
                 DecisionKind.PRELUDE,
@@ -369,6 +360,38 @@ class Prelude:
             )
         )
         return longest
+
+    async def _anchor_baseline(self, root: str) -> BaselineRecord:
+        """Measure the baseline on ``root`` with the root tests the rule gate asks for and have it anchor them. Raises
+        :class:`PreludeFailed` when a baseline test is refused, which takes back the ones accepted before it, or the
+        baseline anchors nothing; a cancelled measurement takes its root tests back. The other tests of the integration
+        branch, the root's profile and the champion's replay, are their own callers' to take back."""
+
+        request = integration_test_request(TestKind.TEST, Purpose.BASELINE, root)
+        request_ids: list[str] = []
+        try:
+            for _ in range(await self._gate.baseline_test_count()):
+                request_ids.append(await self._tests.submit(request))
+            return await self._gate.establish_baseline(root, request_ids)
+        except RequestRejected as exc:
+            await self._withdraw(request_ids)
+            raise PreludeFailed(f"the toolbox refused the baseline test: {exc}") from exc
+        except NotMeasured as exc:
+            raise PreludeFailed(f"the baseline anchors nothing: {exc}") from exc
+        except asyncio.CancelledError:
+            await asyncio.shield(self._withdraw(request_ids))
+            raise
+
+    async def _test_accuracy(self, root: str) -> None:
+        """Raise :class:`PreludeFailed` unless ``root`` passes the accuracy test FINAL holds a candidate to."""
+
+        request = integration_test_request(TestKind.ACCURACY, Purpose.BASELINE, root)
+        try:
+            grade = await self._tests.judged(request, self._gate.grade_accuracy)
+        except RequestRejected as exc:
+            raise PreludeFailed(f"the toolbox refused the baseline's accuracy test: {exc}") from exc
+        if not grade.passed:
+            raise PreludeFailed(f"the root cannot start a session: {grade.reason}")
 
     def _keep_quality_reference(self, quality: QualityReference, results: Iterable[TestResult]) -> None:
         """Keep the quality reference the first of the baseline's ``results`` made, in the session's blob store."""
@@ -395,7 +418,7 @@ def _launch_only(lead: WarmLead, root: Recipe) -> WarmLead:
     return replace(lead, replay=replay if replay.on(root, "") is not None else None)
 
 
-def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
+def longest_wall_seconds(results: Iterable[TestResult]) -> float:
     """The longest start-to-finish time among ``results``; 0 for none."""
 
     return max(
@@ -470,5 +493,6 @@ __all__ = [
     "PreludeResult",
     "PreludeServices",
     "WarmStartSource",
+    "longest_wall_seconds",
     "roofline_ceiling",
 ]

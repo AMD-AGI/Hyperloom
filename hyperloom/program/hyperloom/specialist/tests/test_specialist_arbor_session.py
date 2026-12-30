@@ -36,7 +36,7 @@ from hyperloom.tests.agent_rig import (
     _replayed,
     _until,
 )
-from hyperloom.tests.arbor_rig import LAUNCH, REASONS, _arbor_repo, install_arbor
+from hyperloom.tests.arbor_rig import LAUNCH, REASONS, _arbor_repo, eval_settings, install_arbor
 from hyperloom.tests.base_records import TOKEN, frozen_credential_base
 
 
@@ -80,7 +80,7 @@ async def test_arbor_starts_with_the_start_s_kernel_tables_and_a_keep_that_keeps
 
     config = json.loads((tmp_path / BRANCH / "session" / AGENT_DIR / "src" / CONFIG_FILE).read_text())
     given = json.loads((tmp_path / BRANCH / "session" / START_TABLES_FILE).read_text())[TABLE_ENV]["value"]
-    assert config["server_env"] == {arbor_adapter.ACCURACY_FLOOR_ENV: "0.5", TABLE_ENV: given}
+    assert config["server_env"] == {**eval_settings(), TABLE_ENV: given}
     assert Path(given.split(os.pathsep)[-1]).read_text() == CHAMPION_ROWS
     assert (request.delta.add_kernels, request.delta.remove_kernels) == ((), ())
     assert request.delta.config == ConfigDelta() and "+max_num_seqs = 256" in rig.patch(request)

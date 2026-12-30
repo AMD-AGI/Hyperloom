@@ -24,9 +24,11 @@ engine works it, also with one engine branch; an unattended session takes `--no-
 ## Asking for the engine
 
 - **The word `engine`** after `--autonomous-agent` asks for the engine: the checkout `HYPERLOOM_ENGINE_ROOT` names,
-  else the folder `hyperloom/campaign` of the clone the session is started from, when there is an engine in it. An
-  installed wheel carries no engine. A folder named `engine` in the working directory is given as `./engine`.
-- **To name an engine,** set `HYPERLOOM_ENGINE_ROOT` to a checkout of it. The variable is asked first. A session asked
+  else the folder `hyperloom/campaign` of the clone Hyperloom itself runs from, when there is an engine in it. An
+  installed wheel carries the engine, in the folder of that path where its packages are installed, so after a
+  `pip install` there is nothing to clone and no variable to set. A folder named `engine` in the working directory
+  is given as `./engine`.
+- **To name another engine,** set `HYPERLOOM_ENGINE_ROOT` to a checkout of it. The variable is asked first. A session asked
   for the engine where none is found is refused as a usage error, before anything runs, and the message says where it
   was looked for.
 - **What is taken for the engine:** a folder that has `arbor/__main__.py`, `arbor/component.py` and `docs/hosts.md`. An
@@ -62,7 +64,7 @@ engine works it, also with one engine branch; an unattended session takes `--no-
 | The map of directions | Has it made, shows it for review, splits it into a share for each engine branch. | Writes it, with a dossier, in a pass of its own on a mapping branch. |
 | The optimization loop | None on this branch. | Agent turns, its server, its measurements, and its own keep or revert. |
 | A kept change | Imports it, tests it on its own cards, judges it by the session's rule, lands it on the branch and offers it to the integration branch. | Writes each keep as a snapshot the session reads. |
-| Accuracy | Gives the engine its absolute floor and the allowed drop under the root's score, and still judges accuracy itself when it measures a keep. | On InferenceX, measures the root's full GSM8K itself and holds a change to the numerics to it. On AgentX the rule is the request error rate. |
+| Accuracy | Gives the engine its absolute floor and the allowed drop under the root's score, and still judges accuracy itself when it measures a keep. | On InferenceX, measures the root's full GSM8K itself and holds a change to the numerics to it. On AgentX the rule is the request error rate; the session tests GSM8K accuracy itself, the root's in PRELUDE and a candidate's at FINAL. |
 | Numbers of record | The session's own tests, always. | Its measurements decide only what it keeps. |
 | FINAL | Validates the integration head and the best branch head, and chooses. | None. |
 

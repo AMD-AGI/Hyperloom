@@ -17,6 +17,8 @@ logs, so the reason is where it reads that line. The classes drive different fol
 * ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
   profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
+  nor is one that left the window's close unanswered while its replay client failed: :data:`PROFILER_STOP_TIMED_OUT`,
+  ``infra``;
   nor is one that died with it open and left no failure a candidate is known to cause: :data:`PROFILER_DIED`, ``infra``;
   nor one that refused to open it: :data:`PROFILE_REFUSED`, ``infra``.
 
@@ -116,6 +118,8 @@ RUNNER_EXITED = "runner_exited"
 #: about the candidate was learned. A fresh sandbox runs the same test and writes the same output: an infrastructure
 #: failure that is not retried (``hyperloom.toolbox.attempts``) and not held against the node.
 OUTPUT_TOO_LARGE = "output_too_large"
+#: A rocprofv3 kernel trace was cut short before ``<pid>_agent_info.csv`` was written, so no dispatch table was kept.
+PROFILE_TRACE_CUT = "profile_trace_cut"
 #: The output holds a link, a special file or a name the result bundle owns (``hyperloom.measure.runner.inventory``),
 #: so the runner signs no result of it: a program error.
 UNSAFE_OUTPUT = "unsafe_output"
@@ -190,6 +194,14 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
 PROFILER_HUNG = "profiler_hung"
 
+#: The replay client of a profile round failed (``FailedStep.CLIENT_FAILED``) while the window's closing
+#: ``/stop_profile`` went unanswered for its whole wait, and the logs name no failure a candidate is known to cause
+#: (``round_marks._stop_timed_out_under_the_client`` has the rule). The server was busy with its trace for longer than
+#: the replay bears, which a host short of memory does to it and the next sandbox may not meet: an infrastructure
+#: failure ``hyperloom.toolbox.attempts`` retries once, in a fresh sandbox. The reason is ``<this>: <the request that
+#: timed out>``.
+PROFILER_STOP_TIMED_OUT = "profiler_stop_timed_out"
+
 #: The server of a profile round died while the round's profile window was open (``FailedStep.SERVER_DIED``), and its
 #: logs name no failure a candidate is known to cause. The profiler killed the server: an image whose activity tracer
 #: crashes a worker on live serving steps crashes it in every sandbox of that image, and the candidate, whose measurement
@@ -248,6 +260,7 @@ INFRA_ERROR_CLASSES: frozenset[str] = frozenset(
         HUNG_BEFORE_READY,
         RUNNER_EXITED,
         OUTPUT_TOO_LARGE,
+        PROFILE_TRACE_CUT,
     }
 )
 #: ``error_class`` values that mean the framework or the result is wrong, not the measurement or the candidate.
@@ -381,8 +394,9 @@ class StepFailure:
 
     step: FailedStep
     detail: str = ""
-    #: ``None`` unless the round stalled while its profile window was open; then the last line of its server log, ``""``
-    #: when it has none.
+    #: ``None`` unless the round's profile window says what failed it (``round_marks.profile_stall``): the last line
+    #: of the log of a server that stalled with the window open, ``""`` when it has none, or the ``/stop_profile`` that
+    #: timed out under a client that failed.
     profile_stall: str | None = None
     #: Whether the round died while its profile window was open.
     profile_death: bool = False
@@ -453,7 +467,7 @@ def classify_test_failure(
     overflow = log_causes.warmup_context_overflow(client_text)
     if overflow:
         return _candidate(f"{AGENTX_CONTEXT_OVERFLOW}: {overflow}")
-    named = _named_or_profiler_death(text, parts, reported, evidence.patched_sources)
+    named = _named_or_profilers_failure(text, parts, reported, evidence.patched_sources)
     if named is not None:
         return named
     if returncode == SERVER_BOOT_TIMEOUT_RC or step is FailedStep.SERVER_BOOT_TIMEOUT:
@@ -567,16 +581,22 @@ def _named_by_logs(
     return None
 
 
-def _named_or_profiler_death(
+def _named_or_profilers_failure(
     text: str, parts: list[str], reported: StepFailure | None, patched: frozenset[str]
 ) -> FailureClassification | None:
-    """The verdict the logs give by themselves (:func:`_named_by_logs`); else :data:`PROFILER_DIED` for a round that died
-    with its profile window open; else ``None``. The death comes after the signatures, as the snapshot dump does: a
-    failure a candidate is known to cause stays the candidate's even when the profiler was running."""
+    """The verdict the logs give by themselves (:func:`_named_by_logs`); else the profiler's failure the round's window
+    states: :data:`PROFILER_STOP_TIMED_OUT` for a round whose client failed while the window's close timed out,
+    :data:`PROFILER_DIED` for a round that died with its profile window open; else ``None``. Both come after the
+    signatures, as the snapshot dump does: a failure a candidate is known to cause stays the candidate's even when the
+    profiler was running."""
     eval_failed = reported is not None and reported.step is FailedStep.EVAL_FAILED
     named = _named_by_logs(text, parts, patched, eval_failed=eval_failed)
-    if named is not None or reported is None or not reported.profile_death:
+    if named is not None or reported is None:
         return named
+    if reported.step is FailedStep.CLIENT_FAILED and reported.profile_stall is not None:
+        return _infra(f"{PROFILER_STOP_TIMED_OUT}: {reported.profile_stall}")
+    if not reported.profile_death:
+        return None
     detail = log_causes.one_line(reported.detail)
     return _infra(f"{PROFILER_DIED}: {detail}" if detail else PROFILER_DIED)
 

@@ -505,10 +505,16 @@ def test_the_step_a_rounds_report_failed_at_classifies_the_test_its_logs_cannot(
 _TRACER_HANG = "queue_interposition.cpp:412 Async signal handler still waiting"
 
 
-def _stalled_profile_round(run_dir: Path, marks: dict[str, float], window_error: str | None = None) -> Path:
-    """A round the suite ended ``server_stalled`` after a 600 s silence, with the phase ``marks`` (monotonic seconds),
-    whose window recorded the control request ``window_error`` in ``profile/capture.json``."""
-    workspace = write_run_dir(run_dir, failed_step=FailedStep.SERVER_STALLED)
+def _failed_profile_round(
+    run_dir: Path,
+    step: FailedStep,
+    marks: dict[str, float],
+    window_error: str | None = None,
+    detail: str | None = None,
+) -> Path:
+    """A round the suite ended at ``step`` (``server_stalled`` after a 600 s silence), with the phase ``marks``
+    (monotonic seconds), whose window recorded the control request ``window_error`` in ``profile/capture.json``."""
+    workspace = write_run_dir(run_dir, failed_step=step, failure_detail=detail)
     layout = RunLayout(workspace)
     config = test_config_contract._config(
         deadlines=Deadlines(boot_sec=1800, round_sec=3600, eval_sec=1200, silence_sec=600)
@@ -562,7 +568,7 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
     grid, server, tmp_path, marks, window_error, failure_class, reason
 ):
     """A tracer that hangs the server hangs it in every sandbox of the image; any other stall stays unclear."""
-    workspace = _stalled_profile_round(grid.tmp_path / "ws" / "warmup", marks, window_error)
+    workspace = _failed_profile_round(grid.tmp_path / "ws" / "warmup", FailedStep.SERVER_STALLED, marks, window_error)
     grid.answers["warmup"] = grid.result(
         "warmup", status="failed", returncode=1, error="server_stalled", server_log_path=str(workspace / "server.log")
     )
@@ -570,6 +576,38 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
     outcome = _run(_graded_call(tmp_path))
 
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
+
+
+#: An AgentX window that ran its whole duration, 400 to 700, under a client the round found gone, exited non-zero, when
+#: the closing request returned ten minutes later.
+_CLOSED_UNDER_THE_CLIENT = {
+    "ready": 0.0,
+    "measured": 100.0,
+    "profile_open": 400.0,
+    "profile_close": 700.0,
+    "finished": 1300.5,
+}
+_TIMED_OUT_STOP = "/stop_profile: timed out"
+
+
+def test_a_replay_that_failed_after_a_stop_profile_that_timed_out_under_it_is_the_profilers_failure(
+    grid, server, tmp_path
+):
+    """A server that answers nothing while it writes a trace starves the replay; the candidate is not what failed."""
+    workspace = _failed_profile_round(
+        grid.tmp_path / "ws" / "warmup",
+        FailedStep.CLIENT_FAILED,
+        _CLOSED_UNDER_THE_CLIENT,
+        _TIMED_OUT_STOP,
+        detail="the AgentX client exited with code 1",
+    )
+    grid.answers["warmup"] = grid.result(
+        "warmup", status="failed", returncode=1, error="client_failed", server_log_path=str(workspace / "server.log")
+    )
+
+    outcome = _run(_graded_call(tmp_path))
+
+    assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"profiler_stop_timed_out: {_TIMED_OUT_STOP}")
 
 
 @pytest.mark.parametrize(
@@ -1460,6 +1498,48 @@ def test_the_traces_of_a_profile_test_move_into_the_output_profile_directory(gri
     assert (profile / "torch_trace" / "rank0.pt.trace.json.gz").read_bytes() == b"trace"
     assert (profile / "capture_traces" / "graph.json").is_file(), "the capture sidecars keep their directory name"
     assert not RunLayout(Path(result.workspace)).profile_torch_trace.exists(), "the bundle must carry each trace once"
+
+
+def test_a_llamacpp_profile_keeps_only_the_table_of_the_kernels_in_its_window(grid, tmp_path):
+    point = tmp_path / "profile.yaml"
+    block = {"framework": "llamacpp", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "PROFILE": "1"}}
+    block["profiler"] = {"torch_profiler": {"enabled": False}, "rocprofv3": {"enabled": True}}
+    point.write_text(yaml.safe_dump({"benchmark": block}), encoding="utf-8")
+    grid.answers["test"] = result = grid.result("test")
+    layout = RunLayout(Path(result.workspace))
+    layout.profile_rocprof_trace.mkdir(parents=True)
+    layout.profile_capture.write_text('{"window_open_boottime_ns": 100, "window_close_boottime_ns": 200}')
+    trace = "Kernel_Name,Start_Timestamp,End_Timestamp\nload,10,90\nmatmul,110,150\n"
+    (layout.profile_rocprof_trace / "7_kernel_trace.csv").write_text(trace)
+    (layout.profile_rocprof_trace / "7_agent_info.csv").write_text("Agent_Id\n0\n")
+
+    outcome = _run(_call(tmp_path, point, kind="profile"))
+
+    (kept,) = (tmp_path / "out" / "profile").iterdir()
+    assert outcome.returncode == 0 and list(json.loads(kept.read_text())["dispatches"]) == ["matmul"]
+    assert not layout.profile_rocprof_trace.exists(), "raw rocprof_trace must be deleted once the table is written"
+
+
+def test_a_cut_llamacpp_trace_without_agent_info_ends_as_profile_trace_cut(grid, tmp_path):
+    from hyperloom.contracts.measurement import FailureClass
+
+    point = tmp_path / "profile.yaml"
+    block = {"framework": "llamacpp", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "PROFILE": "1"}}
+    block["profiler"] = {"torch_profiler": {"enabled": False}, "rocprofv3": {"enabled": True}}
+    point.write_text(yaml.safe_dump({"benchmark": block}), encoding="utf-8")
+    grid.answers["test"] = result = grid.result("test")
+    layout = RunLayout(Path(result.workspace))
+    layout.profile_rocprof_trace.mkdir(parents=True)
+    layout.profile_capture.write_text('{"window_open_boottime_ns": 100, "window_close_boottime_ns": 200}')
+    trace = "Kernel_Name,Start_Timestamp,End_Timestamp\nmatmul,110,150\n"
+    (layout.profile_rocprof_trace / "7_kernel_trace.csv").write_text(trace)
+
+    outcome = _run(_call(tmp_path, point, kind="profile"))
+
+    assert outcome.returncode != 0
+    assert outcome.failure_class == FailureClass.INFRA
+    assert outcome.failure_reason == "profile_trace_cut"
+    assert not (tmp_path / "out" / "profile").exists()
 
 
 def test_a_profile_test_that_left_no_trace_does_not_end_as_a_success(grid, tmp_path):

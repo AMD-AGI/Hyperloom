@@ -29,7 +29,7 @@ from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.blackboard.vocab import FAILED_MERGES
-from hyperloom.contracts.measurement import Purpose, TestResult
+from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
@@ -38,7 +38,8 @@ from hyperloom.rulegate import rules as rulegate_rules
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, GAIN_BELOW_THRESHOLD
 from hyperloom.scheduling import resumption
 from hyperloom.scheduling.budget import SessionBudget
-from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, BEST_BRANCH_LABEL, CandidateCheck
+from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, CandidateCheck
+from hyperloom.scheduling.final_candidates import BEST_BRANCH_LABEL
 from hyperloom.scheduling.final_nodes import session_anchor
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
 from hyperloom.scheduling.session_types import SessionHost
@@ -537,17 +538,19 @@ async def test_legs_of_final_alone_on_one_node_whose_head_test_always_fails_do_n
     grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
     seconds = 4.2 * ONE_TEST_SECONDS + grace
 
-    first, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
+    last, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
     assert (outcome.error, outcome.exit_code) == ("", 75)
 
-    second, outcome = await _leg_on(first, OTHER, seconds, reads=_reading(CURVES, 1.001), headless=True)
+    for higher in (1.001, 1.002):
+        if outcome.exit_code == 75:  # the root's cold start, held to nothing, may be new to the second leg
+            last, outcome = await _leg_on(last, OTHER, seconds, reads=_reading(CURVES, higher), headless=True)
 
     assert outcome.exit_code == 1 and "another node" not in outcome.error
     said = re.search(r"the integration head gave no value.* so a leg needs (\d+) minutes", outcome.error)
     assert said is not None, outcome.error
 
     needed = int(said[1]) * 60.0
-    _, outcome = await _leg_on(second, OTHER, needed, reads=_reading(CURVES, 1.002), headless=True)
+    _, outcome = await _leg_on(last, OTHER, needed, reads=_reading(CURVES, 1.003), headless=True)
 
     assert (outcome.error, outcome.exit_code) == ("", 0) and outcome.final is not None
 
@@ -841,6 +844,9 @@ async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_dec
 
     assert outcome.error == "" and outcome.final is not None
     assert finishing or outcome.exit_code == 0, "a final-only ends as the session ended, by a signal here"
+    tests = [test for test in carried_on.toolbox.requests.values() if test.purpose is Purpose.BASELINE]
+    assert [test.kind for test in tests].count(TestKind.ACCURACY) == 1 < len(tests)
+    assert outcome.final.root_accuracy >= 0.9, "the first leg's score holds on any node"
     merged, branch = _checks(outcome, head, c2)
     assert (merged.candidate.node, branch.candidate.node) == (OTHER, FIRST)
     assert branch.curve[CONC] > merged.curve[CONC], "by its interactivity alone it would be chosen"

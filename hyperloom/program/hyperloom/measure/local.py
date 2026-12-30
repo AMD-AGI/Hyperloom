@@ -10,6 +10,7 @@
 * a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is
   ``run_grid`` with one variant: measured round, the evaluation after its bench when the point asks for one, teardown.
   A HAL profile (Loom) is held like any other point: its server prints the statistics itself;
+* an AgentX accuracy test is the evaluation alone, in one round that boots its own server and runs no bench;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
@@ -54,14 +55,21 @@ from hyperloom.common.outside_facts import (
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV, extra_args_env, hal_statistics_flag
+from hyperloom.frameworks.framework_registry import (
+    SESSION_FRAMEWORK_ENV,
+    extra_args_env,
+    hal_statistics_flag,
+    torch_profiled,
+)
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
+    PROFILE_TRACE_CUT,
     Disposition,
     decides_test,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.loom_profile import collect_hal_statistics
+from hyperloom.measure.framework.rocprofv3_profile import TraceCutError, collect_kernel_dispatches
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.phases import (
@@ -117,7 +125,7 @@ _PROCESS_LOCK = threading.Lock()
 #: What a boot round pins in its round's environment, on top of the point. A boot round only brings a server up for the
 #: rounds that measure, and pins it small in case it runs a load: no evaluation (``RUN_EVAL``: 1319 questions on a
 #: GSM8K point) and one request, not the point's ``NUM_PROMPTS``. Both are client-only knobs, so the rounds that measure
-#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX point has no evaluation round
+#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX replay has no evaluation round
 #: and no prompt count; its boot round pins nothing.
 _BOOT_CLIENT_ENVS = {ENV_RUN_EVAL: "false", ENV_NUM_PROMPTS: "1"}
 _WARMUP, _EVAL = ROLE_WARMUP, ROLE_EVAL  # a held test's rounds other than the measured one are named for their roles
@@ -248,9 +256,9 @@ def _validate_profile(call: TestCall) -> None:
     """A profile test is one profiled round of one point: no accuracy, no sweep, and the point must turn the profiler on.
 
     A point that does not would run a plain round and leave no trace, which the result would then be refused for. An
-    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. A point of a framework
-    whose server prints HAL statistics (Loom) is the exception: it turns that flag on in its launch arguments, and it
-    must set neither the torch profiler nor ``PROFILE=1``.
+    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``. Two servers run under
+    no torch profiler. One that prints HAL statistics (Loom) turns that flag on in its launch arguments, and must set
+    neither the torch profiler nor ``PROFILE=1``. One wrapped in rocprofv3 (llama.cpp) turns that on in its YAML.
     """
     if call.prep != _GRID:
         raise TestCallRefused("a profile test profiles one point; it is not a sweep")
@@ -264,9 +272,12 @@ def _validate_profile(call: TestCall) -> None:
         if point.torch_profiler or client_profiling or not is_truthy(enabled, default=False):
             raise TestCallRefused(f"a HAL profile needs {flag}=true and no torch profiler")
         return
+    if point.rocprofv3_profiler:
+        return
     if not point.torch_profiler or not (client_profiling or point.agentx):
         raise TestCallRefused(
-            f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX)"
+            f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX), "
+            "nor rocprofv3"
         )
 
 
@@ -447,6 +458,10 @@ def _stamp_round(run: Run, point: int, shape: RoundShape, window: tuple[float, f
 
 
 async def _single(run: Run) -> None:
+    if is_truthy(_point(run.call.points[0]).envs.get(ENV_EVAL_ONLY)):
+        run.evaluation = await _grid(run, 0, _EVAL, evaluation_only=True)
+        run.add(0, run.evaluation)
+        return
     # A profiled round is not a statistic: it runs once, with no warmup before it.
     once = run.call.kind == _PROFILE or _point(run.call.points[0]).measured_once
     warmup = 0 if once else run.call.rounds.warmup_rounds
@@ -676,7 +691,7 @@ def _model_of(call: TestCall) -> str:
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
     """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE or hal_statistics_flag(_point(call.points[0]).framework):
+    if call.kind != _PROFILE or not torch_profiled(_point(call.points[0]).framework):
         return None
     prepared = second_tracer.prepare(call.points, os.environ)
     if isinstance(prepared, str):
@@ -737,7 +752,7 @@ def _ranks(call: TestCall) -> int:
 
 def _gather_traces(run: Run, point_path: str | Path) -> None:
     """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them; for
-    a Loom point, write the dispatch statistics its server log printed instead.
+    a server under no torch profiler, write the table of its dispatches instead.
 
     ``point_path`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
     """
@@ -746,6 +761,14 @@ def _gather_traces(run: Run, point_path: str | Path) -> None:
     point = _point(point_path)
     if hal_statistics_flag(point.framework):
         moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
+    elif point.rocprofv3_profiler:
+        try:
+            moved = sum(collect_kernel_dispatches(Path(result.workspace), destination) for result in ok)
+        except TraceCutError as exc:
+            run.traceless = True
+            run.error_class = PROFILE_TRACE_CUT
+            run.notes.append(f"{PROFILE_TRACE_CUT}: {exc}")
+            return
     else:
         moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
     if ok and not moved:

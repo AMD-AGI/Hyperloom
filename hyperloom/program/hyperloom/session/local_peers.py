@@ -47,13 +47,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_registry import (
-    hal_statistics_flag,
-    model_name_env,
-    names,
-    native_component,
-    torch_profiled,
-)
+from hyperloom.frameworks.framework_registry import model_name_env, names, native_component
 from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -482,6 +476,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     )
     gate_blackboard = LocalBlackboard(layout.blackboard, Writer(Role.GATE, GATE_WRITER))
     rule = workload_rule(workload, gate_blackboard)
+    floor = _accuracy_floor(frozen.launch, workload)
 
     @cache
     def runtime_blackboard(branch: str) -> LocalBlackboard:
@@ -514,7 +509,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     judging = Judging(gate, toolbox, rule, setup.blobs, runner)
     runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
-    gate_service = GateService(gate_blackboard, toolbox, rule, toolbox)
+    gate_service = GateService(gate_blackboard, toolbox, rule, toolbox, accuracy_floor=floor)
     regression = RegressionSet(gate_blackboard, runner, repo, pool=session_cases(host.image.digest, gate_blackboard))
     return Peers(
         runtime,
@@ -655,6 +650,20 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
     return session_golden_lookup(toolbox_dir, workload.framework)
+
+
+def _accuracy_floor(base: BaseLaunch, workload: Workload) -> float | None:
+    """The least score of an AgentX accuracy test on the model of ``base``; ``None`` for another workload."""
+
+    from hyperloom.rounds.golden_lookup import accuracy_floor
+    from inference_suite import GoldenLookupError
+
+    if not workload.agentx:
+        return None
+    try:
+        return accuracy_floor(base.query.model_id)
+    except GoldenLookupError as exc:
+        raise PeersUnavailable(f"the session's accuracy floor cannot be read: {exc}") from exc
 
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:
@@ -876,7 +885,6 @@ def _specialist_role(wiring: SessionWiring) -> str:
             wiring.base,
             (framework,),
             setup.layout.toolbox,
-            torch_profiled(framework) or hal_statistics_flag(framework) is not None,
             wiring.measurement.pins,
             shared_card=limits.shared if limits else False,
         ),
@@ -916,7 +924,6 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             dev_leases=wiring.dev_leases,
             readable=specialist_readable(wiring.setup.references, workload, wiring.base, layout.root),
             lease_area=_lease_area(wiring),
-            profiled=torch_profiled(workload.framework) or hal_statistics_flag(workload.framework) is not None,
         )
         open_sessions = partial(
             model_sessions,

@@ -10,24 +10,24 @@ it asked for before instead of paying for another.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from statistics import fmean
 from typing import Protocol
 
-from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.measurement import Purpose, TestResult, Validity
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.contracts.gate import NotMeasured, ResultVerifier, StartTiebreak
+from hyperloom.contracts.gate import AccuracyGrade, NotMeasured, ResultVerifier, StartTiebreak
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords, RecordSearch, SnapshotQuery
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue, TestRecord
 from hyperloom.contracts.toolbox import Toolbox
-from hyperloom.rulegate.accuracy import BaselineAccuracyError
+from hyperloom.rulegate.accuracy import BaselineAccuracyError, agentx_accuracy_grade, root_accuracy_tests
 from hyperloom.rulegate.baseline import BaselineOverBudget, BaselinePowerError
 from hyperloom.rulegate.cache_states import with_cache_states
-from hyperloom.rulegate.readings import UnreadableResult
+from hyperloom.rulegate.readings import UnreadableResult, eval_score
 from hyperloom.rulegate.regression import ended
 from hyperloom.rulegate.rules import Rule, repeats, retest_request, root_values
 
@@ -40,14 +40,24 @@ class GateService:
     """The session's :class:`~hyperloom.contracts.gate.SessionGate`; ``rule`` judges its workload.
 
     Every measured test it judges by is first re-verified with ``verifier``; one that does not re-verify raises
-    :class:`~hyperloom.contracts.gate.ResultUnverified`, a :class:`NotMeasured`.
+    :class:`~hyperloom.contracts.gate.ResultUnverified`, a :class:`NotMeasured`. ``accuracy_floor`` is the score
+    every AgentX accuracy test must reach; no other workload has one.
     """
 
-    def __init__(self, blackboard: GateBlackboard, toolbox: Toolbox, rule: Rule, verifier: ResultVerifier) -> None:
+    def __init__(
+        self,
+        blackboard: GateBlackboard,
+        toolbox: Toolbox,
+        rule: Rule,
+        verifier: ResultVerifier,
+        *,
+        accuracy_floor: float | None = None,
+    ) -> None:
         self._blackboard = blackboard
         self._toolbox = toolbox
         self._rule = rule
         self._verifier = verifier
+        self._accuracy_floor = accuracy_floor
 
     async def baseline_test_count(self) -> int:
         return self._rule.baseline_tests
@@ -110,14 +120,28 @@ class GateService:
                 f"{request_id} carries a change: it measures the change, not {first.request.parent_commit}"
             )
         judgement = await self.compare(request_id)
+        self._require_sound(request_id, judgement)
+        value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
+        await self._blackboard.write_remeasured(value)
+        return value
+
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        test = await self._measured(request_id)
+        recorded = await self._blackboard.recorded_value(test.request.parent_commit)
+        root = await root_values(self._blackboard, test)
+        with _judgeable():
+            judgement = await self._rule.first(test, recorded.values, root)
+        self._require_sound(request_id, judgement)
+        return judgement.recorded_value
+
+    def _require_sound(self, request_id: str, judgement: Judgement) -> None:
+        """Raise :class:`NotMeasured` when anything but speed refused ``judgement``."""
+
         faults = [refusal for refusal in judgement.refused_by if refusal not in self._rule.speed_gates]
         if judgement.accuracy is AccuracyVerdict.FAILED:
             faults.append("its accuracy failed")
         if faults:
             raise NotMeasured(f"{request_id} is no value to hold later tests to: {', '.join(faults)}")
-        value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
-        await self._blackboard.write_remeasured(value)
-        return value
 
     async def _flagged(self, judgement: Judgement, recorded: RecordedValue) -> Judgement:
         """``judgement`` with the kinds of compiled-code cache its tests met in another state than the tests behind the
@@ -146,6 +170,21 @@ class GateService:
         record = await self._measured(request_id)
         with _judgeable():
             return await self._rule.accuracy_passes(record)
+
+    async def grade_accuracy(self, request_id: str) -> AccuracyGrade:
+        try:
+            record = await self._measured(request_id)
+            with _judgeable():
+                root = None if record.request.purpose is Purpose.BASELINE else await self.root_accuracy()
+                return agentx_accuracy_grade(eval_score(record.result), self._accuracy_floor, root)
+        except NotMeasured as error:
+            result = (await self._blackboard.record(request_id)).result
+            undecided = result is None or result.validity is not Validity.CANDIDATE_FAILED
+            return AccuracyGrade(False, reason=f"the accuracy test gave no score: {error}", undecided=undecided)
+
+    async def root_accuracy(self) -> float:
+        [test] = root_accuracy_tests(await self._blackboard.snapshot())
+        return eval_score(test.result)
 
     async def speed_gates(self) -> frozenset[str]:
         return self._rule.speed_gates

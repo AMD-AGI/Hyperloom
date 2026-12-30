@@ -25,6 +25,7 @@ from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.contracts.lifecycle import BranchTask
+from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.blackboard.vocab import LeaseKind, UsageSource
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, QueueState, RequestRejected
 from hyperloom.specialist.agent_onboarding import CommandResult
@@ -48,6 +49,8 @@ from hyperloom.specialist.runtime import SessionCrashed, SessionStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.tests.branch_rig import branch_rig
+from hyperloom.toolbox.queue import QueuedTest, QueuePolicy, WorkQueue
+from hyperloom.toolbox.tests.helpers import req
 from kernelforge.cli.forge_loop_command import forge_loop
 from kernelforge.workflows.forge_loop.campaign import run_state
 from kernelforge.workflows.forge_loop.campaign.campaign_config import CampaignConfig, CampaignConfigStore
@@ -473,6 +476,20 @@ async def test_a_session_without_dev_leases_refuses_every_lease(rig):
 async def test_a_lease_is_refused_while_tests_wait_for_cards(rig, limits):
     server = rig.build(limits=limits).server
     rig.toolbox.queued = 1
+    await _refused(server.call("dev_sandbox_lease"), "tests_waiting")
+    assert rig.toolbox.leased == []
+
+
+async def test_a_lease_is_refused_while_a_test_waits_behind_a_running_profile_though_cards_are_free(rig):
+    """The queue starts nothing beside a profile, so the test behind it leaves seven slots empty: a dev sandbox lent
+    on those cards would start a server beside the profile."""
+    queue = WorkQueue(QueuePolicy(per_branch_k=8, global_concurrency=8))
+    queue.push(QueuedTest(req(kind=TestKind.PROFILE, purpose=Purpose.PROFILE).accepted("profile"), 3, 0))
+    assert queue.take() is not None
+    queue.push(QueuedTest(req().accepted("behind"), 4, 0))
+    server = rig.build().server
+    rig.toolbox.state, rig.toolbox.queued = queue.state(), queue.state().queued
+
     await _refused(server.call("dev_sandbox_lease"), "tests_waiting")
     assert rig.toolbox.leased == []
 

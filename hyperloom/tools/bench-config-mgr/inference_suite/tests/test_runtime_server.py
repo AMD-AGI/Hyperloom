@@ -38,7 +38,7 @@ from inference_suite.frameworks import Framework
 from inference_suite.runtime import process, server, watch
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import Reaped, ServerPidfile
-from inference_suite.runtime.server import Server, ServerLaunch, ServerLifecycle, stop
+from inference_suite.runtime.server import Server, ServerLaunch, ServerLifecycle, server_process_env, stop
 from inference_suite.runtime.watch import Stop
 from inference_suite.tests.test_config_contract import _config
 
@@ -175,6 +175,18 @@ def test_own_round_tears_its_server_down_and_deletes_its_pidfile(tmp_path):
     assert _gone(record.pid) and _gone(rig.worker_pid())
     assert _READY_LINE in layout.server_log.read_text()
     assert [mark.phase for mark in clock.marks] == [Phase.SPAWN, Phase.READY, Phase.TEARDOWN]
+
+
+@pytest.mark.parametrize(("real", "reaches"), [(False, True), (True, False)])
+def test_a_simulation_the_host_exports_reaches_no_server_that_accepts_for_real(monkeypatch, real, reaches):
+    monkeypatch.setenv("SGLANG_SIMULATE_ACC_LEN", "3.5")
+    monkeypatch.setenv("SGLANG_OTHER", "1")
+    config = replace(_config().server, env_inherit=("SGLANG_OTHER", "SGLANG_SIMULATE_ACC_LEN"), real_acceptance=real)
+
+    env = server_process_env(config, Framework.SGLANG, {"SET": "1"})
+
+    assert ("SGLANG_SIMULATE_ACC_LEN" in env) is reaches
+    assert (env["SGLANG_OTHER"], env["SET"]) == ("1", "1")
 
 
 @pytest.mark.parametrize("framework", [Framework.LOOM, Framework.SGLANG])

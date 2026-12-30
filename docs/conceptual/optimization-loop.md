@@ -26,7 +26,7 @@ session hands on.
 |---|---|
 | Scheduler | Runs the phases, opens and stops branches within the session's caps, applies the judge's decisions and ends the session. |
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
-| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
+| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once; a profile test runs alone. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
 | Judge | An LLM the scheduler asks every 600 s and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
@@ -44,22 +44,26 @@ launch.
 PRELUDE roots the session and measures its baseline:
 
 1. The root recipe is committed and the integration branch is opened on it.
-2. Three things run together, and any of them failing ends the others:
+2. Three things are started together, and any of them failing ends the others:
    - the baseline: the rule gate measures the root as many times as it needs (three
      for an InferenceX workload) and sets the session's bar from the spread of
-     those readings;
+     those readings. An AgentX root is tested for accuracy beside it, as FINAL
+     tests a candidate (see [FINAL](#final));
    - a profile test of the root, and its trace digest, so the first judge call and
-     the specialists read where the time goes;
+     the specialists read where the time goes. The toolbox runs a profile test
+     alone, so it runs before or after the baseline tests, not beside them;
    - the replay of the Recipe KB champion for the session's scope, when the KB
      has one (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)).
      The champions are also warm-start leads for the specialists.
 3. The longest root test is how long one test of this workload takes. It is
    FINAL's reserve.
 
-A baseline that does not serve ends the session in PRELUDE
-(`prelude_baseline_failed`); PRELUDE repairs nothing. `hyperloom enablement`
-repairs such a combo before the session and hands its launch over (see
-[Repairing a combo first](../how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement)).
+A baseline that does not serve, or an AgentX root whose GSM8K score is missing or below
+the floor [FINAL](#final) describes, ends the session in PRELUDE (`prelude_baseline_failed`), with the reason;
+PRELUDE repairs nothing. `hyperloom enablement` repairs a baseline that does not
+serve before the session and hands its launch over (see
+[Repairing a combo first](../how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement));
+it runs no GSM8K on AgentX, so it does not help a root that serves and scores too low.
 A resumed session runs no PRELUDE: it reads back what the first one recorded.
 
 ## EXPLORE
@@ -178,10 +182,11 @@ override in `MB-integration/MB-merges.jsonl`.
 EXPLORE ends when the time FINAL and CLOSE need is all that is left before the
 deadline (`--max-hours`), when the GPU hours or LLM dollars run out
 (`--max-gpu-hours`, `--max-llm-usd`), when the judge stops the session, or on a
-stop signal. Every specialist branch is then stopped and its tests withdrawn; a
-merge whose first reading already gained is given the time of one test to confirm
-and land. A session left with fewer usable cards than one test needs ends EXPLORE
-too and skips FINAL (`no_measurement_cards`).
+stop signal. Every specialist branch is then stopped and its tests withdrawn, and
+a profile of the integration head still running is taken back; a merge whose
+first reading already gained is given the time of one test to confirm and land.
+A session left with fewer usable cards than one test needs ends EXPLORE too and
+skips FINAL (`no_measurement_cards`).
 
 ## FINAL
 
@@ -189,7 +194,8 @@ FINAL chooses between two candidates: the integration head and the specialist
 head with the highest recorded value. Each is validated as a session measurement:
 a cold-start reproduction at the workload's concurrency, held to the accuracy
 gate and compared with the commit's own record; for InferenceX, one sweep test
-over the concurrencies around it; and every case of the session's regression set.
+over the concurrencies around it; for AgentX, whose trace replay checks no answer, an
+accuracy test; and every case of the session's regression set.
 If the first two AgentX tests disagree on whether all applicable speed guards
 hold, FINAL runs a third and clears the speed refusals when two of the three keep
 every guard. Request completion, power and accuracy are not decided by the vote.
@@ -197,6 +203,27 @@ The candidate that carries the fewest of the root's defects and measures best at
 the operating point is chosen, unless its sweep points fall more than 5% below the
 other's at the same concurrency. A FINAL that chooses nothing names each
 candidate's reason.
+
+FINAL cold-starts the root once beside the candidates as well, and the gain it
+reports is over the higher of that value and the baseline, which was measured
+hours earlier: a machine that was slow at either time does not raise the gain.
+
+The AgentX accuracy test runs the full GSM8K at the session's concurrency on a
+server of its own: the candidate's launch with its draft and without simulated
+acceptance, so the answers are the model's own. Two rules hold
+its strict-match score:
+
+- **InferenceX's score for the model** at the pinned commit
+  (`infx/evals/thresholds.yaml`): 0.90, or a model's own, such as 0.94 for
+  Qwen3.5. A model is found by its Hugging Face id or directory name in
+  `configs/amd-master.yaml`; one that is not named there is held to 0.5, the floor
+  of an InferenceX workload's eval.
+- **At most 5 percentage points under the root's score** in PRELUDE, the drop an
+  InferenceX workload allows too.
+
+A candidate that breaks either, or has no score, cannot be chosen. The root is held
+to the first rule in PRELUDE, and FINAL does not run its accuracy test again.
+`MB-report.md` gives the scores and, apart from them, the request error rate gate.
 
 ## CLOSE
 

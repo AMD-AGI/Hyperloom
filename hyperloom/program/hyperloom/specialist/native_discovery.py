@@ -34,9 +34,7 @@ write down a time budget of one decode step from those lines of it, not from a p
 time (the time per token times the tokens per step); the least the target's pass and the drafts need, which is the \
 bytes each reads per step over the card's memory bandwidth; and the rest, which is kernels running below that bound \
 and host work between GPU launches while the GPU idles. A \
-lever gains at most the share of the step it touches, so the budget ranks the levers and bounds each one. Where the \
-session takes no GPU profile of this server (a profile test is refused, no roofline is recorded), those lines and the \
-source are the evidence there is: do not wait for a profile."""
+lever gains at most the share of the step it touches, so the budget ranks the levers and bounds each one."""
 _HANDED = """\
 Those lines are handed to you, the last {kept} of each kind a server.log holds, read from the log for you: {carried} \
 The logs themselves are {logs}; a sandbox does not show them to you, and the handed lines are then the ones you have."""

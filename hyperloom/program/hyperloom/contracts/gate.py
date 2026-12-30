@@ -14,7 +14,7 @@ is the caller's.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -43,6 +43,18 @@ class ResultUnverified(NotMeasured):
         super().__init__(f"{request_id} did not re-verify: {reason}")
         self.request_id = request_id
         self.reason = reason
+
+
+@dataclass(frozen=True)
+class AccuracyGrade:
+    """What an accuracy test found: whether it ``passed`` the floor, its eval ``score``, ``None`` for a test that gave
+    none, and the ``reason`` it did not pass. ``undecided`` marks a test without a score that did not end as the
+    candidate's failure: it may give one when it runs again."""
+
+    passed: bool
+    score: float | None = None
+    reason: str = ""
+    undecided: bool = False
 
 
 class ResultVerifier(Protocol):
@@ -92,13 +104,26 @@ class SessionGate(Protocol):
         on such a test. A test that carries a change is refused (``ValueError``): it measures the change, not the
         commit."""
 
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        """What the test measured of its commit, per metric, as a judgement of it alone would record it: no retest
+        is asked for and nothing is written. A test a judgement would refuse for anything but speed gives none
+        (:class:`NotMeasured`)."""
+
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are
         short enough to spend one the judgement may not need; ``""`` for a rule whose are not. :meth:`compare` judges a
         gain with it, and a caller whose test needs no confirm withdraws it."""
 
     async def accuracy_passes(self, request_id: str) -> bool:
-        """Whether the test clears the accuracy gate every commit clears."""
+        """Whether the test clears the accuracy gate every commit clears: the eval score on InferenceX, the request
+        error rate on AgentX."""
+
+    async def grade_accuracy(self, request_id: str) -> AccuracyGrade:
+        """Hold the eval score of an AgentX accuracy test to the session's floor and, for a candidate, to the allowed
+        drop under the root's; one that ended without a score fails."""
+
+    async def root_accuracy(self) -> float:
+        """The score the root of an AgentX session passed its accuracy test with in PRELUDE."""
 
     async def speed_gates(self) -> frozenset[str]:
         """The refusals of the session's rule that say only that a candidate is not faster than its parent."""
