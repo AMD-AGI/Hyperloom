@@ -78,9 +78,9 @@ environment `run` gives a command with the one `env` describes, variable for var
     left out: under SGLang, the one in whose launch a `start_step` window opens.
   - **SGLang's `--enable-profile-cuda-graph` must be off:** it runs the PyTorch profiler over the captures.
   - **An adapter that does not match the framework** ends the process with a line that says why, and leaves
-    `adapter_not_active-<host>-<pid>.json` in the run directory.
+    `adapter_not_active-<host>-<pid>.json` in the run directory. So does vLLM's v1 model runner, which has no hooks.
 - **The start-up hook** (`python/ruppell/_rocm_early`, first on `PYTHONPATH` on ROCm) chains to the next
-  `sitecustomize` after its own place. A host's own hook may stand before or after it, and each runs once.
+  `sitecustomize` after its own place, under that name. A host's own hook may stand before or after it, and each runs once.
 - **Stop the server with SIGTERM.** The SGLang adapter flushes its records in
   `Scheduler.release_host_resources`, which SGLang reaches on SIGTERM to the server.
   - **A SIGTERM to the whole process group** also signals each scheduler, which SGLang leaves no handler
@@ -127,8 +127,9 @@ environment `run` gives a command with the one `env` describes, variable for var
     nothing.
   - **The default refuses,** so a traced run never silently turns untraced. Use it only where a host's
     own record says the attempt ran untraced.
-- **An adapter that does not attach** (the framework moved a method it wraps) never fails the server, with or
-  without that switch.
+- **An adapter that does not attach** (the framework moved a method it wraps) does not fail the server, with or
+  without that switch, unless the server's own profile control drives ruppell (`RUPPELL_TORCH_PROFILER=1`, above):
+  then it ends the process, as nobody would take the profile.
   - **What you see:** a line with `NOT active` in the process's stderr, naming the method and what differs.
   - **What it does:** the process runs with no steps and no scopes, and with its kernel records switched off,
     so it does not pay for records no analysis can use. The runtime's API calls are still recorded.
