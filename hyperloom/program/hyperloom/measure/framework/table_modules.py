@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import csv
 import fnmatch
-import hashlib
 import math
 import os
 import re
@@ -35,6 +34,7 @@ from typing import Any
 from hyperloom.common.outside_facts import TUNED_LIBTYPE_COLUMN
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX, TableVariable, read_variables
+from hyperloom_common.fs_utils import file_sha256
 
 __all__ = ["TableUse", "default_tables", "file_identity", "named_table_modules", "stale_table_modules", "table_modules"]
 
@@ -42,7 +42,6 @@ _TABLE_FILE = re.compile(r"\{AITER_CONFIGS\.(AITER_CONFIG_[A-Za-z0-9_]+)_FILE\}"
 _CONFIGS_FILE = re.compile(r"\{AITER_ROOT_DIR\}/aiter/(configs/[^\s:{}'\"]+)")
 _TABLES_OBJECT = "AITER_CONFIGS"
 _CONFIGS_DIR, _MODEL_CONFIGS = "configs", "configs/model_configs"
-_DIGEST_CHUNK = 1 << 20
 _COMMAND = "blob_gen_cmd"
 _GENERATOR = re.compile(r"\{AITER_CSRC_DIR\}/([^\s:{}'\"]+\.py)")
 _SHAPE = ("gfx", "cu_num", "M", "N", "K")
@@ -71,13 +70,9 @@ _ANY_ROW: frozenset[tuple[str, ...]] = frozenset({()})
 def file_identity(path: str | Path) -> str:
     """The content of the file at ``path`` as a digest, or what says it could not be read."""
     try:
-        with open(path, "rb") as handle:
-            digest = hashlib.sha256()
-            while chunk := handle.read(_DIGEST_CHUNK):
-                digest.update(chunk)
+        return f"sha256:{file_sha256(Path(path))}"
     except OSError:
         return f"unreadable:{path}"
-    return f"sha256:{digest.hexdigest()}"
 
 
 @dataclass(frozen=True)

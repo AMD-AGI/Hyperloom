@@ -113,6 +113,16 @@ def test_a_cache_refusal_survived_before_another_error_is_not_the_cause() -> Non
     )
 
 
+def test_a_cache_refusal_survived_before_an_error_raised_with_no_message_is_not_the_cause() -> None:
+    verdict = classify_test_failure(
+        returncode=1, evidence=FailureEvidence(logs=(TRACEBACK + "retrying without the cache\nTimeoutError\n",))
+    )
+    assert (verdict.failure_class, verdict.failure_reason) == (
+        FailureClass.UNCLEAR,
+        f"{PYTHON_EXCEPTION_REASON}: TimeoutError",
+    )
+
+
 @pytest.mark.parametrize("lock", [BUILDER_LOCK, INFO_LOCK])
 def test_a_build_lock_refusal_is_infra_only_when_the_test_ended_on_it(lock: str) -> None:
     ended = TRACEBACK.replace(LOCK, lock)

@@ -1,28 +1,40 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a local test has run so far, and the rounds, return code and failure verdict read off it."""
+"""What a local test has run so far, and the outcome read off it: its rounds, return code and failure verdict."""
 
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
-from hyperloom.contracts.measurement import PhaseTiming, RoundPhase
+from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom.contracts.measurement import PhaseTiming, RoundPhase, SandboxFacts
 from hyperloom.measure import log_causes
 from hyperloom.measure.accuracy import read_accuracy
 from hyperloom.measure.boot_watch import BOOT_CANCEL_REASON, BootGuard
-from hyperloom.measure.failures import FailureClassification, FailureEvidence, StepFailure, classify_test_failure
+from hyperloom.measure.failures import (
+    FailureClassification,
+    FailureEvidence,
+    StepFailure,
+    classify_test_failure,
+    decides_test,
+)
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_TIMEOUT_RC
-from hyperloom.measure.round_marks import step_failure
-from hyperloom.measure.second_tracer import SecondTracer as _Tracer
-from hyperloom.measure.socket import RoundOutcome, TestCall
-from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
+from hyperloom.measure.round_marks import ROLE_EVAL, ROLE_WARMUP, step_failure
+from hyperloom.measure.second_tracer import SecondTracer
+from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
 from hyperloom.rounds.grid.grid_base import VariantResult
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, stop_returncode
+from hyperloom.sandbox.node import node_name
 
 _BOOT_ONLY_NOTE = "server_lifecycle_boot_only"
 #: What the warmup round of a held test carries: that its bench was discarded, with the throughput of that round.
@@ -30,18 +42,30 @@ _WARMUP_DISCARDED = "run_grid_warmup_discarded_first"
 _WARMUP_TPUT = "warmup_round_tput"
 
 
+class Ran(NamedTuple):
+    """One round a test ran: the index of its point in the call, its role (``round_marks.ROLE_*``), the row ``run_grid``
+    gave for it, and whether it ran on a server the test holds across its rounds (``held``) or on one of its own."""
+
+    point: int
+    role: str
+    result: VariantResult
+    held: bool
+
+
 @dataclass
 class Run:
     """What one test has produced so far."""
 
     call: TestCall
+    #: The call's points, read once, by their index in it.
+    points: tuple[BenchmarkPoint, ...]
     unset_envs: list[str]
-    results: list[tuple[int, VariantResult]] = field(default_factory=list)
+    #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
+    phases: PhaseRecorder
+    #: The second tracer that traces the test's server (a profile's); ``None`` when it runs untraced.
+    traced: SecondTracer | None = None
+    results: list[Ran] = field(default_factory=list)
     stopped_rc: int | None = None
-    #: The warmup and evaluation rounds of a test on a held server, which evaluates apart from its benches.
-    warmup: VariantResult | None = None
-    evaluation: VariantResult | None = None
-    evaluates_apart: bool = False
     traceless: bool = False
     error_class: str | None = None
     case_failed: bool = False
@@ -49,31 +73,29 @@ class Run:
     notes: list[str] = field(default_factory=list)
     #: Ends a round whose server is not ready in time; ``None`` when the caller owns the cancellation.
     boot: BootGuard | None = None
-    #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
-    phases: PhaseRecorder = field(default_factory=PhaseRecorder)
-    #: The second tracer that traces the test's server (a profile's); ``None`` when it runs untraced.
-    traced: _Tracer | None = None
 
-    def add(self, point: int, result: VariantResult) -> bool:
-        """Record one result; say whether the test must go on."""
-        self.results.append((point, result))
-        stop = stop_returncode(result.error_class)
+    def add(self, ran: Ran) -> bool:
+        """Record one round; say whether the test must go on."""
+        self.results.append(ran)
+        stop = stop_returncode(ran.result.error_class)
         if stop is not None:
             self.stopped_rc = stop
         return stop is None
 
 
+def is_failure(result: VariantResult) -> bool:
+    return result.status in {"failed", "skipped"}
+
+
 def test_failed(run: Run) -> bool:
     """Whether a round of the test failed: by its status, or by the return code of a part of it (a benchmark that served
     its whole protocol keeps its status when its evaluation fails, so the evaluation's return code says it)."""
-    return any(
-        is_failure(result) or any(r.returncode != 0 for r in _rounds(run, point, result))
-        for point, result in run.results
-    )
+    return any(is_failure(ran.result) or any(r.returncode != 0 for r in _rounds(run, ran)) for ran in run.results)
 
 
-def is_failure(result: VariantResult) -> bool:
-    return result.status in {"failed", "skipped"}
+def settled(run: Run) -> bool:
+    """Whether the rounds the test has run name a cause that settles it, so the rounds that are left need not run."""
+    return decides_test(_ended(run).verdict)
 
 
 def stamped_phases(run: Run) -> tuple[PhaseTiming, ...]:
@@ -97,41 +119,35 @@ def _eval_returncode(result: VariantResult) -> int:
     return _result_returncode(result) if code is None else code
 
 
-def _warmup_round_outcome(point: int, result: VariantResult, workspace: Path) -> RoundOutcome:
-    """The warmup round of a held test, which says its bench was discarded and what throughput it read."""
-    warnings = list(result.nonfatal_warnings)
-    if not is_failure(result):
-        discarded = [_WARMUP_DISCARDED]
-        if result.output_throughput is not None:
-            discarded.append(f"{_WARMUP_TPUT}:{float(result.output_throughput):.1f}")
-        warnings = [*discarded, *warnings]
-    return RoundOutcome(
-        point, RoundPhase.WARMUP, workspace, _result_returncode(result), nonfatal_warnings=tuple(warnings)
-    )
+def _rounds(run: Run, ran: Ran) -> list[RoundOutcome]:
+    """The rounds of the test that one ``run_grid`` round stands for; the first carries the warnings it wrote.
 
-
-def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
+    A warmup says its bench was discarded and what throughput it read. An evaluation is the accuracy round, with no
+    scores when it failed. Any other round is a measured one, unless it only booted a server, and also the accuracy
+    round of a graded test whose server is not held: that test evaluates in the round that measures.
+    """
+    point, role, result, held = ran
     workspace = Path(result.workspace) if result.workspace else Path(run.call.output_dir)
-    if result is run.warmup:
-        return [_warmup_round_outcome(point, result, workspace)]
-    if result is run.evaluation:  # no scores from an evaluation that failed
-        scores, warnings = () if is_failure(result) else read_accuracy(workspace), tuple(result.nonfatal_warnings)
+    warnings = tuple(result.nonfatal_warnings)
+    if role == ROLE_WARMUP:
+        if not is_failure(result):
+            throughput = result.output_throughput
+            read = () if throughput is None else (f"{_WARMUP_TPUT}:{float(throughput):.1f}",)
+            warnings = (_WARMUP_DISCARDED, *read, *warnings)
+        return [RoundOutcome(point, RoundPhase.WARMUP, workspace, _result_returncode(result), (), warnings)]
+    if role == ROLE_EVAL:
+        scores = () if is_failure(result) else read_accuracy(workspace)
         return [RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
     rounds = []
     if result.note != _BOOT_ONLY_NOTE:
         rounds.append(RoundOutcome(point, RoundPhase.MEASURE, workspace, _result_returncode(result)))
-    if run.call.accuracy and not run.evaluates_apart and not is_failure(result):
+    if run.call.accuracy and not held and not is_failure(result):
         rounds.append(
             RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), read_accuracy(workspace))
         )
     if rounds:
-        rounds[0] = dataclasses.replace(rounds[0], nonfatal_warnings=tuple(result.nonfatal_warnings))
+        rounds[0] = dataclasses.replace(rounds[0], nonfatal_warnings=warnings)
     return rounds
-
-
-def _clean_returncode(run: Run) -> int:
-    """The return code of a test whose rounds all passed: a case that could not run, or a trace-less profile, is not 0."""
-    return HOSTED_INFRA_FAILURE_RC if run.case_failed else int(run.traceless)
 
 
 def _boot_timeout_detail(run: Run, failing: list[VariantResult]) -> str:
@@ -158,9 +174,9 @@ class _Ended:
     verdict: FailureClassification
 
 
-def ended(run: Run) -> _Ended:
-    """The end the test has if it stops after the results it holds, which is what ``_outcome`` reports when it does."""
-    by_result = [(result, _rounds(run, point, result)) for point, result in run.results]
+def _ended(run: Run) -> _Ended:
+    """The end the test has if it stops after the rounds it holds, which is what :func:`outcome` reports when it does."""
+    by_result = [(ran.result, _rounds(run, ran)) for ran in run.results]
     rounds = [r for _, of_result in by_result for r in of_result]
     # A benchmark that served its whole protocol keeps its status when its evaluation fails, so a round's own return
     # code, not its status, says whose logs hold the cause.
@@ -175,8 +191,10 @@ def ended(run: Run) -> _Ended:
         ]
         notes.append(f"{BOOT_CANCEL_REASON}: {detail}")
     failed = [r for r in rounds if r.returncode != 0]
-    returncode = failed[0].returncode if failed else _clean_returncode(run)
-    stderr = "\n".join([*(result.error for _, result in run.results if result.error), *notes])
+    # Rounds that all passed do not make a success of a case that could not run, or of a profile that left no trace.
+    clean = HOSTED_INFRA_FAILURE_RC if run.case_failed else int(run.traceless)
+    returncode = failed[0].returncode if failed else clean
+    stderr = "\n".join([*(ran.result.error for ran in run.results if ran.result.error), *notes])
     evidence = FailureEvidence(
         logs=(stderr, *log_causes.failure_logs(failing)),
         client_logs=tuple(log_causes.client_logs(failing)),
@@ -206,3 +224,40 @@ def _unrun(failing: list[VariantResult]) -> str:
         if result.error_class and not result.workspace and not result.server_log_path:
             return f"{result.error_class}: {result.error}" if result.error else result.error_class
     return ""
+
+
+def _sandbox_facts(call: TestCall) -> SandboxFacts:
+    """What this machine can state about itself without asking a device; the rest stays unset, not guessed."""
+    node = node_name()
+    visible = os.environ.get(ROCR_VISIBLE_DEVICES_ENV, "")
+    gpus = tuple(int(part) for part in visible.split(",") if part.strip().isdigit())
+    return SandboxFacts(
+        sandbox_id=f"local-{node}-{call.task_id}",
+        node_name=node,
+        gpu_count=len(gpus),
+        gpu_ids=gpus,
+        same_node=True,
+        image_digest=None if call.environment is None else call.environment.base_image_digest,
+        backend="local",
+    )
+
+
+def outcome(run: Run) -> TestOutcome:
+    """What the test produced: a summary of its ``run_grid`` rounds as stdout, their errors and the test's notes as
+    stderr, and the rounds, return code and verdict they end it with."""
+    end = _ended(run)
+    summary = [
+        {"point": p, "name": r.name, "status": r.status, "returncode": r.returncode, "error_class": r.error_class}
+        for p, _, r, _ in run.results
+    ]
+    return TestOutcome(
+        returncode=end.returncode,
+        stdout=json.dumps(summary),
+        stderr=end.stderr,
+        rounds=tuple(end.rounds),
+        sandbox=_sandbox_facts(run.call),
+        request_id=run.call.task_id,
+        failure_class=end.verdict.failure_class and end.verdict.failure_class.value,
+        failure_reason=end.verdict.failure_reason,
+        phases=stamped_phases(run),
+    )

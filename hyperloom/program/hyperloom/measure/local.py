@@ -3,19 +3,24 @@
 
 """The local measurement backend: one complete test on this machine, through the existing ``run_grid``.
 
-* a single-point test runs on one server the lifecycle holds up, one ``run_grid`` call per round, in one order whatever
-  the test: the warmup bench (none for a point measured once, an AgentX replay), the measured bench, then, for a graded
-  test (accuracy asked for), the evaluation in a round of its own that runs no bench, which the accuracy is read from.
-  No bench evaluates, in a sweep arm either;
-* a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is
-  ``run_grid`` with one variant: measured round, the evaluation after its bench when the point asks for one, teardown.
-  A HAL profile (Loom) is held like any other point: its server prints the statistics itself;
+A test is a sequence of rounds, each one ``run_grid`` call with a role (``round_marks.ROLE_*``) that names it and
+decides what it is run with (:func:`_round`):
+
+* a single-point test runs on one server the lifecycle holds up, in one order whatever the test: the warmup bench (none
+  for a point measured once, an AgentX replay), the measured bench, then, for a graded test (accuracy asked for), the
+  evaluation in a round of its own that runs no bench, which the accuracy is read from. No bench evaluates, in a sweep
+  arm either;
+* a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is one
+  round: the measured bench, the evaluation after it when the point asks for one, teardown. A HAL profile (Loom) is
+  held like any other point: its server prints the statistics itself;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
+* a repro test boots the server, runs the case of its attachments against it and measures nothing;
 * accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for.
 
-This file only calls the round library (``hyperloom.rounds``); it changes nothing there.
+This file only calls the round library (``hyperloom.rounds``); it changes nothing there. What the rounds amount to (the
+test's rounds, return code and verdict) is read off them in ``measure.local_outcome``.
 """
 
 from __future__ import annotations
@@ -23,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-import json
 import os
 import shutil
 import tempfile
@@ -34,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from inference_suite.argv import canonical_flag_name, flag_occurrences
 from inference_suite.contracts import FailedStep
 from inference_suite.frameworks import ModelFileError, framework_facts, framework_named
 
@@ -43,34 +48,26 @@ from hyperloom.common.benchmark_config import (
     BenchmarkPointError,
     read_benchmark_point,
 )
-from hyperloom_common.env import is_truthy
+from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
-from hyperloom.common.outside_facts import (
-    ENV_CONC,
-    ENV_EVAL_ONLY,
-    ENV_NUM_PROMPTS,
-    ENV_RUN_EVAL,
-    ENV_TP,
-    ROCR_VISIBLE_DEVICES_ENV,
-)
-from hyperloom.contracts.measurement import SandboxFacts
+from hyperloom.common.outside_facts import ENV_CONC, ENV_EVAL_ONLY, ENV_NUM_PROMPTS, ENV_RUN_EVAL, ENV_TP
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.frameworks.framework_registry import (
     SESSION_FRAMEWORK_ENV,
     extra_args_env,
     hal_statistics_flag,
     torch_profiled,
 )
+from hyperloom.launch.frozen_base import freeze_base
+from hyperloom.launch.server_pins import write_server_pins
+from hyperloom.measure import second_tracer
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
-from hyperloom.measure.failures import (
-    PROFILE_TRACE_CUT,
-    Disposition,
-    decides_test,
-)
+from hyperloom.measure.failures import PROFILE_TRACE_CUT
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.loom_profile import collect_hal_statistics
 from hyperloom.measure.framework.rocprofv3_profile import TraceCutError, collect_kernel_dispatches
 from hyperloom.measure.framework.rows import RowsOnlyRefused
-from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
+from hyperloom.measure.local_outcome import Ran, Run, is_failure, outcome, settled, stamped_phases, test_failed
 from hyperloom.measure.phases import (
     JIT_CACHE,
     KERNEL_TABLES,
@@ -82,22 +79,16 @@ from hyperloom.measure.phases import (
 )
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
-from hyperloom.measure import second_tracer
-from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP, RoundShape
 from hyperloom.measure.round_marks import read_runs, round_boundaries
-from hyperloom.sandbox.node import node_name
-from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.rounds.subprocess_kill import BENCHMARK_SILENCE_TIMEOUT_ENV, BENCHMARK_TIMEOUT_ENV, BOOT_BUDGET_ENV
+from hyperloom.measure.second_tracer import SecondTracer
+from hyperloom.measure.socket import MeasurementTimeout, SessionFacts, TestCall, TestOutcome
+from hyperloom.rounds.grid.grid_base import GridVariant, grid_run_dirs
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, run_grid, teardown_variant_server
-from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
-from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
-from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
-from hyperloom.launch.server_pins import write_server_pins
-from hyperloom.launch.frozen_base import freeze_base
-from inference_suite.argv import canonical_flag_name, flag_occurrences
+from hyperloom.rounds.subprocess_kill import BENCHMARK_SILENCE_TIMEOUT_ENV, BENCHMARK_TIMEOUT_ENV, BOOT_BUDGET_ENV
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
+from hyperloom_common.env import is_truthy
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 
@@ -107,6 +98,7 @@ _OUTPUT_POLL_SEC = 5.0
 _PROFILE = "profile"
 _REPRO = "repro"
 _GRID = "grid"
+_SWEEP = "conc_sweep"
 #: How long a repro case may run, and the share of what is left of the test's time it may take: a case that hangs must
 #: end as its own failure, with time left to sign the result, not as a timeout of the whole test.
 _CASE_TIMEOUT_SEC = 600.0
@@ -127,7 +119,6 @@ _PROCESS_LOCK = threading.Lock()
 #: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX point has no evaluation round
 #: and no prompt count; its boot round pins nothing.
 _BOOT_CLIENT_ENVS = {ENV_RUN_EVAL: "false", ENV_NUM_PROMPTS: "1"}
-_WARMUP, _EVAL = ROLE_WARMUP, ROLE_EVAL  # a held test's rounds other than the measured one are named for their roles
 #: A graded test's benches never evaluate: ``RUN_EVAL`` is client-only, so each later round reuses the first's server.
 _BENCH_ENVS = {ENV_RUN_EVAL: "false"}
 #: The evaluation round runs no bench: InferenceX's ``run_benchmark_serving`` returns before it on ``EVAL_ONLY``, a
@@ -162,14 +153,14 @@ class LocalMeasurementBackend:
                     _set_aside(run)
                     run = _measure(call, phases, None, notes)
             _raise_on_timeout(run)
-            if run.call.kind == _PROFILE:
-                _gather_traces(run, call.points[0])
+            if call.kind == _PROFILE:
+                _gather_traces(run, _point(call.points[0]))
             if run.traced is not None:
-                notes.extend(run.traced.report(Path(run.call.output_dir), _ranks(run.call)))
+                notes.extend(run.traced.report(Path(call.output_dir), _ranks(run.points[0])))
         finally:
             if tracer is not None:
                 tracer.close()
-        return _staged(dataclasses.replace(_outcome(run), notes=tuple(notes)), call, phases)
+        return _staged(dataclasses.replace(outcome(run), notes=tuple(notes)), call, phases)
 
 
 def _seeded(call: TestCall, phases: PhaseRecorder) -> TestCall:
@@ -195,17 +186,15 @@ def _staged(outcome: TestOutcome, call: TestCall, phases: PhaseRecorder) -> Test
     return outcome
 
 
-def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, notes: list[str]) -> Run:
+def _measure(call: TestCall, phases: PhaseRecorder, tracer: SecondTracer | None, notes: list[str]) -> Run:
     """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
     profile, when it can be given the points (a note says why not)."""
-    with _framework_tables(call) as private:
-        call = private.call
-        with _test_environment(call) as unset_envs:
-            call, tracer = _traced(call, tracer, notes)
-            run = Run(call, [name for name in unset_envs if name not in private.redirected], phases=phases)
-            run.traced = tracer
-            with _watch_output(call), _guard_boot(run):
-                asyncio.run(_runner_of(call)(run))
+    with _framework_tables(call) as private, _test_environment(private.call) as unset_envs:
+        call, tracer = _traced(private.call, tracer, notes)
+        unset = [name for name in unset_envs if name not in private.redirected]
+        run = Run(call, tuple(_point(point) for point in call.points), unset, phases, tracer)
+        with _watch_output(call), _guard_boot(run):
+            asyncio.run(_runner_of(call)(run))
     return run
 
 
@@ -247,7 +236,7 @@ def _validate(call: TestCall) -> None:
         raise TestCallRefused(f"env_overrides may not set {sorted(dropped)}")
     for point in call.points:
         _check_run_eval(point, call.accuracy)
-    if call.prep == "conc_sweep":
+    if call.prep == _SWEEP:
         _check_sweep_levels(call.points)
 
 
@@ -299,12 +288,13 @@ def _check_run_eval(point: Path, accuracy: bool) -> None:
         raise TestCallRefused(f"{point} sets RUN_EVAL={raw!r} but the call asks for accuracy={accuracy}")
 
 
-def _levels(points: Sequence[Path]) -> list[int]:
-    return [int(_point(point).envs.get(ENV_CONC) or 0) for point in points]
+def _level(point: BenchmarkPoint) -> int:
+    """The concurrency a sweep's point is benched at; 0 for a point that names none."""
+    return int(point.envs.get(ENV_CONC) or 0)
 
 
 def _check_sweep_levels(points: Sequence[Path]) -> None:
-    levels = _levels(points)
+    levels = [_level(_point(point)) for point in points]
     if any(level <= 0 for level in levels) or len(set(levels)) != len(levels):
         raise TestCallRefused(f"every sweep point names its own CONC, got {levels}")
 
@@ -317,7 +307,7 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     """Set the process environment ``run_grid`` reads for this test, and put it back afterwards; yields the variables
     the test's rounds unset. The session directory is a fresh one holding only the base and the server pins the call
     carries, frozen as a session freezes them, so the rounds never read the asking application's session."""
-    facts = call.session_facts
+    facts = call.session_facts or SessionFacts()
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
         ENV_CURRENT_SESSION_DIR: str(session),
@@ -325,7 +315,7 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     }
     if call.silence_timeout_sec is not None:
         settings[BENCHMARK_SILENCE_TIMEOUT_ENV] = str(call.silence_timeout_sec)
-    if facts is not None and facts.inferencex_path:
+    if facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
     # The boot budget is the backend's own: only the call sets it, and a test without one runs with it removed, so a
@@ -348,9 +338,9 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         os.environ.pop(key, None)
     os.environ.update(settings)
     try:
-        if facts is not None and facts.base_launch is not None:
+        if facts.base_launch is not None:
             freeze_base(session, facts.base_launch)
-        if facts is not None and facts.server_pins:
+        if facts.server_pins:
             write_server_pins(session, facts.server_pins)
         yield list(dict.fromkeys(call.unset_envs))
     finally:
@@ -404,67 +394,102 @@ def _guard_boot(run: Run) -> Iterator[None]:
         yield
 
 
-def _booting(run: Run, point: int, round_args: dict[str, Any]) -> contextlib.AbstractContextManager[None]:
-    """Watch the boot of the round about to run, unless it reuses a ready server or no ready stamp can be expected."""
+# --- one round ----------------------------------------------------------------------------------------------------
+
+
+def _round_name(run: Run, point: int, role: str) -> str:
+    """What ``run_grid`` calls the round, and its directory below the test's output: a warmup or an evaluation by its
+    role, a round of a sweep arm by its level, any other by what the test is."""
+    if role in (ROLE_WARMUP, ROLE_EVAL):
+        return role
+    if run.call.prep == _SWEEP:
+        return f"c{_level(run.points[point])}"
+    return _REPRO if run.call.kind == _REPRO else _TEST
+
+
+def _round_envs(run: Run, point: int, role: str, held: bool) -> dict[str, str] | None:
+    """What a round sets on top of its point: a boot is small and an evaluation runs no bench, whatever the point says,
+    and the benches of a graded test on a held server do not evaluate. A round on a server of its own, and an explore's,
+    runs its point as it is."""
+    if role == ROLE_BOOT:
+        return {} if run.points[point].agentx else dict(_BOOT_CLIENT_ENVS)
+    if role == ROLE_EVAL:
+        return _EVAL_ENVS
+    return _BENCH_ENVS if held and run.call.accuracy else None
+
+
+async def _round(
+    run: Run, point: int, role: str = ROLE_MEASURE, *, lifecycle: dict[str, Any] | None = None, ready: bool = False
+) -> Ran:
+    """One ``run_grid`` call from the point at index ``point``, with the phases it went through stamped.
+
+    ``lifecycle`` is the held server the round runs on (:meth:`_HeldServer.settings`), ``None`` for a round that boots
+    and stops a server of its own, on a free port; ``ready`` says the held server is already up, so no boot is watched.
+    Only a single-point test's measured round is held to the call's AgentX checkpoint.
+    """
     call = run.call
-    if run.boot is None or round_args.get("server_already_ready"):
-        return contextlib.nullcontext()
-    limit = boot_limit_sec(_point(call.points[point]), call.timeout_sec, call.boot_budget_sec)
-    return contextlib.nullcontext() if limit is None else run.boot.watching(limit)
-
-
-# --- running ------------------------------------------------------------------------------------------------------
-
-
-async def _grid(run: Run, point: int, name: str, **launch: Any) -> VariantResult:
-    """One ``run_grid`` call for the point at index ``point``: ``launch`` its GridLaunch, and its base_extra_envs."""
-    call, envs = run.call, launch.pop("base_extra_envs", None)
-    launch.setdefault("warmup_round", name == _WARMUP)  # the held warmup draws its own prompts (_held_rounds)
-    # The round's server gets a free port where every round's point is read (``suite.rounds._round_point``).
-    with _booting(run, point, launch):
+    name = _round_name(run, point, role)
+    limit = None
+    if run.boot is not None and not ready:
+        limit = boot_limit_sec(run.points[point], call.timeout_sec, call.boot_budget_sec)
+    with contextlib.nullcontext() if limit is None else run.boot.watching(limit):
         started = time.time()
         result = await run_grid(
             variant=GridVariant(name, unset_envs=run.unset_envs),
             output_root=Path(call.output_dir),
-            recipe=GridRecipe(call.points[point], base=LaunchLayer(extra_envs=envs)),
-            launch=GridLaunch(**launch),
+            recipe=GridRecipe(
+                call.points[point], base=LaunchLayer(extra_envs=_round_envs(run, point, role, lifecycle is not None))
+            ),
+            launch=GridLaunch(
+                server_lifecycle=lifecycle,
+                server_already_ready=ready,
+                lifecycle_boot_only=role == ROLE_BOOT,
+                warmup_round=role == ROLE_WARMUP,  # the held warmup draws prompts of its own
+                evaluation_only=role == ROLE_EVAL,
+            ),
             checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST),
         )
-        ended = time.time()
-    _stamp_round(run, point, _round_shape(run, point, name, launch, result), (started, ended))
-    return result
-
-
-def _round_shape(run: Run, point: int, name: str, kwargs: dict[str, Any], result: VariantResult) -> RoundShape:
-    """What a round's call says about it, for reading the phases off the marks it left."""
-    lifecycle = kwargs.get("server_lifecycle")
-    role = ROLE_BOOT if kwargs.get("lifecycle_boot_only") else name if name in (_WARMUP, _EVAL) else ROLE_MEASURE
-    stays_up = lifecycle is not None and not lifecycle.get("cleanup", True)
-    return RoundShape(
-        role,
-        _point(run.call.points[point]).agentx,
-        bool(kwargs.get("server_already_ready")),
-        is_failure(result),
-        ROUND_COLLECT if stays_up else TEARDOWN,
-    )
-
-
-def _stamp_round(run: Run, point: int, shape: RoundShape, window: tuple[float, float]) -> None:
-    """Stamp the phases of the round that ran in ``window``; what follows it is ``other`` until something stamps."""
-    for boundary in round_boundaries(window, read_runs(grid_run_dirs(Path(run.call.output_dir)), window), shape):
+        window = (started, time.time())
+    stays_up = lifecycle is not None and not lifecycle["cleanup"]
+    tail = ROUND_COLLECT if stays_up else TEARDOWN
+    shape = RoundShape(role, run.points[point].agentx, ready, is_failure(result), tail)
+    for boundary in round_boundaries(window, read_runs(grid_run_dirs(Path(call.output_dir)), window), shape):
         run.phases.begin(boundary.name, at=boundary.at, point=point)
-    run.phases.begin(OTHER, at=window[1])
+    run.phases.begin(OTHER, at=window[1])  # what follows the round is ``other`` until something stamps
+    return Ran(point, role, result, lifecycle is not None)
 
 
-async def _single(run: Run) -> None:
-    # A profiled round is not a statistic: it runs once, with no warmup before it.
-    once = run.call.kind == _PROFILE or _point(run.call.points[0]).measured_once
-    warmup = 0 if once else run.call.rounds.warmup_rounds
-    lifecycle = _Lifecycle(run)
-    if lifecycle.eligible:
-        await _held_rounds(run, lifecycle, _warms(warmup))
-    else:
-        run.add(0, await _grid(run, 0, _TEST))
+class _HeldServer:
+    """The server the rounds of a test or of a sweep arm share: where its pid files are and which port it listens on."""
+
+    def __init__(self, run: Run) -> None:
+        self.pid_dir = Path(run.call.output_dir) / "server_arm"
+        self.pid_dir.mkdir(parents=True, exist_ok=True)
+        info = resolve_lifecycle_params(run.call.points[0])
+        self.eligible = bool(info.get("eligible"))
+        self.port = int(info.get("port") or 0)
+        self.reason = str(info.get("reason") or "")
+        self._run = run
+
+    def settings(self, *, cleanup: bool) -> dict[str, Any]:
+        """What a round on the server is launched with; ``cleanup`` says the round stops the server when it ends."""
+        return {"cleanup": cleanup, "pid_dir": str(self.pid_dir), "port": self.port}
+
+    def teardown(self) -> None:
+        self._run.phases.begin(TEARDOWN)
+        survivors = teardown_variant_server(self.pid_dir)
+        if survivors:
+            self._run.notes.append(f"server pids {survivors} outlived SIGKILL; {self.pid_dir} keeps their record")
+        self._run.phases.begin(OTHER)
+
+
+# --- the rounds of each kind of test ------------------------------------------------------------------------------
+
+
+def _runner_of(call: TestCall) -> Callable[[Run], Awaitable[None]]:
+    if call.kind == _REPRO:
+        return _repro
+    return _sweep if call.prep == _SWEEP else _single
 
 
 def _warms_by_default() -> bool:
@@ -472,160 +497,69 @@ def _warms_by_default() -> bool:
     return not os.environ.get("PYTEST_CURRENT_TEST")
 
 
-def _warms(warmup: int | None) -> bool:
-    """Whether a held test discards a warmup bench first: as its call plans, else by the default."""
-    return _warms_by_default() if warmup is None else bool(warmup)
+async def _single(run: Run) -> None:
+    """The warmup bench when the test has one, the measured bench and, for a graded test, the evaluation, on one held
+    server; one round that does it all when the server cannot be held.
 
-
-async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
-    """The warmup bench when ``warm``, the measured bench and, for a graded test, the evaluation (``_evaluate``), on one
-    server. A bench that followed the evaluation started on the KV pool it left full, and read lower. The warmup draws
-    prompts of its own (``_grid``); when it failed, was stopped or its logs name a cause that settles the test (a
-    crashed server, a refused request), nothing is measured."""
-    run.evaluates_apart = True
-    bench_envs = _BENCH_ENVS if run.call.accuracy else None  # an explore's point does not evaluate
+    A bench that followed the evaluation started on the KV pool it left full, and read lower. When the warmup failed,
+    was stopped or its logs name a cause that settles the test (a crashed server, a refused request), nothing is
+    measured.
+    """
+    server = _HeldServer(run)
+    if not server.eligible:
+        run.add(await _round(run, 0))
+        return
+    # A profiled round is not a statistic: it runs once, with no warmup before it.
+    once = run.call.kind == _PROFILE or run.points[0].measured_once
+    planned = run.call.rounds.warmup_rounds
+    warm = not once and (_warms_by_default() if planned is None else bool(planned))
     try:
-        if warm and not await _warmup_round(run, lifecycle, bench_envs):
-            return
-        measured = await _grid(
-            run,
-            0,
-            _TEST,
-            server_lifecycle=lifecycle.settings(cleanup=not run.call.accuracy),
-            server_already_ready=warm,
-            base_extra_envs=bench_envs,
-        )
-        run.add(0, measured)
-        await _evaluate(run, lifecycle, 0)
+        if warm:
+            warmup = await _round(run, 0, ROLE_WARMUP, lifecycle=server.settings(cleanup=False))
+            if not run.add(warmup) or is_failure(warmup.result) or settled(run):
+                return
+        run.add(await _round(run, 0, lifecycle=server.settings(cleanup=not run.call.accuracy), ready=warm))
+        await _evaluate(run, server, 0)
     finally:
-        lifecycle.teardown()
+        server.teardown()
 
 
-async def _warmup_round(run: Run, lifecycle: _Lifecycle, envs: dict[str, str] | None) -> bool:
-    """The warmup bench on the server it leaves up; whether the measured round follows."""
-    held = lifecycle.settings(cleanup=False)
-    warmup = await _grid(run, 0, _WARMUP, server_lifecycle=held, base_extra_envs=envs)
-    run.warmup = warmup
-    return run.add(0, warmup) and not is_failure(warmup) and not decides_test(ended(run).verdict)
-
-
-async def _evaluate(run: Run, lifecycle: _Lifecycle, point: int) -> None:
+async def _evaluate(run: Run, server: _HeldServer, point: int) -> None:
     """A graded test's evaluation from the point at index ``point``, after its last bench, on the server it left up;
     none after a failed bench or a stop. One that fails fails the test's accuracy, never a bench's reading."""
     if run.call.accuracy and run.stopped_rc is None and not test_failed(run):
-        held = lifecycle.settings(cleanup=True)
-        launch = {"server_already_ready": True, "evaluation_only": True}
-        run.evaluation = await _grid(run, point, _EVAL, server_lifecycle=held, base_extra_envs=_EVAL_ENVS, **launch)
-        run.add(point, run.evaluation)
-
-
-def _runner_of(call: TestCall) -> Callable[[Run], Awaitable[None]]:
-    if call.kind == _REPRO:
-        return _repro
-    return _sweep if call.prep == "conc_sweep" else _single
-
-
-class _Lifecycle:
-    """The persistent server one sweep arm shares: where its pid files are and which port it listens on."""
-
-    def __init__(self, run: Run) -> None:
-        pid_dir = Path(run.call.output_dir) / "server_arm"
-        pid_dir.mkdir(parents=True, exist_ok=True)
-        info = resolve_lifecycle_params(run.call.points[0])
-        self.pid_dir = pid_dir
-        self.eligible = bool(info.get("eligible"))
-        self.port = int(info.get("port") or 0)
-        self.reason = str(info.get("reason") or "")
-        self._phases = run.phases
-        self._notes = run.notes
-
-    def settings(self, *, cleanup: bool) -> dict[str, Any]:
-        return {"cleanup": cleanup, "pid_dir": str(self.pid_dir), "port": self.port}
-
-    def teardown(self) -> None:
-        self._phases.begin(TEARDOWN)
-        survivors = teardown_variant_server(self.pid_dir)
-        if survivors:
-            self._notes.append(f"server pids {survivors} outlived SIGKILL; {self.pid_dir} keeps their record")
-        self._phases.begin(OTHER)
+        run.add(await _round(run, point, ROLE_EVAL, lifecycle=server.settings(cleanup=True), ready=True))
 
 
 async def _sweep(run: Run) -> None:
     """One arm: boot once on the highest level, bench every level on that server, evaluate a graded arm once after the
-    last bench from the level it booted on (the quickest to evaluate), tear the server down."""
-    order = sorted(range(len(run.call.points)), key=lambda i: -_levels(run.call.points)[i])
-    if _point(run.call.points[0]).sweeps_on_cold_servers:
-        run.notes.append("server restarted per level: every level sends the same requests")
-        await _sweep_by_restart(run, order)
-        return
-    lifecycle = _Lifecycle(run)
-    if not lifecycle.eligible:
-        run.notes.append(f"server restarted per level: {lifecycle.reason}")
-        await _sweep_by_restart(run, order)
+    last bench from the level it booted on (the quickest to evaluate), tear the server down. An arm that cannot share a
+    server runs each level in a round that boots and stops its own, which is the level's only bench.
+
+    A failed boot is the arm's failed row: no level boots another server, as ``CONC`` never reaches the server's launch.
+    """
+    order = sorted(range(len(run.points)), key=lambda index: -_level(run.points[index]))
+    server = None if run.points[0].sweeps_on_cold_servers else _HeldServer(run)
+    if server is None or not server.eligible:
+        why = "every level sends the same requests" if server is None else server.reason
+        run.notes.append(f"server restarted per level: {why}")
+        for point in order:
+            if not run.add(await _round(run, point)):
+                return
         return
     try:
-        if not await _boot(run, lifecycle, order[0]):
+        boot = await _round(run, order[0], ROLE_BOOT, lifecycle=server.settings(cleanup=False))
+        if is_failure(boot.result):
+            run.add(boot)
             return
-        run.evaluates_apart = True
-        await _reuse(run, lifecycle, order)
-        await _evaluate(run, lifecycle, order[0])
+        for point in order:
+            # The last level stops the server unless the evaluation follows it.
+            cleanup = point == order[-1] and not run.call.accuracy
+            if not run.add(await _round(run, point, lifecycle=server.settings(cleanup=cleanup), ready=True)):
+                return
+        await _evaluate(run, server, order[0])
     finally:
-        lifecycle.teardown()
-
-
-def _boot_envs(point: Path) -> dict[str, str]:
-    """The environment a boot round of ``point`` is run with: no evaluation and one request, nothing for AgentX."""
-    return {} if _point(point).agentx else dict(_BOOT_CLIENT_ENVS)
-
-
-async def _boot_server(run: Run, lifecycle: _Lifecycle, point: int, name: str) -> VariantResult:
-    """Start the persistent server for the point at index ``point`` and leave it running (no round is measured).
-
-    The point is the one the measured rounds run from; only this round's environment says it is a boot (see
-    ``_BOOT_CLIENT_ENVS``), so the validation of the point (``RUN_EVAL`` as the call asked) is untouched.
-    """
-    return await _grid(
-        run,
-        point,
-        name,
-        server_lifecycle=lifecycle.settings(cleanup=False),
-        base_extra_envs=_boot_envs(run.call.points[point]),
-        lifecycle_boot_only=True,
-    )
-
-
-async def _boot(run: Run, lifecycle: _Lifecycle, point: int) -> bool:
-    """Boot the server from the point at index ``point``; whether it is up. A failed boot is the arm's failed row: no
-    level boots another server, as ``CONC`` never reaches the server's launch."""
-    boot = await _boot_server(run, lifecycle, point, f"c{_levels(run.call.points)[point]}")
-    if is_failure(boot):
-        run.add(point, boot)
-        return False
-    return True
-
-
-async def _reuse(run: Run, lifecycle: _Lifecycle, order: list[int]) -> None:
-    """Bench each level of ``order`` on the running server; the last one tears it down unless a round follows it."""
-    graded = run.call.accuracy
-    for position, point in enumerate(order):
-        result = await _grid(
-            run,
-            point,
-            f"c{_levels(run.call.points)[point]}",
-            server_lifecycle=lifecycle.settings(cleanup=position == len(order) - 1 and not graded),
-            server_already_ready=True,
-            base_extra_envs=_BENCH_ENVS if graded else None,  # an explore's point does not evaluate
-        )
-        if not run.add(point, result):
-            return
-
-
-async def _sweep_by_restart(run: Run, order: list[int]) -> None:
-    """One server per level, booted and torn down by the level's own round, which is its only bench."""
-    for point in order:
-        result = await _grid(run, point, f"c{_levels(run.call.points)[point]}")
-        if not run.add(point, result):
-            return
+        server.teardown()
 
 
 async def _repro(run: Run) -> None:
@@ -634,19 +568,19 @@ async def _repro(run: Run) -> None:
     No warmup and no measured round: the server only has to be up. A server that does not boot ends the test as a
     failed test does; a case that cannot run to a verdict ends it as a failure of the measurement, never a verdict.
     """
-    lifecycle = _Lifecycle(run)
-    if not lifecycle.eligible:
-        _fail_case(run, f"the server cannot be held up for the case ({lifecycle.reason})")
+    server = _HeldServer(run)
+    if not server.eligible:
+        _fail_case(run, f"the server cannot be held up for the case ({server.reason})")
         return
     try:
-        boot = await _boot_server(run, lifecycle, 0, "repro")
-        run.add(0, boot)
-        if not is_failure(boot) and run.stopped_rc is None:
+        boot = await _round(run, 0, ROLE_BOOT, lifecycle=server.settings(cleanup=False))
+        run.add(boot)
+        if not is_failure(boot.result) and run.stopped_rc is None:
             run.phases.begin(REPRO_CASE)
-            await asyncio.to_thread(_run_case, run, lifecycle.port)
+            await asyncio.to_thread(_run_case, run, server.port)
             run.phases.begin(OTHER)
     finally:
-        lifecycle.teardown()
+        server.teardown()
 
 
 def _fail_case(run: Run, reason: str) -> None:
@@ -663,7 +597,7 @@ def _run_case(run: Run, port: int) -> None:
         run_case(
             script,
             base_url=f"http://127.0.0.1:{port}",
-            model=_model_of(call),
+            model=_model_of(run.points[0]),
             timeout_sec=timeout,
             output_dir=Path(call.output_dir),
         )
@@ -671,10 +605,9 @@ def _run_case(run: Run, port: int) -> None:
         _fail_case(run, str(exc))
 
 
-def _model_of(call: TestCall) -> str:
-    """The name the test's server answers to, which the case is told to send: a model package's own name, not the path
-    of the test's copy of it."""
-    point = _point(call.points[0])
+def _model_of(point: BenchmarkPoint) -> str:
+    """The name the server of ``point`` answers to, which the case is told to send: a model package's own name, not the
+    path of the test's copy of it."""
     framework = framework_named(point.framework)
     if framework is None:
         return point.model
@@ -684,7 +617,10 @@ def _model_of(call: TestCall) -> str:
         raise ReproError(f"cannot name the model the case asks for: {exc}") from exc
 
 
-def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
+# --- a profile, and the second tracer beside it -------------------------------------------------------------------
+
+
+def _tracer(call: TestCall, notes: list[str]) -> SecondTracer | None:
     """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
     if call.kind != _PROFILE or not torch_profiled(_point(call.points[0]).framework):
         return None
@@ -695,7 +631,7 @@ def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
     return prepared
 
 
-def _traced(call: TestCall, tracer: _Tracer | None, notes: list[str]) -> tuple[TestCall, _Tracer | None]:
+def _traced(call: TestCall, tracer: SecondTracer | None, notes: list[str]) -> tuple[TestCall, SecondTracer | None]:
     """The call whose points launch their servers under ``tracer``; unchanged, with a note, when it cannot be given
     them. Read in the test's own process environment, which the server inherits."""
     if tracer is None:
@@ -713,15 +649,16 @@ def _traced_attempt_failed(run: Run) -> str:
     A round that failed, or passed with no trace, is run again; a timeout, a cancellation or a run out of the session's
     time is not: the time is spent.
     """
+    results = [ran.result for ran in run.results]
     if run.traced is None or run.stopped_rc is not None:
         return ""
-    if any(result.error_class in _TIMEOUT_CLASSES for _, result in run.results):
+    if any(result.error_class in _TIMEOUT_CLASSES for result in results):
         return ""
-    for _, result in run.results:
+    for result in results:
         if is_failure(result):
             first = (result.error or result.error_class or "the round failed").strip().splitlines()
             return (first[0] if first else "the round failed")[:300]
-    if not any(result.workspace and round_has_traces(Path(result.workspace)) for _, result in run.results):
+    if not any(result.workspace and round_has_traces(Path(result.workspace)) for result in results):
         return "the profiled round left no trace file"
     return ""
 
@@ -730,95 +667,49 @@ def _set_aside(run: Run) -> None:
     """Remove what the failed traced attempt left in the test's output, keeping the tail of its server log, so the
     attempt without the tracer starts from an empty one and the bundle carries one attempt's traces."""
     output = Path(run.call.output_dir)
-    for _, result in run.results:
-        second_tracer.keep_attempt(result.server_log_path, output)
-        if result.workspace:
-            shutil.rmtree(result.workspace, ignore_errors=True)
+    for ran in run.results:
+        second_tracer.keep_attempt(ran.result.server_log_path, output)
+        if ran.result.workspace:
+            shutil.rmtree(ran.result.workspace, ignore_errors=True)
     shutil.rmtree(output / "capture_traces", ignore_errors=True)
 
 
-def _ranks(call: TestCall) -> int:
+def _ranks(point: BenchmarkPoint) -> int:
     """The worker processes a second tracer's check expects: the point's tensor-parallel size."""
     try:
-        return max(1, int(_point(call.points[0]).envs.get(ENV_TP) or 1))
+        return max(1, int(point.envs.get(ENV_TP) or 1))
     except (TypeError, ValueError):
         return 1
 
 
-def _gather_traces(run: Run, point_path: str | Path) -> None:
+def _gather_traces(run: Run, point: BenchmarkPoint) -> None:
     """Move the profiled round's traces into ``<output_dir>/profile``, where the bundle and the analysis find them; for
     a server under no torch profiler, write the table of its dispatches instead.
 
-    ``point_path`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
+    ``point`` is the caller's point: the framework-table isolation's private copy is gone once the round ends.
     """
     destination = Path(run.call.output_dir) / PROFILE_DIR
-    ok = [result for _, result in run.results if result.workspace and not is_failure(result)]
-    point = _point(point_path)
+    ok = [Path(ran.result.workspace) for ran in run.results if ran.result.workspace and not is_failure(ran.result)]
     if hal_statistics_flag(point.framework):
-        moved = sum(collect_hal_statistics(Path(result.workspace), destination, point) for result in ok)
+        moved = sum(collect_hal_statistics(workspace, destination, point) for workspace in ok)
     elif point.rocprofv3_profiler:
         try:
-            moved = sum(collect_kernel_dispatches(Path(result.workspace), destination) for result in ok)
+            moved = sum(collect_kernel_dispatches(workspace, destination) for workspace in ok)
         except TraceCutError as exc:
             run.traceless = True
             run.error_class = PROFILE_TRACE_CUT
             run.notes.append(f"{PROFILE_TRACE_CUT}: {exc}")
             return
     else:
-        moved = sum(collect_traces(Path(result.workspace), destination) for result in ok)
+        moved = sum(collect_traces(workspace, destination) for workspace in ok)
     if ok and not moved:
         run.traceless = True
         run.notes.append("profile_no_trace: the profiled round left no trace file")
 
 
-# --- the outcome --------------------------------------------------------------------------------------------------
-
-
 def _raise_on_timeout(run: Run) -> None:
-    for _, result in run.results:
-        if result.error_class in _TIMEOUT_CLASSES:
+    for ran in run.results:
+        if ran.result.error_class in _TIMEOUT_CLASSES:
             raise MeasurementTimeout(
-                run.call.task_id, run.call.timeout_sec, output=result.error, phases=stamped_phases(run)
+                run.call.task_id, run.call.timeout_sec, output=ran.result.error, phases=stamped_phases(run)
             )
-
-
-def _image_digest(call: TestCall) -> str | None:
-    return call.environment.base_image_digest if call.environment is not None else None
-
-
-def _sandbox_facts(call: TestCall) -> SandboxFacts:
-    """What this machine can state about itself without asking a device; the rest stays unset, not guessed."""
-    node = node_name()
-    visible = os.environ.get(ROCR_VISIBLE_DEVICES_ENV, "")
-    gpus = tuple(int(part) for part in visible.split(",") if part.strip().isdigit())
-    return SandboxFacts(
-        sandbox_id=f"local-{node}-{call.task_id}",
-        node_name=node,
-        gpu_count=len(gpus),
-        gpu_ids=gpus,
-        same_node=True,
-        image_digest=_image_digest(call),
-        backend="local",
-    )
-
-
-def _outcome(run: Run) -> TestOutcome:
-    call = run.call
-    end = ended(run)
-    rounds, returncode, stderr, verdict = end.rounds, end.returncode, end.stderr, end.verdict
-    summary = [
-        {"point": p, "name": r.name, "status": r.status, "returncode": r.returncode, "error_class": r.error_class}
-        for p, r in run.results
-    ]
-    failure_class = verdict.failure_class.value if verdict.disposition is Disposition.FAILED else None
-    return TestOutcome(
-        returncode=returncode,
-        stdout=json.dumps(summary),
-        stderr=stderr,
-        rounds=tuple(rounds),
-        sandbox=_sandbox_facts(call),
-        request_id=call.task_id,
-        failure_class=failure_class,
-        failure_reason=verdict.failure_reason,
-        phases=stamped_phases(run),
-    )
