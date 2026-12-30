@@ -24,6 +24,13 @@ it.
 
 ### Added
 
+- **A llama.cpp session can profile.** A `profile` test of `--framework llamacpp` was refused with
+  `unsupported_kind`; it now runs `llama-server` under `rocprofv3`, and the `trace` tool ranks the kernels of the
+  measured window by summed device time, as it ranks a Loom server's dispatches. Such a profile leaves no op shares,
+  so only a specialist's request starts one. The host needs `rocprofv3`. A dispatch table the tool cannot read now
+  fails with `invalid_dispatch_profile` (it was `invalid_hal_profile`). See [Kernel execution
+  path](reference/kernel-execution-path.md).
+
 - **A session can give a branch to the engine.** **Breaking** where an adapter package for the engine is installed
   beside Hyperloom: uninstall it; and for an unattended session given an Arbor checkout as `--autonomous-agent PATH`:
   it now waits for a person to review the map, so pass `--no-review-gate` (see [Upgrade](reference/upgrade.md)).
@@ -32,8 +39,10 @@ it.
   the time the session gives it; every change it keeps is measured again by the session before it counts, committed
   on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
   engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the folder `hyperloom/campaign` of a clone, when there is
-  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. An installed wheel
-  carries no engine, and a session asked for the engine where none is
+  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. The wheel carries
+  the engine, without its tests, in the folder `hyperloom/campaign` where its packages are installed, so a
+  `pip install` is enough and there is nothing to clone and no variable to set. A session asked for the engine
+  where none is
   found, or by an installation that declares no adapter for it, is refused as a usage error, and so is a
   `run --resume` of such a session there. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
@@ -312,8 +321,7 @@ it.
   (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
   and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
   installed again after it is updated. The inference suite's package is in
-  `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
-  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
+  `hyperloom/tools/bench-config-mgr/`. KernelForge's package is in
   `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
   `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
   session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
@@ -423,6 +431,14 @@ it.
 
 ### Resolved Issues
 
+- **Staging the load tools no longer changes the Python that serves.** `install.sh` and
+  `python -m inference_suite.staging stage` installed lm-eval and its whole dependency tree into the interpreter they
+  ran under, which moved packages the framework needs: with the vLLM 0.35.0 image, `vllm serve` then exited because
+  `transformers` refused the `huggingface-hub` it found. lm-eval is now staged into an environment of its own in the
+  tool cache, as the AgentX harness is, and rounds and the engine's GSM8K check run it from there. A tool cache staged
+  before is staged again once. See
+  [Upgrade](reference/upgrade.md#required-lm-eval-is-staged-into-an-environment-of-its-own).
+
 - **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel was
   installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and
   `hyperloom check` exited with `ModuleNotFoundError: No module named 'yaml'` before doing anything: setup imports
@@ -439,6 +455,21 @@ it.
   runs a third test and clears the speed refusals if two of the three runs keep every applicable guard. A request
   completion, power or accuracy failure still prevents acceptance. A FINAL cut before the third test ended, or in a
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
+- **A source change is kept on an image that installs a release.** A release's version names no commit
+  (`0.35.0+rocm101`, `0.1.30.post2`), so a session could not label a change to a framework's or aiter's source and
+  left aiter out of the specialists' source base. It now takes the `HEAD` of the checkout the package is installed in
+  place from, else the commit of the tag `v<version>` in its upstream repository, each only when the source files
+  that commit holds of the package, and of aiter's `csrc` and `hsa`, are installed unchanged (aiter's tuned tables,
+  the `.csv` files below `aiter/configs`, aside). The tag is read once per component by `git ls-remote` and
+  `git fetch` over https, with 30 s allowed for each command. A read that fails at once (a name that does not
+  resolve, a refused connection) is made again, up to three reads 2 s apart; one whose command runs into the 30 s is
+  not, so a host that does not answer delays the session's start by 30 s, or by up to a minute when only the fetch
+  hangs. The read takes a proxy from the environment (`https_proxy` and the like) and checks the server against the
+  system's certificate store; git's own configuration (`http.proxy`, `http.sslCAInfo`) and the `GIT_*` variables
+  (`GIT_SSL_CAINFO`) are not read. On a host that cannot reach the repository the session goes on as before, and a
+  `WARNING`, `<package path> names no upstream commit: ...`, says why. A
+  `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
+  [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 
 ## Hyperloom 1.3.0 release
 

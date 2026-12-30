@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A fake interpreter build and wheel index for the AgentX client environment: the build's ``python3`` is a script
+"""A fake interpreter build and wheel index for the client environments: the build's ``python3`` is a script
 that answers the version query and does pip's ``download``, ``install`` and ``install --dry-run --report`` against a
 directory of fake wheels, so staging runs its real subprocesses offline. Installing the fake agentx-harness lays down
 the two aiperf files staging patches, recorded in its ``RECORD`` as pip records them."""
@@ -10,18 +10,22 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import sys
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from inference_suite import client_env
-from inference_suite.pins import PinnedArchive
+from inference_suite.pins import LM_EVAL_VERSION, PinnedArchive
 from inference_suite.tests import aiperf_source
 
 VERSION = "3.12.15"
 WHEELS = {"agentx-harness": "1.0.13", "aiohttp": "3.13.5", "datasets": "4.7.0"}
+#: What the lm-eval lock pins; ``datasets`` at another version than the AgentX client's.
+LM_EVAL_WHEELS = {"lm-eval": LM_EVAL_VERSION, "datasets": "5.1.0", "sqlitedict": "2.1.0"}
 INDEX_ENV = "FAKE_WHEEL_INDEX"
 
 _FAKE_PYTHON = r"""#!{python}
@@ -54,9 +58,14 @@ if command == "download":
         shutil.copy(source, dest)
 elif "--dry-run" in rest:
     install = []
-    for path in sorted(index.glob("*.whl")):
-        name, version = path.name.split("-")[:2]
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    asked = pathlib.Path(value("-r")).read_text().split()
+    if "--no-deps" in rest:
+        found = [line.split("==") for line in asked]
+    else:
+        trees = json.loads((index / "trees.json").read_text())
+        found = [pin for line in asked for pin in trees[re.split(r"[\[=]", line)[0].replace("_", "-")].items()]
+    for name, version in found:
+        digest = hashlib.sha256(wheel(index, name, version).read_bytes()).hexdigest()
         install.append({{"metadata": {{"name": name, "version": version}},
                         "download_info": {{"archive_info": {{"hashes": {{"sha256": digest}}}}}}}})
     pathlib.Path(value("--report")).write_text(json.dumps({{"install": install}}))
@@ -111,21 +120,28 @@ class FakeClient:
         for relative, text in aiperf_source.SOURCES:
             (self.harness / relative).parent.mkdir(parents=True, exist_ok=True)
             (self.harness / relative).write_text(text, encoding="utf-8")
-        lines = []
-        for name, wheel_version in WHEELS.items():
-            path = self.index / f"{name.replace('-', '_')}-{wheel_version}-py3-none-any.whl"
-            path.write_bytes(f"{name} {wheel_version}".encode())
-            lines.append(f"{name}=={wheel_version} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}\n")
-        self.lock = tmp_path / "agentx-client.lock"
-        self.lock.write_text("# fake lock\n" + "".join(lines))
+        (self.index / "trees.json").write_text(json.dumps({"agentx-harness": WHEELS, "lm-eval": LM_EVAL_WHEELS}))
+        self.lock = self._locked(tmp_path / "agentx-client.lock", WHEELS)
+        self.lm_eval_lock = self._locked(tmp_path / "lm-eval.lock", LM_EVAL_WHEELS)
         self.build = PinnedArchive(
             "https://example.invalid/python.tar.gz", hashlib.sha256(self.archive).hexdigest(), VERSION
         )
         self.downloads: list[str] = []
         monkeypatch.setenv(INDEX_ENV, str(self.index))
         monkeypatch.setattr(client_env, "AGENTX_PYTHON_BUILD", self.build)
-        monkeypatch.setattr(client_env, "AGENTX_LOCK", self.lock)
+        monkeypatch.setattr(client_env, "AGENTX_CLIENT", replace(client_env.AGENTX_CLIENT, lock=self.lock))
+        monkeypatch.setattr(client_env, "LM_EVAL_CLIENT", replace(client_env.LM_EVAL_CLIENT, lock=self.lm_eval_lock))
         monkeypatch.setattr(client_env, "_download", self._download)
+
+    def _locked(self, lock: Path, wheels: dict[str, str]) -> Path:
+        """``lock``, pinning ``wheels`` as the index then holds them."""
+        lines = []
+        for name, version in wheels.items():
+            path = self.index / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+            path.write_bytes(f"{name} {version}".encode())
+            lines.append(f"{name}=={version} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}\n")
+        lock.write_text("# fake lock\n" + "".join(lines))
+        return lock
 
     def _download(self, url: str, destination: Path) -> None:
         self.downloads.append(url)
@@ -133,3 +149,6 @@ class FakeClient:
 
     def lock_shas(self) -> dict[str, str]:
         return {pin.name: pin.sha256 for pin in client_env.read_lock(self.lock.read_text())}
+
+    def lm_eval_shas(self) -> dict[str, str]:
+        return {pin.name: pin.sha256 for pin in client_env.read_lock(self.lm_eval_lock.read_text())}

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -53,20 +54,71 @@ def test_without_the_variable_the_engine_is_the_clone_s_own_folder(
     assert engine_location.engine_root() == held
 
 
-def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Where the package is installed there is no clone: an engine in a folder ``hyperloom/campaign`` near it is not
-    taken, and the variable is the one way."""
-    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
-    site = tmp_path / "lib" / "site-packages"
+def _an_install(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The package installed in the folder ``site``, with this module in it."""
     module = site / "hyperloom" / "common" / "engine_location.py"
     module.parent.mkdir(parents=True)
     module.write_text("", encoding="utf-8")
     (site / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
     monkeypatch.setattr(engine_location, "__file__", str(module))
+
+
+def test_an_installed_package_takes_the_engine_its_wheel_put_beside_the_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the package is installed there is no clone. A wheel puts the engine in ``hyperloom/campaign`` of the
+    folder its packages are in, and that folder alone is asked: an engine of that path near it is not taken."""
+    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
+    site = tmp_path / "lib" / "site-packages"
+    _an_install(site, monkeypatch)
     # Three folders above the module, where a count of folders would take a clone's root to be.
     _write(site.parent / "hyperloom" / "campaign", CHECKOUT_FILES)
 
-    with pytest.raises(engine_location.EngineNotFound, match=engine_location.ENV_ENGINE_ROOT):
+    with pytest.raises(engine_location.EngineNotFound, match=engine_location.ENV_ENGINE_ROOT) as refused:
+        engine_location.engine_root()
+    assert f"{site / 'hyperloom' / 'campaign'} holds none" in str(refused.value)
+
+    held = _write(site / "hyperloom" / "campaign", CHECKOUT_FILES)
+    assert engine_location.engine_root() == held
+
+
+def test_the_variable_is_asked_before_the_engine_a_wheel_carries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkout the variable names is the engine also where the install has one of its own, and a path that
+    is no checkout of the engine is refused there too: the install's engine does not stand in for it."""
+    site = tmp_path / "site-packages"
+    _an_install(site, monkeypatch)
+    _write(site / "hyperloom" / "campaign", CHECKOUT_FILES)
+    named = _write(tmp_path / "engine", CHECKOUT_FILES)
+    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(named))
+
+    assert engine_location.engine_root() == named
+
+    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(tmp_path / "nothing-here"))
+    with pytest.raises(engine_location.EngineNotFound, match="is not the engine's checkout"):
+        engine_location.engine_root()
+
+
+@pytest.mark.parametrize("where", ["a clone", "an install"])
+@pytest.mark.parametrize("missing", engine_location.ENGINE_MARKERS)
+def test_a_folder_at_the_engine_s_path_that_lacks_one_of_its_files_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, missing: str
+) -> None:
+    """A wheel cut short, or a clone whose folder was emptied, holds no engine: the refusal names the folder, and
+    the session is not started from a folder a model would have to onboard."""
+    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
+    top = tmp_path / "top"
+    if where == "a clone":
+        _a_clone(top, "hyperloom/program", monkeypatch)
+    else:
+        _an_install(top, monkeypatch)
+    held = _write(top / "hyperloom" / "campaign", CHECKOUT_FILES)
+    assert engine_location.engine_root() == held
+
+    (held / missing).unlink()
+
+    with pytest.raises(engine_location.EngineNotFound, match=re.escape(f"{held} holds none")):
         engine_location.engine_root()
 
 

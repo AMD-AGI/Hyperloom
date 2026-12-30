@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts.component_layout import (
     CHECKOUT_BASE,
     META_BASE,
@@ -59,8 +60,9 @@ def laid_sections(layout: ComponentLayoutSpec) -> tuple[LayoutSection, ...]:
 
 def source_roots(layout: ComponentLayoutSpec, source: Path, native: NativeTree | None = None) -> tuple[SourceRoot, ...]:
     """The trees of the component found at ``source`` (:func:`~hyperloom.measure.compile.locate_source`), then
-    ``native``'s tree: the package installed there first, then each meta tree beside it, in the checkout it is
-    installed from; or each tree of the checkout ``source`` a component built from one names.
+    ``native``'s tree: the package installed there first, then each meta tree, in the meta directory the install
+    reads it from (:func:`~hyperloom.common.aiter_layout.image_aiter_meta`: the checkout around a develop install, a
+    wheel's ``aiter_meta``); or each tree of the checkout ``source`` a component built from one names.
 
     The native tree may hold the package's upstream path too; a path is in the first root that holds it, so the
     package is read as installed.
@@ -68,9 +70,17 @@ def source_roots(layout: ComponentLayoutSpec, source: Path, native: NativeTree |
     if layout.source_base == CHECKOUT_BASE:
         laid = tuple(SourceRoot(section.prefix, source / section.into) for section in layout.sections)
     else:
-        metas = (SourceRoot(section.prefix, source.parent / section.into) for section in meta_sections(layout))
-        laid = (SourceRoot(layout.upstream_prefix, source), *metas)
+        laid = (SourceRoot(layout.upstream_prefix, source), *_meta_roots(layout, source))
     return (*laid, *((native.root,) if native else ()))
+
+
+def _meta_roots(layout: ComponentLayoutSpec, package: Path) -> tuple[SourceRoot, ...]:
+    """Each meta tree of ``layout``, where the install of ``package`` keeps it; none for a layout without one."""
+    sections = meta_sections(layout)
+    if not sections:
+        return ()
+    meta = image_aiter_meta(package)
+    return tuple(SourceRoot(section.prefix, meta / section.into) for section in sections)
 
 
 __all__ = ["NativeTree", "SourceRoot", "laid_sections", "meta_sections", "source_roots"]

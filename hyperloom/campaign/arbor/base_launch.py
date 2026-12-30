@@ -19,8 +19,8 @@ compares it with the record:
   JSON, vLLM's spellings of the tensor-parallel size are one flag, and the flags the host or
   Arbor owns (host, port, model path, served name, the record's ``runner_owned``) are left out;
 - **the environment**, every variable but the GPU masks, the pack's eval settings (``GSM8K_MIN``,
-  ``GSM8K_LIMIT``, ``GSM8K_BATCH``, which a host puts in ``server_env`` for the correctness run) and the record's
-  ``runner_owned``: the golden acceptance variables are base environment like any other. A value
+  ``GSM8K_LIMIT``, ``GSM8K_BATCH``, ``LM_EVAL_PYTHON``, which a host puts in ``server_env`` for the correctness run)
+  and the record's ``runner_owned``: the golden acceptance variables are base environment like any other. A value
   the record redacts (``{"sha256": <hex>}``) compares by the SHA-256 of Arbor's value.
 
 **The golden layer**: when the record's ``golden_al`` is set, its own ``args`` and ``env``

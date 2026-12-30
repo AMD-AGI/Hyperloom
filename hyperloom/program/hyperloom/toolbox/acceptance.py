@@ -32,7 +32,7 @@ from hyperloom.common.env_safety import launch_settings_naming_path_under
 from hyperloom.launch.frozen_base import ServerBase
 from hyperloom.measure.compile import BaseImageMismatchError, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
-from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
+from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.fake_gain import (
     GoldenLookup,
     harness_flag_refusal,
@@ -561,8 +561,6 @@ class Acceptance:
             raise RequestRejected(str(error), RejectionCode.BASE_IMAGE_MISMATCH) from error
         except EvalContextError as error:
             raise RequestRejected(str(error), RejectionCode.CONTEXT_BELOW_EVAL) from error
-        except ProfileUnsupported as error:
-            raise RequestRejected(str(error), RejectionCode.UNSUPPORTED_KIND) from error
         except QualityReferenceMissing as error:
             raise RequestRejected(str(error), RejectionCode.QUALITY_REFERENCE_MISSING) from error
         except RecipeError as error:

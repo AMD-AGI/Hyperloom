@@ -43,6 +43,7 @@ class Run:
     evaluation: VariantResult | None = None
     evaluates_apart: bool = False
     traceless: bool = False
+    error_class: str | None = None
     case_failed: bool = False
     started: float = field(default_factory=time.monotonic)
     notes: list[str] = field(default_factory=list)
@@ -187,7 +188,7 @@ def ended(run: Run) -> _Ended:
         framework_changed=run.call.framework_changed,
         patched_sources=run.call.patched_sources,
     )
-    verdict = classify_test_failure(returncode=returncode, evidence=evidence)
+    verdict = classify_test_failure(returncode=returncode, error_class=run.error_class, evidence=evidence)
     return _Ended(rounds, returncode, stderr, verdict)
 
 
