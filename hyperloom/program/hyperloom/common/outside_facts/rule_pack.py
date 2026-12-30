@@ -132,8 +132,7 @@ class RulePack:
     def component_layout(self, entry_id: str) -> ComponentLayoutSpec:
         """The layout a ``component_layout`` entry states."""
         where = self._where(entry_id)
-        body = self._entry(entry_id, Kind.COMPONENT_LAYOUT).body
-        return component_layout.parse_layout(where, {name: body[name] for name in _LAYOUT_FIELDS})
+        return component_layout.parse_layout(where, self._entry(entry_id, Kind.COMPONENT_LAYOUT).body)
 
     def kernel_knobs(self) -> dict[str, KernelKnobSpec]:
         """The knob every ``kernel_knob`` entry states, in the pack's order, by the name a sweep is asked for it by: the
@@ -230,6 +229,8 @@ _READABLE: dict[Kind, tuple[frozenset[str], Callable[[str, Mapping[str, Any], ob
     Kind.COMPONENT_LAYOUT: (frozenset(_LAYOUT_FIELDS), _check_component_layout),
     Kind.KERNEL_KNOB: (frozenset(_KNOB_FIELDS), _check_kernel_knob),
 }
+#: The fields an entry of a kind may add to the ones it must hold.
+_OPTIONAL: dict[Kind, frozenset[str]] = {Kind.COMPONENT_LAYOUT: component_layout.OPTIONAL_FIELDS}
 
 
 def _parse_entry(where: str, raw: object) -> Entry:
@@ -242,14 +243,15 @@ def _parse_entry(where: str, raw: object) -> Entry:
             f"{where}: kind {raw.get('kind')!r} is not one of {[kind.value for kind in Kind]}"
         ) from None
     own_fields, check = _READABLE[kind]
-    expected = _COMMON_FIELDS | own_fields
-    if set(raw) != expected:
+    expected, optional = _COMMON_FIELDS | own_fields, _OPTIONAL.get(kind, frozenset())
+    if not expected <= set(raw) <= expected | optional:
+        may_add = f" and may add {sorted(optional)}" if optional else ""
         raise RulePackError(
-            f"{where}: a {kind.value} entry holds exactly {sorted(expected)}; found {sorted(map(str, raw))}"
+            f"{where}: a {kind.value} entry holds exactly {sorted(expected)}{may_add}; found {sorted(map(str, raw))}"
         )
     _text(where, "project", raw["project"])
     _text(where, "reason", raw["reason"])
-    body = {name: raw[name] for name in own_fields}
+    body = {name: raw[name] for name in raw if name not in _COMMON_FIELDS}
     check(where, body, raw["examples"])
     return Entry(kind, body)
 

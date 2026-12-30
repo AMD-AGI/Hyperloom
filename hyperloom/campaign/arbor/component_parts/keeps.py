@@ -91,7 +91,8 @@ def _copy_tables(server_env: dict, workspace: str, to: _CopyTo) -> tuple[dict, d
     paths are the container's: each file is read there and copied out with ``docker cp``.
 
     A file is an absolute path to an existing regular file; anything else an env var
-    holds (a number, a directory, a relative path) is not a table. Returns
+    holds (a number, a directory, a relative path) is not a table, nor is a file a variable
+    of the correctness check names (``accuracy.EVAL_KEYS``). Returns
     (``tables``: {VAR: {path, file, sha256, bytes}}, ``tables_outside_workspace``:
     {VAR: path}). A host uploads tables/ as kernel artifacts, so a table need not sit
     in the worktree; one outside it (symlinks resolved) is still flagged, since a host
@@ -102,12 +103,14 @@ def _copy_tables(server_env: dict, workspace: str, to: _CopyTo) -> tuple[dict, d
     private default copies, then the start's rows; the agent appends its own) is
     {path: the whole value, files: [...]} (``_copy_list``). A list with no file is not a table.
     """
+    from arbor.measure.accuracy import EVAL_KEYS
+
     tables: dict = {}
     outside: dict = {}
     there = bool(to.container) and to.container != HOST
     ws = (os.path.normpath(workspace) if there else os.path.realpath(workspace)) if workspace else ""
     (to.dest / "tables").mkdir(parents=True, exist_ok=True)
-    for var in sorted(server_env):
+    for var in sorted(server_env.keys() - set(EVAL_KEYS)):
         value = server_env[var]
         if not isinstance(value, str) or not _ENV_NAME.match(str(var)):
             continue

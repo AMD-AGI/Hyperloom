@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.engine_location import EngineNotFound, engine_root
+from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.specialist import component_agent
 from hyperloom.specialist.arbor_adapter import ADAPTER, ARBOR_PYTHON, SETTINGS_ENV
 from hyperloom.tests.agent_rig import (
@@ -29,6 +30,7 @@ from hyperloom.tests.agent_rig import (
     _committed,
     _write,
 )
+from inference_suite import LM_EVAL_PYTHON, inferencex_root
 
 #: What an Arbor checkout needs for the adapter: its markers and the serving pack's validator.
 CHECKOUT_FILES = {
@@ -66,6 +68,12 @@ def _arbor_repo(tmp_path: Path, agent: Component = Component(), refuse: tuple[st
     plan = json.dumps({**asdict(agent), "refuse": list(refuse)})
     files = {**CHECKOUT_FILES, "component.py": COMPONENT_AGENT, "fake-plan.json": plan}
     return _committed(_write(tmp_path / "arbor-repo", files))
+
+
+def eval_settings() -> dict[str, str]:
+    """The evaluation settings the adapter puts in every config's ``server_env``."""
+
+    return {"GSM8K_MIN": "0.5", "LM_EVAL_PYTHON": str(inferencex_root(staged_tool_cache()) / LM_EVAL_PYTHON)}
 
 
 def install_arbor(monkeypatch: pytest.MonkeyPatch) -> None:

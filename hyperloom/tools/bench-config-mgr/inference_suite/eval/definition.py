@@ -18,14 +18,14 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom_common.checkout import import_roots
+from hyperloom_common.checkout import PACKAGES, import_roots
 from hyperloom_common.jsonio import canonical_json, read_json
 from inference_suite.contracts.base_launch import document_digest
 from inference_suite.contracts.config import SuiteConfig
 from inference_suite.contracts.launch import EvalInvocation, Launch
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import EvalDefinition, FailedStep
-from inference_suite.eval.run import EVAL_ENTRY, EvalRequest
+from inference_suite.eval.run import EvalRequest
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.runtime.server import server_url
 
@@ -39,12 +39,31 @@ _MODEL_CLASS_FILE = Path(__file__).with_name("model.py")
 #: The directory holding the ``inference_suite`` package this module was imported from, then every other directory
 #: its checkout keeps the app's packages in: the suite imports more than itself.
 _SOURCE_ROOTS = import_roots(Path(__file__).resolve().parents[1])
+#: The eval process's program. Its first argument names the source roots, joined as an import path is: the suite's own
+#: first, in the tree the eval definition hashed the model class from, then the others the suite imports from. ``-I``
+#: drops PYTHONPATH, so nothing else can point it there. Only the app's packages are looked for in the roots: a root can
+#: be the site-packages of the Python that serves, whose other packages are built for that Python.
+_EVAL_ENTRY = f"""\
+import os, sys
+from importlib.machinery import PathFinder
+
+class AppFinder:
+    roots = sys.argv.pop(1).split(os.pathsep)
+
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        return PathFinder.find_spec(name, cls.roots) if name in {PACKAGES!r} else None
+
+sys.meta_path.insert(0, AppFinder)
+from inference_suite.eval.run import main
+main()
+"""
 _UTF8 = "utf-8"
 
 
 @dataclass(frozen=True)
 class StagedEval:
-    """What staging fixed for the eval: the task file it scores and the lm-eval version installed."""
+    """What staging fixed for the eval: the task file it scores and the lm-eval version staged."""
 
     task_yaml: Path
     lm_eval_version: str
@@ -73,7 +92,7 @@ class EvalPlan:
         """The eval process run by ``python`` on the request written to ``request_file``: it imports the suite from
         the directory this process imports it from, and what the suite imports from where this process finds it."""
         folders = os.pathsep.join(map(str, _SOURCE_ROOTS))
-        return EvalInvocation((python, "-I", "-c", EVAL_ENTRY, folders, str(request_file)), self.digest)
+        return EvalInvocation((python, "-I", "-c", _EVAL_ENTRY, folders, str(request_file)), self.digest)
 
     def write(self, layout: RunLayout, request_file: Path) -> None:
         """Write the definition into the run_dir's eval directory and the request to ``request_file``."""

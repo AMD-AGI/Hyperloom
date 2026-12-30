@@ -106,8 +106,9 @@ left for a new branch's first commit.
 A branch's own_change lists what its head changes from the commit it last followed, own_change_from: its start commit
 or the integration commit it was re-rooted onto. It holds each server argument and environment variable at its new
 value, each patch and kernel added (+) or dropped (-) by content hash, each unexpressed item added or dropped by its
-entry (kind or kind:detail), each component ref it moved and a changed image; it is empty for a branch with no commit
-of its own since then. Two running branches with the same
+entry (kind or kind:detail), each component ref it moved and a changed image. It is filled for running specialist
+branches only: it is empty for a stopped branch, for the integration branch and for a branch with no commit of its own
+since then. Two running branches with the same
 own_change and the same own_change_from spend twice the budget on one result, so stop the one with the lower
 expected_gain_pct. The same own_change from different commits, as after a re-root, is that change on different bases
 and no such duplicate; how much two that overlap otherwise are worth is yours to weigh.
@@ -128,7 +129,7 @@ bottleneck_moved: the profile of the integration head taken after it moved found
 share fell by more than {BOTTLENECK_SHIFT_PP} percentage points: branches still speeding up the previous largest op
 have less to gain, and a branch you open now without a focus is briefed from the new profile as above.
 The integration branch's profile_running is true while that profile runs: its PROFILE test holds one of the
-integration branch's K slots, so merge tests wait for it while that K is 1; size the integration branch's K with it.
+integration branch's K slots, and every test waits for a running profile, the merge tests too, whatever that K.
 The integration branch's K is bounded by max_parallel_tests, not by max_k_per_branch.
 A profile of the integration head starts only after a merge moved it as integration_moved says, and none is tried
 again: raising the integration branch's K starts none, so a head whose analysis left no op shares stays without them
@@ -148,6 +149,8 @@ idle_test_slots is how many more tests the toolbox would start at once beside th
 max_parallel_tests cap, and under the tests the measurement cards and sandboxes leave room for, which the sandbox an
 autonomous branch holds takes away from. queued_tests is how many tests wait for a card, and a branch's tests_running
 and tests_queued count its own. Tests that wait while slots are idle belong to branches at their K.
+A profile test runs alone: while one runs, or waits at its turn for the running tests to end, idle_test_slots is 0 and
+the tests queued behind it wait for it, not for a card or for their branch's K.
 The queue starts confirm, reproduction and merge tests before explore tests, and among explore tests the branches take
 turns, K turns each: a branch opened now takes its turn however many tests the other branches have queued, so queued
 tests are no reason to leave a branch slot free. They say how long a test submitted now waits, not whether a branch

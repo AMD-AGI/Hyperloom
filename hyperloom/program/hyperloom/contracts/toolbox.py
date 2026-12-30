@@ -10,7 +10,7 @@ refused here and never queues. The result does not come back through this interf
 blackboard, which pushes it to the submitting branch's inbox. The writer protocols it uses are the blackboard's
 :class:`~hyperloom.contracts.blackboard.interfaces.TestRecordSink` (``write_request`` when it accepts,
 ``write_result`` when the result is in, ``write_withdrawal`` when it takes a test back unmeasured) and
-:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the cards lost for good).
+:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the cards recorded as lost).
 
 Like the blackboard's interfaces, every method is a coroutine.
 """
@@ -228,7 +228,9 @@ class QueueState:
     leased out run at once, less the tests running and the queued tests their branch's K does not hold back.
     ``idle_test_slots`` is how many more tests the queue would start at once beside those running, under its global
     concurrency lowered to what the cards and sandboxes the leases leave run, whatever waits; 0 while a lease holds
-    cards the running tests were started under, and from a toolbox that reports no queue.
+    cards the running tests were started under, and from a toolbox that reports no queue. A profile runs alone: both
+    ``free_test_slots`` and ``idle_test_slots`` are 0 while one runs, and while one waits at its turn for the running
+    tests to end.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -286,8 +288,8 @@ class MeasurementCapacity:
     """How many cards the toolbox can still measure on. The scheduler stops a session when ``usable_cards`` falls below
     the cards one test needs (``scheduling.events.no_measurement_cards``).
 
-    ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards that are lost for
-    good (those whose holder processes the toolbox no longer expects to go). ``known`` is ``False`` for
+    ``total_cards`` is the card pool the toolbox owns; ``usable_cards`` is the total minus the cards counted as lost
+    (those whose holder processes the toolbox no longer expects to go). ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
     ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are

@@ -16,6 +16,10 @@
 # The build needs npm (Node 18.19 or later) to build the Inspector page the
 # wheel ships; without npm it fails naming npm. A page an earlier build left in
 # the tree is removed first, so the wheel never ships an older page.
+#
+# The verification installs the built wheel, with what it requires, into a
+# scratch folder. So pip must reach its package index, or be set for a mirror or
+# a folder of wheels (PIP_INDEX_URL, or PIP_FIND_LINKS with PIP_NO_INDEX).
 
 set -euo pipefail
 
@@ -118,13 +122,19 @@ fi
 # The wheel is the only place a mis-declared or re-attached file is visible, so
 # check the artifact rather than trusting the tree to have been clean.
 CHECKER="${REPO_ROOT}/scripts/check_wheel_contents.py"
+# The wheel carries the engine as files; installed into an empty folder, the copy must find it and start it.
+INSTALL_CHECKER="${REPO_ROOT}/scripts/check_wheel_install.py"
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would verify: ${PYTHON} ${CHECKER} <wheel>"
+  log "would verify: ${PYTHON} ${INSTALL_CHECKER} <wheel>"
 else
   "${PYTHON}" -c 'import sys, importlib; importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")' 2>/dev/null \
     || die "wheel verification needs tomllib (python>=3.11) or tomli; run: ${PYTHON} -m pip install tomli"
   log "verifying wheel contents"
   "${PYTHON}" "${CHECKER}" "${WHEEL}" || die "wheel contents check failed for ${WHEEL##*/}"
+  log "verifying that an installed copy finds its engine"
+  # pip installs the wheel there with what it requires, from wherever pip is set to look for packages.
+  "${PYTHON}" "${INSTALL_CHECKER}" "${WHEEL}" || die "installed wheel check failed for ${WHEEL##*/}"
 fi
 
 # --- Publish (opt-in) ---

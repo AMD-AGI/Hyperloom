@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -40,6 +41,7 @@ from hyperloom.scheduling.events import (
     PROFILE_EXISTS,
     PROFILE_NOT_SCHEDULED,
     PROFILE_UNAVAILABLE,
+    PROFILE_WITHDRAWN,
     PROFILED,
     PROFILE_NOT_ANALYSED,
     TRACE_UNUSABLE,
@@ -51,7 +53,10 @@ from hyperloom.scheduling.events import (
     integration_moved,
     no_measurement_cards,
 )
+from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.integrator import MergeReport
+from hyperloom.scheduling.tests.loop_doubles import doubled_loop
+from hyperloom.scheduling.tests.test_branches import NOW
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, Workload
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
@@ -776,6 +781,74 @@ async def test_a_profile_that_failed_unexpectedly_raises_once_from_stop(log: Pat
     with pytest.raises(RequestRejected, match="backend gone"):
         await events.stop_profiling()
     await events.stop_profiling()
+
+
+async def test_a_head_s_profile_the_toolbox_withdrew_leaves_the_head_unprofiled_and_profiling_on(log: Path) -> None:
+    """The toolbox withdraws a profile at its turn when it could not end before exploration does: that is no error of
+    the session, and says nothing of the backend."""
+    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
+    toolbox = _AnalysingToolbox(shares, autorun=False)
+    events = _events(_Health(), log, toolbox, shares)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+    await _until(lambda: toolbox.requests)
+    [request_id] = toolbox.requests
+
+    await toolbox.cancel(request_id)
+    await _until(lambda: not events.profiling)
+    await events.detect()
+
+    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
+    assert profile["reason"] == PROFILE_WITHDRAWN
+    assert profile["detail"] == {
+        "commit": "c-merged",
+        "request_id": request_id,
+        "withdrawn": toolbox.withdrawn[request_id],
+    }
+    events.note_merges((_moved_onto("c-next"),))
+    await events.detect()
+    assert events.profiling, "the next head a merge moves is profiled"
+    await events.stop_profiling()
+
+
+class _SlowToTakeBack(_AnalysingToolbox):
+    """A toolbox that holds every attempt, and whose take-back of a test is under way from ``taking_back`` until
+    ``taken_back`` is set."""
+
+    def __init__(self, shares: _Shares) -> None:
+        super().__init__(shares, autorun=False)
+        self.taking_back, self.taken_back = asyncio.Event(), asyncio.Event()
+
+    async def cancel(self, request_id: str) -> Any:
+        self.taking_back.set()
+        await self.taken_back.wait()
+        return await super().cancel(request_id)
+
+
+async def test_a_cancellation_that_arrives_while_the_head_s_profile_is_taken_back_ends_explore(
+    log: Path, tmp_path: Path
+) -> None:
+    """EXPLORE takes the head's profile back before it waits for a merge's confirm. A cancellation of EXPLORE that
+    arrives meanwhile (a signal, the leg's end, the deadline) is EXPLORE's own, not the end of the profile's task: it
+    ends EXPLORE, which waits for no confirm, and the profile is still taken back."""
+    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
+    toolbox = _SlowToTakeBack(shares)
+    events = _events(_Health(), log, toolbox, shares)
+    events.start_profiling("c-merged", "c-root")
+    await _until(lambda: toolbox.requests)
+    loop = doubled_loop(tmp_path / "loop")
+    loop.explorer._events = events
+    window = ExploreWindow("root", "root", NOW + 60.0, NOW + 3600.0, 5.0, math.inf, math.inf, (), ())
+    exploring = asyncio.ensure_future(loop.explorer.run(window))
+    await asyncio.wait_for(toolbox.taking_back.wait(), WAIT_SECONDS)
+
+    exploring.cancel()
+    toolbox.taken_back.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(exploring, WAIT_SECONDS)
+    assert "confirm waited for" not in loop.noted
+    await _until(lambda: toolbox.withdrawn)
 
 
 async def test_a_merge_during_the_profile_is_recorded_and_the_next_move_profiles_again(log: Path) -> None:

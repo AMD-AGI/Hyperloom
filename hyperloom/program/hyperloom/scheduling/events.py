@@ -5,12 +5,12 @@
 
 The integration head moving by a large gain or by a foundation fix (``integration_moved``) leaves the branches started
 before it behind it, its bottleneck moving (``bottleneck_moved``) leaves the branches attacking the old one with less to
-gain, and cards of a measurement node lost for good or a node's measurement environment moving between two of its
+gain, and cards of a measurement node recorded as lost or a node's measurement environment moving between two of its
 results (``environment_changed``: its image, GPU model, power cap or partition mode, as the blackboard reads them off
 the results' sandbox facts) may make results on either side of it compare less well. The scheduler records each event as
 a decision, shows it at the judge's next call and asks the judge at once; what to stop and what to open is the judge's
 decision. What stops the session is the toolbox having fewer usable cards than one test needs
-(``no_measurement_cards``): cards it lost for good are not expected back, so no test, FINAL's included, could run. A
+(``no_measurement_cards``): cards it counts as lost are not expected back, so no test, FINAL's included, could run. A
 toolbox that does not know its cards never stops the session.
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of
@@ -39,7 +39,6 @@ them: the toolbox loads the round library, which importing the session must not.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -87,6 +86,9 @@ TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
+#: The toolbox withdrew the PROFILE test, as it does at the test's turn when it could not end before exploration does:
+#: the head stays without a profile, and nothing is known of the backend.
+PROFILE_WITHDRAWN = "integration head not profiled: its profile was withdrawn"
 #: The framework's analysed profile leaves no op shares (a HAL statistics table ranks dispatches only): nothing the
 #: scheduler steers by, so it profiles no head of its own and only specialists' requests profile the server.
 PROFILE_NOT_SCHEDULED = "integration head not profiled: the framework's profile leaves no op shares"
@@ -272,7 +274,7 @@ class IntegrationProfiler:
         if self._task is not None:
             self._waiting = (head, moved_from)
         else:
-            self._task = asyncio.ensure_future(self._profile(head, moved_from))
+            self._task = asyncio.ensure_future(self._profile_of_head(head, moved_from))
 
     async def profile_root(self, root: str, baseline: Awaitable[object] | None = None) -> ProfileOutcome:
         """Profile ``root`` and wait for its analysis, for PRELUDE; a backend that cannot profile is not asked again in
@@ -305,15 +307,28 @@ class IntegrationProfiler:
         return outcome
 
     async def stop(self) -> None:
-        """Cancel the running profile, which takes its PROFILE test back; its analysis goes with the integration
-        branch's withdrawal."""
+        """Cancel the running profile, which takes its PROFILE test back, and return once it has ended; its analysis
+        goes with the integration branch's withdrawal. The profile's cancellation is its end and is not raised, an
+        error it ended on is; a cancellation of the caller that arrives meanwhile is raised too, and the profile then
+        ends on its own."""
 
         if self._task is None:
             return
         task, self._task = self._task, None
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await asyncio.wait([task])
+        if not task.cancelled():
+            task.result()
+
+    async def _profile_of_head(self, head: str, moved_from: str) -> ProfileOutcome:
+        """The profile of ``head``, which a merge moved off ``moved_from``; one the toolbox withdrew leaves the head
+        unprofiled and is no error of the session."""
+
+        try:
+            return await self._profile(head, moved_from)
+        except TestWithdrawn as withdrawn:
+            taken_back = {"commit": head, "request_id": withdrawn.request_id, "withdrawn": withdrawn.reason}
+            return ProfileOutcome(PROFILE_WITHDRAWN, taken_back)
 
     async def _profile(self, head: str, moved_from: str, baseline: Awaitable[object] | None = None) -> ProfileOutcome:
         before = self._shares or await self._records.op_shares(moved_from)
@@ -554,6 +569,7 @@ __all__ = [
     "PROFILE_NOT_ANALYSED",
     "PROFILE_EXISTS",
     "PROFILE_UNAVAILABLE",
+    "PROFILE_WITHDRAWN",
     "TRACE_UNUSABLE",
     "UNUSABLE_TRACE_CLASSES",
     "EventKind",

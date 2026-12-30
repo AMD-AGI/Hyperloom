@@ -31,9 +31,9 @@ Within an attempt a step's record is read when it still says what the step would
   hold one more with no commit made, a case of another session's that runs clean on the root; then every case runs
   again.
 
-Only an answer about the candidate is kept as a step's result. A sweep the infrastructure failed and a regression set
-that failed on cases without a verdict alone say nothing of it (:attr:`Step.undecided`): the FINAL that carries on
-runs them again.
+Only an answer about the candidate is kept as a step's result. A sweep the infrastructure failed, a regression set
+that failed on cases without a verdict alone and a cold start of the root that measured nothing say nothing of it
+(:attr:`Step.undecided`): the FINAL that carries on runs them again.
 
 **A window** (:class:`FinalWindow`) is the time a FINAL has in the leg it runs in. A step that would end past it is
 not started: the next leg's FINAL carries the attempt on and runs it. A FINAL without one starts every step.

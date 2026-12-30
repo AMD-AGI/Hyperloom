@@ -770,7 +770,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert breakdown["close"]["final"]["commit_id"] == head
     assert breakdown["close"]["selection"]["chosen"]["commit"] == head
     check = outcome.final.chosen_check
-    assert check is not None
+    assert check is not None and outcome.final.root is not None
     assert breakdown["outcome"] == {
         "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
         "status": "completed",
@@ -783,6 +783,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
             "output_throughput": check.curve[outcome.final.primary_conc],
             "perf": dict.fromkeys(GRADED_AXIS_KEYS),
             "gain_pct": check.gain_pct,
+            "root_value": outcome.final.root.value,
             "graded_on": GRADED_OUTPUT,
         },
     }
@@ -870,10 +871,11 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
         "output_throughput": None,
         "perf": {**dict.fromkeys(GRADED_AXIS_KEYS), GRADED_INTVTY_P50: check.curve[outcome.final.primary_conc]},
         "gain_pct": check.gain_pct,
+        "root_value": baseline.values[GRADED_INTVTY_P50],
         "graded_on": GRADED_INTVTY_P50,
     }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
-    assert sorted(request.parent_commit for request in final) == sorted((head, c2))
+    assert sorted(request.parent_commit for request in final) == sorted((head, c2, await stage.root()))
     assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
@@ -1126,7 +1128,8 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     ending = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
     unmeasured = {"output_throughput": None, "perf": dict.fromkeys(GRADED_AXIS_KEYS)}
     assert (ending["status"], ending["stage_reached"], ending["baseline"]) == ("failed", "prelude", unmeasured)
-    assert ending["final"] == {**unmeasured, "gain_pct": None, "graded_on": None}
+    ungained = dict.fromkeys(("gain_pct", "root_value", "graded_on"))
+    assert ending["final"] == {**unmeasured, **ungained}
 
 
 async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_measures_the_root_through_the_toolbox(
@@ -1967,7 +1970,7 @@ async def test_explore_ends_the_longest_baseline_test_and_one_close_grace_before
     longest = float(str(baseline["detail"]["longest_test_seconds"]))
     explore_end = float(str(phases["explore"]["detail"]["explore_end"]))
     assert longest > 0
-    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds)
+    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds, abs=1e-6)
     assert explore_end <= float(str(phases["final"]["at"])) < budget.deadline
     assert outcome.final is not None and outcome.final.chosen is not None
     assert "close" in phases and outcome.close is not None
@@ -2409,6 +2412,25 @@ async def test_a_resume_up_to_the_first_starts_deadline_gives_no_downtime_back(t
     assert read_manifest(stage.layout.manifest) == manifest
     [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][1:]
     assert explore["detail"]["explore_end"] <= manifest.deadline
+
+
+async def test_a_resumed_session_ends_explore_the_longest_root_test_of_its_baseline_and_one_close_grace_early(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+
+    await _resumed(stage, persisted.settings).resume(persisted.ended)
+
+    deadline = read_manifest(stage.layout.manifest).deadline
+    decisions = _decisions(stage)
+    [baseline] = [row for row in decisions if row["kind"] == "prelude" and row["reason"] == "baseline established"]
+    longest = float(str(baseline["detail"]["longest_test_seconds"]))
+    [_, resumed] = [row for row in decisions if row["kind"] == "phase" and row["reason"] == "explore"]
+    grace = SessionBudget(START, deadline - START).close_grace_seconds  # of the budget the resume extended
+    assert resumed["detail"]["explore_end"] == pytest.approx(deadline - longest - grace, abs=1e-6)
 
 
 async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_an_explore_and_a_final(
@@ -3768,8 +3790,8 @@ async def test_lost_cards_are_shown_to_the_judge_at_once_and_explore_goes_on(tmp
 
 
 class CardsLostToolbox(LeasingToolbox):
-    """The recording toolbox that, once ``lost`` is set, reports every card of its pool lost for good; a double for a
-    backend whose cards' processes were not provably gone, not a placeholder."""
+    """The recording toolbox that, once ``lost`` is set, reports every card of its pool recorded as lost, so none takes
+    a test; a double for a backend whose cards' processes were not provably gone, not a placeholder."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

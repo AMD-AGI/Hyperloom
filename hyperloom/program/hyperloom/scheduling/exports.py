@@ -49,7 +49,7 @@ from hyperloom.blackboard.knowledge.breakdown import (
     build_breakdown,
     write_breakdown,
 )
-from hyperloom.blackboard.knowledge.recipe_writeback import SKIPPED, FinalRecipe, publish_final_recipe
+from hyperloom.blackboard.knowledge.recipe_writeback import SKIPPED, BesideRoot, FinalRecipe, publish_final_recipe
 from hyperloom.blackboard.knowledge.warm_start import WarmLead
 from hyperloom.blackboard.rsi.archive import TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
@@ -262,17 +262,25 @@ class SessionExports:
         ending = SessionEnding(stop_reason.value, status.value, stage_reached(rows), stopped_at(rows))
         if final is None or (check := final.chosen_check) is None:
             return ending
-        return replace(ending, final_value=check.curve.get(final.primary_conc), final_gain_pct=check.gain_pct)
+        return replace(
+            ending,
+            final_value=check.curve.get(final.primary_conc),
+            final_gain_pct=check.gain_pct,
+            final_root_value=None if final.root is None else final.root.value,
+        )
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
-        """The chosen commit's recipe, whose files the write-back reads from the blob store."""
+        """The chosen commit's recipe, whose files the write-back reads from the blob store, with what FINAL measured
+        of it beside the root."""
 
-        chosen = final.chosen if final is not None else None
-        if chosen is None:
+        if final is None or (check := final.chosen_check) is None:
             return None
+        chosen, root, beside = check.candidate, final.root, None
+        if root is not None and root.reference is not None:
+            beside = BesideRoot(check.curve[final.primary_conc], root.reference)
         recipe = await self._repo.read_recipe(chosen.commit)
         source = await asyncio.to_thread(image_source, self._layout)
-        return FinalRecipe(chosen.commit, recipe, self._metric, source, self._blobs)
+        return FinalRecipe(chosen.commit, recipe, self._metric, source, self._blobs, beside)
 
     async def _publish(self, snapshot: BlackboardSnapshot, final_recipe: FinalRecipe | None) -> RemoteWriteResult:
         if self._kb_client is None:

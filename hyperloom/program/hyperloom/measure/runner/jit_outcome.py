@@ -18,7 +18,7 @@ tuned table and loads a module it finds without building it, so the verdict depe
 this test built (its log names the build) or the cache gave it (under this test's key, which covers the tables) was
 generated from the table the test runs, and that table names a kernel its own build did not make: the candidate's
 failure. Any other module was built elsewhere, from another table (the image's, or one a test on the node left), so
-nothing was learned about the candidate: an infrastructure failure, retried in a fresh sandbox away from the node.
+nothing was learned about the candidate: an infrastructure failure, retried in a fresh sandbox.
 """
 
 from __future__ import annotations

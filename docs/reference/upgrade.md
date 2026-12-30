@@ -82,8 +82,9 @@ cards they measure on.
   new `schema_version`. The journal's `sent` line no longer carries `jit_offered`. A runner refused for a `csrc` patch
   without `HYPERLOOM_JIT_CACHE` now says only that the variable is not set.
 
-Beyond the above, nothing changes for a local `hyperloom run`, `run --resume`, `final-only`, `conc-sweep` or
-`enablement`. The Python
+Beyond the above and the reason of the `environment_changed` event of lost cards (see
+[Lost cards](#recommended-session-report-fields-and-files-that-changed)), nothing changes for a local `hyperloom run`,
+`run --resume`, `final-only`, `conc-sweep` or `enablement`. The Python
 modules that leave are listed in [Python names removed or moved](#required-python-names-removed-or-moved).
 
 ### Required: the Experience KB is removed
@@ -163,7 +164,9 @@ constants, whether or not an RSI archive is configured.
 * A session that would have drawn a challenger (about half of those under the default `--playbook auto` while the pool
   held a playbook on trial), and a session whose archive had crowned a champion other than H0, now plays H0. A session
   that played H0 plays the same rules; their wording and placement in the judge's prompt change, so the `judge_prompt`
-  and `scheduling` versions in `policy_versions` change.
+  version in `policy_versions` changes, and the numbers the playbook held join the scheduling policy
+  (`MB_FAILED_OP_LIMIT`, `MB_CRASHED_OUT_FACTOR`, `MB_PROBATION_SHARE` and `MB_PROBATION_TESTS`), so the `scheduling`
+  version changes.
 * CLOSE makes no LLM call for a playbook and writes no playbook, nor a playbook's trial or standing. The `playbooks/`
   folder beside an
   RSI archive is no longer read or written and may be deleted.
@@ -310,6 +313,27 @@ or its eval result. What a reader of `assessment` sees changes:
 * The agent no longer writes `last_phase.txt`, and `blocked.md` no longer carries an `outcome_id` line.
 * An agent that stops on a hard stop and still writes a fix hypothesis is now given another attempt.
 
+### Required: lm-eval is staged into an environment of its own
+
+Staging installed lm-eval into the Python that ran it, over packages the serving framework needs. It is now in the tool
+cache, beside the AgentX harness.
+
+* Run `install.sh` again: a tool cache an earlier release staged has no lm-eval, so `python -m inference_suite.staging
+  check` and every round refuse it with `staging_missing`. The new environment takes about 1 GB.
+* An environment an earlier staging changed is not repaired. Start from a fresh container of the framework image, or
+  install the framework's own versions again.
+* `python -m inference_suite.staging stage` needs `--source`; without it, it only installed lm-eval.
+* The `runner` extra is removed, and `runner.lock` and `runner-cp314.lock` are deleted:
+  `hyperloom/tools/bench-config-mgr/inference_suite/lm-eval.lock` pins lm-eval's tree. PyYAML comes with the base
+  install and `cryptography` with the `llm` extra. Install lm-eval yourself where a script of yours imports it.
+* `hyperloom quantize` on a host without Docker needs lm-eval in the host's Python, where `install.sh` no longer puts
+  it. Without it the run ends `partial`, with no score for the quantized model. Install it there with
+  `python3 -m pip install "lm_eval[api]==0.4.13"`; see
+  [Evaluation without Docker](../how-to/quantization-quark.md#evaluation-without-docker).
+* The engine's `serving` and `serving-qwen` packs run their GSM8K check under the interpreter `LM_EVAL_PYTHON` names,
+  which a session sets to the staged one for the pack it runs. A campaign started by hand that does not set it runs
+  `python3`.
+
 ### Required: Python names removed or moved
 
 Out-of-tree Python that imports one of these fails with `ImportError` or `ModuleNotFoundError`; one that passes a
@@ -331,6 +355,12 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `ENABLEMENT_*` constants and `build_enablement_ladder_book` of `hyperloom.enablement.bringup.mandate`; `build_mandate(source_context=...)` | removed; the methodology ships as `mandate.md` |
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
+| `env` of `hyperloom_common.env.env_int` and `env_float` | removed; both read `os.environ` |
+| `ids` of `hyperloom.blackboard.learning_search.first_shown` | removed; it reads the past sessions' ids (`PAST`). A call without `ids`, which read this session's ids (`HERE`) in 1.3.0, now reads the past ones, with no error |
+| `what` of `hyperloom.blackboard.rsi.lessons.published_records` | removed; a record that cannot be read is skipped with a warning that names it a lesson record |
+| `share` of `hyperloom.blackboard.rsi.frontier.drawn_for_probation` | removed; the draw's chance is `PROBATION_SHARE` |
+| `get_openai_client`, `get_anthropic_client`, `chat_completion`, `anthropic_messages` (`hyperloom_common.llm.llm_config`) | removed; `get_async_openai_client`, `get_async_anthropic_client`, `achat_completion` and `aanthropic_messages` stay |
+| `hyperloom_common.secret_values.find_secret_value` | removed; `is_secret_value` and `redact_secret_values` stay |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
 
 `python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
@@ -489,6 +519,26 @@ against. Both are null unless the session's baseline was measured more than once
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
 unknown keys must accept both.
 
+### Required: a reader of a session's final gain reads it over the higher of two root values
+
+FINAL measures the root again beside its candidates, and the gain it reports is over that value or the session's
+baseline, whichever is higher, and no longer over the baseline alone:
+
+* `gain_pct` is that gain in `outcome.final` and in `close.selection.checks[]` of `MB-reports/session_breakdown.json`,
+  and in `final.checks[]` of `MB-report.json`. When the root could not be measured in FINAL, it is null.
+* `outcome.final` gains `root_value`, what the root measured there. `close.selection` and `final` of `MB-report.json`
+  gain `root`: the baseline, that value, the higher of the two (`reference`), and in `error` why the root was not
+  measured. A reader that refuses unknown keys must accept these.
+* The column `gain over baseline %` of FINAL's table in `MB-report.md` is now `gain %`, and the line above the table
+  gives both root values.
+* The gain CLOSE writes to the Recipe KB is that gain, and an AgentX record's `candidate_interactivity` and
+  `baseline_interactivity` are the two values it compares. When the root could not be measured, an InferenceX
+  record is written without `validated_e2e_gain`, and an AgentX one is not written (`root_not_measured`):
+  `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry the reason.
+
+FINAL takes one test of the root longer. In a session that runs in legs, that test is a step of its own, which a leg
+that has no time for it leaves to the next.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -506,7 +556,8 @@ Besides the steps and files named in the entries above:
   A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
-  commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
+  commit it last followed, filled for running specialist branches only (empty for a stopped branch, the integration
+  branch and a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
   with a similarity score and an `identical` flag. Two branches repeat each other only when both `own_change` and
   `own_change_from` are the same; a branch re-rooted onto another commit does not repeat one with the same
@@ -529,6 +580,11 @@ to 33. It drops four entries no code reads any more, `sglang_cuda_graph_capture_
 `component_layout_loom`. A pack of your own named by `HYPERLOOM_RULE_PACK` that still holds the dropped entries loads,
 and they are not read; it must add the new one
 ([Required: a rule pack of your own adds `component_layout_loom`](#required-a-rule-pack-of-your-own-adds-component_layout_loom)).
+A `component_layout` entry may now add two fields, both optional, which the shipped `component_layout_aiter` states:
+`repository`, the `https://` URL of the component's upstream repository, for a component whose wheel declares none,
+and `tuned`, the patterns of the files an image rewrites in place (aiter's tuned tables, `aiter/configs/*.csv`), which
+the comparison of an install with its upstream commit leaves out. A pack of your own loads without them; aiter from a
+release wheel then names no upstream commit and stays out of the specialists' source base, as in 1.3.0.
 A pack's `version` is recorded with what a session measures, so a new session records 33.
 
 ### Recommended: drop the variables this release no longer reads
@@ -673,7 +729,8 @@ A session that uses none of these runs as before. Two of them every session on t
 
 * **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine for that word to stand for, in place of the
+  clone's or the installed wheel's own),
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
   names of that leg and of the leg before it), and `HYPERLOOM_NODES` (a file of a session's other nodes).
   * **A node's own program signs in with what its entry names:** the program a node's line starts with is

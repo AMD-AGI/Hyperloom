@@ -2132,6 +2132,20 @@ def test_a_table_linked_into_the_worktree_from_outside_is_outside(tmp_path):
     assert (tmp_path / "snap" / "tables" / "LINKED" / "link.csv").read_text() == "a\n"
 
 
+def test_a_file_an_evaluation_variable_names_is_no_table(tmp_path):
+    ws, python, rows = tmp_path / "ws", tmp_path / "lm-eval-python" / "python3", tmp_path / "ws" / "rows.csv"
+    for path in (python, rows):
+        path.parent.mkdir()
+        path.write_text("x\n")
+    said: list = []
+    env = {"LM_EVAL_PYTHON": str(python), "ROWS": str(rows)}
+
+    tables, outside = component._copy_tables(env, str(ws), component._CopyTo(tmp_path / "snap", say=said.append))
+
+    assert (sorted(tables), outside, said) == (["ROWS"], {}, [])
+    assert [p.name for p in (tmp_path / "snap" / "tables").iterdir()] == ["ROWS"]
+
+
 def test_in_a_container_a_table_is_read_there_and_copied_out(tmp_path, monkeypatch):
     """A KEEP's tables under a host with a named container: the paths are the container's. None of them exists on
     this host, so a copy proves the file was read there."""

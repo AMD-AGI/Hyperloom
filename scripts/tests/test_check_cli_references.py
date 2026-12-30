@@ -91,7 +91,7 @@ def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path
     assert check(root) == ["SKILL.md:3: module kernelforge.cli is not runnable with -m"]
 
 
-def test_a_program_the_build_does_not_carry_is_held_to_its_own_folder(root: Path) -> None:
+def test_a_program_that_is_no_package_of_the_build_is_held_to_its_own_folder(root: Path) -> None:
     """A module of it must be there and run. A package of the same name in a folder the build finds packages in does
     not stand in for it."""
     _skill(root, "python3 -m arbor run --out x\npython -m arbor.absent\npython -m arbor.helper\n")
