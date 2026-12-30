@@ -10,6 +10,7 @@
 * a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is
   ``run_grid`` with one variant: measured round, the evaluation after its bench when the point asks for one, teardown.
   A HAL profile (Loom) is held like any other point: its server prints the statistics itself;
+* an AgentX accuracy test is the evaluation alone, in one round that boots its own server and runs no bench;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
@@ -124,7 +125,7 @@ _PROCESS_LOCK = threading.Lock()
 #: What a boot round pins in its round's environment, on top of the point. A boot round only brings a server up for the
 #: rounds that measure, and pins it small in case it runs a load: no evaluation (``RUN_EVAL``: 1319 questions on a
 #: GSM8K point) and one request, not the point's ``NUM_PROMPTS``. Both are client-only knobs, so the rounds that measure
-#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX point has no evaluation round
+#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX replay has no evaluation round
 #: and no prompt count; its boot round pins nothing.
 _BOOT_CLIENT_ENVS = {ENV_RUN_EVAL: "false", ENV_NUM_PROMPTS: "1"}
 _WARMUP, _EVAL = ROLE_WARMUP, ROLE_EVAL  # a held test's rounds other than the measured one are named for their roles
@@ -457,6 +458,10 @@ def _stamp_round(run: Run, point: int, shape: RoundShape, window: tuple[float, f
 
 
 async def _single(run: Run) -> None:
+    if is_truthy(_point(run.call.points[0]).envs.get(ENV_EVAL_ONLY)):
+        run.evaluation = await _grid(run, 0, _EVAL, evaluation_only=True)
+        run.add(0, run.evaluation)
+        return
     # A profiled round is not a statistic: it runs once, with no warmup before it.
     once = run.call.kind == _PROFILE or _point(run.call.points[0]).measured_once
     warmup = 0 if once else run.call.rounds.warmup_rounds

@@ -18,7 +18,8 @@ import pytest
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.toolbox import QueueState
 from hyperloom.scheduling.close import CloseReport
-from hyperloom.scheduling.final import FinalCandidate, FinalChoice
+from hyperloom.scheduling.final import FinalChoice
+from hyperloom.scheduling.final_candidates import FinalCandidate
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.session.processes import ProcessRecord
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason, StopReport

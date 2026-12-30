@@ -45,6 +45,18 @@ class ResultUnverified(NotMeasured):
         self.reason = reason
 
 
+@dataclass(frozen=True)
+class AccuracyGrade:
+    """What an accuracy test found: whether it ``passed`` the floor, its eval ``score``, ``None`` for a test that gave
+    none, and the ``reason`` it did not pass. ``undecided`` marks a test without a score that did not end as the
+    candidate's failure: it may give one when it runs again."""
+
+    passed: bool
+    score: float | None = None
+    reason: str = ""
+    undecided: bool = False
+
+
 class ResultVerifier(Protocol):
     """What the gate asks before a decision rests on a result; the toolbox implements it."""
 
@@ -103,7 +115,15 @@ class SessionGate(Protocol):
         gain with it, and a caller whose test needs no confirm withdraws it."""
 
     async def accuracy_passes(self, request_id: str) -> bool:
-        """Whether the test clears the accuracy gate every commit clears."""
+        """Whether the test clears the accuracy gate every commit clears: the eval score on InferenceX, the request
+        error rate on AgentX."""
+
+    async def grade_accuracy(self, request_id: str) -> AccuracyGrade:
+        """Hold the eval score of an AgentX accuracy test to the session's floor and, for a candidate, to the allowed
+        drop under the root's; one that ended without a score fails."""
+
+    async def root_accuracy(self) -> float:
+        """The score the root of an AgentX session passed its accuracy test with in PRELUDE."""
 
     async def speed_gates(self) -> frozenset[str]:
         """The refusals of the session's rule that say only that a candidate is not faster than its parent."""

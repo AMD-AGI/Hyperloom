@@ -219,11 +219,12 @@ set is `common/perf_metric.py:GRADED_AXIS_KEYS`:
 - `agent_manifests`: by autonomous branch, the manifest of the third-party agent
   that drove it, credentials dropped.
 - `close`: the commit FINAL chose and its recipe (`final`: `commit_id`,
-  `recipe_digest`, `recipe`), how the scheduler chose it (`selection`), the
-  Recipe KB write-back (`kb_write_back`: `status`, `reason`, `canonical_id`,
-  `session_id`, `primary_metric` and `primary_value`), and, when CLOSE ran them,
-  its knowledge steps (`knowledge`), merges (`merges`) and the branches whose
-  lead over integration was stranded (`stranded`).
+  `recipe_digest`, `recipe`), how the scheduler chose it (`selection`, the
+  document `MB-report.json` has under `final`), the Recipe KB write-back
+  (`kb_write_back`: `status`, `reason`, `canonical_id`, `session_id`,
+  `primary_metric` and `primary_value`), and, when CLOSE ran them, its
+  knowledge steps (`knowledge`), merges (`merges`) and the branches whose lead
+  over integration was stranded (`stranded`).
 
 The file has no `timeline`, no close-sequence `steps` and no per-stage events:
 the branches run concurrently, so there is no single sequence of stages, and

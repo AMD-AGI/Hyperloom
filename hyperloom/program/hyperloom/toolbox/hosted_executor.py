@@ -680,12 +680,12 @@ def _measured_values(
 
     A profile test reports none: its one round ran with the profiler on, so its numbers are not a measurement and the
     rule gate, which reads measure-phase rounds, finds nothing to compare. A repro test measures nothing either: it
-    reports a verdict. Every other kind must hold a readable measured round.
+    reports a verdict. An accuracy test may hold its scores alone; every other kind must hold a readable measured round.
     """
     if request.kind in UNMEASURED_KINDS:
         return (), ()
     rounds = _round_values(outcome.rounds, accepted.points)
-    if not any(r.phase == RoundPhase.MEASURE for r in rounds):
+    if request.kind is not TestKind.ACCURACY and not any(r.phase == RoundPhase.MEASURE for r in rounds):
         raise MeasurementRefused("the verified result holds no readable measured round")
     return rounds, _accuracy_values(outcome.rounds, wanted=request.accuracy)
 

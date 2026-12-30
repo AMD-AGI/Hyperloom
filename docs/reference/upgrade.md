@@ -511,13 +511,14 @@ In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table 
 `waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
 candidate whose value was recorded on another node to none of those that compare its cold start with that value.
 A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
-two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+two for this, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
 `node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
 value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
 against. Both are null unless the session's baseline was measured more than once. In such a session the column
 `vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
-unknown keys must accept both.
+unknown keys must accept both, and those of **AgentX accuracy** under
+[session report fields and files that changed](#recommended-session-report-fields-and-files-that-changed).
 
 ### Required: a reader of a session's final gain reads it over the higher of two root values
 
@@ -562,6 +563,14 @@ Besides the steps and files named in the entries above:
   with a similarity score and an `identical` flag. Two branches repeat each other only when both `own_change` and
   `own_change_from` are the same; a branch re-rooted onto another commit does not repeat one with the same
   `own_change` on a different base. `MB_SIMILARITY_THRESHOLD` leaves the scheduling policy.
+* **AgentX accuracy:** an AgentX session runs GSM8K on the root in PRELUDE, and ends there (`prelude_baseline_failed`)
+  below the score InferenceX asks of the model (0.90 for most, 0.5 for one it does not name) or without a score, a
+  combo `hyperloom enablement` handed over included; FINAL runs it for each other candidate, which must also stay
+  within 5 percentage points of the root. In `final` of `MB-report.json` and the same document in `session_breakdown.json`, `close.selection`,
+  `accuracy_passed` of an AgentX check is that test's verdict, `null` beside an `error`; the request error rate gate it
+  held before is `error_rate_passed`. That key, `accuracy_score`, `accuracy_reason` and, beside the checks,
+  `root_accuracy` are new in every session whose FINAL runs, whatever its workload: outside AgentX `accuracy_reason` is
+  empty and the other three are `null`.
 * **Phases:** a server boot is one `server_boot` phase; `server_boot.other`, `server_boot.weights_load`,
   `server_boot.compile` and `server_boot.graph_capture` are no longer emitted, and the default rule pack drops
   `sglang_cuda_graph_capture_end`.
@@ -598,10 +607,10 @@ Nothing reads these. Drop them from launchers, `.env` and `kernel-agent.env`:
 * RSI: `HYPERLOOM_RSI_AS_OF`, `HYPERLOOM_RSI_WRITE_ONLY`.
 * Measurement: `HYPERLOOM_LONG_CONTEXT`; `HYPERLOOM_EVAL_MAX_TOKENS`, `HYPERLOOM_EVAL_PROBE`,
   `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` and `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried: the eval always
-  runs with the former defaults, a 4096-token generation ceiling and the truncation probe on, tripping at 75%
-  truncated after 128 samples. A hand-written point that sets one no longer changes the eval, and the name reaches
-  the server's environment like any other unknown variable. `HYPERLOOM_EVAL_LIMIT`, `HYPERLOOM_EVAL_TASKS` and
-  `HYPERLOOM_EVAL_TOKENIZED_REQUESTS` stay.
+  runs with the former defaults, a 4096-token generation ceiling (16384 in an AgentX accuracy test) and the truncation
+  probe on, tripping at 75% truncated after 128 samples. A hand-written point that sets one no longer changes the eval,
+  and the name reaches the server's environment like any other unknown variable. `HYPERLOOM_EVAL_LIMIT`,
+  `HYPERLOOM_EVAL_TASKS` and `HYPERLOOM_EVAL_TOKENIZED_REQUESTS` stay.
 * Setup: `HYPERLOOM_WHEEL_REPO`, `HYPERLOOM_WHEEL_TAG`, `ROCM_PROFILER_HOTFIX_*`.
 * Session: `GITHUB_TOKEN` and `GH_TOKEN`, unless something else in the workspace reads them. A `.env` that still sets
   them loads as before, without a warning.

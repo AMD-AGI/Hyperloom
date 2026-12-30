@@ -4,8 +4,8 @@
 """What FINAL keeps of a validation it has begun: a record for each step that ended, and for a reproduction whose first
 two cold starts disagreed.
 
-FINAL validates a candidate in three steps (its reproduction, its sweep, every case of the regression set), and
-chooses once every step of every candidate has ended. A FINAL that is cut before it chooses, by a stop or by the end
+FINAL validates a candidate in steps (its reproduction, its sweep, every case of the regression set, its accuracy test),
+and chooses once every step of every candidate has ended. A FINAL that is cut before it chooses, by a stop or by the end
 of the job it runs in, has measured for nothing unless what ended is kept. :class:`FinalRecords` keeps it: each step
 that ended leaves its result in the session's FINAL directory, and the FINAL that carries on reads it in place of
 running the step again. A reproduction that needs a third cold start leaves the request id of its first one before
@@ -24,7 +24,7 @@ Within an attempt a step's record is read when it still says what the step would
 
 - **on this node.** FINAL ranks its candidates on one node's measurements, so a reproduction or a sweep recorded on
   another node is run again here, and so are the first two cold starts of a reproduction that needs a third. A
-  regression verdict is kept wherever it ran: a case reproduces or it does not.
+  regression verdict is kept wherever it ran, as a case reproduces or it does not, and so is an accuracy score.
 - **held to the same value.** A reproduction is judged against its commit's recorded value; where that value has
   been measured again since, the reproduction is too.
 - **over the same cases.** A regression verdict says nothing of a case it did not run. The FINAL that carries on can
@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 #: The steps of a candidate's validation, each a file ``<step>.json`` in the candidate's directory of the attempt.
-REPRODUCTION, SWEEP, REGRESSION = "reproduction", "sweep", "regression"
+REPRODUCTION, SWEEP, REGRESSION, ACCURACY = "reproduction", "sweep", "regression", "accuracy"
 #: What a step's result was judged against: a commit's recorded value, or the ids of the regression set's cases.
 HeldTo = float | frozenset[str] | None
 #: In the session's FINAL directory: the attempts.
@@ -104,10 +104,10 @@ class StepTime(NamedTuple):
 class FinalWindow:
     """How long a FINAL has in its leg: ``until`` is when a step must have ended, in the seconds of the session's
     clock, which ``now`` reads. ``test_seconds`` is how long one test of the workload at its primary conc takes,
-    which prices a step, and ``tests_at_once`` how many tests run side by side. ``left`` names steps with tests that
-    did not fit, by candidate, with how long what is left of each takes, and ``progressed`` is whether a step that ran
-    tests, or the first two cold starts of a reproduction that needs a third, ended and was kept: then the next FINAL
-    has less to do. What an earlier leg had measured on another node is in ``again`` instead, with how long it takes,
+    which prices a step, but an accuracy test by the ``accuracy_seconds`` the root's took, and ``tests_at_once`` how
+    many tests run side by side. ``left`` names steps with tests that did not fit, by candidate, with how long what is
+    left of each takes, and ``progressed`` is whether a step that ran tests, or the first two cold starts of a
+    reproduction that needs a third, ended and was kept: then the next FINAL has less to do. What an earlier leg had measured on another node is in ``again`` instead, with how long it takes,
     and what this node had kept is in ``read_back``: a next leg on a node of its own measures both once more.
     ``unsettled`` is whether the next leg measures the baseline again on this node too, and with it what is held to
     it: a step any leg had ended before is then in ``again``.
@@ -119,6 +119,7 @@ class FinalWindow:
     now: Callable[[], float]
     test_seconds: float
     tests_at_once: int = 1
+    accuracy_seconds: float = 0.0
     left: dict[str, dict[str, StepTime]] = field(default_factory=dict)
     progressed: bool = False
     unsettled: bool = False
@@ -129,6 +130,11 @@ class FinalWindow:
 
     def __post_init__(self) -> None:
         self._opened = self.now()
+
+    def price(self, step: str) -> float:
+        """How long one test of ``step`` takes."""
+
+        return self.accuracy_seconds if step == ACCURACY else self.test_seconds
 
     def starts(self, label: str, step: str, takes: StepTime) -> bool:
         """Whether ``step`` of the candidate ``label``, which ``takes`` that long, may start now; it then counts as
@@ -320,6 +326,7 @@ def _write(path: Path, document: Mapping[str, Any]) -> bool:
 
 
 __all__ = [
+    "ACCURACY",
     "CHECKS_DIR",
     "CHOSEN_FILE",
     "REGRESSION",

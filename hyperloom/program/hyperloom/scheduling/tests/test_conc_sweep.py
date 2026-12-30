@@ -32,7 +32,8 @@ from hyperloom.scheduling.conc_sweep.points import (
     SweepPoints,
 )
 from hyperloom.scheduling import final
-from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
+from hyperloom.scheduling.final import CandidateCheck, FinalChoice
+from hyperloom.scheduling.final_candidates import FinalCandidate
 from hyperloom.scheduling.final_root import RootStart, root_beside
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload

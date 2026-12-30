@@ -3,10 +3,11 @@
 
 """What one test says of the combo: whether it served, whether it met the accuracy floor, and where its boot stopped.
 
-A test that served is read as the rule gate reads a baseline, and held to the floor a multi-branch PRELUDE holds its
-baseline to. For one that did not, the driver classifies the boot itself: no measurement layer writes a boot
-observation, so the server log the test landed, or the failure the toolbox reported when it landed none, is observed
-here and recorded among the bring-up records.
+A test that served is read as the rule gate reads a baseline, and held to the eval score PRELUDE holds a baseline to, or
+on AgentX to the request error rate: no GSM8K runs here, so a root that passes can still fail PRELUDE's accuracy test.
+For one that did not, the driver classifies the boot itself: no measurement layer writes a boot observation, so the
+server log the test landed, or the failure the toolbox reported when it landed none, is observed here and recorded among
+the bring-up records.
 """
 
 from __future__ import annotations
