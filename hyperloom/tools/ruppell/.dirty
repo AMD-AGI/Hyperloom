@@ -1,5 +1,4 @@
 .claude/skills/follow-frameworks/reference.md
-.claude/skills/ruppell-profile/targets/sglang.md
 LICENSES/BSD-3-Clause.txt
 QUICKSTART.md
 README.md
@@ -10,6 +9,7 @@ docs/hosts.md
 docs/tracelens.md
 docs/upstream.md
 docs/workarounds.md
+python/ruppell/_rocm_early/sitecustomize.py
 python/ruppell/adapters/__init__.py
 python/ruppell/adapters/detail_rule.py
 python/ruppell/adapters/dlrm/__init__.py
@@ -42,7 +42,6 @@ python/ruppell/validate/core.py
 python/ruppell/versions.py
 python/ruppell/view/markers.py
 python/ruppell/view/server.py
-python/ruppell/workarounds.py
 runtime/build.sh
 runtime/src/cpu_ops.cpp
 runtime/src/sdk_version.h
@@ -78,7 +77,6 @@ tests/test_phases_offline.py
 tests/test_profile_offline.py
 tests/test_records_layout_offline.py
 tests/test_refusals_offline.py
-tests/test_rocm_graph_capture_offline.py
 tests/test_sdk_version_offline.py
 tests/test_sglang_adapter_offline.py
 tests/test_sliced_part_offline.py
@@ -88,5 +86,4 @@ tests/test_torch_profiler_offline.py
 tests/test_tuning_offline.py
 tests/test_view.py
 tests/test_view_db_offline.py
-tests/test_workarounds_offline.py
 tests/viewers/view_check_run.py
