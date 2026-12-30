@@ -46,7 +46,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -112,6 +112,7 @@ _DIST_VERSION = (
 )
 _IMPORT_FILE = "import importlib, sys\nprint(importlib.import_module(sys.argv[1]).__file__)\n"
 _PATH = "PATH"
+_PYTHONPATH = "PYTHONPATH"
 #: The directories of the base builds' executables, joined by ``os.pathsep``, that the runner puts ahead of its ``PATH``.
 BASE_BINS_ENV = "HYPERLOOM_BASE_BINS"
 
@@ -210,16 +211,26 @@ class Farm:
         return self.tree if self.tree is not None and not self.tree.is_model else None
 
 
+def _ask(
+    python: str, script: str, argument: str, cwd: Path, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run ``script`` on ``argument`` with ``python`` from ``cwd``: in the environment ``env`` when the question is what
+    a server given it would find, else isolated (``-I``: no ``PYTHONPATH``) for what the interpreter has installed."""
+    options = ["-c"] if env is not None else ["-I", "-c"]
+    return subprocess.run(
+        [python, *options, script, argument],
+        capture_output=True,
+        text=True,
+        timeout=_PROBE_TIMEOUT_SEC,
+        cwd=cwd,
+        env=env,
+    )
+
+
 def locate_package(import_name: str, python: str, cwd: Path) -> Path:
     """Where ``python`` finds the package by default (``-I``: no ``PYTHONPATH``), looked up from a neutral directory."""
     try:
-        done = subprocess.run(
-            [python, "-I", "-c", _FIND_SPEC, import_name],
-            capture_output=True,
-            text=True,
-            timeout=_PROBE_TIMEOUT_SEC,
-            cwd=cwd,
-        )
+        done = _ask(python, _FIND_SPEC, import_name, cwd)
     except (OSError, subprocess.SubprocessError) as exc:
         raise FarmError(f"cannot ask {python} where {import_name} is: {exc}") from exc
     locations = [line for line in done.stdout.splitlines() if line.strip()]
@@ -232,13 +243,7 @@ def installed_version(dist_name: str, python: str, cwd: Path) -> str:
     """The version of ``dist_name`` that ``python`` has installed (``-I``, as :func:`locate_package` looks), ``""`` when
     it has none."""
     try:
-        done = subprocess.run(
-            [python, "-I", "-c", _DIST_VERSION, dist_name],
-            capture_output=True,
-            text=True,
-            timeout=_PROBE_TIMEOUT_SEC,
-            cwd=cwd,
-        )
+        done = _ask(python, _DIST_VERSION, dist_name, cwd)
     except (OSError, subprocess.SubprocessError) as exc:
         raise FarmError(f"cannot ask {python} which {dist_name} it has: {exc}") from exc
     if done.returncode != 0:
@@ -288,42 +293,28 @@ def inherited_environment(
     return {name: value for name, value in {**environ, **process_env}.items() if name not in unset}
 
 
-def _touched_directories(entries: Iterable[EnvEntry]) -> set[str]:
-    return {
-        "/".join(parts[:end]) for entry in entries for parts in [entry.path.split("/")] for end in range(len(parts))
-    }
+def _mirror(base: Path, target: Path, touched: set[str], skip: set[str], written: Mapping[str, str]) -> None:
+    """Mirror the directory ``base`` into ``target``: its files, and its directories that are not in ``touched``, are
+    links to the image's; a ``touched`` directory is real, a ``skip`` path absent, and a directory in ``written``
+    (relative path to how it is laid, :data:`_RUNTIME_WRITTEN`) real whether or not an entry touches it."""
 
-
-@dataclass(frozen=True)
-class _Mirror:
-    """What a mirror of ``base`` into ``target`` lays: ``touched`` directories are real, ``skip`` paths are absent, and
-    a directory in ``written`` (relative path to how it is laid, :data:`_RUNTIME_WRITTEN`) is real whether or not an
-    entry touches it."""
-
-    base: Path
-    target: Path
-    touched: set[str]
-    skip: set[str]
-    written: Mapping[str, str] = field(default_factory=dict)
-
-
-def _lay(mirror: _Mirror, relative: str, mode: str | None) -> None:
-    """Symlink every file and untouched directory of ``base/relative`` into ``target/relative``, the directory laid as
-    ``mode`` says (``None``: its files are links)."""
-    source, destination = mirror.base / relative, mirror.target / relative
-    destination.mkdir(parents=True, exist_ok=True)
-    if mode == _EMPTY:
-        return
-    for child in sorted(source.iterdir()):
-        child_rel = f"{relative}/{child.name}" if relative else child.name
-        if child_rel in mirror.skip:
-            continue
-        if child.is_dir() and not child.is_symlink():
-            inner = mirror.written.get(child_rel) or (mode if mode in _WHOLE_TREE else None)
-            if inner is not None or child_rel in mirror.touched:
-                _lay(mirror, child_rel, inner)
+    def lay(relative: str, mode: str | None) -> None:
+        source, destination = base / relative, target / relative
+        destination.mkdir(parents=True, exist_ok=True)
+        if mode == _EMPTY:
+            return
+        for child in sorted(source.iterdir()):
+            child_rel = f"{relative}/{child.name}" if relative else child.name
+            if child_rel in skip:
                 continue
-        _lay_file(child, destination / child.name, mode)
+            if child.is_dir() and not child.is_symlink():
+                inner = written.get(child_rel) or (mode if mode in _WHOLE_TREE else None)
+                if inner is not None or child_rel in touched:
+                    lay(child_rel, inner)
+                    continue
+            _lay_file(child, destination / child.name, mode)
+
+    lay("", None)
 
 
 def _lay_file(source: Path, destination: Path, mode: str | None) -> None:
@@ -357,12 +348,13 @@ def _build_root(
     for path in deletes:
         if not (base / path).is_file():
             raise FarmError(f"{root.id}: {path} is to be deleted but the installed {root.import_name} has no such file")
-    touched = _touched_directories(root.entries) | _touched_directories(EnvEntry(path, _DELETE) for path in left_out)
-    skip = deletes | {e.path for e in root.entries if e.op == "upsert"} | left_out
-    _lay(_Mirror(base, target, touched, skip, _RUNTIME_WRITTEN.get(root.import_name, {})), "", None)
-    for entry in root.entries:
-        if entry.op == "upsert":
-            _write_upsert(entry, target / entry.path, read_blob)
+    upserts = [entry for entry in root.entries if entry.op == "upsert"]
+    changed = [*(entry.path for entry in root.entries), *left_out]
+    touched = {"/".join(parts[:end]) for path in changed for parts in [path.split("/")] for end in range(len(parts))}
+    skip = deletes | {entry.path for entry in upserts} | left_out
+    _mirror(base, target, touched, skip, _RUNTIME_WRITTEN.get(root.import_name, {}))
+    for entry in upserts:
+        _write_upsert(entry, target / entry.path, read_blob)
 
 
 @dataclass(frozen=True)
@@ -377,6 +369,13 @@ class BuiltRoot:
     @property
     def import_name(self) -> str:
         return self.root.import_name
+
+    def fetch(self, target: Path) -> None:
+        """Copy the build's outputs out of the store to below ``target``."""
+        try:
+            self.builds.fetch(self.record, target)
+        except NativeLayError as exc:
+            raise FarmError(str(exc)) from None
 
 
 def built_roots(roots: Iterable[EnvRoot], builds: SheetBuilds | None) -> list[EnvRoot | BuiltRoot]:
@@ -436,26 +435,32 @@ def build_farm(
     executable = [root for root in roots if _plain(root).kind == EXECUTABLE_ROOT]
     packages = [root for root in roots if root is not meta_root and _plain(root).kind not in _LAID_ELSEWHERE]
     native: list[NativeModule] = []
-    mirrored: list[Path] = []
+    located: dict[str, Path] = {}
     for root in packages:
-        base = locate_package(root.import_name, python, farm_dir.parent)
-        mirrored.append(base)
-        native += _build_package_root(root, base, site, read_blob)
+        located[root.import_name] = locate_package(root.import_name, python, farm_dir.parent)
+        native += _lay_package(root, located[root.import_name], site, read_blob)
     executables = _lay_executables(executable, farm_dir)
+    mirrored = list(located.values())
     meta = None
-    if meta_root is not None or any(root.import_name == AITER_PACKAGE for root in packages):
-        aiter = locate_package(AITER_PACKAGE, python, farm_dir.parent)
+    if meta_root is not None or AITER_PACKAGE in located:
+        aiter = located.get(AITER_PACKAGE) or locate_package(AITER_PACKAGE, python, farm_dir.parent)
         meta = _build_meta_root(meta_root, aiter, site, os.environ if inherited is None else inherited, read_blob)
         if meta is not None:
             mirrored.append(image_aiter_meta(aiter))
     rebuilt = tuple(_plain(root) for root in (*packages, *executable, *([meta_root] if meta_root else [])))
     if not rebuilt:
         return None
-    names = tuple(root.import_name for root in packages)
-    patched = meta_root is not None
-    bins = tuple(dict.fromkeys(path.parent for path in executables))
-    mirror = tuple(dict.fromkeys(mirrored))
-    return Farm(site, names, rebuilt, meta, patched, tuple(native), mirror, tuple(executables), bins)
+    return Farm(
+        site,
+        tuple(root.import_name for root in packages),
+        rebuilt,
+        meta,
+        meta_root is not None,
+        tuple(native),
+        tuple(dict.fromkeys(mirrored)),
+        tuple(executables),
+        tuple(dict.fromkeys(path.parent for path in executables)),
+    )
 
 
 def lay_tree(
@@ -505,23 +510,29 @@ def _lay_tree(root: EnvRoot, snapshot: UserTree, farm_dir: Path, read_blob: Call
             destination.symlink_to(snapshot.path / path)
         else:
             snapshot.copy_file(path, destination)
-    for entry in root.entries:
-        if entry.op != _DELETE:
-            _write_upsert(entry, target / entry.path, read_blob)
-    upserted = tuple(entry.path for entry in root.entries if entry.op != _DELETE)
-    return TreeCopy(target, snapshot, Framework(root.id), bool(root.entries), upserted)
+    upserts = [entry for entry in root.entries if entry.op != _DELETE]
+    for entry in upserts:
+        _write_upsert(entry, target / entry.path, read_blob)
+    return TreeCopy(target, snapshot, Framework(root.id), bool(root.entries), tuple(entry.path for entry in upserts))
 
 
-def _build_package_root(
+def _lay_package(
     root: EnvRoot | BuiltRoot, base: Path, site: Path, read_blob: Callable[[str], bytes]
 ) -> list[NativeModule]:
-    """Lay a package root below ``site`` over the installed ``base``; the native modules of a ``runtime`` root's build."""
-    if isinstance(root, BuiltRoot):
-        return _build_runtime_root(root, base, site, read_blob)
-    if root.kind == RUNTIME_ROOT:
-        raise FarmError(f"{root.id}: a runtime root needs its build, which this runner is not given")
-    _build_root(root, base, site / root.import_name, read_blob)
-    return []
+    """Lay a package root below ``site`` over the installed ``base``. A ``runtime`` root's package files are laid like a
+    package root's and its build's outputs copied in; the native modules those are, by the dotted name the server
+    imports each under (``sgl_kernel/common_ops.cpython-310-x86_64-linux-gnu.so`` is ``sgl_kernel.common_ops``)."""
+    plain = _plain(root)
+    if not isinstance(root, BuiltRoot):
+        if plain.kind == RUNTIME_ROOT:
+            raise FarmError(f"{plain.id}: a runtime root needs its build, which this runner is not given")
+        _build_root(plain, base, site / plain.import_name, read_blob)
+        return []
+    outputs = [PurePosixPath(output.path) for output in root.record.outputs]
+    below_package = frozenset(str(PurePosixPath(*path.parts[1:])) for path in outputs)
+    _build_root(plain, base, site / plain.import_name, read_blob, left_out=below_package)
+    root.fetch(site)
+    return [NativeModule(".".join((*path.parts[:-1], path.name.split(".", 1)[0])), site / path) for path in outputs]
 
 
 def _lay_executables(roots: Iterable[EnvRoot | BuiltRoot], farm_dir: Path) -> list[Path]:
@@ -532,32 +543,9 @@ def _lay_executables(roots: Iterable[EnvRoot | BuiltRoot], farm_dir: Path) -> li
         if not isinstance(root, BuiltRoot):
             raise FarmError(f"{root.id}: an executable root needs its build, which this runner is not given")
         target = farm_dir / root.root.id
-        try:
-            root.builds.fetch(root.record, target)
-        except NativeLayError as exc:
-            raise FarmError(str(exc)) from None
+        root.fetch(target)
         laid += [target / output.path for output in root.record.outputs]
     return laid
-
-
-def _build_runtime_root(
-    built: BuiltRoot, base: Path, site: Path, read_blob: Callable[[str], bytes]
-) -> list[NativeModule]:
-    """Lay a ``runtime`` root: its package files like a package root's, its build's outputs copied in."""
-    record, root = built.record, built.root
-    relative = frozenset(str(PurePosixPath(*PurePosixPath(o.path).parts[1:])) for o in record.outputs)
-    _build_root(root, base, site / root.import_name, read_blob, left_out=relative)
-    try:
-        built.builds.fetch(record, site)
-    except NativeLayError as exc:
-        raise FarmError(str(exc)) from None
-    return [NativeModule(_module_name(output.path), site / output.path) for output in record.outputs]
-
-
-def _module_name(path: str) -> str:
-    """``sgl_kernel/common_ops.cpython-310-x86_64-linux-gnu.so`` is ``sgl_kernel.common_ops``."""
-    parts = PurePosixPath(path).parts
-    return ".".join((*parts[:-1], parts[-1].split(".", 1)[0]))
 
 
 def _build_meta_root(
@@ -585,32 +573,27 @@ def _build_meta_root(
                 f"{AITER_PACKAGE} and not the farm's"
             )
         return None
-    target, left_out = site / AITER_META_WHEEL_DIR, frozenset({AITER_PACKAGE})
-    image_meta = _checked_aiter_meta(aiter)
+    target, image_meta = site / AITER_META_WHEEL_DIR, image_aiter_meta(aiter)
+    if not (image_meta / AITER_META_MARKER_DIR).is_dir():
+        raise FarmError(
+            f"the installed {AITER_PACKAGE} at {aiter} keeps no {AITER_META_MARKER_DIR} directory in {image_meta}, so a "
+            f"rebuilt copy of it could not be told where to read its sources from ({AITER_META_DIR_ENV}) and would not "
+            "import"
+        )
     if root is None:
-        _lay(_Mirror(image_meta, target, set(), set(left_out)), "", None)
+        _mirror(image_meta, target, set(), {AITER_PACKAGE}, {})
         return target
     shadowing = next((entry.path for entry in root.entries if entry.path.split("/")[0] == AITER_PACKAGE), None)
     if shadowing is not None:
         raise FarmError(f"{root.id}: {shadowing} would put a second {AITER_PACKAGE} package ahead of the farm's")
-    _build_root(root, image_meta, target, read_blob, left_out=left_out)
+    _build_root(root, image_meta, target, read_blob, left_out=frozenset({AITER_PACKAGE}))
     return target
-
-
-def _checked_aiter_meta(aiter: Path) -> Path:
-    meta = image_aiter_meta(aiter)
-    if not (meta / AITER_META_MARKER_DIR).is_dir():
-        raise FarmError(
-            f"the installed {AITER_PACKAGE} at {aiter} keeps no {AITER_META_MARKER_DIR} directory in {meta}, so a rebuilt "
-            f"copy of it could not be told where to read its sources from ({AITER_META_DIR_ENV}) and would not import"
-        )
-    return meta
 
 
 def prepend_pythonpath(envs: MutableMapping[str, Any], site: Path) -> None:
     """Put ``site`` first on the ``PYTHONPATH`` the server gets from the YAML, ahead of whatever the YAML had."""
-    parts = [str(site), *str(envs.get("PYTHONPATH") or "").split(os.pathsep)]
-    envs["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(part for part in parts if part))
+    parts = [str(site), *str(envs.get(_PYTHONPATH) or "").split(os.pathsep)]
+    envs[_PYTHONPATH] = os.pathsep.join(dict.fromkeys(part for part in parts if part))
 
 
 def _prepend_path(envs: MutableMapping[str, Any], directories: Iterable[Path], inherited: Mapping[str, str]) -> None:
@@ -727,7 +710,8 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
         config = load_point(config_path)
     envs = launch_environment(config)
     if tree := farm.tree:
-        envs.update(relocate(_texts(envs), tree.snapshot.moves_to(tree.path)))
+        texts = {name: value for name, value in envs.items() if isinstance(value, str)}
+        envs.update(relocate(texts, tree.snapshot.moves_to(tree.path)))
         if tree.is_model:
             config["benchmark"]["model"] = envs["MODEL_PATH"] = str(tree.path)
     if not agentx and (farm.imports or farm.watched_tree is not None):
@@ -744,16 +728,9 @@ def verify_farm(farm: Farm, envs: Mapping[str, Any], *, python: str, cwd: Path) 
     """Check that ``python``, given this YAML's variables, finds every rebuilt package in the farm first, that a
     rebuilt aiter is told a meta directory that holds ``csrc``, and that the YAML's ``PATH`` finds each executable the
     farm laid in the farm first."""
-    environment = {**os.environ, "PYTHONPATH": str(envs.get("PYTHONPATH") or "")}
+    environment = {**os.environ, _PYTHONPATH: str(envs.get(_PYTHONPATH) or "")}
     for name in farm.packages:
-        done = subprocess.run(
-            [python, "-c", _FIND_SPEC, name],
-            capture_output=True,
-            text=True,
-            timeout=_PROBE_TIMEOUT_SEC,
-            cwd=cwd,
-            env=environment,
-        )
+        done = _ask(python, _FIND_SPEC, name, cwd, environment)
         found = [line for line in done.stdout.splitlines() if line.strip()]
         expected = str(farm.site / name)
         if done.returncode != 0 or not found or found[0] != expected:
@@ -766,10 +743,6 @@ def verify_farm(farm: Farm, envs: Mapping[str, Any], *, python: str, cwd: Path) 
         _verify_executable(executable, envs)
 
 
-def _texts(envs: Mapping[str, Any]) -> dict[str, str]:
-    return {name: value for name, value in envs.items() if isinstance(value, str)}
-
-
 def _verify_executable(executable: Path, envs: Mapping[str, Any]) -> None:
     found = shutil.which(executable.name, path=str(envs.get(_PATH) or ""))
     if found is None or os.path.realpath(found) != os.path.realpath(executable):
@@ -778,14 +751,7 @@ def _verify_executable(executable: Path, envs: Mapping[str, Any]) -> None:
 
 def _verify_native(module: NativeModule, environment: Mapping[str, str], *, python: str, cwd: Path) -> None:
     """Import a native module the farm laid, as the server would, and require its ``__file__`` to be the farm's copy."""
-    done = subprocess.run(
-        [python, "-c", _IMPORT_FILE, module.name],
-        capture_output=True,
-        text=True,
-        timeout=_PROBE_TIMEOUT_SEC,
-        cwd=cwd,
-        env=dict(environment),
-    )
+    done = _ask(python, _IMPORT_FILE, module.name, cwd, environment)
     loaded = done.stdout.strip().splitlines()[-1:] if done.returncode == 0 else []
     if not loaded or os.path.realpath(loaded[0]) != os.path.realpath(module.path):
         found = loaded[0] if loaded else done.stderr.strip()[-300:]
