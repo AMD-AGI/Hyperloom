@@ -35,49 +35,56 @@ A store and trust given without any of the four required ones refuse the build o
 so does a host that is not ready for them (:func:`~hyperloom.toolbox.build_preflight.build_preflight`;
 ``python -m hyperloom.toolbox.build_setup`` sets one up). The builds themselves are a
 :class:`~hyperloom.measure.runner.native.session.NativeBuildSession`; this module reads its configuration from the
-environment and hands the queue its driver. The compile runs out of this process; a host that cannot isolate it fails
-each build as the machine's, never compiles in-process. The signing key and the trust file are registered as the app's
-private paths (:data:`~hyperloom.common.isolation.confinement.PRIVATE_PATHS`), so a compile's bubblewrap sandbox
-(:func:`~hyperloom.measure.runner.native.isolated.compile_policy`) does not show them where a bound tree holds them.
+environment and gives the queue its driver, :class:`StoreBuildDriver`. The compile runs out of this process; a host
+that cannot isolate it fails each build as the machine's, never compiles in-process. The signing key and the trust file
+are registered as the app's private paths (:data:`~hyperloom.common.isolation.confinement.PRIVATE_PATHS`), so a
+compile's bubblewrap sandbox (:func:`~hyperloom.measure.runner.native.isolated.compile_policy`) does not show them
+where a bound tree holds them.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import shlex
+import statistics
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.common.isolation import confinement
-from hyperloom.measure.points import AcceptedMeasurement
+from hyperloom.contracts.measurement import TestRequest
+from hyperloom.frameworks.traits import image_components
 from hyperloom.measure.compile import BlobStore
+from hyperloom.measure.farm import BASE_BINS_ENV, FarmError
 from hyperloom.measure.jit.native.config import (
     BUILD_STORE_ENV,
     BUILD_TRUST_ENV,
     BuildStoreConfigError,
     store_from_environment,
 )
-from hyperloom.measure.farm import BASE_BINS_ENV, FarmError
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.laying import NativeLayError
-from hyperloom.measure.jit.native.trust import Signer
+from hyperloom.measure.jit.native.record import BuildRecord
+from hyperloom.measure.jit.native.store import BuildStore
+from hyperloom.measure.jit.native.trust import BuildRefused, Signer
+from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.runner.native.aiter_modules import AITER_COMPONENT, aiter_module_recipe
 from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV, BuildMachine
 from hyperloom.measure.runner.native.isolated import Isolation, Unisolated, build_cpus, local_isolation
 from hyperloom.measure.runner.native.planning import NativeSite
 from hyperloom.measure.runner.native.recipes import CommitSource, NativeRecipe, native_recipes
+from hyperloom.measure.runner.native.service import Build, Ensured, ensure_build
 from hyperloom.measure.runner.native.session import BuildStatus, NativeBuildSession, open_session, pinned_checkouts
 from hyperloom.measure.runner.native.session_builds import lay_executables
-from hyperloom.frameworks.traits import image_components
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.build_preflight import (
     FULL_COMMIT,
     PreflightSite,
     build_preflight,
     signing_key_problem,
 )
-from hyperloom.toolbox.store_builds import StoreBuildDriver
-from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "BUILD_CMAKE_ARGS_ENV",
@@ -90,6 +97,7 @@ __all__ = [
     "HIPBLASLT_KERNELS_ENV",
     "ROCBLAS_KERNELS_ENV",
     "NativeBuilds",
+    "StoreBuildDriver",
     "base_bins_env",
     "base_executables",
     "blas_kernel_envs",
@@ -98,6 +106,8 @@ __all__ = [
     "native_builds",
     "with_native_plan",
 ]
+
+logger = logging.getLogger(__name__)
 
 BUILD_SIGNING_KEY_ENV = "HYPERLOOM_BUILD_SIGNING_KEY"
 BUILD_SOURCES_ENV = "HYPERLOOM_BUILD_SOURCES"
@@ -114,6 +124,55 @@ ROCBLAS_KERNELS_ENV = "ROCBLAS_TENSILE_LIBPATH"
 HIPBLASLT_KERNELS_ENV = "HIPBLASLT_TENSILE_LIBPATH"
 
 
+def compiled_needs(accepted: AcceptedMeasurement) -> tuple[BuildInputs, ...]:
+    """The inputs of each build acceptance compiled for ``accepted``: their hash is the key the build runner builds (a
+    pinned checkout's commit is part of its recipe version there,
+    :meth:`~hyperloom.measure.runner.native.recipes.NativeRecipe.build_version`), so nothing keys a build again."""
+    return tuple(need.inputs for need in accepted.environment.builds)
+
+
+class StoreBuildDriver:
+    """The queue's :class:`~hyperloom.toolbox.pending_builds.BuildDriver` over the native build store ``store``.
+
+    ``recipes`` is the recipe of each component a session can build. ``runner`` gives the build of one key: it hands
+    the compile to the CPU build runner (a sandbox with no key and no view of this process) and returns what that
+    staged, which :func:`~hyperloom.measure.runner.native.service.ensure_build` publishes under the key's lock, signed
+    with ``signer`` in this process. The compile is never run here.
+    """
+
+    def __init__(
+        self,
+        store: BuildStore,
+        signer: Signer,
+        recipes: Mapping[str, NativeRecipe],
+        runner: Callable[[BuildInputs], Build],
+    ) -> None:
+        self._store, self._signer, self._recipes, self._runner = store, signer, recipes, runner
+
+    def needs(self, request: TestRequest, environment: AcceptedMeasurement) -> tuple[BuildInputs, ...]:
+        """The inputs of each build the stack needs, as acceptance planned them (:func:`compiled_needs`)."""
+        return compiled_needs(environment)
+
+    def lookup(self, inputs: BuildInputs) -> BuildRecord | None:
+        """The verified entry of ``inputs``; ``None`` also for an entry that fails a check, which ``ensure`` then
+        refuses by name."""
+        try:
+            return self._store.read(inputs)
+        except BuildRefused as exc:
+            logger.warning("the stored build of %s %s is refused: %s", inputs.component, inputs.key, exc)
+            return None
+
+    def eta_seconds(self, inputs: BuildInputs) -> float:
+        """The median wall time of the verified ready builds of ``inputs``' component on its image, else the recipe
+        budget."""
+        walls = [record.wall_seconds for record in self._store.ready_records(inputs.component, inputs.image_digest)]
+        return float(statistics.median(walls)) if walls else float(self._recipes[inputs.component].budget_sec)
+
+    async def ensure(self, inputs: BuildInputs) -> Ensured:
+        build = self._runner(inputs)
+        return await asyncio.to_thread(ensure_build, self._store, inputs, build, self._signer)
+
+
 @dataclass(frozen=True)
 class NativeBuilds:
     """A toolbox's native builds: the queue's driver, the session it builds through (whose planner and module plan
@@ -124,11 +183,6 @@ class NativeBuilds:
     session: NativeBuildSession
     runner_envs: Mapping[str, str]
     reads: tuple[Path, ...] = ()
-
-
-def compiled_needs(accepted: AcceptedMeasurement) -> tuple[BuildInputs, ...]:
-    """The driver's plan: the inputs of each build acceptance compiled."""
-    return tuple(need.inputs for need in accepted.environment.builds)
 
 
 def _required(environ: Mapping[str, str], name: str) -> str:
@@ -171,15 +225,13 @@ def _signer(path: Path) -> Signer:
     records with.
 
     Raises:
-        BuildStoreConfigError: The file is a link, is not this user's, can be read by anyone else, or is not a key.
+        BuildStoreConfigError: The file is not there, is a link, is not this user's, or can be read by anyone else.
+        SigningError: The file holds no unencrypted Ed25519 private key.
     """
     problem = signing_key_problem(path, os.geteuid())
     if problem is not None:
         raise BuildStoreConfigError(f"{BUILD_SIGNING_KEY_ENV} {problem}")
-    try:
-        return Signer.from_file(path)
-    except (OSError, ValueError) as exc:
-        raise BuildStoreConfigError(f"{BUILD_SIGNING_KEY_ENV} cannot be used: {type(exc).__name__}") from None
+    return Signer.from_file(path)
 
 
 def blas_kernel_envs(image_root: Path, gfx_arch: str, recipes: Iterable[NativeRecipe]) -> dict[str, str]:
@@ -242,8 +294,7 @@ def native_builds(
     site = NativeSite(machine, recipes, sources, image_root, commits, build_cpus(environ))
     session = open_session(store, signer, site, blobs, isolation)
     built = {**recipes, AITER_COMPONENT: aiter_module_recipe()}
-    driver = StoreBuildDriver(store, signer, built, compiled_needs, session.runner)
-    return NativeBuilds(driver, session, runner_envs, reads)
+    return NativeBuilds(StoreBuildDriver(store, signer, built, session.runner), session, runner_envs, reads)
 
 
 def base_executables(session: NativeBuildSession, farms: Path) -> tuple[Path, ...]:

@@ -39,9 +39,8 @@ from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.toolbox.acceptance import AITER_SOURCES_REASON
 from hyperloom.toolbox.local_hosted import aiter_builds_missing
-from hyperloom.toolbox.native_builds import compiled_needs, native_builds, with_native_plan
+from hyperloom.toolbox.native_builds import StoreBuildDriver, native_builds, with_native_plan
 from hyperloom.toolbox.pending_builds import PendingBuilds
-from hyperloom.toolbox.store_builds import StoreBuildDriver
 from hyperloom.toolbox.tests.helpers import FakeRepo, build, req
 from hyperloom.toolbox.tests.test_native_builds import REQUEST, Hooks
 
@@ -69,7 +68,7 @@ class AiterRig:
         self.modules = AiterModules(planner, history=history, environ={})
         runner = IsolatedBuilds(planner, self.blobs, isolation, {AITER_COMPONENT: standin.FACTORY})
         recipes = {AITER_COMPONENT: standin.recipe()}
-        self.driver = StoreBuildDriver(self.store, Signer(key), recipes, compiled_needs, runner)
+        self.driver = StoreBuildDriver(self.store, Signer(key), recipes, runner)
         self.compiler = EnvironmentCompiler(
             self.blobs, IMAGE, lambda layout: standin.package_base(self.package), modules=self.modules
         )
