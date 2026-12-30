@@ -17,12 +17,12 @@ from hyperloom.measure import sandboxes
 from hyperloom.measure.sandboxes import (
     RUN_ID_KEY,
     AcquireTimedOut,
-    AttemptTag,
     NoRunnerTemplate,
     PoolClosed,
     PoolLimits,
     SandboxPool,
 )
+from hyperloom.measure.socket import TestCall
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
@@ -121,10 +121,21 @@ def _pool(provider, **kwargs) -> SandboxPool:
     return SandboxPool(provider, templates, run_id=run_id, limits=PoolLimits(**kwargs))
 
 
-def _acquire(pool: SandboxPool, request_id: str = "req-1", attempt: int = 1, **kwargs):
-    kwargs.setdefault("timeout_sec", 100)
-    tag = AttemptTag(request_id, attempt, kwargs.pop("avoid_nodes", ()))
-    return pool.acquire(1, tag, **kwargs)
+def _acquire(pool: SandboxPool, request_id: str = "req-1", attempt: int = 1, *, gpus: int = 1, **kwargs):
+    call = TestCall(
+        points=(),
+        output_dir=Path("out"),
+        timeout_sec=kwargs.pop("timeout_sec", 100),
+        cwd="",
+        task_id=request_id,
+        avoid_nodes=kwargs.pop("avoid_nodes", ()),
+    )
+    return pool.acquire(gpus, call, attempt, **kwargs)
+
+
+def _key(runner) -> str:
+    """The idempotency key the sandbox of ``runner`` was created with."""
+    return runner.handle.info().metadata[IDEMPOTENCY_KEY]
 
 
 def test_no_more_tests_run_at_once_than_the_cap_allows(provider) -> None:
@@ -304,7 +315,7 @@ def test_a_spent_idempotency_key_is_replaced_by_the_next_key_of_the_attempt(prov
     runner = _acquire(pool)
     keys = [call["metadata"][IDEMPOTENCY_KEY] for call in provider.calls]
     assert keys == ["run-1:req-1:1", "run-1:req-1:1:r1", "run-1:req-1:1:r2"]
-    assert runner.metadata[IDEMPOTENCY_KEY] == "run-1:req-1:1:r2"
+    assert _key(runner) == "run-1:req-1:1:r2"
     rest = [{k: v for k, v in call["metadata"].items() if k != IDEMPOTENCY_KEY} for call in provider.calls]
     assert rest == [_THIS_RUN] * 3, "only the key changes"
 
@@ -326,7 +337,7 @@ def test_a_sandbox_that_failed_before_it_ran_ends_the_attempt_without_another_ke
     assert pool.active == 0, "the slot is given back"
     provider.failures = []
     runner = _acquire(pool, attempt=2)
-    assert runner.metadata[IDEMPOTENCY_KEY] == "run-1:req-1:2", "the next attempt is a new key"
+    assert _key(runner) == "run-1:req-1:2", "the next attempt is a new key"
 
 
 def test_a_slot_freed_twice_is_freed_once(provider) -> None:
@@ -422,7 +433,8 @@ def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_
         mine = _acquire(pool, "mine", stop=giveup)
     finally:
         timer.cancel()
-    assert pool.active == 1 and mine.metadata[RUN_ID_KEY] == "run-1", "the slot was free: the others are not this run's"
+    created_with = mine.handle.info().metadata
+    assert pool.active == 1 and created_with[RUN_ID_KEY] == "run-1", "the slot was free: the others are not this run's"
     pool.close()
     assert other.killed == unmarked.killed == 0 and mine.handle.killed == 1
     assert sorted(provider.live) == sorted([other.sandbox_id, unmarked.sandbox_id])
@@ -447,11 +459,11 @@ def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_desig
 
 def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot(provider) -> None:
     pool = _pool(provider, max_parallel_tests=1)
-    held = pool.acquire(8, AttemptTag("r", 1), timeout_sec=10)
+    held = _acquire(pool, "r", gpus=8, timeout_sec=10)
     assert provider.calls[0]["template"] == "runner-8"
     assert pool.active == 1, "only the served count holds a slot"
     with pytest.raises(NoRunnerTemplate, match="3 GPU"):
-        pool.acquire(3, AttemptTag("r", 1), timeout_sec=10)
+        _acquire(pool, "r", gpus=3, timeout_sec=10)
     assert pool.active == 1
     pool.release(held)
 

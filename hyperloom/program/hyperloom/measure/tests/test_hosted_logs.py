@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure import hosted_logs
-from hyperloom.measure.hosted_logs import INDEX_FILE, PROGRESS_FILE, SeenProgress, save_runner_files, write_progress
+from hyperloom.measure.hosted_logs import INDEX_FILE, PROGRESS_FILE, save_runner_files, write_progress
 from hyperloom.sandbox.socket import DirEntry, SandboxGone
 
 ROOT = "/out/files"
@@ -318,17 +318,9 @@ def test_a_missing_files_root_is_a_missing_file(tmp_path: Path) -> None:
 
 
 def test_the_last_progress_read_is_written_with_when_it_was_read(tmp_path: Path) -> None:
-    seen = SeenProgress()
-    seen.note("req-1", None, 5.0)
-    assert seen.get("req-1") is None
-    seen.note("req-1", {"phase": "running", "server_ready": False, "last_log_age_sec": 3.0}, 100.0)
-    write_progress(tmp_path, seen.get("req-1"), 160.0)
+    progress = {"phase": "running", "server_ready": False, "last_log_age_sec": 3.0}
+    write_progress(tmp_path, (100.0, progress), 160.0)
     document = json.loads((tmp_path / PROGRESS_FILE).read_text())
-    assert document == {
-        "progress": {"phase": "running", "server_ready": False, "last_log_age_sec": 3.0},
-        "read_unix": 100.0,
-        "read_sec_ago": 60.0,
-    }
-    seen.forget("req-1")
-    write_progress(tmp_path, seen.get("req-1"), 170.0)
+    assert document == {"progress": progress, "read_unix": 100.0, "read_sec_ago": 60.0}
+    write_progress(tmp_path, None, 170.0)
     assert json.loads((tmp_path / PROGRESS_FILE).read_text())["progress"] is None

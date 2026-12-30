@@ -474,17 +474,30 @@ _PAST_THE_CAP_SEC = 120.0
 
 
 def test_a_test_the_host_ends_keeps_its_rounds_nested_logs_and_the_last_progress_it_read(rig, tmp_path) -> None:
-    backends: list[HostedMeasurementBackend] = []
+    running: list[bool] = []
 
     def clock() -> float:
         """The host's cap fires only once the application has read the runner's ``running`` phase, which the runner
         writes after its round tree: the cap never races the runner's start on a slow host."""
-        seen = backends[0]._seen.get("req-1") if backends else None
-        running = seen is not None and seen[1].get("phase") == "running"
         return time.time() + (_PAST_THE_CAP_SEC if running else 0.0)
 
     r = rig(clock=clock, pre_ready_silence_sec=10 * _PAST_THE_CAP_SEC)
-    backends.append(r.backend)
+    real_create = r.provider.create
+
+    def create(*args, **kwargs):
+        sandbox = real_create(*args, **kwargs)
+        read_file = sandbox.read_file
+
+        def reading(path: str) -> bytes:
+            data = read_file(path)
+            if path.endswith("progress.json") and json.loads(data).get("phase") == "running":
+                running.append(True)
+            return data
+
+        sandbox.read_file = reading
+        return sandbox
+
+    r.provider.create = create
     point = point_yaml(tmp_path, fake_mode="hang", fake_round_tree="true")
     call = make_call(tmp_path, timeout_sec=60, point=point)
     with pytest.raises(subprocess.TimeoutExpired):
