@@ -100,6 +100,8 @@ class BuildHooks:
 
 @dataclass
 class _Build:
+    """One key's build in this session: the tests waiting on it in the order they came, and the task that runs it."""
+
     inputs: BuildInputs
     eta_seconds: float
     state: BuildState = BuildState.QUEUED
@@ -116,20 +118,12 @@ class _Build:
 
 @dataclass
 class _Waiting:
-    """A test waiting for builds: every key it needs in order, the ones not ready yet, and its charges so far."""
+    """A test waiting for builds: every key it needs in order, the ones not ready yet, and the statuses of the ones
+    that were ready when it began to wait."""
 
     keys: tuple[str, ...]
     pending: set[str]
     stored: dict[str, BuildStatus]
-
-
-def _ready_status(record: BuildRecord) -> BuildStatus:
-    return BuildStatus(record.key, record.inputs.component, BuildState.READY, 0.0, record.build_seconds)
-
-
-def _excerpt(failure: str) -> str:
-    prefix = f"{COMPILE_ERROR}: "
-    return failure[len(prefix) :] if failure.startswith(prefix) else failure
 
 
 class PendingBuilds:
@@ -162,9 +156,14 @@ class PendingBuilds:
     def check_deadline(self, needs: tuple[BuildNeed, ...], deadline: float, test_seconds: float, now: float) -> None:
         """Refuse when the slowest build not ready, if any, then one test, ends past ``deadline``: with
         ``build_after_deadline`` when it waits for a build, else with ``test_after_deadline``. A test that waits for no
-        build and has no ``test_seconds`` (no test of its kind has finished) is not checked."""
+        build and has no ``test_seconds`` (no test of its kind has finished) is not checked. An entry the store holds,
+        ready or failed, is no build to wait for: it ends the wait at once."""
 
-        unready = [(self._eta(need), need.inputs.component) for need in needs if self._must_build(need)]
+        unready = [
+            (self._eta(need.inputs), need.inputs.component)
+            for need in needs
+            if need.stored is None and self._ready_now(need) is None
+        ]
         if not (unready or test_seconds):
             return
         eta, component = max(unready, default=(0.0, ""))
@@ -256,27 +255,25 @@ class PendingBuilds:
     def _ready_now(self, need: BuildNeed) -> BuildStatus | None:
         """The status of a build that is ready already, in the store or in this session; ``None`` otherwise."""
 
-        if need.stored is not None and need.stored.status == READY:
-            return _ready_status(need.stored)
+        stored = need.stored
+        if stored is not None and stored.status == READY:
+            return BuildStatus(stored.key, stored.inputs.component, BuildState.READY, 0.0, stored.build_seconds)
         build = self._builds.get(need.inputs.key)
         return build.status() if build is not None and build.state is BuildState.READY else None
 
-    def _must_build(self, need: BuildNeed) -> bool:
-        """Whether the test waits for a build of ``need`` (an entry in the store, ready or failed, ends the wait at once)."""
+    def _eta(self, inputs: BuildInputs) -> float:
+        """How long the build of ``inputs`` is expected to take: the estimate this session's build of it began with,
+        the driver's for one it has not begun or begins again after it failed."""
 
-        return need.stored is None and self._ready_now(need) is None
-
-    def _eta(self, need: BuildNeed) -> float:
-        build = self._builds.get(need.inputs.key)
+        build = self._builds.get(inputs.key)
         if build is not None and build.state is not BuildState.FAILED:
             return build.eta_seconds
-        return self._driver.eta_seconds(need.inputs) if self._driver is not None else 0.0
+        return self._driver.eta_seconds(inputs) if self._driver is not None else 0.0
 
     def _join(self, request_id: str, inputs: BuildInputs) -> None:
         build = self._builds.get(inputs.key)
         if build is None or build.state is BuildState.FAILED:
-            eta = self._driver.eta_seconds(inputs) if self._driver is not None else 0.0
-            build = self._builds[inputs.key] = _Build(inputs, eta)
+            build = self._builds[inputs.key] = _Build(inputs, self._eta(inputs))
             build.task = asyncio.create_task(self._run(build))
         build.waiters.append(request_id)
 
@@ -299,7 +296,8 @@ class PendingBuilds:
         if record.status == READY:
             await self._finish_ready(build, payer)
         else:
-            reason = f"{COMPILE_ERROR}: {build.inputs.component} {build.inputs.key[:12]}: {_excerpt(record.failure)}"
+            excerpt = record.failure.removeprefix(f"{COMPILE_ERROR}: ")
+            reason = f"{COMPILE_ERROR}: {build.inputs.component} {build.inputs.key[:12]}: {excerpt}"
             await self._end(build, BuildEnd(FailureClass.CANDIDATE, reason), payer)
 
     def _still_waiting(self, build: _Build) -> list[str]:

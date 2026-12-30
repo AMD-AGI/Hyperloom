@@ -200,7 +200,6 @@ class LocalHostedToolbox(RealToolbox):
     node_leases: NodeLeases | None = None
     _reported_cards: frozenset[int] = frozenset()
     _loop: asyncio.AbstractEventLoop | None = None
-    _ledger: LeaseLedger | None = None
 
     async def measurement_capacity(self) -> MeasurementCapacity:
         """The cards the leases count, with the cards leased to branch sandboxes in ``leased_cards``."""
@@ -224,16 +223,11 @@ class LocalHostedToolbox(RealToolbox):
 
     def attach_leases(self, leases: BranchLeases) -> None:
         """Take ``leases`` as the leases on the toolbox's cards: the tests the cards they give back let run start, and
-        the blackboard records their grants and returns."""
+        the blackboard records their grants and returns in a ledger of this toolbox's, which the leases keep."""
 
         self.leases = leases
         leases.on_release = self._pump_soon
-        leases.ledger = self._lease_ledger()
-
-    def _lease_ledger(self) -> LeaseLedger:
-        if self._ledger is None:
-            self._ledger = LeaseLedger(self._lease_sink, self._clock)
-        return self._ledger
+        leases.ledger = LeaseLedger(self._lease_sink, self._clock)
 
     def _pump_soon(self) -> None:
         """Start what the cards just given back let run, on the toolbox's loop; safe from any thread, and nothing before
@@ -267,7 +261,7 @@ class LocalHostedToolbox(RealToolbox):
         leases = NodeLeases(
             account, self.trace_root / _BRANCH_SANDBOXES, lambda: self.leases.capacity().measurement_cards
         )
-        leases.ledger = self._lease_ledger()
+        leases.ledger = self.leases.ledger
         self.node_leases = leases
         return account
 
@@ -295,9 +289,8 @@ class LocalHostedToolbox(RealToolbox):
 
         await self._restore_leaked_cards()
         self._loop = asyncio.get_running_loop()
-        ledger = self._lease_ledger()
-        ledger.bind(self._loop)
-        await ledger.recover()
+        self.leases.ledger.bind(self._loop)
+        await self.leases.ledger.recover()
         await super().start()
 
     async def _restore_leaked_cards(self) -> None:
@@ -374,7 +367,7 @@ class LocalHostedToolbox(RealToolbox):
         the cards back."""
 
         await super().close()
-        await self._lease_ledger().close()
+        await self.leases.ledger.close()
         self.leases.close()
         if self.node_leases is not None:
             self.node_leases.close()

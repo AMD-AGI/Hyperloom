@@ -383,7 +383,7 @@ def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class IsolatedBuilds:
-    """``runner(inputs) -> Build`` for :class:`~hyperloom.toolbox.store_builds.StoreBuildDriver` (see the
+    """``runner(inputs) -> Build`` for :class:`~hyperloom.toolbox.native_builds.StoreBuildDriver` (see the
     module). ``isolation`` is how every compile is isolated, or what chooses it at each build (such as
     :func:`local_isolation` for a session that found none at its start: a bubblewrap whose probe gave no answer in time
     may answer later); :class:`Unisolated` refuses every build, naming its reasons; ``factories`` name each component's

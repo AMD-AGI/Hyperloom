@@ -188,7 +188,7 @@ def _flaky_ledger(box: LocalHostedToolbox, tmp_path: Path, **failing: Any) -> No
     blackboard = LocalBlackboard(tmp_path / "session-0" / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     ledger = LeaseLedger(_Flaky(blackboard, **failing), time.time)  # type: ignore[arg-type]
     ledger.bind(asyncio.get_running_loop())
-    box._ledger = box.leases.ledger = ledger
+    box.leases.ledger = ledger
 
 
 async def test_a_grant_the_blackboard_could_not_record_is_refused_and_its_cards_go_back(
