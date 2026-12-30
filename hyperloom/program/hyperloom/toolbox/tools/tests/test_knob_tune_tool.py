@@ -21,7 +21,9 @@ from hyperloom.measure.runner.native import recipes as recipes_module
 from hyperloom.measure.tests import _native_llamacpp as stand_in
 from hyperloom.measure.tests._recipes import write_tree
 from hyperloom.common.deadline import CancelScope, use_cancel_scope
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
+from hyperloom.contracts.blackboard.vocab import LeaseKind
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RejectionCode
+from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.toolbox.analysis import AnalysisAsk, analysis_request
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.toolbox import local_hosted
@@ -298,3 +300,149 @@ def test_a_local_toolbox_serves_the_sweep_where_its_native_builds_pin_a_componen
     tools = local_hosted._local_tools(_Leases(), options, native, tmp_path / "toolbox")
 
     assert (knob_tune.KNOB_TUNE_TOOL in [tool.name for tool in tools]) is served
+
+
+_SHAPES_REFUSED = "shapes is a list of [m, k] weight shapes of whole numbers"
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"shapes": [[64]]}, _SHAPES_REFUSED),
+        ({"shapes": [[64, True]]}, _SHAPES_REFUSED),
+        ({"shapes": "64x128"}, _SHAPES_REFUSED),
+        ({"shapes": None}, _SHAPES_REFUSED),
+        ({"axes": {"ncols": "1"}}, "axes.ncols is a list"),
+        ({"axes": ["Q8_0"]}, "axes maps an axis to the values of it to sweep"),
+        ({"values": "2"}, "values is a list"),
+        ({"rounds": 3.0}, "rounds and copies are whole numbers"),
+        ({"copies": True}, "rounds and copies are whole numbers"),
+        (
+            {"timeout_sec": 10, "card": 0},
+            "knob_tune takes ['axes', 'copies', 'knob', 'rounds', 'shapes', 'values'], not ['card', 'timeout_sec']",
+        ),
+    ],
+)
+def test_each_refusal_of_a_sweep_s_parameters_says_these_words(changes, message: str) -> None:
+    with pytest.raises(InvalidRequest) as refused:
+        knob_tune.check_params({**_PARAMS, **changes})
+
+    assert str(refused.value) == message
+
+
+def test_a_sweep_takes_the_knob_s_values_five_rounds_and_the_default_copies_when_it_names_none() -> None:
+    knob = kernel_knobs()[_PARAMS["knob"]]
+
+    plan = knob_tune.check_params({"knob": _PARAMS["knob"], "shapes": [[64, 128]], "axes": None, "values": None})
+
+    assert (plan.values, plan.rounds, plan.copies, plan.shapes) == (knob.values, 5, 4, ((64, 128),))
+
+
+def test_the_refusal_of_a_knob_this_toolbox_cannot_sweep_says_these_words(tmp_path: Path) -> None:
+    request = ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS)
+    archs = list(kernel_knobs()[_PARAMS["knob"]].archs)
+
+    with pytest.raises(InvalidRequest) as other_arch:
+        knob_tune.KnobTuneTool(_Leases(), {"llamacpp": _Builds(tmp_path, "gfx942")}).validate(request)
+    with pytest.raises(InvalidRequest) as not_built:
+        knob_tune.KnobTuneTool(_Leases(), {}).validate(request)
+
+    assert str(other_arch.value) == f"mmvq_nwarps_rdna3 sets a branch compiled for {archs}, not for gfx942"
+    assert str(not_built.value) == "mmvq_nwarps_rdna3 is a knob of llamacpp, which this toolbox does not build"
+
+
+def test_a_sweep_whose_card_cannot_be_spared_is_refused_when_it_is_submitted(tmp_path: Path) -> None:
+    leases = _Leases()
+    leases.check = lambda cards: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        RequestRejected("every card is measuring", RejectionCode.LEASE_LEAVES_NO_MEASUREMENT)
+    )
+    tool = knob_tune.KnobTuneTool(leases, {"llamacpp": _Builds(tmp_path / "builds")})
+
+    with pytest.raises(RequestRejected) as refused:
+        tool.validate(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS))
+
+    assert refused.value.code == RejectionCode.LEASE_LEAVES_NO_MEASUREMENT
+
+
+@pytest.mark.parametrize(
+    ("refusal", "said"),
+    [
+        (
+            RequestRejected("every card is measuring", RejectionCode.LEASE_LEAVES_NO_MEASUREMENT),
+            "lease_leaves_no_measurement: every card is measuring",
+        ),
+        (SandboxUnavailable("no sandbox"), "no sandbox"),
+    ],
+)
+async def test_a_round_that_gets_no_card_fails_the_job_with_the_refusal(
+    tmp_path: Path, envs, refusal: Exception, said: str
+) -> None:
+    leases = _Leases()
+
+    async def refuse(holder: str, cards: int, root: Path, *, charge: LeaseCharge) -> BranchLease:
+        raise refusal
+
+    leases.lease = refuse  # type: ignore[method-assign]
+    tool = knob_tune.KnobTuneTool(leases, {"llamacpp": _Builds(tmp_path / "builds")})
+
+    with pytest.raises(ToolFailure) as failed:
+        await tool.run(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS), tmp_path / "job-7")
+
+    assert str(failed.value) == f"no card for a round of the sweep: {said}"
+    assert envs == [] and leases.released == []
+
+
+async def test_a_round_s_card_is_one_card_leased_in_the_job_s_directory_and_charged_to_the_branch_as_a_tool_job(
+    tmp_path: Path, envs
+) -> None:
+    leases = _Leases()
+    asked: list[tuple[str, int, Path, LeaseCharge]] = []
+    lease = leases.lease
+
+    async def record(holder: str, cards: int, root: Path, *, charge: LeaseCharge) -> BranchLease:
+        asked.append((holder, cards, root, charge))
+        return await lease(holder, cards, root, charge=charge)
+
+    leases.lease = record  # type: ignore[method-assign]
+    tool = knob_tune.KnobTuneTool(leases, {"llamacpp": _Builds(tmp_path / "builds")})
+
+    await tool.run(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS), tmp_path / "job-7")
+
+    assert set(asked) == {("tool:job-7", 1, tmp_path / "job-7", LeaseCharge(LeaseKind.TOOL_JOB, "b1", "knob_tune"))}
+
+
+async def test_a_sweep_in_which_no_value_beats_the_default_says_so(
+    tmp_path: Path, envs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(knob_tune, "time_cases", lambda exe, cases, names, env, timeout: dict.fromkeys(names, 100.0))
+    tool = knob_tune.KnobTuneTool(_Leases(), {"llamacpp": _Builds(tmp_path / "builds")})
+
+    output = await tool.run(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS), tmp_path / "job-7")
+
+    assert output.ok and output.result["winners"] == {}
+    assert output.summary == (
+        "mmvq_nwarps_rdna3: no value beat the default beyond the noise on any of 2 keys; microbenchmark times are "
+        "advice only"
+    )
+
+
+async def test_the_microbenchmarks_of_a_sweep_are_given_five_minutes_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timeouts: list[float] = []
+
+    def timed(executable: Path, cases: Path, names, env, timeout: float) -> dict[str, float]:
+        timeouts.append(timeout)
+        return dict.fromkeys(names, 100.0)
+
+    def checked(executable: Path, cases: Path, names, env, timeout: float) -> dict[str, str]:
+        timeouts.append(timeout)
+        return dict.fromkeys(names, "OK")
+
+    monkeypatch.setattr(knob_tune, "time_cases", timed)
+    monkeypatch.setattr(knob_tune, "check_cases", checked)
+    tool = knob_tune.KnobTuneTool(_Leases(), {"llamacpp": _Builds(tmp_path / "builds")})
+
+    await tool.run(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS), tmp_path / "job-7")
+
+    assert timeouts and set(timeouts) == {300}

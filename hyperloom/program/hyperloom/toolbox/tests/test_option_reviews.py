@@ -11,8 +11,11 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.toolbox import RejectionCode
+from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.runner.native.server_options import (
+    OptionInventory,
+    ServerOption,
     build_inventory,
 )
 from hyperloom.contracts.toolbox import RequestRejected
@@ -119,3 +122,102 @@ def test_an_explore_that_sets_an_option_through_the_variable_the_server_reads_it
     assert "LLAMA_ARG_JINJA (--no-jinja)" in refused.value.reason and "GGML_SCHED_DEBUG" not in refused.value.reason
     assert "as a server argument" in refused.value.reason
     reviews.check(_sets(GGML_SCHED_DEBUG="1"))
+
+
+def test_the_review_file_is_written_word_for_word(tmp_path: Path) -> None:
+    reviews = reviewed_toolbox(tmp_path)
+
+    reviews.record("b/1", [entry("-t", OptionVerdict.CANDIDATE, " try \n eight "), entry("--keep", note="read")])
+
+    assert [path.name for path in (tmp_path / "option-reviews").iterdir()] == ["b-1.json"]
+    assert (tmp_path / "option-reviews" / "b-1.json").read_text(encoding="utf-8") == (
+        "{\n"
+        '  "reviews": {\n'
+        '    "--keep": {\n'
+        '      "note": "read",\n'
+        '      "verdict": "no_effect_on_step"\n'
+        "    },\n"
+        '    "--threads": {\n'
+        '      "note": "try eight",\n'
+        '      "verdict": "candidate"\n'
+        "    }\n"
+        "  },\n"
+        '  "schema": 1\n'
+        "}"
+    )
+    assert reviewed_toolbox(tmp_path).standing("b/1") == ReviewStanding(3, 2, ("--no-jinja",), ("--threads",))
+
+
+def _many_unset(root: Path, count: int = 14) -> OptionReviews:
+    """The reviews of a server whose launch leaves ``count`` options unset, ``--opt-00`` onwards."""
+    options = tuple(ServerOption((f"--opt-{number:02d}",), f"option {number}", False) for number in range(count))
+    return OptionReviews(root, OptionInventory("llama-server", "0" * 64, "", options))
+
+
+def test_the_refusal_of_shared_notes_names_five_notes_five_options_of_each_and_counts_the_rest(tmp_path: Path) -> None:
+    reviews = _many_unset(tmp_path)
+    pasted = [entry(f"--opt-{number:02d}", note="N/A") for number in range(7)]
+    paired = [entry(f"--opt-{number:02d}", note=f"note {number // 2}") for number in range(2, 14)]
+
+    with pytest.raises(ReviewRefused) as many_options:
+        reviews.record("b1", pasted)
+    with pytest.raises(ReviewRefused) as many_notes:
+        reviews.record("b1", paired)
+
+    assert str(many_options.value) == (
+        'the note "N/A" is given to 7 options (--opt-00, --opt-01, --opt-02, --opt-03, --opt-04 ...): a note says '
+        "what you read about its own option"
+    )
+    assert str(many_notes.value) == "; ".join(
+        [
+            *(
+                f'the note "note {number}" is given to 2 options (--opt-{2 * number:02d}, --opt-{2 * number + 1:02d}): '
+                "a note says what you read about its own option"
+                for number in range(1, 6)
+            ),
+            "1 more notes are shared",
+        ]
+    )
+    assert reviews.standing("b1").covered == 0
+
+
+def test_the_refusal_of_an_unreviewed_test_names_the_first_five_options_and_counts_them_all(tmp_path: Path) -> None:
+    reviews = _many_unset(tmp_path)
+    changes_arguments = req("b1", server_args="--opt-00 8")
+
+    with pytest.raises(RequestRejected) as refused:
+        reviews.check(changes_arguments)
+
+    assert refused.value.code == RejectionCode.OPTIONS_UNREVIEWED
+    assert refused.value.reason == (
+        "14 option(s) the launch leaves unset have no verdict in your branch's option review (first: --opt-00, "
+        "--opt-01, --opt-02, --opt-03, --opt-04 ...): record them with option_review, then submit again"
+    )
+
+
+def test_only_a_measured_test_is_held_to_the_review(tmp_path: Path) -> None:
+    reviews = reviewed_toolbox(tmp_path)
+    profile = req("b1", kind=TestKind.PROFILE, purpose=Purpose.PROFILE, server_args="--threads 8")
+    by_variable = req(
+        "b1",
+        kind=TestKind.PROFILE,
+        purpose=Purpose.PROFILE,
+        change=RecipeDelta(config=ConfigDelta(envs={"LLAMA_ARG_JINJA": "0"})),
+    )
+
+    reviews.check(profile)
+    reviews.check(by_variable)
+    with pytest.raises(RequestRejected):
+        reviews.check(req("b1", server_args="--threads 8"))
+
+
+def test_the_refusal_of_a_variable_names_each_with_its_option_in_these_words(tmp_path: Path) -> None:
+    reviews = reviewed_toolbox(tmp_path)
+
+    with pytest.raises(RequestRejected) as refused:
+        reviews.check(_sets(LLAMA_ARG_JINJA="0", LLAMA_ARG_CTX_SIZE="1", OTHER="2"))
+
+    assert refused.value.reason == (
+        "LLAMA_ARG_CTX_SIZE (--ctx-size), LLAMA_ARG_JINJA (--no-jinja): the server reads an option from each of these "
+        "variables; set the option as a server argument, where its review and the checks of a launch's arguments read it"
+    )
