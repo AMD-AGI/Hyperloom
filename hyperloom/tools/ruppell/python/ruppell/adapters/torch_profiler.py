@@ -5,8 +5,8 @@
 vLLM and SGLang open their profile window by making a `torch.profiler.profile`, starting it, stopping it and having it
 export a trace. `Recording` takes that class's place, so the framework's own control decides which engine steps are
 recorded and where the trace goes. The start-up, with every graph captured, is always recorded; a step outside the
-window leaves nothing, and one that did not both begin and end in it is not in the trace. The trace holds this process
-alone, in the PyTorch profiler's form, and is written before the framework goes on, as the PyTorch profiler's is.
+window leaves nothing, and one that did not both begin and end in it is not in the trace. The trace has the PyTorch
+profiler's form and is written before the framework goes on.
 """
 
 from __future__ import annotations

@@ -677,7 +677,7 @@ def _profiled(call: TestCall, phases: PhaseRecorder) -> Run:
         else:
             run = _measure(dataclasses.replace(call, points=(point,)), phases)
             run.outcome_notes, run.traced_boot = ("ran under ruppell",), True
-            failed = _attempt_failed(run)
+            failed = _traced_attempt_failed(run)
             if not failed:
                 return run
             why = ruppell_profile.mismatch(Path(scratch)) or failed
@@ -688,26 +688,32 @@ def _profiled(call: TestCall, phases: PhaseRecorder) -> Run:
     return run
 
 
-def _attempt_failed(run: Run) -> str:
-    """Why a profile under ruppell failed in a way one under the PyTorch profiler may not, or ``""``: a round that failed,
-    or passed with no trace, but not a timeout, a cancellation or a run out of the session's time, whose time is spent."""
-    if run.stopped_rc is not None or any(result.error_class in _TIMEOUT_CLASSES for _, result in run.results):
+def _traced_attempt_failed(run: Run) -> str:
+    """Why the traced attempt of a profile failed in a way a run without the tracer may not, or ``""``.
+
+    A round that failed, or passed with no trace, is run again; a timeout, a cancellation or a run out of the session's
+    time is not: the time is spent.
+    """
+    if run.stopped_rc is not None:
+        return ""
+    if any(result.error_class in _TIMEOUT_CLASSES for _, result in run.results):
         return ""
     for _, result in run.results:
         if is_failure(result):
-            return (result.error or result.error_class or "the round failed").strip().partition("\n")[0][:300]
+            first = (result.error or result.error_class or "the round failed").strip().splitlines()
+            return (first[0] if first else "the round failed")[:300]
     if not any(result.workspace and round_has_traces(Path(result.workspace)) for _, result in run.results):
         return "the profiled round left no trace file"
     return ""
 
 
 def _set_aside(run: Run) -> None:
-    """Remove what the failed attempt left in the test's output but its server log, under a name no reader of the test's
-    own logs looks for, so the next attempt starts from an empty one and the bundle carries one attempt's traces."""
+    """Remove what the failed traced attempt left in the test's output, keeping its server log, so the
+    attempt without the tracer starts from an empty one and the bundle carries one attempt's traces."""
     output = Path(run.call.output_dir)
     for _, result in run.results:
         if result.server_log_path:
-            shutil.copyfile(result.server_log_path, output / "ruppell_attempt.log")
+            shutil.copyfile(result.server_log_path, output / "ruppell_attempt.log")  # no log reader takes this name
         if result.workspace:
             shutil.rmtree(result.workspace, ignore_errors=True)
 

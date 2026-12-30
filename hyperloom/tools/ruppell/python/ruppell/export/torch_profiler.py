@@ -21,9 +21,6 @@ A kernel's `args.module` is the module that launched it, by class, inside the on
 (`Qwen3MLP.RowParallelLinear`). A step's `user_annotation` has the step's time on the GPU (`args.gpu_us`) and,
 where the file leaves out the steps after it, the time up to the next step it holds (`args.unrecorded_us`).
 
-Copies and fills are `gpu_memcpy` and `gpu_memset` events: the copies a DMA engine ran, and what HIP ran as a
-kernel of its own (`__amd_rocclr_copyBuffer`, `__amd_rocclr_fillBuffer`).
-
 Kernels with no scope get a `cpu_op` named `unattributed`; kernels whose
 launching call was not recorded are left unlinked. The step markers are not
 exported; engine steps become `gpu_user_annotation` ranges. One process per
@@ -149,12 +146,11 @@ class _Ranks:
     host windows, their annotations), not everything between ``steps``.
     ``t_zero``: the time every rank's file counts from (ranks on one node share
     the profiler's clock; a per-file zero shifts ranks against each other, and
-    TraceLens's collective report then reads the shift as skew).
-    ``launched``: of the aten ops, only those that launched a kernel. The others are half of a server's file."""
+    TraceLens's collective report then reads the shift as skew)."""
 
     only: Optional[List[int]] = None
     t_zero: Optional[int] = None
-    launched: bool = False
+    launched: bool = False  # of the aten ops, only those that launched a kernel: the others are half of a server's file
 
 
 class _Kept:
@@ -196,9 +192,8 @@ def _zero(a: Analysis, idx: np.ndarray, t_zero: Optional[int]) -> int:
 
 class _Trace:
     """One process's trace being built: its events and the time their timestamps count from, whether the
-    process recorded its op tree, the next free External id and the ones the recorded ops of eager kernels took,
-    the class of each scope, the GPUs named so far, the kernels left unlinked and the CPU span of the launches
-    written."""
+    process recorded its op tree, the next free External id, the GPUs named so far, the kernels left unlinked
+    and the CPU span of the launches written."""
 
     def __init__(self, a: Analysis, t0: int, op_names: str):
         p = a.proc
@@ -596,8 +591,7 @@ def _copy_event(trace: _Trace, j: int) -> None:
 
 
 def _aten_event(trace: _Trace, j: int, r) -> None:
-    """A slice for an aten op of the tree (op ``j``, with its record ``r``), on its host thread, with its inputs,
-    and the External id its eager kernels have where it launched any."""
+    """A slice for the tree's aten op ``j`` (``r``: its record), on its host thread, with its inputs and External id."""
     p, ev, us, host_pid = trace.a.proc, trace.events, trace.us, trace.host_pid
     sig = p.op_sigs.get(int(r["id"]), {})
     ev.append(

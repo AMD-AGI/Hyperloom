@@ -124,8 +124,7 @@ class Steps:
         self.step_list.sort(key=lambda s: s["start"])
 
     def _place_by_gpu_time(self, gpu_placed: np.ndarray, start: np.ndarray, k: np.ndarray):
-        """The kernels placed by their time on the GPU (``gpu_placed``), each in the step it runs inside. ``start``:
-        their starts (_starts_in_order); ``k``: the last step to begin before each."""
+        """The kernels placed by their time on the GPU (``gpu_placed``), each in the step it runs inside."""
         d = self.proc.d
         st, en, sid, _host = self._among
         # GPU time: kernel inside [begin marker start, end marker end]; check the

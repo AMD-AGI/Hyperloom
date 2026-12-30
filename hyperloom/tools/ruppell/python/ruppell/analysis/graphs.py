@@ -268,7 +268,7 @@ class GraphJoin:
         refused, with what was tried as its reason."""
         rep = graph.rep
         # The orders the runtime may have enqueued the capture in: on one stream, the
-        # capture's; across streams, first depth-first, then the capture's. The first whose kernels
+        # capture's; across streams, first depth-first, then the capture's, then by level. The first whose kernels
         # match the replays' (where the capture named them) is joined; none, and the graph is refused.
         orders, rep["capture_streams"] = self._capture_orders(graph.cap)
         tried: List[str] = []

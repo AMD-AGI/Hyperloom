@@ -29,9 +29,8 @@ from inference_suite.argv import remove_server_args
 #: The switch of ruppell's adapter, by the framework it is for.
 _ADAPTERS = {"vllm": "RUPPELL_VLLM", "sglang": "RUPPELL_SGLANG"}
 PROFILER_ENV = "HYPERLOOM_PROFILER"
-#: What the default window of an AgentX replay is under ruppell: every step that computes a prompt, and one decode step in
-#: 64, of 4,096 steps, about 100 s. Of the 128 steps in a row the PyTorch profiler gets, 4 to 5 s, almost half the
-#: windows hold no prompt step, which are 8 to 10 % of a replay's GPU time.
+#: The default window of an AgentX replay under ruppell: of 4,096 steps, about 100 s, every one that computes a prompt and
+#: one decode step in 64. Almost half the windows of 128 steps in a row, the PyTorch profiler's, hold no prompt step.
 _AGENTX_STEPS = 4096
 _AGENTX_SAMPLE = {"RUPPELL_DETAIL": "1/64", "RUPPELL_DETAIL_KINDS": "prefill,mixed"}
 _TIMEOUT_SEC = 300.0
@@ -54,11 +53,8 @@ def source() -> Path:
 
 
 def traced_point(point: Path, scratch: Path) -> Path:
-    """The profile ``point`` with its server under ruppell, written into ``scratch`` beside the build and the records.
-
-    Raises:
-        RuppellUnavailable: ruppell cannot be built here, or not on this ROCm.
-    """
+    """The profile ``point`` with its server under ruppell, written into ``scratch`` beside the build and the records;
+    :class:`RuppellUnavailable` when ruppell cannot be built here, or not on this ROCm."""
     config = load_point(point)
     bench, envs = config["benchmark"], launch_environment(config)
     framework = bench["framework"].lower()

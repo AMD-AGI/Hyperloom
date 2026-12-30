@@ -13,9 +13,6 @@ and a warning, and the installed Inspector says how to get it. ``HYPERLOOM_REQUI
 CI) fails the build instead. ``HYPERLOOM_SKIP_UI_BUILD=1`` skips the build, and whatever ``static/modern/`` holds
 ships as is. A wheel built from an sdist finds no ``frontend/`` (it isn't in the sdist) and uses the UI the sdist
 already carries. Editable installs never build the UI: run ``npm run build`` by hand.
-
-ruppell's package and the sources of its runtime, which a profile test builds, are copied from ``hyperloom/tools/ruppell``
-into ``hyperloom/measure/_ruppell``, where a package-data glob picks them up. A checkout reads them where they are.
 """
 
 from __future__ import annotations
@@ -81,7 +78,7 @@ def build_ui() -> None:
 
 
 def copy_ruppell() -> None:
-    """Copy ruppell into the package; an sdist holds the copy alone, which stays as it is."""
+    """Copy ruppell, which a profile test builds, to where a package-data glob picks it up; an sdist has only the copy."""
     if not _RUPPELL.is_dir():
         return
     shutil.rmtree(_RUPPELL_OUT, ignore_errors=True)

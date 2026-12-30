@@ -39,7 +39,7 @@ already imported. There it wraps:
   runs alone, and the requests already decoding wait for it). With the step's own they
   are the requests in flight on this scheduler, which is what a load client counts. A step stays
   open until the next batch's `run_batch`, the loop's `on_idle`, or a named step: under
-  the overlap loop (the default) batch N's sampling can be launched after `run_batch`
+  the overlap loop (the default) batch N's sampling is launched after `run_batch`
   returns (up to v1.0.0), and the last batch before idle has its result processed in an iteration that
   runs no batch, so closing any earlier would leave that work between steps. Batch N-1's
   result processing lands in step N, in its own scope. The overlap loop runs the forward
@@ -47,8 +47,6 @@ already imported. There it wraps:
 - startup requests: SGLang's HTTP warmup is a real request, so the main process tags it
   (`rid` `ruppell-warmup-<n>`), and a batch of only warmup or health-check requests is a
   named step (`server_warmup`, `health_check`), not an engine step.
-- `sglang.srt.utils.custom_op`: SGLang's own ops (`sglang::outplace_all_reduce`) go through
-  PyTorch's dispatcher, as under the PyTorch profiler, so the CPU op tree has them.
 - every wrapped scheduler method runs in a scope `scheduler.<method>`, so the
   framework's own work (input preparation, copies, sampling) is attributed; module
   scopes nest inside it.
@@ -704,6 +702,7 @@ SCHEDULER_EXPECTED = {
     "on_idle": [SELF_ARG],
     "release_host_resources": [SELF_ARG],
 }
+DELAYED_SAMPLE = "launch_batch_sample_if_needed"  # up to v1.0.0; later schedulers sample inside run_batch
 
 
 def _forward_stream(scheduler: Any) -> Any:
@@ -742,6 +741,7 @@ def patch_scheduler(mod: Any) -> None:
         )
         return
     orig = {name: getattr(S, name) for name in SCHEDULER_EXPECTED}
+    orig[DELAYED_SAMPLE] = getattr(S, DELAYED_SAMPLE, None)
 
     def init_model_worker(self, *args, **kwargs):
         problems = patch_model_side()
@@ -808,6 +808,10 @@ def patch_scheduler(mod: Any) -> None:
         with _scope("scheduler.run_batch"):
             return orig["run_batch"](self, batch, *args, **kwargs)
 
+    def launch_batch_sample_if_needed(self, batch_result, cur_batch, *args, **kwargs):
+        with _scope("scheduler.launch_batch_sample"):
+            return orig[DELAYED_SAMPLE](self, batch_result, cur_batch, *args, **kwargs)
+
     def process_batch_result(self, batch, result, *args, **kwargs):
         with _scope("scheduler.process_batch_result"):
             return orig["process_batch_result"](self, batch, result, *args, **kwargs)
@@ -823,17 +827,11 @@ def patch_scheduler(mod: Any) -> None:
     S.init_model_worker = init_model_worker
     S.get_next_batch_to_run = get_next_batch_to_run
     S.run_batch = run_batch
+    if orig[DELAYED_SAMPLE]:
+        S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
     S.process_batch_result = process_batch_result
     S.on_idle = on_idle
     S.release_host_resources = release_host_resources
-    delayed_sample = getattr(S, "launch_batch_sample_if_needed", None)
-    if delayed_sample is not None:  # up to v1.0.0; later ones sample inside run_batch
-
-        def launch_batch_sample_if_needed(self, *args, **kwargs):
-            with _scope("scheduler.launch_batch_sample"):
-                return delayed_sample(self, *args, **kwargs)
-
-        S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
     S._ruppell_patched = True
     _log(f"patched {SCHEDULER}.Scheduler")
 

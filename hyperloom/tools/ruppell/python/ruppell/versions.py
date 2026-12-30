@@ -230,16 +230,12 @@ def describe(found: Dict[str, Dict[str, Any]]) -> List[str]:
 
 
 #: The platforms ruppell has been run on, for a host that decides whether to trace
-#: at all: the ranges of versions, ends included, and the releases run inside them: ROCm 10.0.0
-#: with profiler SDK 1.3.5 and 10.1.0 with 1.4.1, nothing later in ROCm 10.
+#: at all: the ranges of versions, ends included, and the releases run inside them. ROCm 10.0.0 is one
+#: release, with profiler SDK 1.3.5, and 10.1.0 another, with 1.4.1: nothing later in ROCm 10 has been run.
 RUN_ON: Dict[str, Dict[str, Any]] = {
     "rocm": {
         "component": "rocm",
-        "ranges": [
-            {"from": "7.0.2", "to": "7.2.4"},
-            {"from": ROCM_10, "to": ROCM_10},
-            {"from": ROCM_10_1, "to": ROCM_10_1},
-        ],
+        "ranges": [{"from": "7.0.2", "to": "7.2.4"}, *({"from": v, "to": v} for v in (ROCM_10, ROCM_10_1))],
         "gpus": ["MI300X", "MI350X", "MI355X"],
         "releases": ["7.0.2", "7.2.0", "7.2.1", "7.2.3", "7.2.4", ROCM_10, ROCM_10_1],
     },
@@ -247,7 +243,7 @@ RUN_ON: Dict[str, Dict[str, Any]] = {
 
 
 def span(run_on: Dict[str, Any]) -> str:
-    """A platform's ranges in words: '7.0.2 to 7.2.4, 10.0.0, 10.1.0'."""
+    """A platform's ranges in words: '7.0.2 to 7.2.4, 10.0.0'."""
     return ", ".join(r["from"] if r["from"] == r["to"] else f"{r['from']} to {r['to']}" for r in run_on["ranges"])
 
 

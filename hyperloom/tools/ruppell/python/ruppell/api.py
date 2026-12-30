@@ -624,8 +624,7 @@ def flush(complete: bool = False) -> bool:
     tell this process from one killed earlier, whose last seconds are lost
     without a trace. A process killed during the flush stays unmarked, and so
     does one whose flush failed (the tool says why on stderr, and meta.json
-    counts it) or waited a minute for a kernel's record that did not come
-    (nothing says so but the return value): its records may not be whole."""
+    counts it) or waited a minute in vain for a kernel's record: its records may not be whole."""
     ok = False
     if _require() == ACTIVE:
         if complete:
