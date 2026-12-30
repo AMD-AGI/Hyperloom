@@ -55,7 +55,6 @@ from hyperloom.measure.failures import (
     FailureClassification,
     classify_test_failure,
 )
-from hyperloom.measure.hosted_copy import DOWNLOAD_BUDGET_SEC, DownloadIncomplete, copy_listed
 from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.hosted_logs import save_runner_files, write_progress
 from hyperloom.measure.hosted_log import (
@@ -73,7 +72,7 @@ from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec
 from hyperloom.measure.jit.prune import note_used
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.manifest import JitCacheFacts, Outcome, ResultManifest
+from hyperloom.measure.manifest import JitCacheFacts, ManifestFile, Outcome, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
@@ -113,11 +112,14 @@ from hyperloom.sandbox.socket import (
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "DOWNLOAD_BUDGET_SEC",
+    "DownloadIncomplete",
     "HostedConfig",
     "HOSTED_DIR_NAME",
     "HostedMeasurementBackend",
     "HostedStartError",
     "Reverified",
+    "copy_listed",
 ]
 
 HOSTED_DIR_NAME = "hosted"
@@ -137,8 +139,33 @@ _VERIFIED, _ROUNDS_READ, _ARCHIVED, _MATERIALIZED, _JIT_PUBLISHED = (
 )
 
 
+#: The seconds a sandbox is kept alive for, on top of the slack, while its result is copied out of it.
+DOWNLOAD_BUDGET_SEC = 900.0
+
+
 class HostedStartError(RuntimeError):
     """The hosted backend cannot start in this environment: one of its start checks failed."""
+
+
+class DownloadIncomplete(Exception):
+    """A listed file whose copy out of the sandbox brought another byte count than the signed manifest lists.
+
+    The download, not the result, is what failed: the attempt ends as an infrastructure failure
+    (``result_download_incomplete``) that is retried in a new sandbox. Only a download whose every count matches goes on
+    to verification, whose refusals (size, hash, signature, a missing file) stay final.
+    """
+
+    def __init__(self, path: str, received: int, listed: int) -> None:
+        super().__init__(f"{path}: {received} bytes received, the manifest lists {listed}")
+        self.path, self.received, self.listed = path, received, listed
+
+
+def copy_listed(handle: Sandbox, files_root: str, entry: ManifestFile, target: Path) -> None:
+    """Copy one listed file out of the sandbox to ``target``, once; a copy that does not bring the size the manifest
+    lists raises :class:`DownloadIncomplete`."""
+    received = handle.copy_out(f"{files_root}/{entry.path}", target)
+    if received != entry.size:
+        raise DownloadIncomplete(entry.path, received, entry.size)
 
 
 @dataclass(frozen=True)
@@ -646,7 +673,7 @@ class HostedMeasurementBackend:
         """Give the sandbox the time the download may take before the files are copied out of it.
 
         A test that ended near its timeout leaves its sandbox only part of the slack. The lifetime is restarted to the
-        download's budget (:data:`~hyperloom.measure.hosted_copy.DOWNLOAD_BUDGET_SEC`) plus the slack, and never
+        download's budget (:data:`DOWNLOAD_BUDGET_SEC`) plus the slack, and never
         shortened: no less than what the sandbox could still have left (counted from this attempt's start, which came
         after the sandbox's creation). Best effort: a refused extension is logged and the download goes on in the
         lifetime the sandbox has.

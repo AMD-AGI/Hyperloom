@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.hosted_copy import DownloadIncomplete, copy_listed
+from hyperloom.measure.hosted import DownloadIncomplete, copy_listed
 from hyperloom.measure.manifest import ManifestFile
 from hyperloom.sandbox.socket import SandboxGone
 

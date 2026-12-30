@@ -16,10 +16,10 @@ import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
 from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
-from hyperloom.measure import hosted_copy, signing
+from hyperloom.measure import signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
-from hyperloom.measure.hosted import HostedMeasurementBackend, HostedStartError
+from hyperloom.measure.hosted import DOWNLOAD_BUDGET_SEC, HostedMeasurementBackend, HostedStartError
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, STATE_SUBMITTED
 from hyperloom.measure.hosted_logs import INDEX_FILE, PREFIX
 from hyperloom.measure.manifest import encode_manifest
@@ -385,7 +385,7 @@ def test_the_sandbox_lifetime_covers_the_download_before_any_file_is_copied(tmp_
     call, outcome = _run(r, tmp_path)
     assert outcome.returncode == 0, outcome.stderr
     assert events[0][0] == LIFETIME and [kind for kind, _ in events[1:]] == [COPY] * (len(events) - 1)
-    assert events[0][1] >= hosted_copy.DOWNLOAD_BUDGET_SEC + DEFAULT_TIMEOUT_SLACK_SEC
+    assert events[0][1] >= DOWNLOAD_BUDGET_SEC + DEFAULT_TIMEOUT_SLACK_SEC
     assert events[0][1] >= call.timeout_sec, "a sandbox that may still have its test's time left is not shortened"
 
 
