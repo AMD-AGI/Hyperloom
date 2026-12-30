@@ -356,6 +356,24 @@ def test_an_applied_golden_layer_forces_acceptance():
     assert document["golden"] == _base().golden_al.to_document()
 
 
+def test_real_acceptance_takes_the_simulation_out_of_whichever_layer_set_it_and_keeps_the_draft():
+    forced, real = _launch(), _launch(real_acceptance=True)
+    simulated = '{"method":"mtp","num_speculative_tokens":3,"rejection_sample_method":"synthetic"}'
+    own = _launch(
+        _base(golden_al=None), user=LaunchDelta(args_add=("--speculative-config", simulated)), real_acceptance=True
+    )
+
+    assert _sources(real) == _sources(forced)
+    assert real.env == {name: value for name, value in forced.env.items() if name != "SGLANG_SIMULATE_ACC_LEN"}
+    kept = '{"method":"mtp","num_speculative_tokens":3}'
+    assert [arg.values for arg in own.args if arg.flag == "--speculative-config"] == [(kept,)]
+    document = json.loads(json.dumps(real.to_document()))
+    assert (document["real_acceptance"], document["forced_acceptance"]) == (True, False)
+    assert document["golden"] == _base().golden_al.to_document()
+    assert Launch.from_document(document) == real
+    assert "real_acceptance" not in forced.to_document()
+
+
 def test_a_base_without_a_golden_layer_forces_nothing():
     launch = _launch(_base(golden_al=None))
 

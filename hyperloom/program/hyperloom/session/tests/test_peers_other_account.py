@@ -46,6 +46,7 @@ from hyperloom.session.settings import RosterCaps
 from hyperloom.session.tests.conftest import MACHINE_CARDS
 from hyperloom.session.tests.test_local_peers import AGENTX, HOST, WORKLOAD, _Publishes
 from hyperloom.specialist.model_sessions import ModelSessions
+from hyperloom.tests.staging_rig import verified_tool_cache
 from hyperloom.toolbox.hosted_executor import OUTPUTS_DIR
 from hyperloom.toolbox.leased_toolbox import session_tools
 from hyperloom.toolbox.tools.base import RESULT_FILE, ToolJobs, ToolOutput, ToolRequest
@@ -72,6 +73,8 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
     ):
         os.environ.pop(name, None)
     os.environ["HL_MODEL_BASE"] = str(Path(workspace) / "models")
+    if agentx:
+        verified_tool_cache(Path(workspace) / f"tools-{os.getuid()}", pytest.MonkeyPatch())
     suite_publish.publish_own_inference_suite = _Publishes()  # no staging is fetched here
     gpu_card.read_cards = lambda: list(MACHINE_CARDS)  # nor are this host's cards read
     clock = Clock()

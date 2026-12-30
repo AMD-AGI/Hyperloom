@@ -35,12 +35,13 @@ from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
-from hyperloom.scheduling.final import FinalCandidates, session_candidates
+from hyperloom.scheduling.final_candidates import FinalCandidates, session_candidates
 from hyperloom.scheduling.final_steps import FinalUnfinished, FinalWindow
 from hyperloom.scheduling.leg_watch import KEEPS_BASELINE, Held
 from hyperloom.scheduling.node_baseline import HeadNotMeasured, NodeBaselineFailed
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
-from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
+from hyperloom.rulegate.accuracy import root_accuracy_tests
+from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult, longest_wall_seconds
 from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
@@ -605,15 +606,17 @@ class SessionPhases:
 
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
-        session's longest root test, beside as many others as the toolbox would start now. ``None``, no bound, for a
-        session that is told no such time."""
+        session's longest root test, an accuracy test by the root's, beside as many others as the toolbox would start
+        now. ``None``, no bound, for a session that is told no such time."""
 
         if math.isinf(self._leg.hand_off) or self._budget is None:
             return None
-        longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        snapshot = await self._blackboard.snapshot()
+        longest = longest_root_test_seconds(snapshot) or 0.0
+        accuracy = longest_wall_seconds(test.result for test in root_accuracy_tests(snapshot))
         slots = max((await self._toolbox.queue_state()).idle_test_slots, 1)
         until = self._leg.hand_off - self._budget.close_grace_seconds
-        return FinalWindow(until, self._clock.now, longest, slots, unsettled=self._leg.unsettled)
+        return FinalWindow(until, self._clock.now, longest, slots, accuracy, unsettled=self._leg.unsettled)
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

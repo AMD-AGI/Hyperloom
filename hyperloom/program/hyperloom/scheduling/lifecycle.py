@@ -99,13 +99,8 @@ from hyperloom.scheduling.events import IntegrationProfiler, SessionEvents
 from hyperloom.scheduling.explore import Explorer, Steering
 from hyperloom.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
 from hyperloom.scheduling.exports import ExportSources, SessionExports
-from hyperloom.scheduling.final import (
-    ConcSweep,
-    FinalCandidates,
-    FinalSelector,
-    SweepPlan,
-    sweep_tests_at_once,
-)
+from hyperloom.scheduling.final import ConcSweep, FinalSelector, SweepPlan, sweep_tests_at_once
+from hyperloom.scheduling.final_candidates import FinalCandidates
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
@@ -158,9 +153,9 @@ from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shar
 from hyperloom.session.requests import SessionChecks, SessionTests
 from hyperloom.scheduling.resumption import (
     ResumeDeadline,
+    baseline_decided,
     baseline_is_here,
     final_baseline_is_here,
-    recorded_baseline,
 )
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import RunSettings
@@ -425,7 +420,7 @@ class Session(SessionPhases):
         does not run FINAL a second time over the same candidates.
         """
 
-        landed = await recorded_baseline(self._blackboard) is not None
+        landed = await asyncio.to_thread(baseline_decided, self._layout)
         candidates = await self._final_candidates() if landed else None
         here = candidates is None or await asyncio.to_thread(
             final_baseline_is_here, self._layout, self._toolbox.measured_on

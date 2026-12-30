@@ -12,7 +12,21 @@ import pytest
 
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
-from inference_suite.staging import INFERENCEX_REQUIRED, MANIFEST_FILE, StagedTool, StagingManifest, tool_root
+from inference_suite.staging import (
+    EVAL_THRESHOLDS,
+    INFERENCEX_REQUIRED,
+    MANIFEST_FILE,
+    MASTER_CONFIG,
+    StagedTool,
+    StagingManifest,
+    tool_root,
+)
+
+#: What the staged files a session reads itself hold; every other one holds its own path.
+_READ = {
+    MASTER_CONFIG: "qwen:\n  model: Qwen/Qwen3.5-FP8\n  model-prefix: qwen3.5\n",
+    EVAL_THRESHOLDS: '{"default": {"gsm8k": 0.90}, "models": {"qwen3.5": {"gsm8k": 0.94}}}',
+}
 
 
 def verified_tool_cache(tool_cache: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -24,7 +38,7 @@ def verified_tool_cache(tool_cache: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     for relative in INFERENCEX_REQUIRED:
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(relative, encoding="utf-8")
+        path.write_text(_READ.get(relative, relative), encoding="utf-8")
         files[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     manifest = StagingManifest({INFERENCEX_TOOL: StagedTool(INFERENCEX_CLIENT_COMMIT, files)})
     (tool_cache / MANIFEST_FILE).write_bytes(manifest.to_bytes())

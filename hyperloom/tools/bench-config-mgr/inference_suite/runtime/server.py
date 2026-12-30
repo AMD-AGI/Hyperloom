@@ -44,6 +44,7 @@ from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteC
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
 from inference_suite.contracts.report import FailedStep, LogRange
 from inference_suite.frameworks import Framework, PrepareStatus, framework_facts
+from inference_suite.golden import real_acceptance
 from inference_suite.runtime.gpus import await_free_gpus
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import (
@@ -199,9 +200,13 @@ def inherited_env(server: ServerConfig) -> dict[str, str]:
 
 
 def server_process_env(server: ServerConfig, framework: Framework, env: Mapping[str, str]) -> dict[str, str]:
-    """Make the server environment with its launch settings winning over the allowed host variables."""
+    """Make the server environment with its launch settings winning over the allowed host variables, whose acceptance
+    simulation a server that accepts for real is not given."""
     excluded = framework_facts(framework).gpu_assignment_excludes
-    return {name: value for name, value in {**inherited_env(server), **env}.items() if name not in excluded}
+    inherited = inherited_env(server)
+    if server.real_acceptance:
+        _, inherited = real_acceptance((), inherited)
+    return {name: value for name, value in {**inherited, **env}.items() if name not in excluded}
 
 
 class ServerLifecycle:

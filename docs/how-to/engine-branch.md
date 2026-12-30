@@ -64,7 +64,7 @@ engine works it, also with one engine branch; an unattended session takes `--no-
 | The map of directions | Has it made, shows it for review, splits it into a share for each engine branch. | Writes it, with a dossier, in a pass of its own on a mapping branch. |
 | The optimization loop | None on this branch. | Agent turns, its server, its measurements, and its own keep or revert. |
 | A kept change | Imports it, tests it on its own cards, judges it by the session's rule, lands it on the branch and offers it to the integration branch. | Writes each keep as a snapshot the session reads. |
-| Accuracy | Gives the engine its absolute floor and the allowed drop under the root's score, and still judges accuracy itself when it measures a keep. | On InferenceX, measures the root's full GSM8K itself and holds a change to the numerics to it. On AgentX the rule is the request error rate. |
+| Accuracy | Gives the engine its absolute floor and the allowed drop under the root's score, and still judges accuracy itself when it measures a keep. | On InferenceX, measures the root's full GSM8K itself and holds a change to the numerics to it. On AgentX the rule is the request error rate; the session tests GSM8K accuracy itself, the root's in PRELUDE and a candidate's at FINAL. |
 | Numbers of record | The session's own tests, always. | Its measurements decide only what it keeps. |
 | FINAL | Validates the integration head and the best branch head, and chooses. | None. |
 

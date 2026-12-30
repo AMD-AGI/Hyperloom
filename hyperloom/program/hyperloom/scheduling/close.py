@@ -28,7 +28,7 @@ from hyperloom.blackboard.codec import encode
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.exports import CloseExports, SessionExports, step_lines
-from hyperloom.scheduling.final import FinalChoice
+from hyperloom.scheduling.final import CandidateCheck, FinalChoice
 from hyperloom.scheduling.final_root import RootBeside
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout
@@ -170,7 +170,18 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
             f"| {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
             f"| {', '.join(check.waived)} | {check.regression_cases} | {degraded} | {check.error} |"
         )
-    return lines
+    if final.root_accuracy is None:
+        return lines
+    accuracy = [_accuracy_line(check) for check in final.checks if not check.error]
+    return [*lines, "", f"- root: GSM8K accuracy {final.root_accuracy:.3f} in PRELUDE", *accuracy]
+
+
+def _accuracy_line(check: CandidateCheck) -> str:
+    """What an AgentX candidate's accuracy test found and, apart from it, its request error rate gate."""
+
+    accuracy = check.accuracy_reason or f"GSM8K accuracy {check.accuracy_score:.3f} passed"
+    errors = "passed" if check.error_rate_passed else "failed"
+    return f"- {check.candidate.label}: {accuracy}; request error rate gate {errors}"
 
 
 def _root_lines(root: RootBeside | None) -> list[str]:

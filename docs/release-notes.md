@@ -161,6 +161,15 @@ it.
 
 ### Changed
 
+- **An AgentX session tests accuracy, in PRELUDE and in FINAL.** It judged correctness by the request error rate alone,
+  so a change that made the model answer wrongly could be handed on, and its report said accuracy had passed. GSM8K
+  now runs, in a test of its own, on the root and on each candidate of FINAL, with the draft kept and no simulated
+  acceptance. A root below the score InferenceX asks of the model (0.90, for Qwen3.5 0.94), or without one, ends the
+  session in PRELUDE (`prelude_baseline_failed`); such a candidate, or one more than 5 percentage points below the
+  root, cannot be chosen. A session takes one more test at its start and one per candidate at FINAL. See
+  [FINAL](conceptual/optimization-loop.md#final) and
+  [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
+
 - **FINAL measures the root again beside its candidates, and the gain it reports is over the higher of that value and
   the baseline.** **Breaking** for a reader of `gain_pct` (see
   [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-higher-of-two-root-values)).
