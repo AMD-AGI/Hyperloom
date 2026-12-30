@@ -328,6 +328,33 @@ it.
   down nowhere, and without `GSM8K_MIN` and `GSM8K_LIMIT`, which the branch log names as left out. Before, an agent
   that reported one of them in its accepted environment had it imported as part of its change.
 
+- **A profile test runs alone.** The toolbox's queue starts a `profile` test only when no test runs and starts nothing
+  beside it: from when its turn comes the tests of its priority or a lower one wait for it, and a test of a higher
+  priority still goes first. A profiled server keeps what it records in the host's memory until it has written its
+  trace, and beside another test's server it took the host to its memory limit. PRELUDE lasts longer by the root
+  profile, which runs before or after the baseline tests and not beside them. In EXPLORE every profile a branch asks for
+  keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
+  session runs fewer tests the more profiles its branches ask for. The queue is held for a profile only while it is
+  expected to end by its branch's deadline when started as those tests end; one that is not is withdrawn at its turn
+  as `test_after_deadline`, and the tests behind it start. A profile of a branch with no deadline, the integration
+  head's, is held to the latest deadline any branch has, when exploration ends; the head it was withdrawn from stays
+  unprofiled, which the decision log records as `integration head not profiled: its profile was withdrawn`. A running
+  test is expected to take as long as the longest test of its kind that succeeded so far (of any kind, while none of
+  its kind has), from when it started, and one that has run longer than that to take as long again.
+  The queue looks again with every tick of EXPLORE, so a hold taken behind a test that then runs longer than any
+  before it is given up at the next look. It remains an expectation: after such a test, a queued test that takes
+  longer than the profile, by more than the time the profile had to spare, is withdrawn too, and a profile of whose
+  kind no test has finished is not checked against the deadline. A test that waits out an infrastructure retry still
+  counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
+  profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
+  `judge_prompt` version in `policy_versions` changes. When EXPLORE ends, the integration head's profile is taken back
+  before a merge waiting for its confirm gets its time, so the confirm does not wait behind the profile. A profile whose
+  replay client failed while its `/stop_profile` went unanswered for the request's ten minutes now ends as the
+  infrastructure failure `profiler_stop_timed_out: /stop_profile: timed out`; it is retried once, in a fresh sandbox,
+  and one that fails so again ends `measurement_failed`. Before, it read as an unclear `no_known_signature`, and when
+  its rerun failed the same way the profiled commit was recorded `candidate_failed`. A client that failed more than a
+  minute after that wait is still left to the logs.
+
 ### Removed
 
 - **The hosted run and the E2B sandbox backend are removed.** **Breaking** for a hosting platform and for scripts that
