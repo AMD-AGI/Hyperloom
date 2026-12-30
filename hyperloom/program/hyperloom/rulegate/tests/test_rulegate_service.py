@@ -13,7 +13,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.contracts.measurement import JitCacheState, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
-from hyperloom.contracts.gate import NotMeasured, ResultUnverified
+from hyperloom.contracts.gate import AccuracyGrade, NotMeasured, ResultUnverified
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
@@ -23,6 +23,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.tests.factories import delta
 from hyperloom.rulegate import regression
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom.rulegate.accuracy import agentx_accuracy_grade
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom.rulegate.service import GateService
@@ -379,6 +380,22 @@ async def test_an_accuracy_test_is_judged_on_its_eval_score(session, change, pas
     check = await session.toolbox.submit_test(_request(Purpose.ACCURACY, change, kind=TestKind.ACCURACY))
 
     assert await session.gate.accuracy_passes(check) is passes
+
+
+@pytest.mark.parametrize(
+    ("score", "floor", "root", "refused"),
+    [
+        (0.93, 0.90, 0.975, ""),
+        (0.92, 0.90, 0.975, "GSM8K accuracy 0.920 is more than 0.05 below the root's 0.975"),
+        (0.899, 0.90, 0.93, "GSM8K accuracy 0.899 is below the floor 0.90"),
+        (0.93, 0.94, 0.96, "GSM8K accuracy 0.930 is below the floor 0.94"),
+        (0.81, 0.5, 0.85, ""),
+        (0.79, 0.5, 0.85, "GSM8K accuracy 0.790 is more than 0.05 below the root's 0.850"),
+        (0.90, 0.90, None, ""),
+    ],
+)
+def test_an_agentx_score_is_held_to_the_floor_and_to_the_allowed_drop_under_the_root(score, floor, root, refused):
+    assert agentx_accuracy_grade(score, floor, root) == AccuracyGrade(not refused, score, refused)
 
 
 async def test_an_accuracy_test_that_does_not_re_verify_is_not_judged(session):

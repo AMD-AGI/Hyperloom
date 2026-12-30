@@ -171,6 +171,15 @@ it.
   PyTorch profiler a replayed kernel no longer gets the module of an eager kernel of its name. See
   [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
 
+- **An AgentX session tests accuracy, in PRELUDE and in FINAL.** It judged correctness by the request error rate alone,
+  so a change that made the model answer wrongly could be handed on, and its report said accuracy had passed. GSM8K
+  now runs, in a test of its own, on the root and on each candidate of FINAL, with the draft kept and no simulated
+  acceptance. A root below the score InferenceX asks of the model (0.90, for Qwen3.5 0.94), or without one, ends the
+  session in PRELUDE (`prelude_baseline_failed`); such a candidate, or one more than 5 percentage points below the
+  root, cannot be chosen. A session takes one more test at its start and one per candidate at FINAL. See
+  [FINAL](conceptual/optimization-loop.md#final) and
+  [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
+
 - **FINAL measures the root again beside its candidates, and the gain it reports is over the higher of that value and
   the baseline.** **Breaking** for a reader of `gain_pct` (see
   [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-higher-of-two-root-values)).
@@ -207,8 +216,9 @@ it.
   [Upgrade](reference/upgrade.md#recommended-session-report-fields-and-files-that-changed).
 
 - **The judge reads each branch's own change.** Each branch row the judge reads carries `own_change`, what the branch
-  changed since the commit it last followed (empty for a branch with no commit of its own since then), and, for a
-  running specialist branch with such a commit, `own_change_from`, the commit that change is taken from, in place of a
+  changed since the commit it last followed, filled for running specialist branches only (empty for a stopped branch,
+  the integration branch and a branch with no commit of its own since then), and, for a running specialist branch
+  with such a commit, `own_change_from`, the commit that change is taken from, in place of a
   precomputed similarity score and `identical` flag (`similar_to`); the judge compares the branches itself, and two
   branches repeat each other only when both fields are the same, so branches re-rooted onto different commits do not.
   `MB-judge.jsonl` shows the new fields. See
@@ -222,8 +232,9 @@ it.
 
 - **Specialists read a test with `wait_test` alone.** **Breaking** for an agent prompt or adapter that calls
   `test_result` or `poll_inbox`, which are removed: `wait_test` returns the same document at once for a test that is
-  over, and for one that is not as soon as its result lands, or its progress after `wait_seconds` (1 to 45 s), and the
-  inbox reaches a branch only in the block each tool reply carries. The `upstream_pr_search` analysis tool is removed,
+  over, and for one that is not as soon as its result lands, or its progress after `wait_seconds` (1 to 45 s); in an
+  AgentX session the first wait on a test returns at once while a test of the branch would start now. The inbox
+  reaches a branch only in the block each tool reply carries. The `upstream_pr_search` analysis tool is removed,
   and the session no longer reads `GITHUB_TOKEN` or `GH_TOKEN`; a workspace `.env` that still sets them loads as before,
   without a warning. See [Upgrade](reference/upgrade.md#required-specialists-read-a-test-with-wait_test-alone).
 
@@ -390,8 +401,10 @@ it.
   does not run `install.sh` must name `[llm]`. `session_breakdown.json` loses `metadata.hosted_measurement` and
   `metadata.measurement_sandboxes`, which only a hosted run wrote, under the same `schema_version`, `multibranch-2`, an
   explicit exception to its stability guarantee. A session an earlier release measured in a hosting platform's sandboxes
-  is refused by `run --resume`, as any session another tree wrote is. Beyond the above, nothing changes for a local
-  `run`, `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
+  is refused by `run --resume`, as any session another tree wrote is. The `environment_changed` event of lost
+  cards, in `MB-decisions.jsonl` and in what the judge reads, has the reason `cards <ids> of node <node> lost`, where
+  it said `node <node> quarantined`. Beyond the above, nothing changes for a local `run`,
+  `run --resume`, `final-only`, `conc-sweep` or `enablement`. See
   [Upgrade](reference/upgrade.md#required-the-hosted-run-and-the-e2b-sandbox-backend-are-removed).
 
 - **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its

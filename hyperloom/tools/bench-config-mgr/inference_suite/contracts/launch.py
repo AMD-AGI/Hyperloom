@@ -318,7 +318,8 @@ class Launch:
 
     ``entrypoint`` is the server command before its flags: the framework's server module under the framework python
     the round probed, not the base's ``PATH`` spelling. A round applies the base's golden layer whenever the base has one;
-    such a launch forces acceptance, so its output is not the target model's own text.
+    such a launch forces acceptance, so its output is not the target model's own text, unless ``real_acceptance`` says
+    the round took the simulation out of it.
     """
 
     base: BaseLaunch
@@ -332,8 +333,10 @@ class Launch:
     client: ClientInvocation | None = None
     eval: EvalInvocation | None = None
     source_files: Mapping[str, str] = field(default_factory=dict)
+    real_acceptance: bool = False
 
     def __post_init__(self) -> None:
+        _FIELDS.boolean(self.real_acceptance, "the launch's real_acceptance")
         _FIELDS.sha256(self.config_sha256, "the config sha256")
         if not _FIELDS.string_tuple(self.entrypoint, "the launch entrypoint") or not all(self.entrypoint):
             raise LaunchError(f"the launch entrypoint must be non-empty words, got {self.entrypoint!r}")
@@ -370,7 +373,7 @@ class Launch:
 
     @property
     def forced_acceptance(self) -> bool:
-        return self.base.golden_al is not None
+        return self.base.golden_al is not None and not self.real_acceptance
 
     def digest(self) -> str:
         identity = {
@@ -383,8 +386,9 @@ class Launch:
         return document_digest(identity)
 
     def to_document(self) -> dict[str, object]:
+        """The launch's document; ``real_acceptance`` is a key of it only where the round asked for it."""
         golden = self.base.golden_al
-        return {
+        document = {
             "schema": LAUNCH_SCHEMA,
             "base": self.base.to_document(),
             "base_digest": self.base.digest(),
@@ -404,6 +408,7 @@ class Launch:
             "source_files": dict(sorted(self.source_files.items())),
             "digest": self.digest(),
         }
+        return {**document, "real_acceptance": True} if self.real_acceptance else document
 
     @classmethod
     def from_document(cls, document: object) -> Launch:
@@ -428,6 +433,7 @@ class Launch:
             eval=None if eval_ is None else EvalInvocation.from_document(eval_),
             tools=ToolPins.from_document(fields.get("tools")),
             source_files=fields.get("source_files", {}),
+            real_acceptance=fields.get("real_acceptance", False),
         )
         written = launch.to_document()
         mismatched = [key for key in _DERIVED_KEYS if fields.get(key) != written[key]]

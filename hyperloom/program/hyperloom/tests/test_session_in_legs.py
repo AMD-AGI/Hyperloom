@@ -24,13 +24,22 @@ import pytest
 from hyperloom.scheduling import final, lifecycle, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
-from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.toolbox import QueueState
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.scheduling.exports import NOT_ENDED, STOPPED_IN_A_LEG
-from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP, FinalRecords
+from hyperloom.scheduling.final_root import COLD_START, ROOT_LABEL
+from hyperloom.scheduling.final_steps import (
+    ACCURACY,
+    CHECKS_DIR,
+    CHOSEN_FILE,
+    REGRESSION,
+    REPRODUCTION,
+    SWEEP,
+    FinalRecords,
+)
 from hyperloom.scheduling.leg_watch import NOTHING_TO_HAND_OVER, LegWatch
 from hyperloom.scheduling.phases import FINAL_LEFT
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
@@ -45,12 +54,15 @@ from hyperloom.scheduling.stops import (
 from hyperloom.scheduling.tests.peer_fakes import VirtualClock
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import ProcessRecord
+from hyperloom.session.settings import Workload
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet
 from hyperloom.tests.test_skeleton import (
+    AGENTX,
     MAPPED,
     ONE_TEST_SECONDS,
     OPENING,
+    SCRIPTS,
     SETTINGS,
     START,
     TINY_GPU_HOURS,
@@ -188,10 +200,16 @@ async def test_a_leg_whose_time_is_over_in_final_cuts_final_and_the_next_leg_ent
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE again"
 
 
+@pytest.mark.parametrize(
+    ("workload", "with_tests"),
+    [(SETTINGS.workload, {SWEEP, REPRODUCTION}), (AGENTX, {ACCURACY, REPRODUCTION})],
+    ids=["inferencex", "agentx"],
+)
 async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_and_the_next_leg_carries_final_on(
-    tmp_path: Path,
+    tmp_path: Path, workload: Workload, with_tests: set[str]
 ) -> None:
     stage, hand_off = _stage(tmp_path), SHORT_LEG
+    stage.settings, stage.scripts = replace(stage.settings, workload=workload), SCRIPTS
 
     _, outcome = await _leg(stage, hand_off)
 
@@ -201,11 +219,14 @@ async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_a
     [left] = _final_rows(stage)
     assert left["reason"] == FINAL_LEFT and left["detail"]["chosen"] is None
     steps_left = left["detail"]["left"]
-    assert steps_left and all(set(names) == {SWEEP, REPRODUCTION} for names in steps_left.values()), "each takes a test"
+    root_left = steps_left.pop(ROOT_LABEL)
+    assert root_left == [COLD_START.name]
+    assert steps_left and all(set(names) == with_tests for names in steps_left.values()), "each takes a test"
     assert not _final_tests(stage)
     assert session_flow.standing(_flow(stage)) == (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
     [attempt] = (stage.layout.final / CHECKS_DIR).iterdir()
-    assert {path.stem for path in attempt.rglob("*.json")} == {REGRESSION}, "the step that took no test is kept"
+    kept = {path.stem for path in attempt.rglob("*.json")}
+    assert REGRESSION in kept and not kept & with_tests, "a step that took no test is kept"
 
     resumed, finished = await _leg(stage, None, taken_up=True)
 
@@ -626,6 +647,34 @@ async def test_a_leg_whose_time_is_over_before_prelude_recorded_the_baseline_han
     # What the exit code said and what a resume says agree: there is no baseline to go on from.
     with pytest.raises(ResumeRefused, match="recorded no baseline to resume from; start a new session"):
         await asyncio.to_thread(resumable_run, stage.layout.root)
+
+
+async def test_a_leg_over_in_the_root_s_accuracy_test_does_not_say_a_later_leg_archives_the_session(
+    tmp_path: Path,
+) -> None:
+    """The gate's baseline is on the blackboard by then, but no leg can take the session up from it."""
+    stage = _stage(tmp_path)
+    stage.settings = replace(stage.settings, workload=AGENTX)
+
+    class LongAccuracy(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: Any) -> Any:
+                if job.request.kind is TestKind.ACCURACY:
+                    await stage.time.sleep(100 * ONE_TEST_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    stage.toolbox_type = LongAccuracy
+
+    _, outcome = await _leg(stage, BUDGET.deadline - 5.0)
+
+    assert (await stage.handle(Role.OBSERVER).snapshot()).baseline is not None
+    assert (outcome.exit_code, outcome.error) == (1, NOTHING_TO_HAND_OVER)
+    assert NOT_ENDED not in {step["reason"] for step in _knowledge(stage).values()}
 
 
 async def test_a_session_that_was_to_stop_after_its_map_is_taken_up_by_the_next_leg_which_makes_the_map(

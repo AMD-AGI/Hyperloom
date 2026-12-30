@@ -78,11 +78,13 @@ from hyperloom.scheduling.tests.peer_fakes import (
     RecordedReservations,
     RecordingToolbox,
     measure_no_throughput,
+    measure_score,
     session_gate,
 )
 from hyperloom.tests.fakes import quick_polls  # noqa: F401
 from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig
 from hyperloom.toolbox.attempts import TestJob
+from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tools.base import JobStatus
 
 NOW = 1_000_000.0
@@ -418,10 +420,13 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
 
     result = await _run(_prelude(layout, peers), AGENTX)
 
-    [root_test], [profile] = _by_purpose(peers.toolbox, Purpose.BASELINE), _by_purpose(peers.toolbox, Purpose.PROFILE)
+    [root_test, accuracy_test] = _by_purpose(peers.toolbox, Purpose.BASELINE)
+    [profile] = _by_purpose(peers.toolbox, Purpose.PROFILE)
     baseline = await _blackboard(layout).baseline()
     assert (baseline.root_commit, baseline.request_ids) == (result.root_commit, (root_test,))
     assert result.longest_root_test == FakeToolboxConfig().attempt_seconds
+    request = peers.toolbox.requests[accuracy_test]
+    assert (request.kind, request.accuracy, request.parent_commit) == (TestKind.ACCURACY, True, result.root_commit)
     assert peers.toolbox.analysed == [profile]
     # Its point names no prompt and output length, which the analysis takes from the baseline: it waited for it.
     assert peers.toolbox.baseline_written == [True]
@@ -432,6 +437,61 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
     profile_record = await _blackboard(layout).session_profile()
     assert profile_record == result.profile
     assert (profile_record.isl, profile_record.osl, dict(profile_record.roofline_ceiling)) == (None, None, {})
+
+
+@pytest.mark.parametrize(
+    ("score", "said"),
+    [(0.899, "GSM8K accuracy 0.899 is below the floor 0.90"), (None, "gave no score: .* ended measurement_failed")],
+)
+async def test_an_agentx_root_that_does_not_pass_its_accuracy_test_fails_prelude_saying_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float | None, said: str
+) -> None:
+    layout, peers, _, prelude = _replaying(tmp_path, AgentXRule(AgentXObjective.P50_INTERACTIVITY))
+    if score is None:
+        peers.toolbox.script(lambda request: request.kind is TestKind.ACCURACY, [Fate.MEASUREMENT] * 4)
+    else:
+        measure_score(monkeypatch, score)
+
+    with pytest.raises(PreludeFailed, match=said):
+        await asyncio.wait_for(_run(prelude, AGENTX), 60)
+
+    assert not _established(layout), "nothing takes the session up from a root that did not pass"
+
+
+@pytest.mark.parametrize("slots", [1, 4])
+@pytest.mark.parametrize(
+    ("workload", "rule", "root_tests"),
+    [
+        (WORKLOAD, None, [TestKind.TEST] * BASELINE_TESTS),
+        (AGENTX, AgentXRule(AgentXObjective.P50_INTERACTIVITY), [TestKind.TEST, TestKind.ACCURACY]),
+    ],
+    ids=["inferencex", "agentx"],
+)
+async def test_the_root_tests_start_before_the_root_s_profile_on_one_test_slot_and_on_several(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workload: Workload,
+    rule: Rule | None,
+    root_tests: list[TestKind],
+    slots: int,
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout, rule=rule)
+    await peers.toolbox.set_policy(QueuePolicy(global_concurrency=slots))
+    in_order = [*root_tests, TestKind.PROFILE]
+    run, started = peers.toolbox.executor.run, []
+
+    async def noted(job: TestJob) -> TestResult:
+        started.append(job.request.kind)
+        while len(peers.toolbox.requests) < len(in_order):  # a test outlasts the submission of the others
+            await asyncio.sleep(0.01)
+        return await run(job)
+
+    monkeypatch.setattr(peers.toolbox.executor, "run", noted)
+
+    await asyncio.wait_for(_run(_prelude(layout, peers), workload), 60)
+
+    assert started == in_order
 
 
 def _main_flow_ceiling(workload: Workload) -> float:
@@ -1018,10 +1078,9 @@ async def test_an_agentx_champion_measured_before_its_root_test_ended_is_judged_
 
     assert peers.replays == [("agentx:champion", False)]
     assert events == [("measured", False), ("judged", True)]
-    assert len(_by_purpose(peers.toolbox, Purpose.BASELINE)) == 1
 
 
-async def test_a_failing_agentx_replay_takes_back_the_root_test_running_beside_it(
+async def test_a_failing_agentx_replay_takes_back_the_root_tests_running_beside_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     failure = RuntimeError("the integration branch cannot be written")
@@ -1031,8 +1090,9 @@ async def test_a_failing_agentx_replay_takes_back_the_root_test_running_beside_i
     with pytest.raises(RuntimeError, match="cannot be written"):
         await asyncio.wait_for(_run(prelude, AGENTX), 60)
 
-    [root_test] = _by_purpose(peers.toolbox, Purpose.BASELINE)
-    assert root_test in peers.toolbox.withdrawn and root_test not in peers.toolbox.results
+    root_tests = set(_by_purpose(peers.toolbox, Purpose.BASELINE))
+    assert len(root_tests) == 2 and root_tests <= set(peers.toolbox.withdrawn)
+    assert not root_tests & set(peers.toolbox.results)
     assert not _established(layout)
 
 

@@ -54,14 +54,12 @@ from hyperloom.rulegate.service import GateService
 from hyperloom.scheduling.final import (
     BELOW_REPRODUCTION_TOLERANCE,
     CandidateCheck,
-    FinalCandidate,
-    FinalCandidates,
     PRIMARY_POINT_ONLY,
     FinalSelector,
-    choose_candidates,
     pick_final,
     sweep_curve,
 )
+from hyperloom.scheduling.final_candidates import FinalCandidate, FinalCandidates, choose_candidates
 from hyperloom.scheduling.final_nodes import Anchor
 from hyperloom.scheduling.final_root import COLD_START, RootBeside, RootStart
 from hyperloom.scheduling.final_steps import REGRESSION, REPRODUCTION, FinalRecords, FinalUnfinished, FinalWindow
@@ -71,6 +69,7 @@ from hyperloom.session.layout import FINAL_DIR, SessionLayout
 from hyperloom.session.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom.scheduling.tests.peer_fakes import (
+    ACCURACY_FLOOR,
     BASE_IMAGE_DIGEST,
     BASELINE_VALUE,
     MAIN_POINT,
@@ -80,6 +79,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
     RecordingToolbox,
     VirtualClock,
     judged,
+    measure_score,
     recipe_effect,
     session_gate,
     tagged,
@@ -90,6 +90,9 @@ from hyperloom.toolbox.tests.fake_model import Fate
 METRIC = "output_throughput"
 CONC = 64
 WORKLOAD = Workload("org/model", "vllm", 8, CONC, "fp8", "mi355x", InferenceXShape(1024, 1024))
+AGENTX = replace(WORKLOAD, inferencex=None)
+#: What FINAL asks for an AgentX candidate, its confirming retests aside.
+ONE_OF_EACH = [TestKind.ACCURACY, TestKind.TEST]
 START = 100.0
 #: Far longer than FINAL's reserve of any budget the tests set.
 VALIDATION_SECONDS = 24 * 3600.0
@@ -248,7 +251,8 @@ class AgentXRefusingGate(GateService):
     the accuracy gate passes every test."""
 
     def __init__(self, blackboard: LocalBlackboard, toolbox: RecordingToolbox, refused_by: tuple[str, ...]) -> None:
-        super().__init__(blackboard, toolbox, AgentXRule(AgentXObjective.P50_INTERACTIVITY), toolbox)
+        rule = AgentXRule(AgentXObjective.P50_INTERACTIVITY)
+        super().__init__(blackboard, toolbox, rule, toolbox, accuracy_floor=ACCURACY_FLOOR)
         self.refused_by = refused_by
 
     async def compare(self, request_id: str) -> Judgement:
@@ -264,7 +268,8 @@ class AgentXRefusingGate(GateService):
 
 class InteractivityGate(GateService):
     """The rule gate's session service, whose judgement records the throughput the fake toolbox measured under the
-    AgentX metric as well, as the AgentX rule records the metric it grades; the comparison is otherwise the real one."""
+    AgentX metric as well, as the AgentX rule records the metric it grades; the comparison is otherwise the real one.
+    The fake toolbox measures no AgentX error rate, so every replay clears that gate."""
 
     async def compare(self, request_id: str) -> Judgement:
         judgement = await super().compare(request_id)
@@ -275,6 +280,9 @@ class InteractivityGate(GateService):
 
     def _graded(self, recorded: Mapping[str, float]) -> dict[str, float]:
         return {**recorded, GRADED_INTVTY_P50: recorded[METRIC]}
+
+    async def accuracy_passes(self, request_id: str) -> bool:
+        return True
 
 
 class Bench:
@@ -305,10 +313,23 @@ class Bench:
         self.gate = session_gate(self.handle(Role.GATE), self.toolbox)
         baseline = integration_test_request(TestKind.TEST, Purpose.BASELINE, root)
         await self.gate.establish_baseline(root, [await self.tests.submit(baseline) for _ in range(BASELINE_TESTS)])
+        self.prelude_accuracy = await self.tests.result(
+            integration_test_request(TestKind.ACCURACY, Purpose.BASELINE, root)
+        )
         self.settler = RuleGate(self.handle(Role.GATE), self.repo, NoForks(), self.toolbox)
         self.scheduler = scheduler
         for branch, tag, value in (("b01", "i1", 1040.0), ("b02", "c7", 1060.0)):
             self.commits[tag] = await self.commit_on(branch, tag, value)
+        return self
+
+    async def build_agentx(self) -> Bench:
+        """:meth:`build` at :data:`CURVES`, judged on the AgentX metric."""
+
+        await self.build(CURVES)
+        gate = self.handle(Role.GATE)
+        self.gate = InteractivityGate(
+            gate, self.toolbox, InferenceXRule(gate, CONC), self.toolbox, accuracy_floor=ACCURACY_FLOOR
+        )
         return self
 
     async def commit_on(self, branch: str, tag: str, value: float) -> str:
@@ -366,6 +387,9 @@ class Bench:
             return final and kind in (None, request.kind)
 
         self.toolbox.script(matches, [fate] * 4)
+
+    def final_kinds(self) -> list[TestKind]:
+        return sorted(test.kind for test in self.final_tests().values())
 
     def final_tests(self) -> dict[str, TestRequest]:
         """FINAL's tests of the commits the session made; :meth:`root_starts` has those of the root."""
@@ -432,15 +456,98 @@ async def test_an_agentx_candidate_is_reproduced_at_the_primary_operating_point_
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     gate = bench.handle(Role.GATE)
-    bench.gate = InteractivityGate(gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox)
+    bench.gate = InteractivityGate(
+        gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox, accuracy_floor=ACCURACY_FLOOR
+    )
 
-    choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates())
+    choice = await bench.selector(AGENTX).select(bench.candidates())
 
-    assert sorted(test.kind for test in bench.final_tests().values()) == [TestKind.TEST, TestKind.TEST]
+    assert TestKind.SWEEP not in {test.kind for test in bench.final_tests().values()}
     assert (choice.chosen, choice.metric) == (bench.candidates().best_branch, GRADED_INTVTY_P50)
     assert choice.reason == (
         f"the higher {GRADED_INTVTY_P50} at conc {CONC} (best_branch 1060.00, integration 1040.00); {PRIMARY_POINT_ONLY}"
     )
+
+
+@pytest.mark.parametrize(("score", "passes"), [(0.90, True), (0.899, False)])
+async def test_an_agentx_candidate_is_held_to_the_floor_by_an_accuracy_test_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float, passes: bool
+) -> None:
+    bench = await Bench(tmp_path).build_agentx()
+    measure_score(monkeypatch, score)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(both=False))
+
+    assert bench.final_kinds() == ONE_OF_EACH
+    [check] = choice.checks
+    assert (check.accuracy_passed, check.accuracy_score, check.error_rate_passed) == (passes, score, True)
+    assert check.reproduced and check.eligible is passes and (choice.chosen is not None) is passes
+    assert passes or "GSM8K accuracy 0.899 is below the floor 0.90" in choice.reason
+
+
+@pytest.mark.parametrize(("score", "passes"), [(0.93, True), (0.92, False)])
+async def test_an_agentx_candidate_over_the_floor_may_not_fall_more_than_the_allowed_drop_under_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float, passes: bool
+) -> None:
+    measure_score(monkeypatch, 0.975)
+    bench = await Bench(tmp_path).build_agentx()
+    measure_score(monkeypatch, score)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(both=False))
+
+    assert (choice.chosen is not None) is passes and choice.root_accuracy == 0.975
+    assert passes or "GSM8K accuracy 0.920 is more than 0.05 below the root's 0.975" in choice.reason
+
+
+async def test_an_agentx_candidate_whose_accuracy_test_gave_no_score_is_not_chosen_and_the_other_is(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build_agentx()
+    bench.fail("c7", Fate.CANDIDATE, TestKind.ACCURACY)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates())
+
+    refused = choice.checks[1]
+    assert (refused.accuracy_passed, refused.accuracy_score, refused.error) == (False, None, "")
+    assert refused.reproduced and refused.error_rate_passed
+    assert "the accuracy test gave no score" in refused.refusal and "ended candidate_failed" in refused.refusal
+    assert choice.chosen == bench.candidates().integration
+
+
+async def test_an_agentx_candidate_that_was_not_reproduced_does_not_say_its_accuracy_failed(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build_agentx()
+    bench.fail("i1", Fate.MEASUREMENT, TestKind.TEST)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(both=False))
+
+    [check] = choice.checks
+    assert choice.chosen is None and not check.eligible
+    assert (check.accuracy_passed, check.accuracy_score) == (None, None) and "measurement_failed" in check.error
+
+
+async def test_the_agentx_root_is_not_tested_again_and_shows_the_score_prelude_measured(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build_agentx()
+    root = FinalCandidate("integration", INTEGRATION_BRANCH, bench.root, BASELINE_VALUE, root=True)
+
+    choice = await bench.selector(AGENTX).select(FinalCandidates(root, None, BASELINE_VALUE, STATE, bench.root))
+
+    assert [test.kind for test in bench.root_starts().values()] == [TestKind.TEST]
+    [check], [measured] = choice.checks, bench.prelude_accuracy.accuracy
+    assert choice.chosen == root and check.accuracy_passed
+    assert check.accuracy_score == choice.root_accuracy == measured.score
+
+
+async def test_an_agentx_root_that_fails_too_many_requests_is_no_value_to_take_a_gain_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = await Bench(tmp_path).build_agentx()
+    root = FinalCandidate("integration", INTEGRATION_BRANCH, bench.root, BASELINE_VALUE, root=True)
+    monkeypatch.setattr(InteractivityGate, "accuracy_passes", RefusingAccuracyGate.accuracy_passes)
+
+    choice = await bench.selector(AGENTX).select(FinalCandidates(root, None, BASELINE_VALUE, STATE, bench.root))
+
+    assert choice.root is not None and choice.root.reference is None
+    assert choice.root.error == "too many requests failed"
 
 
 async def test_an_unmeasured_test_or_a_failed_accuracy_disqualifies_a_failed_sweep_does_not(tmp_path: Path) -> None:
@@ -743,7 +850,7 @@ def _cold_starts(bench: Bench, *starts: dict[str, float]) -> ColdStartRule:
     """The bench's gate on the AgentX rule, whose cold starts read ``starts``."""
 
     rule = ColdStartRule(AgentXObjective.P50_INTERACTIVITY, root=bench.root, starts=starts)
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    bench.gate = session_gate(bench.handle(Role.GATE), bench.toolbox, rule)
     return rule
 
 
@@ -788,8 +895,8 @@ async def test_a_guard_one_of_two_cold_starts_broke_is_settled_by_a_third(
 
     [check] = choice.checks
     if len(starts) == 3 and starts[-1] == INACCURATE:
-        assert check.reproduced and not check.accuracy_passed
-        assert "accuracy failed" in choice.reason
+        assert check.reproduced and check.accuracy_passed and not check.error_rate_passed
+        assert "too many requests failed" in choice.reason
     else:
         assert check.reproduced is reproduced
     assert check.refused_by == refused_by
@@ -846,7 +953,7 @@ async def test_a_leg_too_short_for_the_third_cold_start_leaves_that_test_alone_t
     choice = await bench.selector(agentx).select(candidates, last)
 
     assert choice.chosen == candidates.integration and last.progressed
-    assert len(rule.seen) == 3 and len(bench.final_tests()) == 1, "neither test that had ended ran again"
+    assert len(rule.seen) == 3 and bench.final_kinds() == ONE_OF_EACH, "no test that had ended ran again"
 
 
 async def test_two_candidates_that_both_need_a_third_cold_start_end_in_legs_of_one_length(tmp_path: Path) -> None:
@@ -866,7 +973,7 @@ async def test_two_candidates_that_both_need_a_third_cold_start_end_in_legs_of_o
             return {**AGENTX_RECORD, GRADED_INTVTY_P50: 103.0, **(P90_LOW if first else P90_HELD)}
 
     rule = LowFirst(AgentXObjective.P50_INTERACTIVITY, root=bench.root)
-    bench.gate = GateService(bench.handle(Role.GATE), bench.toolbox, rule, bench.toolbox)
+    bench.gate = session_gate(bench.handle(Role.GATE), bench.toolbox, rule)
     selector = bench.selector(replace(WORKLOAD, inferencex=None))
     seconds = 100.0
 
@@ -931,7 +1038,7 @@ async def test_a_final_carried_on_asks_again_for_a_third_cold_start_that_did_not
     selector, candidates = bench.selector(replace(WORKLOAD, inferencex=None)), bench.candidates(both=False)
     bench.regression.pooled = 9
     bench.keep_root()
-    window = FinalWindow(START + 100.0, lambda: START, 100.0)
+    window = FinalWindow(START + 200.0, lambda: START, 100.0)
     with pytest.raises(FinalUnfinished) as unfinished:
         await selector.select(candidates, window)
     assert unfinished.value.left == {"integration": (REGRESSION,)} and lost and len(rule.seen) == 2
@@ -940,7 +1047,7 @@ async def test_a_final_carried_on_asks_again_for_a_third_cold_start_that_did_not
     choice = await selector.select(candidates)
 
     assert choice.chosen == candidates.integration
-    assert len(rule.seen) == 3 and lost[0] not in rule.seen and len(bench.final_tests()) == 1
+    assert len(rule.seen) == 3 and lost[0] not in rule.seen and bench.final_kinds() == ONE_OF_EACH
 
 
 async def test_a_third_cold_start_can_resolve_a_cache_difference(tmp_path: Path, monkeypatch) -> None:
@@ -999,7 +1106,7 @@ async def test_a_final_cut_in_its_third_cold_start_withdraws_it_and_the_next_run
     bench.toolbox.executor.gate.set()
     choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates(both=False))
 
-    assert choice.chosen is not None and len(bench.final_tests()) == 1, "the first two are read back"
+    assert choice.chosen is not None and bench.final_kinds() == ONE_OF_EACH, "the first two are read back"
     assert len(rule.seen) == 3 and third_id not in rule.seen
 
 

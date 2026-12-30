@@ -11,7 +11,8 @@ last one. The user may not set what the guard or the runner owns, nor, under a g
 ready timeout and crash-dump switch are the exception: recipes raise the timeout for a slow start, and a round's user
 layer re-states its base's environment, so the guard's value replaces whatever a layer below set. A flag the server
 config pins must end the composition at its pinned values, and no layer may set a flag it pins unset; a launch that
-does either is refused, naming the layer that changed, removed or set the flag.
+does either is refused, naming the layer that changed, removed or set the flag. The simulation a server config asking
+for real acceptance takes out goes last, whichever layer set it.
 
 The server runs as the framework's server module under ``server.framework_python``, the interpreter the version probe
 and the parser check run, never the base's entrypoint through ``PATH``; a native server (llama.cpp's) runs as its
@@ -25,7 +26,7 @@ from __future__ import annotations
 import math
 import shlex
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from hyperloom_common.visible_devices import pin_cards
 from inference_suite.argv import (
@@ -64,7 +65,12 @@ from inference_suite.frameworks import (
     ServerFlags,
     framework_facts,
 )
-from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_settings, is_golden_owned_flag
+from inference_suite.golden import (
+    GOLDEN_OWNED_ENV_PREFIXES,
+    golden_owned_settings,
+    is_golden_owned_flag,
+    real_acceptance,
+)
 
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
@@ -215,6 +221,13 @@ class _Composer:
         self.unset_env(delta.env_unset, source)
         self.set_env(delta.env_set, source)
 
+    def take_out_simulation(self) -> None:
+        """Leave the draft and drop what forces its acceptance (:func:`~inference_suite.golden.real_acceptance`)."""
+        real = [(arg, real_acceptance(arg.tokens(), {})[0]) for arg in self.args]
+        self.args = [replace(arg, values=tokens[1:]) for arg, tokens in real if tokens]
+        _, kept = real_acceptance((), dict.fromkeys(self.env, ""))
+        self.env = {name: self.env[name] for name in kept}
+
 
 def _named(arg: LaunchArg, name: str) -> bool:
     return canonical_flag_name(arg.flag) == name
@@ -356,6 +369,8 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     refusal = _pin_refusal(server, composer, spec.options())
     if refusal is not None:
         return refusal
+    if server.real_acceptance:
+        composer.take_out_simulation()
 
     return Launch(
         base=base,
@@ -375,6 +390,7 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
         eval=facts.eval,
         tools=ToolPins(config.paths.tool_manifest_sha256, facts.tool_pins),
         source_files=server.source_files,
+        real_acceptance=server.real_acceptance,
     )
 
 
