@@ -268,3 +268,14 @@ async def test_an_attempt_that_ran_out_of_its_time_is_this_result(tmp_path: Path
         finished_at=result.finished_at,
     )
     assert result.started_at is not None and result.finished_at is not None
+
+
+def test_a_session_that_has_its_record_keeps_it_without_reading_the_frozen_base_again(tmp_path: Path) -> None:
+    freeze_base(tmp_path, base_launch())
+    here = MeasuredOn(tmp_path, "node-a", IMAGE, 8)
+    assert here.record() is True
+    kept = _record(tmp_path)
+    (tmp_path / "base_launch.json").write_text("{}", encoding="utf-8")
+
+    assert MeasuredOn(tmp_path, "node-b", IMAGE, 4).record() is False
+    assert _record(tmp_path) == kept

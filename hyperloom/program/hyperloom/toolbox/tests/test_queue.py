@@ -556,3 +556,27 @@ def test_a_running_test_cannot_be_pushed() -> None:
 def test_the_branch_deadline_defaults_to_none() -> None:
     assert QueuePolicy().branch_deadline == {}
     assert QueuePolicy(branch_deadline={"b1": 1.0}).branch_deadline["b1"] == 1.0
+
+
+def test_a_queued_test_exempt_from_k_is_one_the_free_slots_are_kept_for() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=4)
+    queue.push(_item("running"))
+    assert queue.take() is not None
+    queue.push(_item("held-by-k"))
+    assert queue.state().free_test_slots == 3, "the branch is at its K: its queued test starts in no slot"
+
+    queue.push(_item("confirm", purpose=Purpose.CONFIRM, retest_of="running"))
+
+    assert queue.state().free_test_slots == 2, "the confirm-retest starts whatever the branch's K"
+
+
+def test_a_profile_queued_behind_a_running_profile_is_not_the_test_the_queue_is_held_for() -> None:
+    queue = _queue(per_branch_k=4, global_concurrency=4)
+    queue.push(_profile("first"))
+    assert queue.take() is not None
+    queue.push(_profile("second", "b2"))
+
+    assert queue.waits_alone() is None, (
+        "nothing starts beside the running profile, so nothing is held back for this one"
+    )
+    assert queue.take() is None and queue.state().idle_test_slots == 0

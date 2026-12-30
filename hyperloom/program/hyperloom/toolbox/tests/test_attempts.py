@@ -52,6 +52,7 @@ from hyperloom.toolbox.attempts import (
     INFRA_BACKOFF_SECONDS,
     AttemptRunner,
     InfraBackoff,
+    MeasurementRefused,
     TestJob,
 )
 
@@ -698,3 +699,62 @@ async def test_a_profile_whose_candidate_crashed_is_still_a_candidate_failure() 
 
     assert len(executor.jobs) == 1
     assert result.validity is Validity.CANDIDATE_FAILED and result.failure_class is FailureClass.CANDIDATE
+
+
+class _OneNodeExecutor(_ScriptedExecutor):
+    """Runs every attempt on ``n1``, whatever it is asked to avoid: each ends as the next of ``ends`` says (a failure
+    class with its reason, or an error to raise), and the attempts after them succeed."""
+
+    def __init__(self, *ends: tuple[FailureClass, str] | Exception) -> None:
+        super().__init__(PORT_REASON)
+        self.ends = ends
+
+    async def run(self, job: TestJob) -> TestResult:
+        self.jobs.append(job)
+        self.started.append(self.clock())
+        sandbox = SandboxFacts(sandbox_id=f"s{job.attempt}", node_name="n1")
+        if job.attempt > len(self.ends):
+            return TestResult(request_id="r1", validity=Validity.SUCCEEDED, sandbox=sandbox)
+        end = self.ends[job.attempt - 1]
+        if isinstance(end, Exception):
+            raise end
+        failure, reason = end
+        validity = Validity.MEASUREMENT_FAILED if failure is FailureClass.INFRA else Validity.CANDIDATE_FAILED
+        return TestResult(
+            request_id="r1", validity=validity, failure_class=failure, failure_reason=reason, sandbox=sandbox
+        )
+
+
+async def _on_one_node(*ends: tuple[FailureClass, str] | Exception) -> tuple[TestResult, _OneNodeExecutor]:
+    executor = _OneNodeExecutor(*ends)
+    runner = AttemptRunner(executor, max_infra_retries=3, backoff=_backoff(executor.clock))
+    return await runner.run(_job()), executor
+
+
+async def test_busy_cards_on_a_node_that_failed_otherwise_just_before_are_one_refusal_and_do_not_avoid_it() -> None:
+    """Two attempts in a row failed on n1, but only the second for cards a process outside the test held: the holder
+    was seen once, so the attempt after it may run there again."""
+    result, executor = await _on_one_node((FailureClass.INFRA, PORT_REASON), (FailureClass.INFRA, FOREIGN_REASON))
+    assert result.validity is Validity.SUCCEEDED
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), ()]
+    assert executor.clock.waits == [60.0]
+
+
+async def test_only_an_infrastructure_failure_counts_as_one_that_is_not_the_node_s() -> None:
+    """An unclear failure whose reason happens to start like busy cards is rerun at once and is no waited retry: the
+    infrastructure failure of its rerun waits as the request's first."""
+    result, executor = await _on_one_node((FailureClass.UNCLEAR, FOREIGN_REASON), (FailureClass.INFRA, FOREIGN_REASON))
+    assert result.validity is Validity.SUCCEEDED
+    assert executor.clock.waits == [60.0]
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), ("n1",)], "the unclear node stays avoided"
+
+
+async def test_a_measurement_refused_after_an_attempt_ends_the_request_as_that_attempt_unmeasured() -> None:
+    """The refused attempt left no result of its own: the request's result is the attempt before it, ending as a
+    measurement failure that names the refusal, and the attempts list holds that one attempt."""
+    result, executor = await _on_one_node((FailureClass.INFRA, PORT_REASON), MeasurementRefused("spec_rejected"))
+    assert len(executor.jobs) == 2
+    assert (result.validity, result.failure_class) == (Validity.MEASUREMENT_FAILED, FailureClass.INFRA)
+    assert result.failure_reason == "measurement refused: spec_rejected"
+    assert result.sandbox is not None and result.sandbox.sandbox_id == "s1"
+    assert [(attempt.node, attempt.failure_reason) for attempt in result.attempts] == [("n1", PORT_REASON)]

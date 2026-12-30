@@ -19,8 +19,8 @@ from hyperloom.blackboard.tests.factories import FakeClock
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.interfaces import ConflictingWrite
 from hyperloom.contracts.blackboard.records import Withdrawal
-from hyperloom.contracts.measurement import Purpose
-from hyperloom.contracts.recipe import KernelKind
+from hyperloom.contracts.measurement import Purpose, TestKind
+from hyperloom.contracts.recipe import KernelKind, RecipeDelta
 from hyperloom.contracts.toolbox import (
     LeaseCharge,
     MeasurementCapacity,
@@ -290,3 +290,26 @@ async def test_housekeeping_that_cannot_read_the_host_after_a_test_leaves_its_re
     assert (await toolbox.outcome(request_id)).validity.value == "succeeded"
     assert f"housekeeping after test {request_id} ended failed; its result stands" in caplog.text
     assert (await toolbox.queue_state()).running == 0
+
+
+async def test_a_profile_whose_submit_was_aborted_covers_nothing_and_the_next_one_of_its_recipe_is_accepted(
+    tmp_path: Path,
+) -> None:
+    sinks: list[_Sink] = []
+
+    def wrap(blackboard: LocalBlackboard) -> _Sink:
+        sinks.append(_Sink(blackboard, request=ConnectionError("blackboard unavailable")))
+        return sinks[0]
+
+    rig = build(tmp_path, wrap_sink=wrap)
+    profile = req(purpose=Purpose.PROFILE, kind=TestKind.PROFILE, change=RecipeDelta())
+    with pytest.raises(ConnectionError):
+        await rig.toolbox.submit_test(profile)
+    sinks[0].failing.clear()
+
+    accepted = await rig.toolbox.submit_test(profile)
+    with pytest.raises(RequestRejected) as repeated:
+        await rig.toolbox.submit_test(profile)
+
+    assert (repeated.value.code, repeated.value.existing_request_id) == (RejectionCode.PROFILE_EXISTS, accepted)
+    await rig.toolbox.drain()
