@@ -16,6 +16,8 @@
 #                      template, less about three standard errors of the subset (on 400 questions one is ~1.1 points).
 #                      Unset, a sanity floor of 0.30 applies: it fails a broken model, nothing finer.
 #   GSM8K_MAX_TOKENS   the answer's token budget (default 2048): a thinking model reasons before it answers.
+#   LM_EVAL_PYTHON     the interpreter that has lm_eval, run apart from this environment's PYTHONPATH (default:
+#                      python3)
 # Always exits 0; the verdict is the JSON it writes.
 set -uo pipefail
 
@@ -25,6 +27,7 @@ set -uo pipefail
 LIMIT=${GSM8K_LIMIT:-400}
 MAX_TOKENS=${GSM8K_MAX_TOKENS:-2048}
 if [ -n "${GSM8K_MIN:-}" ]; then MIN=$GSM8K_MIN; FLOOR=model; else MIN=0.30; FLOOR=sanity; fi
+if [ -n "${LM_EVAL_PYTHON:-}" ]; then LM_EVAL=("$LM_EVAL_PYTHON" -I); else LM_EVAL=(python3); fi
 OUT_DIR=$(dirname "$CORRECTNESS_OUTPUT")/gsm8k
 mkdir -p "$OUT_DIR"
 [ "$FLOOR" = sanity ] && echo "[correctness] WARNING: GSM8K_MIN is not set: using the sanity floor 0.30, not the model's"
@@ -52,12 +55,12 @@ echo "[correctness] smoke: $(python3 -c 'import json,sys; m=json.load(open(sys.a
 # lm_eval's own gsm8k task names its dataset "gsm8k", an id huggingface_hub 1.x no longer resolves
 # (HfUriError): the task runs from a copy of it that names the same set openai/gsm8k.
 TASKS=gsm8k
-TASK=$(python3 -c 'import os, lm_eval; print(os.path.join(os.path.dirname(lm_eval.__file__), "tasks", "gsm8k", "gsm8k.yaml"))' 2>/dev/null)
+TASK=$("${LM_EVAL[@]}" -c 'import os, lm_eval; print(os.path.join(os.path.dirname(lm_eval.__file__), "tasks", "gsm8k", "gsm8k.yaml"))' 2>/dev/null)
 if [ -f "$TASK" ]; then
     sed 's|^dataset_path: gsm8k$|dataset_path: openai/gsm8k|' "$TASK" > "$OUT_DIR/gsm8k.yaml" && TASKS=$OUT_DIR/gsm8k.yaml
 fi
 echo "[correctness] GSM8K 5-shot through the chat template, first $LIMIT questions, pass at >= $MIN"
-HF_HUB_OFFLINE=0 lm_eval --model local-chat-completions \
+HF_HUB_OFFLINE=0 "${LM_EVAL[@]}" -m lm_eval --model local-chat-completions \
     --model_args "model=$WIRE,base_url=http://127.0.0.1:$PORT/v1/chat/completions,num_concurrent=32,max_retries=3" \
     --tasks "$TASKS" --num_fewshot 5 --apply_chat_template --fewshot_as_multiturn --limit "$LIMIT" \
     --batch_size 1 --gen_kwargs "temperature=0,max_gen_toks=$MAX_TOKENS" --seed 1234 \

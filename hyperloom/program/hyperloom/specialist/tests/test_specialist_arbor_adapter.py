@@ -115,6 +115,7 @@ from hyperloom.tests.arbor_rig import (
     _arbor_repo,
     engine_config_errors,
     engine_python,
+    eval_settings,
     install_arbor,
     real_engine,
 )
@@ -123,6 +124,7 @@ from hyperloom_common.checkout import checkout_of
 from inference_suite.contracts import AgentxResult, PromptDataset, Redacted, RunStatus
 from inference_suite.contracts.launch import unlaunchable_flags
 from inference_suite.contracts.report import AGENTX_COUNT_KEYS, AGENTX_LATENCY_KEYS, AGENTX_THROUGHPUT_KEYS
+from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
 
 
 @pytest.fixture(autouse=True)
@@ -165,7 +167,7 @@ def test_arbor_s_config_follows_from_the_spec_on_the_serving_pack_in_component_m
     assert config["model_name"] == "Qwen/Qwen3-14B-FP8"
     assert config["server_flags"] == "--max-num-seqs 128 --tensor-parallel-size 2"
     assert config["server_env"] == {
-        arbor_adapter.ACCURACY_FLOOR_ENV: "0.5",
+        **eval_settings(),
         "VLLM_ROCM_USE_AITER": "1",
         TABLE_ENV: os.pathsep.join(START_TABLE_PARTS),
     }
@@ -380,7 +382,7 @@ def test_an_agentx_arbor_on_the_session_s_base_measures_with_the_gate_s_round_an
     component = config["component"]
     assert component["bench_command"] == bench_command(client)
     assert component["phase_minutes"] == {"bench": 80}
-    assert config["server_env"] == {arbor_adapter.ACCURACY_FLOOR_ENV: "0.5", **read_launch(record).server_env}
+    assert config["server_env"] == {**eval_settings(), **read_launch(record).server_env}
     assert engine_config_errors(config) == [] and _arbor_start_check(config) == []
 
 
@@ -762,6 +764,18 @@ def test_an_arbor_without_the_structured_objective_is_refused_naming_the_release
         assert run().config[OBJECTIVE_KEY]["metric"] == metric
 
 
+def test_a_pack_s_check_is_given_the_staged_lm_eval_as_an_evaluation_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "tools"))
+
+    config = arbor_config(_spec(tmp_path), tmp_path / "checkout", BRANCH_RUN)
+
+    staged = tmp_path / "tools" / "inferencex" / INFERENCEX_CLIENT_COMMIT / "lm-eval-python" / "bin" / "python3"
+    assert config["server_env"]["LM_EVAL_PYTHON"] == str(staged)
+    assert "LM_EVAL_PYTHON" in ADAPTER.eval_envs
+
+
 def test_arbor_runs_the_validator_scripts_its_pack_names(tmp_path: Path) -> None:
     """Arbor's agentx pack names validator/bench_agentx.sh; a config with validator/bench.sh is refused as no file."""
     own = {
@@ -840,7 +854,7 @@ def test_a_launch_file_is_served_with_the_recipe_s_launch_added_to_it(tmp_path: 
 
     flags = f"{RESOLVED['server_flags']} --max-running-requests 64 --tp-size 1"
     envs = {
-        arbor_adapter.ACCURACY_FLOOR_ENV: "0.5",
+        **eval_settings(),
         "SGLANG_SIMULATE_ACC_LEN": "3",
         "VLLM_ROCM_USE_AITER": "1",
         TABLE_ENV: os.pathsep.join(START_TABLE_PARTS),
@@ -1070,7 +1084,7 @@ def test_an_agentx_arbor_given_no_launch_is_served_the_session_s_frozen_base_and
 
     base = server_base(agentx_session.launch)
     assert _shell_argv(config["server_flags"]) == list(server_argv(agentx_session.launch))
-    assert config["server_env"] == {arbor_adapter.ACCURACY_FLOOR_ENV: "0.5", **base.env}
+    assert config["server_env"] == {**eval_settings(), **base.env}
     assert config["component"]["base_launch"] == {
         "path": str(agentx_session.path),
         "digest": agentx_session.launch.digest(),

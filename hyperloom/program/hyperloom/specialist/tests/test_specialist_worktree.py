@@ -23,7 +23,9 @@ from hyperloom.measure.compile import (
     apply_patch_stack,
 )
 from hyperloom.contracts.sources import NativeTree, SourceRoot
+from hyperloom.specialist import upstream as upstream_module
 from hyperloom.specialist import worktree as worktree_module
+from hyperloom.specialist import worktree_git as worktree_git_module
 from hyperloom.specialist.worktree import SourceBase, Upstream, installed_upstream, source_unkept
 from hyperloom.tests.agent_rig import ROOT
 from hyperloom_common.tests.fs_modes import setgid_dir, umasked
@@ -413,21 +415,25 @@ def test_a_framework_the_host_does_not_have_installed_has_no_source_change_kept(
 NIGHTLY = "dd4e40142a3280ef404493e5117bde0c60c6e389"
 
 
-@pytest.fixture
-def wheel(tmp_path, monkeypatch):
-    """vLLM installed from a nightly wheel: no checkout, its version naming only an abbreviated commit."""
+def _wheel(tmp_path, version):
+    """vLLM ``version`` installed from a wheel that declares its repository: no checkout."""
     site = tmp_path / "site-packages"
     (site / "vllm").mkdir(parents=True)
     (site / "vllm" / "__init__.py").write_bytes(b"")
-    version = "0.33.0rc1.dev711+gdd4e40142"
     info = site / f"vllm-{version}.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(
         f"Metadata-Version: 2.4\nName: vllm\nVersion: {version}\nProject-URL: Homepage, {VLLM}\n"
         "Project-URL: Slack, https://slack.vllm.ai/\n"
     )
-    monkeypatch.setattr(worktree_module, "_RESOLVED", {})
     return PackageBase("vllm", site / "vllm", "vllm", version)
+
+
+@pytest.fixture
+def wheel(tmp_path, monkeypatch):
+    """vLLM installed from a nightly wheel: no checkout, its version naming only an abbreviated commit."""
+    monkeypatch.setattr(upstream_module, "_RESOLVED", {})
+    return _wheel(tmp_path, "0.33.0rc1.dev711+gdd4e40142")
 
 
 def _image(monkeypatch, ref):
@@ -442,7 +448,7 @@ def _fetched(monkeypatch, line):
         asked.append(url)
         return line
 
-    monkeypatch.setattr(worktree_module, "_patch_head", head)
+    monkeypatch.setattr(upstream_module, "_patch_head", head)
     return asked
 
 
@@ -499,10 +505,10 @@ def test_a_wheel_s_upstream_github_failed_to_resolve_once_is_looked_up_again(mon
     def flaky(url, timeout):
         asked.append(url)
         if len(asked) == 1:
-            raise worktree_module.urllib.error.URLError("temporary failure in name resolution")
+            raise upstream_module.urllib.error.URLError("temporary failure in name resolution")
         return _Reply(f"From {NIGHTLY} Mon Sep 17 00:00:00 2001\n".encode())
 
-    monkeypatch.setattr(worktree_module.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(upstream_module.urllib.request, "urlopen", flaky)
 
     assert installed_upstream(wheel) is None
     assert installed_upstream(wheel) == installed_upstream(wheel) == Upstream(VLLM, NIGHTLY)
@@ -511,7 +517,7 @@ def test_a_wheel_s_upstream_github_failed_to_resolve_once_is_looked_up_again(mon
 
 def test_a_wheel_whose_patch_connection_drops_while_its_body_is_read_names_no_upstream(monkeypatch, wheel):
     monkeypatch.delenv("HYPERLOOM_ACTIVE_IMAGE_REF", raising=False)
-    monkeypatch.setattr(worktree_module.urllib.request, "urlopen", lambda url, timeout: _Reply())
+    monkeypatch.setattr(upstream_module.urllib.request, "urlopen", lambda url, timeout: _Reply())
 
     assert installed_upstream(wheel) is None
 
@@ -520,13 +526,295 @@ def test_a_wheel_neither_the_image_nor_its_repository_resolves_names_no_upstream
     monkeypatch.delenv("HYPERLOOM_ACTIVE_IMAGE_REF", raising=False)
 
     def unreachable(url, timeout):
-        raise worktree_module.urllib.error.URLError("no route to host")
+        raise upstream_module.urllib.error.URLError("no route to host")
 
-    monkeypatch.setattr(worktree_module.urllib.request, "urlopen", unreachable)
+    monkeypatch.setattr(upstream_module.urllib.request, "urlopen", unreachable)
     monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: wheel)
 
     assert installed_upstream(wheel) is None
     assert "names no upstream commit a checkout holds" in source_unkept("vllm", replace(ROOT, components=()))
+
+
+RELEASE = "0.35.0+rocm101"
+
+
+def tagged_upstream(root, files, tag, links=()):
+    """An upstream repository at ``root`` holding ``files`` and the symbolic ``links``, whose annotated tag ``tag``
+    names the commit returned."""
+    for path, data in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(data)
+    for path, target in links:
+        (root / path).symlink_to(target)
+    _plain_git(root, "init", "--quiet")
+    _plain_git(root, "config", "uploadpack.allowFilter", "true")
+    _plain_git(root, "add", "--all")
+    _plain_git(root, "commit", "--quiet", "--no-gpg-sign", "-m", "release")
+    _plain_git(root, "tag", "--annotate", "--no-sign", "-m", "release", tag)
+    commit = _plain_git(root, "rev-parse", "HEAD").strip()
+    assert len(commit) == 40
+    return commit
+
+
+def answering(monkeypatch, upstream):
+    """Have a tag asked of any repository read from the one at ``upstream``, a failed read made again at once;
+    returns what was asked."""
+    asked = []
+    read = upstream_module._tag_tree
+
+    def tag_tree(repo, tag):
+        asked.append((repo, tag))
+        return read(upstream.as_uri(), tag)
+
+    monkeypatch.setattr(upstream_module, "_tag_tree", tag_tree)
+    monkeypatch.setattr(upstream_module, "_RELEASES", {})
+    monkeypatch.setattr(upstream_module, "TAG_PAUSE_S", 0.0)
+    return asked
+
+
+@pytest.fixture
+def release(tmp_path):
+    """vLLM installed from a release wheel, whose version names no commit, beside what its build made; and the commit
+    of the tag ``v0.35.0`` in an upstream repository that holds the installed sources among files no wheel ships."""
+    package = _wheel(tmp_path, RELEASE)
+    (package.path / "engine").mkdir()
+    (package.path / "config.py").write_bytes(CONFIG)
+    (package.path / "engine" / "scheduler.py").write_bytes(SCHEDULER)
+    (package.path / "_version.py").write_bytes(b"version = '0.35.0'\n")
+    (package.path / "_C.abi3.so").write_bytes(b"\x7fELF")
+    sources = {"vllm/__init__.py": b"", "vllm/config.py": CONFIG, "vllm/engine/scheduler.py": SCHEDULER}
+    shipped_by_no_wheel = {"README.md": b"# vLLM\n", "tests/test_config.py": b"def test_config(): ...\n"}
+    a_link_no_wheel_installs = [("vllm/settings.py", "config.py")]
+    commit = tagged_upstream(tmp_path / "upstream", sources | shipped_by_no_wheel, "v0.35.0", a_link_no_wheel_installs)
+    return package, tmp_path / "upstream", commit
+
+
+def test_a_release_wheel_s_upstream_is_the_commit_of_its_version_s_tag_whose_files_are_the_installed_ones(
+    monkeypatch, release
+):
+    package, upstream, commit = release
+    asked = answering(monkeypatch, upstream)
+
+    assert installed_upstream(package) == installed_upstream(package) == Upstream(VLLM, commit)
+    assert asked == [(VLLM, "v0.35.0")]
+
+
+@pytest.mark.parametrize("differing", ["changed", "missing"])
+def test_a_release_whose_installed_files_are_not_its_tag_s_names_no_upstream_and_says_which(
+    monkeypatch, release, caplog, differing
+):
+    package, upstream, _commit = release
+    if differing == "changed":
+        (package.path / "engine" / "scheduler.py").write_bytes(SCHEDULER + b"# patched by the image's build\n")
+    else:
+        (package.path / "engine" / "scheduler.py").unlink()
+    asked = answering(monkeypatch, upstream)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+        assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+    assert "vllm/engine/scheduler.py" in caplog.text and "v0.35.0" in caplog.text
+    assert "vllm/config.py" not in caplog.text
+
+
+def test_a_release_whose_repository_has_no_tag_of_its_version_names_no_upstream(monkeypatch, release, caplog):
+    package, upstream, _commit = release
+    _plain_git(upstream, "tag", "--delete", "v0.35.0")
+    asked = answering(monkeypatch, upstream)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+        assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+    assert "v0.35.0" in caplog.text
+
+
+def test_a_release_whose_declared_repository_is_none_names_no_upstream_and_is_not_asked_again(
+    monkeypatch, release, caplog
+):
+    package, upstream, _commit = release
+    absent = upstream.with_name("absent")
+    asked = answering(monkeypatch, absent)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert absent.as_uri() in caplog.text and "does not appear to be a git repository" in caplog.text
+
+    assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+
+
+def test_a_release_whose_tag_names_no_commit_names_no_upstream_and_is_not_asked_again(monkeypatch, release, caplog):
+    package, upstream, _commit = release
+    _plain_git(upstream, "tag", "--delete", "v0.35.0")
+    _plain_git(upstream, "tag", "v0.35.0", "HEAD^{tree}")
+    asked = answering(monkeypatch, upstream)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert "its version names none, and git " in caplog.text and " exited " in caplog.text
+
+    assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+
+
+def _git_saying(monkeypatch, said, times):
+    """Have the first ``times`` runs of ``git ls-remote`` fail as git does when it says ``said``; returns the runs."""
+    run, runs = subprocess.run, []
+
+    def failing(argv, *args, **kwargs):
+        if "ls-remote" not in argv:
+            return run(argv, *args, **kwargs)
+        runs.append(argv)
+        if len(runs) > times:
+            return run(argv, *args, **kwargs)
+        return subprocess.CompletedProcess(argv, 128, b"", said.encode())
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    return runs
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        f"fatal: unable to access '{VLLM}/': Could not resolve host: github.com",
+        "fatal: remote error: upload-pack: the service is not available",
+    ],
+    ids=["no-name", "no-service"],
+)
+def test_a_release_whose_git_command_fails_twice_and_then_goes_through_names_its_tag_s_commit(
+    monkeypatch, release, said
+):
+    package, upstream, commit = release
+    asked = answering(monkeypatch, upstream)
+    runs = _git_saying(monkeypatch, said, upstream_module.TAG_ATTEMPTS - 1)
+
+    assert installed_upstream(package) == Upstream(VLLM, commit)
+    assert asked == [(VLLM, "v0.35.0")]
+    assert len(runs) == upstream_module.TAG_ATTEMPTS
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        f"fatal: unable to access '{VLLM}/': Could not resolve host: github.com",
+        f"remote: Repository not found.\nfatal: repository '{VLLM}/' not found",
+        "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    ],
+    ids=["no-name", "no-repository", "no-access"],
+)
+def test_a_release_whose_git_command_fails_every_time_names_no_upstream_says_what_git_said_and_is_not_asked_again(
+    monkeypatch, release, caplog, said
+):
+    package, upstream, _commit = release
+    asked = answering(monkeypatch, upstream)
+    runs = _git_saying(monkeypatch, said, upstream_module.TAG_ATTEMPTS)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert f"git ls-remote of {upstream.as_uri()} exited 128: " in caplog.text
+    assert said.splitlines()[-1] in caplog.text
+    assert ("does not exist or is not public" in caplog.text) == ("Username" in said)
+
+    assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+    assert len(runs) == upstream_module.TAG_ATTEMPTS
+
+
+def test_a_release_whose_package_is_no_directory_names_no_upstream(monkeypatch, release, caplog):
+    package, upstream, _commit = release
+    shutil.rmtree(package.path)
+    package.path.write_bytes(b"")
+    asked = answering(monkeypatch, upstream)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+    assert "vllm/config.py" in caplog.text
+
+
+def test_a_release_whose_tag_holds_no_file_of_the_package_names_no_upstream(tmp_path, monkeypatch, release, caplog):
+    package, _upstream, _commit = release
+    elsewhere = tmp_path / "elsewhere"
+    tagged_upstream(elsewhere, {"python/vllm/__init__.py": b"", "README.md": b"# vLLM\n"}, "v0.35.0")
+    asked = answering(monkeypatch, elsewhere)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+    assert "holds no source file under vllm" in caplog.text
+
+
+def test_a_release_whose_repository_is_slower_than_the_time_it_is_given_names_no_upstream_and_is_not_asked_again(
+    monkeypatch, release, caplog
+):
+    package, upstream, _commit = release
+    asked = answering(monkeypatch, upstream)
+    monkeypatch.setattr(upstream_module, "TAG_TIMEOUT_S", 0.001)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert f"git ls-remote of {upstream.as_uri()} did not finish in 0 s" in caplog.text
+
+    monkeypatch.setattr(upstream_module, "TAG_TIMEOUT_S", 30.0)
+    assert installed_upstream(package) is None
+    assert asked == [(VLLM, "v0.35.0")]
+
+
+def timing_out(monkeypatch, command):
+    """Have every run of ``git <command>`` take longer than the time it is given; returns the runs."""
+    run, runs = subprocess.run, []
+
+    def slow(argv, *args, **kwargs):
+        if command not in argv:
+            return run(argv, *args, **kwargs)
+        runs.append(argv)
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    return runs
+
+
+@pytest.mark.parametrize("unanswered", ["ls-remote", "fetch"])
+def test_a_release_whose_git_command_runs_out_of_its_time_is_not_read_again(monkeypatch, release, caplog, unanswered):
+    package, upstream, _commit = release
+    answering(monkeypatch, upstream)
+    runs = timing_out(monkeypatch, unanswered)
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert f"git {unanswered} of {upstream.as_uri()} did not finish in 30 s" in caplog.text
+    assert len(runs) == 1
+
+
+@pytest.mark.parametrize("lacking", ["a scratch directory", "git"])
+def test_a_release_whose_tag_cannot_be_read_on_this_host_names_no_upstream_and_raises_nothing(
+    tmp_path, monkeypatch, release, caplog, lacking
+):
+    package, upstream, _commit = release
+    answering(monkeypatch, upstream)
+    if lacking == "git":
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    else:
+        monkeypatch.setattr(upstream_module.tempfile, "tempdir", str(tmp_path / "absent"))
+
+    with caplog.at_level(logging.WARNING, logger=upstream_module.__name__):
+        assert installed_upstream(package) is None
+    assert ("did not run on this host" if lacking == "git" else "no scratch repository") in caplog.text
+
+
+def test_a_release_that_names_no_upstream_is_refused_for_the_reason_it_names_none(monkeypatch, release):
+    package, upstream, _commit = release
+    (package.path / "config.py").write_bytes(CONFIG + b"# patched by the image's build\n")
+    answering(monkeypatch, upstream)
+    monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: package)
+
+    refusal = source_unkept("vllm", replace(ROOT, components=()))
+
+    assert f"the image's vllm {RELEASE} names no upstream commit" in refusal
+    assert "vllm/config.py" in refusal and f"tag v0.35.0 of {VLLM}" in refusal
+    assert "abbreviated" not in refusal
 
 
 def test_the_base_and_each_worktree_are_the_group_s_to_write_whatever_the_umask(tmp_path, installed, monkeypatch):
@@ -1001,7 +1289,7 @@ def test_a_symlink_the_agent_flips_on_the_way_to_the_admin_directory_after_the_c
         return admin
 
     # The worktree's git resolves its admin directory there before app_git is given it.
-    monkeypatch.setattr(worktree_module, "trusted_admin_dir", check_then_flip)
+    monkeypatch.setattr(worktree_git_module, "trusted_admin_dir", check_then_flip)
 
     patch = worktree.diff("vllm")
     assert not ran.exists(), ran.read_text()
